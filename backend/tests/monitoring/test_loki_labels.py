@@ -4,7 +4,6 @@ filter, over the last 7 days, saying why when they can't be."""
 
 from omnikrux.monitoring.dashboards.loki_labels import (
     CLASSIC,
-    GROUP_FALLBACK,
     OTEL,
     LokiFacts,
     group_label,
@@ -14,7 +13,12 @@ from omnikrux.monitoring.dashboards.loki_labels import (
 )
 from omnikrux.monitoring.projects.types import Matcher
 from omnikrux.monitoring.sources.connector import LOKI_LABEL_WINDOW
-from omnikrux.monitoring.sources.loki import LokiConnector
+from omnikrux.monitoring.sources.loki import (
+    GROUP_FALLBACK,
+    POD_LABEL_PAIRS,
+    LokiConnector,
+    sample_selector,
+)
 from omnikrux.monitoring.sources.transport import SourceUnreachable
 from tests.monitoring.test_loki import lines_of
 
@@ -59,6 +63,16 @@ def test_group_labels():
     assert log_group(labels("namespace", "pod", "app")) == "namespace"
     assert log_group(labels("namespace", "job")) == "job"
     assert log_group(labels()) is None
+    # The connector's group rule names the same Pod label sets.
+    assert POD_LABEL_PAIRS == ((OTEL.namespace, OTEL.pod), (CLASSIC.namespace, CLASSIC.pod))
+    # The catalog's level sample reads the same group's streams.
+    for names in (
+        labels("namespace", "k8s_namespace_name", "k8s_pod_name", "job"),
+        labels("namespace", "pod", "app"),
+        labels("namespace", "job"),
+        labels("zone", "host"),
+    ):
+        assert sample_selector(sorted(names)) == f'{{{log_group(names)}=~".+"}}'
 
 
 async def loki_project(http, loki_url: str, filter: str | None = 'cluster="a"') -> str:
@@ -75,11 +89,11 @@ async def loki_project(http, loki_url: str, filter: str | None = 'cluster="a"') 
     return project.json()["id"]
 
 
-async def facts_of(app, pid: str) -> LokiFacts | None:
+async def facts_of(app, pid: str, with_level: bool = True) -> LokiFacts | None:
     services = app.state.monitoring
     project = await services.projects.get(pid)
     configs = [await services.sources.get(link.source_id) for link in project.links]
-    return await read_loki_facts(services, project, configs, NOW)
+    return await read_loki_facts(services, project, configs, NOW, with_level=with_level)
 
 
 async def test_read_facts_uses_the_filter_and_the_window(monitoring_app, fake_loki):
@@ -183,6 +197,10 @@ async def test_read_facts_samples_the_group_streams_for_the_level(monitoring_app
     assert sample.params["limit"] == ["50"] and sample.params["direction"] == ["backward"]
     assert int(sample.params["start"][0]) == int((NOW - 604800) * NS)
     assert int(sample.params["end"][0]) == int(NOW * NS)
+    # Without `with_level` (every view but the Logs overview) there is no sample.
+    fake_loki.requests.clear()
+    assert await facts_of(app, pid, with_level=False) == LokiFacts(labels(*UNION), None, None)
+    assert [r.path for r in fake_loki.requests] == ["/loki/api/v1/labels"]
 
 
 async def test_a_union_level_label_is_never_used(monitoring_app, fake_loki):

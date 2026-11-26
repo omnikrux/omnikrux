@@ -318,7 +318,10 @@ async def _ready_document(services: MonitoringServices, id: str) -> tuple[Projec
     async def loki_facts() -> LokiFacts | None:
         if not has_loki or key not in LOKI_VIEWS:
             return None
-        return await read_loki_facts(services, project, configs, time.time())
+        # Only the Logs overview reads the level field: Pod health pays no level sample.
+        return await read_loki_facts(
+            services, project, configs, time.time(), with_level=key == "logs"
+        )
 
     loki, prometheus_id = await asyncio.gather(
         loki_facts(), chosen_prometheus_id(services, project, configs, key)
@@ -747,7 +750,9 @@ async def ready_made_views(id: str, request: Request) -> list[ReadyMadeOut]:
     async def loki_facts() -> LokiFacts | None:
         if not any(key in LOKI_VIEWS for key in keys):
             return None
-        return await read_loki_facts(services, project, configs, time.time())
+        return await read_loki_facts(
+            services, project, configs, time.time(), with_level="logs" in keys
+        )
 
     links, loki = await asyncio.gather(prometheus_links(), loki_facts())
     by_id = {c.id: c for c in configs}

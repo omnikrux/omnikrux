@@ -58,7 +58,7 @@ export interface LinkedLogsProps {
 export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function LinkedLogs(props, ref) {
   const { mode, sourceName, field, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, showAllRef, headingRef } = props;
   const [wrap, setWrap] = useState(readWrap);
-  // Wrapped lines are as tall as they measure, up to MAX_LIST.
+  // The list is as tall as its rows measure (wrapped, or stacked in a narrow box), up to MAX_LIST.
   const [content, setContent] = useState<number | null>(null);
   const onContentHeight = useCallback((px: number) => setContent(px), []);
   const panel = useMemo<PanelSpec>(() => {
@@ -157,7 +157,7 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
             ? <p className={`${s.note} ${s.reason}`} data-empty-reason="">{reason}</p>
             : <p className={s.note}>{state.window ? "No log lines in this window." : "No log lines in this time range."}</p>)}
           {done && state.lines.length > 0 && (
-            <div className={s.lines} style={{ height: Math.min(MAX_LIST, (wrap && content !== null ? content : state.lines.length * ROW) + 8) }}>
+            <div className={s.lines} style={{ height: Math.min(MAX_LIST, (content ?? state.lines.length * ROW) + 8) }}>
               <Suspense fallback={<p className={s.note}>Loading lines…</p>}>
                 <ChartView panel={panel} data={data} range={state.window ?? range} animate={false} changeId={0}
                   lineTone={lineTone} listKeyshortcuts="l" onContentHeight={onContentHeight} />

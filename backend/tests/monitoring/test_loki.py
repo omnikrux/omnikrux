@@ -7,7 +7,6 @@ from omnikrux.monitoring.sources.connector import ConnectorQuery, QueryRejected,
 from omnikrux.monitoring.sources.loki import (
     LEVEL_LABELS,
     LEVEL_SAMPLE,
-    STREAM_SAMPLE_LABELS,
     LokiConnector,
     level_field_of,
     sample_selector,
@@ -207,11 +206,14 @@ async def test_level_field_reads_fifty_newest_lines_under_the_filter(fake_loki, 
         await LokiConnector().level_field(t, OTEL_SAMPLE, matchers=(), start=NOW - 60, end=NOW)
 
 
-def test_the_sample_selector_takes_a_stream_label():
-    assert STREAM_SAMPLE_LABELS == ("k8s_namespace_name", "namespace", "service_name", "app", "job")
-    assert sample_selector(["app", "k8s_namespace_name", "level"]) == OTEL_SAMPLE
-    assert sample_selector(["job", "namespace"]) == '{namespace=~".+"}'
-    assert sample_selector(["zone", "host"]) == '{zone=~".+"}'
+def test_the_sample_selector_takes_the_log_views_group():
+    # The same rule as the Logs overview's group (`loki_labels.log_group`).
+    assert sample_selector(["app", "k8s_namespace_name", "k8s_pod_name", "level"]) == OTEL_SAMPLE
+    assert sample_selector(["namespace", "pod", "app"]) == '{namespace=~".+"}'
+    # No Pod label set: the group fallback, never a namespace label alone.
+    assert sample_selector(["job", "namespace"]) == '{job=~".+"}'
+    assert sample_selector(["zone", "host", "__stream_shard__"]) == '{host=~".+"}'
+    assert sample_selector(["k8s.pod.name"]) is None
     assert sample_selector([]) is None
 
 

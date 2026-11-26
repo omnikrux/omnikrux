@@ -405,7 +405,7 @@ async def test_loki_catalog_lists_labels_and_values(fake_loki, direct):
     sent = loki_requests(fake_loki)
     # Then the level sample: the newest lines of the first stream label's streams.
     [sample] = [r for r in sent if r.path == "/loki/api/v1/query_range"]
-    assert sample.params["query"] == ['{namespace=~".+"}']
+    assert sample.params["query"] == ['{app=~".+"}']
     sent = [r for r in sent if r is not sample]
     assert sent[0].path == "/loki/api/v1/labels"
     assert sorted(r.path for r in sent[1:]) == [

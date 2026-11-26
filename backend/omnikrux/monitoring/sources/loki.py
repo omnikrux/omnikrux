@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -48,8 +48,11 @@ LABEL_NAME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 LEVEL_SAMPLE = 50
 LEVEL_LABELS = ("level", "severity", "lvl")
 DETECTED_LEVEL = "detected_level"
-# The labels a sample of a Loki's lines is selected by, in the order they are preferred.
-STREAM_SAMPLE_LABELS = ("k8s_namespace_name", "namespace", "service_name", "app", "job")
+# The (namespace, Pod) labels of the two shippers' label sets, OpenTelemetry's first (the same as
+# `dashboards/loki_labels.py`'s OTEL and CLASSIC), and the labels streams are grouped by without
+# them, in the order they are preferred.
+POD_LABEL_PAIRS = (("k8s_namespace_name", "k8s_pod_name"), ("namespace", "pod"))
+GROUP_FALLBACK = ("service_name", "app", "job", "container", "k8s_container_name")
 
 
 def level_field_of(label_sets: Sequence[Mapping[str, str]]) -> str | None:
@@ -65,13 +68,29 @@ def level_field_of(label_sets: Sequence[Mapping[str, str]]) -> str | None:
     )
 
 
+def fallback_group(names: Collection[str]) -> str | None:
+    """The first of `GROUP_FALLBACK` among `names`, else the first name (sorted) that isn't
+    Loki's own (`__…`); None when there is none."""
+    found = next((name for name in GROUP_FALLBACK if name in names), None)
+    if found is not None:
+        return found
+    return next((name for name in sorted(names) if not name.startswith("__")), None)
+
+
+def stream_group(names: Collection[str]) -> str | None:
+    """The label Loki's streams are selected and grouped by: a Pod label set's namespace label
+    when both of its labels exist (OpenTelemetry's first), else `fallback_group`. The one rule for
+    the Logs overview (`loki_labels.log_group`) and the catalog's level sample, so both read the
+    same streams' level."""
+    for namespace, pod in POD_LABEL_PAIRS:
+        if namespace in names and pod in names:
+            return namespace
+    return fallback_group(names)
+
+
 def sample_selector(names: Sequence[str]) -> str | None:
-    """`{L=~".+"}` for the first of `STREAM_SAMPLE_LABELS` among `names`, else for the first of
-    `names` a selector can hold (not Loki's own `__…`); None without one."""
-    usable = [n for n in names if LABEL_NAME.fullmatch(n) and not n.startswith("__")]
-    label = next((n for n in STREAM_SAMPLE_LABELS if n in usable), None)
-    if label is None:
-        label = next(iter(usable), None)
+    """`{G=~".+"}` for `stream_group` of the `names` a selector can hold; None without one."""
+    label = stream_group([n for n in names if LABEL_NAME.fullmatch(n)])
     return None if label is None else f'{{{label}=~".+"}}'
 
 

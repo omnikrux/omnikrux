@@ -237,7 +237,9 @@ async def _dashboard_export(reader: _Reader, id: str, now: datetime) -> tuple[st
         # them: the export keeps that Prometheus.
         linked = [configs[link.source_id] for link in project.links if link.source_id in configs]
         if has_loki and ready[1] in LOKI_VIEWS:
-            loki = await read_loki_facts(services, project, linked, time.time())
+            loki = await read_loki_facts(
+                services, project, linked, time.time(), with_level=ready[1] == "logs"
+            )
         prometheus_id = await chosen_prometheus_id(services, project, linked, ready[1])
         doc = build_ready_made(
             ready[1], kind=project.kind, has_loki=has_loki, loki=loki, prometheus_id=prometheus_id

@@ -4,6 +4,7 @@ audited; and the file reads back as an import would read it."""
 
 import itertools
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 
 from omnikrux.monitoring.dashboards.schema import validate_dashboard
@@ -327,7 +328,8 @@ async def test_exporting_the_logs_overview_uses_the_level_field(
     assert exprs and all('{k8s_namespace_name=~"$namespace"}' in e for e in exprs)
     assert any("sum by (detected_level)" in e for e in exprs)
     assert any('| detected_level=~"' in e for e in exprs)
-    assert not any("level=~" in body for e in exprs for body in e.split("}")[0:1])
+    bodies = [body for e in exprs for body in re.findall(r"\{([^}]*)\}", e)]
+    assert bodies and not any("level" in body for body in bodies), bodies
     assert doc["variables"][0]["labelName"] == "k8s_namespace_name"
     assert out["export"]["sources"] == []
     [series] = [r for r in fake_loki.requests if r.path == "/loki/api/v1/series"]

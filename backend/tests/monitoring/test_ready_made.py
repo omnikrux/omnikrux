@@ -902,6 +902,34 @@ async def test_pod_health_says_when_loki_has_no_pod_labels(
     )
 
 
+async def test_only_the_logs_overview_samples_the_level(
+    monitoring_app, kube_cluster, fake_prometheus, fake_loki
+):
+    http, _ = monitoring_app
+    project = await kube_project(http, kube_cluster, fake_prometheus)
+    pid = project["id"]
+    await link_loki(http, pid, await add_loki(http, fake_loki.url))
+    fake_loki.series = [{"k8s_namespace_name": "shop", "k8s_pod_name": "api-1"}]
+
+    def samples() -> list:
+        return [r for r in fake_loki.requests if r.path == "/loki/api/v1/query_range"]
+
+    # Pod health (its document and its export) reads the labels, never a level sample.
+    fake_loki.requests.clear()
+    opened = await http.get(f"{DASHBOARDS}/{quote(f'ready:{pid}:pods', safe='')}")
+    assert opened.status_code == 200, opened.text
+    exported = await http.post(
+        f"{API}/export", json={"kind": "dashboard", "id": f"ready:{pid}:pods"}
+    )
+    assert exported.status_code == 200, exported.text
+    assert fake_loki.requests and samples() == []
+    # The Logs overview samples it, once.
+    fake_loki.requests.clear()
+    opened = await http.get(f"{DASHBOARDS}/{quote(f'ready:{pid}:logs', safe='')}")
+    assert opened.status_code == 200, opened.text
+    assert len(samples()) == 1
+
+
 async def test_logs_overview_names_its_loki(monitoring_app, linked_project, fake_loki):
     http, _ = monitoring_app
     pid = linked_project.project_id
