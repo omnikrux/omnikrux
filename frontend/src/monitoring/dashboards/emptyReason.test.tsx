@@ -28,6 +28,7 @@ describe("emptyCheck", () => {
     expect(emptyCheck("prometheus", range(query))).toEqual({
       source_id: "s1", project_id: "p1", query, start: 1000, end: 4600,
       metrics: ["container_cpu_cfs_throttled_periods_total", "container_cpu_cfs_periods_total"],
+      selectors: ['container_cpu_cfs_throttled_periods_total{namespace="api"}', "container_cpu_cfs_periods_total"],
     });
     // Unique, at most five, in the order written.
     const many = "a + b + a + c + d + e + f + g";
@@ -35,6 +36,20 @@ describe("emptyCheck", () => {
     // An instant request carries only its time: the run's range is what is checked (F1).
     const instant: QueryRequest = { source_id: "s1", project_id: "p1", kind: "instant", query: "kube_pod_info", time: 4600 };
     expect(emptyCheck("prometheus", instant, { start: 1000, end: 4600 })).toMatchObject({ start: 1000, end: 4600, metrics: ["kube_pod_info"] });
+  });
+
+  it("the check sends the query's selectors", () => {
+    const query = 'sum(rate(prometheus_http_requests_total{code=~"5.."}[5m])) / sum(rate(prometheus_http_requests_total[5m])) > 0';
+    expect(emptyCheck("prometheus", range(query))?.selectors).toEqual([
+      'prometheus_http_requests_total{code=~"5.."}',
+      "prometheus_http_requests_total",
+    ]);
+    // As written, each once, the first five; a selector past the server's limit isn't sent.
+    expect(emptyCheck("prometheus", range("a + b{x='1'} + a + c + d + e + f"))?.selectors).toEqual(["a", "b{x='1'}", "c", "d", "e"]);
+    const long = `up{job="${"x".repeat(2000)}"}`;
+    expect(emptyCheck("prometheus", range(`${long} + kube_pod_info`))?.selectors).toEqual(["kube_pod_info"]);
+    // A selector without a metric name is checked too.
+    expect(emptyCheck("prometheus", range('up + {__name__=~"node_.+"}'))?.selectors).toEqual(["up", '{__name__=~"node_.+"}']);
   });
 
   it("a log query sends its selector", () => {

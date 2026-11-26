@@ -513,7 +513,7 @@ def test_suggestion_templates_run_on_the_cluster(client, both_project):
     prometheus_queries = {
         "rate": "sum by (handler) (rate(prometheus_http_requests_total[2m]))",
         "error_rate": (
-            'sum(rate(prometheus_http_requests_total{code=~"5.."}[2m]))'
+            '(sum(rate(prometheus_http_requests_total{code=~"5.."}[2m])) or vector(0))'
             " / sum(rate(prometheus_http_requests_total[2m]))"
         ),
         "latency": (
@@ -1428,3 +1428,76 @@ def test_pod_health_logs_leave_out_loki_query_logs(client, both_project):
     lines = recent_lines(client, both_project, document, "Logs", 200, HOUR)
     assert lines, "the Logs panel listed no line from the last hour"
     assert not [line for line in lines if "query_hash=" in line], "Loki's query logs were listed"
+
+
+# --- M8 Task 2: Pods failing and copies into a project with two Prometheus --------------------
+
+
+def crash_looping(namespace: str) -> list[str]:
+    """The Pods in `namespace` with a container waiting in CrashLoopBackOff now."""
+    text = kubectl(
+        "get",
+        "pods",
+        "-n",
+        namespace,
+        "-o",
+        "jsonpath={range .items[*]}{.metadata.name}={.status.containerStatuses[*].state.waiting.reason}{'\n'}{end}",
+    )
+    return [line.split("=")[0] for line in text.splitlines() if "CrashLoopBackOff" in line]
+
+
+def test_pods_failing_counts_crash_loops(client, prometheus_project):
+    if not crash_looping("demo"):
+        pytest.skip("No Pod in the demo namespace is crash-looping now.")
+    project = prometheus_project
+    document = dashboard(client, ready_views(client, project)["namespaces"]["id"])["spec"]
+    [panel] = [p for p in document["panels"] if p["title"] == "Pods failing"]
+    now = time.time()
+    request = {
+        "source_id": link_of(project, "prometheus")["source_id"],
+        "project_id": project["id"],
+        "query": fill_in(panel["queries"][0]["expr"], document, {"namespace": "demo"}),
+        "kind": "range",
+        "start": now - HOUR,
+        "end": now,
+        "step": STEP,
+    }
+    [result] = run_batch(client, [request])
+    assert result["ok"], result
+    [series] = result["response"]["series"]
+    assert (last_value(series) or 0) >= 1, series
+
+
+def test_copy_of_node_health_reads_node_exporter(client, both_project, two_prometheus_project):
+    views = ready_views(client, both_project)
+    if "node_exporter" in views["nodes"]["missing"]:
+        pytest.skip(NO_NODE_EXPORTER)
+    target = two_prometheus_project
+    server = target["links"][1]
+    copied = client.post(
+        f"{API}/dashboards/copy",
+        json={
+            "from_id": f"ready:{both_project['id']}:nodes",
+            "owner_kind": "project",
+            "owner_id": target["id"],
+            "title": "Node health from the catalog project",
+        },
+    )
+    assert copied.status_code == 201, copied.text
+    document = copied.json()["spec"]
+    ids = {q["source"]["id"] for p in document["panels"] for q in p["queries"]}
+    assert ids == {server["source_id"]}, ids
+    [panel] = [p for p in document["panels"] if p["title"] == "CPU busy"]
+    now = time.time()
+    request = {
+        "source_id": panel["queries"][0]["source"]["id"],
+        "project_id": target["id"],
+        "query": fill_in(panel["queries"][0]["expr"], document),
+        "kind": "range",
+        "start": now - HOUR,
+        "end": now,
+        "step": STEP,
+    }
+    [result] = run_batch(client, [request])
+    assert result["ok"], result
+    assert result["response"]["series"], "CPU busy returned no series on the copy"

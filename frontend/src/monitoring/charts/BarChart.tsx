@@ -30,6 +30,8 @@ export default function BarChart({ panel, series, alert = null }: BarChartProps)
   const held = limit === null ? values : [...values, limit];
   const min = o.min ?? Math.min(0, ...held);
   let max = Math.max(0, ...held, min);
+  // A share is drawn against the whole: 8.88 % fills under a tenth of the track, never all of it.
+  if (o.unit === "percentunit") max = Math.max(max, 1);
   if (max <= min) max = min + 1;
   const frac = (v: number) => Math.min(1, Math.max(0, (v - min) / (max - min)));
   const zero = frac(0);

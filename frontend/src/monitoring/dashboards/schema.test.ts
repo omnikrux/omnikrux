@@ -124,6 +124,32 @@ describe("TS-only parity checks", () => {
     ]);
   });
 
+  it("accepts valueColumn on a table", () => {
+    const doc = (options: Record<string, unknown>) => ({
+      schemaVersion: 1,
+      title: "Doc",
+      panels: [
+        {
+          id: "p-1",
+          type: "table",
+          title: "T",
+          layout: { x: 0, y: 0, w: 12, h: 8 },
+          queries: [{ ref: "A", source: { type: "prometheus" }, expr: "up" }],
+          options,
+        },
+      ],
+    });
+    const hidden = validateDashboard(doc({ valueColumn: false }), "project");
+    expect(hidden.ok && hidden.spec.panels[0].type === "table" && hidden.spec.panels[0].options.valueColumn).toBe(false);
+    // Left out, it is shown (an additive option: schemaVersion stays 1).
+    const shown = validateDashboard(doc({}), "project");
+    expect(shown.ok && shown.spec.schemaVersion === 1 && shown.spec.panels[0].type === "table" && shown.spec.panels[0].options.valueColumn).toBe(true);
+    expect(defaultOptions("table")).toMatchObject({ valueColumn: true });
+    expect(problemsOf(validateDashboard(doc({ valueColumn: "no" }), "project"))).toEqual([
+      { path: "panels[0].options.valueColumn", message: "Expected true or false." },
+    ]);
+  });
+
   const withThreshold = (value: unknown) => ({
     schemaVersion: 1,
     title: "Doc",

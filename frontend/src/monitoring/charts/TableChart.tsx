@@ -1,5 +1,6 @@
-// Table panel: label columns then one value column per query, sortable by header (click, Enter or
-// Space), virtualized so a long answer stays light.
+// Table panel: label columns then one value column per query (none when the panel hides it: a
+// table whose rows say it all), sortable by header (click, Enter or Space), virtualized so a long
+// answer stays light.
 
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";

@@ -293,6 +293,21 @@ def _requested(resource: str) -> str:
 CPU_REQUESTED = _requested("cpu")
 MEMORY_REQUESTED = _requested("memory")
 
+# The namespace's Pods that are failing: in phase Failed or Unknown, or with a container stuck
+# waiting for a reason it won't leave by itself (a crash loop, an image or config it can't get).
+# 0 while the namespace has Pods, and no data (not 0) when nothing is reported.
+_WAITING_FAILED = (
+    "CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError|"
+    "CreateContainerError|InvalidImageName"
+)
+PODS_FAILING = (
+    "count((sum by (namespace, pod) "
+    f'(kube_pod_status_phase{{phase=~"Failed|Unknown",{_NS}}}) > 0) or '
+    "(sum by (namespace, pod) "
+    f'(kube_pod_container_status_waiting_reason{{reason=~"{_WAITING_FAILED}",{_NS}}}) > 0))'
+    f" or (sum(kube_pod_status_phase{{{_NS}}}) * 0)"
+)
+
 PODS_BY_PHASE = "sort_desc(sum by (phase) (kube_pod_status_phase))"
 NAMESPACE_PODS_BY_PHASE = f"sort_desc(sum by (phase) (kube_pod_status_phase{{{_NS}}}))"
 
@@ -499,6 +514,7 @@ def _nodes(kind: ProjectKind) -> dict:
             (0, 24, 24, 6),
             [_pq("A", 'kube_node_status_condition{status="true"} == 1')],
             columns=["node", "condition"],
+            valueColumn=False,  # each row's value is 1: the row says it all
         )
     variable = _variable("node", "Node", "nodename", "node_uname_info")
     return _document("nodes", p, [variable])
@@ -507,29 +523,30 @@ def _nodes(kind: ProjectKind) -> dict:
 def _namespaces() -> dict:
     p = _Panels()
     ns = 'namespace=~"$namespace"'
+    # The top row is tall enough for all five phases in Pods by phase.
     p.add(
         "stat",
         "Pods running",
-        (0, 0, 6, 4),
+        (0, 0, 6, 6),
         [_pq("A", f'sum(kube_pod_status_phase{{phase="Running",{ns}}})')],
     )
     p.add(
         "stat",
         "Pods failing",
-        (6, 0, 6, 4),
-        [_pq("A", f'sum(kube_pod_status_phase{{phase=~"Failed|Unknown",{ns}}})')],
+        (6, 0, 6, 6),
+        [_pq("A", PODS_FAILING)],
         thresholds=[_above(1, "bad")],
     )
     p.add(
         "bar",
         "Pods by phase",
-        (12, 0, 12, 4),
+        (12, 0, 12, 6),
         [_pq("A", NAMESPACE_PODS_BY_PHASE, "{{phase}}")],
     )
     p.add(
         "timeseries",
         "CPU used",
-        (0, 4, 12, 8),
+        (0, 6, 12, 8),
         [
             _pq(
                 "A",
@@ -544,7 +561,7 @@ def _namespaces() -> dict:
     p.add(
         "timeseries",
         "Memory used",
-        (12, 4, 12, 8),
+        (12, 6, 12, 8),
         [
             _pq(
                 "A",
@@ -557,7 +574,7 @@ def _namespaces() -> dict:
     p.add(
         "timeseries",
         "Container restarts",
-        (0, 12, 24, 8),
+        (0, 14, 24, 8),
         [
             _pq(
                 "A",
@@ -629,6 +646,7 @@ def _pods(has_loki: bool, loki: LokiFacts | None) -> dict:
         (0, 0, 12, 8),
         [_pq("A", f'kube_pod_status_ready{{condition="false",{sel}}} == 1')],
         columns=["namespace", "pod"],
+        valueColumn=False,  # each row's value is 1: the row says it all
     )
     p.add(
         "table",
@@ -639,6 +657,7 @@ def _pods(has_loki: bool, loki: LokiFacts | None) -> dict:
                 "A",
                 "sum by (namespace, pod, reason) "
                 f"(kube_pod_container_status_waiting_reason{{{sel}}}) > 0",
+                "Containers",  # how many of the Pod's containers wait for that reason
             )
         ],
         columns=["namespace", "pod", "reason"],

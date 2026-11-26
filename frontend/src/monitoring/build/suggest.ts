@@ -74,7 +74,8 @@ const PROMETHEUS_RULES: Make[] = [
     const errors = writeMetricQuery(counter, null, {}, 0.95, [{ label: t, op: "=~", value: "5.." }]);
     return named({
       key: "errorRate", title: "Error rate", subtitle: `${t}=~"5.." ÷ all requests`, panelType: "timeseries",
-      expr: `${errors} / ${writeMetricQuery(counter, null, {})}`, ...prom, sourceId: r.sourceId,
+      // No failed request writes no 5xx series: `or vector(0)` draws 0 % instead of no data.
+      expr: `(${errors} or vector(0)) / ${writeMetricQuery(counter, null, {})}`, ...prom, sourceId: r.sourceId,
       unit: "percentunit", legend: "", options: { max: 1 },
     });
   },

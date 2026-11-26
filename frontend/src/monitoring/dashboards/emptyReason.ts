@@ -17,6 +17,7 @@ type Range = { start: number; end: number };
 
 /** The server's limits (`why_empty.py`): a body past them is refused, so it isn't sent. */
 const MAX_METRICS = 5;
+const MAX_SELECTORS = 5;
 const MAX_QUERY_CHARS = 10_000;
 const MAX_SELECTOR_CHARS = 2000;
 const METRIC_NAME = /^[A-Za-z_:][A-Za-z0-9_:]*$/;
@@ -27,8 +28,8 @@ const STALE_MS = 5 * 60_000;
 const ANY_WINDOW: ReadonlySet<WhyEmptyOut["reason"]> = new Set(["missing_metric", "missing_labels", "no_streams"]);
 
 /**
- * The check for one request: the query's metric names (unique, the first 5) for Prometheus, its
- * stream selector for Loki. `range` is the range the run read: an instant request carries only
+ * The check for one request: the query's metric names and its selectors as written (each unique,
+ * the first 5) for Prometheus, its stream selector for Loki. `range` is the range the run read: an instant request carries only
  * its `time`, so a panel passes its run's range (F1). Null when there is nothing to check.
  */
 export function emptyCheck(sourceType: EmptySourceType, request: QueryRequest, range?: Range): WhyEmptyIn | null {
@@ -44,13 +45,22 @@ export function emptyCheck(sourceType: EmptySourceType, request: QueryRequest, r
     if (selector === null || selector.length > MAX_SELECTOR_CHARS) return null;
     return { ...base, metrics: [], selector };
   }
+  const refs = scanSelectors(query) ?? [];
   const metrics: string[] = [];
-  for (const ref of scanSelectors(query) ?? []) {
+  for (const ref of refs) {
     if (ref.metric === null || !METRIC_NAME.test(ref.metric) || metrics.includes(ref.metric)) continue;
     metrics.push(ref.metric);
     if (metrics.length === MAX_METRICS) break;
   }
-  return metrics.length > 0 ? { ...base, metrics } : null;
+  // The selectors as written: "try a longer range" is said only when each has older samples.
+  const selectors: string[] = [];
+  for (const ref of refs) {
+    const text = query.slice(ref.start, ref.end);
+    if (text === "" || text.length > MAX_SELECTOR_CHARS || selectors.includes(text)) continue;
+    selectors.push(text);
+    if (selectors.length === MAX_SELECTORS) break;
+  }
+  return metrics.length > 0 ? { ...base, metrics, selectors } : null;
 }
 
 /** What to ask about: the request that ran and the range it read. */

@@ -98,6 +98,8 @@ export interface WhyEmptyIn {
   start: number;
   end: number;
   metrics?: string[];
+  /** A Prometheus query's selectors as written (`name{…}`), at most 5 of at most 2000 characters. */
+  selectors?: string[];
   selector?: string | null;
 }
 

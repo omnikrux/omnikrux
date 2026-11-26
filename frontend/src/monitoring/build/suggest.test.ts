@@ -24,7 +24,7 @@ describe("suggestPanels", () => {
     const s = Object.fromEntries(suggestPanels(CAT).map((c) => [c.key, c.expr]));
     expect(s.requestRate).toBe("sum by (route) (rate(http_requests_total[$__rate_interval]))");
     expect(s.errorRate).toBe(
-      'sum(rate(http_requests_total{status=~"5.."}[$__rate_interval])) / sum(rate(http_requests_total[$__rate_interval]))',
+      '(sum(rate(http_requests_total{status=~"5.."}[$__rate_interval])) or vector(0)) / sum(rate(http_requests_total[$__rate_interval]))',
     );
     expect(s.latencyP95).toBe(
       "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[$__rate_interval])))",
@@ -35,6 +35,16 @@ describe("suggestPanels", () => {
     expect(s.memoryByPod).toBe('topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{container!=""}))');
     expect(s.errorLogs).toBe(`{app=~".+"} ${SKIP_LOKI_QUERY_LOGS} ${ERROR_TEXT}`);
     expect(s.recentLogs).toBe(`{app=~".+"} ${SKIP_LOKI_QUERY_LOGS}`);
+  });
+
+  it("error rate draws zero when no request failed", () => {
+    const rate = suggestPanels(CAT).find((c) => c.key === "errorRate")!;
+    const errors = 'sum(rate(http_requests_total{status=~"5.."}[$__rate_interval]))';
+    const all = "sum(rate(http_requests_total[$__rate_interval]))";
+    // No 5xx series at all: `or vector(0)` makes the ratio 0 instead of no data.
+    expect(rate.expr).toBe(`(${errors} or vector(0)) / ${all}`);
+    expect(rate.unit).toBe("percentunit");
+    expect(rate.options).toMatchObject({ max: 1 });
   });
 
   it("the kind cluster's catalog gives the walkthrough's suggestions", () => {

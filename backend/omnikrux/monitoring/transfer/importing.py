@@ -36,6 +36,7 @@ from omnikrux.monitoring.dashboards.schema import (
     panel_count,
     validate_dashboard,
 )
+from omnikrux.monitoring.dashboards.source_fill import fill_all
 from omnikrux.monitoring.dashboards.store import MAX_TITLE
 from omnikrux.monitoring.dashboards.writes import reconcile_alerts
 from omnikrux.monitoring.models import GrafanaRow, lock_first, now
@@ -916,7 +917,8 @@ async def _grafana_to_save(
 
 async def commit(request: Request, body: ImportCommitIn) -> ImportResultOut:
     """Check every chosen dashboard, then write them all in one transaction (with a new group or
-    Grafana connection), each audited first. TransferError when a check fails: nothing written."""
+    Grafana connection), each audited first. TransferError when a check fails: nothing written.
+    Into a project, a `null` Prometheus query names the link a read proved holds its metrics."""
     services = cast(MonitoringServices, request.app.state.monitoring)
     registry: ClusterRegistry = request.app.state.registry
     read = await read_input(services, registry, body.input)
@@ -948,6 +950,8 @@ async def commit(request: Request, body: ImportCommitIn) -> ImportResultOut:
             raise TransferError(409, "name_taken", str(NameTaken("dashboard", title)), key=d.key)
         taken.add(title)
         planned.append(p)
+    if target.kind == "project":
+        planned = await _filled(services, target, sources, planned)
     grafana_id, new_grafana, label = None, None, read.label
     if isinstance(body.input, GrafanaInput):
         grafana_id, new_grafana, label = await _grafana_to_save(services, read, body.input)
@@ -963,6 +967,23 @@ async def commit(request: Request, body: ImportCommitIn) -> ImportResultOut:
         label,
         planned,
     )
+
+
+async def _filled(
+    services: MonitoringServices,
+    target: Target,
+    sources: Mapping[str, SourceConfig],
+    planned: list[_Planned],
+) -> list[_Planned]:
+    """Each planned dashboard with its `null` Prometheus queries and variables naming the link a
+    read proved holds their metrics, when the project links several (`fill_all`, one read)."""
+    try:
+        project = await services.projects.get(target.id)
+    except UnknownProject:
+        raise TransferError(404, "not_found", TARGET_GONE) from None
+    configs = [sources[link.source_id] for link in project.links if link.source_id in sources]
+    docs = await fill_all(services, project, configs, [p.doc for p in planned])
+    return [replace(p, doc=doc) for p, doc in zip(planned, docs, strict=True)]
 
 
 async def _begin_all(

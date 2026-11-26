@@ -18,6 +18,7 @@ from omnikrux.monitoring.dashboards.ready_made import (
     NEED_NOTE,
     NEEDS,
     POD_LOGS_NO_LABELS,
+    PODS_FAILING,
     READY_ORDER,
     SKIP_LOKI_QUERY_LOGS,
     SKIPPED_DESCRIPTION,
@@ -250,6 +251,55 @@ def test_no_ready_made_query_says_zero_without_data():
     ):
         a, b = f"{want}{{{NS}}}", f"{have}{{{NS}}}"
         assert workloads[title]["queries"][0]["expr"] == f"count({a} > {b}) or (count({a}) * 0)"
+
+
+# The brief's Pods failing query (Q8), with `NS` standing for the namespace matcher.
+PODS_FAILING_TEXT = (
+    'count((sum by (namespace, pod) (kube_pod_status_phase{phase=~"Failed|Unknown",NS}) > 0) or '
+    "(sum by (namespace, pod) (kube_pod_container_status_waiting_reason{reason=~"
+    '"CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError|'
+    'CreateContainerError|InvalidImageName",NS}) > 0)) or (sum(kube_pod_status_phase{NS}) * 0)'
+)
+
+
+def test_pods_failing_counts_waiting_containers():
+    filled = PODS_FAILING_TEXT.replace(",NS}", ',namespace=~"$namespace"}').replace(
+        "{NS}", '{namespace=~"$namespace"}'
+    )
+    assert PODS_FAILING == filled
+    failing = panels_of("namespaces")["Pods failing"]
+    assert failing["queries"][0]["expr"] == PODS_FAILING
+    assert "vector(0)" not in PODS_FAILING
+    assert failing["options"]["thresholds"] == [{"value": 1, "color": "bad"}]
+
+
+def test_namespace_health_layout_has_room_for_five_phases():
+    layout = {
+        title: tuple(p["layout"][k] for k in ("x", "y", "w", "h"))
+        for title, p in panels_of("namespaces").items()
+    }
+    assert layout == {
+        "Pods running": (0, 0, 6, 6),
+        "Pods failing": (6, 0, 6, 6),
+        "Pods by phase": (12, 0, 12, 6),
+        "CPU used": (0, 6, 12, 8),
+        "Memory used": (12, 6, 12, 8),
+        "Container restarts": (0, 14, 24, 8),
+    }
+
+
+def test_yes_no_tables_hide_their_value_column():
+    pods, nodes = panels_of("pods"), panels_of("nodes")
+    assert pods["Pods not ready"]["options"]["valueColumn"] is False
+    assert nodes["Node conditions"]["options"]["valueColumn"] is False
+    waiting = pods["Waiting reasons"]
+    assert waiting["options"]["valueColumn"] is True
+    assert waiting["queries"][0]["legend"] == "Containers"
+    # Every other table keeps its value column.
+    for key in PROMETHEUS_KEYS:
+        for title, panel in panels_of(key).items():
+            if panel["type"] == "table" and title not in ("Pods not ready", "Node conditions"):
+                assert panel["options"]["valueColumn"] is True, (key, title)
 
 
 def test_cpu_requested_counts_scheduled_pods():

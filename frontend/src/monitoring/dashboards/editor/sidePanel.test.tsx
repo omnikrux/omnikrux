@@ -184,6 +184,22 @@ describe("The panel side panel", () => {
     expect((draftPanel("p-1").options as { style: string }).style).toBe("bars");
   });
 
+  it("the table chart tab offers Show the value column", async () => {
+    const { user } = await openSettings();
+    await user.click(tabNamed("Chart"));
+    await user.click(within(settings()).getByRole("radio", { name: "Table" }));
+    const box = within(settings()).getByRole("checkbox", { name: "Show the value column" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect((draftPanel("p-1").options as { valueColumn: boolean }).valueColumn).toBe(true);
+    await user.click(box);
+    expect((draftPanel("p-1").options as { valueColumn: boolean }).valueColumn).toBe(false);
+    expect(box.checked).toBe(false);
+    notBody();
+    // Only a table offers it.
+    await user.click(within(settings()).getByRole("radio", { name: "Bar" }));
+    expect(within(settings()).queryByRole("checkbox", { name: "Show the value column" })).toBeNull();
+  });
+
   it("changing type keeps queries and unit", async () => {
     const { user } = await openSettings();
     const before = draftPanel("p-1");

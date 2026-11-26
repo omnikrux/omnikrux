@@ -6,19 +6,21 @@ from dataclasses import replace
 
 import pytest
 
+from omnikrux.monitoring.projects.types import Matcher
 from omnikrux.monitoring.query import api as query_api
 from omnikrux.monitoring.query import why_empty
-from omnikrux.monitoring.query.filters import UNREADABLE
+from omnikrux.monitoring.query.filters import UNREADABLE, inject_promql
 from omnikrux.monitoring.query.why_empty import age_words, labels_words, missing_metric_words
 from omnikrux.monitoring.sources.connector import QueryRejected
 from omnikrux.monitoring.sources.loki import LokiConnector
-from tests.monitoring.fakes import Canned
+from tests.monitoring.fakes import Canned, serve_fake_prometheus
 
 WHY = "/api/monitoring/query/why-empty"
 HOUR = 3600
 DAY = 86400
 NS = 1_000_000_000
 THROTTLED = "container_cpu_cfs_throttled_periods_total"
+FILTER = (Matcher("cluster", "=", "a"),)
 
 
 def refusal(r) -> tuple[int, str, str]:
@@ -85,7 +87,7 @@ async def test_a_missing_cadvisor_metric_names_cpu_throttling(
     assert answer(r) == (
         "missing_metric",
         (
-            "This Prometheus doesn't collect CPU throttling for this project: "
+            "Shop doesn't collect CPU throttling for this project: "
             "container_cpu_cfs_throttled_periods_total has no series."
         ),
     )
@@ -99,21 +101,22 @@ async def test_a_missing_cadvisor_metric_names_cpu_throttling(
 
 
 def test_missing_metric_words_name_the_exporter_by_prefix():
-    assert missing_metric_words("container_memory_working_set_bytes") == (
-        "This Prometheus doesn't collect container usage from the kubelet (cAdvisor) for this "
+    assert missing_metric_words("container_memory_working_set_bytes", "Shop") == (
+        "Shop doesn't collect container usage from the kubelet (cAdvisor) for this "
         "project: container_memory_working_set_bytes has no series."
     )
-    assert missing_metric_words("kube_pod_status_ready") == (
-        "This Prometheus doesn't collect Kubernetes object states (kube-state-metrics) for this "
+    assert missing_metric_words("kube_pod_status_ready", "Shop") == (
+        "Shop doesn't collect Kubernetes object states (kube-state-metrics) for this "
         "project: kube_pod_status_ready has no series."
     )
-    assert missing_metric_words("node_cpu_seconds_total") == (
-        "This Prometheus doesn't collect node metrics (node-exporter) for this project: "
+    assert missing_metric_words("node_cpu_seconds_total", "Operator Prometheus") == (
+        "Operator Prometheus doesn't collect node metrics (node-exporter) for this project: "
         "node_cpu_seconds_total has no series."
     )
-    assert missing_metric_words(THROTTLED).startswith(
-        "This Prometheus doesn't collect CPU throttling for this project"
+    assert missing_metric_words(THROTTLED, "Shop").startswith(
+        "Shop doesn't collect CPU throttling for this project"
     )
+    assert missing_metric_words("up", "Shop") == "Shop doesn't collect up for this project."
 
 
 async def test_an_unknown_prefix_uses_the_plain_words(
@@ -126,7 +129,7 @@ async def test_an_unknown_prefix_uses_the_plain_words(
     )
     assert answer(r) == (
         "missing_metric",
-        "This Prometheus doesn't collect http_requests_total for this project.",
+        "Shop doesn't collect http_requests_total for this project.",
     )
 
 
@@ -254,6 +257,155 @@ async def test_a_query_without_metric_names_says_unknown(
     shop = linked_project
     body = prometheus_body(shop.source_id, shop.project_id, [], query="vector(1) > 2")
     assert answer(await http.post(WHY, json=body)) == ("unknown", None)
+    assert fake_prometheus.requests == []
+
+
+async def _second_prometheus(http, project_id: str, url: str, name: str, filter: str) -> str:
+    """Another Prometheus source linked to the project with its own filter; its id."""
+    made = await http.post(
+        "/api/monitoring/sources",
+        json={"type": "prometheus", "reach": "url", "url": url, "name": name},
+    )
+    assert made.status_code == 201, made.text
+    source_id = made.json()["id"]
+    link = await http.put(
+        f"/api/monitoring/projects/{project_id}/sources/{source_id}", json={"filter": filter}
+    )
+    assert link.status_code == 200, link.text
+    return source_id
+
+
+NODE = "node_cpu_seconds_total"
+NODE_MISSING = (
+    "Shop doesn't collect node metrics (node-exporter) for this project: "
+    "node_cpu_seconds_total has no series."
+)
+
+
+async def test_a_missing_metric_names_the_source(monitoring_app, fake_prometheus, linked_project):
+    assert why_empty.MISSING_METRIC == (
+        "{source} doesn't collect {thing} for this project: {metric} has no series."
+    )
+    assert why_empty.MISSING_METRIC_PLAIN == "{source} doesn't collect {metric} for this project."
+    http, _ = monitoring_app
+    shop = linked_project
+    r = await http.post(WHY, json=prometheus_body(shop.source_id, shop.project_id, [NODE]))
+    assert answer(r) == ("missing_metric", NODE_MISSING)
+
+
+async def test_a_missing_metric_points_to_the_linked_source_that_has_it(
+    monitoring_app, fake_prometheus, linked_project
+):
+    assert why_empty.OTHER_HAS_IT == (
+        " {other} also belongs to this project and has it: pick it as the panel's source."
+    )
+    http, _ = monitoring_app
+    shop = linked_project
+    async with serve_fake_prometheus() as second, serve_fake_prometheus() as third:
+        for fake in (second, third):
+            fake.label_values_from_series = True
+        # The third holds the metric, but only for another cluster than this project's part.
+        third.series = [{"__name__": NODE, "cluster": "x"}]
+        second.series = [{"__name__": NODE, "cluster": "b"}]
+        await _second_prometheus(http, shop.project_id, third.url, "Hidden", 'cluster="b"')
+        await _second_prometheus(http, shop.project_id, second.url, "Shop nodes", 'cluster="b"')
+        r = await http.post(WHY, json=prometheus_body(shop.source_id, shop.project_id, [NODE]))
+        assert answer(r) == (
+            "missing_metric",
+            NODE_MISSING
+            + " Shop nodes also belongs to this project and has it: pick it as the panel's source.",
+        )
+        # Each other link is read under its own filter.
+        [asked] = [q for q in second.requests if q.path == "/api/v1/label/__name__/values"]
+        assert asked.params["match[]"] == ['{__name__="node_cpu_seconds_total",cluster="b"}']
+
+
+async def test_a_failed_other_read_adds_nothing(monitoring_app, fake_prometheus, linked_project):
+    http, _ = monitoring_app
+    shop = linked_project
+    async with serve_fake_prometheus() as second:
+        second.mode = "error500"
+        await _second_prometheus(http, shop.project_id, second.url, "Shop nodes", "")
+        r = await http.post(WHY, json=prometheus_body(shop.source_id, shop.project_id, [NODE]))
+        assert answer(r) == ("missing_metric", NODE_MISSING)
+
+
+def test_has_comparison():
+    assert why_empty.has_comparison("sum(rate(up[5m])) > 0")
+    assert why_empty.has_comparison("up == 1") and why_empty.has_comparison("a <= b")
+    assert why_empty.has_comparison("a != b") and why_empty.has_comparison("x >= bool 2")
+    assert not why_empty.has_comparison('sum(up{code=~"5..", job!="x"})')
+    assert not why_empty.has_comparison('label_replace(up, "a", "<b>", "", "")')
+    assert not why_empty.has_comparison("sum by (pod) (rate(up[5m]))")
+
+
+async def test_no_longer_range_advice_for_a_comparison(
+    monitoring_app, fake_prometheus, linked_project
+):
+    http, _ = monitoring_app
+    shop = linked_project
+    fake_prometheus.label_values["__name__"] = ["kube_pod_info"]
+    body = prometheus_body(
+        shop.source_id, shop.project_id, ["kube_pod_info"], query="count(kube_pod_info > 0)"
+    )
+    assert answer(await http.post(WHY, json=body)) == ("nothing_matched", PLAIN_NOTHING)
+
+
+REQUESTS = "prometheus_http_requests_total"
+
+
+async def test_no_longer_range_advice_when_the_selector_never_matched(
+    monitoring_app, fake_prometheus, linked_project
+):
+    http, _ = monitoring_app
+    shop = linked_project
+    fake_prometheus.label_values_from_series = True
+    # The metric has older series, but never one with a 5xx code.
+    fake_prometheus.series = [{"__name__": REQUESTS, "code": "200", "cluster": "a"}]
+    selector = f'{REQUESTS}{{code=~"5.."}}'
+    query = f"sum(rate({selector}[5m])) / sum(rate({REQUESTS}[5m]))"
+    body = prometheus_body(
+        shop.source_id, shop.project_id, [REQUESTS], query=query, selectors=[selector, REQUESTS]
+    )
+    assert answer(await http.post(WHY, json=body)) == ("nothing_matched", PLAIN_NOTHING)
+    # Every selector with older samples: a longer range can help.
+    body["selectors"] = [REQUESTS]
+    assert answer(await http.post(WHY, json=body)) == (
+        "nothing_matched",
+        f"{PLAIN_NOTHING} Try a longer range.",
+    )
+
+
+async def test_selectors_are_checked_under_the_filter(
+    monitoring_app, fake_prometheus, linked_project
+):
+    http, _ = monitoring_app
+    shop = linked_project
+    fake_prometheus.label_values["__name__"] = [REQUESTS]
+    selector = f'{REQUESTS}{{code=~"5.."}}'
+    body = prometheus_body(
+        shop.source_id,
+        shop.project_id,
+        [REQUESTS],
+        query=f"sum(rate({selector}[5m]))",
+        selectors=[selector],
+    )
+    answer(await http.post(WHY, json=body))
+    [older] = [q for q in fake_prometheus.requests if "end" in q.params]
+    assert older.params["match[]"] == [inject_promql(selector, FILTER)]
+    assert float(older.params["end"][0]) == pytest.approx(body["start"])
+
+
+async def test_why_empty_refuses_six_selectors(monitoring_app, fake_prometheus, linked_project):
+    assert why_empty.SELECTORS_LIST == (
+        "Send the selectors as a list of at most 5, each at most 2000 characters."
+    )
+    http, _ = monitoring_app
+    shop = linked_project
+    for selectors in (["up"] * 6, ["x" * 2001], [""]):
+        body = prometheus_body(shop.source_id, shop.project_id, ["up"], selectors=selectors)
+        r = await http.post(WHY, json=body)
+        assert refusal(r) == (422, "bad_request", why_empty.SELECTORS_LIST)
     assert fake_prometheus.requests == []
 
 

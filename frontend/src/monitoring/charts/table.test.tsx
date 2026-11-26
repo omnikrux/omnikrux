@@ -102,3 +102,27 @@ describe("table headers and cells", () => {
     expect(screen.getByText("5").getAttribute("title")).toBe("5");
   });
 });
+
+describe("the value column", () => {
+  const s = [
+    series("a", [1], { labels: { node: "n1", condition: "Ready" } }),
+    series("b", [1], { labels: { node: "n2", condition: "DiskPressure" } }),
+  ];
+  const headers = () => screen.getAllByRole("columnheader").map((h) => h.textContent?.trim());
+
+  it("a table without its value column shows only labels", () => {
+    render(<ChartView panel={panelOf("table", { valueColumn: false })} data={dataOf(s)} range={RANGE} animate={false} changeId={0} />);
+    expect(headers()).toEqual(["Node", "Condition"]);
+    const cells = screen.getAllByRole("row").slice(1).map((r) => [...r.children].map((c) => c.textContent));
+    expect(cells).toEqual([["n1", "Ready"], ["n2", "DiskPressure"]]);
+    expect(screen.queryByText("1")).toBeNull();
+  });
+
+  it("one query's column takes its legend", () => {
+    render(<ChartView panel={panelOf("table", {}, { queries: [query("A", "Containers")] })} data={dataOf(s)} range={RANGE} animate={false} changeId={0} />);
+    expect(headers()).toEqual(["Node", "Condition", "Containers"]);
+    cleanup();
+    render(<ChartView panel={panelOf("table", {}, { queries: [query("A", "  ")] })} data={dataOf(s)} range={RANGE} animate={false} changeId={0} />);
+    expect(headers()).toEqual(["Node", "Condition", "Value"]);
+  });
+});

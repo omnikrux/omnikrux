@@ -74,7 +74,12 @@ export function ChartTab({ panel, update, onRunNow }: { panel: PanelSpec; update
         <SelectRow label="Direction" value={panel.options.orientation} onChange={(orientation) => set({ orientation })}
           choices={[["horizontal", "Horizontal"], ["vertical", "Vertical"]] as const} />
       )}
-      {panel.type === "table" && <Columns columns={panel.options.columns} onChange={(columns) => set({ columns })} />}
+      {panel.type === "table" && (
+        <>
+          <Columns columns={panel.options.columns} onChange={(columns) => set({ columns })} />
+          <CheckRow label="Show the value column" checked={panel.options.valueColumn} onChange={(valueColumn) => set({ valueColumn })} />
+        </>
+      )}
       {panel.type === "logs" && (
         <>
           {panel.queries.some((q) => q.source.type !== "loki") && <p className={s.warning} role="note">{LOGS_NEED_LOKI}</p>}

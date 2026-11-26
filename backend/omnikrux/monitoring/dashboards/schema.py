@@ -485,7 +485,7 @@ _OPTION_KEYS = {
     "stat": (*_COMMON_KEYS, "calc", "sparkline"),
     "gauge": (*_COMMON_KEYS, "min", "max", "calc"),
     "bar": (*_COMMON_KEYS, "min", "legend", "orientation"),
-    "table": (*_COMMON_KEYS, "columns", "sort"),
+    "table": (*_COMMON_KEYS, "columns", "sort", "valueColumn"),
     "logs": ("limit", "wrap", "order"),
 }
 _CALCS = ("last", "mean", "max", "min", "sum")
@@ -535,6 +535,8 @@ def _options(w: _Walk, raw: object, path: str, kind: str) -> dict:
                 columns = [_text(w, c, _at(_at(path, "columns"), i)) for i, c in enumerate(items)]
         out["columns"] = columns
         out["sort"] = _table_sort(w, obj["sort"], _at(path, "sort")) if "sort" in obj else None
+        # False hides the value column (a table whose rows say it all); added in schema 1.
+        out["valueColumn"] = _opt_bool(w, obj, path, "valueColumn", True)
     else:
         out["limit"] = (
             _whole(

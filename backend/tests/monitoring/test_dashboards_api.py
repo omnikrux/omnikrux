@@ -570,3 +570,116 @@ async def test_copy_starts_at_the_given_variable_values(monitoring_app, linked_p
     )
     by_name = {v["name"]: v["default"] for v in again.json()["spec"]["variables"]}
     assert by_name["namespace"] == "all" and by_name["pod"] == ["p1"]
+
+
+# --- A copy into a project with several Prometheus sources (P1, G13) ---------------------------
+
+NODE_METRICS = ("node_cpu_seconds_total", "node_uname_info")
+DEAD = "http://127.0.0.1:1"
+
+
+async def _prometheus(http, url: str, name: str) -> str:
+    made = await http.post(
+        f"{API}/sources", json={"type": "prometheus", "reach": "url", "url": url, "name": name}
+    )
+    assert made.status_code == 201, made.text
+    return made.json()["id"]
+
+
+async def _project(http, name: str, source_ids: list[str]) -> str:
+    made = await http.post(
+        f"{API}/setup",
+        json={
+            "name": name,
+            "kind": "custom",
+            "sources": [{"source_id": s, "filter": ""} for s in source_ids],
+        },
+    )
+    assert made.status_code == 201, made.text
+    return made.json()["id"]
+
+
+def _prometheus_ids(spec: dict) -> set:
+    found = {v["source"]["id"] for v in spec["variables"] if v["source"]["type"] == "prometheus"}
+    for panel in spec["panels"]:
+        found |= {
+            q["source"]["id"] for q in panel["queries"] if q["source"]["type"] == "prometheus"
+        }
+    return found
+
+
+async def _copy(http, from_id: str, owner_id: str) -> dict:
+    r = await http.post(
+        f"{DASHBOARDS}/copy",
+        json={"from_id": from_id, "owner_kind": "project", "owner_id": owner_id},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["spec"]
+
+
+async def test_copying_node_health_into_a_two_prometheus_project_picks_node_exporter(
+    monitoring_app, fake_prometheus
+):
+    from tests.monitoring.fakes import serve_fake_prometheus
+
+    http, _ = monitoring_app
+    async with serve_fake_prometheus() as second, serve_fake_prometheus() as elsewhere:
+        for fake in (fake_prometheus, second, elsewhere):
+            fake.label_values_from_series = True
+        # The operator's Prometheus comes first and has no node-exporter; the second has it.
+        fake_prometheus.series = [{"__name__": "container_cpu_usage_seconds_total"}]
+        second.series = [{"__name__": n} for n in NODE_METRICS]
+        elsewhere.series = [{"__name__": n} for n in NODE_METRICS]
+        operator = await _prometheus(http, fake_prometheus.url, "Operator Prometheus")
+        plain = await _prometheus(http, second.url, "Prometheus")
+        other = await _prometheus(http, elsewhere.url, "Elsewhere")
+        dev = await _project(http, "Dev", [operator, plain])
+        home = await _project(http, "Home", [other])
+
+        # Node health saved in another project (its source can't be used in Dev).
+        node_health = (await http.get(f"{DASHBOARDS}/ready%3A{home}%3Anodes")).json()["spec"]
+        saved = await create(http, home, node_health | {"title": "Node health"})
+        assert _prometheus_ids(await _copy(http, saved["id"], dev)) == {plain}
+        # A copy whose ids were left null (as P1 found them) copied again in Dev.
+        stale = await create(http, dev, _nulled(node_health) | {"title": "Old node health"})
+        assert _prometheus_ids(await _copy(http, stale["id"], dev)) == {plain}
+        # The ready-made view itself.
+        assert _prometheus_ids(await _copy(http, f"ready:{dev}:nodes", dev)) == {plain}
+
+
+def _nulled(spec: dict) -> dict:
+    out = {**spec, "variables": [], "panels": []}
+    for v in spec["variables"]:
+        out["variables"].append(v | {"source": v["source"] | {"id": None}})
+    for p in spec["panels"]:
+        queries = [q | {"source": q["source"] | {"id": None}} for q in p["queries"]]
+        out["panels"].append(p | {"queries": queries})
+    return out
+
+
+async def test_copying_a_ready_view_never_stores_an_unproved_pick(monitoring_app, fake_prometheus):
+    from tests.monitoring.fakes import serve_fake_prometheus
+
+    http, _ = monitoring_app
+    async with serve_fake_prometheus() as second:
+        for fake in (fake_prometheus, second):
+            fake.label_values_from_series = True
+        fake_prometheus.series = [{"__name__": "container_cpu_usage_seconds_total"}]
+        second.series = [{"__name__": "kube_pod_info"}]
+        a = await _prometheus(http, fake_prometheus.url, "A prom")
+        b = await _prometheus(http, second.url, "B prom")
+        dead = await _prometheus(http, DEAD, "Gone prom")
+        # Neither holds node-exporter's metrics: the view falls back to a link no read proved.
+        neither = await _project(http, "Neither", [a, b])
+        view = (await http.get(f"{DASHBOARDS}/ready%3A{neither}%3Anodes")).json()["spec"]
+        assert _prometheus_ids(view) == {a}
+        assert _prometheus_ids(await _copy(http, f"ready:{neither}:nodes", neither)) == {None}
+        # The one that might hold them can't be read.
+        unread = await _project(http, "Unread", [a, dead])
+        assert _prometheus_ids(await _copy(http, f"ready:{unread}:nodes", unread)) == {None}
+        # One link, which lacks them: the copy reads the project's default.
+        single = await _project(http, "Single", [a])
+        assert _prometheus_ids(await _copy(http, f"ready:{single}:nodes", single)) == {None}
+        # Once the second holds them, a read proves it and the copy names it.
+        second.series = [{"__name__": "node_cpu_seconds_total"}, {"__name__": "node_uname_info"}]
+        assert _prometheus_ids(await _copy(http, f"ready:{neither}:nodes", neither)) == {b}

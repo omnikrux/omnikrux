@@ -55,6 +55,7 @@ from omnikrux.monitoring.dashboards.schema import (
     adapt_sources,
     panel_count,
 )
+from omnikrux.monitoring.dashboards.source_fill import fill_prometheus_ids
 from omnikrux.monitoring.dashboards.store import (
     MAX_TITLE,
     DashboardRecord,
@@ -77,6 +78,7 @@ from omnikrux.monitoring.dashboards.writes import (
     dashboard_record,
     name_taken,
     owner_details,
+    owner_gone,
     owner_of,
     reconcile_alerts,
     refuse_ready_made,
@@ -288,6 +290,14 @@ async def _ready_project(services: MonitoringServices, project_id: str) -> Proje
         return await services.projects.get(project_id)
     except UnknownProject:
         raise dashboard_gone() from None
+
+
+async def _owner_project(services: MonitoringServices, project_id: str) -> Project:
+    """The owner project of a copy; 404 `unknown_owner` when it went since it was read."""
+    try:
+        return await services.projects.get(project_id)
+    except UnknownProject:
+        raise owner_gone() from None
 
 
 async def _source_configs(services: MonitoringServices, project: Project) -> list[SourceConfig]:
@@ -546,10 +556,14 @@ def _apply_defaults(spec: dict, defaults: dict[str, str | list[str]] | None) -> 
 @router.post("/dashboards/copy", status_code=201, openapi_extra=_schema(DashboardCopyIn))
 async def copy_dashboard(request: Request) -> DashboardOut:
     """A copy of a dashboard for any owner, with the sources that owner can't use set to its own
-    first source of the type (`null`)."""
+    first source of the type (`null`). In a project that links several Prometheus sources, each
+    `null` Prometheus query and variable then names the one a read proved holds its metrics
+    (`fill_prometheus_ids`); a copy of a ready-made view keeps the view's Prometheus only where a
+    read proved it holds the view's metrics."""
     services = _services(request)
     body = await _body(request, DashboardCopyIn)
-    if parse_ready_id(body.from_id) is not None:
+    ready = parse_ready_id(body.from_id)
+    if ready is not None:
         _, _, spec = await _ready_document(services, body.from_id)
         source_title, base = spec["title"], spec["title"]  # a ready-made view isn't "a copy"
     else:
@@ -565,6 +579,15 @@ async def copy_dashboard(request: Request) -> DashboardOut:
     else:
         title = await services.dashboards.unique_title(owner.kind, owner.id, base)
     adapted = adapt_sources(spec, owner_kind=owner.kind, linked_source_ids=owner.linked)
+    if owner.kind == "project":
+        project = await _owner_project(services, owner.id)
+        adapted = await fill_prometheus_ids(
+            services,
+            project,
+            await _source_configs(services, project),
+            adapted,
+            ready_key=ready[1] if ready is not None else None,
+        )
     for panel in adapted.get("panels", []):
         if isinstance(panel, dict):
             panel["alert"] = None  # an alert is its panel's alone: a copy starts without one

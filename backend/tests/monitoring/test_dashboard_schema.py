@@ -53,6 +53,8 @@ REQUIRED_CASES = {
     "time_backwards",
     "wrong_types_everywhere",
     "too_many_panels",
+    "table_value_column_false_is_valid",
+    "table_value_column_no_is_refused",
 }
 
 

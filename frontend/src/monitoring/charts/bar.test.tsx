@@ -55,3 +55,21 @@ describe("bar panel", () => {
     expect(Number(n.getAttribute("width"))).toBeCloseTo(25);
   });
 });
+
+describe("percent bars", () => {
+  it("a percent bar at 8.88 % fills under a tenth of the track", () => {
+    const fills = () => [...document.querySelectorAll("rect")].filter((r) => r.getAttribute("class")?.includes("barFill"));
+    render(<ChartView panel={panelOf("bar", { unit: "percentunit" })} data={dataOf([series("n1", [0.0888]), series("n2", [0.05])])} range={RANGE} animate={false} changeId={0} />);
+    const [n1, n2] = fills();
+    expect(Number(n1.getAttribute("width"))).toBeCloseTo(8.88);
+    expect(Number(n1.getAttribute("width"))).toBeLessThan(10);
+    expect(Number(n2.getAttribute("width"))).toBeCloseTo(5);
+    expect(screen.getByText("8.88%")).toBeTruthy();
+    // Over 100 %, the scale grows with the value.
+    cleanup();
+    render(<ChartView panel={panelOf("bar", { unit: "percentunit" })} data={dataOf([series("a", [2]), series("b", [1])])} range={RANGE} animate={false} changeId={0} />);
+    const [a, b] = fills();
+    expect(Number(a.getAttribute("width"))).toBeCloseTo(100);
+    expect(Number(b.getAttribute("width"))).toBeCloseTo(50);
+  });
+});
