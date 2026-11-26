@@ -5,8 +5,8 @@ import { browseMetrics } from "../catalog/metrics";
 import type { BrowseMetric } from "../catalog/metrics";
 import type { Candidate } from "./candidates";
 import {
-  LEVEL_LABELS, STATUS_LABELS, UnwritableQuery, guessUnit, humanTitle, legendFor, writeLogQuery,
-  writeMetricQuery, writeVolumeQuery,
+  ERROR_LEVELS, ERROR_TEXT, SKIP_LOKI_QUERY_LOGS, STATUS_LABELS, UnwritableQuery, guessUnit, humanTitle, labelFilter,
+  legendFor, writeLogQuery, writeMetricQuery, writeVolumeQuery,
 } from "./writeQuery";
 import { curatedPanels } from "./suggest";
 
@@ -33,7 +33,6 @@ const ERROR_GROUP = SYNONYMS[0];
 const LATENCY_GROUP = SYNONYMS[1];
 const LOG_GROUP = SYNONYMS[8];
 const PERCENTILES: Record<string, number> = { p50: 0.5, p90: 0.9, p95: 0.95, p99: 0.99 };
-const ERROR_LINES = '|~ "(?i)(error|fatal|panic)"';
 
 type Kind = "rate" | "errors" | "quantile" | "value" | "volume" | "lines";
 const KIND_RANK: Record<Kind, number> = { rate: 0, errors: 1, quantile: 2, value: 3, volume: 4, lines: 5 };
@@ -52,7 +51,8 @@ export type FinderIndex = {
   tokenList: string[];
   labels: Map<string, number[]>;
   help: Map<string, number[]>;
-  levelLabel: string | null;
+  /** The field the lines carry their level in (the catalog's, read from the lines); null: none. */
+  levelField: string | null;
   /** The curated suggestions this catalog supports, with the words of their titles and metric names. */
   curated: { candidate: Candidate; words: string[] }[];
 };
@@ -83,11 +83,10 @@ export function buildFinderIndex(catalog: OwnerCatalog): FinderIndex {
       for (const t of [...splitName(s.name), ...splitName(v), s.name.toLowerCase(), v.toLowerCase()]) push(tokens, t, i);
     }
   }
-  const levelLabel = LEVEL_LABELS.find((l) => catalog.streams.some((s) => s.name === l)) ?? null;
   const curated = curatedPanels(catalog).map((candidate) => ({
     candidate, words: `${candidate.title} ${candidate.subtitle}`.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean),
   }));
-  return { entries, tokens, tokenList: [...tokens.keys()], labels, help, levelLabel, curated };
+  return { entries, tokens, tokenList: [...tokens.keys()], labels, help, levelField: catalog.levelField, curated };
 }
 
 function expand(w: string): Set<string> {
@@ -248,10 +247,13 @@ function write(index: FinderIndex, s: Scored, quantile: number): Candidate {
   const key = `${s.kind}:${e.label}=${e.value}`;
   const sel = writeLogQuery({ [e.label]: e.value }, []);
   if (s.kind === "lines") return { key, title: s.title, subtitle, panelType: "logs", expr: sel, unit: "none", ...base };
+  const f = index.levelField;
   if (s.kind === "errors") {
-    return { key, title: s.title, subtitle, panelType: "logs", expr: `${sel} ${ERROR_LINES}`, unit: "none", ...base };
+    // The level field when the lines carry one, else the level words in them.
+    const expr = f ? `${sel} ${labelFilter(f, ERROR_LEVELS)}` : `${sel} ${SKIP_LOKI_QUERY_LOGS} ${ERROR_TEXT}`;
+    return { key, title: s.title, subtitle, panelType: "logs", expr, unit: "none", ...base };
   }
-  const level = index.levelLabel !== e.label ? index.levelLabel : null;
+  const level = f !== e.label ? f : null;
   return {
     key, title: s.title, subtitle, panelType: "timeseries", expr: writeVolumeQuery(sel, level), unit: "short", ...base,
   };

@@ -6,16 +6,14 @@ import { browseMetrics } from "../catalog/metrics";
 import type { BrowseMetric } from "../catalog/metrics";
 import type { Candidate } from "./candidates";
 import {
-  LEVEL_LABELS, SPLIT_LABELS, STATUS_LABELS, STREAM_LABELS, UnwritableQuery, legendFor, selectorText, writeLogQuery,
-  writeMetricQuery, writeVolumeQuery,
+  ERROR_LEVELS, ERROR_TEXT, SKIP_LOKI_QUERY_LOGS, SKIPPED_DESCRIPTION, SPLIT_LABELS, STATUS_LABELS, STREAM_LABELS,
+  UnwritableQuery, labelFilter, legendFor, selectorText, writeLogQuery, writeMetricQuery, writeVolumeQuery,
 } from "./writeQuery";
 
 export const MAX_SUGGESTIONS = 8;
 
 const REQUEST_NAME = /(^|_)requests?_total$/;
 const SPRING_REQUESTS = "http_server_requests_seconds_count";
-const ERROR_LINES = '|~ "(?i)(error|fatal|panic)"';
-const ERROR_LEVELS = "(?i)(error|err|fatal|critical|crit)";
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 function requestRank(name: string): number {
@@ -149,32 +147,42 @@ const PROMETHEUS_RULES: Make[] = [
   },
 ];
 
+// The level field is the one the catalog read from the lines (`levelField`), never a label Loki
+// lists for its streams; without one, the level words of the lines are searched.
 const LOKI_RULES: Make[] = [
-  // logVolume
+  // recentLogs
   (_by, _all, catalog) => {
     const l = lokiLabel(catalog);
     if (!l) return null;
-    const level = LEVEL_LABELS.find((x) => catalog.streams.some((s) => s.name === x));
-    const v = level ?? l.name;
-    return named({
-      key: "logVolume", title: level ? "Log volume by level" : `Log volume by ${l.name}`,
-      subtitle: level ? `Loki · ${l.name} by level` : `Loki · by ${l.name}`, panelType: "timeseries",
-      expr: writeVolumeQuery(writeLogQuery({}, [l]), v), sourceType: "loki", sourceId: l.sourceId, unit: "short",
-      legend: "", options: { style: "stacked" },
-    });
+    return {
+      key: "recentLogs", title: "Recent log lines", subtitle: `Loki · newest lines by ${l.name}, without Loki's query logs`,
+      panelType: "logs", expr: `${writeLogQuery({}, [l])} ${SKIP_LOKI_QUERY_LOGS}`, sourceType: "loki", sourceId: l.sourceId,
+      unit: "none", legend: "", options: { limit: 200 }, description: SKIPPED_DESCRIPTION,
+    };
   },
   // errorLogs
   (_by, _all, catalog) => {
     const l = lokiLabel(catalog);
     if (!l) return null;
-    // A level label says it best; without one, the lines are searched for the words.
-    const level = LEVEL_LABELS.find((x) => x !== l.name && catalog.streams.some((s) => s.name === x));
-    const expr = level
-      ? writeLogQuery({}, [l], [{ label: level, op: "=~", value: ERROR_LEVELS }])
-      : `${writeLogQuery({}, [l])} ${ERROR_LINES}`;
+    const f = catalog.levelField;
+    const sel = writeLogQuery({}, [l]);
+    return {
+      key: "errorLogs", title: "Error log lines",
+      subtitle: f ? `Loki · ${f} is error, err, fatal, critical or crit` : "Loki · lines whose level reads error, err, fatal, critical or crit",
+      panelType: "logs", expr: f ? `${sel} ${labelFilter(f, ERROR_LEVELS)}` : `${sel} ${SKIP_LOKI_QUERY_LOGS} ${ERROR_TEXT}`,
+      sourceType: "loki", sourceId: l.sourceId, unit: "none", legend: "", options: { limit: 100 },
+    };
+  },
+  // logVolume
+  (_by, _all, catalog) => {
+    const l = lokiLabel(catalog);
+    if (!l) return null;
+    const f = catalog.levelField;
     return named({
-      key: "errorLogs", title: "Error log lines", subtitle: level ? `Loki · ${level} is error, fatal or critical` : 'Loki · |~ "error"',
-      panelType: "logs", expr, sourceType: "loki", sourceId: l.sourceId, unit: "none", legend: "", options: { limit: 100 },
+      key: "logVolume", title: f ? "Log volume by level" : `Log volume by ${l.name}`,
+      subtitle: f ? `Loki · ${l.name} by ${f}` : `Loki · by ${l.name}`, panelType: "timeseries",
+      expr: writeVolumeQuery(writeLogQuery({}, [l]), f ?? l.name), sourceType: "loki", sourceId: l.sourceId, unit: "short",
+      legend: "", options: { style: "stacked" },
     });
   },
 ];

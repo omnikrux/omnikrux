@@ -78,7 +78,7 @@ export interface ReadyMadeOut {
   notes: string[];
   checked: boolean;
   check_message: string | null;
-  /** The Prometheus a Prometheus view reads (the one that holds its metrics); null for the Logs overview. */
+  /** The source a view reads: a Prometheus view's (the one that holds its metrics), the Logs overview's Loki. */
   source_name: string | null;
 }
 

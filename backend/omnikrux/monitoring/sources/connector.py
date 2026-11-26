@@ -128,6 +128,8 @@ class SourceCatalog:
     labels: tuple[str, ...]
     streams: tuple[StreamLabel, ...]
     notes: tuple[str, ...]
+    # A Loki's level field, read from its newest lines (`loki.level_field_of`); None otherwise.
+    level_field: str | None = None
 
 
 @dataclass(frozen=True)

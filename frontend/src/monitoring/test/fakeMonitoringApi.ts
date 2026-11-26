@@ -492,7 +492,10 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
     }
     if (is("GET", "projects", null, "catalog")) {
       const found = state.catalogs[b];
-      return found && project(b) ? json(found) : queryError(404, "not_found", QUERY_PROJECT_GONE);
+      // A seeded source without a level field has none, as the server says.
+      return found && project(b)
+        ? json({ ...found, sources: found.sources.map((src) => ({ ...src, level_field: src.level_field ?? null })) })
+        : queryError(404, "not_found", QUERY_PROJECT_GONE);
     }
     if (is("POST", "query", "batch")) {
       const items = (body as Obj).queries;

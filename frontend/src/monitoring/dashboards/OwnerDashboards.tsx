@@ -70,8 +70,8 @@ function DashboardRow({ d, onOpen }: { d: DashboardSummaryOut; onOpen(id: string
 }
 
 /** A project's ready-made views: what each shows, what its sources lack, and Copy to edit. */
-function ReadyMadeViews({ projectId, readyMade, opener, onOpen, downCluster, manyPrometheus }: {
-  projectId: string; readyMade: boolean; opener: Opener; onOpen(id: string, newTab: boolean): void; downCluster: string | null; manyPrometheus: boolean;
+function ReadyMadeViews({ projectId, readyMade, opener, onOpen, downCluster, manySources }: {
+  projectId: string; readyMade: boolean; opener: Opener; onOpen(id: string, newTab: boolean): void; downCluster: string | null; manySources: boolean;
 }) {
   // Under the page's one cluster line, a reason that is that cluster's (the server's words
   // `Can't reach {cluster}, so …`, also inside a note) is said once per view as Can't be checked now.
@@ -92,7 +92,7 @@ function ReadyMadeViews({ projectId, readyMade, opener, onOpen, downCluster, man
               <div className={s.readyText}>
                 <button type="button" className={s.readyTitle} onClick={(e) => onOpen(r.id, toNewTab(e))}>{r.title}</button>
                 {r.description && <p className={s.description}>{r.description}</p>}
-                {manyPrometheus && r.source_name && <p className={s.reads}>{`Reads ${r.source_name}.`}</p>}
+                {manySources && r.source_name && <p className={s.reads}>{`Reads ${r.source_name}.`}</p>}
                 {r.notes.filter((n) => !byDownCluster(n)).map((n) => <p key={n} className={s.readyNote}>{n}</p>)}
                 {downCluster !== null && ((!r.checked && r.check_message) || r.notes.some(byDownCluster))
                   ? <p className={s.readyNote}>{CANT_CHECK}</p>
@@ -111,7 +111,7 @@ function ReadyMadeViews({ projectId, readyMade, opener, onOpen, downCluster, man
   );
 }
 
-export function OwnerDashboards({ owner, tabId, nav, openInNewTab, readyMade = false, downCluster = null, manyPrometheus = false }: {
+export function OwnerDashboards({ owner, tabId, nav, openInNewTab, readyMade = false, downCluster = null, manySources = false }: {
   owner: Owner;
   /** The tab the page is in: a dashboard made here opens in it (or a new one when it holds unsaved edits). */
   tabId: string;
@@ -121,8 +121,8 @@ export function OwnerDashboards({ owner, tabId, nav, openInNewTab, readyMade = f
   readyMade?: boolean;
   /** The cluster every failing source can't reach, which the project page says once: a view doesn't say why again. */
   downCluster?: string | null;
-  /** The project links two or more Prometheus sources: each ready-made view says which one it reads. */
-  manyPrometheus?: boolean;
+  /** The project links two or more Prometheus or Loki sources: each ready-made view says which one it reads. */
+  manySources?: boolean;
 }) {
   const list = useOwnerDashboards(owner);
   const [creating, setCreating] = useState(false);
@@ -154,7 +154,7 @@ export function OwnerDashboards({ owner, tabId, nav, openInNewTab, readyMade = f
           {list.data.map((d) => <DashboardRow key={d.id} d={d} onOpen={open} />)}
         </ul>
       )}
-      {owner.kind === "project" && <ReadyMadeViews projectId={owner.id} readyMade={readyMade} opener={opener} onOpen={open} downCluster={downCluster} manyPrometheus={manyPrometheus} />}
+      {owner.kind === "project" && <ReadyMadeViews projectId={owner.id} readyMade={readyMade} opener={opener} onOpen={open} downCluster={downCluster} manySources={manySources} />}
       {creating && (
         <NewDashboardDialog owner={owner} restoreFocusTo={newButton} onCancel={() => setCreating(false)}
           onCreated={(out) => { setCreating(false); openMade(out, { edit: true }, opener); }} />

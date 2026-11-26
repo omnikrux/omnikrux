@@ -32,8 +32,10 @@ export interface ChartViewProps {
   marks?: ChartMark[];
   /** Time series only (Explore): the run's step in seconds, which a chosen window snaps to. */
   step?: number;
-  /** Logs only (Explore): each line's tone for a level column; dashboards pass none. */
+  /** Logs only: each line's tone for the level column (default: its level label, else its words). */
   lineTone?: (line: ChartLogLine) => ChartMark["tone"];
+  /** Logs only (Explore): the list's content height in px, measured, each time it changes. */
+  onContentHeight?: (px: number) => void;
   /** Logs only (Explore): the key that brings the keyboard to the list (`aria-keyshortcuts`). */
   listKeyshortcuts?: string;
   /**
@@ -62,7 +64,7 @@ function usePanelBand(panel: PanelSpec): AlertBand | null {
 const NO_LOGS: ChartLogLine[] = [];
 
 export default function ChartView({
-  panel, data, range, animate, changeId, selection, onSelect, marks, step, lineTone, listKeyshortcuts, alert,
+  panel, data, range, animate, changeId, selection, onSelect, marks, step, lineTone, listKeyshortcuts, alert, onContentHeight,
 }: ChartViewProps) {
   // A panel that couldn't answer draws nothing, whatever its type: never the old answer.
   const answered = data.state !== "unreachable" && data.state !== "error" && data.state !== "noQuery";
@@ -84,6 +86,9 @@ export default function ChartView({
     case "table":
       return <TableChart panel={panel} series={series} />;
     case "logs":
-      return <LogsChart panel={panel} logs={answered ? data.logs : NO_LOGS} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} />;
+      return (
+        <LogsChart panel={panel} logs={answered ? data.logs : NO_LOGS} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts}
+          onContentHeight={onContentHeight} />
+      );
   }
 }

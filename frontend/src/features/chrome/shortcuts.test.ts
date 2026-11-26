@@ -209,11 +209,25 @@ describe("shortcut registry", () => {
       ["exploreLogs", ["l"], "Go to the log lines"],
       ["exploreTime", ["t"], "Pick the time range"],
       ["exploreRun", ["Ctrl Enter"], "In the query: run it now"],
+      ["exploreEnter", ["Enter"], "In the query: run it (Shift+Enter starts a new line)"],
       ["exploreAdd", ["a"], "Add the query to a dashboard"],
       ["exploreWindow", ["Shift ← →"], "On the chart: select a time window for the log lines"],
       ["exploreShowAll", ["Esc"], "On the chart: show all log lines again"],
     ]);
     expect(keysFor("exploreRun", true)).toEqual(["⌘ Enter"]);
+  });
+
+  it("exploreEnter is listed in Explore's keys", () => {
+    const explore = allGroups(undefined, "monitoring").find(([t]) => t === "Explore")![1];
+    expect(explore.find((s) => s.id === "exploreEnter")).toMatchObject({
+      scope: "explore", keys: ["Enter"], label: "In the query: run it (Shift+Enter starts a new line)",
+    });
+    expect(keysFor("exploreEnter", true)).toEqual(["Enter"]);
+    expect(pressed("exploreEnter", { ...base, key: "Enter" })).toBe(true);
+    // Ctrl+Enter stays exploreRun's.
+    expect(pressed("exploreEnter", { ...base, key: "Enter", ctrlKey: true })).toBe(false);
+    expect(pressed("exploreRun", { ...base, key: "Enter", ctrlKey: true })).toBe(true);
+    expect(allGroups().flatMap(([, s]) => s).some((s) => s.id === "exploreEnter")).toBe(false);
   });
 
   it("the help sheet lists undo and duplicate", () => {

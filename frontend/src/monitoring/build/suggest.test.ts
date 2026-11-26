@@ -7,11 +7,14 @@ import { candidatePanel } from "./candidates";
 import { buildFinderIndex, findPanels } from "./finder";
 import { MAX_SUGGESTIONS, pickRequestCounter, suggestPanels, suggestionsHeading } from "./suggest";
 import { CAT, KIND, catalog, counter, family, gauge, streamOf } from "./testCatalogs";
+import { ERROR_LEVELS, ERROR_TEXT, SKIPPED_DESCRIPTION, SKIP_LOKI_QUERY_LOGS } from "./writeQuery";
+
+const LOGS_ONLY = (expr: string) => !/\{[^}]*\b(level|detected_level|severity|lvl)\s*=/.test(expr);
 
 describe("suggestPanels", () => {
   it("suggestions appear only when their metrics exist", () => {
     expect(suggestPanels(CAT).map((c) => c.key)).toEqual([
-      "requestRate", "errorRate", "latencyP95", "podRestarts", "memoryByPod", "logVolume", "errorLogs",
+      "requestRate", "errorRate", "latencyP95", "podRestarts", "memoryByPod", "recentLogs", "errorLogs", "logVolume",
     ]);
     expect(suggestPanels(catalog([gauge("up", ["job"])], [])).map((c) => c.key)).toEqual(["targetsDown"]);
     expect(suggestPanels(catalog([]))).toEqual([]);
@@ -27,9 +30,11 @@ describe("suggestPanels", () => {
       "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[$__rate_interval])))",
     );
     expect(s.podRestarts).toBe("topk(5, sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[1h])))");
-    expect(s.logVolume).toBe('sum by (level) (count_over_time({app=~".+"}[$__interval]))');
+    // CAT's streams name `level`, but no level field was read from its lines: the text is searched.
+    expect(s.logVolume).toBe('sum by (app) (count_over_time({app=~".+"}[$__interval]))');
     expect(s.memoryByPod).toBe('topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{container!=""}))');
-    expect(s.errorLogs).toBe('{app=~".+",level=~"(?i)(error|err|fatal|critical|crit)"}');
+    expect(s.errorLogs).toBe(`{app=~".+"} ${SKIP_LOKI_QUERY_LOGS} ${ERROR_TEXT}`);
+    expect(s.recentLogs).toBe(`{app=~".+"} ${SKIP_LOKI_QUERY_LOGS}`);
   });
 
   it("the kind cluster's catalog gives the walkthrough's suggestions", () => {
@@ -40,15 +45,16 @@ describe("suggestPanels", () => {
     expect(s.find((c) => c.key === "cpuByPod")!.expr).toBe(
       'topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!=""}[$__rate_interval])))',
     );
-    expect(s.find((c) => c.key === "nodeCpu")).toMatchObject({
+    // With Loki the log suggestions take the last three places; without it, Node CPU busy and
+    // Targets down are offered.
+    expect(s.find((c) => c.key === "targetsDown")).toBeUndefined();
+    const promOnly = suggestPanels(catalog(KIND.metrics));
+    expect(promOnly.find((c) => c.key === "nodeCpu")).toMatchObject({
       title: "Node CPU busy",
       expr: '1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[$__rate_interval]))',
     });
-    // With Loki the log suggestions take the last two places; without it, Targets down is offered.
-    expect(s.find((c) => c.key === "targetsDown")).toBeUndefined();
-    const promOnly = suggestPanels(catalog(KIND.metrics));
     expect(promOnly.find((c) => c.key === "targetsDown")!.expr).toBe("count(up == 0) or vector(0)");
-    expect(s.find((c) => c.key === "logVolume")!.expr).toBe('sum by (level) (count_over_time({job=~".+"}[$__interval]))');
+    expect(s.find((c) => c.key === "logVolume")!.expr).toBe('sum by (job) (count_over_time({job=~".+"}[$__interval]))');
     expect(s.length).toBeLessThanOrEqual(MAX_SUGGESTIONS);
   });
 
@@ -60,10 +66,11 @@ describe("suggestPanels", () => {
   });
 
   it("the Loki label follows the stream label order", () => {
+    const volume = (c: ReturnType<typeof catalog>) => suggestPanels(c).find((x) => x.key === "logVolume")!;
     const c = catalog([], [streamOf("job", ["x"]), streamOf("namespace", ["y"]), streamOf("zed", ["z"])]);
-    expect(suggestPanels(c)[0].expr).toBe('sum by (namespace) (count_over_time({namespace=~".+"}[$__interval]))');
+    expect(volume(c).expr).toBe('sum by (namespace) (count_over_time({namespace=~".+"}[$__interval]))');
     const only = catalog([], [streamOf("zed", ["z"])]);
-    expect(suggestPanels(only)[0]).toMatchObject({ title: "Log volume by zed", subtitle: "Loki · by zed" });
+    expect(volume(only)).toMatchObject({ title: "Log volume by zed", subtitle: "Loki · by zed" });
   });
 
   it("the request counter prefers http_requests_total, then most series", () => {
@@ -100,15 +107,15 @@ describe("suggestPanels", () => {
     expect(suggestPanels(catalog(every)).map((c) => c.key)).toEqual([
       "requestRate", "errorRate", "latencyP95", "podRestarts", "cpuByPod", "memoryByPod", "nodeCpu", "targetsDown",
     ]);
-    // With Loki streams: six Prometheus ones, then both log suggestions.
+    // With Loki streams: five Prometheus ones, then the three log suggestions.
     const both = suggestPanels(catalog(every, [streamOf("k8s_namespace_name", ["shop"])]));
     expect(both.map((c) => c.key)).toEqual([
-      "requestRate", "errorRate", "latencyP95", "podRestarts", "cpuByPod", "memoryByPod", "logVolume", "errorLogs",
+      "requestRate", "errorRate", "latencyP95", "podRestarts", "cpuByPod", "recentLogs", "errorLogs", "logVolume",
     ]);
     expect(both).toHaveLength(MAX_SUGGESTIONS);
-    // Without a level label the error lines are found by their words.
-    expect(both.at(-1)).toMatchObject({
-      expr: '{k8s_namespace_name=~".+"} |~ "(?i)(error|fatal|panic)"', subtitle: 'Loki · |~ "error"', sourceType: "loki",
+    // Without a level field the error lines are found by the level words in them.
+    expect(both.find((c) => c.key === "errorLogs")).toMatchObject({
+      expr: `{k8s_namespace_name=~".+"} ${SKIP_LOKI_QUERY_LOGS} ${ERROR_TEXT}`, sourceType: "loki",
     });
   });
 
@@ -117,17 +124,60 @@ describe("suggestPanels", () => {
       streamOf("app", ["a"]), streamOf("k8s_container_name", ["c"]), streamOf("k8s_namespace_name", ["shop"]),
       streamOf("k8s_pod_name", ["p"]), streamOf("level", ["error"]), streamOf("namespace", ["old"]), streamOf("service_name", ["s"]),
     ]);
-    const s = Object.fromEntries(suggestPanels(otel).map((c) => [c.key, c]));
-    expect(s.logVolume.expr).toBe('sum by (level) (count_over_time({k8s_namespace_name=~".+"}[$__interval]))');
-    expect(s.errorLogs).toMatchObject({
-      expr: '{k8s_namespace_name=~".+",level=~"(?i)(error|err|fatal|critical|crit)"}',
-      subtitle: "Loki · level is error, fatal or critical",
-    });
+    const s = Object.fromEntries(suggestPanels({ ...otel, levelField: "detected_level" }).map((c) => [c.key, c]));
+    expect(s.logVolume.expr).toBe('sum by (detected_level) (count_over_time({k8s_namespace_name=~".+"}[$__interval]))');
+    expect(s.errorLogs.expr).toBe(`{k8s_namespace_name=~".+"} | detected_level=~"${ERROR_LEVELS}"`);
     // The classic set, then the container labels.
+    const volume = (c: ReturnType<typeof catalog>) => suggestPanels(c).find((x) => x.key === "logVolume")!.expr;
     const classic = catalog([], [streamOf("container", ["c"]), streamOf("k8s_container_name", ["c"]), streamOf("service_name", ["s"])]);
-    expect(suggestPanels(classic)[0].expr).toBe('sum by (service_name) (count_over_time({service_name=~".+"}[$__interval]))');
+    expect(volume(classic)).toBe('sum by (service_name) (count_over_time({service_name=~".+"}[$__interval]))');
     const containers = catalog([], [streamOf("container", ["c"]), streamOf("k8s_container_name", ["c"])]);
-    expect(suggestPanels(containers)[0].expr).toBe('sum by (k8s_container_name) (count_over_time({k8s_container_name=~".+"}[$__interval]))');
+    expect(volume(containers)).toBe('sum by (k8s_container_name) (count_over_time({k8s_container_name=~".+"}[$__interval]))');
+  });
+
+  it("log suggestions use the catalog's level field, never a union label", () => {
+    // `level` is a stream label on a few old streams; the lines themselves carry `detected_level`.
+    const union = catalog([], [streamOf("k8s_namespace_name", ["shop"]), streamOf("level", ["error", "info"])]);
+    const s = Object.fromEntries(suggestPanels({ ...union, levelField: "detected_level" }).map((c) => [c.key, c]));
+    expect(s.logVolume).toMatchObject({
+      title: "Log volume by level", subtitle: "Loki · k8s_namespace_name by detected_level",
+      expr: 'sum by (detected_level) (count_over_time({k8s_namespace_name=~".+"}[$__interval]))',
+    });
+    expect(s.errorLogs).toMatchObject({
+      title: "Error log lines", subtitle: "Loki · detected_level is error, err, fatal, critical or crit",
+      expr: '{k8s_namespace_name=~".+"} | detected_level=~"(?i)(error|err|fatal|critical|crit)"', panelType: "logs",
+    });
+    for (const c of Object.values(s)) expect(LOGS_ONLY(c.expr), c.expr).toBe(true);
+    const plain = suggestPanels(union);
+    for (const c of plain) expect(LOGS_ONLY(c.expr), c.expr).toBe(true);
+  });
+
+  it("without a level field error lines search the level text", () => {
+    const union = catalog([], [streamOf("k8s_namespace_name", ["shop"]), streamOf("level", ["error"])]);
+    const s = Object.fromEntries(suggestPanels(union).map((c) => [c.key, c]));
+    expect(s.errorLogs).toMatchObject({
+      title: "Error log lines", subtitle: "Loki · lines whose level reads error, err, fatal, critical or crit",
+      expr: `{k8s_namespace_name=~".+"} ${SKIP_LOKI_QUERY_LOGS} ${ERROR_TEXT}`,
+    });
+    expect(s.logVolume).toMatchObject({
+      title: "Log volume by k8s_namespace_name", subtitle: "Loki · by k8s_namespace_name",
+      expr: 'sum by (k8s_namespace_name) (count_over_time({k8s_namespace_name=~".+"}[$__interval]))',
+    });
+  });
+
+  it("recent log lines comes first among the log suggestions", () => {
+    const logs = suggestPanels(catalog([], [streamOf("k8s_namespace_name", ["shop"])]));
+    expect(logs.map((c) => c.key)).toEqual(["recentLogs", "errorLogs", "logVolume"]);
+    expect(logs[0]).toMatchObject({
+      title: "Recent log lines", subtitle: "Loki · newest lines by k8s_namespace_name, without Loki's query logs",
+      panelType: "logs", sourceType: "loki", expr: `{k8s_namespace_name=~".+"} ${SKIP_LOKI_QUERY_LOGS}`, options: { limit: 200 },
+    });
+    // The panel it adds says which lines it leaves out, in the ready-made view's words.
+    expect(SKIPPED_DESCRIPTION).toBe(
+      "The newest lines, without lines that contain query_hash=, query_type= or get or create table (Loki's own query logs).",
+    );
+    expect(candidatePanel(logs[0], "p-1", "project")).toMatchObject({ description: SKIPPED_DESCRIPTION, options: { limit: 200 } });
+    expect(candidatePanel(logs[1], "p-1", "project").description).toBe("");
   });
 });
 
@@ -168,11 +218,11 @@ describe("candidatePanel", () => {
 
 describe("suggestion legends", () => {
   it("legends name the grouping labels, never the query", () => {
-    const s = Object.fromEntries(suggestPanels(catalog([
+    const s = Object.fromEntries(suggestPanels({ ...catalog([
       counter("http_requests_total", ["route", "status"]),
       family("http_request_duration_seconds", "histogram", ["route"]),
       gauge("container_memory_working_set_bytes", ["namespace", "pod", "container"]),
-    ], [streamOf("level", ["error"]), streamOf("app", ["a"])])).map((c) => [c.key, c]));
+    ], [streamOf("level", ["error"]), streamOf("app", ["a"])]), levelField: "level" }).map((c) => [c.key, c]));
     expect(s.requestRate.legend).toBe("{{route}}");
     expect(s.errorRate.legend).toBe("Error rate");
     expect(s.latencyP95.legend).toBe("p95 latency");

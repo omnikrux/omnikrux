@@ -433,11 +433,14 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   // An emptied field (or one of only spaces) follows the chips again.
   const editLogs = (text: string) => setLogsText(text.trim() === "" ? null : text);
   const linesText = logsMode ? expr : fieldText;
-  const metricQuery = !holding && linesText.trim() !== "" && isLogQlMetric(linesText);
-  // A held text lists nothing either (P24).
-  const linesQuery = metricQuery || holding ? "" : linesText;
-  // A text that can't run never has its selector named: the section says only what is wrong with it.
-  const selector = linesQuery.trim() === "" || !runnable(linesQuery) ? null : (logSelector(linesQuery) ?? linesQuery.trim());
+  // Only a held query in the Loki source's own field lists nothing (P24); under a Prometheus source
+  // the Log lines box holds LogQL of its own, and runs the text it shows (Q15).
+  const heldLines = holding && logsMode;
+  const metricQuery = !heldLines && linesText.trim() !== "" && isLogQlMetric(linesText);
+  const linesQuery = metricQuery || heldLines ? "" : linesText;
+  // A text that can't run is never named: the section says only what is wrong with it. Else the
+  // whole text that runs is named, line filters and all.
+  const linesNamed = linesQuery.trim() === "" || !runnable(linesQuery) ? null : linesQuery.trim();
   // The lines' whole range stays put while only the metric text changes; a new lines text, place or
   // explicit run reads "now" again, so the lines always cover the time their label names.
   const linesRange = useMemo(
@@ -496,7 +499,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   };
   // No Loki in the project: no section and no ticks.
   const linesShown = projectOut !== null && linesSource !== null;
-  const linesOn = linesShown && selector !== null;
+  const linesOn = linesShown && linesNamed !== null;
   const marks = useMemo(
     () => (linesShown && lines.marksFor === linesFor ? logMarks(lines.marks) : []),
     [linesShown, lines.marksFor, lines.marks, linesFor],
@@ -754,7 +757,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               <LinkedLogs ref={linesBox} headingRef={linesHeading} showAllRef={showAll}
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
                 field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown}
-                selector={selector} metricQuery={metricQuery} state={lines} current={linesCurrent}
+                query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
                 window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} />
             )}
           </div>

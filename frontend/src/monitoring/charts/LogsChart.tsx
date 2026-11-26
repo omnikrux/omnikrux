@@ -1,12 +1,14 @@
-// Logs panel: lines with their local time, newest first by default, virtualized (wrapped lines are
-// measured). Up and Down move between lines; Enter shows a line's labels. The active line is
-// tracked by its key, so a refresh that shifts the list keeps focus on the same line.
+// Logs panel: lines with their local time (and date, when not today), each with a level dot, newest
+// first by default, virtualized (wrapped lines are measured). Up and Down move between lines; Enter
+// shows a line's labels. The active line is tracked by its key, so a refresh that shifts the list
+// keeps focus on the same line. A narrow panel puts time, dot and stream on a line of their own and
+// the text, wrapped, under them.
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import type { ChartLogLine } from "../dashboards/runPanel";
-import { lineTag, TAG_KEYS } from "../explore/logLinks";
+import { lineTag, lineTone as levelTone, TAG_KEYS } from "../explore/logLinks";
 import type { PanelSpec } from "../dashboards/schema";
 import styles from "./Charts.module.css";
 
@@ -14,13 +16,22 @@ type LogsPanel = Extract<PanelSpec, { type: "logs" }>;
 
 const ROW = 22;
 const OVERSCAN = 8;
+/** Under this width (px) a row stacks its time over its text. */
+const NARROW = 480;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (n: number, width = 2) => String(n).padStart(width, "0");
 
-/** `HH:MM:SS.mmm` in the browser's time zone, from nanoseconds as text. */
-export function logTime(ts: string): string {
+/**
+ * `HH:MM:SS.mmm` in the browser's time zone, from nanoseconds as text; a line from another day than
+ * `now`'s starts with its date (`24 Nov 12:04:48.882`).
+ */
+export function logTime(ts: string, now = Date.now()): string {
   const ms = ts.length > 6 ? Number(ts.slice(0, -6)) : 0;
   const d = new Date(ms);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+  const today = new Date(now);
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+  const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+  return sameDay ? time : `${d.getDate()} ${MONTHS[d.getMonth()]} ${time}`;
 }
 
 function byTime(a: ChartLogLine, b: ChartLogLine): number {
@@ -32,13 +43,18 @@ export type LineTone = "error" | "warn" | "info";
 export interface LogsChartProps {
   panel: LogsPanel;
   logs: ChartLogLine[];
-  /** Explore: each line's tone, shown as a level column (a dot, the tone as text for screen readers). */
+  /**
+   * Each line's tone, shown as a level column (a dot, the tone as text for screen readers). By
+   * default its level label decides, else the words in it.
+   */
   lineTone?: (line: ChartLogLine) => LineTone;
   /** Explore: the key that brings the keyboard to the list. */
   listKeyshortcuts?: string;
+  /** The list's content height in px (its rows, measured), each time it changes. */
+  onContentHeight?: (px: number) => void;
 }
 
-export default function LogsChart({ panel, logs, lineTone, listKeyshortcuts }: LogsChartProps) {
+export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight }: LogsChartProps) {
   const order = panel.options.order;
   const lines = useMemo(() => {
     const sorted = [...logs].sort(byTime);
@@ -46,12 +62,31 @@ export default function LogsChart({ panel, logs, lineTone, listKeyshortcuts }: L
   }, [logs, order]);
   if (lines.length === 0) return null;
   // Its own component, so the virtualizer binds to a fresh scroll box after an empty answer.
-  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} />;
+  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} />;
 }
 
-function LogList({ panel, lines, lineTone, listKeyshortcuts }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts">) {
+/** Whether the list is narrower than `NARROW`, read on mount and whenever its width changes. */
+function useNarrow(ref: RefObject<HTMLDivElement | null>): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setNarrow(el.clientWidth > 0 && el.clientWidth < NARROW);
+    read();
+    if (typeof ResizeObserver !== "function") return;
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref]);
+  return narrow;
+}
+
+function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight">) {
   const { wrap } = panel.options;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(scrollRef);
+  // A narrow row wraps its text under the time: its height is measured, as with Wrap lines.
+  const measured = wrap || narrow;
   const rowRefs = useRef(new Map<string, HTMLElement>());
   const focusPending = useRef(false);
   const focusWithin = useRef(false);
@@ -91,14 +126,17 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts }: { panel: LogsPane
     overscan: OVERSCAN,
     rangeExtractor,
   });
-  // Switching wrap changes every row's height: forget the measured ones (not on the first draw).
-  const firstWrap = useRef(wrap);
+  // Switching wrap (or the width past `NARROW`) changes every row's height: forget the measured
+  // ones (not on the first draw).
+  const firstMeasured = useRef(measured);
   useEffect(() => {
-    if (firstWrap.current !== wrap) {
-      firstWrap.current = wrap;
+    if (firstMeasured.current !== measured) {
+      firstMeasured.current = measured;
       virtualizer.measure();
     }
-  }, [virtualizer, wrap]);
+  }, [virtualizer, measured]);
+  const total = virtualizer.getTotalSize();
+  useEffect(() => { onContentHeight?.(total); }, [onContentHeight, total]);
 
   // The focused line left the list (it rolled off): focus its neighbour, never the page.
   useLayoutEffect(() => {
@@ -167,7 +205,7 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts }: { panel: LogsPane
         onFocus={() => { focusWithin.current = true; }}
         onBlur={(e) => { if (e.target.isConnected) focusWithin.current = false; }}
       >
-        <div className={styles.logSpace} style={{ height: virtualizer.getTotalSize() }}>
+        <div className={styles.logSpace} style={{ height: total }}>
           {virtualizer.getVirtualItems().map((v) => {
             const line = lines[v.index];
             return (
@@ -178,14 +216,15 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts }: { panel: LogsPane
                 ref={(el) => {
                   if (el) rowRefs.current.set(line.key, el);
                   else rowRefs.current.delete(line.key);
-                  if (wrap) virtualizer.measureElement(el);
+                  if (measured) virtualizer.measureElement(el);
                 }}
                 tabIndex={v.index === activeIndex ? 0 : -1}
                 aria-keyshortcuts="Enter"
                 aria-describedby={open === line.key ? labelsId : undefined}
                 className={wrap ? `${styles.logLine} ${styles.logWrap}` : styles.logLine}
                 data-open={open === line.key ? "true" : undefined}
-                style={{ transform: `translateY(${v.start}px)`, height: wrap ? undefined : ROW }}
+                data-narrow={narrow ? "true" : undefined}
+                style={{ transform: `translateY(${v.start}px)`, height: measured ? undefined : ROW }}
                 onKeyDown={onKey(v.index, line)}
                 onFocus={() => setActiveKey(line.key)}
                 onClick={onClick(line)}

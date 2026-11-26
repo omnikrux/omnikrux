@@ -293,7 +293,7 @@ async def test_exporting_a_ready_made_view_keeps_its_prometheus(
     assert operator.id not in str(out) and server.id not in str(out)
 
 
-async def test_exporting_the_logs_overview_uses_the_discovered_labels(
+async def test_exporting_the_logs_overview_uses_the_level_field(
     monitoring_app, kube_cluster, fake_loki
 ):
     http, app = monitoring_app
@@ -307,6 +307,16 @@ async def test_exporting_the_logs_overview_uses_the_discovered_labels(
         {"k8s_namespace_name": "shop", "k8s_pod_name": "api-1", "level": "warn"},
         {"namespace": "old"},
     ]
+    sample = '{k8s_namespace_name=~".+",cluster="prod-east"}'
+    fake_loki.results[sample] = {
+        "resultType": "streams",
+        "result": [
+            {
+                "stream": {"k8s_namespace_name": "shop", "detected_level": "warn"},
+                "values": [["1700000000000000000", "slow"]],
+            }
+        ],
+    }
     ready = f"ready:{project.id}:logs"
     out = await export(http, "dashboard", ready)
     assert out["file_name"] == "logs-overview.omnikrux.json"
@@ -314,11 +324,16 @@ async def test_exporting_the_logs_overview_uses_the_discovered_labels(
     doc = entry["dashboard"]
     assert entry["exportId"] == ready and doc["title"] == "Logs overview"
     exprs = [q["expr"] for p in doc["panels"] for q in p["queries"]]
-    assert exprs and all('k8s_namespace_name=~".+"' in e for e in exprs)
-    assert any("sum by (level)" in e for e in exprs)
+    assert exprs and all('{k8s_namespace_name=~"$namespace"}' in e for e in exprs)
+    assert any("sum by (detected_level)" in e for e in exprs)
+    assert any('| detected_level=~"' in e for e in exprs)
+    assert not any("level=~" in body for e in exprs for body in e.split("}")[0:1])
+    assert doc["variables"][0]["labelName"] == "k8s_namespace_name"
     assert out["export"]["sources"] == []
     [series] = [r for r in fake_loki.requests if r.path == "/loki/api/v1/series"]
     assert series.params["match[]"] == ['{cluster="prod-east"}']
+    [sampled] = [r for r in fake_loki.requests if r.path == "/loki/api/v1/query_range"]
+    assert sampled.params["query"] == [sample]
 
     # Pod health isn't the project's (no Prometheus), so it can't be exported.
     r = await http.post(EXPORT, json={"kind": "dashboard", "id": f"ready:{project.id}:pods"})

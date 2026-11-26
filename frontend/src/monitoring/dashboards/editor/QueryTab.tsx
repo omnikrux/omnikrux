@@ -62,7 +62,9 @@ function runLine(panel: PanelSpec, data: PanelData | null, live: Omit<PanelLive,
   if (data.state === "error" || data.state === "unreachable") return { text: data.problems[0] ?? PANEL_COPY[data.state], tone: "bad" };
   if (data.state === "noQuery") return { text: PANEL_COPY.noQuery, tone: "quiet" };
   const took = `${data.summary.tookMs} ms`;
-  const text = panel.type === "logs"
+  // A logs answer counts its lines, also in a chart panel holding a log query (never "0 series").
+  const lines = panel.type === "logs" || (data.series.length === 0 && data.logs.length > 0);
+  const text = lines
     ? `${plural(data.logs.length, "line", "lines")} · ${took}`
     : `${data.summary.series} series · ${plural(data.summary.points, "point", "points")} · ${took}`;
   return { text, tone: data.state === "partial" ? "warn" : "ok" };

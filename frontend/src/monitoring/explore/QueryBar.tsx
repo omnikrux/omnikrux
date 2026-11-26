@@ -1,4 +1,5 @@
-// The live query bar (X1): the query in Geist Mono, which runs as you type, and the meta line under
+// The live query bar (X1): the query in Geist Mono, which runs as you type (Enter runs it now,
+// Shift+Enter starts a new line), and the meta line under
 // it saying how the last run ended. Only that line is a polite live region, and it changes only when
 // a run ends; **Running…** shows beside it, outside the live region, and never on each keystroke.
 
@@ -36,7 +37,7 @@ interface QueryBarProps {
   /** PromQL for a Prometheus-compatible source, LogQL for Loki. */
   language: "PromQL" | "LogQL";
   onChange(expr: string): void;
-  /** Ctrl+Enter: run now. */
+  /** Enter or Ctrl+Enter: run now. */
   onRun(): void;
   /** Esc: the keyboard leaves the field (to the chart, or the heading). */
   onLeave(): void;
@@ -61,7 +62,10 @@ export const QueryBar = forwardRef<HTMLTextAreaElement, QueryBarProps>(function 
     return () => watch.disconnect();
   }, []);
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (pressed("exploreRun", e)) {
+    // An input method's Enter picks its text: never a run.
+    const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+    // Enter runs like Ctrl+Enter; Shift+Enter keeps the field's own new line.
+    if (!composing && (pressed("exploreRun", e) || (pressed("exploreEnter", e) && !e.shiftKey))) {
       e.preventDefault();
       if (!e.repeat) onRun();
     } else if (e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
@@ -78,7 +82,7 @@ export const QueryBar = forwardRef<HTMLTextAreaElement, QueryBarProps>(function 
         className={s.input}
         aria-label="Query"
         aria-keyshortcuts="q"
-        aria-description={`${language}. Runs as you type; Ctrl+Enter runs it now.`}
+        aria-description={`${language}. Runs as you type; Enter runs it now, Shift+Enter starts a new line.`}
         spellCheck={false}
         autoCapitalize="off"
         autoComplete="off"

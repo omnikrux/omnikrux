@@ -39,6 +39,8 @@ export interface SourceCatalogOut {
   notes: string[];
   /** How far back a Loki's streams were read (seconds); `null` for any other source. */
   stream_window_seconds: number | null;
+  /** The field a Loki's newest lines carry their level in; `null` when none, or for any other source. */
+  level_field: string | null;
 }
 
 export interface CatalogOut {

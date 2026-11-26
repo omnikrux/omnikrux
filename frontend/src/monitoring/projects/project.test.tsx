@@ -273,6 +273,36 @@ describe("Project page", () => {
     expect(within(solo).queryByText(/^Reads /)).toBeNull();
   });
 
+  it("the Logs overview card names its Loki", async () => {
+    const server = source("s2", "Prometheus server");
+    const loki = source("s3", "Cluster logs", { type: "loki" });
+    const view = (key: "cluster" | "logs", title: string, sourceName: string | null) => ({
+      key, id: `ready:p1:${key}`, title, description: `${title} things.`,
+      missing: [], notes: [], checked: true, check_message: null, source_name: sourceName,
+    });
+    installFakeMonitoringApi({
+      sources: [server, loki],
+      projects: [project("p1", "Dev", [link(server), link(loki)]), project("p2", "Logs only", [link(loki)])],
+      readyMade: {
+        p1: [view("cluster", "Cluster health", "Prometheus server"), view("logs", "Logs overview", "Cluster logs")],
+        p2: [{ ...view("logs", "Logs overview", "Cluster logs"), id: "ready:p2:logs" }],
+      },
+    }, fallback);
+    open("p1");
+    const ready = await screen.findByRole("list", { name: "Ready-made views" });
+    const [cluster, logs] = within(ready).getAllByRole("listitem");
+    // A Prometheus and a Loki: two sources, so every card says which one it reads.
+    expect(within(cluster).getByText("Reads Prometheus server.")).toBeTruthy();
+    expect(within(logs).getByText("Logs overview things.").nextElementSibling?.textContent).toBe("Reads Cluster logs.");
+    cleanup();
+
+    // One source: nothing to tell apart.
+    open("p2");
+    const solo = await screen.findByRole("list", { name: "Ready-made views" });
+    expect(within(solo).getByText("Logs overview")).toBeTruthy();
+    expect(within(solo).queryByText(/^Reads /)).toBeNull();
+  });
+
   it("a view that can't be checked because of another Prometheus names that source", async () => {
     const locked = source("s1", "Locked");
     const prom = source("s2", "Prom");

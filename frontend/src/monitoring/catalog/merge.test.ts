@@ -81,6 +81,23 @@ describe("ownerCatalog", () => {
     expect(merged.builtAt).toBe(Date.parse("2026-11-19T09:00:00Z"));
     expect(ownerCatalog([], "project").builtAt).toBeNull();
   });
+
+  it("the owner catalog takes the first Loki's level field", () => {
+    const of = (id: string, ...sources: Parameters<typeof catalogOf>[1][]) =>
+      ({ project: projectOf(id), catalog: catalogOf(id, ...sources), error: null });
+    const prom = source("s1");
+    const none = source("l1", { source_type: "loki" });
+    const detected = source("l2", { source_type: "loki", level_field: "detected_level" });
+    const level = source("l3", { source_type: "loki", level_field: "level" });
+    // In link order, the first Loki that has one.
+    expect(ownerCatalog([of("a", prom, none, detected, level)], "project").levelField).toBe("detected_level");
+    expect(ownerCatalog([of("a", level, detected)], "project").levelField).toBe("level");
+    expect(ownerCatalog([of("a", prom, none)], "project").levelField).toBeNull();
+    expect(ownerCatalog([of("a", prom)], "project").levelField).toBeNull();
+    // A group: the first project with a Loki decides, even when it has none.
+    expect(ownerCatalog([of("a", prom), of("b", detected), of("c", level)], "group").levelField).toBe("detected_level");
+    expect(ownerCatalog([of("a", none), of("b", detected)], "group").levelField).toBeNull();
+  });
 });
 
 describe("catalogAge", () => {

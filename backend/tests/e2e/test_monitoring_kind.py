@@ -1374,3 +1374,57 @@ def test_catalog_lists_otel_streams(client, both_project):
     streams = {s["name"]: s for s in loki["streams"]}
     assert OTEL_NAMESPACE in streams, sorted(streams)
     assert streams[OTEL_NAMESPACE]["values"], streams[OTEL_NAMESPACE]
+
+
+def recent_lines(client, project: dict, document: dict, title: str, limit: int, window: int):
+    """The lines of a ready-made logs panel over the last `window` seconds, newest first, as the
+    dashboard page asks for them (every variable at All)."""
+    now = time.time()
+    [panel] = [p for p in document["panels"] if p["title"] == title]
+    [q] = panel["queries"]
+    request = {
+        "source_id": link_of(project, "loki")["source_id"],
+        "project_id": project["id"],
+        "query": fill_in(q["expr"], document, None, LOG_BUILTINS),
+        "kind": "range",
+        "start": now - window,
+        "end": now,
+        "step": LOG_STEP,
+        "limit": limit,
+        "direction": "backward",
+    }
+    [result] = run_batch(client, [request])
+    assert result["ok"], result
+    return [line for stream in result["response"]["streams"] for _, line in stream["entries"]]
+
+
+def test_logs_overview_lists_recent_lines_on_otel(client, both_project):
+    document = ready_document(client, both_project, "logs")
+    lines = recent_lines(client, both_project, document, "Recent lines", 200, HOUR)
+    assert lines, "Recent lines listed no line from the last hour"
+
+
+def test_logs_overview_counts_errors_and_warnings(client, both_project):
+    document = ready_document(client, both_project, "logs")
+    answers = run_logs_panel(client, both_project, document, "Errors and warnings")
+    names = {
+        value
+        for answer in answers
+        for series in answer["series"]
+        for value in series["labels"].values()
+    }
+    counted = [s for answer in answers for s in answer["series"] if s["points"]]
+    assert counted, "Errors and warnings counted nothing over the last 6 hours"
+    assert names & {"error", "warn"}, names
+
+
+def test_catalog_names_detected_level(client, both_project):
+    loki = catalog_of(client, both_project)["loki"]
+    assert loki["level_field"] == "detected_level", loki["level_field"]
+
+
+def test_pod_health_logs_leave_out_loki_query_logs(client, both_project):
+    document = ready_document(client, both_project, "pods")
+    lines = recent_lines(client, both_project, document, "Logs", 200, HOUR)
+    assert lines, "the Logs panel listed no line from the last hour"
+    assert not [line for line in lines if "query_hash=" in line], "Loki's query logs were listed"

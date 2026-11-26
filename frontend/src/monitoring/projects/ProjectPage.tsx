@@ -38,7 +38,7 @@ export function ProjectDashboardsSlot({ project, tabId, nav, openInNewTab, downC
   return (
     <OwnerDashboards owner={{ kind: "project", id: project.id, name: project.name }} tabId={tabId} nav={nav} openInNewTab={openInNewTab}
       readyMade={project.links.some((l) => l.source_type === "prometheus" || l.source_type === "loki")} downCluster={downCluster}
-      manyPrometheus={project.links.filter((l) => l.source_type === "prometheus").length >= 2} />
+      manySources={project.links.filter((l) => l.source_type === "prometheus" || l.source_type === "loki").length >= 2} />
   );
 }
 

@@ -54,6 +54,9 @@ class SourceCatalogOut(BaseModel):
     notes: list[str]
     # How far back a Loki's streams were read (seconds); None for any other source.
     stream_window_seconds: int | None
+    # The field a Loki's newest lines carry their level in (`detected_level`, or a level label
+    # every sampled line has); None when they carry none, or for any other source.
+    level_field: str | None
 
 
 class CatalogOut(BaseModel):
@@ -105,6 +108,7 @@ def _source_out(entry: CatalogEntry) -> SourceCatalogOut:
             if entry.source_type == "loki" and entry.state == "ok"
             else None
         ),
+        level_field=catalog.level_field if catalog and entry.source_type == "loki" else None,
     )
 
 

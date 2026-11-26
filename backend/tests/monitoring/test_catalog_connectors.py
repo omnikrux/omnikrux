@@ -403,14 +403,19 @@ async def test_loki_catalog_lists_labels_and_values(fake_loki, direct):
     )
     assert cat.labels == ("app", "namespace") and cat.metrics == () and cat.notes == ()
     sent = loki_requests(fake_loki)
+    # Then the level sample: the newest lines of the first stream label's streams.
+    [sample] = [r for r in sent if r.path == "/loki/api/v1/query_range"]
+    assert sample.params["query"] == ['{namespace=~".+"}']
+    sent = [r for r in sent if r is not sample]
     assert sent[0].path == "/loki/api/v1/labels"
     assert sorted(r.path for r in sent[1:]) == [
         "/loki/api/v1/label/app/values",
         "/loki/api/v1/label/namespace/values",
     ]
     start, end = str(int((NOW - 604800) * 1_000_000_000)), str(int(NOW * 1_000_000_000))
-    for r in sent:
+    for r in [*sent, sample]:
         assert r.params["start"] == [start] and r.params["end"] == [end]
+    for r in sent:
         assert "query" not in r.params and "match[]" not in r.params
 
 
@@ -435,7 +440,8 @@ async def test_loki_labels_are_capped(fake_loki, direct):
     assert cat.labels == tuple(f"l{i:02}" for i in range(50))
     assert len(cat.streams) == 50
     assert cat.notes == (NOTE_STREAM_LABELS_TRUNCATED,)
-    assert len(loki_requests(fake_loki)) == 51
+    # The labels, 50 value lists and the level sample.
+    assert len(loki_requests(fake_loki)) == 52
 
 
 async def test_loki_values_are_read_six_at_a_time(fake_loki, direct):

@@ -126,6 +126,30 @@ async def test_catalog_says_the_loki_window(
     assert prometheus["stream_window_seconds"] is None
 
 
+async def test_loki_catalog_carries_its_level_field(
+    monitoring_app, fake_prometheus, fake_loki, linked_project_with_loki
+):
+    http, _ = monitoring_app
+    seed_shop(fake_prometheus)
+    fake_loki.series = [{"app": "shop", "cluster": "a", "level": "info"}]
+    # The 50 newest lines of the streams the project selects, under its filter.
+    fake_loki.results['{app=~".+",cluster="a"}'] = {
+        "resultType": "streams",
+        "result": [
+            {
+                "stream": {"app": "shop", "cluster": "a", "detected_level": "warn"},
+                "values": [["1700000000000000000", "level=warn msg=slow"]],
+            }
+        ],
+    }
+    body = (await http.get(catalog_url(linked_project_with_loki.project_id))).json()
+    prometheus, loki = body["sources"]
+    assert loki["level_field"] == "detected_level"
+    assert prometheus["level_field"] is None
+    [sample] = [r for r in fake_loki.requests if r.path == "/loki/api/v1/query_range"]
+    assert sample.params["query"] == ['{app=~".+",cluster="a"}']
+
+
 async def test_a_failing_loki_says_no_window(
     monitoring_app, fake_prometheus, fake_loki, linked_project_with_loki
 ):

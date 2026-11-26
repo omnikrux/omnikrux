@@ -8,6 +8,10 @@ import pytest
 
 from omnikrux.monitoring.dashboards.loki_labels import LokiFacts
 from omnikrux.monitoring.dashboards.ready_made import (
+    DESCRIPTIONS,
+    ERROR_LEVELS,
+    ERROR_TEXT,
+    ISSUE_LEVELS,
     LOKI_EMPTY,
     LOKI_UNREAD,
     NEED_METRIC,
@@ -15,6 +19,9 @@ from omnikrux.monitoring.dashboards.ready_made import (
     NEEDS,
     POD_LOGS_NO_LABELS,
     READY_ORDER,
+    SKIP_LOKI_QUERY_LOGS,
+    SKIPPED_DESCRIPTION,
+    WARN_TEXT,
     build_ready_made,
     loki_notes,
     parse_ready_id,
@@ -52,8 +59,11 @@ TEST_CLUSTER = frozenset(
 )
 UNREAD_REASON = "Can't reach Shop logs: the connection was refused."
 FACTS = {
-    "otel": LokiFacts(TEST_CLUSTER, None),
-    "classic": LokiFacts(frozenset({"namespace", "pod", "container", "app", "level"}), None),
+    "otel": LokiFacts(TEST_CLUSTER, None, "detected_level"),
+    "otel, no level": LokiFacts(TEST_CLUSTER, None),
+    "classic": LokiFacts(
+        frozenset({"namespace", "pod", "container", "app", "level"}), None, "level"
+    ),
     "no level": LokiFacts(frozenset({"namespace", "pod", "app"}), None),
     "no labels": LokiFacts(frozenset(), None),
     "unread": LokiFacts(None, UNREAD_REASON),
@@ -81,7 +91,9 @@ def test_every_ready_made_view_is_a_valid_document(key):
         doc = build_ready_made(key, kind=kind, has_loki=loki, loki=facts)
         assert validate_dashboard(doc, owner_kind="project") == doc
         assert all(s["id"] is None for s in sources_of(doc))
-        assert [p["id"] for p in doc["panels"]] == [f"p-{i + 1}" for i in range(len(doc["panels"]))]
+        # Ids are p-1…p-N; the Logs overview's newest panel keeps its own id out of layout order.
+        ids = [p["id"] for p in doc["panels"]]
+        assert sorted(ids, key=lambda i: int(i[2:])) == [f"p-{i + 1}" for i in range(len(ids))]
 
 
 def sources_of(doc):
@@ -175,7 +187,9 @@ def test_pod_health_has_logs_only_with_loki():
     without = build_ready_made("pods", kind="kubernetes", has_loki=False)
     assert [p["type"] for p in with_logs["panels"]].count("logs") == 1
     assert with_logs["panels"][-1]["options"]["limit"] == 200
-    assert with_logs["panels"][-1]["queries"][0]["expr"] == '{namespace=~"$namespace", pod=~"$pod"}'
+    assert with_logs["panels"][-1]["queries"][0]["expr"] == (
+        '{namespace=~"$namespace", pod=~"$pod"} ' + SKIP_LOKI_QUERY_LOGS
+    )
     assert "logs" not in [p["type"] for p in without["panels"]]
     assert len(with_logs["panels"]) == len(without["panels"]) + 1
 
@@ -533,61 +547,196 @@ def test_ready_made_copy():
     )
 
 
-def test_logs_overview_uses_otel_labels():
+LOGS_TITLES = [
+    "Log lines per second",
+    "Recent lines",
+    "Errors and warnings",
+    "Noisiest streams",
+    "Recent error lines",
+]
+NAMESPACE_VARIABLE = {
+    "name": "namespace",
+    "label": "Namespace",
+    "type": "labelValues",
+    "source": {"type": "loki", "id": None},
+    "labelName": "k8s_namespace_name",
+    "match": '{k8s_namespace_name=~".+"}',
+    "multi": True,
+    "includeAll": True,
+    "default": "all",
+}
+
+
+def test_logs_overview_constants():
+    assert SKIP_LOKI_QUERY_LOGS == '!~ "query_hash=|query_type=|get or create table"'
+    assert ERROR_LEVELS == "(?i)(error|err|fatal|critical|crit)"
+    assert ISSUE_LEVELS == "(?i)(error|err|fatal|critical|crit|warn|warning)"
+    assert ERROR_TEXT == (
+        r'|~ `(?i)\b(level|lvl|severity)"?\s*[=:]\s*"?(error|err|fatal|critical|crit)\b`'
+    )
+    assert WARN_TEXT == r'|~ `(?i)\b(level|lvl|severity)"?\s*[=:]\s*"?(warn|warning)\b`'
+    assert SKIPPED_DESCRIPTION == (
+        "The newest lines, without lines that contain query_hash=, query_type= or get or "
+        "create table (Loki's own query logs)."
+    )
+    assert DESCRIPTIONS["logs"] == (
+        "Recent lines, log lines per second, errors and warnings, the noisiest streams and "
+        "recent error lines."
+    )
+
+
+def test_logs_overview_panels_and_variable():
     doc = build_ready_made("logs", kind="kubernetes", has_loki=True, loki=FACTS["otel"])
     assert doc["title"] == "Logs overview"
-    assert doc["description"] == (
-        "Log lines per second, errors and warnings, the noisiest streams and recent error lines."
-    )
-    assert doc["variables"] == []
+    assert doc["description"] == DESCRIPTIONS["logs"]
+    assert doc["variables"] == [NAMESPACE_VARIABLE]
     panels = by_title(doc)
-    assert list(panels) == [
-        "Log lines per second",
-        "Errors and warnings",
-        "Noisiest streams",
-        "Recent error lines",
-    ]
-    exprs = loki_exprs(doc)
-    assert exprs and all("k8s_namespace_name" in e for e in exprs)
+    assert list(panels) == LOGS_TITLES
     every = [q["source"] for p in doc["panels"] for q in p["queries"]]
     assert all(source == {"type": "loki", "id": None} for source in every)
-    sel = '{k8s_namespace_name=~".+"}'
+    layouts = {t: tuple(p["layout"][k] for k in "xywh") for t, p in panels.items()}
+    assert layouts == {
+        "Log lines per second": (0, 0, 24, 6),
+        "Recent lines": (0, 6, 24, 12),
+        "Errors and warnings": (0, 18, 12, 8),
+        "Noisiest streams": (12, 18, 12, 8),
+        "Recent error lines": (0, 26, 24, 10),
+    }
+    sel = '{k8s_namespace_name=~"$namespace"}'
     rate = panels["Log lines per second"]
-    assert (rate["type"], rate["layout"]) == ("timeseries", {"x": 0, "y": 0, "w": 24, "h": 8})
-    assert rate["queries"][0]["expr"] == (
-        f"sum by (k8s_namespace_name) (rate({sel}[$__rate_interval]))"
-    )
-    assert rate["queries"][0]["legend"] == "{{k8s_namespace_name}}"
-    assert rate["options"]["unit"] == "short"
+    assert rate["type"] == "timeseries" and rate["options"]["unit"] == "short"
+    assert [(q["expr"], q["legend"]) for q in rate["queries"]] == [
+        (
+            f"sum by (k8s_namespace_name) (rate({sel}[$__rate_interval]))",
+            "{{k8s_namespace_name}}",
+        )
+    ]
+    recent = panels["Recent lines"]
+    assert recent["type"] == "logs" and recent["options"]["limit"] == 200
+    assert recent["queries"][0]["expr"] == f"{sel} {SKIP_LOKI_QUERY_LOGS}"
+    assert recent["description"] == SKIPPED_DESCRIPTION
     errors = panels["Errors and warnings"]
-    assert (errors["type"], errors["layout"]) == ("timeseries", {"x": 0, "y": 8, "w": 12, "h": 8})
-    [query] = errors["queries"]
-    assert query["expr"] == (
-        'sum by (level) (count_over_time({k8s_namespace_name=~".+", '
-        'level=~"(?i)(error|err|fatal|critical|crit|warn|warning)"}[$__interval]))'
-    )
-    assert query["legend"] == "{{level}}"
+    assert errors["type"] == "timeseries"
     assert errors["options"]["style"] == "bars" and errors["options"]["decimals"] == 0
     noisy = panels["Noisiest streams"]
-    assert (noisy["type"], noisy["layout"]) == ("bar", {"x": 12, "y": 8, "w": 12, "h": 8})
-    assert noisy["queries"][0]["expr"] == (
-        f"topk(10, sum by (k8s_namespace_name) (count_over_time({sel}[$__range])))"
+    assert noisy["type"] == "bar" and noisy["options"]["decimals"] == 0
+    assert [(q["expr"], q["legend"]) for q in noisy["queries"]] == [
+        (
+            f"topk(10, sum by (k8s_namespace_name) (count_over_time({sel}[$__range])))",
+            "{{k8s_namespace_name}}",
+        )
+    ]
+    error_lines = panels["Recent error lines"]
+    assert error_lines["type"] == "logs" and error_lines["options"]["limit"] == 100
+
+    # The classic set selects by its own namespace label.
+    classic = build_ready_made("logs", kind="kubernetes", has_loki=True, loki=FACTS["classic"])
+    assert classic["variables"] == [
+        NAMESPACE_VARIABLE | {"labelName": "namespace", "match": '{namespace=~".+"}'}
+    ]
+    # Without a Pod label set (or with unread labels) there is no variable, and nothing narrows.
+    for facts in (LokiFacts(frozenset({"job"}), None), FACTS["unread"], None):
+        doc = build_ready_made("logs", kind="kubernetes", has_loki=True, loki=facts)
+        assert doc["variables"] == []
+        assert all("$namespace" not in e for e in loki_exprs(doc))
+
+
+def test_logs_overview_panel_ids_never_change():
+    # A copy of the view is matched to it by panel id: an id never moves to another panel, and a
+    # new panel takes a new id wherever it sits.
+    for facts in FACTS.values():
+        doc = build_ready_made("logs", kind="kubernetes", has_loki=True, loki=facts)
+        assert [(p["id"], p["title"]) for p in doc["panels"]] == [
+            ("p-1", "Log lines per second"),
+            ("p-5", "Recent lines"),
+            ("p-2", "Errors and warnings"),
+            ("p-3", "Noisiest streams"),
+            ("p-4", "Recent error lines"),
+        ]
+
+
+LEVEL_MATCHER = re.compile(r"\b(level|detected_level|severity|lvl)\s*(=~|!~|!=|=)")
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [FACTS["otel"], FACTS["classic"], FACTS["otel, no level"], FACTS["unread"], None],
+    ids=["detected_level", "level", "none", "unread", "not read"],
+)
+def test_no_level_matcher_in_any_selector(facts):
+    for key in ("logs", "pods"):
+        doc = build_ready_made(key, kind="kubernetes", has_loki=True, loki=facts)
+        for expr in loki_exprs(doc):
+            for body in re.findall(r"\{([^}]*)\}", expr):
+                assert not LEVEL_MATCHER.search(body), expr
+
+
+def test_logs_overview_reads_detected_level_in_the_pipeline():
+    doc = build_ready_made("logs", kind="kubernetes", has_loki=True, loki=FACTS["otel"])
+    panels = by_title(doc)
+    assert panels["Recent error lines"]["queries"][0]["expr"] == (
+        '{k8s_namespace_name=~"$namespace"} | detected_level=~"(?i)(error|err|fatal|critical|crit)"'
     )
-    assert noisy["queries"][0]["legend"] == "{{k8s_namespace_name}}"
-    assert noisy["options"]["decimals"] == 0
-    recent = panels["Recent error lines"]
-    assert (recent["type"], recent["layout"]) == ("logs", {"x": 0, "y": 16, "w": 24, "h": 10})
-    assert recent["queries"][0]["expr"] == (
-        '{k8s_namespace_name=~".+", level=~"(?i)(error|err|fatal|critical|crit)"}'
+    [query] = panels["Errors and warnings"]["queries"]
+    assert query["expr"] == (
+        'sum by (detected_level) (count_over_time({k8s_namespace_name=~"$namespace"} '
+        '| detected_level=~"(?i)(error|err|fatal|critical|crit|warn|warning)" [$__interval]))'
     )
-    assert recent["options"]["limit"] == 100
+    assert query["legend"] == "{{detected_level}}"
+    # A level label every sampled line carries is read the same way, after the `|`.
+    doc = build_ready_made("logs", kind="custom", has_loki=True, loki=FACTS["classic"])
+    classic = by_title(doc)
+    assert classic["Recent error lines"]["queries"][0]["expr"] == (
+        f'{{namespace=~"$namespace"}} | level=~"{ERROR_LEVELS}"'
+    )
+    assert classic["Errors and warnings"]["queries"][0]["legend"] == "{{level}}"
+
+
+def test_logs_overview_falls_back_to_level_text():
+    cases = (
+        (FACTS["otel, no level"], '{k8s_namespace_name=~"$namespace"}'),
+        (FACTS["no level"], '{namespace=~"$namespace"}'),
+        (FACTS["unread"], '{namespace=~".+"}'),
+        (FACTS["no labels"], '{job=~".+"}'),
+    )
+    for facts, sel in cases:
+        doc = build_ready_made("logs", kind="kubernetes", has_loki=True, loki=facts)
+        errors = by_title(doc)["Errors and warnings"]["queries"]
+        assert [(q["ref"], q["expr"], q["legend"]) for q in errors] == [
+            (
+                "A",
+                f"sum(count_over_time({sel} {SKIP_LOKI_QUERY_LOGS} {ERROR_TEXT} [$__interval]))",
+                "Errors",
+            ),
+            (
+                "B",
+                f"sum(count_over_time({sel} {SKIP_LOKI_QUERY_LOGS} {WARN_TEXT} [$__interval]))",
+                "Warnings",
+            ),
+        ]
+        recent = by_title(doc)["Recent error lines"]["queries"][0]["expr"]
+        assert recent == f"{sel} {SKIP_LOKI_QUERY_LOGS} {ERROR_TEXT}"
+
+
+def test_loki_query_logs_are_left_out_and_say_so():
+    for facts in FACTS.values():
+        logs = by_title(build_ready_made("logs", kind="kubernetes", has_loki=True, loki=facts))
+        pods = by_title(build_ready_made("pods", kind="kubernetes", has_loki=True, loki=facts))
+        for panel in (logs["Recent lines"], pods["Logs"]):
+            assert panel["queries"][0]["expr"].endswith(SKIP_LOKI_QUERY_LOGS)
+            assert panel["description"] == SKIPPED_DESCRIPTION
+    # The filter leaves out Loki's own lines about a query, and nothing else.
+    skipped = re.compile("query_hash=|query_type=|get or create table")
+    own = 'level=info caller=metrics.go msg="query" query="{level=\\"error\\"}" query_hash=1'
+    assert skipped.search(own)
+    assert not skipped.search('level=info msg="served" query="/items?page=2"')
 
 
 def test_logs_overview_groups_by_what_the_loki_has():
     classic = build_ready_made("logs", kind="custom", has_loki=True, loki=FACTS["classic"])
-    assert all('namespace=~".+"' in e for e in loki_exprs(classic))
+    assert all('{namespace=~"$namespace"' in e for e in loki_exprs(classic))
     # No Pod labels: the first of the group labels it has.
-    only_job = LokiFacts(frozenset({"job", "severity"}), None)
+    only_job = LokiFacts(frozenset({"job", "severity"}), None, "severity")
     doc = build_ready_made("logs", kind="servers", has_loki=True, loki=only_job)
     assert all('{job=~".+"' in e for e in loki_exprs(doc))
     assert by_title(doc)["Errors and warnings"]["queries"][0]["legend"] == "{{severity}}"
@@ -599,31 +748,13 @@ def test_logs_overview_groups_by_what_the_loki_has():
         assert rate["expr"] == f'sum by ({group}) (rate({{{group}=~".+"}}[$__rate_interval]))'
 
 
-def test_logs_overview_falls_back_to_line_filters():
-    for facts in (FACTS["no level"], FACTS["unread"], FACTS["no labels"]):
-        doc = build_ready_made("logs", kind="kubernetes", has_loki=True, loki=facts)
-        errors = by_title(doc)["Errors and warnings"]["queries"]
-        group = "job" if facts is FACTS["no labels"] else "namespace"
-        sel = f'{{{group}=~".+"}}'
-        assert [(q["ref"], q["expr"], q["legend"]) for q in errors] == [
-            (
-                "A",
-                f'sum(count_over_time({sel} |~ "(?i)(error|fatal|panic)" [$__interval]))',
-                "Errors",
-            ),
-            ("B", f'sum(count_over_time({sel} |~ "(?i)warn" [$__interval]))', "Warnings"),
-        ]
-        recent = by_title(doc)["Recent error lines"]["queries"][0]["expr"]
-        assert recent == f'{sel} |~ "(?i)(error|fatal|panic)"'
-
-
 def test_pod_health_logs_follow_the_label_set():
     def logs_expr(facts):
         doc = build_ready_made("pods", kind="kubernetes", has_loki=True, loki=facts)
         return by_title(doc)["Logs"]["queries"][0]["expr"]
 
-    otel = '{k8s_namespace_name=~"$namespace", k8s_pod_name=~"$pod"}'
-    classic = '{namespace=~"$namespace", pod=~"$pod"}'
+    otel = '{k8s_namespace_name=~"$namespace", k8s_pod_name=~"$pod"} ' + SKIP_LOKI_QUERY_LOGS
+    classic = '{namespace=~"$namespace", pod=~"$pod"} ' + SKIP_LOKI_QUERY_LOGS
     assert logs_expr(FACTS["otel"]) == otel
     assert logs_expr(FACTS["classic"]) == classic
     # Unread, or no Pod labels: the classic set, and the notes say so.
@@ -700,15 +831,12 @@ async def test_a_loki_only_project_gets_the_logs_overview(
             "key": "logs",
             "id": f"ready:{pid}:logs",
             "title": "Logs overview",
-            "description": (
-                "Log lines per second, errors and warnings, the noisiest streams and recent "
-                "error lines."
-            ),
+            "description": DESCRIPTIONS["logs"],
             "missing": [],
             "notes": [],
             "checked": True,
             "check_message": None,
-            "source_name": None,
+            "source_name": "Shop logs",
         }
     ]
     assert fake_prometheus.requests == []
@@ -769,4 +897,19 @@ async def test_pod_health_says_when_loki_has_no_pod_labels(
     assert next(v for v in views if v["key"] == "pods")["notes"] == []
     opened = await http.get(f"{DASHBOARDS}/{quote(f'ready:{pid}:pods', safe='')}")
     logs = by_title(opened.json()["spec"])["Logs"]
-    assert logs["queries"][0]["expr"] == '{k8s_namespace_name=~"$namespace", k8s_pod_name=~"$pod"}'
+    assert logs["queries"][0]["expr"] == (
+        '{k8s_namespace_name=~"$namespace", k8s_pod_name=~"$pod"} ' + SKIP_LOKI_QUERY_LOGS
+    )
+
+
+async def test_logs_overview_names_its_loki(monitoring_app, linked_project, fake_loki):
+    http, _ = monitoring_app
+    pid = linked_project.project_id
+    await link_loki(http, pid, await add_loki(http, fake_loki.url, "Cluster logs"))
+    fake_loki.series = [{"k8s_namespace_name": "shop", "k8s_pod_name": "api-1"}]
+    views = {v["key"]: v for v in (await http.get(f"{API}/projects/{pid}/ready-made")).json()}
+    assert views["logs"]["source_name"] == "Cluster logs"
+    # Its Loki is named even when its labels can't be read now.
+    fake_loki.mode = "error500"
+    views = {v["key"]: v for v in (await http.get(f"{API}/projects/{pid}/ready-made")).json()}
+    assert views["logs"]["checked"] is False and views["logs"]["source_name"] == "Cluster logs"

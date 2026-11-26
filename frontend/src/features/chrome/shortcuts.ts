@@ -48,7 +48,7 @@ export type ShortcutId =
   | "dashboardEdit" | "dashboardViews" | "dashboardTime" | "dashboardRefresh" | "dashboardSave" | "dashboardUndo"
   | "panelFocus" | "panelMove" | "panelResize" | "panelSettings" | "panelAdd" | "panelRemove" | "panelDuplicate" | "panelLeave"
   | "queryRun" | "chartCrosshair" | "tableSort" | "logLabels" | "addPanelPick" | "suggestionsFocus"
-  | "exploreQuery" | "exploreBrowse" | "exploreLogs" | "exploreTime" | "exploreRun" | "exploreAdd" | "exploreWindow" | "exploreShowAll"
+  | "exploreQuery" | "exploreBrowse" | "exploreLogs" | "exploreTime" | "exploreRun" | "exploreEnter" | "exploreAdd" | "exploreWindow" | "exploreShowAll"
   | "alertsViews" | "alertsMove" | "alertSilence" | "alertsDetails" | "alertsList" | "alertsSave";
 
 export interface Shortcut {
@@ -174,6 +174,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "exploreLogs", scope: "explore", keys: ["l"], match: ["l"], label: "Go to the log lines" },
   { id: "exploreTime", scope: "explore", keys: ["t"], match: ["t"], label: "Pick the time range" },
   { id: "exploreRun", scope: "explore", keys: ["Ctrl Enter"], macKeys: ["⌘ Enter"], match: ["Enter"], ctrl: true, label: "In the query: run it now" },
+  { id: "exploreEnter", scope: "explore", keys: ["Enter"], match: ["Enter"], label: "In the query: run it (Shift+Enter starts a new line)" },
   { id: "exploreAdd", scope: "explore", keys: ["a"], match: ["a"], label: "Add the query to a dashboard" },
   { id: "exploreWindow", scope: "explore", keys: ["Shift ← →"], match: ["ArrowLeft", "ArrowRight"], shift: true, label: "On the chart: select a time window for the log lines" },
   { id: "exploreShowAll", scope: "explore", keys: ["Esc"], match: ["Escape"], label: "On the chart: show all log lines again" },

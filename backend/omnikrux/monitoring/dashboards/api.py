@@ -164,9 +164,10 @@ class ReadyMadeOut(BaseModel):
     """A ready-made view of a project and what its data lacks. A Prometheus view reads
     `source_name` (`pick_prometheus`); its `checked` is False when that link, or another that
     might hold what it lacks, couldn't be read (`check_message` says why; `check_needs`), and
-    `missing` and the notes about exporters are then empty, never guessed. For the Logs
-    overview, `source_name` is None and `checked` is False when the Loki's labels couldn't be
-    read, and its note says why (`check_message` stays None, so the reason isn't said twice).
+    `missing` and the notes about exporters are then empty, never guessed. The Logs overview
+    reads the project's first Loki, which `source_name` names; its `checked` is False when that
+    Loki's labels couldn't be read, and its note says why (`check_message` stays None, so the
+    reason isn't said twice).
     Pod health's notes also say what its Logs panel's labels lack (`loki_notes`)."""
 
     key: ReadyKey
@@ -749,6 +750,16 @@ async def ready_made_views(id: str, request: Request) -> list[ReadyMadeOut]:
         return await read_loki_facts(services, project, configs, time.time())
 
     links, loki = await asyncio.gather(prometheus_links(), loki_facts())
+    by_id = {c.id: c for c in configs}
+    # The Loki every Loki panel reads ({"type": "loki", "id": None}): the first linked.
+    first_loki = next(
+        (
+            by_id[link.source_id].name
+            for link in project.links
+            if link.source_id in by_id and by_id[link.source_id].type == "loki"
+        ),
+        None,
+    )
     views = []
     for key in keys:
         common = {
@@ -766,7 +777,7 @@ async def ready_made_views(id: str, request: Request) -> list[ReadyMadeOut]:
                     notes=loki_notes(key, loki),
                     checked=loki is not None and loki.labels is not None,
                     check_message=None,
-                    source_name=None,
+                    source_name=first_loki if key == "logs" else None,
                 )
             )
             continue

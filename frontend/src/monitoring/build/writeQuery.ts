@@ -12,7 +12,19 @@ export const SPLIT_LABELS = ["route", "handler", "path", "endpoint", "uri", "met
 export const STATUS_LABELS = ["status", "code", "status_code", "http_status", "response_code"];
 /** Stream labels to select logs by: the OpenTelemetry Collector's first, since a Loki it feeds may hold both styles. */
 export const STREAM_LABELS = ["k8s_namespace_name", "namespace", "service_name", "app", "job", "k8s_container_name", "container"];
+/** Labels a line's level may be in: read from a line (its tone, chip order), never written into a query. */
 export const LEVEL_LABELS = ["level", "detected_level", "severity", "lvl"];
+
+// The log line filters the backend's ready-made views use (dashboards/ready_made.py), word for word.
+/** Loki logs a line about each query it runs, which can hold the query's own text: left out. */
+export const SKIP_LOKI_QUERY_LOGS = '!~ "query_hash=|query_type=|get or create table"';
+export const SKIPPED_DESCRIPTION =
+  "The newest lines, without lines that contain query_hash=, query_type= or get or create table (Loki's own query logs).";
+/** The error values of a level field, matched after a `|` (never in a stream selector). */
+export const ERROR_LEVELS = "(?i)(error|err|fatal|critical|crit)";
+/** Without a level field: the level words in the line (`level=error`, `"level": "error"`). */
+export const ERROR_TEXT = '|~ `(?i)\\b(level|lvl|severity)"?\\s*[=:]\\s*"?(error|err|fatal|critical|crit)\\b`';
+export const WARN_TEXT = '|~ `(?i)\\b(level|lvl|severity)"?\\s*[=:]\\s*"?(warn|warning)\\b`';
 
 export type Only = Record<string, string>;
 /**
@@ -103,6 +115,11 @@ export function writeLogQuery(only: Only, streams: OwnerStreamLabel[], extra: Ex
   const label = STREAM_LABELS.find((l) => names.includes(l)) ?? names[0];
   if (label === undefined) throw new UnwritableQuery("There is no label to select log streams by.");
   return `{${matchers({}, [{ label, op: "=~", value: ".+" }, ...extra])}}`;
+}
+
+/** `| field=~"regex"`: a label filter after the selector (a level field is never a stream matcher). */
+export function labelFilter(field: string, regex: string): string {
+  return `| ${labelName(field)}=~"${escapeQueryString(regex)}"`;
 }
 
 /** Refuses a log query that doesn't balance; a trailing `#` comment ends on its own line. */

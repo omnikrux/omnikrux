@@ -2,12 +2,12 @@
 
 import asyncio
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from urllib.parse import quote
 
 from omnikrux.monitoring.projects.types import Matcher
-from omnikrux.monitoring.query.filters import inject_logql, render_matchers
+from omnikrux.monitoring.query.filters import FilterError, inject_logql, render_matchers
 from omnikrux.monitoring.query.series import QueryResult, series_result, streams_result
 from omnikrux.monitoring.sources.connector import (
     DEFAULT_LIMITS,
@@ -41,6 +41,38 @@ WHAT = "a Loki server"
 VALUE_CALLS_AT_ONCE = 6
 # A label name as LogQL reads it in a stream selector.
 LABEL_NAME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
+# The level field: read from the newest lines a view selects, never from the labels Loki lists
+# for all its streams (a label there may sit on a few old streams only). Loki 3 gives each line
+# its `detected_level` (structured metadata, merged into a line's labels when it is read); a level
+# label counts only when every sampled line carries it.
+LEVEL_SAMPLE = 50
+LEVEL_LABELS = ("level", "severity", "lvl")
+DETECTED_LEVEL = "detected_level"
+# The labels a sample of a Loki's lines is selected by, in the order they are preferred.
+STREAM_SAMPLE_LABELS = ("k8s_namespace_name", "namespace", "service_name", "app", "job")
+
+
+def level_field_of(label_sets: Sequence[Mapping[str, str]]) -> str | None:
+    """The field that holds the sampled lines' level: `detected_level` when any line has it
+    (non-empty), else the first of `LEVEL_LABELS` every line has (non-empty), else None (also for
+    no lines). It is only ever written after a `|`, never into a stream selector."""
+    if not label_sets:
+        return None
+    if any(labels.get(DETECTED_LEVEL) for labels in label_sets):
+        return DETECTED_LEVEL
+    return next(
+        (name for name in LEVEL_LABELS if all(labels.get(name) for labels in label_sets)), None
+    )
+
+
+def sample_selector(names: Sequence[str]) -> str | None:
+    """`{L=~".+"}` for the first of `STREAM_SAMPLE_LABELS` among `names`, else for the first of
+    `names` a selector can hold (not Loki's own `__…`); None without one."""
+    usable = [n for n in names if LABEL_NAME.fullmatch(n) and not n.startswith("__")]
+    label = next((n for n in STREAM_SAMPLE_LABELS if n in usable), None)
+    if label is None:
+        label = next(iter(usable), None)
+    return None if label is None else f'{{{label}=~".+"}}'
 
 
 class LokiConnector:
@@ -217,6 +249,47 @@ class LokiConnector:
             ) from None
         return max(times) / 1_000_000_000 if times else None
 
+    async def level_field(
+        self,
+        t: SourceTransport,
+        selector: str,
+        *,
+        matchers: Sequence[Matcher],
+        start: float,
+        end: float,
+    ) -> str | None:
+        """Which field holds a line's level (`level_field_of`), from the `LEVEL_SAMPLE` newest
+        lines `selector` selects, with `matchers` added, between `start` and `end` (seconds): one
+        `query_range` call, read backward."""
+        got = await t.request(
+            "GET",
+            "/loki/api/v1/query_range",
+            params=[
+                ("query", inject_logql(selector, matchers)),
+                ("start", _nanoseconds(start)),
+                ("end", _nanoseconds(end)),
+                ("limit", str(LEVEL_SAMPLE)),
+                ("direction", "backward"),
+            ],
+            timeout=PROBE_SECONDS,
+        )
+        body = checked_json(got, "The source", WHAT)
+        data = body.get("data")
+        if (
+            body.get("status") != "success"
+            or not isinstance(data, dict)
+            or data.get("resultType") != "streams"
+        ):
+            raise QueryRejected("tool_error", NOT_LIKE.format(name="The source", what=WHAT), 502)
+        try:
+            found = streams_result(data, [])
+        except (ValueError, TypeError):
+            raise QueryRejected(
+                "tool_error", NOT_LIKE.format(name="The source", what=WHAT), 502
+            ) from None
+        # One label set per line: Loki 3 merges each line's structured metadata into them.
+        return level_field_of([s.labels for s in found.streams for _ in s.entries])
+
     async def catalog(
         self,
         t: SourceTransport,
@@ -252,7 +325,28 @@ class LokiConnector:
         notes = [NOTE_STREAM_LABELS_TRUNCATED] if cut else []
         if any(s.truncated for s in streams):
             notes.append(NOTE_STREAM_VALUES_TRUNCATED)
-        return SourceCatalog((), tuple(names), tuple(streams), tuple(notes))
+        level = await self._level_field_or_none(t, names, matchers, now, limits)
+        return SourceCatalog((), tuple(names), tuple(streams), tuple(notes), level)
+
+    async def _level_field_or_none(
+        self,
+        t: SourceTransport,
+        names: Sequence[str],
+        matchers: Sequence[Matcher],
+        now: float,
+        limits: CatalogLimits,
+    ) -> str | None:
+        """The catalog's level field over its stream window; None when there is no label to
+        select a sample by, or the sample can't be read (the catalog itself still answers)."""
+        selector = sample_selector(names)
+        if selector is None:
+            return None
+        try:
+            return await self.level_field(
+                t, selector, matchers=matchers, start=now - limits.stream_window, end=now
+            )
+        except (SourceUnreachable, QueryRejected, FilterError):
+            return None
 
     async def _series_values(
         self,

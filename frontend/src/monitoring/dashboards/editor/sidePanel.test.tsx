@@ -330,6 +330,14 @@ describe("A log query in a chart panel", () => {
     void user;
   });
 
+  it("a log query's run line counts lines", async () => {
+    await openSettings(lokiShop([lokiPanel("p-1", "Lines", LOGS, 0)]));
+    // A chart panel holding a log query: what came back is lines, not series.
+    expect(await within(settings()).findByText(/^1 line · \d+ ms$/)).toBeTruthy();
+    expect(within(settings()).queryByText(/^0 series/)).toBeNull();
+    notBody();
+  });
+
   it("Switch to a logs panel keeps the query and moves the keyboard to it", async () => {
     const { user } = await openSettings(lokiShop([lokiPanel("p-1", "Lines", LOGS, 0)]));
     await user.click(within(settings()).getByRole("button", { name: "Switch to a logs panel" }));
