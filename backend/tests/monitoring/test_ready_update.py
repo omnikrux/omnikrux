@@ -520,6 +520,24 @@ async def test_an_old_cluster_health_copy_gets_the_scheduled_cpu_query(
     assert rest == [p for p in made.spec["panels"] if p["id"] != "p-5"]
 
 
+async def test_an_unchanged_old_copy_gets_no_update(monitoring_app, kube_cluster, fake_prometheus):
+    http, app = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    view = await view_of(http, pid, "cluster")
+    # Saved before M8: the same view, its tables without `valueColumn` (stored as it was sent).
+    old = copy.deepcopy(view)
+    tables = [p for p in old["panels"] if p["type"] == "table"]
+    assert tables
+    for panel in tables:
+        del panel["options"]["valueColumn"]
+    made = await services(app).dashboards.create(
+        "project", pid, old, origin="copied", copied_from="Cluster health"
+    )
+    assert "valueColumn" not in by_id(made.spec)[tables[0]["id"]]["options"]
+    assert (await http.get(url(made.id))).json()["ready_copy_of"] == "Cluster health"
+    assert await ready_update(http, made.id) is None
+
+
 async def test_the_update_fills_a_null_prometheus_from_the_proved_pick(
     monitoring_app, fake_prometheus
 ):

@@ -443,7 +443,13 @@ async def ready_update_for(
             exc.problems[0].path if exc.problems else "",
         )
         return None
-    if document == record.spec:
+    # Compared with the saved copy as today's rules read it: a copy saved before a new option
+    # existed (`valueColumn` on tables) lacks it, and that alone is no change of the view.
+    try:
+        saved = validate_dashboard(record.spec, owner_kind=owner)
+    except DashboardInvalid:
+        saved = record.spec
+    if document == saved:
         return None
     return ReadyUpdate(found.key, TITLES[found.key], digest, document, panels)
 

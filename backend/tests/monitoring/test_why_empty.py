@@ -297,7 +297,7 @@ async def test_a_missing_metric_points_to_the_linked_source_that_has_it(
     monitoring_app, fake_prometheus, linked_project
 ):
     assert why_empty.OTHER_HAS_IT == (
-        " {other} also belongs to this project and has it: pick it as the panel's source."
+        " {other} also belongs to this project and has it: pick it as the source."
     )
     http, _ = monitoring_app
     shop = linked_project
@@ -313,7 +313,7 @@ async def test_a_missing_metric_points_to_the_linked_source_that_has_it(
         assert answer(r) == (
             "missing_metric",
             NODE_MISSING
-            + " Shop nodes also belongs to this project and has it: pick it as the panel's source.",
+            + " Shop nodes also belongs to this project and has it: pick it as the source.",
         )
         # Each other link is read under its own filter.
         [asked] = [q for q in second.requests if q.path == "/api/v1/label/__name__/values"]

@@ -866,9 +866,8 @@ async def ready_made_views(id: str, request: Request) -> list[ReadyMadeOut]:
     async def loki_facts() -> LokiFacts | None:
         if not any(key in LOKI_VIEWS for key in keys):
             return None
-        return await read_loki_facts(
-            services, project, configs, time.time(), with_level="logs" in keys
-        )
+        # The labels only: the list never shows the level, so it pays no 7-day level sample.
+        return await read_loki_facts(services, project, configs, time.time(), with_level=False)
 
     links, loki = await asyncio.gather(prometheus_links(), loki_facts())
     by_id = {c.id: c for c in configs}

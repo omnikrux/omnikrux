@@ -84,7 +84,7 @@ WhyEmptyReason = Literal[
 MISSING_METRIC = "{source} doesn't collect {thing} for this project: {metric} has no series."
 MISSING_METRIC_PLAIN = "{source} doesn't collect {metric} for this project."
 # Added when another Prometheus the project links, read under its own filter, has the metric.
-OTHER_HAS_IT = " {other} also belongs to this project and has it: pick it as the panel's source."
+OTHER_HAS_IT = " {other} also belongs to this project and has it: pick it as the source."
 # What a metric's prefix says is missing, checked in this order (the first match wins).
 METRIC_THINGS = (
     ("container_cpu_cfs_", "CPU throttling"),

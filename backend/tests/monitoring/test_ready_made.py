@@ -980,6 +980,22 @@ async def test_only_the_logs_overview_samples_the_level(
     assert len(samples()) == 1
 
 
+async def test_the_ready_made_list_never_samples_the_level(
+    monitoring_app, kube_cluster, fake_prometheus, fake_loki
+):
+    http, _ = monitoring_app
+    project = await kube_project(http, kube_cluster, fake_prometheus)
+    pid = project["id"]
+    await link_loki(http, pid, await add_loki(http, fake_loki.url))
+    fake_loki.series = [{"k8s_namespace_name": "shop", "k8s_pod_name": "api-1"}]
+    fake_loki.requests.clear()
+    views = (await http.get(f"{API}/projects/{pid}/ready-made")).json()
+    assert "logs" in {v["key"] for v in views}
+    # The list reads the labels only: the level is the Logs overview's own read.
+    assert fake_loki.requests
+    assert [r for r in fake_loki.requests if r.path == "/loki/api/v1/query_range"] == []
+
+
 async def test_logs_overview_names_its_loki(monitoring_app, linked_project, fake_loki):
     http, _ = monitoring_app
     pid = linked_project.project_id

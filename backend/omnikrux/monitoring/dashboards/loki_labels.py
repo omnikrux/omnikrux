@@ -61,8 +61,8 @@ def pick_label_set(labels: frozenset[str]) -> LokiLabelSet | None:
 
 
 def group_label(labels: frozenset[str]) -> str | None:
-    """The first of the Loki connector's `GROUP_FALLBACK` the streams carry, else the first label by name that isn't
-    Loki's own (`__…`); None when there is none."""
+    """The first of the Loki connector's `GROUP_FALLBACK` the streams carry, else the first
+    label by name that isn't Loki's own (`__…`); None when there is none."""
     return fallback_group(labels)
 
 
@@ -111,8 +111,9 @@ async def read_loki_facts(
     """The label names of the project's first Loki link, under that link's filter, over
     `[now - LOKI_LABEL_WINDOW, now]` (seconds), and, `with_level` (only the Logs overview reads
     it), the level field of the newest lines of `{G=~".+"}` (G: `log_group`) over the same window
-    and filter; None when the project has no Loki. A Loki that can't be reached or refuses, or whose credentials can't be read, gives
-    `LokiFacts(None, why)`; a level sample that fails leaves the labels and no level."""
+    and filter; None when the project has no Loki. A Loki that can't be reached or refuses, or
+    whose credentials can't be read, gives `LokiFacts(None, why)`; a level sample that fails
+    leaves the labels and no level."""
     found = _first_loki(project, configs)
     if found is None:
         return None
