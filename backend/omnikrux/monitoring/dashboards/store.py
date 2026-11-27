@@ -508,8 +508,9 @@ class DashboardStore:
         """Keep a copy's ready origin true to the version just written: a copy panel the version
         no longer has becomes `REMOVED` in the map (so a panel that later takes its id stays the
         user's). A restored version is an older one: its digest becomes `RESTORED` (never a
-        view's), and the map keeps only the entries whose copy panel it has, or whose `REMOVED`
-        view id is a panel of its (the user's own there)."""
+        view's), and the map keeps every `REMOVED` entry (what the user removed stays removed)
+        and each entry whose copy panel the version has; a panel the version lacks (one an update
+        had added) is dropped, so it is offered again."""
         row = await session.get(DashboardReadyOriginRow, id)
         if row is None:
             return
@@ -520,7 +521,7 @@ class DashboardStore:
         panels = {str(k): str(v) for k, v in panels.items()} if isinstance(panels, dict) else {}
         if restored:
             ids = {p.get("id") for p in spec.get("panels", []) if isinstance(p, dict)}
-            kept = {v: c for v, c in panels.items() if c in ids or (c == REMOVED and v in ids)}
+            kept = {v: c for v, c in panels.items() if c == REMOVED or c in ids}
             row.digest = RESTORED
         else:
             kept = retired(panels, spec)

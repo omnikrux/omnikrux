@@ -439,6 +439,51 @@ async def test_restoring_an_earlier_version_offers_the_update_again(
     assert by_id(again["document"])["p-5"]["queries"][0]["expr"] == CPU_REQUESTED
 
 
+async def test_a_restore_keeps_what_the_user_removed(monitoring_app, kube_cluster, fake_prometheus):
+    http, app = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    made = await copy_ready(http, pid, "nodes")
+    store = services(app).dashboards
+    # v2: the user deletes Load (p-3); Network sent (p-6) isn't there either, because the view
+    # as copied didn't have it yet (so the row's map doesn't name it).
+    v2 = copy.deepcopy(made["spec"])
+    v2["panels"] = [p for p in v2["panels"] if p["id"] not in ("p-3", "p-6")]
+    saved = await http.put(url(made["id"]), json={"base_version": 1, "spec": v2})
+    assert saved.status_code == 200, saved.text
+    origin = await store.ready_origin(made["id"])
+    panels = {v: c for v, c in origin.panels.items() if v != "p-6"}
+    async with services(app).sessionmaker.begin() as session:
+        await store.put_ready_origin(
+            session, made["id"], replace(origin, digest="0" * 64, panels=panels)
+        )
+    # v3: the update adds Network sent and is saved; v4: saved again.
+    update = await ready_update(http, made["id"])
+    assert update is not None and "p-6" in by_id(update["document"])
+    assert "p-3" not in by_id(update["document"])
+    saved = await http.put(
+        url(made["id"]),
+        json={
+            "base_version": 2,
+            "spec": update["document"],
+            "ready_digest": update["digest"],
+            "ready_panels": update["panels"],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    v4 = saved.json()["spec"] | {"title": "My nodes"}
+    saved = await http.put(url(made["id"]), json={"base_version": 3, "spec": v4})
+    assert saved.status_code == 200, saved.text
+    # Back to v2, the version right after the delete.
+    restored = await http.post(f"{url(made['id'])}/versions/2/restore", json={"base_version": 4})
+    assert restored.status_code == 200, restored.text
+    again = await ready_update(http, made["id"])
+    assert again is not None
+    out = by_id(again["document"])
+    # Load stays deleted; Network sent, which only the update had added, is offered again.
+    assert "p-3" not in out and again["panels"]["p-3"] == "-"
+    assert out["p-6"]["title"] == "Network sent"
+
+
 async def test_a_failing_ready_check_never_fails_a_write(
     monitoring_app, kube_cluster, fake_prometheus, monkeypatch
 ):
