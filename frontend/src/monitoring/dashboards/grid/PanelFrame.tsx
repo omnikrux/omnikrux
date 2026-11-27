@@ -30,6 +30,9 @@ interface Props {
   waiting: boolean;
   /** Why it can't run (a variable it uses has no values): said as its failure, and nothing is sent. */
   blocked: string | null;
+  /** When `blocked` is because the variable's source didn't answer: that read's words (it then
+   * shows and counts as unreachable), else null. */
+  blockedDown?: string | null;
   refreshSeq: number;
   status: PanelStatusStore;
   /** `changes[panel.id]` in edit mode (0 in view mode): the chart's `changeId` and the run's `editId`. */
@@ -129,12 +132,12 @@ function useFlash(count: number, on: boolean): boolean {
 }
 
 /** A panel that can't run, as a failure: the same words in its body, its state and the Query tab. */
-const blockedData = (reason: string): PanelData => ({
-  state: "error", series: [], logs: [], problems: [reason], summary: { series: 0, points: 0, tookMs: 0 }, editId: 0,
+const blockedData = (reason: string, down: boolean): PanelData => ({
+  state: down ? "unreachable" : "error", series: [], logs: [], problems: [reason], summary: { series: 0, points: 0, tookMs: 0 }, editId: 0,
 });
 
 export const PanelFrame = memo(function PanelFrame({
-  dashboardId, panel, owner, ownerName, vars, range, waiting, blocked, refreshSeq, status, changeId: changes = 0, layout, tile, savedAlert,
+  dashboardId, panel, owner, ownerName, vars, range, waiting, blocked, blockedDown = null, refreshSeq, status, changeId: changes = 0, layout, tile, savedAlert,
   openRule, spotlight = 0,
 }: Props) {
   const titleId = useId();
@@ -171,8 +174,8 @@ export const PanelFrame = memo(function PanelFrame({
   const run = useStableRun(built);
   const ran = usePanelData(dashboardId, runPanel, run, null, owner !== null && !waiting && blocked === null, changeId, range.pin);
   const result = useMemo<PanelDataResult>(
-    () => (blocked === null || waiting ? ran : { ...ran, data: blockedData(blocked), fetching: false, stale: false, updatedAt: null, failedAt: null }),
-    [ran, blocked, waiting],
+    () => (blocked === null || waiting ? ran : { ...ran, data: blockedData(blocked, blockedDown !== null), fetching: false, stale: false, updatedAt: null, failedAt: null }),
+    [ran, blocked, blockedDown, waiting],
   );
   const key = panelRunKey(run);
 
@@ -189,9 +192,12 @@ export const PanelFrame = memo(function PanelFrame({
   const updatedAt = waiting ? null : result.updatedAt;
   // How its run ended, for the page's "no source answers" banner: only a run that was sent counts
   // (not one waiting, blocked, with no query, or not read yet).
+  // A panel held back because its variable's source didn't answer counts as unreachable, with
+  // that read's words: its source is just as gone.
+  const heldDown = !waiting && blocked !== null && blockedDown !== null;
   const ranState = waiting || blocked !== null || run.requests.length === 0 ? null : (result.data?.state ?? null);
-  const answer = ranState === null || ranState === "noQuery" ? null : ranState === "unreachable" ? "unreachable" : "answered";
-  const problem = answer === "unreachable" ? (result.data?.problems[0] ?? null) : null;
+  const answer = heldDown ? "unreachable" : ranState === null || ranState === "noQuery" ? null : ranState === "unreachable" ? "unreachable" : "answered";
+  const problem = heldDown ? blockedDown : answer === "unreachable" ? (result.data?.problems[0] ?? null) : null;
   const order = panel.layout.y * 24 + panel.layout.x;
   useEffect(() => {
     status.report(panel.id, { updatedAt, loading, answer, problem, order });
@@ -272,7 +278,7 @@ export const PanelFrame = memo(function PanelFrame({
       <div className={s.body}>
         {/* Only edits animate: view mode has none, and reduced motion always jumps. */}
         <PanelBody panel={panel} run={run} result={result} waiting={waiting} changeId={changeId}
-          animate={tile !== undefined && !reduced} compact={compact} />
+          animate={tile !== undefined && !reduced} compact={compact} retryable={blocked === null} />
       </div>
       {tile?.corner}
     </section>

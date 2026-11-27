@@ -21,6 +21,8 @@ interface Props {
   animate: boolean;
   /** No source of the dashboard answers and the page says why: a failure names only its kind. */
   compact?: boolean;
+  /** Its runs can be tried again here (not one held back by a variable: its menu has Try again). */
+  retryable?: boolean;
 }
 
 /** How long an empty panel waits for its reason before the generic words (Q12). */
@@ -28,15 +30,25 @@ export const EMPTY_WORDS_DELAY_MS = 800;
 
 /**
  * True while an empty panel holds its words: its answer is empty and the check of why is on its
- * way, for at most `EMPTY_WORDS_DELAY_MS`. Only the first time in a row of empty answers: once words
- * were shown (a reason, or the generic ones), a refresh keeps showing them while its check runs.
+ * way, for at most `EMPTY_WORDS_DELAY_MS`. It holds on the first empty answer in a row, and again
+ * on a refresh when the words shown were a reason (a reason about one window gives way only to
+ * the new check, or to the generic words after the wait). Generic words already shown stay while
+ * a refresh's check runs, so nothing blanks on each refresh.
  */
-function useHeldWords(empty: boolean, pending: boolean): boolean {
+function useHeldWords(empty: boolean, pending: boolean, reasonShown: boolean): boolean {
   const streak = useRef<"none" | "holding" | "shown">("none");
+  const lastWasReason = useRef(false);
   const [, expired] = useState(0);
-  if (!empty) streak.current = "none";
-  else if (!pending || streak.current === "shown") streak.current = "shown";
-  else streak.current = "holding";
+  if (!empty) {
+    streak.current = "none";
+    lastWasReason.current = false;
+  } else if (!pending) {
+    streak.current = "shown";
+    lastWasReason.current = reasonShown;
+  } else if (streak.current === "none" || (streak.current === "shown" && lastWasReason.current)) {
+    streak.current = "holding";
+    lastWasReason.current = false;
+  }
   const holding = streak.current === "holding";
   useEffect(() => {
     if (!holding) return;
@@ -49,7 +61,7 @@ function useHeldWords(empty: boolean, pending: boolean): boolean {
   return holding;
 }
 
-export function PanelBody({ panel, run, result, waiting, changeId, animate, compact = false }: Props) {
+export function PanelBody({ panel, run, result, waiting, changeId, animate, compact = false, retryable = true }: Props) {
   const { data } = result;
   // Before any return (hooks keep their order): why an empty answer was empty, once it is known.
   // A log query in a chart panel answers lines (so it is rarely empty): its note wins over any reason.
@@ -59,7 +71,7 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate, comp
   const { words: reason, pending } = usePanelEmptyState(panel, run, empty, !waiting && !result.fetching, result.stale);
   // While the check of why is on its way the generic words wait a little, so they never flash
   // before the reason. Nothing animates, so reduced motion changes nothing here.
-  const holding = useHeldWords(empty && !logsInChart, pending && reason === null);
+  const holding = useHeldWords(empty && !logsInChart, pending && reason === null, reason !== null);
   // Waiting on variables, nothing read yet, or the last thing kept is from before this panel had a run.
   if (waiting || data === null || (data.state === "noQuery" && run.requests.length > 0)) {
     return <PanelNote text={PANEL_COPY.loading} busy />;
@@ -77,7 +89,7 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate, comp
       if (reason) return <PanelNote text={reason} reason />;
       return holding ? <PanelWait /> : <PanelNote text={PANEL_COPY.empty} />;
     case "unreachable":
-      return <PanelFailure kind="unreachable" reason={data.problems[0]} onRetry={result.refetch} compact={compact} />;
+      return <PanelFailure kind="unreachable" reason={data.problems[0]} onRetry={retryable ? result.refetch : undefined} compact={compact} />;
     case "error":
       return <PanelFailure kind="error" reason={data.problems[0]} />;
     default:

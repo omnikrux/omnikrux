@@ -713,6 +713,13 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     if (wasDown.current && !down && focusLost()) title.current?.focus({ preventScroll: true });
     wasDown.current = down;
   }, [down]);
+  // The ready-made update's offer went while the keyboard was in it (no source answers now, so it
+  // waits): the keyboard goes to the banner's Try again, else the title, never <body>.
+  const wasNoteShown = useRef(readyNoteShown);
+  useLayoutEffect(() => {
+    if (wasNoteShown.current && !readyNoteShown && focusLost()) (downRetry.current ?? title.current)?.focus({ preventScroll: true });
+    wasNoteShown.current = readyNoteShown;
+  }, [readyNoteShown]);
   // The same for the dashboard's own re-read: its Try again went with the notice.
   const rereadRetry = useRef<HTMLButtonElement>(null);
   const rereadFailed = reread !== null;
@@ -981,7 +988,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
                 focusRequest={railFocus} onFocused={() => setRailFocus(null)} />
             ) : null}>
             <DashboardGrid dashboardId={dashboard.id} panels={spec.panels} owner={ctx.owner} ownerName={ctx.ownerName}
-              vars={ctx.vars} range={ctx.range} waiting={ctx.waiting} blocked={ctx.blocked} refreshSeq={ctx.refreshSeq} status={ctx.status}
+              vars={ctx.vars} range={ctx.range} waiting={ctx.waiting} blocked={ctx.blocked} blockedDown={ctx.blockedDown} refreshSeq={ctx.refreshSeq} status={ctx.status}
               editor={editing ? {
                 state: editing, dispatch: editor.dispatch, ownerKind: dashboard.owner_kind, onLeave: () => saveButton.current?.focus(),
                 saveProblems, openRule, onRemoved,

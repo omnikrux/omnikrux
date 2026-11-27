@@ -295,3 +295,91 @@ describe("An empty panel's words don't flash", () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 });
+
+describe("An empty panel's words on a refresh, fix round 1", () => {
+  const settle = async (ok: () => boolean, step = 0) => {
+    for (let i = 0; i < 400 && !ok(); i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(step);
+        await new Promise((r) => setImmediate(r));
+      });
+    }
+    expect(ok()).toBe(true);
+  };
+  const says = (text: string) => within(frame("p-1")).queryByText(text) !== null;
+  /** Records whether `seen` ever held while the panel changed. */
+  function watchFrame(seen: () => boolean) {
+    let hit = false;
+    const obs = new MutationObserver(() => { if (seen()) hit = true; });
+    obs.observe(frame("p-1"), { childList: true, subtree: true, characterData: true });
+    return { get hit() { return hit; }, stop: () => obs.disconnect() };
+  }
+  /** Refresh now with "now" two minutes on, so the why-empty check asks about a new window. */
+  async function refreshLater() {
+    const later = Date.now() + 120_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    await userEventClick(screen.getByRole("button", { name: "Refresh now" }));
+  }
+  const userEventClick = async (el: HTMLElement) => { await act(async () => { el.click(); }); };
+
+  it("a failed why-empty check ends the wait at once", async () => {
+    shop();
+    const batch = gate();
+    let failed = 0;
+    intercept((url, pass) => {
+      if (url.endsWith("/query/batch")) return batch.opened.then(pass);
+      if (url.endsWith("/query/why-empty")) { failed++; return serverFailure(502, "unreachable", "The source didn't answer."); }
+      return null;
+    });
+    await open();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      batch.open();
+      // Fake time moves 1 ms a step, at most 400 ms in all: the generic words come with the failed
+      // check, not after 800 ms.
+      await settle(() => failed === 1 && says(GENERIC), 1);
+      expect(frame("p-1").querySelector('[aria-busy="true"]')).toBeNull();
+      expect(says("The source didn't answer.")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a refresh keeps the words of a panel already showing them", async () => {
+    shop({ whyEmpty: { reason: "unknown", message: null } });
+    const calls = watchCalls("/query/why-empty");
+    await open();
+    expect(await within(frame("p-1")).findByText(GENERIC)).toBeTruthy();
+    await waitFor(() => expect(calls.count).toBe(1));
+    await calls.settled();
+    const held = gate();
+    let sent = 0;
+    intercept((url, pass) => (url.endsWith("/query/why-empty") ? (sent++, held.opened.then(pass)) : null));
+    const gone = watchFrame(() => !says(GENERIC));
+    await refreshLater();
+    await waitFor(() => expect(sent).toBe(1));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(says(GENERIC)).toBe(true);
+    gone.stop();
+    expect(gone.hit).toBe(false);
+    act(() => held.open());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("a reason about one window holds its place on a refresh, never the generic words between", async () => {
+    shop({ whyEmpty: { reason: "nothing_matched", message: NOTHING } });
+    await open();
+    expect(await within(frame("p-1")).findByText(NOTHING)).toBeTruthy();
+    const held = gate();
+    let sent = 0;
+    intercept((url, pass) => (url.endsWith("/query/why-empty") ? (sent++, held.opened.then(pass)) : null));
+    const generic = watchFrame(() => says(GENERIC));
+    await refreshLater();
+    await waitFor(() => expect(sent).toBe(1));
+    expect(says(GENERIC)).toBe(false);
+    act(() => held.open());
+    expect(await within(frame("p-1")).findByText(NOTHING)).toBeTruthy();
+    generic.stop();
+    expect(generic.hit).toBe(false);
+  });
+});

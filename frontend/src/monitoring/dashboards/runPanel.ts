@@ -167,6 +167,9 @@ export const CUT_SHORT = "Some results were cut short; narrow the query or the t
 
 const UNREACHABLE = new Set<QueryErrorCode | "network">(["unreachable", "timeout", "unauthorized", "too_large", "tool_error", "network"]);
 
+/** Whether a failure's code means the tool didn't answer (a panel's `unreachable`), not a bad query. */
+export const sourceDidntAnswer = (code: unknown): boolean => typeof code === "string" && UNREACHABLE.has(code as QueryErrorCode);
+
 function sortedLabels(labels: Record<string, string>): [string, string][] {
   return Object.keys(labels).sort().map((k) => [k, labels[k]]);
 }
