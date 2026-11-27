@@ -106,6 +106,19 @@ class DashboardRef:
     versions: int
 
 
+# In a ready origin's panel map: the view panel isn't (or is no longer) a panel of the copy. It
+# can't be a panel id, so a panel that later takes the old id is never taken for the view's.
+REMOVED = "-"
+# A restored copy's digest: never a view's, so whether the view is newer is decided afresh.
+RESTORED = "restored"
+
+
+def retired(panels: dict[str, str], spec: dict) -> dict[str, str]:
+    """`panels` with each copy panel `spec` no longer has turned into `REMOVED`."""
+    ids = {p.get("id") for p in spec.get("panels", []) if isinstance(p, dict)}
+    return {v: c if c in ids or c == REMOVED else REMOVED for v, c in panels.items()}
+
+
 @dataclass(frozen=True)
 class ReadyOrigin:
     """The ready-made view a copy was made from: its project and key, the view's digest when it
@@ -477,6 +490,7 @@ class DashboardStore:
             )
         )
         await session.flush()
+        await self._ready_follows(session, id, spec, restored=origin == "restored")
         return DashboardRecord(
             id=id,
             owner_kind=owner_kind,
@@ -487,6 +501,31 @@ class DashboardStore:
             created_at=utc(created_at),
             updated_at=moment,
         )
+
+    async def _ready_follows(
+        self, session: AsyncSession, id: str, spec: dict, *, restored: bool
+    ) -> None:
+        """Keep a copy's ready origin true to the version just written: a copy panel the version
+        no longer has becomes `REMOVED` in the map (so a panel that later takes its id stays the
+        user's). A restored version is an older one: its digest becomes `RESTORED` (never a
+        view's), and the map keeps only the entries whose copy panel it has, or whose `REMOVED`
+        view id is a panel of its (the user's own there)."""
+        row = await session.get(DashboardReadyOriginRow, id)
+        if row is None:
+            return
+        try:
+            panels = json.loads(row.panels)
+        except ValueError:
+            panels = {}
+        panels = {str(k): str(v) for k, v in panels.items()} if isinstance(panels, dict) else {}
+        if restored:
+            ids = {p.get("id") for p in spec.get("panels", []) if isinstance(p, dict)}
+            kept = {v: c for v, c in panels.items() if c in ids or (c == REMOVED and v in ids)}
+            row.digest = RESTORED
+        else:
+            kept = retired(panels, spec)
+        row.panels = json.dumps(kept, sort_keys=True, separators=(",", ":"))
+        await session.flush()
 
     async def save(
         self,

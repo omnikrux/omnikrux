@@ -222,7 +222,7 @@ async def test_the_update_replaces_view_panels_and_keeps_the_rest(
     assert "p-3" not in out
     assert out["p-20"] == by_id(saved.json()["spec"])["p-20"]
     # The map still knows the removed panel, so a later update doesn't bring it back.
-    assert update["panels"]["p-3"] == "p-3" and update["panels"]["p-1"] == "p-1"
+    assert update["panels"]["p-3"] == "-" and update["panels"]["p-1"] == "p-1"
     assert "p-20" not in update["panels"].values()
     # Reading the update changes nothing.
     assert (await http.get(url(made["id"]))).json()["version"] == 2
@@ -352,6 +352,111 @@ async def test_an_old_copy_matches_only_when_unambiguous(monitoring_app, linked_
         json={"owner_kind": "project", "owner_id": pid, "spec": old | {"title": "Made"}},
     )
     assert created.json()["ready_copy_of"] is None
+
+
+async def test_an_old_copy_keeps_what_the_user_removed_or_rewrote(monitoring_app, linked_project):
+    http, app = monitoring_app
+    pid = linked_project.project_id
+    view = await view_of(http, pid, "nodes")
+    alpha1_disk = next(q for q in EARLIER["nodes"]["p-4"].queries if q != FULLEST_DISK)
+    old = with_expr(_nulled(view), "p-4", alpha1_disk, title="Root disk used")
+    old["variables"].append(
+        old["variables"][0] | {"name": "instance", "labelName": "instance", "default": "all"}
+    )
+    # Load (p-3) deleted; Memory used (p-2) keeps its id and title with a query of the user's.
+    old["panels"] = [p for p in old["panels"] if p["id"] != "p-3"]
+    old = with_expr(old, "p-2", "my_memory_query")
+    made = await old_copy(app, pid, old, "Node health")
+    update = await ready_update(http, made.id)
+    assert update is not None
+    out = by_id(update["document"])
+    # Neither comes back or doubles: the deleted one stays deleted, the rewritten one the user's.
+    assert "p-3" not in out
+    assert out["p-2"] == by_id(made.spec)["p-2"]
+    titles = [p["title"] for p in update["document"]["panels"]]
+    assert titles.count("Memory used") == 1 and "Load (1 min)" not in titles
+    assert len(update["document"]["panels"]) == len(made.spec["panels"])
+    assert update["panels"]["p-3"] == "-" and update["panels"]["p-2"] == "-"
+    assert out["p-4"]["queries"][0]["expr"] == FULLEST_DISK
+
+
+async def test_a_panel_that_takes_a_removed_view_panels_id_stays_the_users(
+    monitoring_app, kube_cluster, fake_prometheus
+):
+    http, app = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    made = await copy_ready(http, pid, "nodes")
+    # Load (p-3) removed and saved: the copy's map says the view panel is gone here.
+    spec = copy.deepcopy(made["spec"])
+    spec["panels"] = [p for p in spec["panels"] if p["id"] != "p-3"]
+    saved = await http.put(url(made["id"]), json={"base_version": 1, "spec": spec})
+    assert saved.status_code == 200, saved.text
+    origin = await services(app).dashboards.ready_origin(made["id"])
+    assert origin.panels["p-3"] == "-"
+    # Later the user adds a panel of their own that takes the free id p-3.
+    mine = copy.deepcopy(by_id(made["spec"])["p-5"]) | {"id": "p-3", "title": "Mine"}
+    mine["layout"] = {"x": 0, "y": 70, "w": 12, "h": 8}
+    mine["queries"][0]["expr"] = "up"
+    spec["panels"].append(mine)
+    spec = with_expr(spec, "p-1", "1 - avg(rate(node_cpu_seconds_total[5m]))")
+    saved = await http.put(url(made["id"]), json={"base_version": 2, "spec": spec})
+    assert saved.status_code == 200, saved.text
+    await stale(app, made["id"])
+    update = await ready_update(http, made["id"])
+    assert update is not None
+    out = by_id(update["document"])
+    assert out["p-3"] == by_id(saved.json()["spec"])["p-3"]
+    assert "Load (1 min)" not in [p["title"] for p in update["document"]["panels"]]
+    assert out["p-1"]["queries"][0]["expr"] == CPU_BUSY
+
+
+async def test_restoring_an_earlier_version_offers_the_update_again(
+    monitoring_app, kube_cluster, fake_prometheus
+):
+    http, app = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    made = await old_copy(
+        app, pid, old_cluster(await view_of(http, pid, "cluster")), "Cluster health"
+    )
+    update = await ready_update(http, made.id)
+    saved = await http.put(
+        url(made.id),
+        json={
+            "base_version": 1,
+            "spec": update["document"],
+            "ready_digest": update["digest"],
+            "ready_panels": update["panels"],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert await ready_update(http, made.id) is None
+    # Back to the version from before the update: the 273 % query again, so the update again.
+    restored = await http.post(f"{url(made.id)}/versions/1/restore", json={"base_version": 2})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["ready_copy_of"] == "Cluster health"
+    again = await ready_update(http, made.id)
+    assert again is not None
+    assert by_id(again["document"])["p-5"]["queries"][0]["expr"] == CPU_REQUESTED
+
+
+async def test_a_failing_ready_check_never_fails_a_write(
+    monitoring_app, kube_cluster, fake_prometheus, monkeypatch
+):
+    from omnikrux.monitoring.dashboards import api
+
+    http, _ = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    made = await copy_ready(http, pid, "cluster")
+
+    async def broken(*args, **kwargs):
+        raise ValueError("a damaged row")
+
+    monkeypatch.setattr(api, "ready_copy_title", broken)
+    saved = await http.put(
+        url(made["id"]), json={"base_version": 1, "spec": made["spec"] | {"title": "Mine"}}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["version"] == 2 and saved.json()["ready_copy_of"] is None
 
 
 async def test_an_old_cluster_health_copy_gets_the_scheduled_cpu_query(
@@ -492,7 +597,7 @@ async def test_a_wrong_digest_is_ignored(monitoring_app, kube_cluster, fake_prom
     )
     update = await ready_update(http, made.id)
     # A panel map that names a panel the view doesn't have: saved, nothing remembered.
-    unknown = update["panels"] | {"p-99": "p-1"}
+    unknown = update["panels"] | {"p-99": "p-99"}
     saved = await http.put(
         url(made.id),
         json={

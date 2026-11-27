@@ -55,7 +55,12 @@ from omnikrux.monitoring.dashboards.schema import (
     variables_used,
 )
 from omnikrux.monitoring.dashboards.source_fill import fill_prometheus_ids
-from omnikrux.monitoring.dashboards.store import DashboardRecord, ReadyOrigin, UnknownDashboard
+from omnikrux.monitoring.dashboards.store import (
+    REMOVED,
+    DashboardRecord,
+    ReadyOrigin,
+    UnknownDashboard,
+)
 from omnikrux.monitoring.models import now
 from omnikrux.monitoring.projects.types import Project, UnknownProject
 from omnikrux.monitoring.sources.types import SourceConfig
@@ -201,7 +206,9 @@ async def _project(services: MonitoringServices, id: str) -> Project | None:
 def old_copy_panels(spec: dict, key: ReadyKey, kind: str, has_loki: bool) -> dict[str, str]:
     """{view panel id: copy panel id} of the copy's panels that are the view's: the id and title
     of one of its panels now or earlier, and a query text it had earlier (never one the user
-    wrote). Empty when none is."""
+    wrote). Every other id the view had earlier is `REMOVED`: the user deleted that panel, or
+    made the one with its id their own; neither comes back with an update. Only a view panel
+    newer than `EARLIER` is new to the copy. Empty when no panel is the view's."""
     titles_now = {
         p["id"]: p["title"] for p in build_ready_made(key, kind=kind, has_loki=has_loki)["panels"]
     }
@@ -219,7 +226,9 @@ def old_copy_panels(spec: dict, key: ReadyKey, kind: str, has_loki: bool) -> dic
         queries = [q.get("expr") for q in panel.get("queries", []) if isinstance(q, dict)]
         if any(text in was.queries for text in queries):
             found[id] = id
-    return found
+    if not found:
+        return {}
+    return found | {id: REMOVED for id in earlier if id not in found}
 
 
 async def _old_copy(services: MonitoringServices, record: DashboardRecord) -> CopyOf | None:
@@ -323,8 +332,8 @@ def merge_update(
     out = copy.deepcopy(spec)
     theirs = {p["id"]: p for p in view.get("panels", [])}
     mapped = {v: c for v, c in panels.items() if v in theirs}
-    view_of = {c: v for v, c in mapped.items()}
-    gone = {c for v, c in panels.items() if v not in theirs}
+    view_of = {c: v for v, c in mapped.items() if c != REMOVED}
+    gone = {c for v, c in panels.items() if v not in theirs and c != REMOVED}
     merged: list[dict] = []
     for panel in out.get("panels", []):
         view_id = view_of.get(panel.get("id"))
@@ -334,7 +343,7 @@ def merge_update(
             merged.append(panel)
     added = [p for id, p in theirs.items() if id not in mapped]
     if added:
-        taken = {p["id"] for p in merged} | set(mapped.values())
+        taken = {p["id"] for p in merged} | (set(mapped.values()) - {REMOVED})
         bottom = max((p["layout"]["y"] + p["layout"]["h"] for p in merged), default=0)
         top = min(p["layout"]["y"] for p in added)
         for panel in added:
@@ -444,9 +453,10 @@ def _panel_map(raw: object) -> dict[str, str] | None:
         return None
     if not all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items()):
         return None
-    if not all(_PANEL_ID.fullmatch(x) for x in (*raw.keys(), *raw.values())):
+    real = [c for c in raw.values() if c != REMOVED]
+    if not all(_PANEL_ID.fullmatch(x) for x in (*raw.keys(), *real)):
         return None
-    if len(set(raw.values())) != len(raw):
+    if len(set(real)) != len(real):
         return None
     return dict(raw)
 

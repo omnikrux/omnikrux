@@ -34,7 +34,7 @@ import { VariablesDialog } from "../editor/VariablesDialog";
 import { DashboardGrid, type GridControls } from "../grid/DashboardGrid";
 import { usePrefersReducedMotion } from "../motion";
 import { DiscardDialog, EditControls, EditingPill, EditNotice, RemovedNote } from "../editor/EditBar";
-import { canUndo, changedPanelIds, hasUnsavedWork, isDraftEdit, JSON_FIRST, type EditorAction, type EditorState } from "../editor/editorState";
+import { canUndo, changedPanelIds, hasUnsavedWork, isDraftEdit, JSON_FIRST, reservedIds, type EditorAction, type EditorState } from "../editor/editorState";
 import { sameJson } from "../sameJson";
 import { SaveConflict } from "../editor/SaveConflict";
 import { editSessions, JSON_SAVE_REFUSED, useDashboardEditor } from "../editor/useDashboardEditor";
@@ -50,7 +50,7 @@ import { UPDATE_REFUSED, UpdateFromSourceDialog, updatedWords } from "../../tran
 import e from "../editor/EditBar.module.css";
 import { DashboardHeader, type DashboardTab, type MenuAction } from "./DashboardHeader";
 import { pageLetter } from "./keys";
-import { laterDigest, ReadyUpdateNote, rememberLater, SAVE_FIRST } from "./ReadyUpdateNote";
+import { laterDigest, READY_REMOVED, ReadyUpdateNote, rememberLater, SAVE_FIRST } from "./ReadyUpdateNote";
 import { RefreshControl } from "./RefreshControl";
 import { TimeRangePicker } from "./TimeRangePicker";
 import { PROJECTS_VAR, useDashboardContext, usePanelStatus, type DashboardViewState, type PanelStatusStore } from "./useDashboardContext";
@@ -566,6 +566,16 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     title.current?.focus({ preventScroll: true });
   };
   const readyNoteShown = newer !== null && (updateApplied || later !== newer.digest);
+  // The view's panel map names ids that stand for its panels here: no new panel takes one.
+  const editingNow = editing !== null;
+  useEffect(() => {
+    if (!editingNow || !newer) return;
+    const ids = [...Object.keys(newer.panels), ...Object.values(newer.panels)].filter((id) => id !== READY_REMOVED);
+    editor.dispatch({ type: "reserve", ids });
+    // The dispatch is stable for this dashboard and tab.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingNow, newer]);
+  const reserved = editing ? reservedIds(editing) : [];
 
   // A save says so for a few seconds.
   const [saved, setSaved] = useState<string | null>(null);
@@ -896,7 +906,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       )}
       {searching && editing && (
         <AddPanelSearch suggestions={suggestions} owner={ctx.owner} ownerName={ctx.ownerName || dashboard.owner_name} ownerKind={dashboard.owner_kind}
-          vars={ctx.vars} range={ctx.range} draft={editing.draft} refused={refused}
+          vars={ctx.vars} range={ctx.range} draft={editing.draft} reserved={reserved} refused={refused}
           onAdd={addFromSearch} onEmpty={emptyFromSearch} onClose={() => setSearching(false)} restoreFocusTo={searchOpener} />
       )}
       {askVariables && editing && (
@@ -933,7 +943,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
               onOpenProject={(p, e) => openPage({ page: "project", id: p.id }, e)} />
             <RailLayout rail={editing && railShown ? (
               <SuggestionsRail suggestions={suggestions} ownerName={ctx.ownerName || dashboard.owner_name}
-                ownerKind={dashboard.owner_kind} draft={editing.draft}
+                ownerKind={dashboard.owner_kind} draft={editing.draft} reserved={reserved}
                 onAdd={addFromRail} onClose={hideSuggestions} onEscape={toAddPanel}
                 focusRequest={railFocus} onFocused={() => setRailFocus(null)} />
             ) : null}>

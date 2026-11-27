@@ -1270,8 +1270,13 @@ export function newPanel(type: PanelType, id: string, layoutOf: Layout): PanelSp
   } as PanelSpec;
 }
 
-export function nextPanelId(spec: DashboardSpec): string {
-  const used = new Set(spec.panels.map((p) => p.id));
+/**
+ * The first `p-N` no panel has and `reserved` doesn't hold (ids held elsewhere: the saved
+ * dashboard's, a ready-made view's panel map), so a new panel never takes an id that stands for
+ * another panel.
+ */
+export function nextPanelId(spec: DashboardSpec, reserved: Iterable<string> = []): string {
+  const used = new Set([...spec.panels.map((p) => p.id), ...reserved]);
   let n = 1;
   while (used.has(`p-${n}`)) n++;
   return `p-${n}`;

@@ -44,6 +44,11 @@ export interface EditingState {
   past: DashboardSpec[];
   /** The key of the newest step (`updatePanel:<id>`, `title`, `json`): another edit with it joins that step. */
   pastKey: string | null;
+  /**
+   * Panel ids a new panel must not take besides the base's (`reservedIds`): a ready-made view's
+   * panel map names them, so a new panel with one would be taken for the view's.
+   */
+  reserved?: string[];
 }
 
 export type EditorState = { mode: "view" } | EditingState;
@@ -65,6 +70,8 @@ export type EditorAction =
   | { type: "nudge" | "grow"; id: string; dir: Dir }
   | { type: "select"; id: string | null }
   | { type: "suggestions"; open: boolean }
+  /** Ids no new panel takes (a ready-made view's panel map). Not a draft edit. */
+  | { type: "reserve"; ids: readonly string[] }
   | { type: "sideTab"; tab: SideTab }
   /** A panel alert's threshold as typed: `text` when it isn't a number, null once it is. Not a draft edit. */
   | { type: "alertText"; id: string; text: string | null }
@@ -90,6 +97,11 @@ export const UNDO_LIMIT = 50;
  * refused: applying one would replace that text with the draft and drop it silently.
  */
 export const isDraftEdit = (action: EditorAction): boolean => DRAFT_EDITS.has(action.type);
+
+/** The ids a new panel never takes: every panel id of the saved version the session started from, and `reserved`. */
+export function reservedIds(state: EditingState): string[] {
+  return [...new Set([...state.base.panels.map((p) => p.id), ...(state.reserved ?? [])])];
+}
 
 /** Whether undo would change the draft (a kept step that differs from it). */
 export function canUndo(state: EditorState): boolean {
@@ -242,7 +254,7 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
     case "addPanel": {
       const size = DEFAULT_SIZES[action.panelType];
       const spot = action.at ?? freeSpot(panels, size.w, size.h);
-      const id = nextPanelId(state.draft);
+      const id = nextPanelId(state.draft, reservedIds(state));
       const added = newPanel(action.panelType, id, { ...spot, ...size });
       const placed = placePanel([...panels, added], id, added.layout);
       return withPanels(state, placed, [id], { selected: id, sideTab: "query" });
@@ -263,7 +275,7 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
     case "duplicatePanel": {
       const from = panels.find((p) => p.id === action.id);
       if (!from) return state;
-      const id = nextPanelId(state.draft);
+      const id = nextPanelId(state.draft, reservedIds(state));
       const title = [...`${from.title.trim() || "Untitled panel"} (copy)`].slice(0, 120).join("");
       const copy = { ...(JSON.parse(JSON.stringify(from)) as PanelSpec), id, title, alert: null };
       const at = { ...from.layout, y: from.layout.y + from.layout.h };
@@ -293,6 +305,11 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
     case "suggestions": {
       const next = action.open ? "open" : "closed";
       return next === state.suggestions ? state : { ...state, suggestions: next };
+    }
+    case "reserve": {
+      const had = new Set(state.reserved ?? []);
+      const more = action.ids.filter((id) => !had.has(id));
+      return more.length === 0 ? state : { ...state, reserved: [...had, ...more] };
     }
     case "sideTab":
       return action.tab === state.sideTab ? state : { ...state, sideTab: action.tab };

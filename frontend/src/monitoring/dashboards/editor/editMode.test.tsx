@@ -6,6 +6,7 @@ import { linkedProject, panel, seedDashboard, spec } from "../../test/dashboardS
 import { renderMonitoringApp, tabsWith } from "../../test/renderMonitoringApp";
 import type { DashboardSpec } from "../schema";
 import { editSessions } from "./useDashboardEditor";
+import { writeDraft } from "../drafts/draftStore";
 
 // The chart chunk as a stub.
 vi.mock("../../charts", async () => {
@@ -708,6 +709,42 @@ describe("The ready-made update", () => {
     await user.keyboard("{Control>}s{/Control}");
     await waitFor(() => expect(puts(api)).toHaveLength(1));
     expect(puts(api)[0].body).not.toHaveProperty("ready_digest");
+    notBody();
+  });
+
+  it("a new panel never takes an id the saved copy or its view's panel map holds", async () => {
+    const { user, api } = await editing(copied());
+    await screen.findByText(OFFER);
+    // Errors (p-2) goes; the map also holds p-3 (the view's Latency, not in the copy yet).
+    tile("Errors").focus();
+    await user.keyboard("{Control>}{Delete}{/Control}");
+    await user.keyboard("a");
+    await screen.findByRole("combobox", { name: "What do you want to see" });
+    await user.keyboard("{Control>}{End}{/Control}{Enter}");
+    await screen.findByRole("textbox", { name: "Query A" });
+    expect(tile("New panel").getAttribute("data-tile-id")).toBe("p-4");
+    notBody();
+    await user.keyboard("{Escape}");
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(puts(api)).toHaveLength(1));
+    expect((puts(api)[0].body as { spec: DashboardSpec }).spec.panels.map((p) => p.id)).toEqual(["p-1", "p-4"]);
+    notBody();
+  });
+
+  it("while the JSON doesn't apply the update is refused and says why", async () => {
+    const user = userEvent.setup();
+    const api = copied();
+    writeDraft({ v: 1, dashboardId: "d1", baseVersion: 1, savedAt: Date.now(), draft: doc(), jsonText: "{ nope", writer: "" });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(await screen.findByRole("button", { name: "Restore draft" }));
+    await screen.findByRole("button", { name: "Save dashboard" });
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    const note = screen.getByText(OFFER).closest('[role="status"]') as HTMLElement;
+    expect(within(note).getByText("Fix the JSON first, or discard it.")).toBeTruthy();
+    expect(screen.queryByText(DONE)).toBeNull();
+    expect(tiles()).toEqual(["Requests", "Errors"]);
+    expect(puts(api)).toHaveLength(0);
     notBody();
   });
 

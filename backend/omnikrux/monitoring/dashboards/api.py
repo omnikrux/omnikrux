@@ -22,6 +22,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import datetime
 from typing import Literal
 
@@ -76,6 +77,7 @@ from omnikrux.monitoring.dashboards.store import (
     UnknownVersion,
     VersionConflict,
     VersionRecord,
+    retired,
 )
 from omnikrux.monitoring.dashboards.writes import (
     DASHBOARD_GONE,
@@ -380,8 +382,19 @@ async def _saved_out(
     owner_name: str,
     alert_changes: list[AlertChangeOut] | None = None,
 ) -> DashboardOut:
-    """A saved dashboard's answer, naming the ready-made view it is a copy of (database only)."""
-    return _out(record, owner_name, alert_changes, await ready_copy_title(services, record))
+    """A saved dashboard's answer, naming the ready-made view it is a copy of (database only).
+    The write it answers for is already committed: a failure to tell is logged and answers None,
+    never an error the user would retry."""
+    try:
+        title = await ready_copy_title(services, record)
+    except Exception as exc:  # noqa: BLE001 (the write stands; logged)
+        log.warning(
+            "Which ready-made view dashboard %s copies couldn't be told (%s)",
+            record.id,
+            type(exc).__name__,
+        )
+        title = None
+    return _out(record, owner_name, alert_changes, title)
 
 
 def _save_failure(exc: Exception) -> str:
@@ -693,7 +706,9 @@ async def _ready_step(
         return None
 
     async def remember(session: AsyncSession, saved: DashboardRecord) -> None:
-        await services.dashboards.put_ready_origin(session, saved.id, found)
+        # A copy panel the saved document no longer has is no longer the view's here.
+        kept = replace(found, panels=retired(found.panels, saved.spec))
+        await services.dashboards.put_ready_origin(session, saved.id, kept)
 
     return remember
 

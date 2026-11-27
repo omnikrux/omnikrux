@@ -13,6 +13,9 @@ export const offerWords = (title: string) =>
 export const appliedWords = (title: string) =>
   `Updated to the newer version of ${title}. Check the panels, then save, or undo.`;
 
+/** In the update's panel map: that view panel isn't a panel of the copy (it names no id). */
+export const READY_REMOVED = "-";
+
 const storageKey = (dashboardId: string) => `omnikrux.monitoring.readyUpdate.${dashboardId}`;
 
 /** The view version this viewer said "Not now" to; null when none, or the browser keeps nothing. */

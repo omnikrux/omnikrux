@@ -25,6 +25,8 @@ export interface SuggestionsRailProps {
   ownerName: string;
   ownerKind: OwnerKind;
   draft: DashboardSpec;
+  /** Ids a new panel never takes besides the draft's (the saved dashboard's, a ready-made view's map). */
+  reserved?: readonly string[];
   /** A card picked: the panel it becomes, where its card was and its key. False: refused (nothing was added). */
   onAdd(panel: NewPanel, from: DOMRect, key: string): boolean;
   onClose(): void;
@@ -46,7 +48,7 @@ export function RailLayout({ rail, children }: { rail: ReactNode; children: Reac
   );
 }
 
-export function SuggestionsRail({ suggestions, ownerName, ownerKind, draft, onAdd, onClose, onEscape, focusRequest = null, onFocused }: SuggestionsRailProps) {
+export function SuggestionsRail({ suggestions, ownerName, ownerKind, draft, reserved = [], onAdd, onClose, onEscape, focusRequest = null, onFocused }: SuggestionsRailProps) {
   const list = useRef<HTMLUListElement>(null);
   const hide = useRef<HTMLButtonElement>(null);
   const tryAgain = useRef<HTMLButtonElement>(null);
@@ -69,7 +71,7 @@ export function SuggestionsRail({ suggestions, ownerName, ownerKind, draft, onAd
   const pick = (i: number, rect: DOMRect) => {
     const c = candidates[i];
     if (!c || added.has(c.key)) return;
-    const panel = candidatePanel(c, nextPanelId(draft), ownerKind);
+    const panel = candidatePanel(c, nextPanelId(draft, reserved), ownerKind);
     if (!onAdd(panel, rect, c.key)) {
       say(JSON_FIRST, true);
       return;

@@ -299,6 +299,9 @@ describe("helpers", () => {
     expect(nextPanelId(spec)).toBe("p-2");
     spec.panels = [];
     expect(nextPanelId(spec)).toBe("p-1");
+    // Ids held elsewhere (the saved dashboard, a ready-made view's panel map) are never given out.
+    spec.panels = [newPanel("stat", "p-1", layout)];
+    expect(nextPanelId(spec, ["p-2", "p-3", "-"])).toBe("p-4");
   });
   it("a new logs panel queries Loki", () => {
     expect(newPanel("logs", "p-1", layout).queries[0].source.type).toBe("loki");
