@@ -628,3 +628,97 @@ describe("Edit mode", () => {
     notBody();
   });
 });
+
+describe("The ready-made update", () => {
+  const OFFER = "This is a copy of the ready-made view API latency, which has changed since. Nothing here changes until you update.";
+  const DONE = "Updated to the newer version of API latency. Check the panels, then save, or undo.";
+  const DIGEST = "c".repeat(64);
+  const newer = (): DashboardSpec => spec("API latency", [
+    panel("p-1", "Requests now", "up", { x: 0, y: 0, w: 8, h: 8 }),
+    panel("p-2", "Errors", "errors", { x: 12, y: 0, w: 12, h: 8 }),
+    panel("p-3", "Latency", "up", { x: 0, y: 8, w: 12, h: 8 }),
+  ]);
+  const copied = () => {
+    const api = shop();
+    const d = api.state.dashboards.d1;
+    d.out = { ...d.out, ready_copy_of: "API latency" };
+    api.state.readyUpdates.d1 = { key: "cluster", title: "API latency", digest: DIGEST, document: newer(), panels: { "p-1": "p-1", "p-2": "p-2", "p-3": "p-3" } };
+    return api;
+  };
+  const tiles = () => within(panels()).getAllByRole("region").map((t) => t.getAttribute("aria-label")?.split(",")[0]);
+
+  it("the update is one undoable draft edit", async () => {
+    const user = userEvent.setup();
+    const api = copied();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    // Edit mode, with the view's panels in the draft and nothing saved yet.
+    expect(await screen.findByRole("button", { name: "Save dashboard" })).toBeTruthy();
+    expect(tiles()).toEqual(["Requests now", "Errors", "Latency"]);
+    expect(puts(api)).toHaveLength(0);
+    const done = await screen.findByText(DONE);
+    const note = done.closest('[role="status"]') as HTMLElement;
+    await waitFor(() => expect(document.activeElement).toBe(note));
+    notBody();
+    // One step: Undo puts the copy back as it was, and the note offers the update again.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(tiles()).toEqual(["Requests", "Errors"]);
+    expect(await screen.findByText(OFFER)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo" }).getAttribute("aria-disabled")).toBe("true");
+    notBody();
+    // Again, then Save: the save says which version of the view it took.
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    await screen.findByText(DONE);
+    expect(tiles()).toEqual(["Requests now", "Errors", "Latency"]);
+    await user.click(screen.getByRole("button", { name: "Save dashboard" }));
+    await waitFor(() => expect(puts(api)).toHaveLength(1));
+    expect(puts(api)[0].body).toMatchObject({
+      base_version: 1, ready_digest: DIGEST, ready_panels: { "p-1": "p-1", "p-2": "p-2", "p-3": "p-3" },
+    });
+    expect((puts(api)[0].body as { spec: DashboardSpec }).spec.panels.map((p) => p.title)).toEqual(["Requests now", "Errors", "Latency"]);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit" })));
+    // Saved: the view's version is the copy's now, so the note is gone.
+    await waitFor(() => expect(screen.queryByText(OFFER)).toBeNull());
+    expect(screen.queryByText(DONE)).toBeNull();
+    notBody();
+  });
+
+  it("Discard leaves the copy as it was and offers the update again", async () => {
+    const user = userEvent.setup();
+    const api = copied();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    await screen.findByText(DONE);
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByRole("alertdialog", { name: 'Discard your changes to "API latency"?' });
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save dashboard" })).toBeNull());
+    expect(Array.from(document.querySelectorAll("[data-panel-id]")).map((el) => el.getAttribute("data-panel-id"))).toEqual(["p-1", "p-2"]);
+    expect(await screen.findByText(OFFER)).toBeTruthy();
+    expect(puts(api)).toHaveLength(0);
+    notBody();
+  });
+
+  it("a save without the update sends no digest", async () => {
+    const { user, api } = await editing(copied());
+    await screen.findByText(OFFER);
+    await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(puts(api)).toHaveLength(1));
+    expect(puts(api)[0].body).not.toHaveProperty("ready_digest");
+    notBody();
+  });
+
+  it("with unsaved changes the update waits for a save or a discard", async () => {
+    const { user, api } = await editing(copied());
+    await screen.findByText(OFFER);
+    await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    expect(await screen.findByText("Save or discard your changes first: the update starts from the saved dashboard.")).toBeTruthy();
+    expect(tiles()).toEqual(["Requests", "Errors"]);
+    expect(puts(api)).toHaveLength(0);
+    notBody();
+  });
+});

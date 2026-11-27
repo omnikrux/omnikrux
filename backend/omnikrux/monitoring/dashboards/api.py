@@ -10,7 +10,11 @@ be a list of errors). Only the 503 of an audit log that can't be written stays M
 A panel's alert is part of its dashboard's document: after every create, save and restore, the
 rules of the dashboard's panels are brought in line with what was saved (`AlertSync`), and the
 answer says what that did in the tools (`alert_changes`); a delete leaves its panels' rules as
-page rules; a copy never copies an alert."""
+page rules; a copy never copies an alert.
+
+A copy of a ready-made view remembers its view: `ready_copy_of` names that view on a saved
+dashboard's answer, `GET /dashboards/{id}/ready-update` offers the view's newer version
+(`ready_update`), and a save that sends its `ready_digest` records it."""
 
 import asyncio
 import copy
@@ -32,7 +36,6 @@ from omnikrux.monitoring.dashboards.loki_labels import LokiFacts, read_loki_fact
 from omnikrux.monitoring.dashboards.prometheus_pick import (
     PromLink,
     check_needs,
-    chosen_prometheus_id,
     pick_prometheus,
     read_prometheus_links,
 )
@@ -43,11 +46,18 @@ from omnikrux.monitoring.dashboards.ready_made import (
     TITLES,
     Need,
     ReadyKey,
-    build_ready_made,
     loki_notes,
     parse_ready_id,
     project_ready_keys,
     ready_id,
+)
+from omnikrux.monitoring.dashboards.ready_update import (
+    build_view,
+    ready_copy_title,
+    ready_origin_to_save,
+    ready_update_for,
+    source_configs,
+    view_digest,
 )
 from omnikrux.monitoring.dashboards.schema import (
     MAX_VARIABLE_VALUES,
@@ -61,6 +71,7 @@ from omnikrux.monitoring.dashboards.store import (
     DashboardRecord,
     DashboardSummary,
     Origin,
+    ReadyOrigin,
     UnknownDashboard,
     UnknownVersion,
     VersionConflict,
@@ -70,6 +81,7 @@ from omnikrux.monitoring.dashboards.writes import (
     DASHBOARD_GONE,
     NOT_SAVED,
     READ_ONLY,  # noqa: F401 (other modules write dashboards with it: `alerts/api.py`)
+    AlongWithSave,
     check_document,  # noqa: F401 (as READ_ONLY)
     check_notify,  # noqa: F401 (as READ_ONLY)
     create_dashboard_audited,
@@ -88,7 +100,7 @@ from omnikrux.monitoring.dashboards.writes import (
 from omnikrux.monitoring.models import ContactPointRow, lock_first
 from omnikrux.monitoring.projects.types import Project, UnknownProject
 from omnikrux.monitoring.services import MonitoringServices
-from omnikrux.monitoring.sources.types import NameTaken, SourceConfig
+from omnikrux.monitoring.sources.types import NameTaken
 
 VERSION_GONE = "That version of the dashboard no longer exists."
 NOT_REMOVED = "The dashboard couldn't be removed. Try again."
@@ -133,6 +145,8 @@ class DashboardOut(BaseModel):
     updated_at: datetime | None
     # What saving the panels' alerts did in their tools (a create, save or restore); else [].
     alert_changes: list[AlertChangeOut] = []
+    # A saved copy of a ready-made view: that view's title (`ready_update.copy_of`); else None.
+    ready_copy_of: str | None = None
 
 
 class DashboardSummaryOut(BaseModel):
@@ -144,6 +158,18 @@ class DashboardSummaryOut(BaseModel):
     panel_count: int
     updated_at: datetime | None
     ready_made: bool
+
+
+class ReadyUpdateOut(BaseModel):
+    """The newer version of a saved copy's ready-made view, merged into the copy: `document` is
+    what the page applies as one draft edit (nothing is saved), `digest` and `panels` ({view
+    panel id: copy panel id}) are what its save sends back as `ready_digest` and `ready_panels`."""
+
+    key: ReadyKey
+    title: str
+    digest: str
+    document: dict
+    panels: dict[str, str]
 
 
 class VersionOut(BaseModel):
@@ -198,6 +224,10 @@ class DashboardSaveIn(_Body):
     spec: dict
     # "explore": the panel came from Explore; the audit record says so and names what was added.
     origin: Literal["editor", "explore"] = "editor"
+    # The ready-made update this save carries (`GET /dashboards/{id}/ready-update`): recorded only
+    # when the digest is the view's now and the map names its panels; otherwise ignored.
+    ready_digest: str | None = None
+    ready_panels: dict[str, str] | None = None
 
 
 class RestoreIn(_Body):
@@ -300,50 +330,30 @@ async def _owner_project(services: MonitoringServices, project_id: str) -> Proje
         raise owner_gone() from None
 
 
-async def _source_configs(services: MonitoringServices, project: Project) -> list[SourceConfig]:
-    """The project's linked sources that still exist, in link order."""
-    found = []
-    for link in project.links:
-        try:
-            found.append(await services.sources.get(link.source_id))
-        except KeyError:
-            continue
-    return found
+_source_configs = source_configs
 
 
 async def _ready_document(services: MonitoringServices, id: str) -> tuple[Project, ReadyKey, dict]:
     """The ready-made view `id` names and the project it belongs to; 404 `not_found` when the
-    project is gone or has no such view."""
+    project is gone or has no such view. Only the Logs overview reads the level field
+    (`build_view`): Pod health pays no level sample."""
     parsed = parse_ready_id(id)
     if parsed is None:
         raise dashboard_gone()
     project_id, key = parsed
     project = await _ready_project(services, project_id)
-    configs = await _source_configs(services, project)
-    types = {c.id: c.type for c in configs}
-    if key not in project_ready_keys(project, types):
+    configs = await source_configs(services, project)
+    if key not in project_ready_keys(project, {c.id: c.type for c in configs}):
         raise dashboard_gone()
-    has_loki = "loki" in types.values()
-
-    async def loki_facts() -> LokiFacts | None:
-        if not has_loki or key not in LOKI_VIEWS:
-            return None
-        # Only the Logs overview reads the level field: Pod health pays no level sample.
-        return await read_loki_facts(
-            services, project, configs, time.time(), with_level=key == "logs"
-        )
-
-    loki, prometheus_id = await asyncio.gather(
-        loki_facts(), chosen_prometheus_id(services, project, configs, key)
-    )
-    doc = build_ready_made(
-        key, kind=project.kind, has_loki=has_loki, loki=loki, prometheus_id=prometheus_id
-    )
-    return project, key, doc
+    view = await build_view(services, project, key, configs)
+    return project, key, view.doc
 
 
 def _out(
-    record: DashboardRecord, owner_name: str, alert_changes: list[AlertChangeOut] | None = None
+    record: DashboardRecord,
+    owner_name: str,
+    alert_changes: list[AlertChangeOut] | None = None,
+    ready_copy_of: str | None = None,
 ) -> DashboardOut:
     return DashboardOut(
         id=record.id,
@@ -357,10 +367,21 @@ def _out(
         created_at=record.created_at,
         updated_at=record.updated_at,
         alert_changes=alert_changes or [],
+        ready_copy_of=ready_copy_of,
     )
 
 
 dashboard_out = _out
+
+
+async def _saved_out(
+    services: MonitoringServices,
+    record: DashboardRecord,
+    owner_name: str,
+    alert_changes: list[AlertChangeOut] | None = None,
+) -> DashboardOut:
+    """A saved dashboard's answer, naming the ready-made view it is a copy of (database only)."""
+    return _out(record, owner_name, alert_changes, await ready_copy_title(services, record))
 
 
 def _save_failure(exc: Exception) -> str:
@@ -525,8 +546,9 @@ async def add_dashboard(request: Request) -> DashboardOut:
     created, changes = await create_dashboard_audited(
         request, owner_kind=body.owner_kind, owner_id=body.owner_id, spec=body.spec
     )
-    owner_name = await _owner_name(_services(request), created.owner_kind, created.owner_id)
-    return _out(created, owner_name, changes)
+    services = _services(request)
+    owner_name = await _owner_name(services, created.owner_kind, created.owner_id)
+    return await _saved_out(services, created, owner_name, changes)
 
 
 COPY_SUFFIX = " (copy)"
@@ -563,9 +585,17 @@ async def copy_dashboard(request: Request) -> DashboardOut:
     services = _services(request)
     body = await _body(request, DashboardCopyIn)
     ready = parse_ready_id(body.from_id)
+    remembered: ReadyOrigin | None = None
     if ready is not None:
         _, _, spec = await _ready_document(services, body.from_id)
         source_title, base = spec["title"], spec["title"]  # a ready-made view isn't "a copy"
+        # The copy remembers its view as copied: each view panel became the copy panel of its id.
+        remembered = ReadyOrigin(
+            project_id=ready[0],
+            key=ready[1],
+            digest=view_digest(spec),
+            panels={p["id"]: p["id"] for p in spec["panels"]},
+        )
     else:
         source = await dashboard_record(services, body.from_id)
         spec, source_title, base = (
@@ -599,8 +629,9 @@ async def copy_dashboard(request: Request) -> DashboardOut:
         spec=adapted | {"title": title},
         origin="copied",
         copied_from=source_title,
+        ready=remembered,
     )
-    return _out(created, owner.name, changes)
+    return await _saved_out(services, created, owner.name, changes)
 
 
 @router.get("/dashboards/{id}")
@@ -621,14 +652,59 @@ async def get_dashboard(id: str, request: Request) -> DashboardOut:
             updated_at=None,
         )
     record = await dashboard_record(services, id)
-    return _out(record, await _owner_name(services, record.owner_kind, record.owner_id))
+    owner_name = await _owner_name(services, record.owner_kind, record.owner_id)
+    return await _saved_out(services, record, owner_name)
+
+
+@router.get("/dashboards/{id}/ready-update")
+async def get_ready_update(id: str, request: Request) -> ReadyUpdateOut | None:
+    """The newer version of the ready-made view this saved dashboard is a copy of, merged into it
+    (nothing is saved or audited); null when it isn't such a copy, its view is unchanged, or the
+    view couldn't be checked. 404 `not_found` for a dashboard that doesn't exist (or a view)."""
+    services = _services(request)
+    record = await dashboard_record(services, id)
+    found = await ready_update_for(services, record)
+    if found is None:
+        return None
+    return ReadyUpdateOut(
+        key=found.key,
+        title=found.title,
+        digest=found.digest,
+        document=found.document,
+        panels=found.panels,
+    )
+
+
+async def _ready_step(
+    services: MonitoringServices, id: str, body: DashboardSaveIn
+) -> AlongWithSave | None:
+    """What a save that carries a ready-made update writes with it: the view's digest and panel
+    map, when they are the view's now (`ready_origin_to_save`). Never a reason to refuse the
+    save: anything that doesn't fit, or any failure to tell, writes nothing."""
+    if body.ready_digest is None:
+        return None
+    try:
+        record = await services.dashboards.get(id)
+        found = await ready_origin_to_save(services, record, body.ready_digest, body.ready_panels)
+    except Exception as exc:  # noqa: BLE001 (the save goes on without it; logged)
+        log.warning("A ready-made update of %s couldn't be checked (%s)", id, type(exc).__name__)
+        return None
+    if found is None:
+        return None
+
+    async def remember(session: AsyncSession, saved: DashboardRecord) -> None:
+        await services.dashboards.put_ready_origin(session, saved.id, found)
+
+    return remember
 
 
 @router.put("/dashboards/{id}", openapi_extra=_schema(DashboardSaveIn))
 async def save_dashboard(id: str, request: Request) -> DashboardOut:
     """Save the document as the next version; 409 (nothing changed) when another save landed
-    since `base_version`."""
+    since `base_version`. With the ready-made update's `ready_digest` and `ready_panels`, the copy
+    also remembers that version of its view, in the same transaction."""
     refuse_ready_made(id)
+    services = _services(request)
     body = await _body(request, DashboardSaveIn)
     saved, changes = await save_audited(
         request,
@@ -636,9 +712,10 @@ async def save_dashboard(id: str, request: Request) -> DashboardOut:
         base_version=body.base_version,
         spec=body.spec,
         from_explore=body.origin == "explore",
+        along=await _ready_step(services, id, body),
     )
-    owner_name = await _owner_name(_services(request), saved.owner_kind, saved.owner_id)
-    return _out(saved, owner_name, changes)
+    owner_name = await _owner_name(services, saved.owner_kind, saved.owner_id)
+    return await _saved_out(services, saved, owner_name, changes)
 
 
 @router.delete("/dashboards/{id}", status_code=204)
@@ -749,7 +826,8 @@ async def restore_version(id: str, v: str, request: Request) -> DashboardOut:
         raise
     await finish_change(request, record, True)
     owner_name = await _owner_name(services, current.owner_kind, current.owner_id)
-    return _out(restored, owner_name, await reconcile_alerts(services, restored.id))
+    changes = await reconcile_alerts(services, restored.id)
+    return await _saved_out(services, restored, owner_name, changes)
 
 
 @router.get("/projects/{id}/ready-made")

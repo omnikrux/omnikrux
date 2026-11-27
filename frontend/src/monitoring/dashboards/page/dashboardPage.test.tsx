@@ -907,3 +907,93 @@ describe("Copy to edit", () => {
     expect(await screen.findByRole("button", { name: "Namespace: demo" })).toBeTruthy();
   });
 });
+
+describe("A copy of a ready-made view", () => {
+  const OFFER = "This is a copy of the ready-made view Cluster health, which has changed since. Nothing here changes until you update.";
+  const KEY = "omnikrux.monitoring.readyUpdate.d1";
+  const copied = () => {
+    const d = seedDashboard("d1", SHOP, spec("Cluster health", [panel("p-1", "CPU requested", "old_cpu")]));
+    d.out = { ...d.out, ready_copy_of: "Cluster health" };
+    return d;
+  };
+  const newer = (digest: string) => ({
+    key: "cluster" as const, title: "Cluster health", digest,
+    document: spec("Cluster health", [panel("p-1", "CPU requested", "up")]), panels: { "p-1": "p-1" },
+  });
+  const seed = (update: ReturnType<typeof newer> | null) => installFakeMonitoringApi({
+    projects: [linkedProject("p1", "Shop", "s1")],
+    dashboards: { d1: copied() },
+    readyUpdates: { d1: update },
+    queryAnswers: { up: ok, old_cpu: ok },
+  }, fallback);
+  const asked = (api: FakeMonitoringApi) => api.requests.filter((r) => r.url === "/api/monitoring/dashboards/d1/ready-update").length;
+
+  it("a changed view offers Update to the newer version", async () => {
+    seed(newer("a".repeat(64)));
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    const line = await screen.findByText(OFFER);
+    const note = line.closest('[role="status"]');
+    expect(note).toBeTruthy();
+    const update = within(note as HTMLElement).getByRole("button", { name: "Update to the newer version" });
+    const later = within(note as HTMLElement).getByRole("button", { name: "Not now" });
+    // The update comes first, in drawing and keyboard order.
+    expect(update.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Under the header, above the panels.
+    const panelEl = document.querySelector("[data-panel-id]") as HTMLElement;
+    expect((note as HTMLElement).compareDocumentPosition(panelEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Viewing changed nothing: no edit mode, no save.
+    expect(screen.queryByRole("button", { name: "Save dashboard" })).toBeNull();
+    notBody();
+  });
+
+  it("Not now hides the note for this version", async () => {
+    const user = userEvent.setup();
+    const api = seed(newer("a".repeat(64)));
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByText(OFFER)).toBeNull();
+    expect(localStorage.getItem(KEY)).toBe("a".repeat(64));
+    notBody();
+    // Opened again: still hidden for this version.
+    cleanup();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByRole("heading", { level: 1, name: "Cluster health" })).toBeTruthy();
+    await waitFor(() => expect(asked(api)).toBe(2));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.queryByText(OFFER)).toBeNull();
+    // A newer version of the view is offered again.
+    cleanup();
+    api.state.readyUpdates.d1 = newer("b".repeat(64));
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByText(OFFER)).toBeTruthy();
+  });
+
+  it("Not now still works where the browser keeps nothing", async () => {
+    const user = userEvent.setup();
+    seed(newer("a".repeat(64)));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByText(OFFER)).toBeNull();
+    notBody();
+  });
+
+  it("no note on a copy whose view hasn't changed", async () => {
+    const api = seed(null);
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByRole("heading", { level: 1, name: "Cluster health" })).toBeTruthy();
+    await waitFor(() => expect(asked(api)).toBe(1));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.queryByText(OFFER)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update to the newer version" })).toBeNull();
+    // A dashboard that isn't a copy of a view never asks.
+    cleanup();
+    const other = shop();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByText("chart 1")).toBeTruthy();
+    expect(other.requests.some((r) => r.url.endsWith("/ready-update"))).toBe(false);
+  });
+});

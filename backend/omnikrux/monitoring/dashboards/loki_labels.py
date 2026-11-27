@@ -14,7 +14,7 @@ labels: a `level` label Loki lists may sit on a few old streams only."""
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, cast
 
 from omnikrux.monitoring.projects.types import Matcher, Project
@@ -77,11 +77,15 @@ class LokiFacts:
     """What a project's Loki holds. `labels` is None when they couldn't be read, and `message`
     then says why (in the tool's or OmniKrux's words); otherwise `message` is None. `level` is
     the field the sampled lines carry their level in (`level_field_of`); None when they carry
-    none, or the sample couldn't be read: the views then search the level words of the lines."""
+    none, or the sample couldn't be read: the views then search the level words of the lines.
+    `level_read` says whether `level` is known: the sample answered (with or without lines), or
+    the streams have no label to sample by; False when it failed or wasn't asked for. A view
+    built without it may differ from the same view built with it, so it isn't compared."""
 
     labels: frozenset[str] | None
     message: str | None
     level: str | None = None
+    level_read: bool = field(default=False, compare=False)
 
 
 def _first_loki(
@@ -129,7 +133,7 @@ async def read_loki_facts(
     labels = frozenset(names)
     group = log_group(labels)
     if not with_level or group is None:
-        return LokiFacts(labels, None)
+        return LokiFacts(labels, None, level_read=with_level)
     try:
         level = await connector.level_field(
             transport,
@@ -139,5 +143,5 @@ async def read_loki_facts(
             end=now,
         )
     except (SourceUnreachable, QueryRejected, FilterError):
-        level = None
-    return LokiFacts(labels, None, level)
+        return LokiFacts(labels, None)
+    return LokiFacts(labels, None, level, level_read=True)

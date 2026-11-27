@@ -7,7 +7,9 @@
 // A link to a panel (`panel`) scrolls to it and flashes it; `editAlert` opens edit mode on that
 // panel's Alert tab. A panel's alert badge and its Alert tab open the rule on the Alerts page.
 // In edit mode the title is a field (Rename… opens edit mode there) and the workspace tab follows
-// it; Undo and Ctrl+Z (outside text fields) step back through the session's changes.
+// it; Undo and Ctrl+Z (outside text fields) step back through the session's changes. A saved copy
+// of a ready-made view whose view changed since offers the newer version (`ReadyUpdateNote`): one
+// draft edit, which Undo or Discard takes back, and whose save tells the server which version it took.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
@@ -21,7 +23,7 @@ import { focusMainFrom } from "../../focus";
 import type { MonitoringPageProps } from "../../MonitoringApp";
 import { Gone, keyboardIsFree } from "../../pages/Gone";
 import { MONITORING_HOME, type MonitoringView } from "../../shell/tabState";
-import { refreshAfterDashboardChange, useDashboard, useReadyMade, type DashboardOut, type DashboardRequestError } from "../api";
+import { refreshAfterDashboardChange, useDashboard, useReadyMade, useReadyUpdate, type DashboardOut, type DashboardRequestError, type ReadyUpdateSave } from "../api";
 import { focusHeadingOnArrival, forgetArrival, openMade, peekArrival, useCopyToEdit } from "../create/arrival";
 import { CopyDashboardDialog } from "../create/CopyDashboardDialog";
 import { DeleteDashboardDialog } from "../create/DeleteDashboardDialog";
@@ -33,6 +35,7 @@ import { DashboardGrid, type GridControls } from "../grid/DashboardGrid";
 import { usePrefersReducedMotion } from "../motion";
 import { DiscardDialog, EditControls, EditingPill, EditNotice, RemovedNote } from "../editor/EditBar";
 import { canUndo, changedPanelIds, hasUnsavedWork, isDraftEdit, JSON_FIRST, type EditorAction, type EditorState } from "../editor/editorState";
+import { sameJson } from "../sameJson";
 import { SaveConflict } from "../editor/SaveConflict";
 import { editSessions, JSON_SAVE_REFUSED, useDashboardEditor } from "../editor/useDashboardEditor";
 import { DraftBanner, DraftsOffNotice, EditedElsewhere } from "../drafts/DraftBanner";
@@ -47,6 +50,7 @@ import { UPDATE_REFUSED, UpdateFromSourceDialog, updatedWords } from "../../tran
 import e from "../editor/EditBar.module.css";
 import { DashboardHeader, type DashboardTab, type MenuAction } from "./DashboardHeader";
 import { pageLetter } from "./keys";
+import { laterDigest, ReadyUpdateNote, rememberLater, SAVE_FIRST } from "./ReadyUpdateNote";
 import { RefreshControl } from "./RefreshControl";
 import { TimeRangePicker } from "./TimeRangePicker";
 import { PROJECTS_VAR, useDashboardContext, usePanelStatus, type DashboardViewState, type PanelStatusStore } from "./useDashboardContext";
@@ -116,9 +120,20 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const ready = dashboard.ready_made;
   const editButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
+  /**
+   * The ready-made update this session applied: the draft it replaced, and what its save sends.
+   * It stands while that draft is still among undo's steps (Undo past it, or Discard, takes it back).
+   */
+  const [readyApplied, setReadyApplied] = useState<{ before: DashboardSpec; save: ReadyUpdateSave } | null>(null);
+  const readyAppliedRef = useRef(readyApplied);
+  readyAppliedRef.current = readyApplied;
   // A save's cluster reviews open over the saved dashboard; the keyboard comes back to Edit after.
   const editor = useDashboardEditor(dashboard.id, tabId, {
     reviewFocus: (stillEditing) => (stillEditing ? saveButton.current : editButton.current),
+    readyFor: (st) => {
+      const applied = readyAppliedRef.current;
+      return applied !== null && st.past.includes(applied.before) ? applied.save : null;
+    },
   });
   const editing = editor.state.mode === "edit" ? editor.state : null;
   // In edit mode the page shows the draft; the saved document otherwise.
@@ -501,6 +516,57 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     (page.current?.querySelector<HTMLElement>("[data-add-tile]") ?? saveButton.current)?.focus();
   }, [isEditing]);
 
+  // A saved copy of a ready-made view: its newer version, asked for only for such a copy (the route
+  // reads the project's tools), per saved version (a save asks again and shows nothing older meanwhile).
+  const readyUpdate = useReadyUpdate(dashboard.id, dashboard.version, !ready && !!dashboard.ready_copy_of);
+  const newer = readyUpdate.data ?? null;
+  /** The view version this viewer said "Not now" to (remembered in this browser when it can be). */
+  const [later, setLater] = useState(() => laterDigest(dashboard.id));
+  const updateApplied = editing !== null && readyApplied !== null && editing.past.includes(readyApplied.before);
+  useEffect(() => { if (!editing && readyApplied) setReadyApplied(null); }, [editing, readyApplied]);
+  const [updateRefused, setUpdateRefused] = useState<string | null>(null);
+  const draftWork = editing !== null && hasUnsavedWork(editing);
+  useEffect(() => { if (!draftWork) setUpdateRefused(null); }, [draftWork]);
+  const readyNote = useRef<HTMLDivElement>(null);
+  const [toReadyNote, setToReadyNote] = useState(0);
+  // After the update the note says what to do next and takes the keyboard (after edit mode's own landing).
+  useLayoutEffect(() => { if (toReadyNote > 0) readyNote.current?.focus(); }, [toReadyNote]);
+  /**
+   * Update to the newer version: edit mode if needed, then one draft edit with the merged document.
+   * Refused while the JSON text doesn't apply, or the draft differs from the saved dashboard (the
+   * update was merged into the saved one: applying it would drop those changes).
+   */
+  const updateToNewer = () => {
+    if (!newer) return;
+    const st = flushJson.current?.() ?? editor.state;
+    if (st.mode === "edit" && st.jsonText !== null) return setUpdateRefused(JSON_FIRST);
+    if (st.mode === "edit" && !sameJson(st.draft, dashboard.spec)) return setUpdateRefused(SAVE_FIRST);
+    if (st.mode !== "edit" && (askForDraft() || !startEditing(null))) return;
+    let before = null as DashboardSpec | null;
+    let clean = true;
+    const next = editor.dispatch({
+      type: "setDashboard",
+      update: (d) => {
+        before = d;
+        clean = sameJson(d, dashboard.spec);
+        return clean ? newer.document : d;
+      },
+    });
+    if (!clean) return setUpdateRefused(SAVE_FIRST);
+    if (next.mode !== "edit" || before === null || next.draft === before) return;
+    setUpdateRefused(null);
+    setReadyApplied({ before, save: { digest: newer.digest, panels: newer.panels } });
+    setToReadyNote((n) => n + 1);
+  };
+  /** Not now: hidden for this version of the view; the keyboard goes to the title. */
+  const notNow = () => {
+    if (!newer) return;
+    rememberLater(dashboard.id, newer.digest);
+    setLater(newer.digest);
+    title.current?.focus({ preventScroll: true });
+  };
+  const readyNoteShown = newer !== null && (updateApplied || later !== newer.digest);
+
   // A save says so for a few seconds.
   const [saved, setSaved] = useState<string | null>(null);
   const lastSaved = editor.lastSaved;
@@ -793,6 +859,10 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
               variables={{ onOpen: openVariables, buttonRef: variablesButton }} />
           : undefined} />
       {reread && <RereadNotice failed={reread} buttonRef={rereadRetry} />}
+      {readyNoteShown && newer && (
+        <ReadyUpdateNote title={newer.title} applied={updateApplied} refused={updateRefused}
+          onUpdate={updateToNewer} onLater={notNow} noteRef={readyNote} />
+      )}
       {editing && !editor.draftsWork && <DraftsOffNotice />}
       {!editing && elsewhere && <EditedElsewhere buttonRef={goElsewhere} onGo={goToEditingTab} />}
       <p className={s.arrived} role="status">{editing ? arrivedWords : ""}</p>

@@ -429,6 +429,31 @@ async def test_dashboard_routes_refuse_cross_origin(monitoring_app, linked_proje
     assert len((await http.get(DASHBOARDS)).json()) == 1
 
 
+async def test_ready_update_route_is_read_only_and_refuses_cross_origin(
+    monitoring_app, linked_project
+):
+    http, _ = monitoring_app
+    pid = linked_project.project_id
+    d = await create(http, pid, doc("API latency"))
+    route = f"{DASHBOARDS}/{d['id']}/ready-update"
+    before = len(await monitoring_records(http))
+    # Not a copy of a ready-made view: nothing to offer.
+    got = await http.get(route)
+    assert got.status_code == 200, got.text
+    assert got.json() is None
+    for method in ("POST", "PUT", "DELETE"):
+        assert (await http.request(method, route)).status_code == 405, method
+    r = await http.get(route, headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+    assert r.json() == {"detail": "Cross-origin request refused"}
+    for gone in ("nope", f"ready%3A{pid}%3Anodes"):
+        r = await http.get(f"{DASHBOARDS}/{gone}/ready-update")
+        assert r.status_code == 404 and r.json()["detail"]["code"] == "not_found", gone
+    # Reading it changes nothing and writes no audit record.
+    assert len(await monitoring_records(http)) == before
+    assert (await http.get(f"{DASHBOARDS}/{d['id']}")).json()["version"] == 1
+
+
 async def test_explore_save_is_noted_in_audit(monitoring_app, linked_project):
     http, _ = monitoring_app
     d = await create(http, linked_project.project_id, doc("API latency"))

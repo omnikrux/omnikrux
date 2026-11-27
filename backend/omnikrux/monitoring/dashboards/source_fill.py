@@ -108,13 +108,16 @@ async def fill_all(
     docs: list[dict],
     *,
     ready_key: ReadyKey | None = None,
+    links: list[PromLink] | None = None,
 ) -> list[dict]:
     """`fill_prometheus_ids` for several documents of one project; its links read at most once
-    (and not at all when no document has an id to fill or check)."""
+    (and not at all when no document has an id to fill or check, or `links` were read already
+    for this request)."""
     types = {c.id: c.type for c in configs}
     linked = [link for link in project.links if types.get(link.source_id) == "prometheus"]
-    links: list[PromLink] | None = None
-    if len(linked) >= 2 and any(_wants_read(doc, ready_key) for doc in docs):
+    if len(linked) < 2:
+        links = None
+    elif links is None and any(_wants_read(doc, ready_key) for doc in docs):
         links = await read_prometheus_links(services, project, configs)
     return [_fill(doc, links, ready_key) for doc in docs]
 
@@ -126,11 +129,13 @@ async def fill_prometheus_ids(
     doc: dict,
     *,
     ready_key: ReadyKey | None = None,
+    links: list[PromLink] | None = None,
 ) -> dict:
     """A copy of `doc` where each Prometheus query and variable with `id` None whose text needs
     an exporter (`needs_of`) names the first link a read proved holds them all (`pick_for`);
     everything else is unchanged. Only when the project links two or more Prometheus sources
     (`read_prometheus_links`, once). `ready_key`: `doc` is a copy of that ready-made view, whose
-    ids are first kept only where a read proved the link holds the view's needs."""
-    [filled] = await fill_all(services, project, configs, [doc], ready_key=ready_key)
+    ids are first kept only where a read proved the link holds the view's needs. `links`: the
+    project's Prometheus links as this request already read them (`read_prometheus_links`)."""
+    [filled] = await fill_all(services, project, configs, [doc], ready_key=ready_key, links=links)
     return filled

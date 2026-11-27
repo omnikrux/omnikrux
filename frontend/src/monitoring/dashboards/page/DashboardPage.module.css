@@ -586,6 +586,98 @@
   color: var(--ink-3);
 }
 
+/* A saved copy whose ready-made view changed since: an offer, in the ready-made note's violet,
+   drawn solid (the copy is the user's; the dashed edge belongs to the view itself). Once the
+   update is in the draft the edge turns to the "saved" green and the buttons go. */
+.readyUpdate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 8px 16px 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--focus) 35%, var(--rule));
+  border-left: 3px solid var(--focus);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--focus) 6%, var(--surf));
+}
+
+.readyUpdate[data-applied] {
+  border-color: color-mix(in srgb, var(--ok) 35%, var(--rule));
+  border-left-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 6%, var(--surf));
+}
+
+.readyUpdate:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.readyUpdateText {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.readyUpdateLine,
+.readyUpdateRefused {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.readyUpdateLine {
+  color: var(--ink);
+}
+
+.readyUpdateRefused {
+  margin-top: 3px;
+  color: var(--warn);
+}
+
+.readyUpdateActions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.readyUpdateGo,
+.readyUpdateLater {
+  padding: 4px 11px;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.readyUpdateGo {
+  border: 1px solid transparent;
+  background: var(--focus);
+  color: var(--bg);
+}
+
+.readyUpdateGo:hover {
+  background: color-mix(in srgb, var(--focus) 88%, var(--ink));
+}
+
+.readyUpdateLater {
+  border: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.readyUpdateLater:hover {
+  border-color: color-mix(in srgb, var(--focus) 60%, var(--rule));
+  color: var(--ink);
+}
+
+.readyUpdateGo:focus-visible,
+.readyUpdateLater:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 /* Said once a copy opens in edit mode: where its changes go. Empty, it takes no room but stays a
    live region, so the words are announced when they arrive. */
 .arrived {

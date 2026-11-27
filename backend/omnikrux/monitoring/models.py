@@ -1,4 +1,4 @@
-"""Monitoring tables. Kept identical to migrations 0007, 0008, 0009, 0010 and 0011
+"""Monitoring tables. Kept identical to migrations 0007, 0008, 0009, 0010, 0011 and 0012
 (`tests/test_db.py` compares them)."""
 
 from collections.abc import AsyncIterator
@@ -407,3 +407,20 @@ async def lock_first(session: AsyncSession) -> None:
     await session.execute(
         update(ProjectRecord).where(false()).values(updated_at=ProjectRecord.updated_at)
     )
+
+
+class DashboardReadyOriginRow(Base):
+    """The ready-made view a saved copy was made from: its project and key, the digest of the view
+    as copied or last updated (`ready_update.view_digest`), and which copy panel each view panel
+    became, so the copy can be offered the view's newer version. Deleted with its dashboard."""
+
+    __tablename__ = "monitoring_dashboard_ready_origins"
+
+    dashboard_id: Mapped[str] = mapped_column(String, primary_key=True)
+    project_id: Mapped[str] = mapped_column(String)
+    key: Mapped[str] = mapped_column(String)  # a ReadyKey
+    digest: Mapped[str] = mapped_column(String)
+    # JSON {view panel id: copy panel id}; a copy panel the user removed stays named here.
+    panels: Mapped[str] = mapped_column(Text)
+    copied_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

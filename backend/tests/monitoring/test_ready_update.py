@@ -1,0 +1,519 @@
+"""A saved copy of a ready-made view offers its newer version: a new copy remembers its view, an
+old copy is matched only when it is unambiguous, the update keeps what the user changed, and no
+update is offered while the view is unchanged or couldn't be checked."""
+
+import copy
+import time
+from dataclasses import replace
+from urllib.parse import quote
+
+from omnikrux.monitoring.dashboards.ready_history import EARLIER
+from omnikrux.monitoring.dashboards.ready_made import (
+    CPU_BUSY,
+    CPU_REQUESTED,
+    FULLEST_DISK,
+    build_ready_made,
+)
+from omnikrux.monitoring.dashboards.ready_update import view_digest
+from omnikrux.monitoring.dashboards.schema import validate_dashboard
+from tests.monitoring.test_dashboards_api import (
+    DEAD,
+    NODE_METRICS,
+    _nulled,
+    _project,
+    _prometheus,
+    _prometheus_ids,
+)
+from tests.monitoring.test_ready_made import add_loki, kube_project, link_loki
+
+API = "/api/monitoring"
+DASHBOARDS = f"{API}/dashboards"
+# Cluster health's CPU requested before M7 (it counted finished and unscheduled Pods: 273 %).
+ALPHA1_CPU_REQUESTED = (
+    'sum(kube_pod_container_resource_requests{resource="cpu"})'
+    ' / sum(kube_node_status_allocatable{resource="cpu"})'
+)
+OTEL_LINE = {
+    "cluster": "a",
+    "k8s_namespace_name": "shop",
+    "k8s_pod_name": "api-1",
+    "detected_level": "info",
+}
+
+
+def services(app):
+    return app.state.monitoring
+
+
+def url(id: str) -> str:
+    return f"{DASHBOARDS}/{quote(id, safe='')}"
+
+
+async def view_of(http, pid: str, key: str) -> dict:
+    response = await http.get(url(f"ready:{pid}:{key}"))
+    assert response.status_code == 200, response.text
+    return response.json()["spec"]
+
+
+async def ready_update(http, id: str):
+    response = await http.get(f"{url(id)}/ready-update")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def copy_ready(http, pid: str, key: str, owner_id: str | None = None) -> dict:
+    response = await http.post(
+        f"{DASHBOARDS}/copy",
+        json={
+            "from_id": f"ready:{pid}:{key}",
+            "owner_kind": "project",
+            "owner_id": owner_id or pid,
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def old_copy(app, owner_id: str, spec: dict, copied_from: str, owner_kind="project"):
+    """A copy made before copies remembered their view: version 1 says only where it came from."""
+    doc = validate_dashboard(spec, owner_kind=owner_kind)
+    return await services(app).dashboards.create(
+        owner_kind, owner_id, doc, origin="copied", copied_from=copied_from
+    )
+
+
+async def stale(app, dashboard_id: str) -> None:
+    """The copy's view as remembered is an older one."""
+    store = services(app).dashboards
+    origin = await store.ready_origin(dashboard_id)
+    assert origin is not None
+    async with services(app).sessionmaker.begin() as session:
+        await store.put_ready_origin(session, dashboard_id, replace(origin, digest="0" * 64))
+
+
+def by_id(doc: dict) -> dict:
+    return {p["id"]: p for p in doc["panels"]}
+
+
+def with_expr(spec: dict, panel_id: str, expr: str, title: str | None = None) -> dict:
+    out = copy.deepcopy(spec)
+    panel = by_id(out)[panel_id]
+    panel["queries"][0]["expr"] = expr
+    if title is not None:
+        panel["title"] = title
+    return out
+
+
+def old_cluster(view: dict) -> dict:
+    return with_expr(view, "p-5", ALPHA1_CPU_REQUESTED)
+
+
+# --- New copies ---------------------------------------------------------------------------------
+
+
+async def test_a_new_copy_remembers_its_view(monitoring_app, kube_cluster, fake_prometheus):
+    http, app = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    view = await view_of(http, pid, "cluster")
+    made = await copy_ready(http, pid, "cluster")
+    assert made["ready_copy_of"] == "Cluster health"
+
+    origin = await services(app).dashboards.ready_origin(made["id"])
+    assert origin is not None
+    assert (origin.project_id, origin.key) == (pid, "cluster")
+    assert origin.digest == view_digest(view)
+    assert origin.panels == {p["id"]: p["id"] for p in view["panels"]}
+    assert origin.copied_at is not None and origin.updated_at is None
+
+    got = (await http.get(url(made["id"]))).json()
+    assert got["ready_copy_of"] == "Cluster health"
+    # A saved dashboard that isn't a copy of a view, and the view itself, say nothing.
+    other = await http.post(
+        DASHBOARDS,
+        json={"owner_kind": "project", "owner_id": pid, "spec": {"schemaVersion": 1, "title": "x"}},
+    )
+    assert other.json()["ready_copy_of"] is None
+    assert (await http.get(url(f"ready:{pid}:cluster"))).json()["ready_copy_of"] is None
+
+
+def test_view_digest_ignores_the_prometheus_pick():
+    a = build_ready_made("nodes", kind="kubernetes", has_loki=False, prometheus_id="a")
+    b = build_ready_made("nodes", kind="kubernetes", has_loki=False, prometheus_id="b")
+    none = build_ready_made("nodes", kind="kubernetes", has_loki=False)
+    assert view_digest(a) == view_digest(b) == view_digest(none)
+    assert len(view_digest(a)) == 64
+    # The document's own title, description, time and refresh aren't the view's panels.
+    assert view_digest(a | {"title": "Mine", "description": "x", "refresh": "1m"}) == view_digest(a)
+    # A query, a layout, an option, a legend or a variable's match is a change.
+    assert view_digest(with_expr(a, "p-1", "up")) != view_digest(a)
+    moved = copy.deepcopy(a)
+    by_id(moved)["p-1"]["layout"]["y"] = 40
+    assert view_digest(moved) != view_digest(a)
+    unit = copy.deepcopy(a)
+    by_id(unit)["p-1"]["options"]["unit"] = "short"
+    assert view_digest(unit) != view_digest(a)
+    legend = copy.deepcopy(a)
+    by_id(legend)["p-1"]["queries"][0]["legend"] = "{{instance}}"
+    assert view_digest(legend) != view_digest(a)
+    match = copy.deepcopy(a)
+    match["variables"][0]["match"] = "up"
+    assert view_digest(match) != view_digest(a)
+
+
+async def test_no_update_while_the_view_is_unchanged(monitoring_app, kube_cluster, fake_prometheus):
+    http, _ = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    made = await copy_ready(http, pid, "cluster")
+    assert await ready_update(http, made["id"]) is None
+    # The user's own changes aren't the view's.
+    spec = made["spec"] | {"title": "My cluster"}
+    by_id(spec)["p-1"]["layout"] = {"x": 0, "y": 40, "w": 6, "h": 4}
+    saved = await http.put(url(made["id"]), json={"base_version": 1, "spec": spec})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["ready_copy_of"] == "Cluster health"
+    assert await ready_update(http, made["id"]) is None
+
+
+# --- The merge ----------------------------------------------------------------------------------
+
+
+async def test_the_update_replaces_view_panels_and_keeps_the_rest(
+    monitoring_app, kube_cluster, fake_prometheus
+):
+    http, app = monitoring_app
+    project = await kube_project(http, kube_cluster, fake_prometheus)
+    pid, linked = project["id"], project["links"][0]["source_id"]
+    made = await copy_ready(http, pid, "nodes")
+    spec = copy.deepcopy(made["spec"]) | {"title": "My nodes"}
+    panels = by_id(spec)
+    # A view panel moved, given an old query and re-pointed at the project's Prometheus.
+    panels["p-1"]["layout"] = {"x": 0, "y": 60, "w": 12, "h": 8}
+    panels["p-1"]["queries"][0]["expr"] = "1 - avg(rate(node_cpu_seconds_total[5m]))"
+    panels["p-1"]["queries"][0]["source"]["id"] = linked
+    # An alert on a view panel.
+    panels["p-2"]["alert"] = {"name": "Memory high", "query": "A", "op": "above", "threshold": 0.9}
+    # A view panel removed, and one of the user's own.
+    spec["panels"] = [p for p in spec["panels"] if p["id"] != "p-3"]
+    mine = copy.deepcopy(panels["p-5"]) | {"id": "p-20", "title": "My panel"}
+    mine["layout"] = {"x": 0, "y": 70, "w": 12, "h": 8}
+    mine["queries"][0]["expr"] = "up"
+    spec["panels"].append(mine)
+    spec["variables"][0]["default"] = ["n1"]
+    saved = await http.put(url(made["id"]), json={"base_version": 1, "spec": spec})
+    assert saved.status_code == 200, saved.text
+    await stale(app, made["id"])
+
+    update = await ready_update(http, made["id"])
+    assert update is not None
+    assert (update["key"], update["title"]) == ("nodes", "Node health")
+    assert update["digest"] == view_digest(await view_of(http, pid, "nodes"))
+    doc = update["document"]
+    assert validate_dashboard(doc, owner_kind="project") == doc
+    out = by_id(doc)
+    assert doc["title"] == "My nodes"
+    assert doc["variables"] == saved.json()["spec"]["variables"]
+    assert doc["variables"][0]["default"] == ["n1"]
+    # Replaced: the view's query; kept: the copy's layout and its Prometheus (still linked).
+    assert out["p-1"]["queries"][0]["expr"] == CPU_BUSY
+    assert out["p-1"]["layout"] == {"x": 0, "y": 60, "w": 12, "h": 8}
+    assert out["p-1"]["queries"][0]["source"]["id"] == linked
+    assert out["p-2"]["alert"]["name"] == "Memory high"
+    # The removed view panel stays removed; the user's panel stays as it was.
+    assert "p-3" not in out
+    assert out["p-20"] == by_id(saved.json()["spec"])["p-20"]
+    # The map still knows the removed panel, so a later update doesn't bring it back.
+    assert update["panels"]["p-3"] == "p-3" and update["panels"]["p-1"] == "p-1"
+    assert "p-20" not in update["panels"].values()
+    # Reading the update changes nothing.
+    assert (await http.get(url(made["id"]))).json()["version"] == 2
+
+
+async def test_the_update_adds_new_panels_and_their_variables(
+    monitoring_app, linked_project, fake_loki
+):
+    http, app = monitoring_app
+    pid = linked_project.project_id
+    await link_loki(http, pid, await add_loki(http, fake_loki.url))
+    fake_loki.stream_lines = [(OTEL_LINE, [(int(time.time() * 1e9) - 10**9, "hello")])]
+    g = "k8s_namespace_name"
+    sel = f'{{{g}=~".+"}}'
+    # The Logs overview as copied before Recent lines and the Namespace variable came.
+    old = {
+        "schemaVersion": 1,
+        "title": "Logs overview",
+        "panels": [
+            _logs_panel(
+                "p-1",
+                "timeseries",
+                "Log lines per second",
+                (0, 0, 24, 8),
+                f"sum by ({g}) (rate({sel}[$__rate_interval]))",
+            ),
+            _logs_panel(
+                "p-2",
+                "timeseries",
+                "Errors and warnings",
+                (0, 8, 12, 8),
+                f'sum(count_over_time({sel} |~ "(?i)(error|fatal|panic)" [$__interval]))',
+            ),
+            _logs_panel(
+                "p-3",
+                "bar",
+                "Noisiest streams",
+                (12, 8, 12, 8),
+                f"topk(10, sum by ({g}) (count_over_time({sel}[$__range])))",
+            ),
+            _logs_panel(
+                "p-4",
+                "logs",
+                "Recent error lines",
+                (0, 16, 24, 10),
+                f'{sel} |~ "(?i)(error|fatal|panic)"',
+            ),
+        ],
+    }
+    made = await old_copy(app, pid, old, "Logs overview")
+    assert (await http.get(url(made.id))).json()["ready_copy_of"] == "Logs overview"
+
+    update = await ready_update(http, made.id)
+    assert update is not None and update["key"] == "logs"
+    view = await view_of(http, pid, "logs")
+    doc = update["document"]
+    out, theirs = by_id(doc), by_id(view)
+    assert [v["name"] for v in doc["variables"]] == ["namespace"]
+    assert doc["variables"][0] == view["variables"][0]
+    for pid_ in ("p-1", "p-2", "p-3", "p-4"):
+        assert out[pid_]["queries"] == theirs[pid_]["queries"]
+        assert out[pid_]["layout"] == by_id(made.spec)[pid_]["layout"]
+    # Recent lines is new: added below the others, at the view's size.
+    assert out["p-5"]["title"] == "Recent lines"
+    assert out["p-5"]["layout"] == {"x": 0, "y": 26, "w": 24, "h": 12}
+    assert out["p-5"]["queries"] == theirs["p-5"]["queries"]
+    assert update["panels"] == {f"p-{n}": f"p-{n}" for n in range(1, 6)}
+
+
+def _logs_panel(id: str, kind: str, title: str, at: tuple, expr: str) -> dict:
+    x, y, w, h = at
+    return {
+        "id": id,
+        "type": kind,
+        "title": title,
+        "layout": {"x": x, "y": y, "w": w, "h": h},
+        "queries": [{"ref": "A", "source": {"type": "loki", "id": None}, "expr": expr}],
+    }
+
+
+# --- Old copies ---------------------------------------------------------------------------------
+
+
+async def test_an_old_copy_matches_only_when_unambiguous(monitoring_app, linked_project):
+    http, app = monitoring_app
+    pid = linked_project.project_id
+    view = await view_of(http, pid, "nodes")
+    alpha1_disk = next(q for q in EARLIER["nodes"]["p-4"].queries if q != FULLEST_DISK)
+    old = with_expr(_nulled(view), "p-4", alpha1_disk, title="Root disk used")
+    # Node health at alpha.1 chose nodes by their address.
+    old["variables"].append(
+        old["variables"][0] | {"name": "instance", "labelName": "instance", "default": "all"}
+    )
+
+    # The title it was copied from and an earlier query text: a match.
+    matched = await old_copy(app, pid, old, "Node health")
+    assert (await http.get(url(matched.id))).json()["ready_copy_of"] == "Node health"
+    update = await ready_update(http, matched.id)
+    assert update is not None
+    disk = by_id(update["document"])["p-4"]
+    assert disk["title"] == "Fullest disk" and disk["queries"][0]["expr"] == FULLEST_DISK
+    assert set(update["panels"]) == {p["id"] for p in view["panels"]}
+
+    # Every view query rewritten by hand: nothing is the view's any more.
+    mine = copy.deepcopy(old) | {"title": "Rewritten"}
+    for panel in mine["panels"]:
+        panel["queries"][0]["expr"] = f"up{{panel={panel['id']!r}}}".replace("'", '"')
+    rewritten = await old_copy(app, pid, mine, "Node health")
+    assert (await http.get(url(rewritten.id))).json()["ready_copy_of"] is None
+    assert await ready_update(http, rewritten.id) is None
+
+    # Copied from something that isn't a view's title.
+    elsewhere = await old_copy(app, pid, old | {"title": "Elsewhere"}, "Hosts")
+    assert (await http.get(url(elsewhere.id))).json()["ready_copy_of"] is None
+    assert await ready_update(http, elsewhere.id) is None
+
+    # A group's copy: no project tells which view it is.
+    group = await http.post(f"{API}/groups", json={"name": "Ops", "project_ids": [pid]})
+    assert group.status_code == 201, group.text
+    in_group = await old_copy(app, group.json()["id"], old, "Node health", owner_kind="group")
+    assert (await http.get(url(in_group.id))).json()["ready_copy_of"] is None
+    assert await ready_update(http, in_group.id) is None
+
+    # A dashboard created (not copied) with the same panels.
+    created = await http.post(
+        DASHBOARDS,
+        json={"owner_kind": "project", "owner_id": pid, "spec": old | {"title": "Made"}},
+    )
+    assert created.json()["ready_copy_of"] is None
+
+
+async def test_an_old_cluster_health_copy_gets_the_scheduled_cpu_query(
+    monitoring_app, kube_cluster, fake_prometheus
+):
+    http, app = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    view = await view_of(http, pid, "cluster")
+    assert ALPHA1_CPU_REQUESTED in EARLIER["cluster"]["p-5"].queries
+    made = await old_copy(app, pid, old_cluster(_nulled(view)), "Cluster health")
+    update = await ready_update(http, made.id)
+    assert update is not None
+    assert by_id(update["document"])["p-5"]["queries"][0]["expr"] == CPU_REQUESTED
+    # Everything else was the view's already.
+    rest = [p for p in update["document"]["panels"] if p["id"] != "p-5"]
+    assert rest == [p for p in made.spec["panels"] if p["id"] != "p-5"]
+
+
+async def test_the_update_fills_a_null_prometheus_from_the_proved_pick(
+    monitoring_app, fake_prometheus
+):
+    from tests.monitoring.fakes import serve_fake_prometheus
+
+    http, app = monitoring_app
+    async with serve_fake_prometheus() as second:
+        for fake in (fake_prometheus, second):
+            fake.label_values_from_series = True
+        # The operator's Prometheus comes first and has no node-exporter; the second has it.
+        fake_prometheus.series = [{"__name__": "container_cpu_usage_seconds_total"}]
+        second.series = [{"__name__": n} for n in NODE_METRICS]
+        operator = await _prometheus(http, fake_prometheus.url, "Operator Prometheus")
+        plain = await _prometheus(http, second.url, "Prometheus")
+        dev = await _project(http, "Dev", [operator, plain])
+        # The user's saved Node health: every id null (P1), so it read the operator's.
+        view = await view_of(http, dev, "nodes")
+        made = await old_copy(app, dev, _nulled(view), "Node health")
+        assert _prometheus_ids(made.spec) == {None}
+        update = await ready_update(http, made.id)
+        assert update is not None
+        assert _prometheus_ids(update["document"]) == {plain}
+
+
+async def test_a_copy_in_another_project_updates_from_its_own_projects_view(
+    monitoring_app, kube_cluster, fake_prometheus, linked_project
+):
+    http, app = monitoring_app
+    kube = (await kube_project(http, kube_cluster, fake_prometheus, name="Kube"))["id"]
+    # Copied from a Kubernetes project (it has Node conditions) into a custom one (it doesn't).
+    made = await copy_ready(http, kube, "nodes", owner_id=linked_project.project_id)
+    assert "p-7" in by_id(made["spec"])
+    origin = await services(app).dashboards.ready_origin(made["id"])
+    assert origin.project_id == kube
+    await stale(app, made["id"])
+    update = await ready_update(http, made["id"])
+    assert update is not None
+    assert "p-7" not in by_id(update["document"])
+    assert update["digest"] == view_digest(await view_of(http, linked_project.project_id, "nodes"))
+
+
+# --- Honesty ------------------------------------------------------------------------------------
+
+
+async def test_no_update_when_the_view_could_not_be_checked(
+    monitoring_app, kube_cluster, fake_prometheus, linked_project
+):
+    http, app = monitoring_app
+
+    class Dead:
+        url = DEAD
+
+    # The Prometheus can't be read: an old copy still says where it comes from, but no update.
+    pid = (await kube_project(http, kube_cluster, Dead(), name="Down"))["id"]
+    view = build_ready_made("cluster", kind="kubernetes", has_loki=False)
+    made = await old_copy(app, pid, old_cluster(view), "Cluster health")
+    assert (await http.get(url(made.id))).json()["ready_copy_of"] == "Cluster health"
+    assert await ready_update(http, made.id) is None
+
+    # The Loki's labels can't be read: the Logs overview would look changed.
+    shop = linked_project.project_id
+    await link_loki(http, shop, await add_loki(http, DEAD))
+    logs = build_ready_made("logs", kind="custom", has_loki=True)
+    old_logs = with_expr(logs, "p-1", next(iter(EARLIER["logs"]["p-1"].queries)))
+    made = await old_copy(app, shop, old_logs, "Logs overview")
+    assert await ready_update(http, made.id) is None
+
+
+async def test_no_update_when_the_level_sample_failed(monitoring_app, linked_project, fake_loki):
+    http, app = monitoring_app
+    pid = linked_project.project_id
+    await link_loki(http, pid, await add_loki(http, fake_loki.url))
+    fake_loki.stream_lines = [(OTEL_LINE, [(int(time.time() * 1e9) - 10**9, "hello")])]
+    made = await copy_ready(http, pid, "logs")
+    # An older view's query in the copy, and an older view remembered: an update is offered.
+    spec = with_expr(made["spec"], "p-1", 'sum(rate({k8s_namespace_name=~".+"}[1m]))')
+    saved = await http.put(url(made["id"]), json={"base_version": 1, "spec": spec})
+    assert saved.status_code == 200, saved.text
+    await stale(app, made["id"])
+    assert await ready_update(http, made["id"]) is not None
+    # The level sample fails: the view would fall back to the level words of the lines.
+    fake_loki.fail_paths["/loki/api/v1/query_range"] = 500
+    assert await ready_update(http, made["id"]) is None
+
+
+# --- Saving the update --------------------------------------------------------------------------
+
+
+async def test_saving_with_the_digest_records_it(monitoring_app, kube_cluster, fake_prometheus):
+    http, app = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    made = await old_copy(
+        app, pid, old_cluster(await view_of(http, pid, "cluster")), "Cluster health"
+    )
+    assert await services(app).dashboards.ready_origin(made.id) is None
+    update = await ready_update(http, made.id)
+    saved = await http.put(
+        url(made.id),
+        json={
+            "base_version": 1,
+            "spec": update["document"],
+            "ready_digest": update["digest"],
+            "ready_panels": update["panels"],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["ready_copy_of"] == "Cluster health"
+    origin = await services(app).dashboards.ready_origin(made.id)
+    assert origin is not None
+    assert (origin.project_id, origin.key, origin.digest) == (pid, "cluster", update["digest"])
+    assert origin.panels == update["panels"] and origin.updated_at is not None
+    assert await ready_update(http, made.id) is None
+
+
+async def test_a_wrong_digest_is_ignored(monitoring_app, kube_cluster, fake_prometheus):
+    http, app = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    made = await old_copy(
+        app, pid, old_cluster(await view_of(http, pid, "cluster")), "Cluster health"
+    )
+    update = await ready_update(http, made.id)
+    # A panel map that names a panel the view doesn't have: saved, nothing remembered.
+    unknown = update["panels"] | {"p-99": "p-1"}
+    saved = await http.put(
+        url(made.id),
+        json={
+            "base_version": 1,
+            "spec": made.spec,
+            "ready_digest": update["digest"],
+            "ready_panels": unknown,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert await services(app).dashboards.ready_origin(made.id) is None
+    # A digest that isn't the view's: saved, nothing remembered.
+    saved = await http.put(
+        url(made.id),
+        json={
+            "base_version": 2,
+            "spec": update["document"],
+            "ready_digest": "0" * 64,
+            "ready_panels": update["panels"],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["version"] == 3
+    assert await services(app).dashboards.ready_origin(made.id) is None

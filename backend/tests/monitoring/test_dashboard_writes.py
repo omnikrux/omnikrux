@@ -49,6 +49,7 @@ async def test_m2_write_routes_answer_as_before(monitoring_app, linked_project):
         "spec": made["spec"],
         "ready_made": False,
         "alert_changes": [],
+        "ready_copy_of": None,
     }
     assert made["spec"]["panels"][0]["alert"] is None
 
