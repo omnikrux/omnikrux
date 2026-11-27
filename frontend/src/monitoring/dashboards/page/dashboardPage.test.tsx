@@ -527,6 +527,18 @@ describe("Dashboard page", () => {
     expect(api.requests.some((r) => r.url.includes("/versions"))).toBe(false);
   });
 
+  it("the menu offers to import a dashboard into this owner", async () => {
+    shop();
+    const user = userEvent.setup();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByRole("heading", { level: 1 });
+    await user.click(await screen.findByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Import a dashboard into Shop…" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Import into Shop…" })).toBeNull();
+    await user.keyboard("{Escape}");
+    notBody();
+  });
+
   it("the Logs overview says it comes from Loki, not Prometheus", async () => {
     const id = "ready:p1:logs";
     const ready: ReadyMadeOut = { key: "logs", id, title: "Logs overview", description: "Logs", missing: [], checked: true, check_message: null, source_name: null, notes: [] };

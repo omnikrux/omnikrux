@@ -859,7 +859,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     { label: "Rename…", onSelect: rename },
     copyAction,
     exportAction,
-    ...(ownerName ? [{ label: `Import into ${ownerName}…`, onSelect: () => openInNewTab({ page: "import", target: { kind: dashboard.owner_kind, id: dashboard.owner_id } }) }] : []),
+    ...(ownerName ? [{ label: `Import a dashboard into ${ownerName}…`, onSelect: () => openInNewTab({ page: "import", target: { kind: dashboard.owner_kind, id: dashboard.owner_id } }) }] : []),
     ...(origin ? [{ label: "Update from source…", onSelect: askUpdate }] : []),
     { label: "Delete dashboard…", danger: true, onSelect: () => setAsking("delete") },
   ];

@@ -17,6 +17,9 @@ export { sameJson };
 
 export type SideTab = "query" | "chart" | "options" | "alert";
 
+/** Which part of a panel an edit changes: edits in a row with the same step are one undo step. "type" never joins one. */
+export type PanelStep = "query" | "chart" | "options" | "alert" | "type";
+
 export interface EditingState {
   mode: "edit";
   dashboardId: string;
@@ -42,7 +45,7 @@ export interface EditingState {
   alertText?: Record<string, string>;
   /** Drafts before each undoable step, newest last (at most `UNDO_LIMIT`). */
   past: DashboardSpec[];
-  /** The key of the newest step (`updatePanel:<id>`, `title`, `json`): another edit with it joins that step. */
+  /** The key of the newest step (`updatePanel:<id>[:<step>]`, `title`, `json`): another edit with it joins that step. */
   pastKey: string | null;
   /**
    * Panel ids a new panel must not take besides the base's (`reservedIds`): a ready-made view's
@@ -57,7 +60,7 @@ export type EditorAction =
   | { type: "start"; dashboardId: string; version: number; spec: DashboardSpec; writer?: string }
   /** A stored draft or a live session back in edit mode; `ownerKind` re-checks kept JSON text for its problems. */
   | { type: "resume"; dashboardId: string; baseVersion: number; base: DashboardSpec; draft: DashboardSpec; jsonText: string | null; ownerKind?: OwnerKind; writer?: string }
-  | { type: "updatePanel"; id: string; update: (p: PanelSpec) => PanelSpec }
+  | { type: "updatePanel"; id: string; update: (p: PanelSpec) => PanelSpec; step?: PanelStep }
   | { type: "addPanel"; panelType: PanelType; at?: { x: number; y: number } }
   /** A ready-made panel (Add panel's search, the suggestions) at its layout, or the first free spot. */
   | { type: "insertPanel"; panel: NewPanel; select: boolean }
@@ -216,7 +219,10 @@ function resumed(action: Extract<EditorAction, { type: "resume" }>): EditingStat
 
 /** The undo key of an edit: edits in a row with the same key are one step. */
 function stepKey(action: EditorAction): string | null {
-  if (action.type === "updatePanel") return `updatePanel:${action.id}`;
+  if (action.type === "updatePanel") {
+    if (action.step === "type") return null;
+    return action.step === undefined ? `updatePanel:${action.id}` : `updatePanel:${action.id}:${action.step}`;
+  }
   if (action.type === "setJson") return "json";
   return action.type === "setDashboard" ? action.key ?? null : null;
 }

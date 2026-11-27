@@ -223,7 +223,7 @@ export function AlertTab(props: AlertTabProps) {
   if (panel.alert === null) {
     if (focusRef) focusRef.current = () => addRef.current?.focus();
     const add = () => {
-      update((p) => (p.alert === null ? { ...p, alert: newAlert(p, startThreshold(p, panelData)) } : p));
+      update((p) => (p.alert === null ? { ...p, alert: newAlert(p, startThreshold(p, panelData)) } : p), "alert");
       setFocusNext("threshold");
     };
     return (
@@ -253,7 +253,7 @@ function AlertForm({
   const where = scopeOf(owner);
   const query = panel.queries.find((q) => q.ref === alert.query) ?? null;
 
-  const set = (patch: Partial<PanelAlert>) => update((p) => (p.alert === null ? p : { ...p, alert: { ...p.alert, ...patch } }));
+  const set = (patch: Partial<PanelAlert>) => update((p) => (p.alert === null ? p : { ...p, alert: { ...p.alert, ...patch } }), "alert");
 
   // Problems: the document walker's on the draft, and a save's refusal for this panel's alert. A
   // refused field's words go once that field changes (the refusal was about what it held then).
@@ -370,7 +370,7 @@ function AlertForm({
     : null;
 
   const remove = () => {
-    update((p) => ({ ...p, alert: null }));
+    update((p) => ({ ...p, alert: null }), "alert");
     onRemoved();
   };
 

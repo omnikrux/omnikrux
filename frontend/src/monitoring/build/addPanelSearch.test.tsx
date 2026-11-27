@@ -324,6 +324,27 @@ describe("Add panel search", () => {
     expect(document.activeElement).toBe(tip);
   });
 
+  it("the help tip sits in the heading row", async () => {
+    const note = "Labels per metric come from the first 50000 series.";
+    const base = shopCatalog("p1");
+    const api = shop();
+    api.state.catalogs.p1 = { ...base, sources: base.sources.map((x) => ({ ...x, notes: [note] })) };
+    const { user } = await opened(api);
+    const tip = () => within(dialog()).getByRole("button", { name: "About this list" });
+    const inRow = () => {
+      const row = tip().closest("[data-heading-row]") as HTMLElement;
+      expect(row).toBeTruthy();
+      expect(within(row).getByRole("heading", { level: 3 }).textContent!.length).toBeGreaterThan(0);
+      expect(row.lastElementChild!.contains(tip())).toBe(true);
+    };
+    await within(dialog()).findByText("Suggested for Shop · from what Prometheus has");
+    inRow();
+    // While searching, the tip keeps a heading beside it too.
+    await user.keyboard("errors by route");
+    await waitFor(() => expect(options()[0].textContent).toContain(ERRORS_BY_ROUTE.title));
+    inRow();
+  });
+
   it("the card shows the short query and the full one in its title", async () => {
     await opened();
     const long = options().slice(0, -1).map((o) => o.querySelector<HTMLElement>("[aria-hidden='true'][title]")!).find((q) => q.title.length > 60);

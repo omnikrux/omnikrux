@@ -571,6 +571,29 @@ describe("Edit mode", () => {
     expect(document.activeElement).toBe(undo);
   });
 
+  it("Undo after a query edit and a chart switch restores the chart only", async () => {
+    const { user } = await editing();
+    await user.keyboard("{Enter}");
+    const side = () => screen.getByRole("complementary", { name: "Panel settings" });
+    await user.click(within(side()).getByRole("tab", { name: "Query" }));
+    const query = await screen.findByRole("textbox", { name: "Query A" });
+    await user.click(query);
+    await user.type(query, " > 0");
+    expect((screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value).toBe("up > 0");
+    await user.click(within(side()).getByRole("tab", { name: "Chart" }));
+    await user.click(within(side()).getByRole("radio", { name: "Bar" }));
+    expect(within(side()).getByRole("radio", { name: "Bar" }).getAttribute("aria-checked")).toBe("true");
+    notBody();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(within(side()).getByRole("radio", { name: "Time series" }).getAttribute("aria-checked")).toBe("true");
+    await user.click(within(side()).getByRole("tab", { name: "Query" }));
+    expect((screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value).toBe("up > 0");
+    notBody();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect((screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value).toBe("up");
+    notBody();
+  });
+
   it("a removed panel says so on screen with Undo", async () => {
     const { user } = await editing();
     await user.keyboard("{Control>}{Delete}{/Control}");

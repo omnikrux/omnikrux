@@ -92,22 +92,22 @@ export function QueryTab({ panel, update, owner, ownerKind, data, live, jsonPend
   const choices = sourceChoices(owner, ownerKind, current);
   const setSource = (value: string) => {
     const choice = choices.find((c) => c.value === value);
-    if (choice) update((p) => ({ ...p, queries: p.queries.map((q) => ({ ...q, source: choice.source })) }));
+    if (choice) update((p) => ({ ...p, queries: p.queries.map((q) => ({ ...q, source: choice.source })) }), "query");
   };
   const setQuery = (ref: string, patch: Partial<QuerySpec>) =>
-    update((p) => ({ ...p, queries: p.queries.map((q) => (q.ref === ref ? { ...q, ...patch } : q)) }));
+    update((p) => ({ ...p, queries: p.queries.map((q) => (q.ref === ref ? { ...q, ...patch } : q)) }), "query");
   const add = () => {
     const used = new Set(panel.queries.map((q) => q.ref));
     const ref = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)).find((r) => !used.has(r));
     if (!ref) return;
     focusNext.current = ref;
-    update((p) => ({ ...p, queries: [...p.queries, { ref, source: p.queries[0]?.source ?? current, expr: "", legend: "", hidden: false }] }));
+    update((p) => ({ ...p, queries: [...p.queries, { ref, source: p.queries[0]?.source ?? current, expr: "", legend: "", hidden: false }] }), "query");
   };
   const remove = (ref: string) => {
     const at = panel.queries.findIndex((q) => q.ref === ref);
     const rest = panel.queries.filter((q) => q.ref !== ref);
     focusNext.current = rest[Math.min(at, rest.length - 1)]?.ref ?? null;
-    update((p) => ({ ...p, queries: p.queries.filter((q) => q.ref !== ref) }));
+    update((p) => ({ ...p, queries: p.queries.filter((q) => q.ref !== ref) }), "query");
   };
   const onCodeKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!pressed("queryRun", e)) return;
@@ -126,7 +126,7 @@ export function QueryTab({ panel, update, owner, ownerKind, data, live, jsonPend
     if (jsonPending) { setRefused((was) => ({ text: JSON_FIRST, attempt: (was?.attempt ?? 0) + 1 })); return; }
     setRefused(null);
     focusNext.current = logQueryFirst(panel).queries[0].ref;
-    update((p) => changeType(logQueryFirst(p), "logs"));
+    update((p) => changeType(logQueryFirst(p), "logs"), "type");
   };
   const canAdd = panel.type !== "logs" && panel.queries.length < MAX_QUERIES;
 

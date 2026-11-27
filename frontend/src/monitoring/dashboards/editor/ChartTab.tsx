@@ -38,7 +38,7 @@ const TYPES: readonly [PanelType, string][] = [
 
 export function ChartTab({ panel, update, onRunNow }: { panel: PanelSpec; update: PanelUpdate; onRunNow?(): void }) {
   const radios = useRef<Partial<Record<PanelType, HTMLButtonElement | null>>>({});
-  const pick = (type: PanelType) => update((p) => changeType(p, type));
+  const pick = (type: PanelType) => update((p) => changeType(p, type), "type");
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = TYPES.findIndex(([t]) => t === panel.type);
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
@@ -48,7 +48,7 @@ export function ChartTab({ panel, update, onRunNow }: { panel: PanelSpec; update
     pick(type);
     radios.current[type]?.focus();
   };
-  const set = (patch: Record<string, unknown>) => update((p) => ({ ...p, options: { ...p.options, ...patch } } as PanelSpec));
+  const set = (patch: Record<string, unknown>) => update((p) => ({ ...p, options: { ...p.options, ...patch } } as PanelSpec), "chart");
 
   return (
     <div className={s.rows}>

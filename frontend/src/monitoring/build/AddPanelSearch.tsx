@@ -225,8 +225,8 @@ export function AddPanelSearch({ suggestions, owner, ownerName, ownerKind, vars,
           )}
         </div>
         {catalog && (!searching || catalog.notes.length > 0) && (
-          <div className={s.headingRow}>
-            {!searching && <h3 className={s.heading}>{suggestions.heading}</h3>}
+          <div className={s.headingRow} data-heading-row="">
+            <h3 className={s.heading}>{searching ? "Matches" : suggestions.heading}</h3>
             {catalog.notes.length > 0 && (
               <HelpTip label="About this list">
                 {catalog.notes.map((n) => <span key={n} className={s.tipLine}>{n}</span>)}
