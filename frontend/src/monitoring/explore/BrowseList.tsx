@@ -32,6 +32,8 @@ export interface BrowseListProps {
   error: string | null;
   /** Lines about what the sources couldn't list. */
   problems: string[];
+  /** The catalog answered for this list's source (read whole, `ok`): only then may it say it lists nothing. */
+  answered: boolean;
   /** Technical notes about the list, kept in a help tip (only the list's own source type). */
   notes: string[];
   /** In logs mode: how far back the streams were read (seconds); null when unknown. */
@@ -77,7 +79,7 @@ function rowsOf(mode: "metrics" | "streams", metrics: BrowseMetric[], streams: O
 }
 
 export const BrowseList = forwardRef<HTMLDivElement, BrowseListProps>(function BrowseList(props, ref) {
-  const { mode, sourceId, sourceName, metrics, streams, selectedMetric, selectedStreams, loading, error, problems, notes, streamWindowSeconds, builtAt, refreshing, refreshError } = props;
+  const { mode, sourceId, sourceName, metrics, streams, selectedMetric, selectedStreams, loading, error, problems, answered, notes, streamWindowSeconds, builtAt, refreshing, refreshError } = props;
   const uid = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const filter = useRef<HTMLInputElement>(null);
@@ -170,8 +172,9 @@ export const BrowseList = forwardRef<HTMLDivElement, BrowseListProps>(function B
 
   const noun = mode === "metrics" ? "Metrics" : "Log streams";
   const age = catalogAge(builtAt, Date.now());
-  // A source that failed proved nothing: its own words (the problem lines) stand, not "none".
-  const none = !loading && !error && rows.length === 0 && !(mode === "streams" && !streamWindowSeconds && problems.length > 0 && applied.trim() === "");
+  // A source that wasn't read whole proved nothing about its contents: its own words (the problem
+  // lines) stand alone. "Nothing matches that." still answers a filter over a list it did read.
+  const none = !loading && !error && rows.length === 0 && (answered || total > 0);
   return (
     <div className={s.browse}>
       <div className={s.headRow}>

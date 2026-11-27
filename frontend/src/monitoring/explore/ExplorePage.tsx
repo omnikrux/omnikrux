@@ -729,6 +729,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 selectedMetric={builder.detached ? null : builder.metric} selectedStreams={builder.stream && !builder.detached ? builder.only : {}}
                 loading={catalogLoading && catalog === null} error={catalogError}
                 problems={catalog?.problems ?? []}
+                answered={!!source && catalog?.sourceStates?.[source.source_id] === "ok"}
                 notes={catalog ? (browseMode === "streams" ? catalog.notesBy.loki : catalog.notesBy.prometheus) : []}
                 streamWindowSeconds={catalog?.streamWindowSeconds ?? null} builtAt={catalog?.builtAt ?? null}
                 refreshing={refreshing} refreshError={refreshError} onRefresh={refreshList}
@@ -744,7 +745,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 onSplit={(label, keyed) => applyBuilder({ type: "split", label }, keyed)}
                 onOnly={(label, value, keyed) => applyBuilder({ type: "only", label, value }, keyed)} />
             )}
-            <MetaLine state={state} expr={expr} kind={kind} language={language} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
+            <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
             {/* The live region is always there (empty while nothing is held), so the note is read when it comes. */}
             <div className={heldNote ? s.held : undefined} data-explore-held="">
               <p className={s.heldText} role="status">{heldNote ?? ""}</p>

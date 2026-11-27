@@ -822,3 +822,21 @@ describe("Explore", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeTruthy();
   });
 });
+
+describe("Explore at narrow widths", () => {
+  it("at narrow widths the hint points to the Metrics button", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q.includes("max-width: 959px"), media: q, addEventListener: () => {}, removeEventListener: () => {},
+      addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false,
+    }));
+    installFakeMonitoringApi({ projects: [{ ...seedProject("p1", "Shop"), links: [linkTo("s1"), linkTo("l1", "loki")] }] }, async () => json([]));
+    await openExplore({ page: "explore", project: "p1" });
+    expect(await screen.findByRole("button", { name: "Metrics" })).toBeTruthy();
+    await waitFor(() => expect(meta().textContent).toBe("Pick a metric under Metrics, or type a query."));
+    cleanup();
+    await openExplore({ page: "explore", project: "p1", source: "l1" });
+    expect(await screen.findByRole("button", { name: "Log streams" })).toBeTruthy();
+    await waitFor(() => expect(meta().textContent).toBe("Pick a log stream under Log streams, or type a LogQL query."));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+});

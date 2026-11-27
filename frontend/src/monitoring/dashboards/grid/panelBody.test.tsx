@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import type { GroupOut } from "../../api/types";
 import { installFakeMonitoringApi, type FakeMonitoringApi, type FakeMonitoringState } from "../../test/fakeMonitoringApi";
 import { gate, intercept, linkedProject, linkTo, panel, seedDashboard, serverFailure, spec, watchCalls } from "../../test/dashboardSeeds";
@@ -218,5 +218,80 @@ describe("the loading line under reduced motion", () => {
     const css = readFileSync(resolve(process.cwd(), "src/monitoring/dashboards/grid/DashboardGrid.module.css"), "utf8");
     const block = /@media \(prefers-reduced-motion: reduce\) \{\s*\.progress::after \{([^}]*)\}/.exec(css);
     expect(block?.[1]).toMatch(/animation: none/);
+  });
+});
+
+describe("An empty panel's words don't flash", () => {
+  /** Runs what is due now (fake time stays put) and lets real work (fetch answers, React) go on. */
+  const settle = async (ok: () => boolean) => {
+    for (let i = 0; i < 400 && !ok(); i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        await new Promise((r) => setImmediate(r));
+      });
+    }
+    expect(ok()).toBe(true);
+  };
+  const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const says = (text: string) => within(frame("p-1")).queryByText(text) !== null;
+
+  it("an empty panel waits for its reason before the generic words", async () => {
+    shop();
+    const batch = gate();
+    const why = gate();
+    let whySent = 0;
+    intercept((url, pass) => {
+      if (url.endsWith("/query/batch")) return batch.opened.then(pass);
+      if (url.endsWith("/query/why-empty")) { whySent++; return why.opened.then(pass); }
+      return null;
+    });
+    await open();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      batch.open();
+      // The run answered empty and the check is on its way.
+      await settle(() => frame("p-1").dataset.state === "empty" && whySent === 1);
+      await later(500);
+      // Nothing yet: no generic words, no reason, no loading line; the body says it is busy.
+      expect(says(GENERIC)).toBe(false);
+      expect(says(MISSING)).toBe(false);
+      expect(says("Loading…")).toBe(false);
+      expect(frame("p-1").querySelector('[aria-busy="true"]')).toBeTruthy();
+      // The reason answers at 600 ms: it is shown directly, never the generic words first.
+      await later(100);
+      why.open();
+      await settle(() => says(MISSING));
+      expect(says(GENERIC)).toBe(false);
+      await later(1000);
+      expect(says(MISSING)).toBe(true);
+      expect(says(GENERIC)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    cleanup();
+
+    // A check that doesn't answer: the generic words at 800 ms.
+    shop();
+    const batch2 = gate();
+    let sent2 = 0;
+    intercept((url, pass) => {
+      if (url.endsWith("/query/batch")) return batch2.opened.then(pass);
+      if (url.endsWith("/query/why-empty")) { sent2++; return new Promise<Response>(() => {}); }
+      return null;
+    });
+    await open();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      batch2.open();
+      await settle(() => frame("p-1").dataset.state === "empty" && sent2 === 1);
+      await later(799);
+      expect(says(GENERIC)).toBe(false);
+      await later(1);
+      await settle(() => says(GENERIC));
+      expect(frame("p-1").querySelector('[aria-busy="true"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(document.activeElement).not.toBe(document.body);
   });
 });

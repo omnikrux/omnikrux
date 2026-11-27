@@ -997,3 +997,127 @@ describe("A copy of a ready-made view", () => {
     expect(other.requests.some((r) => r.url.endsWith("/ready-update"))).toBe(false);
   });
 });
+
+describe("A dashboard whose sources are gone", () => {
+  const BANNER = "No source of this dashboard answers, so its panels can't be read.";
+  const PAUSED = "Paused while no source answers.";
+  const GONE = "Can't reach kind-gone, so s1 name can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
+  const down = { error: { code: "unreachable" as const, message: GONE }, status: 502 };
+  const doc = () => spec("Cluster overview", [
+    panel("p-1", "CPU", "cpu", { x: 0, y: 0, w: 12 }),
+    panel("p-2", "Memory", "memory", { x: 12, y: 0, w: 12 }),
+  ]);
+  const gone = (answers: Record<string, unknown> = { cpu: down, memory: down }, extra: Parameters<typeof installFakeMonitoringApi>[0] = {}) => installFakeMonitoringApi({
+    projects: [linkedProject("p1", "Shop", "s1", "s2")],
+    dashboards: { d1: seedDashboard("d1", SHOP, doc()) },
+    queryAnswers: answers as never,
+    ...extra,
+  }, fallback);
+  const region = (name: string) => within(screen.getByRole("region", { name }));
+
+  it("a dashboard whose every source is unreachable says so once", async () => {
+    gone();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    const banner = (await screen.findByText(BANNER)).closest("[data-sources-down]") as HTMLElement;
+    expect(banner).toBeTruthy();
+    // The first panel's words, once, in the banner; one Try again on the page.
+    expect(within(banner).getByText(GONE)).toBeTruthy();
+    expect(screen.getAllByText(GONE)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+    expect(within(banner).getByRole("button", { name: "Try again" })).toBeTruthy();
+    // Each panel: only "Source unreachable", its reason kept for assistive technology.
+    for (const name of ["CPU", "Memory"]) {
+      const line = region(name).getByRole("heading", { name: "Source unreachable" });
+      expect(region(name).queryByText(GONE)).toBeNull();
+      expect(region(name).queryByRole("button")).toBeNull();
+      const compact = line.closest("[data-compact]") as HTMLElement;
+      expect(compact.getAttribute("title")).toBe(GONE);
+      expect(compact.getAttribute("aria-description")).toBe(GONE);
+    }
+    notBody();
+  });
+
+  it("one unreachable source of two keeps the per-panel boxes", async () => {
+    gone({ cpu: down, memory: ok });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByText("chart 1")).toBeTruthy();
+    expect(await region("CPU").findByText(GONE)).toBeTruthy();
+    expect(region("CPU").getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByText(BANNER)).toBeNull();
+    expect(document.querySelector("[data-compact]")).toBeNull();
+  });
+
+  it("auto-refresh pauses while no source answers and Try again runs again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const api = gone();
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1", refresh: "30s" }) });
+      await screen.findByText(BANNER);
+      const select = screen.getByRole("combobox", { name: "Auto-refresh" }) as HTMLSelectElement;
+      await waitFor(() => expect(select.title).toBe(PAUSED));
+      expect(select.getAttribute("aria-description")).toBe(PAUSED);
+      // The choice itself stays: it applies again once a source answers.
+      expect(select.value).toBe("30s");
+      await waitFor(() => expect(batches(api).length).toBe(2));
+      act(() => { vi.advanceTimersByTime(5 * 60_000); });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(batches(api)).toHaveLength(2);
+      // Try again: one run of every panel, with the keyboard kept on the button.
+      const again = within(screen.getByText(BANNER).closest("[data-sources-down]") as HTMLElement).getByRole("button", { name: "Try again" });
+      again.focus();
+      fireEvent.click(again);
+      await waitFor(() => expect(batches(api)).toHaveLength(4));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(screen.getByText(BANNER)).toBeTruthy();
+      expect(document.activeElement).toBe(again);
+      // Still no source answers: still paused.
+      act(() => { vi.advanceTimersByTime(60_000); });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(batches(api)).toHaveLength(4);
+      notBody();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the banner goes and refresh resumes when a source answers", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const api = gone();
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1", refresh: "30s" }) });
+      await screen.findByText(BANNER);
+      api.state.queryAnswers.memory = ok;
+      const again = screen.getByRole("button", { name: "Try again" });
+      again.focus();
+      fireEvent.click(again);
+      expect(await screen.findByText("chart 1")).toBeTruthy();
+      await waitFor(() => expect(screen.queryByText(BANNER)).toBeNull());
+      // Mixed answers: the unreachable panel has its own box again.
+      expect(region("CPU").getByText(GONE)).toBeTruthy();
+      expect(region("CPU").getByRole("button", { name: "Try again" })).toBeTruthy();
+      // The keyboard was on the banner's Try again: it lands on the title, never on <body>.
+      notBody();
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Cluster overview" }));
+      const select = screen.getByRole("combobox", { name: "Auto-refresh" }) as HTMLSelectElement;
+      expect(select.title).toBe("");
+      const sent = batches(api).length;
+      act(() => { vi.advanceTimersByTime(30_000); });
+      await waitFor(() => expect(batches(api).length).toBe(sent + 2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the ready-made update note waits while no source answers", async () => {
+    const d = seedDashboard("d1", SHOP, doc());
+    d.out = { ...d.out, ready_copy_of: "Cluster health" };
+    gone(undefined, {
+      dashboards: { d1: d },
+      readyUpdates: { d1: { key: "cluster", title: "Cluster health", digest: "b".repeat(64), document: doc(), panels: { "p-1": "p-1" } } },
+    });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(BANNER);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByRole("button", { name: "Update to the newer version" })).toBeNull();
+  });
+});

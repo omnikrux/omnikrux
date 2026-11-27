@@ -50,6 +50,16 @@ export interface PanelStatus {
   /** When the data shown was read; null while waiting or after a failure. */
   updatedAt: number | null;
   loading: boolean;
+  /**
+   * How its last run ended, for the "no source answers" banner: `unreachable` (every part's tool
+   * didn't answer), `answered` (anything else a run can end with), or null when it didn't run
+   * (waiting, blocked, no query, nothing read yet).
+   */
+  answer?: "unreachable" | "answered" | null;
+  /** The first reason of an unreachable answer, in the server's words. */
+  problem?: string | null;
+  /** Its place in reading order (top to bottom, then left to right): the first panel's words lead. */
+  order?: number;
 }
 
 export interface StatusSummary {
@@ -59,26 +69,45 @@ export interface StatusSummary {
   updating: boolean;
 }
 
+/**
+ * At least one panel ran and every panel that ran answered unreachable: the page says it once
+ * (`problem`: the first such panel's words, "" when it gave none) and stops refreshing. Null otherwise.
+ */
+export type SourcesDown = { problem: string } | null;
+
 /** Panels report here; only the Updated line listens, so a report never re-renders the grid. */
 export interface PanelStatusStore {
   report(panelId: string, status: PanelStatus | null): void;
   subscribe(listener: () => void): () => void;
   snapshot(): StatusSummary;
+  /** Whether no source answers (same object while that doesn't change). */
+  sourcesDown(): SourcesDown;
 }
 
 function createStatusStore(): PanelStatusStore {
   const panels = new Map<string, PanelStatus>();
   const listeners = new Set<() => void>();
   let summary: StatusSummary = { updatedAt: null, updating: false };
+  let down: SourcesDown = null;
   const recompute = () => {
     let updatedAt: number | null = null;
     let updating = false;
+    let ran = 0;
+    let unreachable = true;
+    let first: PanelStatus | null = null;
     for (const p of panels.values()) {
       if (p.loading) updating = true;
       if (p.updatedAt !== null) updatedAt = updatedAt === null ? p.updatedAt : Math.min(updatedAt, p.updatedAt);
+      if (!p.answer) continue;
+      ran += 1;
+      if (p.answer !== "unreachable") unreachable = false;
+      else if (first === null || (p.order ?? 0) < (first.order ?? 0)) first = p;
     }
-    if (updatedAt === summary.updatedAt && updating === summary.updating) return;
-    summary = { updatedAt, updating };
+    const nextDown: SourcesDown = ran > 0 && unreachable && first ? { problem: first.problem ?? "" } : null;
+    const downChanged = (nextDown === null) !== (down === null) || (nextDown !== null && down !== null && nextDown.problem !== down.problem);
+    if (downChanged) down = nextDown;
+    if (updatedAt === summary.updatedAt && updating === summary.updating && !downChanged) return;
+    if (updatedAt !== summary.updatedAt || updating !== summary.updating) summary = { updatedAt, updating };
     listeners.forEach((l) => l());
   };
   return {
@@ -92,11 +121,17 @@ function createStatusStore(): PanelStatusStore {
       return () => { listeners.delete(listener); };
     },
     snapshot: () => summary,
+    sourcesDown: () => down,
   };
 }
 
 export function usePanelStatus(store: PanelStatusStore): StatusSummary {
   return useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+}
+
+/** Whether no source of the dashboard answers; re-renders only when that changes. */
+export function useSourcesDown(store: PanelStatusStore): SourcesDown {
+  return useSyncExternalStore(store.subscribe, store.sourcesDown, store.sourcesDown);
 }
 
 // --- Helpers ----------------------------------------------------------------------------------
@@ -158,6 +193,13 @@ export interface DashboardContext {
   fixedRange: boolean;
   /** Counts refreshes (Refresh now and ticks): a panel whose window didn't move reads it again. */
   refreshSeq: number;
+  /**
+   * No source of the dashboard answers (`SourcesDown`): said once by the page. Auto-refresh waits
+   * meanwhile; Try again, a new time range or variable value, or any panel answering ends it.
+   */
+  sourcesDown: SourcesDown;
+  /** Auto-refresh is on but waits while no source answers. */
+  paused: boolean;
   refreshNow(): void;
   /** Reads a variable's values again after a failure. */
   retryVariable(name: string): void;
@@ -251,8 +293,12 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
   const refreshMs = fixedRange ? null : refreshMsOf(refresh);
   const lastTick = useRef(clock.now);
   lastTick.current = clock.now;
+  // While no source answers, ticks would only ask the same tools again: they wait.
+  const status = useMemo(createStatusStore, []);
+  const sourcesDown = useSourcesDown(status);
+  const paused = refreshMs !== null && sourcesDown !== null;
   useEffect(() => {
-    if (refreshMs === null) return;
+    if (refreshMs === null || paused) return;
     // Ticks are skipped while the page is hidden: nobody sees them, and the tools aren't asked.
     const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") tick(); }, refreshMs);
     // Back to a hidden or unfocused page: catch up at once when a tick is due. Panel queries never
@@ -267,7 +313,7 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [refreshMs, tick]);
+  }, [refreshMs, paused, tick]);
 
   // Variables, in order: each one's `match` is substituted with the ones before it, and it waits
   // only for those its `match` uses (which wait in turn for theirs). Values come from each
@@ -383,10 +429,8 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
     for (const p of paramsRef.current.get(name) ?? []) void client.refetchQueries({ queryKey: labelValuesKey(p), exact: true });
   }, [client]);
 
-  const status = useMemo(createStatusStore, []);
-
   return {
     owner, ownerName, vars, variables, projects, range, time, now: clock.now, refresh, refreshMs, fixedRange,
-    refreshSeq: clock.seq, refreshNow, retryVariable, waiting, blocked, ownerFailure, status,
+    refreshSeq: clock.seq, sourcesDown, paused, refreshNow, retryVariable, waiting, blocked, ownerFailure, status,
   };
 }

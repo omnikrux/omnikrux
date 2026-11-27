@@ -345,6 +345,23 @@
   cursor: not-allowed;
 }
 
+/* Auto-refresh waits while no source answers: the interval stays chosen, struck through by a
+   quiet "Paused" beside it (the banner below the header says why). */
+.refresh[data-paused] .refreshEvery {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--ink-3) 70%, transparent);
+}
+
+.refreshPaused {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px 0 2px;
+  color: var(--warn);
+  font: 11.5px/1.4 "Geist Mono", ui-monospace, monospace;
+  white-space: nowrap;
+}
+
 .refreshEvery option {
   background: var(--surf);
   color: var(--ink);
@@ -676,6 +693,55 @@
 .readyUpdateLater:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* No source of the dashboard answers: said once, above the panels (which then only name their
+   state). The one red edge on the page; Try again runs every panel. */
+.sourcesDown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 8px 16px 0;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--bad) 30%, var(--rule));
+  border-left: 3px solid var(--bad);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bad) 6%, var(--surf));
+}
+
+.sourcesDownText {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.sourcesDownLine,
+.sourcesDownReason {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.sourcesDownLine {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.sourcesDownReason {
+  margin-top: 2px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.sourcesDown .retry {
+  flex: none;
+  background: var(--surf);
+}
+
+@media (max-width: 719px) {
+  .sourcesDown {
+    margin: 8px 12px 0;
+  }
 }
 
 /* Said once a copy opens in edit mode: where its changes go. Empty, it takes no room but stays a

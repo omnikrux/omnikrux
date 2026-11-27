@@ -1,11 +1,11 @@
 // A panel's body: its chart (from the lazy chart chunk) or what it says instead. A run that
 // failed shows the failure, never the chart it had before.
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { PanelDataResult, PanelRun } from "../runPanel";
 import type { PanelSpec } from "../schema";
-import { usePanelEmptyWords } from "../emptyReason";
+import { usePanelEmptyState } from "../emptyReason";
 import { LOG_QUERY_IN_CHART, logQueryInChart } from "../logQueries";
-import { PANEL_COPY, PanelFailure, PanelNote } from "./PanelState";
+import { PANEL_COPY, PanelFailure, PanelNote, PanelWait } from "./PanelState";
 
 const ChartView = lazy(() => import("../../charts"));
 
@@ -19,15 +19,47 @@ interface Props {
   changeId: number;
   /** Off under reduced motion. Charts only morph and count on edits (a newer `changeId` or `editId`). */
   animate: boolean;
+  /** No source of the dashboard answers and the page says why: a failure names only its kind. */
+  compact?: boolean;
 }
 
-export function PanelBody({ panel, run, result, waiting, changeId, animate }: Props) {
+/** How long an empty panel waits for its reason before the generic words (Q12). */
+export const EMPTY_WORDS_DELAY_MS = 800;
+
+/**
+ * True while an empty panel holds its words: its answer is empty and the check of why is on its
+ * way, for at most `EMPTY_WORDS_DELAY_MS`. Only the first time in a row of empty answers: once words
+ * were shown (a reason, or the generic ones), a refresh keeps showing them while its check runs.
+ */
+function useHeldWords(empty: boolean, pending: boolean): boolean {
+  const streak = useRef<"none" | "holding" | "shown">("none");
+  const [, expired] = useState(0);
+  if (!empty) streak.current = "none";
+  else if (!pending || streak.current === "shown") streak.current = "shown";
+  else streak.current = "holding";
+  const holding = streak.current === "holding";
+  useEffect(() => {
+    if (!holding) return;
+    const timer = setTimeout(() => {
+      streak.current = "shown";
+      expired((n) => n + 1);
+    }, EMPTY_WORDS_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [holding]);
+  return holding;
+}
+
+export function PanelBody({ panel, run, result, waiting, changeId, animate, compact = false }: Props) {
   const { data } = result;
   // Before any return (hooks keep their order): why an empty answer was empty, once it is known.
   // A log query in a chart panel answers lines (so it is rarely empty): its note wins over any reason.
   const logsInChart = logQueryInChart(panel);
   // The same words the panel's settings show (one rule: the window hint, then a proved reason).
-  const reason = usePanelEmptyWords(panel, run, !waiting && data?.state === "empty", !waiting && !result.fetching, result.stale);
+  const empty = !waiting && data?.state === "empty";
+  const { words: reason, pending } = usePanelEmptyState(panel, run, empty, !waiting && !result.fetching, result.stale);
+  // While the check of why is on its way the generic words wait a little, so they never flash
+  // before the reason. Nothing animates, so reduced motion changes nothing here.
+  const holding = useHeldWords(empty && !logsInChart, pending && reason === null);
   // Waiting on variables, nothing read yet, or the last thing kept is from before this panel had a run.
   if (waiting || data === null || (data.state === "noQuery" && run.requests.length > 0)) {
     return <PanelNote text={PANEL_COPY.loading} busy />;
@@ -40,10 +72,12 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate }: Pr
     case "noQuery":
       return <PanelNote text={PANEL_COPY.noQuery} />;
     case "empty":
-      // The generic words stay until a reason is proved; a reason replaces them, never a "checking" line.
-      return reason ? <PanelNote text={reason} reason /> : <PanelNote text={PANEL_COPY.empty} />;
+      // A reason as soon as it is proved; before it, nothing for a moment, then the generic words
+      // (never a "checking" line).
+      if (reason) return <PanelNote text={reason} reason />;
+      return holding ? <PanelWait /> : <PanelNote text={PANEL_COPY.empty} />;
     case "unreachable":
-      return <PanelFailure kind="unreachable" reason={data.problems[0]} onRetry={result.refetch} />;
+      return <PanelFailure kind="unreachable" reason={data.problems[0]} onRetry={result.refetch} compact={compact} />;
     case "error":
       return <PanelFailure kind="error" reason={data.problems[0]} />;
     default:

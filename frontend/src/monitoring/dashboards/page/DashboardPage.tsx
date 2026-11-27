@@ -10,6 +10,8 @@
 // it; Undo and Ctrl+Z (outside text fields) step back through the session's changes. A saved copy
 // of a ready-made view whose view changed since offers the newer version (`ReadyUpdateNote`): one
 // draft edit, which Undo or Discard takes back, and whose save tells the server which version it took.
+// When every panel that ran answered unreachable, one banner says so above the panels (which then
+// name only their state) and auto-refresh waits until Try again, a new range or value, or an answer.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
@@ -101,6 +103,25 @@ function RereadNotice({ failed, buttonRef }: { failed: RereadFailure; buttonRef:
         onClick={() => { if (!failed.retrying) failed.retry(); }}>
         {failed.retrying ? "Trying again…" : "Try again"}
       </button>
+    </div>
+  );
+}
+
+/** Said once when no source of the dashboard answers (D-d); each panel then names only its state. */
+export const SOURCES_DOWN = "No source of this dashboard answers, so its panels can't be read.";
+
+/**
+ * Above the panels while every panel that ran answered unreachable: why (the first panel's words),
+ * and Try again, which runs every panel and keeps the keyboard. Auto-refresh waits meanwhile.
+ */
+function SourcesDownBanner({ problem, onRetry, buttonRef }: { problem: string; onRetry(): void; buttonRef: RefObject<HTMLButtonElement | null> }) {
+  return (
+    <div className={s.sourcesDown} role="alert" data-sources-down="">
+      <div className={s.sourcesDownText}>
+        <p className={s.sourcesDownLine}>{SOURCES_DOWN}</p>
+        {problem && <p className={s.sourcesDownReason}>{problem}</p>}
+      </div>
+      <button ref={buttonRef} type="button" className={s.retry} onClick={onRetry}>Try again</button>
     </div>
   );
 }
@@ -565,7 +586,9 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     setLater(newer.digest);
     title.current?.focus({ preventScroll: true });
   };
-  const readyNoteShown = newer !== null && (updateApplied || later !== newer.digest);
+  // While no source answers the offer waits (the update's check couldn't read the tools either);
+  // an update already in the draft still says what to do next (G17).
+  const readyNoteShown = newer !== null && (updateApplied || (later !== newer.digest && ctx.sourcesDown === null));
   // The view's panel map names ids that stand for its panels here: no new panel takes one.
   const editingNow = editing !== null;
   useEffect(() => {
@@ -681,6 +704,15 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     if (wasFailed.current !== failed && focusLost()) title.current?.focus({ preventScroll: true });
     wasFailed.current = failed;
   }, [failed]);
+  // No source answered and then one did: the banner's Try again went with it, and the keyboard
+  // goes to the title rather than <body>.
+  const downRetry = useRef<HTMLButtonElement>(null);
+  const down = ctx.sourcesDown !== null;
+  const wasDown = useRef(down);
+  useLayoutEffect(() => {
+    if (wasDown.current && !down && focusLost()) title.current?.focus({ preventScroll: true });
+    wasDown.current = down;
+  }, [down]);
   // The same for the dashboard's own re-read: its Try again went with the notice.
   const rereadRetry = useRef<HTMLButtonElement>(null);
   const rereadFailed = reread !== null;
@@ -853,7 +885,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         ownerName={dashboard.owner_name || ctx.ownerName} onOwner={openOwner} readyMade={ready}
         tabs={tabs} tab={tab} tabIds={tabIds} onTab={selectTab} tabRefs={tabRefs}
         timeControl={<TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton} />}
-        refreshControl={<RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} onRefresh={refreshNow} buttonRef={refreshButton}
+        refreshControl={<RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
           onChange={(r: RefreshSpec) => replace({ refresh: r })} />}
         editRef={editButton} onEdit={copyToEdit.busy ? undefined : edit} moreRef={moreButton} actions={actions}
         badge={editing ? <EditingPill /> : undefined}
@@ -869,6 +901,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
               variables={{ onOpen: openVariables, buttonRef: variablesButton }} />
           : undefined} />
       {reread && <RereadNotice failed={reread} buttonRef={rereadRetry} />}
+      {ctx.sourcesDown && <SourcesDownBanner problem={ctx.sourcesDown.problem} onRetry={ctx.refreshNow} buttonRef={downRetry} />}
       {readyNoteShown && newer && (
         <ReadyUpdateNote title={newer.title} applied={updateApplied} refused={updateRefused}
           onUpdate={updateToNewer} onLater={notNow} noteRef={readyNote} />

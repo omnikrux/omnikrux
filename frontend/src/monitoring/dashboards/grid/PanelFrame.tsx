@@ -16,7 +16,7 @@ import type { TileProps } from "../editor/EditableGrid";
 import { panelName } from "../editor/SidePanel";
 import { useDebouncedQueries } from "../editor/useDebouncedQueries";
 import { FLASH_MS, usePrefersReducedMotion } from "../motion";
-import type { PanelStatusStore } from "../page/useDashboardContext";
+import { useSourcesDown, type PanelStatusStore } from "../page/useDashboardContext";
 import { PanelBody } from "./PanelBody";
 import s from "./DashboardGrid.module.css";
 
@@ -149,6 +149,8 @@ export const PanelFrame = memo(function PanelFrame({
   const heading = useRef<HTMLHeadingElement>(null);
 
   const reduced = usePrefersReducedMotion();
+  // No source of the dashboard answers: the page says why once, and this panel only names its state.
+  const compact = useSourcesDown(status) !== null;
   const changeId = useRisingCount(changes);
   // Morphs, counts and this highlight are all off under reduced motion.
   const flash = useFlash(changes, tile !== undefined && !reduced);
@@ -185,7 +187,15 @@ export const PanelFrame = memo(function PanelFrame({
 
   const loading = waiting || result.fetching;
   const updatedAt = waiting ? null : result.updatedAt;
-  useEffect(() => { status.report(panel.id, { updatedAt, loading }); }, [status, panel.id, updatedAt, loading]);
+  // How its run ended, for the page's "no source answers" banner: only a run that was sent counts
+  // (not one waiting, blocked, with no query, or not read yet).
+  const ranState = waiting || blocked !== null || run.requests.length === 0 ? null : (result.data?.state ?? null);
+  const answer = ranState === null || ranState === "noQuery" ? null : ranState === "unreachable" ? "unreachable" : "answered";
+  const problem = answer === "unreachable" ? (result.data?.problems[0] ?? null) : null;
+  const order = panel.layout.y * 24 + panel.layout.x;
+  useEffect(() => {
+    status.report(panel.id, { updatedAt, loading, answer, problem, order });
+  }, [status, panel.id, updatedAt, loading, answer, problem, order]);
   useEffect(() => () => status.report(panel.id, null), [status, panel.id]);
 
   // While editing, the side panel reads this panel's run: its data, and whether the typing stopped.
@@ -262,7 +272,7 @@ export const PanelFrame = memo(function PanelFrame({
       <div className={s.body}>
         {/* Only edits animate: view mode has none, and reduced motion always jumps. */}
         <PanelBody panel={panel} run={run} result={result} waiting={waiting} changeId={changeId}
-          animate={tile !== undefined && !reduced} />
+          animate={tile !== undefined && !reduced} compact={compact} />
       </div>
       {tile?.corner}
     </section>

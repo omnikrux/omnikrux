@@ -21,8 +21,25 @@ export function PanelNote({ text, busy = false, reason = false }: { text: string
   );
 }
 
-/** A failure: what kind, the first reason in the tool's or OmniKrux's words, and Try again when it may pass. */
-export function PanelFailure({ kind, reason, onRetry }: { kind: "unreachable" | "error"; reason: string | undefined; onRetry?(): void }) {
+/**
+ * A failure: what kind, the first reason in the tool's or OmniKrux's words, and Try again when it may
+ * pass. `compact`: the page already says why once (no source answers), so only the kind shows; the
+ * reason stays in its title and description, so no panel loses it for assistive technology.
+ */
+export function PanelFailure({ kind, reason, onRetry, compact = false }: {
+  kind: "unreachable" | "error";
+  reason: string | undefined;
+  onRetry?(): void;
+  compact?: boolean;
+}) {
+  if (compact) {
+    return (
+      <div className={`${s.failure} ${s.failureCompact}`} data-kind={kind} data-compact=""
+        title={reason || undefined} aria-description={reason || undefined}>
+        <h3 className={s.failureTitle}>{PANEL_COPY[kind]}</h3>
+      </div>
+    );
+  }
   return (
     <div className={s.failure} data-kind={kind}>
       <h3 className={s.failureTitle}>{PANEL_COPY[kind]}</h3>
@@ -30,4 +47,9 @@ export function PanelFailure({ kind, reason, onRetry }: { kind: "unreachable" | 
       {onRetry && <button type="button" className={s.retry} onClick={onRetry}>Try again</button>}
     </div>
   );
+}
+
+/** An empty panel whose reason is still being checked: nothing yet, said to be busy (Q12). */
+export function PanelWait() {
+  return <div className={s.note} aria-busy="true" data-empty-wait="" />;
 }

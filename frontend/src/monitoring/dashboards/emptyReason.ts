@@ -86,6 +86,13 @@ function wordsOf(out: WhyEmptyOut, kind: QueryRequest["kind"]): string | null {
  * old window gives way to the generic words until the new check answers, and a failed check clears it.
  */
 export function useEmptyReason(input: EmptyAsk | null): string | null {
+  return useEmptyReasonState(input).words;
+}
+
+/** What `useEmptyReason` says, and `pending`: a check was asked and hasn't answered, with no words held. */
+export type EmptyReasonState = { words: string | null; pending: boolean };
+
+export function useEmptyReasonState(input: EmptyAsk | null): EmptyReasonState {
   const body = input ? emptyCheck(input.sourceType, input.request, input.range) : null;
   const kind = input?.request.kind ?? "range";
   const query = useQuery<WhyEmptyOut, unknown>({
@@ -103,14 +110,15 @@ export function useEmptyReason(input: EmptyAsk | null): string | null {
   const held = useRef<{ identity: string; words: string } | null>(null);
   if (identity === null || query.status === "error") {
     held.current = null;
-    return null;
+    return { words: null, pending: false };
   }
   if (query.status === "success") {
     const words = wordsOf(query.data, kind);
     held.current = words !== null && ANY_WINDOW.has(query.data.reason) ? { identity, words } : null;
-    return words;
+    return { words, pending: false };
   }
-  return held.current?.identity === identity ? held.current.words : null;
+  const words = held.current?.identity === identity ? held.current.words : null;
+  return { words, pending: words === null };
 }
 
 /** An empty panel's question: its first request, with the run's range; on a group dashboard the
@@ -132,11 +140,15 @@ function panelAsk(panel: PanelSpec, run: PanelRun | null): { ask: EmptyAsk; pref
  * answer is shown. Call it before any early return.
  */
 export function usePanelEmptyReason(panel: PanelSpec, run: PanelRun | null, empty: boolean, settled: boolean): string | null {
+  return usePanelEmptyReasonState(panel, run, empty, settled).words;
+}
+
+function usePanelEmptyReasonState(panel: PanelSpec, run: PanelRun | null, empty: boolean, settled: boolean): EmptyReasonState {
   const asked = useRef<{ ask: EmptyAsk; prefix: string } | null>(null);
   if (!empty) asked.current = null;
   else if (settled) asked.current = panelAsk(panel, run);
-  const words = useEmptyReason(asked.current?.ask ?? null);
-  return words !== null && asked.current ? `${asked.current.prefix}${words}` : null;
+  const { words, pending } = useEmptyReasonState(asked.current?.ask ?? null);
+  return { words: words !== null && asked.current ? `${asked.current.prefix}${words}` : null, pending: pending && asked.current !== null };
 }
 
 export const WINDOW_SHORTER = "This range's step is {step}, longer than the query's window [{window}], so most points are skipped. Use [$__rate_interval] instead.";
@@ -168,8 +180,13 @@ export function panelWindowHint(run: PanelRun | null): string | null {
  * server's proved reason. Null: the generic words stay. Call it before any early return.
  */
 export function usePanelEmptyWords(panel: PanelSpec, run: PanelRun | null, empty: boolean, settled: boolean, stale: boolean): string | null {
+  return usePanelEmptyState(panel, run, empty, settled, stale).words;
+}
+
+/** `usePanelEmptyWords`, and whether the server's check is still on its way (`pending`). */
+export function usePanelEmptyState(panel: PanelSpec, run: PanelRun | null, empty: boolean, settled: boolean, stale: boolean): EmptyReasonState {
   const isEmpty = empty && !logQueryInChart(panel);
   const hint = isEmpty && !stale ? panelWindowHint(run) : null;
-  const reason = usePanelEmptyReason(panel, run, isEmpty && hint === null, settled);
-  return hint ?? reason;
+  const reason = usePanelEmptyReasonState(panel, run, isEmpty && hint === null, settled);
+  return hint !== null ? { words: hint, pending: false } : reason;
 }

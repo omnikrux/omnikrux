@@ -30,6 +30,9 @@ function fitToText(el: HTMLTextAreaElement) {
 export const NO_QUERY = "Pick a metric on the left, or type a query.";
 /** The same hint on a Loki source: its list holds log streams, and it reads LogQL. */
 export const NO_LOG_QUERY = "Pick a log stream on the left, or type a LogQL query.";
+/** At narrow widths the list is behind its button (Metrics or Log streams): the hint names it. */
+export const NO_QUERY_NARROW = "Pick a metric under Metrics, or type a query.";
+export const NO_LOG_QUERY_NARROW = "Pick a log stream under Log streams, or type a LogQL query.";
 export const FAILED_TITLE = { unreachable: "Source unreachable", error: "Query error" } as const;
 
 interface QueryBarProps {
@@ -132,12 +135,14 @@ function linesBody(lines: LinesRunState): ReactNode {
  */
 export const NO_SUCH_METRIC = "No metric named {name} in {source} for this project.";
 
-export function MetaLine({ state, expr, lines, missing, language }: {
+export function MetaLine({ state, expr, lines, missing, language, narrow = false }: {
   state: ExploreRunState; expr: string; kind?: ExploreKind; lines?: LinesRunState; missing?: string | null;
   /** The source's language: the empty field's hint names what its list holds. */
   language?: "PromQL" | "LogQL";
+  /** The list is behind its button, not on the left. */
+  narrow?: boolean;
 }) {
-  const NO_QUERY_HINT = language === "LogQL" ? NO_LOG_QUERY : NO_QUERY;
+  const NO_QUERY_HINT = language === "LogQL" ? (narrow ? NO_LOG_QUERY_NARROW : NO_LOG_QUERY) : (narrow ? NO_QUERY_NARROW : NO_QUERY);
   let body: ReactNode = null;
   let tone: "bad" | "quiet" = "quiet";
   const running = (lines ?? state).status === "running";
