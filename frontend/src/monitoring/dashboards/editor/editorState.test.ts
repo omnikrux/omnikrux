@@ -303,7 +303,7 @@ describe("undo", () => {
 
   it("a type change after a query edit is its own undo step", () => {
     const s0 = start();
-    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
+    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query:A:expr", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
     const t: EditorAction = { type: "updatePanel", id: "p-1", step: "type", update: (p) => ({ ...p, title: "Typed" }) };
     const s1 = edit(run(s0, q("up|"), q("up|="), t));
     expect(s1.past).toHaveLength(2);
@@ -318,20 +318,20 @@ describe("undo", () => {
 
   it("typing in the query and then the title of the same panel are two steps", () => {
     const s0 = start();
-    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
-    const o = (title: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "options", update: (p) => ({ ...p, title }) });
+    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query:A:expr", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
+    const o = (title: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "options:title", update: (p) => ({ ...p, title }) });
     const s1 = edit(run(s0, q("a"), q("ab"), o("T"), o("Ti")));
     expect(s1.past).toHaveLength(2);
-    expect(s1.pastKey).toBe("updatePanel:p-1:options");
+    expect(s1.pastKey).toBe("updatePanel:p-1:options:title");
   });
 
   it("a discrete step never joins typing or another discrete step", () => {
     const s0 = start();
-    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
+    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query:A:expr", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
     const d = (title: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "once", update: (p) => ({ ...p, title }) });
     const s1 = edit(run(s0, q("a"), q("ab"), d("One"), d("Two"), q("abc")));
     expect(s1.past).toHaveLength(4);
-    expect(s1.pastKey).toBe("updatePanel:p-1:query");
+    expect(s1.pastKey).toBe("updatePanel:p-1:query:A:expr");
     // No step at all keeps the plain key.
     const plain = edit(run(s0, { type: "updatePanel", id: "p-1", update: (p) => ({ ...p, title: "x" }) }));
     expect(plain.pastKey).toBe("updatePanel:p-1");
@@ -339,10 +339,10 @@ describe("undo", () => {
 
   it("consecutive query typing is still one step", () => {
     const s0 = start();
-    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
+    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query:A:expr", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
     const s1 = edit(run(s0, q("a"), q("ab"), q("abc")));
     expect(s1.past).toHaveLength(1);
-    expect(s1.pastKey).toBe("updatePanel:p-1:query");
+    expect(s1.pastKey).toBe("updatePanel:p-1:query:A:expr");
   });
 
   it("undo stops at the start of the session", () => {

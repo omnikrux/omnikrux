@@ -44,12 +44,18 @@ describe("emptyCheck", () => {
       'prometheus_http_requests_total{code=~"5.."}',
       "prometheus_http_requests_total",
     ]);
-    // As written, each once, the first five; a selector past the server's limit isn't sent.
-    expect(emptyCheck("prometheus", range("a + b{x='1'} + a + c + d + e + f"))?.selectors).toEqual(["a", "b{x='1'}", "c", "d", "e"]);
-    const long = `up{job="${"x".repeat(2000)}"}`;
-    expect(emptyCheck("prometheus", range(`${long} + kube_pod_info`))?.selectors).toEqual(["kube_pod_info"]);
+    // As written, each once; five at most.
+    expect(emptyCheck("prometheus", range("a + b{x='1'} + a + c + d + e"))?.selectors).toEqual(["a", "b{x='1'}", "c", "d", "e"]);
     // A selector without a metric name is checked too.
     expect(emptyCheck("prometheus", range('up + {__name__=~"node_.+"}'))?.selectors).toEqual(["up", '{__name__=~"node_.+"}']);
+  });
+
+  it("no selector is sent when one had to be left out", () => {
+    // A sixth selector, or one past the server's limit, can't be checked: "try a longer range"
+    // would rest on the others alone, so none is sent and the server judges by metric names.
+    expect(emptyCheck("prometheus", range("a + b{x='1'} + a + c + d + e + f"))?.selectors).toEqual([]);
+    const long = `up{job="${"x".repeat(2000)}"}`;
+    expect(emptyCheck("prometheus", range(`${long} + kube_pod_info`))).toMatchObject({ metrics: ["up", "kube_pod_info"], selectors: [] });
   });
 
   it("a log query sends its selector", () => {

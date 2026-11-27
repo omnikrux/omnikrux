@@ -58,6 +58,11 @@ export interface PanelStatus {
   answer: "unreachable" | "answered" | null;
   /** The first reason of an unreachable answer, in the server's words. */
   problem: string | null;
+  /**
+   * Still waiting for its first answer (on its variables, or its first run on the way): until it
+   * answers, no one can say every source is down.
+   */
+  pending: boolean;
   /** Its place in reading order (top to bottom, then left to right): the first panel's words lead. */
   order: number;
 }
@@ -70,7 +75,8 @@ export interface StatusSummary {
 }
 
 /**
- * At least one panel ran and every panel that ran answered unreachable: the page says it once
+ * At least one panel ran, every panel that ran answered unreachable and none still waits for its
+ * first answer (a healthy source is often the slower one): the page says it once
  * (`problem`: the first such panel's words, "" when it gave none) and stops refreshing. Null otherwise.
  */
 export type SourcesDown = { problem: string } | null;
@@ -95,15 +101,17 @@ function createStatusStore(): PanelStatusStore {
     let ran = 0;
     let unreachable = true;
     let first: PanelStatus | null = null;
+    let pending = false;
     for (const p of panels.values()) {
       if (p.loading) updating = true;
+      if (p.pending) pending = true;
       if (p.updatedAt !== null) updatedAt = updatedAt === null ? p.updatedAt : Math.min(updatedAt, p.updatedAt);
       if (!p.answer) continue;
       ran += 1;
       if (p.answer !== "unreachable") unreachable = false;
       else if (first === null || p.order < first.order) first = p;
     }
-    const nextDown: SourcesDown = ran > 0 && unreachable && first ? { problem: first.problem ?? "" } : null;
+    const nextDown: SourcesDown = ran > 0 && unreachable && !pending && first ? { problem: first.problem ?? "" } : null;
     const downChanged = (nextDown === null) !== (down === null) || (nextDown !== null && down !== null && nextDown.problem !== down.problem);
     if (downChanged) down = nextDown;
     if (updatedAt === summary.updatedAt && updating === summary.updating && !downChanged) return;

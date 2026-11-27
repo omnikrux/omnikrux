@@ -94,8 +94,10 @@ export function QueryTab({ panel, update, owner, ownerKind, data, live, jsonPend
     const choice = choices.find((c) => c.value === value);
     if (choice) update((p) => ({ ...p, queries: p.queries.map((q) => ({ ...q, source: choice.source })) }), "once");
   };
+  // Typing in one field (a query's code or its legend) joins one step; Hide is a step of its own.
   const setQuery = (ref: string, patch: Partial<QuerySpec>) =>
-    update((p) => ({ ...p, queries: p.queries.map((q) => (q.ref === ref ? { ...q, ...patch } : q)) }), "hidden" in patch ? "once" : "query");
+    update((p) => ({ ...p, queries: p.queries.map((q) => (q.ref === ref ? { ...q, ...patch } : q)) }),
+      "hidden" in patch ? "once" : `query:${ref}:${Object.keys(patch).sort().join("+")}`);
   const add = () => {
     const used = new Set(panel.queries.map((q) => q.ref));
     const ref = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)).find((r) => !used.has(r));

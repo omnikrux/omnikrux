@@ -1060,6 +1060,58 @@ describe("A dashboard whose sources are gone", () => {
     expect(document.querySelector("[data-compact]")).toBeNull();
   });
 
+  it("the banner never shows while a healthy panel waits for its first answer", async () => {
+    gone({ cpu: down, memory: ok });
+    // The healthy panel's answer is held; the gone source refuses at once.
+    const held = gate();
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const pass = () => inner(input, init);
+      return url === "/api/monitoring/query/batch" && String(init?.body).includes("memory") ? held.opened.then(pass) : pass();
+    }));
+    let shown = false;
+    const seen = new MutationObserver(() => {
+      if (screen.queryByText(BANNER) || document.querySelector("[data-compact]")) shown = true;
+    });
+    seen.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    try {
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+      const cpu = await screen.findByRole("region", { name: "CPU" });
+      expect(await within(cpu).findByText(GONE)).toBeTruthy();
+      await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+      expect(screen.queryByText(BANNER)).toBeNull();
+      act(() => held.open());
+      expect(await screen.findByText("chart 1")).toBeTruthy();
+      expect(screen.queryByText(BANNER)).toBeNull();
+      expect(shown).toBe(false);
+      notBody();
+    } finally {
+      seen.disconnect();
+    }
+  });
+
+  it("the keyboard on a panel's Try again goes to the banner's when the last source goes down", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const api = gone({ cpu: down, memory: ok });
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1", refresh: "30s" }) });
+      expect(await screen.findByText("chart 1")).toBeTruthy();
+      const own = await within(await screen.findByRole("region", { name: "CPU" })).findByRole("button", { name: "Try again" });
+      own.focus();
+      expect(document.activeElement).toBe(own);
+      // The healthy source stops answering at the next auto-refresh.
+      api.state.queryAnswers.memory = down;
+      act(() => { vi.advanceTimersByTime(30_000); });
+      const banner = (await screen.findByText(BANNER)).closest("[data-sources-down]") as HTMLElement;
+      await waitFor(() => expect(region("CPU").queryByRole("button", { name: "Try again" })).toBeNull());
+      notBody();
+      expect(document.activeElement).toBe(within(banner).getByRole("button", { name: "Try again" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("auto-refresh pauses while no source answers and Try again runs again", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {

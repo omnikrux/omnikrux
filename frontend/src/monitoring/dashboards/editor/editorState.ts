@@ -17,8 +17,8 @@ export { sameJson };
 
 export type SideTab = "query" | "chart" | "options" | "alert";
 
-/** Which part of a panel an edit changes: edits in a row with the same step are one undo step. `alert:<field>` is typing in one alert field; "auto" is a change OmniKrux makes by itself (never a step); "type" and "once" (a click: add, remove, a choice) never join one, and nothing joins them. */
-export type PanelStep = "query" | "chart" | "options" | "alert" | "type" | "once" | "auto" | `alert:${string}`;
+/** Which part of a panel an edit changes: edits in a row with the same step are one undo step. `<tab>:<field>` is typing in one field of a tab (`options:title`, `options:threshold:0`, `query:A:expr`, `query:A:legend`, `chart:limit`, `alert:name`); "auto" is a change OmniKrux makes by itself (never a step); "type" and "once" (a click: add, remove, a choice) never join one, and nothing joins them. */
+export type PanelStep = "type" | "once" | "auto" | `options:${string}` | `query:${string}` | `chart:${string}` | `alert:${string}`;
 
 export interface EditingState {
   mode: "edit";

@@ -36,7 +36,7 @@ import { VariablesDialog } from "../editor/VariablesDialog";
 import { DashboardGrid, type GridControls } from "../grid/DashboardGrid";
 import { usePrefersReducedMotion } from "../motion";
 import { DiscardDialog, EditControls, EditingPill, EditNotice, RemovedNote } from "../editor/EditBar";
-import { canUndo, changedPanelIds, hasUnsavedWork, isDraftEdit, JSON_FIRST, reservedIds, type EditorAction, type EditorState } from "../editor/editorState";
+import { canUndo, changedPanelIds, hasUnsavedWork, isDraftEdit, JSON_FIRST, reservedIds, type EditingState, type EditorAction, type EditorState } from "../editor/editorState";
 import { sameJson } from "../sameJson";
 import { SaveConflict } from "../editor/SaveConflict";
 import { editSessions, JSON_SAVE_REFUSED, useDashboardEditor } from "../editor/useDashboardEditor";
@@ -126,6 +126,11 @@ function SourcesDownBanner({ problem, onRetry, buttonRef }: { problem: string; o
   );
 }
 
+/** The ready-made update this session applied (see `readyApplied`). */
+type ReadyApplied = { before: DashboardSpec; save: ReadyUpdateSave; kept: boolean };
+/** Whether the applied update is still in the draft `st`. */
+const inDraft = (st: EditingState, applied: ReadyApplied) => applied.kept || st.past.includes(applied.before);
+
 /** Under the title field when it can't stay as typed. */
 const TITLE_BLANK ="Give the dashboard a title.";
 /** How long the note about a removed panel stays (the next edit takes it away sooner). */
@@ -143,9 +148,10 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const saveButton = useRef<HTMLButtonElement>(null);
   /**
    * The ready-made update this session applied: the draft it replaced, and what its save sends.
-   * It stands while that draft is still among undo's steps (Undo past it, or Discard, takes it back).
+   * It stands while that draft is still among undo's steps, and for good (`kept`) once later steps
+   * pushed it out of them (Undo can't reach it any more). Undo past it, or Discard, takes it back.
    */
-  const [readyApplied, setReadyApplied] = useState<{ before: DashboardSpec; save: ReadyUpdateSave } | null>(null);
+  const [readyApplied, setReadyApplied] = useState<ReadyApplied | null>(null);
   const readyAppliedRef = useRef(readyApplied);
   readyAppliedRef.current = readyApplied;
   // A save's cluster reviews open over the saved dashboard; the keyboard comes back to Edit after.
@@ -153,7 +159,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     reviewFocus: (stillEditing) => (stillEditing ? saveButton.current : editButton.current),
     readyFor: (st) => {
       const applied = readyAppliedRef.current;
-      return applied !== null && st.past.includes(applied.before) ? applied.save : null;
+      return applied !== null && inDraft(st, applied) ? applied.save : null;
     },
   });
   const editing = editor.state.mode === "edit" ? editor.state : null;
@@ -543,8 +549,14 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const newer = readyUpdate.data ?? null;
   /** The view version this viewer said "Not now" to (remembered in this browser when it can be). */
   const [later, setLater] = useState(() => laterDigest(dashboard.id));
-  const updateApplied = editing !== null && readyApplied !== null && editing.past.includes(readyApplied.before);
+  const updateApplied = editing !== null && readyApplied !== null && inDraft(editing, readyApplied);
   useEffect(() => { if (!editing && readyApplied) setReadyApplied(null); }, [editing, readyApplied]);
+  // The update's step left undo's steps: Undo went past it (the draft is what it replaced), or the
+  // step limit pushed it out, and then it stays in the draft until Discard.
+  useLayoutEffect(() => {
+    if (!editing || !readyApplied || readyApplied.kept || editing.past.includes(readyApplied.before)) return;
+    setReadyApplied(sameJson(editing.draft, readyApplied.before) ? null : { ...readyApplied, kept: true });
+  }, [editing, readyApplied]);
   const [updateRefused, setUpdateRefused] = useState<string | null>(null);
   const draftWork = editing !== null && hasUnsavedWork(editing);
   useEffect(() => { if (!draftWork) setUpdateRefused(null); }, [draftWork]);
@@ -576,7 +588,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     if (!clean) return setUpdateRefused(SAVE_FIRST);
     if (next.mode !== "edit" || before === null || next.draft === before) return;
     setUpdateRefused(null);
-    setReadyApplied({ before, save: { digest: newer.digest, panels: newer.panels } });
+    setReadyApplied({ before, save: { digest: newer.digest, panels: newer.panels }, kept: false });
     setToReadyNote((n) => n + 1);
   };
   /** Not now: hidden for this version of the view; the keyboard goes to the title. */
@@ -705,12 +717,14 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     wasFailed.current = failed;
   }, [failed]);
   // No source answered and then one did: the banner's Try again went with it, and the keyboard
-  // goes to the title rather than <body>.
+  // goes to the title rather than <body>. The other way round (the last source stopped answering
+  // while the keyboard was on a panel's own Try again, which went with its box): the banner's.
   const downRetry = useRef<HTMLButtonElement>(null);
   const down = ctx.sourcesDown !== null;
   const wasDown = useRef(down);
   useLayoutEffect(() => {
     if (wasDown.current && !down && focusLost()) title.current?.focus({ preventScroll: true });
+    if (!wasDown.current && down && focusLost()) (downRetry.current ?? title.current)?.focus({ preventScroll: true });
     wasDown.current = down;
   }, [down]);
   // The ready-made update's offer went while the keyboard was in it (no source answers now, so it

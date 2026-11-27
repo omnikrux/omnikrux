@@ -52,15 +52,21 @@ export function emptyCheck(sourceType: EmptySourceType, request: QueryRequest, r
     metrics.push(ref.metric);
     if (metrics.length === MAX_METRICS) break;
   }
-  // The selectors as written: "try a longer range" is said only when each has older samples.
+  // The selectors as written: "try a longer range" is said only when each has older samples. When
+  // one can't be sent (past the server's limits), none is: the others alone would prove too much,
+  // and the server judges by the metric names instead.
   const selectors: string[] = [];
+  let dropped = false;
   for (const ref of refs) {
     const text = query.slice(ref.start, ref.end);
-    if (text === "" || text.length > MAX_SELECTOR_CHARS || selectors.includes(text)) continue;
+    if (text === "" || selectors.includes(text)) continue;
+    if (text.length > MAX_SELECTOR_CHARS || selectors.length === MAX_SELECTORS) {
+      dropped = true;
+      break;
+    }
     selectors.push(text);
-    if (selectors.length === MAX_SELECTORS) break;
   }
-  return metrics.length > 0 ? { ...base, metrics, selectors } : null;
+  return metrics.length > 0 ? { ...base, metrics, selectors: dropped ? [] : selectors } : null;
 }
 
 /** What to ask about: the request that ran and the range it read. */

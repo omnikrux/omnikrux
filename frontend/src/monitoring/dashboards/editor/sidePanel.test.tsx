@@ -200,6 +200,24 @@ describe("The panel side panel", () => {
     expect(within(settings()).queryByRole("checkbox", { name: "Show the value column" })).toBeNull();
   });
 
+  it("a table saved before the value column option shows it ticked", async () => {
+    const table = panel("p-1", "Requests", "up", { x: 0, y: 0, w: 8, h: 8 }, "table");
+    delete (table.options as { valueColumn?: boolean }).valueColumn;
+    const api = installFakeMonitoringApi({
+      projects: [linkedProject("p1", "Shop", "s1")],
+      dashboards: { d1: seedDashboard("d1", SHOP, spec("API latency", [table, panel("p-2", "Errors", "errors", { x: 12, y: 0, w: 12, h: 8 })])) },
+      queryAnswers: { up: ok, errors: ok },
+    }, async () => json([]));
+    const { user } = await openSettings(api);
+    await user.click(tabNamed("Chart"));
+    const box = within(settings()).getByRole("checkbox", { name: "Show the value column" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    await user.click(box);
+    expect((draftPanel("p-1").options as { valueColumn: boolean }).valueColumn).toBe(false);
+    expect(box.checked).toBe(false);
+    notBody();
+  });
+
   it("changing type keeps queries and unit", async () => {
     const { user } = await openSettings();
     const before = draftPanel("p-1");

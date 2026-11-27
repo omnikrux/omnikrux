@@ -695,6 +695,36 @@ describe("Edit mode", () => {
     notBody();
   });
 
+  it("typing in two fields of one tab is one Undo step per field", async () => {
+    const { user } = await editing();
+    await user.keyboard("{Enter}");
+    const side = () => screen.getByRole("complementary", { name: "Panel settings" });
+    const tab = (name: string) => user.click(within(side()).getByRole("tab", { name }));
+    const undo = () => user.click(screen.getByRole("button", { name: "Undo" }));
+    const box = (name: string) => within(side()).getByRole("textbox", { name }) as HTMLInputElement;
+    // Options: a title, then a Max; one Undo takes back only the Max.
+    await tab("Options");
+    await user.type(box("Title"), " now");
+    await user.type(box("Max"), "90");
+    await undo();
+    expect(box("Max").value).toBe("");
+    expect(box("Title").value).toBe("Requests now");
+    await undo();
+    expect(box("Title").value).toBe("Requests");
+    notBody();
+    // Query: a query, then its legend; one Undo takes back only the legend.
+    await tab("Query");
+    await user.click(box("Query A"));
+    await user.type(box("Query A"), " > 0");
+    await user.type(box("Query A legend"), "{{job}}");
+    await undo();
+    expect(box("Query A legend").value).toBe("");
+    expect(box("Query A").value).toBe("up > 0");
+    await undo();
+    expect(box("Query A").value).toBe("up");
+    notBody();
+  });
+
   it("a removed panel says so on screen with Undo", async () => {
     const { user } = await editing();
     await user.keyboard("{Control>}{Delete}{/Control}");
@@ -823,6 +853,26 @@ describe("The ready-made update", () => {
     expect(Array.from(document.querySelectorAll("[data-panel-id]")).map((el) => el.getAttribute("data-panel-id"))).toEqual(["p-1", "p-2"]);
     expect(await screen.findByText(OFFER)).toBeTruthy();
     expect(puts(api)).toHaveLength(0);
+    notBody();
+  });
+
+  it("the update's save keeps its digest after more edits than Undo keeps", async () => {
+    const user = userEvent.setup();
+    const api = copied();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    await screen.findByText(DONE);
+    // Sixty moves, each its own step: the update's step is no longer among Undo's fifty.
+    const moved = tile("Requests now");
+    moved.focus();
+    for (let i = 0; i < 60; i += 1) fireEvent.keyDown(moved, { key: i % 2 === 0 ? "ArrowRight" : "ArrowLeft", shiftKey: true });
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByText(DONE)).toBeTruthy();
+    expect(screen.queryByText(OFFER)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save dashboard" }));
+    await waitFor(() => expect(puts(api)).toHaveLength(1));
+    expect(puts(api)[0].body).toMatchObject({ ready_digest: DIGEST, ready_panels: { "p-1": "p-1", "p-2": "p-2", "p-3": "p-3" } });
     notBody();
   });
 

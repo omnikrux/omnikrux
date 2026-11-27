@@ -199,9 +199,12 @@ export const PanelFrame = memo(function PanelFrame({
   const answer = heldDown ? "unreachable" : ranState === null || ranState === "noQuery" ? null : ranState === "unreachable" ? "unreachable" : "answered";
   const problem = heldDown ? blockedDown : answer === "unreachable" ? (result.data?.problems[0] ?? null) : null;
   const order = panel.layout.y * 24 + panel.layout.x;
+  // Waiting for its first answer (its variables, or its first run on the way): the page holds the
+  // "no source answers" banner until it knows.
+  const firstWait = loading && answer === null;
   useEffect(() => {
-    status.report(panel.id, { updatedAt, loading, answer, problem, order });
-  }, [status, panel.id, updatedAt, loading, answer, problem, order]);
+    status.report(panel.id, { updatedAt, loading, answer, problem, order, pending: firstWait });
+  }, [status, panel.id, updatedAt, loading, answer, problem, order, firstWait]);
   useEffect(() => () => status.report(panel.id, null), [status, panel.id]);
 
   // While editing, the side panel reads this panel's run: its data, and whether the typing stopped.
@@ -213,11 +216,15 @@ export const PanelFrame = memo(function PanelFrame({
   useEffect(() => () => report?.(panel.id, null), [report, panel.id]);
 
   // The keyboard was inside this panel (a table header, a log line, Try again) and what held it
-  // went away with a new state: it goes to the panel's title, never to <body>.
+  // went away with a new state: it goes to the panel's title, never to <body>. When the panel
+  // went compact because no source answers now, the page's banner takes it (its Try again).
   const hadFocus = useRef(false);
+  const wasCompact = useRef(compact);
   useLayoutEffect(() => {
     const active = document.activeElement;
-    if (hadFocus.current && (active === null || active === document.body)) (tile ? frame : heading).current?.focus({ preventScroll: true });
+    const toBanner = compact && !wasCompact.current;
+    wasCompact.current = compact;
+    if (hadFocus.current && !toBanner && (active === null || active === document.body)) (tile ? frame : heading).current?.focus({ preventScroll: true });
   });
 
   const state = waiting ? null : result.data?.state;
