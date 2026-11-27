@@ -652,6 +652,49 @@ describe("Edit mode", () => {
     notBody();
   });
 
+  it("a pick is its own Undo step, in the Alert tab and the Query tab", async () => {
+    const { user } = await editing();
+    await user.keyboard("{Enter}");
+    const side = () => screen.getByRole("complementary", { name: "Panel settings" });
+    const tab = (name: string) => user.click(within(side()).getByRole("tab", { name }));
+    const undo = () => user.click(screen.getByRole("button", { name: "Undo" }));
+    const text = () => (screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value;
+    const other = (el: HTMLSelectElement) => [...el.options].map((o) => o.value).find((v) => v !== el.value)!;
+    // Hide after typing a query is a step of its own.
+    await tab("Query");
+    const query = await screen.findByRole("textbox", { name: "Query A" });
+    await user.click(query);
+    await user.type(query, " > 0");
+    await user.click(within(side()).getByRole("checkbox", { name: "Hide query A" }));
+    expect((within(side()).getByRole("checkbox", { name: "Hide query A" }) as HTMLInputElement).checked).toBe(true);
+    await undo();
+    expect((within(side()).getByRole("checkbox", { name: "Hide query A" }) as HTMLInputElement).checked).toBe(false);
+    expect(text()).toBe("up > 0");
+    // Alert: pick, type, Undo undoes only the typing; two picks are two Undos.
+    await tab("Alert");
+    await user.click(within(side()).getByRole("button", { name: "Add an alert" }));
+    const forSel = () => within(side()).getByRole("combobox", { name: "For how long" }) as HTMLSelectElement;
+    const series = () => within(side()).getByRole("combobox", { name: "Which series" }) as HTMLSelectElement;
+    const thr = () => within(side()).getByRole("textbox", { name: "Threshold" }) as HTMLInputElement;
+    const forBefore = forSel().value;
+    const seriesBefore = series().value;
+    await user.selectOptions(forSel(), other(forSel()));
+    const forAfter = forSel().value;
+    await user.clear(thr());
+    await user.type(thr(), "7");
+    expect(thr().value).toBe("7");
+    await undo();
+    expect(forSel().value).toBe(forAfter);
+    expect(thr().value).not.toBe("7");
+    await user.selectOptions(series(), other(series()));
+    await undo();
+    expect(series().value).toBe(seriesBefore);
+    expect(forSel().value).toBe(forAfter);
+    await undo();
+    expect(forSel().value).toBe(forBefore);
+    notBody();
+  });
+
   it("a removed panel says so on screen with Undo", async () => {
     const { user } = await editing();
     await user.keyboard("{Control>}{Delete}{/Control}");

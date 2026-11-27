@@ -95,7 +95,7 @@ export function QueryTab({ panel, update, owner, ownerKind, data, live, jsonPend
     if (choice) update((p) => ({ ...p, queries: p.queries.map((q) => ({ ...q, source: choice.source })) }), "once");
   };
   const setQuery = (ref: string, patch: Partial<QuerySpec>) =>
-    update((p) => ({ ...p, queries: p.queries.map((q) => (q.ref === ref ? { ...q, ...patch } : q)) }), "query");
+    update((p) => ({ ...p, queries: p.queries.map((q) => (q.ref === ref ? { ...q, ...patch } : q)) }), "hidden" in patch ? "once" : "query");
   const add = () => {
     const used = new Set(panel.queries.map((q) => q.ref));
     const ref = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)).find((r) => !used.has(r));

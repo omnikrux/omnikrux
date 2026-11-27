@@ -33,6 +33,8 @@ import s from "./SidePanel.module.css";
 
 export const NO_ALERT = "This panel has no alert.";
 export const ADD_ALERT = "Add an alert";
+/** The alert fields that are typed into (their edits in a row are one undo step). */
+const TYPED: ReadonlySet<string> = new Set(["name", "threshold", "message"]);
 export const cantHaveAlert = (type: string) => `A ${type} panel can't have an alert. Use a time series, stat, gauge or bar panel.`;
 export const BAND_NOTE = "On the chart, the dashed line and shaded area show where the alert would fire.";
 export const REMOVE_NOTE = "Removing the alert deletes its rule when you save.";
@@ -253,7 +255,11 @@ function AlertForm({
   const where = scopeOf(owner);
   const query = panel.queries.find((q) => q.ref === alert.query) ?? null;
 
-  const set = (patch: Partial<PanelAlert>) => update((p) => (p.alert === null ? p : { ...p, alert: { ...p.alert, ...patch } }), "alert");
+  // Typing in the name, threshold and message joins one step; every pick (query, series, direction, For, severity, where it runs, channel, contact points) is a step of its own.
+  const set = (patch: Partial<PanelAlert>) => update(
+    (p) => (p.alert === null ? p : { ...p, alert: { ...p.alert, ...patch } }),
+    Object.keys(patch).every((k) => TYPED.has(k)) ? "alert" : "once",
+  );
 
   // Problems: the document walker's on the draft, and a save's refusal for this panel's alert. A
   // refused field's words go once that field changes (the refusal was about what it held then).
