@@ -256,10 +256,14 @@ function AlertForm({
   const query = panel.queries.find((q) => q.ref === alert.query) ?? null;
 
   // Typing in the name, threshold and message joins one step; every pick (query, series, direction, For, severity, where it runs, channel, contact points) is a step of its own.
-  const set = (patch: Partial<PanelAlert>) => update(
-    (p) => (p.alert === null ? p : { ...p, alert: { ...p.alert, ...patch } }),
-    Object.keys(patch).every((k) => TYPED.has(k)) ? "alert" : "once",
-  );
+  // The fields send their whole value on each edit, so what counts is what changed.
+  const set = (patch: Partial<PanelAlert>) => {
+    const changed = (Object.keys(patch) as (keyof PanelAlert)[]).filter((k) => JSON.stringify(patch[k]) !== JSON.stringify(alert[k])).sort();
+    update(
+      (p) => (p.alert === null ? p : { ...p, alert: { ...p.alert, ...patch } }),
+      changed.length > 0 && changed.every((k) => TYPED.has(k)) ? `alert:${changed.join("+")}` : "once",
+    );
+  };
 
   // Problems: the document walker's on the draft, and a save's refusal for this panel's alert. A
   // refused field's words go once that field changes (the refusal was about what it held then).
@@ -308,7 +312,7 @@ function AlertForm({
   // (being read, or the read failed), the saved ones stay as they are.
   const hiddenNotify = alert.engine === "tool" && installedKnown === "none" && alert.notify.length > 0;
   useEffect(() => {
-    if (hiddenNotify) set({ notify: [] });
+    if (hiddenNotify) update((p) => (p.alert === null ? p : { ...p, alert: { ...p.alert, notify: [] } }), "auto");
     // `set` writes into the draft; it runs once each time hidden contact points show up.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hiddenNotify]);

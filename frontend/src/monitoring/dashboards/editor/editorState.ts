@@ -17,8 +17,8 @@ export { sameJson };
 
 export type SideTab = "query" | "chart" | "options" | "alert";
 
-/** Which part of a panel an edit changes: edits in a row with the same step are one undo step. "type" and "once" (a click: add, remove, a choice) never join one, and nothing joins them. */
-export type PanelStep = "query" | "chart" | "options" | "alert" | "type" | "once";
+/** Which part of a panel an edit changes: edits in a row with the same step are one undo step. `alert:<field>` is typing in one alert field; "auto" is a change OmniKrux makes by itself (never a step); "type" and "once" (a click: add, remove, a choice) never join one, and nothing joins them. */
+export type PanelStep = "query" | "chart" | "options" | "alert" | "type" | "once" | "auto" | `alert:${string}`;
 
 export interface EditingState {
   mode: "edit";
@@ -229,6 +229,8 @@ function stepKey(action: EditorAction): string | null {
 
 export function editorReducer(state: EditorState, action: EditorAction): EditorState {
   const next = reduce(state, action);
+  // An automatic change folds into the step before it: Undo never lands on it.
+  if (action.type === "updatePanel" && action.step === "auto" && state.mode === "edit" && next.mode === "edit") return next;
   // Every edit that changed the draft keeps the draft before it, unless it continues the last step.
   if (state.mode !== "edit" || next.mode !== "edit" || next.draft === state.draft
     || action.type === "undo" || action.type === "start" || action.type === "resume") return next;
