@@ -26,9 +26,9 @@ interface Props {
   onOpen(view: MonitoringView, newTab: boolean): void;
   /** Gives the keyboard back to the workspace's <main>. */
   onLeave(): void;
-  /** Where new dashboards go (the open page's project or group, else the most recent one). */
+  /** The project or group the open page is about (`pageOwner`); null on a page about none. */
   owner: Owner | null;
-  /** Opens New dashboard for `owner` (null: picked in the dialog); the keyboard returns to `from`. */
+  /** Opens New dashboard for `owner` (null: the dialog's own start); the keyboard returns to `from`. */
   onNewDashboard(owner: Owner | null, from: HTMLElement): void;
   /** Find's field, for MonitoringApp's `openFind`. */
   findInput: RefObject<HTMLInputElement | null>;
@@ -83,6 +83,7 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
   const [expanded, setExpanded] = useState(readExpanded);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const refs = useRef(new Map<string, HTMLElement>());
+  const treeBox = useRef<HTMLDivElement>(null);
   // The row that last had the keyboard, while the keyboard is still in the tree.
   const lastFocused = useRef<HTMLElement | null>(null);
   const rows = useMemo(() => (tree ? treeRows(tree, expanded) : []), [tree, expanded]);
@@ -90,6 +91,39 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
   const selected = currentKey(view, rows);
   const ownerKey = owner ? (owner.kind === "project" ? projectKey(owner.id) : groupKey(owner.id)) : null;
   const roving = focusable.find((r) => r.key === focusKey)?.key ?? focusable.find((r) => r.key === selected)?.key ?? focusable[0]?.key;
+
+  // The tree follows the open page: whenever the active tab shows another project, group or
+  // dashboard (opened from anywhere, or a tab switched to), a dashboard's project or group opens to
+  // it, and its row is scrolled into view when the tree doesn't show it (a row in view, or a tree
+  // that isn't shown, isn't scrolled). Once per page shown, so a fold the user closes again stays
+  // closed; the keyboard stays where it is (scrolling never moves it).
+  const pageId = view.page === "project" || view.page === "group" || view.page === "dashboard" ? `${view.page}:${view.id}` : null;
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!tree || pageId === null || opened.current === pageId) return;
+    if (view.page === "dashboard") {
+      const owner = ownerOfDashboard(tree, view.id);
+      if (!owner) return;
+      toggle(owner.kind === "project" ? projectKey(owner.id) : groupKey(owner.id), true);
+    }
+    opened.current = pageId;
+    // `toggle` is the same each render in effect; `view` is read through `pageId`.
+  }, [tree, pageId]);
+  useEffect(() => { if (pageId === null) opened.current = null; }, [pageId]);
+  const revealed = useRef<string | null>(null);
+  useEffect(() => {
+    if (pageId === null) {
+      revealed.current = null;
+      return;
+    }
+    if (revealed.current === pageId || !selected) return;
+    const row = refs.current.get(selected);
+    if (!row) return;
+    revealed.current = pageId;
+    const box = treeBox.current?.getBoundingClientRect();
+    const at = row.getBoundingClientRect();
+    if (box && (at.top < box.top || at.bottom > box.bottom)) row.scrollIntoView?.({ block: "nearest" });
+  }, [pageId, selected, rows]);
 
   // A row that goes away with focus on it (its project was removed) hands focus to the tree's
   // roving row, never leaving it on <body>.
@@ -264,7 +298,7 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
         <span className={s.title}>Monitoring</span>
         <span className={k.k} aria-hidden="true">Alt 2</span>
       </div>
-      <FindBox index={index} onOpen={onOpen} onLeave={onLeave} inputRef={findInput} />
+      <FindBox index={index} onOpen={onOpen} onLeave={onLeave} inputRef={findInput} drawer={drawer !== undefined} />
       <div className={s.nav}>
         {navItem({ page: "home" }, "Home", "home")}
         {navItem(exploreFrom(view, tree), "Explore", "explore")}
@@ -276,6 +310,7 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
           tree ? `Sources (${tree.source_count})` : undefined)}
       </div>
       <div
+        ref={treeBox}
         className={s.tree}
         role="tree"
         aria-label="Projects and groups"

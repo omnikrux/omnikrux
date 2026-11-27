@@ -12,7 +12,7 @@ import { editorReducer, VIEW } from "../editor/editorState";
 import { editSessions } from "../editor/useDashboardEditor";
 import { emptyDashboard, newAlert } from "../schema";
 import { forgetArrival, openMade } from "./arrival";
-import { currentOwner } from "./currentOwner";
+import { currentOwner, pageOwner } from "./currentOwner";
 
 vi.mock("../../charts", async () => {
   const { createElement } = await import("react");
@@ -112,12 +112,16 @@ describe("New dashboard", () => {
     expect(document.activeElement).toBe(newButton());
     cleanup();
 
-    // The most recent project or group that still exists.
+    // Home names no owner of its own: the bar doesn't name the most recent one, but the dialog
+    // still starts on it (the most recent project or group that still exists).
     recordRecent({ kind: "project", id: "gone" }, 3);
     recordRecent({ kind: "group", id: "g1" }, 2);
     shop();
     renderMonitoringApp();
-    await waitFor(() => expect(note().textContent).toBe("New dashboards go to Everything"));
+    await waitFor(() => expect(note().textContent).toBe("Pick where it goes when you create it."));
+    fireEvent.click(newButton());
+    const recentDialog = await screen.findByRole("dialog", { name: "New dashboard" });
+    expect((within(recentDialog).getByLabelText("Goes to") as HTMLSelectElement).value).toBe("group:g1");
     cleanup();
 
     // The open page's project, or a dashboard's owner.
@@ -136,6 +140,19 @@ describe("New dashboard", () => {
     expect(currentOwner({ page: "dashboard", id: "d2" }, tree, [])).toEqual({ kind: "group", id: "g1", name: "All" });
     expect(currentOwner({ page: "home" }, tree, [{ kind: "project", id: "x", at: 3 }, { kind: "group", id: "g1", at: 2 }])).toEqual({ kind: "group", id: "g1", name: "All" });
     expect(currentOwner({ page: "home" }, tree, [])).toBeNull();
+  });
+
+  it("pageOwner reads only the open page", () => {
+    const tree = {
+      projects: [{ id: "p1", name: "Shop", kind: "custom" as const, cluster_id: null, color: "custom" as const, dashboards: [{ id: "d1", title: "A", ready_made: false }] }],
+      groups: [{ id: "g1", name: "All", project_ids: ["p1"], dashboards: [{ id: "d2", title: "B", ready_made: false }] }],
+      source_count: 0,
+    };
+    expect(pageOwner({ page: "project", id: "p1" }, tree)).toEqual({ kind: "project", id: "p1", name: "Shop" });
+    expect(pageOwner({ page: "dashboard", id: "d2" }, tree)).toEqual({ kind: "group", id: "g1", name: "All" });
+    expect(pageOwner({ page: "import", target: { kind: "group", id: "g1" } }, tree)).toEqual({ kind: "group", id: "g1", name: "All" });
+    expect(pageOwner({ page: "home" }, tree)).toBeNull();
+    expect(pageOwner({ page: "project", id: "gone" }, tree)).toBeNull();
   });
 
   it("the current project shows a visible plus", async () => {
@@ -223,7 +240,8 @@ describe("Copy and delete", () => {
     expect(posts(api, "/api/monitoring/dashboards/copy")[0].body).toEqual({ from_id: "ready:p1:cluster", owner_kind: "project", owner_id: "p1" });
     expect(await screen.findByText('Copied "Cluster health". Changes go to your copy.')).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save dashboard" })).toBeTruthy();
-    expect(screen.queryByText("Ready-made")).toBeNull();
+    // The page's Ready-made mark is gone (the tree, open to the project, keeps its own heading).
+    expect(within(document.querySelector("[data-monitoring-page]") as HTMLElement).queryByText("Ready-made")).toBeNull();
     notBody();
   });
 

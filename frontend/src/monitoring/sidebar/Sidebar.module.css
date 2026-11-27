@@ -64,6 +64,18 @@
   margin: 0 12px 8px;
 }
 
+/* In the drawer (a narrow window, often a phone): the box spans the drawer from padding to
+   padding, a touch taller, and its text is set at 16 px so a phone doesn't zoom in on it. */
+.findDrawer {
+  align-self: stretch;
+  margin: 2px 12px 10px;
+}
+
+.findDrawer .findField input {
+  height: 36px;
+  font-size: 16px;
+}
+
 .findField {
   display: flex;
   align-items: center;
@@ -152,12 +164,34 @@
   white-space: nowrap;
 }
 
+/* `{kind} · {owner}`: the owner keeps its whole name up to 60 % of the row; the kind shortens
+   first. */
 .hitSub {
+  display: flex;
+  min-width: 0;
   color: var(--ink-3);
   font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.hitKind {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.hitDot {
+  flex: none;
+  white-space: pre;
+}
+
+.hitOwner {
+  flex: 0 0 auto;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
 }
 
 .noHits {

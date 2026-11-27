@@ -143,6 +143,19 @@ export function seriesWord(legend: string): string {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const two = (n: number) => String(n).padStart(2, "0");
 
+/**
+ * A time beside a state or an event: `HH:MM` when it is today, else `D Mon HH:MM` (any other day,
+ * before or after), in local time; "" for a time that can't be read. Both in ms since the epoch.
+ */
+export function clockWords(ms: number, now: number): string {
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const today = new Date(now);
+  const clock = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+  return sameDay ? clock : `${d.getDate()} ${MONTHS[d.getMonth()]} ${clock}`;
+}
+
 /** `HH:MM` today, `yesterday HH:MM`, else `D Mon HH:MM`, in local time. Seconds since the epoch. */
 function whenWords(at: number, now: number): string {
   const d = new Date(at * 1000);

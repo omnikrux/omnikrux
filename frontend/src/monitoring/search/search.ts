@@ -7,6 +7,8 @@ export type SearchEntry = {
   id: string;
   name: string;
   subtitle: string;
+  /** A dashboard's project or group, by name. */
+  owner?: string;
   view: MonitoringView;
 };
 
@@ -20,11 +22,14 @@ function projectSubtitle(kind: ProjectKind, cluster: string | null | undefined):
 }
 
 /**
- * A dashboard opens itself; its subtitle says first whether it is a ready-made view (the part that
- * tells two of one name apart, kept when a narrow list cuts the line), then its owner.
+ * A dashboard opens itself; its subtitle says whether it is a ready-made view, then its owner
+ * (which Find keeps whole, as it tells the many views of one name apart).
  */
 function dashboardEntry(d: TreeDashboard, owner: string): SearchEntry {
-  return { kind: "dashboard", id: d.id, name: d.title, subtitle: `${d.ready_made ? "Ready-made view" : "Dashboard"} · ${owner}`, view: { page: "dashboard", id: d.id } };
+  return {
+    kind: "dashboard", id: d.id, name: d.title, subtitle: `${d.ready_made ? "Ready-made view" : "Dashboard"} · ${owner}`, owner,
+    view: { page: "dashboard", id: d.id },
+  };
 }
 
 /** Monitoring's own pages, found by name too. */
@@ -92,6 +97,19 @@ const KIND_LABEL: Record<"project" | "group" | "source", string> = { project: "P
 /** A result's second line: what it is, then its subtitle. A dashboard's and a page's subtitle say what it is already. */
 export function hitSubtitle(hit: SearchEntry): string {
   return hit.kind === "dashboard" || hit.kind === "page" ? hit.subtitle : `${KIND_LABEL[hit.kind]} · ${hit.subtitle}`;
+}
+
+/**
+ * A result's second line in its two parts: what it is, and the project or group it belongs to (a
+ * dashboard's owner; null for anything else, whose line is all `kind`). Find shortens `kind` first
+ * and keeps `owner` whole up to 60 % of the row.
+ */
+export function hitLine(hit: SearchEntry): { kind: string; owner: string | null } {
+  if (hit.kind === "dashboard" && hit.owner !== undefined) {
+    const kind = hit.subtitle.endsWith(` · ${hit.owner}`) ? hit.subtitle.slice(0, -(hit.owner.length + 3)) : hit.subtitle;
+    return { kind, owner: hit.owner };
+  }
+  return { kind: hitSubtitle(hit), owner: null };
 }
 
 /** Said under Find's results when more matched than it shows. */

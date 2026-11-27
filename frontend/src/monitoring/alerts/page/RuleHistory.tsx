@@ -1,10 +1,12 @@
-// Recent: what happened to a rule, newest first (up to 20 entries). Read again every 15 seconds
+// Recent: what happened to a rule, newest first (up to 20 entries), each at its time (with its date
+// when it isn't from the day the list was read). Read again every 15 seconds
 // while shown; a refresh that fails keeps the last list and says how old it is.
 
 import { useQuery } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
 import { alertsKeys, ruleHistory, type AlertRequestError, type HistoryKind, type HistoryOut, type RuleOut } from "../api";
-import { hourMinute, labelsText, staleWords } from "./words";
+import { clockWords } from "../format";
+import { labelsText, staleWords } from "./words";
 import s from "./AlertsPage.module.css";
 
 const SHOWN = 20;
@@ -50,7 +52,7 @@ export function RuleHistory({ rule }: { rule: RuleOut }) {
           const parts = [HISTORY_WORDS[h.kind], group ? h.project_name : "", labelsText(h.labels), h.message ?? ""].filter((p) => p !== "");
           return (
             <li key={`${h.at}:${h.kind}:${i}`} className={s.historyRow}>
-              <time className={s.historyTime} dateTime={h.at}>{hourMinute(h.at)}</time>
+              <time className={s.historyTime} dateTime={h.at}>{clockWords(Date.parse(h.at), history.dataUpdatedAt)}</time>
               <span className={s.historyMark} data-tone={TONE[h.kind]} aria-hidden="true" />
               <span className={s.historyText}>{parts.join(" · ")}</span>
             </li>

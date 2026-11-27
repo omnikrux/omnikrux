@@ -11,7 +11,7 @@ export const IMPORT_TITLE = "Import dashboards (I)";
  * Grafana import can still go into a group, and the Import page explains the rest).
  */
 export function NewDashboardBar({ owner, loaded, hasProjects, onNew, onImport }: {
-  /** Where new dashboards go (`currentOwner`); null: picked in the dialog. */
+  /** The project or group the open page is about (`pageOwner`); null: picked in the dialog. */
   owner: Owner | null;
   /** The projects and groups have been read. */
   loaded: boolean;

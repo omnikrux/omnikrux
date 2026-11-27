@@ -18,6 +18,8 @@ import { splitMatchers, whenShort } from "./when";
 import s from "./Silences.module.css";
 
 export const NO_SILENCES = "No silences.";
+/** Read, and none is muting anything now: the ones that ended are listed under Expired. */
+export const NO_ACTIVE_SILENCES = "No active silences.";
 export const EXPIRE_TITLE = "Expire this silence?";
 export const EXPIRE_BODY = "Its alerts notify again at their next check.";
 const REFETCH_MS = 30_000;
@@ -226,7 +228,7 @@ export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: S
       <>
         {current.length > 0
           ? <ul className={s.list} aria-label="Silences">{current.map(row)}</ul>
-          : past.length === 0 && <p className={s.empty}>{NO_SILENCES}</p>}
+          : <p className={s.empty}>{past.length === 0 ? NO_SILENCES : NO_ACTIVE_SILENCES}</p>}
         {past.length > 0 && (
           <details className={s.fold}>
             <summary ref={foldRef} className={s.foldTitle}>Expired ({past.length})</summary>

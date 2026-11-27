@@ -302,6 +302,37 @@ describe("silences", () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it("no active silences is said", async () => {
+    const user = userEvent.setup();
+    const ended = silence({
+      id: "x2", comment: "Live check", state: "expired", starts_at: ago(300), ends_at: ago(60), affects: null,
+      where: { kind: "alertmanager", source_id: "am1", source_name: "Alertmanager" },
+    });
+    open({ silences: [ended] });
+    await user.click(await screen.findByRole("tab", { name: "Silences" }));
+    expect(await screen.findByText("No active silences.")).toBeTruthy();
+    expect(screen.queryByText("No silences.")).toBeNull();
+    // The expired one is still listed under its own heading.
+    expect(screen.getByText("Expired (1)")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Silences" })).toBeNull();
+  });
+
+  it("an expired silence from yesterday shows its date", async () => {
+    const user = userEvent.setup();
+    const day = new Date(NOW);
+    const yesterday = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1, 15, 31);
+    const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const ended = silence({
+      id: "old", comment: "Yesterday's window", state: "expired", starts_at: new Date(yesterday.getTime() - 3_600_000).toISOString(),
+      ends_at: yesterday.toISOString(), affects: null,
+    });
+    open({ silences: [ended] });
+    await user.click(await screen.findByRole("tab", { name: "Silences" }));
+    await user.click(await screen.findByText("Expired (1)"));
+    const row = screen.getByText("Yesterday's window").closest("li")!;
+    expect(row.textContent).toContain(`Expired at ${yesterday.getDate()} ${MONTHS[yesterday.getMonth()]} 15:31`);
+  });
+
   it("an unreachable Alertmanager can't be picked", async () => {
     const user = userEvent.setup();
     const far = { ...amLink, source_id: "am2", source_name: "Far AM" };

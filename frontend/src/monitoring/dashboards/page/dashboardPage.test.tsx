@@ -513,7 +513,8 @@ describe("Dashboard page", () => {
     }, fallback);
     renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id }) });
     expect(await screen.findByRole("heading", { level: 1, name: "Pod health" })).toBeTruthy();
-    expect(screen.getByText("Ready-made")).toBeTruthy();
+    // The page's own mark (the tree, open to the project, has its Ready-made heading too).
+    expect(within(document.querySelector("[data-monitoring-page]") as HTMLElement).getByText("Ready-made")).toBeTruthy();
     expect(screen.getByText("Ready-made views are generated from what Shop's Prometheus has. Copy one to change it.")).toBeTruthy();
     expect(await screen.findByText(ready.notes[0])).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy to edit" })).toBeTruthy();

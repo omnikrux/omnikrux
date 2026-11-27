@@ -337,6 +337,40 @@ describe("the Alerts page", () => {
     expect(items[1]).toMatch(/^\d\d:\d\dApplied$/);
   });
 
+  it("a rule's recent rows from another day show their date", async () => {
+    const day = new Date(NOW);
+    const before = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 2, 11, 30);
+    const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    open({
+      history: {
+        r1: [
+          { at: ago(1), kind: "resolved", project_name: "kind-omnikrux-dev", labels: null, value: null, message: null },
+          { at: before.toISOString(), kind: "cant_check", project_name: "kind-omnikrux-dev", labels: null, value: null, message: "Can't reach Prometheus." },
+        ],
+        r2: [],
+      },
+    });
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    const items = screen.getAllByRole("listitem").map((li) => li.textContent);
+    expect(items[0]).toMatch(/^\d\d:\d\dResolved$/);
+    expect(items[1]).toBe(`${before.getDate()} ${MONTHS[before.getMonth()]} 11:30Can't check · Can't reach Prometheus.`);
+  });
+
+  it("Alerts' new rule still uses the most recent owner", async () => {
+    // The project opened most recently: the rule form starts there, though the New dashboard bar
+    // names no owner on a page that has none.
+    localStorage.setItem("omnikrux.monitoring.recent", JSON.stringify([{ kind: "project", id: "p2", at: Date.now() }]));
+    const user = userEvent.setup();
+    open();
+    await waitFor(() => expect(details().textContent).not.toBe(""));
+    await waitFor(() => expect(document.querySelector("[data-new-dashboard-note]")?.textContent).toBe("Pick where it goes when you create it."));
+    await user.click(screen.getByRole("button", { name: "New alert rule" }));
+    const forSelect = await screen.findByLabelText("For") as HTMLSelectElement;
+    await waitFor(() => expect(forSelect.selectedOptions[0]?.textContent).toBe("prod-east"));
+    expect(document.activeElement).not.toBe(document.body);
+    localStorage.clear();
+  });
+
   it("delete asks first and lists what goes with it", async () => {
     const user = userEvent.setup();
     const fromPanel = rule("r9", "SlowCheckout", dev, {

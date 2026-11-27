@@ -1,7 +1,7 @@
 import { useId, useMemo, useState, type KeyboardEvent, type RefObject } from "react";
 import { capsOf } from "../../features/chrome/shortcuts";
 import k from "../../features/chrome/key.module.css";
-import { FIND_MORE, findResults, hitSubtitle, type SearchEntry } from "../search/search";
+import { FIND_MORE, findResults, hitLine, hitSubtitle, type SearchEntry } from "../search/search";
 import type { MonitoringView } from "../shell/tabState";
 import s from "./Sidebar.module.css";
 
@@ -13,10 +13,33 @@ interface Props {
   onLeave(): void;
   /** The field: MonitoringApp's Find (/, Ctrl K, the top bar) puts the keyboard here. */
   inputRef: RefObject<HTMLInputElement | null>;
+  /** In the narrow window's drawer: the box spans the drawer, edge to edge of its padding. */
+  drawer?: boolean;
+}
+
+/**
+ * A result's second line: `{kind} · {owner}`. The owner keeps its whole name (up to 60 % of the
+ * row) and the kind shortens first, so four "Logs overview" results still tell their projects
+ * apart; the full line is in `title`.
+ */
+function HitLine({ hit }: { hit: SearchEntry }) {
+  const { kind, owner } = hitLine(hit);
+  const full = hitSubtitle(hit);
+  return (
+    <span className={s.hitSub} title={full} data-hit-line="">
+      <span className={s.hitKind} data-hit-kind="">{kind}</span>
+      {owner !== null && (
+        <>
+          <span className={s.hitDot}> · </span>
+          <span className={s.hitOwner} data-hit-owner="">{owner}</span>
+        </>
+      )}
+    </span>
+  );
 }
 
 /** "Find anything": pages, projects, groups, dashboards and sources by name. */
-export function FindBox({ index, onOpen, onLeave, inputRef: input }: Props) {
+export function FindBox({ index, onOpen, onLeave, inputRef: input, drawer = false }: Props) {
   const id = useId();
   const [text, setText] = useState("");
   const [active, setActive] = useState(0);
@@ -54,7 +77,7 @@ export function FindBox({ index, onOpen, onLeave, inputRef: input }: Props) {
   const listId = `${id}-hits`;
   const optionId = (i: number) => `${id}-hit-${i}`;
   return (
-    <div className={s.find}>
+    <div className={drawer ? `${s.find} ${s.findDrawer}` : s.find} data-find="" data-span={drawer ? "drawer" : undefined}>
       <div className={s.findField}>
         <svg className={s.findIcon} viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" /></svg>
         <input
@@ -91,7 +114,7 @@ export function FindBox({ index, onOpen, onLeave, inputRef: input }: Props) {
               onClick={(e) => choose(hit, e.ctrlKey || e.metaKey)}
             >
               <span className={s.hitName} title={hit.name}>{hit.name}</span>
-              <span className={s.hitSub} title={hitSubtitle(hit)}>{hitSubtitle(hit)}</span>
+              <HitLine hit={hit} />
             </li>
           ))}
         </ul>

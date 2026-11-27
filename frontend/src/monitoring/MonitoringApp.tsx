@@ -17,7 +17,7 @@ import { LeaveDialog } from "./dashboards/drafts/LeaveDialog";
 import { forgetSession, keepNow } from "./dashboards/drafts/useDraft";
 import { editSessions } from "./dashboards/editor/useDashboardEditor";
 import { openMade, settleHeadingFocus } from "./dashboards/create/arrival";
-import { currentOwner, type Owner } from "./dashboards/create/currentOwner";
+import { currentOwner, pageOwner, type Owner } from "./dashboards/create/currentOwner";
 import { NewDashboardDialog } from "./dashboards/create/NewDashboardDialog";
 import { pageLetter } from "./dashboards/page/keys";
 import { ToolReviewHost } from "./alerts/reviews/ToolReviewHost";
@@ -493,7 +493,11 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
   }, [open, closeDrawer]);
 
   // --- New dashboard: the L1 bar, N, and the current project's or group's + in the tree --------
-  // `view` changes whenever something is opened (and Recently opened with it), so the owner follows.
+  // The bar, the tree's + and Import name only the project or group the active tab's page is
+  // about (`here`), so they never name one left behind on another page. The New dashboard dialog
+  // starts on `owner`: `here`, else the most recently opened one. `view` changes whenever
+  // something is opened (and Recently opened with it), so both follow.
+  const here = useMemo(() => (tree.data ? pageOwner(view, tree.data) : null), [view, tree.data]);
   const owner = useMemo(() => (tree.data ? currentOwner(view, tree.data, readRecent()) : null), [view, tree.data]);
   const canCreate = (tree.data?.projects.length ?? 0) > 0;
   const [creating, setCreating] = useState<{ owner: Owner | null } | null>(null);
@@ -526,11 +530,11 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
       if (editSessions.get(latest.current.tabs.active)?.mode === "edit" || creating) return;
       e.preventDefault();
       if (e.repeat) return;
-      pageNav.navigate({ page: "import", ...(owner ? { target: { kind: owner.kind, id: owner.id } } : {}) }, "push");
+      pageNav.navigate({ page: "import", ...(here ? { target: { kind: here.kind, id: here.id } } : {}) }, "push");
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [owner, pageNav, creating]);
+  }, [here, pageNav, creating]);
   const goHome = useCallback(() => pageNav.navigate(MONITORING_HOME, "push"), [pageNav]);
 
   // --- Find: "/", Ctrl K and the top bar's box (MONITORING_FIND_EVENT) -------------------------
@@ -572,11 +576,25 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
     if (d({ type: "activateTab", id: home.id }) !== true) d({ type: "closeTab", id: from });
   }, [handOff]);
 
-  // Each tab keeps where its page was scrolled.
+  // Each tab keeps where its page was scrolled: showing a tab again puts it back. A page opened
+  // anew in the same tab (push, replace, Back or Forward onto another page or item) starts at the
+  // top; a replace that keeps the page and its item (a dashboard's time, Explore's query) stays put.
+  // The tab keeps one place, not one per history entry, so Back can't put an old one back.
+  const shown = useRef<{ tabId: string; view: MonitoringView } | null>(null);
   useLayoutEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = nav.scrollTop;
-    // Only when the tab changes; scrolling itself updates nav.scrollTop.
-  }, [tabId]);
+    const was = shown.current;
+    shown.current = { tabId, view };
+    const el = scroller.current;
+    if (!el) return;
+    if (was === null || was.tabId !== tabId) {
+      el.scrollTop = nav.scrollTop;
+      return;
+    }
+    if (samePageAndItem(was.view, view)) return;
+    el.scrollTop = 0;
+    if (nav.scrollTop !== 0) nav.setScroll(0);
+    // Only when the tab or its view changes; scrolling itself updates nav.scrollTop.
+  }, [tabId, view]);
 
   const replaceTabView = useCallback((id: string, next: MonitoringView, expected: MonitoringView) => {
     const tab = latest.current.tabs.tabs.find((t) => t.id === id);
@@ -604,7 +622,8 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
           </div>
         )}
         <Sidebar view={view} tree={tree.data} treeFailed={tree.isError && !tree.data} onRetry={() => void tree.refetch()}
-          index={index} onOpen={openFromSidebar} onLeave={leave} owner={owner} onNewDashboard={newDashboard} findInput={findInput}
+          index={index} onOpen={openFromSidebar} onLeave={leave} owner={here}
+          onNewDashboard={(o, from) => newDashboard(o ?? owner, from)} findInput={findInput}
           drawer={narrow ? {
             id: drawerId, open: drawerOpen, onEscape: () => closeDrawer("button"),
             onFocusOut: (to) => { if (!drawerButton.current?.contains(to)) closeDrawer("stay"); },

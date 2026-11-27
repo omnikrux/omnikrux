@@ -10,18 +10,26 @@ router = APIRouter()
 
 
 class ClusterUsesOut(BaseModel):
-    projects: list[str]  # projects whose cluster it is
+    projects: list[str]  # projects whose cluster it is, and projects that link a source inside it
     sources: list[str]  # sources reached inside it
 
 
 @router.get("/clusters/{cluster_id}/uses")
 async def cluster_uses(cluster_id: str, request: Request) -> ClusterUsesOut:
     services: MonitoringServices = request.app.state.monitoring
-    projects = [p.name for p in await services.projects.list() if p.cluster_id == cluster_id]
-    sources = [
-        s.name
+    inside = {
+        s.id: s.name
         for s in await services.sources.list()
         if s.reach == "cluster" and s.cluster is not None and s.cluster.cluster_id == cluster_id
-    ]
+    }
+    # A project on another cluster (or none) that links a source reached inside this one loses
+    # that source too: it is named with the cluster's own projects, once each.
+    projects = {
+        p.name
+        for p in await services.projects.list()
+        if p.cluster_id == cluster_id or any(link.source_id in inside for link in p.links)
+    }
     key = lambda name: (name.casefold(), name)
-    return ClusterUsesOut(projects=sorted(projects, key=key), sources=sorted(sources, key=key))
+    return ClusterUsesOut(
+        projects=sorted(projects, key=key), sources=sorted(inside.values(), key=key)
+    )
