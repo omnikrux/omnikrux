@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import k from "../../features/chrome/key.module.css";
 import { loudFiring } from "../alerts/api";
 import { useFreshOverview } from "../home/FiringSection";
@@ -92,38 +92,60 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
   const ownerKey = owner ? (owner.kind === "project" ? projectKey(owner.id) : groupKey(owner.id)) : null;
   const roving = focusable.find((r) => r.key === focusKey)?.key ?? focusable.find((r) => r.key === selected)?.key ?? focusable[0]?.key;
 
+  const toggle = useCallback((key: string, open: boolean) => {
+    setExpanded((old) => {
+      if (old.has(key) === open) return old;
+      const next = new Set(old);
+      if (open) next.add(key); else next.delete(key);
+      saveExpanded(next);
+      return next;
+    });
+  }, []);
+
   // The tree follows the open page: whenever the active tab shows another project, group or
   // dashboard (opened from anywhere, or a tab switched to), a dashboard's project or group opens to
-  // it, and its row is scrolled into view when the tree doesn't show it (a row in view, or a tree
-  // that isn't shown, isn't scrolled). Once per page shown, so a fold the user closes again stays
-  // closed; the keyboard stays where it is (scrolling never moves it).
+  // it, and its row is scrolled into view when the tree doesn't show it (a row in view isn't
+  // scrolled). Once per page shown, so a fold the user closes again stays closed; the keyboard
+  // stays where it is (scrolling never moves it).
   const pageId = view.page === "project" || view.page === "group" || view.page === "dashboard" ? `${view.page}:${view.id}` : null;
+  const loaded = tree !== undefined;
+  const onDashboard = view.page === "dashboard";
+  /** The fold a dashboard page opens: its project's or group's key; null until the tree lists it. */
+  const ownerFold = useMemo(() => {
+    if (!tree || view.page !== "dashboard") return null;
+    const owner = ownerOfDashboard(tree, view.id);
+    return owner ? (owner.kind === "project" ? projectKey(owner.id) : groupKey(owner.id)) : null;
+  }, [tree, view]);
   const opened = useRef<string | null>(null);
   useEffect(() => {
-    if (!tree || pageId === null || opened.current === pageId) return;
-    if (view.page === "dashboard") {
-      const owner = ownerOfDashboard(tree, view.id);
-      if (!owner) return;
-      toggle(owner.kind === "project" ? projectKey(owner.id) : groupKey(owner.id), true);
+    if (pageId === null) {
+      opened.current = null;
+      return;
+    }
+    if (!loaded || opened.current === pageId) return;
+    if (onDashboard) {
+      if (ownerFold === null) return;
+      toggle(ownerFold, true);
     }
     opened.current = pageId;
-    // `toggle` is the same each render in effect; `view` is read through `pageId`.
-  }, [tree, pageId]);
-  useEffect(() => { if (pageId === null) opened.current = null; }, [pageId]);
+  }, [pageId, loaded, onDashboard, ownerFold, toggle]);
+  // A folded drawer has no box: its tree waits, and scrolls to the row each time the drawer opens.
+  // `rows` is listed because a row just rendered is only then in `refs`.
+  const shownTree = drawer ? drawer.open : true;
   const revealed = useRef<string | null>(null);
   useEffect(() => {
-    if (pageId === null) {
+    if (pageId === null || !shownTree) {
       revealed.current = null;
       return;
     }
     if (revealed.current === pageId || !selected) return;
     const row = refs.current.get(selected);
-    if (!row) return;
-    revealed.current = pageId;
     const box = treeBox.current?.getBoundingClientRect();
+    if (!row || !box || (box.width === 0 && box.height === 0)) return;
+    revealed.current = pageId;
     const at = row.getBoundingClientRect();
-    if (box && (at.top < box.top || at.bottom > box.bottom)) row.scrollIntoView?.({ block: "nearest" });
-  }, [pageId, selected, rows]);
+    if (at.top < box.top || at.bottom > box.bottom) row.scrollIntoView?.({ block: "nearest" });
+  }, [pageId, selected, rows, shownTree]);
 
   // A row that goes away with focus on it (its project was removed) hands focus to the tree's
   // roving row, never leaving it on <body>.
@@ -134,16 +156,6 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
     if (roving) refs.current.get(roving)?.focus();
     else onLeave();
   }, [rows, roving, onLeave]);
-
-  const toggle = (key: string, open: boolean) => {
-    setExpanded((old) => {
-      if (old.has(key) === open) return old;
-      const next = new Set(old);
-      if (open) next.add(key); else next.delete(key);
-      saveExpanded(next);
-      return next;
-    });
-  };
 
   const moveTo = (key: string | undefined) => {
     if (!key) return;

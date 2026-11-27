@@ -11,11 +11,23 @@ import { alertsKeys, type FiringOut, type OverviewOut, type RuleOut, type Target
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 const NOW = Date.now();
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+/**
+ * Pins the clock at 12:00 today (only Date is faked; timers run as usual), so a row a few minutes
+ * back is on the same day whenever the test runs, midnight included. Gives `ago` from 12:00.
+ */
+function pinNoon(): (min: number) => string {
+  const noon = new Date(NOW);
+  noon.setHours(12, 0, 0, 0);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(noon);
+  return (min) => new Date(noon.getTime() - min * 60_000).toISOString();
+}
 
 const link: LinkOut = { source_id: "s1", source_name: "Prometheus", source_type: "prometheus", filter: "", filter_origin: "none", created_by_project: false };
 const dev = { ...seedProject("p1", "kind-omnikrux-dev"), links: [link] };
@@ -322,29 +334,31 @@ describe("the Alerts page", () => {
   });
 
   it("history lists what happened, newest first", async () => {
+    const before = pinNoon();
     open({
       history: {
         r1: [
-          { at: ago(12), kind: "firing", project_name: "kind-omnikrux-dev", labels: { namespace: "demo", pod: "crasher" }, value: 7, message: "Restarts" },
-          { at: ago(80), kind: "applied", project_name: "kind-omnikrux-dev", labels: null, value: null, message: null },
+          { at: before(12), kind: "firing", project_name: "kind-omnikrux-dev", labels: { namespace: "demo", pod: "crasher" }, value: 7, message: "Restarts" },
+          { at: before(80), kind: "applied", project_name: "kind-omnikrux-dev", labels: null, value: null, message: null },
         ],
         r2: [],
       },
     });
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const items = screen.getAllByRole("listitem").map((li) => li.textContent);
-    expect(items[0]).toMatch(/^\d\d:\d\dStarted firing · demo\/crasher · Restarts$/);
-    expect(items[1]).toMatch(/^\d\d:\d\dApplied$/);
+    expect(items[0]).toBe("11:48Started firing · demo/crasher · Restarts");
+    expect(items[1]).toBe("10:40Applied");
   });
 
   it("a rule's recent rows from another day show their date", async () => {
-    const day = new Date(NOW);
+    const back = pinNoon();
+    const day = new Date();
     const before = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 2, 11, 30);
     const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     open({
       history: {
         r1: [
-          { at: ago(1), kind: "resolved", project_name: "kind-omnikrux-dev", labels: null, value: null, message: null },
+          { at: back(1), kind: "resolved", project_name: "kind-omnikrux-dev", labels: null, value: null, message: null },
           { at: before.toISOString(), kind: "cant_check", project_name: "kind-omnikrux-dev", labels: null, value: null, message: "Can't reach Prometheus." },
         ],
         r2: [],
@@ -352,7 +366,7 @@ describe("the Alerts page", () => {
     });
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const items = screen.getAllByRole("listitem").map((li) => li.textContent);
-    expect(items[0]).toMatch(/^\d\d:\d\dResolved$/);
+    expect(items[0]).toBe("11:59Resolved");
     expect(items[1]).toBe(`${before.getDate()} ${MONTHS[before.getMonth()]} 11:30Can't check · Can't reach Prometheus.`);
   });
 

@@ -292,6 +292,48 @@ describe("Monitoring sidebar", () => {
     }
   });
 
+  it("the drawer's tree scrolls to the open page's row when it opens", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("760px"), media: q, addEventListener() {}, removeEventListener() {} }));
+    const A = { kind: "project" as const, id: "p1", name: "A" };
+    installFakeMonitoringApi({
+      projects: [seedProject("p1", "A"), seedProject("p2", "B")],
+      dashboards: { "ready:p1:logs": seedDashboard("ready:p1:logs", A, spec("Logs overview", []), true) },
+      readyMade: { p1: [{ key: "logs", id: "ready:p1:logs", title: "Logs overview", description: "", missing: [], notes: [], checked: true, check_message: null }] },
+    });
+    const scrolled: [Element, unknown][] = [];
+    const had = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.scrollIntoView = function (this: Element, arg?: boolean | ScrollIntoViewOptions) { scrolled.push([this, arg]); };
+    // A folded drawer has no box at all; open, its tree shows 0 to 400 px and the rows sit below.
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const [top, bottom] = this.closest("nav[hidden]") ? [0, 0] : this.getAttribute("role") === "treeitem" ? [900, 920] : [0, 400];
+      return { top, bottom, left: 0, right: 240, width: bottom === 0 ? 0 : 240, height: bottom - top, x: 0, y: top, toJSON() {} } as DOMRect;
+    };
+    try {
+      renderMonitoringApp();
+      const toggle = () => screen.getByRole("button", { name: "Projects and pages" });
+      fireEvent.click(toggle());
+      await screen.findByRole("treeitem", { name: "A" });
+      fireEvent.change(find(), { target: { value: "logs over" } });
+      fireEvent.keyDown(find(), { key: "Enter" });
+      // The drawer closes with the dashboard open: nothing to scroll while it is folded.
+      await waitFor(() => expect(activeTab().textContent).toContain("Logs overview"));
+      expect(toggle().getAttribute("aria-expanded")).toBe("false");
+      await waitFor(() => expect(document.getElementById(toggle().getAttribute("aria-controls")!)!.querySelector('[aria-current="page"][role="treeitem"]')).not.toBeNull());
+      expect(scrolled.filter(([el]) => el.getAttribute("role") === "treeitem")).toEqual([]);
+      expect(document.activeElement).not.toBe(document.body);
+      // Opened again: its tree scrolls to the open page's row.
+      fireEvent.click(toggle());
+      const row = screen.getByRole("treeitem", { name: "Logs overview, ready-made" });
+      await waitFor(() => expect(scrolled.some(([el, arg]) => el === row && JSON.stringify(arg) === JSON.stringify({ block: "nearest" }))).toBe(true));
+      expect(document.activeElement).not.toBe(document.body);
+    } finally {
+      Element.prototype.getBoundingClientRect = rect;
+      if (had) Object.defineProperty(Element.prototype, "scrollIntoView", had);
+      else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
   it("the new-dashboard line follows the page", async () => {
     seedTwo();
     // Opened before: B. Home has no owner of its own, so the line doesn't name B.
