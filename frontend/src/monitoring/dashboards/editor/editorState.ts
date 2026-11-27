@@ -17,8 +17,8 @@ export { sameJson };
 
 export type SideTab = "query" | "chart" | "options" | "alert";
 
-/** Which part of a panel an edit changes: edits in a row with the same step are one undo step. "type" never joins one. */
-export type PanelStep = "query" | "chart" | "options" | "alert" | "type";
+/** Which part of a panel an edit changes: edits in a row with the same step are one undo step. "type" and "once" (a click: add, remove, a choice) never join one, and nothing joins them. */
+export type PanelStep = "query" | "chart" | "options" | "alert" | "type" | "once";
 
 export interface EditingState {
   mode: "edit";
@@ -220,7 +220,7 @@ function resumed(action: Extract<EditorAction, { type: "resume" }>): EditingStat
 /** The undo key of an edit: edits in a row with the same key are one step. */
 function stepKey(action: EditorAction): string | null {
   if (action.type === "updatePanel") {
-    if (action.step === "type") return null;
+    if (action.step === "type" || action.step === "once") return null;
     return action.step === undefined ? `updatePanel:${action.id}` : `updatePanel:${action.id}:${action.step}`;
   }
   if (action.type === "setJson") return "json";

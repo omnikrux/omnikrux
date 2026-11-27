@@ -125,7 +125,8 @@ const withOptions = (p: PanelSpec, patch: Record<string, unknown>): PanelSpec =>
 export function OptionsTab({ panel, update }: { panel: PanelSpec; update: PanelUpdate }) {
   const titleId = useId();
   const aboutId = useId();
-  const set = (patch: Record<string, unknown>) => update((p) => withOptions(p, patch), "options");
+  // Typing (Min, Max, a threshold value) joins one step; a choice, add or remove is a step of its own.
+  const set = (patch: Record<string, unknown>, typed = false) => update((p) => withOptions(p, patch), typed ? "options" : "once");
   const common = panel.type === "logs" ? null : (panel.options as Common);
   const bounds = panel.type === "timeseries" || panel.type === "gauge" || panel.type === "bar" ? (panel.options as Bounds) : null;
   const legend = panel.type === "timeseries" || panel.type === "bar" ? panel.options.legend : null;
@@ -152,13 +153,13 @@ export function OptionsTab({ panel, update }: { panel: PanelSpec; update: PanelU
       )}
       {bounds && (
         <>
-          <NumberRow label="Min" value={bounds.min} allowEmpty placeholder="Auto" onValue={(min) => set({ min })} />
+          <NumberRow label="Min" value={bounds.min} allowEmpty placeholder="Auto" onValue={(min) => set({ min }, true)} />
           {"max" in bounds && (
-            <NumberRow label="Max" value={bounds.max ?? null} allowEmpty placeholder="Auto" onValue={(max) => set({ max })} />
+            <NumberRow label="Max" value={bounds.max ?? null} allowEmpty placeholder="Auto" onValue={(max) => set({ max }, true)} />
           )}
         </>
       )}
-      {common && <Thresholds thresholds={common.thresholds} onChange={(thresholds) => set({ thresholds })} />}
+      {common && <Thresholds thresholds={common.thresholds} onChange={(thresholds, typed) => set({ thresholds }, typed)} />}
       {legend !== null && (
         <SelectRow label="Legend" value={legend} choices={[["bottom", "Show below"], ["hidden", "Hide"]] as const}
           onChange={(v) => set({ legend: v })} />
@@ -171,7 +172,7 @@ export function OptionsTab({ panel, update }: { panel: PanelSpec; update: PanelU
 
 let rowSeq = 0;
 
-function Thresholds({ thresholds, onChange }: { thresholds: Threshold[]; onChange(next: Threshold[]): void }) {
+function Thresholds({ thresholds, onChange }: { thresholds: Threshold[]; onChange(next: Threshold[], typed?: boolean): void }) {
   // Rows keep their fields (and what was typed) while others are added or removed.
   const keys = useRef<number[]>([]);
   if (keys.current.length !== thresholds.length) keys.current = thresholds.map(() => ++rowSeq);
@@ -200,7 +201,7 @@ function Thresholds({ thresholds, onChange }: { thresholds: Threshold[]; onChang
     focusNext.current = left === 0 ? "add" : Math.min(i, left - 1);
     onChange(thresholds.filter((_, j) => j !== i));
   };
-  const change = (i: number, patch: Partial<Threshold>) => onChange(thresholds.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+  const change = (i: number, patch: Partial<Threshold>) => onChange(thresholds.map((t, j) => (j === i ? { ...t, ...patch } : t)), "value" in patch);
 
   return (
     <div className={s.group}>

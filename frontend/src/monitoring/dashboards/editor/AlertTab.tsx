@@ -223,7 +223,7 @@ export function AlertTab(props: AlertTabProps) {
   if (panel.alert === null) {
     if (focusRef) focusRef.current = () => addRef.current?.focus();
     const add = () => {
-      update((p) => (p.alert === null ? { ...p, alert: newAlert(p, startThreshold(p, panelData)) } : p), "alert");
+      update((p) => (p.alert === null ? { ...p, alert: newAlert(p, startThreshold(p, panelData)) } : p), "once");
       setFocusNext("threshold");
     };
     return (
@@ -370,7 +370,7 @@ function AlertForm({
     : null;
 
   const remove = () => {
-    update((p) => ({ ...p, alert: null }), "alert");
+    update((p) => ({ ...p, alert: null }), "once");
     onRemoved();
   };
 

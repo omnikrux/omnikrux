@@ -613,7 +613,7 @@ The browser saves the file, named after what you exported (for example `node-ove
 
 ### Import
 
-Open **Import dashboards** with the **Import** button in the sidebar (or press `I`), with **Import dashboards…** on a project's or group's page, or with **Import into …** in a dashboard's **More actions** menu. Ctrl+click opens it in a new tab. The page asks what to **Import from**:
+Open **Import dashboards** with the **Import** button in the sidebar (or press `I`), with **Import dashboards…** on a project's or group's page, or with **Import a dashboard into …** in a dashboard's **More actions** menu. Ctrl+click opens it in a new tab. The page asks what to **Import from**:
 
 - **A file**: an OmniKrux export or a Grafana dashboard as `.json`. Use **Choose a file** or drop the file on the page. Files over 10 MB are refused. Once a file is chosen, Ctrl+Enter checks it.
 - **Pasted JSON**: a Grafana dashboard's JSON model or an OmniKrux export. Ctrl+Enter checks it.

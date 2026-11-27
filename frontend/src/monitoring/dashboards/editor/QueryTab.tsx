@@ -92,7 +92,7 @@ export function QueryTab({ panel, update, owner, ownerKind, data, live, jsonPend
   const choices = sourceChoices(owner, ownerKind, current);
   const setSource = (value: string) => {
     const choice = choices.find((c) => c.value === value);
-    if (choice) update((p) => ({ ...p, queries: p.queries.map((q) => ({ ...q, source: choice.source })) }), "query");
+    if (choice) update((p) => ({ ...p, queries: p.queries.map((q) => ({ ...q, source: choice.source })) }), "once");
   };
   const setQuery = (ref: string, patch: Partial<QuerySpec>) =>
     update((p) => ({ ...p, queries: p.queries.map((q) => (q.ref === ref ? { ...q, ...patch } : q)) }), "query");
@@ -101,13 +101,13 @@ export function QueryTab({ panel, update, owner, ownerKind, data, live, jsonPend
     const ref = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)).find((r) => !used.has(r));
     if (!ref) return;
     focusNext.current = ref;
-    update((p) => ({ ...p, queries: [...p.queries, { ref, source: p.queries[0]?.source ?? current, expr: "", legend: "", hidden: false }] }), "query");
+    update((p) => ({ ...p, queries: [...p.queries, { ref, source: p.queries[0]?.source ?? current, expr: "", legend: "", hidden: false }] }), "once");
   };
   const remove = (ref: string) => {
     const at = panel.queries.findIndex((q) => q.ref === ref);
     const rest = panel.queries.filter((q) => q.ref !== ref);
     focusNext.current = rest[Math.min(at, rest.length - 1)]?.ref ?? null;
-    update((p) => ({ ...p, queries: p.queries.filter((q) => q.ref !== ref) }), "query");
+    update((p) => ({ ...p, queries: p.queries.filter((q) => q.ref !== ref) }), "once");
   };
   const onCodeKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!pressed("queryRun", e)) return;

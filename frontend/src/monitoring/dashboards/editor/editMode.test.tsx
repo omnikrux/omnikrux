@@ -572,25 +572,83 @@ describe("Edit mode", () => {
   });
 
   it("Undo after a query edit and a chart switch restores the chart only", async () => {
-    const { user } = await editing();
+    const logs = spec("API latency", [
+      panel("p-1", "Requests", '{namespace="shop"}', { x: 0, y: 0, w: 8, h: 8 }, "logs"),
+      panel("p-2", "Errors", "errors", { x: 12, y: 0, w: 12, h: 8 }),
+    ]);
+    const api = installFakeMonitoringApi({
+      projects: [linkedProject("p1", "Shop", "s1")],
+      dashboards: { d1: seedDashboard("d1", SHOP, logs) },
+      queryAnswers: { up: ok, errors: ok },
+    }, async () => json([]));
+    const { user } = await editing(api);
     await user.keyboard("{Enter}");
     const side = () => screen.getByRole("complementary", { name: "Panel settings" });
+    const text = () => (screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value;
     await user.click(within(side()).getByRole("tab", { name: "Query" }));
     const query = await screen.findByRole("textbox", { name: "Query A" });
     await user.click(query);
-    await user.type(query, " > 0");
-    expect((screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value).toBe("up > 0");
+    await user.type(query, ' |= "warn"');
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(text()).toBe('{namespace="shop"} |= "warn"');
     await user.click(within(side()).getByRole("tab", { name: "Chart" }));
-    await user.click(within(side()).getByRole("radio", { name: "Bar" }));
-    expect(within(side()).getByRole("radio", { name: "Bar" }).getAttribute("aria-checked")).toBe("true");
-    notBody();
-    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await user.click(within(side()).getByRole("radio", { name: "Time series" }));
     expect(within(side()).getByRole("radio", { name: "Time series" }).getAttribute("aria-checked")).toBe("true");
-    await user.click(within(side()).getByRole("tab", { name: "Query" }));
-    expect((screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value).toBe("up > 0");
     notBody();
     await user.click(screen.getByRole("button", { name: "Undo" }));
-    expect((screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value).toBe("up");
+    expect(within(side()).getByRole("radio", { name: "Logs" }).getAttribute("aria-checked")).toBe("true");
+    await user.click(within(side()).getByRole("tab", { name: "Query" }));
+    expect(text()).toBe('{namespace="shop"} |= "warn"');
+    notBody();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(text()).toBe('{namespace="shop"}');
+    notBody();
+  });
+
+  it("one Undo undoes one user step: add and remove a query, a chart option, an alert", async () => {
+    const { user } = await editing();
+    await user.keyboard("{Enter}");
+    const side = () => screen.getByRole("complementary", { name: "Panel settings" });
+    const tab = (name: string) => user.click(within(side()).getByRole("tab", { name }));
+    const text = () => (screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value;
+    const undo = () => user.click(screen.getByRole("button", { name: "Undo" }));
+    await tab("Query");
+    const query = await screen.findByRole("textbox", { name: "Query A" });
+    await user.click(query);
+    await user.type(query, " > 0");
+    // Add query is a step of its own, never joined to the typing before it.
+    await user.click(within(side()).getByRole("button", { name: "+ Add query" }));
+    expect(screen.getByRole("textbox", { name: "Query B" })).toBeTruthy();
+    // Remove query too, and not joined to the add.
+    await user.click(within(side()).getByRole("button", { name: "Remove query B" }));
+    expect(screen.queryByRole("textbox", { name: "Query B" })).toBeNull();
+    await undo();
+    expect(screen.getByRole("textbox", { name: "Query B" })).toBeTruthy();
+    await undo();
+    expect(screen.queryByRole("textbox", { name: "Query B" })).toBeNull();
+    expect(text()).toBe("up > 0");
+    notBody();
+    // A chart option: one Undo puts back the option only.
+    await tab("Chart");
+    await user.selectOptions(within(side()).getByRole("combobox", { name: "Style" }), "area");
+    await user.selectOptions(within(side()).getByRole("combobox", { name: "Style" }), "bars");
+    await undo();
+    expect((within(side()).getByRole("combobox", { name: "Style" }) as HTMLSelectElement).value).toBe("area");
+    await undo();
+    expect((within(side()).getByRole("combobox", { name: "Style" }) as HTMLSelectElement).value).toBe("lines");
+    await tab("Query");
+    expect(text()).toBe("up > 0");
+    notBody();
+    // An alert: add and remove are one step each.
+    await tab("Alert");
+    await user.click(within(side()).getByRole("button", { name: "Add an alert" }));
+    await user.click(within(side()).getByRole("button", { name: "Remove alert" }));
+    await undo();
+    expect(within(side()).getByRole("button", { name: "Remove alert" })).toBeTruthy();
+    await undo();
+    expect(within(side()).getByRole("button", { name: "Add an alert" })).toBeTruthy();
+    await tab("Query");
+    expect(text()).toBe("up > 0");
     notBody();
   });
 

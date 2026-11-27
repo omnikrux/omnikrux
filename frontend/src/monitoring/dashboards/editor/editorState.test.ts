@@ -325,6 +325,18 @@ describe("undo", () => {
     expect(s1.pastKey).toBe("updatePanel:p-1:options");
   });
 
+  it("a discrete step never joins typing or another discrete step", () => {
+    const s0 = start();
+    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
+    const d = (title: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "once", update: (p) => ({ ...p, title }) });
+    const s1 = edit(run(s0, q("a"), q("ab"), d("One"), d("Two"), q("abc")));
+    expect(s1.past).toHaveLength(4);
+    expect(s1.pastKey).toBe("updatePanel:p-1:query");
+    // No step at all keeps the plain key.
+    const plain = edit(run(s0, { type: "updatePanel", id: "p-1", update: (p) => ({ ...p, title: "x" }) }));
+    expect(plain.pastKey).toBe("updatePanel:p-1");
+  });
+
   it("consecutive query typing is still one step", () => {
     const s0 = start();
     const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });

@@ -180,7 +180,7 @@ export function SidePanel({
   // Apply is a draft edit, so it is refused while the JSON tab holds text that doesn't apply.
   const applyRecommendation = (apply: (p: PanelSpec) => PanelSpec) => {
     if (state.jsonText !== null) return JSON_FIRST;
-    update(apply);
+    update(apply, "once");
   };
   return (
     <aside ref={side} className={s.side} aria-label="Panel settings" onKeyDown={escapeCloses(onClose)}>
