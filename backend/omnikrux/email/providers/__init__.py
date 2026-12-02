@@ -131,3 +131,44 @@ def provider_for(
 
         return ImapProvider(creds, endpoints, session)
     raise ProviderError("rejected", "This account type cannot be used for mail.")
+
+
+async def api(
+    session: aiohttp.ClientSession,
+    method: str,
+    url: str,
+    token: str,
+    *,
+    json=None,
+    data=None,
+    params=None,
+    headers: dict | None = None,
+    raw: bool = False,
+):
+    """One HTTP call to a mail API. Failures become `ProviderError`; the provider's own answer is
+    never kept (it can hold mail content)."""
+    try:
+        async with session.request(
+            method,
+            url,
+            headers={"Authorization": f"Bearer {token}", **(headers or {})},
+            json=json,
+            data=data,
+            params=params,
+            timeout=TIMEOUT,
+        ) as response:
+            if response.status == 401:
+                raise ProviderError("auth_failed")
+            if response.status in (404, 410):
+                raise ProviderError("not_found")
+            if response.status in (408, 429) or response.status >= 500:
+                raise ProviderError("unreachable")
+            if response.status >= 400:
+                raise ProviderError("rejected")
+            if response.status == 204:
+                return None
+            if raw:
+                return await response.read()
+            return await response.json(content_type=None)
+    except (aiohttp.ClientError, TimeoutError):
+        raise ProviderError("unreachable") from None
