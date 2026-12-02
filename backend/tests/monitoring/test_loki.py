@@ -3,6 +3,7 @@
 import pytest
 
 from omnikrux.monitoring.query.filters import Matcher
+from omnikrux.monitoring.query.series import TRUNCATED_WARNING
 from omnikrux.monitoring.sources.connector import ConnectorQuery, QueryRejected, TestResult
 from omnikrux.monitoring.sources.loki import (
     LEVEL_LABELS,
@@ -126,7 +127,7 @@ async def test_streams_beyond_2000_are_truncated(fake_loki, direct):
     )
     assert len(got.streams) == 2000
     assert got.truncated is True
-    assert got.warnings == ["Showing the first 2000 series."]
+    assert got.warnings == [TRUNCATED_WARNING]
 
 
 @pytest.mark.parametrize("status", [401, 403])

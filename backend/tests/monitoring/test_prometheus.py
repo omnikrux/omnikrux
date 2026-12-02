@@ -1,5 +1,7 @@
 """The Prometheus connector, against the real local fake through a direct transport."""
 
+import json
+
 import pytest
 
 from omnikrux.monitoring.query.filters import Matcher
@@ -176,7 +178,20 @@ async def test_series_beyond_2000_are_truncated(fake_prometheus, direct):
     )
     assert len(got.series) == 2000
     assert got.truncated is True
-    assert got.warnings == [TRUNCATED_WARNING] == ["Showing the first 2000 series."]
+    assert got.warnings == [TRUNCATED_WARNING]
+    assert fake_prometheus.requests[-1].params["limit"] == ["2001"]
+
+
+async def test_the_tools_own_limit_warning_is_left_out():
+    body = {
+        "status": "success",
+        "data": {"resultType": "vector", "result": []},
+        "warnings": ["results truncated due to limit", "other"],
+    }
+    got = await PrometheusConnector().query(
+        Canned(200, json.dumps(body).encode()), ConnectorQuery("instant", "x"), NAME
+    )
+    assert got.warnings == ["other"]
 
 
 async def test_prometheus_fields_respect_matchers(fake_prometheus, direct):

@@ -9,6 +9,8 @@ Language = Literal["promql", "logql"]
 UNREADABLE = "The query doesn't read: {plain}."
 UNREADABLE_AT = "The query doesn't read at line {line}, column {col}: {plain}."
 RANGE_LIMIT = "This Loki answers at most {limit} per query. Pick a shorter time range."
+# A rewritten Loki parser message keeps the tool's own text after the plain words.
+TOOL_SAID = "{plain} Loki said: {raw}."
 
 _PROMQL = re.compile(r"(\d+):(\d+): parse error: (.+)", re.DOTALL)
 _LOGQL = re.compile(r"parse error at line (\d+), col (\d+): syntax error: (.+)", re.DOTALL)
@@ -17,6 +19,30 @@ _UNEXPECTED = re.compile(r'unexpected identifier "([^"]*)"', re.IGNORECASE)
 _RANGE = re.compile(
     r"the query time range exceeds the limit \(query length: [^,]*, limit: ([^)]+)\)"
 )
+_LOGQL_EXPECT = re.compile(r"unexpected (\S+?)(?:, expecting (.+))?")
+# Loki's parser token names, as a reader would call them.
+_TOKENS = {
+    "$end": "the end of the query",
+    "STRING": "a quoted string",
+    "IDENTIFIER": "a label name",
+    "NUMBER": "a number",
+    "DURATION": "a duration like 5m",
+    "RANGE": "a range like [5m]",
+    "BYTES": "a size like 10MB",
+    "ip": 'ip("...")',
+    "OPEN_PARENTHESIS": "(",
+    "CLOSE_PARENTHESIS": ")",
+    "OPEN_BRACE": "{",
+    "CLOSE_BRACE": "}",
+    "COMMA": ",",
+    "PIPE": "|",
+    "EQ": "=",
+    "NEQ": "!=",
+    "RE": "=~",
+    "NRE": "!~",
+    "PIPE_EXACT": "|=",
+    "PIPE_MATCH": "|~",
+}
 _PART = re.compile(r"(\d+)(ms|[smhdwy])")
 _SECONDS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400, "y": 365 * 86400}
 
@@ -32,6 +58,25 @@ def _plain(what: str) -> str:
     if what.startswith("unexpected $end, expecting }"):
         return "the selector isn't closed with }"
     return what
+
+
+def _token(name: str) -> str:
+    """A token in words; a symbol (or a name not known) in quotes."""
+    word = _TOKENS.get(name, name)
+    return word if name in _TOKENS and word[0].isalpha() else f'"{word}"'
+
+
+def _logql_plain(what: str) -> str | None:
+    """A Loki parser "unexpected X, expecting Y or Z" in plain words; None for other text."""
+    m = _LOGQL_EXPECT.fullmatch(what.strip().rstrip("."))
+    if m is None:
+        return None
+    got, want = m.group(1), m.group(2)
+    needs = " or ".join(_token(t.strip()) for t in want.split(" or ")) if want else None
+    if got == "$end":
+        return f"it ends too early, {needs} should come next" if needs else "it ends too early"
+    said = f"{_token(got)} isn't expected there"
+    return f"{said}, {needs} should come there" if needs else said
 
 
 def _span_words(text: str) -> str | None:
@@ -53,9 +98,17 @@ def plain_query_error(language: Language, text: str, positioned: bool = True) ->
     and column then belong to text the user never wrote, so they are left out."""
     pattern = _PROMQL if language == "promql" else _LOGQL
     if (m := pattern.search(text)) is not None:
+        what = m.group(3)
+        plain = _plain(what)
+        loki = language == "logql" and plain == what.strip().rstrip(".")
+        general = _logql_plain(what) if loki else None
+        if general is not None:
+            plain = general
         if not positioned:
-            return UNREADABLE.format(plain=_plain(m.group(3)))
-        return UNREADABLE_AT.format(line=m.group(1), col=m.group(2), plain=_plain(m.group(3)))
+            words = UNREADABLE.format(plain=plain)
+        else:
+            words = UNREADABLE_AT.format(line=m.group(1), col=m.group(2), plain=plain)
+        return TOOL_SAID.format(plain=words, raw=what.strip().rstrip(".")) if general else words
     if language == "logql" and (m := _RANGE.search(text)) is not None:
         words = _span_words(m.group(1))
         if words is not None:

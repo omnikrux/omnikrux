@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from omnikrux.monitoring.projects.types import Matcher
 from omnikrux.monitoring.query.filters import inject_promql, render_matchers
-from omnikrux.monitoring.query.series import QueryResult, series_result
+from omnikrux.monitoring.query.series import MAX_SERIES, QueryResult, series_result
 from omnikrux.monitoring.sources.connector import (
     DEFAULT_LIMITS,
     NO_OPERATOR,
@@ -41,6 +41,8 @@ from omnikrux.monitoring.sources.types import SourceConfig
 
 PROBE_SECONDS = 10.0
 QUERY_SECONDS = 30.0
+# What Prometheus (2.54 and later) adds when `limit` cut the answer: our own words say it instead.
+LIMIT_WARNING = "results truncated due to limit"
 # Prometheus's default lookback (`--query.lookback-delta`): a range query with a longer step looks
 # back over its whole step instead.
 LOOKBACK_SECONDS = 300.0
@@ -84,7 +86,9 @@ class PrometheusConnector:
         return TestResult(True, version, None)
 
     async def query(self, t: SourceTransport, q: ConnectorQuery, name: str) -> QueryResult:
-        params = [("query", q.query)]
+        # One series more than kept, so a cut answer still shows as cut; tools without `limit`
+        # ignore it and are cut on our side.
+        params = [("query", q.query), ("limit", str(MAX_SERIES + 1))]
         if q.kind == "instant":
             path = "/api/v1/query"
             if q.time is not None:
@@ -104,7 +108,7 @@ class PrometheusConnector:
         data = body.get("data")
         if body.get("status") != "success" or not isinstance(data, dict):
             raise QueryRejected("tool_error", NOT_LIKE.format(name=name, what=WHAT), 502)
-        warnings = [str(w) for w in body.get("warnings") or []]
+        warnings = [str(w) for w in body.get("warnings") or [] if str(w) != LIMIT_WARNING]
         try:
             return series_result(data, warnings)
         except ValueError:

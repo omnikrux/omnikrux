@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnikrux.monitoring.sources.types import SourceType
 
 MAX_SERIES = 2000
-TRUNCATED_WARNING = "Showing the first 2000 series."
+TRUNCATED_WARNING = "The answer was cut at 2000 series. Narrow the query to see the rest."
 MAX_QUERY_CHARS = 10000
 MAX_LOG_LIMIT = 5000
 

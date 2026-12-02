@@ -24,7 +24,19 @@ def test_logql_parse_errors_read_plainly():
     assert loki("unexpected $end, expecting } or ,") == (
         "The query doesn't read at line 1, column 7: the selector isn't closed with }."
     )
-    assert loki("unexpected IDENTIFIER").endswith("column 7: unexpected IDENTIFIER.")
+    assert loki("unexpected IDENTIFIER") == (
+        "The query doesn't read at line 1, column 7: a label name isn't expected there. "
+        "Loki said: unexpected IDENTIFIER."
+    )
+    assert loki("unexpected $end, expecting STRING or ip") == (
+        "The query doesn't read at line 1, column 7: it ends too early, a quoted string or "
+        'ip("...") should come next. Loki said: unexpected $end, expecting STRING or ip.'
+    )
+    assert loki("unexpected }, expecting = or =~").endswith(
+        ': "}" isn\'t expected there, "=" or "=~" should come there. '
+        "Loki said: unexpected }, expecting = or =~."
+    )
+    assert loki("something new here").endswith("column 7: something new here.")
 
 
 def test_loki_range_limit_says_the_limit():
