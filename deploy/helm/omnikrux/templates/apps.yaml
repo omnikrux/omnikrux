@@ -1,4 +1,4 @@
-{{- range $id, $port := dict "kubernetes" 8082 "monitoring" 8083 }}
+{{- range $id, $port := dict "kubernetes" 8082 "monitoring" 8083 "calendar" 8085 }}
 {{- $app := index $.Values $id }}
 {{- if $app.enabled }}
 {{- $name := printf "%s-%s" (include "omnikrux.name" $) $id }}
@@ -31,11 +31,11 @@ spec:
           readinessProbe:
             exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{{ $port }}/api/health')"]}
             periodSeconds: 10
-          {{- if eq $id "monitoring" }}
+          {{- if $app.persistence }}
           volumeMounts: [{name: data, mountPath: /data}]
           {{- end }}
           resources: {{- toYaml $app.resources | nindent 12 }}
-      {{- if eq $id "monitoring" }}
+      {{- if $app.persistence }}
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: {{ $name }}-data}
@@ -51,7 +51,7 @@ spec:
   selector: {app.kubernetes.io/instance: {{ $.Release.Name }}, omnikrux/component: {{ $id }}}
   ports: [{name: http, port: {{ $port }}, targetPort: http}]
 ---
-{{- if eq $id "monitoring" }}
+{{- if $app.persistence }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

@@ -122,6 +122,19 @@ it("lists the built apps and marks the current app", () => {
   expect(screen.getByRole("button", { name: "Audit log" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Settings" })).toBeTruthy();
 });
+it("lists Calendar in the rail when the hub has it running, and Alt+4 selects it", async () => {
+  const withCalendar = { ...bothRunning(), apps: [...bothRunning().apps, hubApp("calendar")] };
+  hubFixture.current = withCalendar;
+  try {
+    renderShell();
+    const rail = screen.getByRole("button", { name: "Calendar" });
+    expect(rail.getAttribute("aria-keyshortcuts")).toBe("Alt+4");
+    fireEvent.keyDown(document.body, { key: "4", code: "Digit4", altKey: true });
+    expect(rail.getAttribute("aria-current")).toBe("page");
+    expect(await screen.findByRole("tab", { name: "Board" })).toBeTruthy();
+    expect(location.hash).toBe("#/calendar");
+  } finally { hubFixture.current = bothRunning(); }
+});
 // Shell's lazy Monitoring component loads once per test file: this test must be the first to show it.
 it("the Monitoring view loads lazily", async () => {
   renderShell();
