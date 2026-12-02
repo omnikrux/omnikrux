@@ -7,10 +7,14 @@ export function isKindKey(key: string): boolean {
 
 export const HUB_SECTIONS = ["address", "mail-accounts", "channels"] as const;
 export type HubSection = (typeof HUB_SECTIONS)[number];
-export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; query?: Record<string, string> } | { legacyKind: string } | null;
+export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar"] as const;
+export type SettingsTab = "general" | (typeof SETTINGS_TABS)[number];
+export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; query?: Record<string, string> } | { legacyKind: string } | null;
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };
   if (hash === "#/settings") return { app: "settings" };
+  const settingsTab = /^#\/settings\/(general|kubernetes|monitoring|email|calendar)$/.exec(hash);
+  if (settingsTab) return { app: "settings", settingsTab: settingsTab[1] as SettingsTab };
   const section = /^#\/settings\/(address|mail-accounts|channels)(?:\?(.*))?$/.exec(hash);
   if (section) return { app: "settings", section: section[1] as HubSection, query: Object.fromEntries(new URLSearchParams(section[2] ?? "")) };
   if (hash === "#/kubernetes") return { app: "kubernetes" };
@@ -25,3 +29,5 @@ export function parseHash(hash: string): HashTarget {
 export function hashFor(app: import("./features/shell/workspace").AppId, tabId?: string): string {
   return `#/${app}${(app === "kubernetes" || app === "monitoring") && tabId ? `/${encodeURIComponent(tabId)}` : ""}`;
 }
+/** The address of a Settings tab: General is the bare Settings address. */
+export const settingsHash = (tab: SettingsTab) => tab === "general" ? "#/settings" : `#/settings/${tab}`;
