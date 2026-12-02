@@ -292,18 +292,21 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
       : null
   ), [owner, source, draft.expr, draft.cond]);
 
-  // The chart draws the query once typing stops, with the built-ins as the rule will run them.
-  const chartWanted = { owner, source, expr: draft.expr, every: draft.cond.every, projects: ownerProjects.map((p) => [p.id, p.name]) };
+  // The chart draws what the rule checks once typing stops, with the built-ins as the rule will
+  // run them: "the total" is the query's sum, like the dry run and the saved rule's chart.
+  const chartWanted = { owner, source, expr: draft.expr, of: draft.cond.of, every: draft.cond.every, projects: ownerProjects.map((p) => [p.id, p.name]) };
   const chartSettled = useSettled(chartWanted, JSON.stringify(chartWanted));
   const chart = useMemo<{ input: ChartInput } | { problem: string } | null>(() => {
     const c = chartSettled.value;
     if (!c.owner || !c.source || c.expr.trim() === "") return null;
     const placed = defaultsExpr(c.expr, [], EVERY_SECONDS[c.every] ?? 60);
     if ("problem" in placed) return { problem: placed.problem };
+    // The bracket on its own line: a `#` comment at the text's end can't swallow it.
+    const expr = c.of === "total" ? `sum(${placed.text}\n)` : placed.text;
     return {
       input: {
         id: "form", title: "Query", scopeKind: c.owner.kind, sourceType: c.source.type, sourceId: c.source.id,
-        items: c.projects.map(([pid, pname]) => ({ ref: pid, projectId: pid, projectName: pname, expr: placed.text })),
+        items: c.projects.map(([pid, pname]) => ({ ref: pid, projectId: pid, projectName: pname, expr })),
         seconds: 6 * 3600, step: 60,
       },
     };

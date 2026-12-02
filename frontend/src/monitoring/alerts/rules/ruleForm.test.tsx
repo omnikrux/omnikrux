@@ -81,6 +81,18 @@ describe("the rule form", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
+  it("with the total picked the chart draws the query's sum, as the rule checks it", async () => {
+    const user = userEvent.setup();
+    const { api } = open();
+    await newRule(user);
+    await user.type(screen.getByLabelText("Query"), "up");
+    await user.selectOptions(screen.getByLabelText("Which series"), "the total");
+    const sent = () => api.requests
+      .filter((r) => r.url.endsWith("/query/batch"))
+      .flatMap((r) => (r.body as { queries: { query: string }[] }).queries.map((q) => q.query));
+    await waitFor(() => expect(sent()).toContain("sum(up\n)"));
+  });
+
   it("the rule form starts on the current owner and its first field", async () => {
     // The owner new dashboards go to: the project opened most recently.
     localStorage.setItem("omnikrux.monitoring.recent", JSON.stringify([{ kind: "project", id: "p4", at: Date.now() }]));
