@@ -15,14 +15,14 @@
 // of the install host never shows beside it.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
 import type { Plan } from "../../../api/types";
 import { ActionDialog } from "../../../features/actions/ActionDialog";
 import { discardPlans } from "../../../features/actions/useActions";
 import { focusMainFrom } from "../../focus";
 import { useInstallReviews } from "../../install/useInstallReviews";
-import { syncTarget, type AlertChangeOut, type SyncOut } from "../api";
+import { alertsKeys, syncTarget, type AlertChangeOut, type RuleOut, type SyncOut } from "../api";
 import {
   appliedWords, cancelledWords, failedWords, lokiFailedWords, removedWords, TOOL_FAILED, ToolReviewsContext,
   type ToolReviewRequest, type ToolReviewResult, type ToolReviews,
@@ -46,6 +46,10 @@ interface Line {
   id: number;
   tone: "ok" | "wait" | "failed";
   text: string;
+  /** A review left to do: the target it is about, so the line goes when its rule does. */
+  targetId?: string;
+  /** When it was said: only a list read after that can say its rule is gone. */
+  at: number;
 }
 
 /** The status keeps the latest few lines of the run. */
@@ -84,10 +88,31 @@ export function ToolReviewHost({ children, place }: {
   const [lines, setLines] = useState<Line[]>([]);
   const lineId = useRef(0);
 
-  const say = useCallback((tone: Line["tone"], text: string) => {
+  const say = useCallback((tone: Line["tone"], text: string, targetId?: string) => {
     if (!alive.current) return;
-    setLines((now) => [...now, { id: ++lineId.current, tone, text }].slice(-MAX_LINES));
+    setLines((now) => [...now, { id: ++lineId.current, tone, text, targetId, at: Date.now() }].slice(-MAX_LINES));
   }, []);
+
+  // "Not applied yet" about a rule that was deleted since (or is being removed) says nothing left
+  // to do: it goes once the list of every rule, read after the line was said, comes without it.
+  useEffect(() => {
+    const allRules = hashKey(alertsKeys.rules());
+    let fetchedFrom = 0;
+    return client.getQueryCache().subscribe((event) => {
+      if (event.type !== "updated" || event.query.queryHash !== allRules) return;
+      if (event.action.type === "fetch") fetchedFrom = Date.now();
+      if (event.action.type !== "success") return;
+      const rules = event.query.state.data as RuleOut[] | undefined;
+      if (!rules) return;
+      // A list set by hand is as of now; a fetched one as of when its request started.
+      const asOf = event.action.manual ? Date.now() : fetchedFrom;
+      const live = new Set(rules.filter((r) => !r.removing).flatMap((r) => r.targets.map((t) => t.id)));
+      setLines((now) => {
+        const kept = now.filter((l) => l.targetId === undefined || l.at >= asOf || live.has(l.targetId));
+        return kept.length === now.length ? now : kept;
+      });
+    });
+  }, [client]);
 
   const show = useCallback((next: { item: Item; plan: Plan } | null) => {
     shown.current = next;
@@ -250,7 +275,7 @@ export function ToolReviewHost({ children, place }: {
     if (outcome === undefined) {
       // Closed without an apply: the review is closed on the server too.
       discardPlans([now.plan.plan_id]);
-      say("wait", cancelledWords(now.item.ruleName, now.item.projectName));
+      say("wait", cancelledWords(now.item.ruleName, now.item.projectName), now.item.targetId);
       finish("cancelled");
     } else {
       const words = now.plan.action === "delete" ? removedWords : appliedWords;

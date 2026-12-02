@@ -283,12 +283,12 @@ describe("action dialog", () => {
     await waitFor(() => expect(onDone).toHaveBeenCalled());
   });
 
-  it("the action button takes first focus, applying says so and locks the dialog", async () => {
+  it("cancel takes first focus, applying says so and locks the dialog", async () => {
     let answer!: (r: Response) => void;
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => { answer = r; })));
     const onDone = vi.fn();
     wrap(<ActionDialog plan={plan()} onDone={onDone} onReview={vi.fn()} />);
-    expect(document.activeElement).toBe(button("Restart", dialog()));
+    expect(document.activeElement).toBe(button("Cancel", dialog()));
     fireEvent.click(button("Restart", dialog()));
     expect(button("Applying…", dialog()).disabled).toBe(true);
     expect(button("Cancel", dialog()).disabled).toBe(true);
@@ -319,15 +319,21 @@ describe("action dialog", () => {
     ["cordon", "Cordon"],
     ["uncordon", "Uncordon"],
     ["edit", "Save"],
-  ] as const)("a review opens on its action button and enter applies (%s)", async (action, label) => {
+  ] as const)("a review opens on Cancel: enter cancels, ctrl+enter applies (%s)", async (action, label) => {
     const calls = serve({ "POST /api/actions/p1/apply": [ok(applied)] });
     const onDone = vi.fn();
     const diff = action === "edit" ? { before: "a: 1\n", after: "a: 2\n" } : null;
     wrap(<ActionDialog plan={plan({ action, apply_label: label, diff })} onDone={onDone} onReview={vi.fn()} />);
     const go = button(label, dialog());
-    expect(document.activeElement).toBe(go);
+    expect(document.activeElement).toBe(button("Cancel", dialog()));
     expect(go.getAttribute("aria-keyshortcuts")).toBe("Control+Enter");
     await userEvent.keyboard("{Enter}");
+    expect(onDone).toHaveBeenCalledWith();
+    expect(applies(calls)).toEqual([]);
+    cleanup();
+    onDone.mockClear();
+    wrap(<ActionDialog plan={plan({ action, apply_label: label, diff })} onDone={onDone} onReview={vi.fn()} />);
+    fireEvent.keyDown(dialog(), { key: "Enter", ctrlKey: true });
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(applies(calls)).toEqual([{ url: "/api/actions/p1/apply", method: "POST", body: {} }]);
   });
@@ -349,7 +355,7 @@ describe("action dialog", () => {
     cleanup();
     wrap(<ActionDialog plan={plan({ confirm_text: "web" })} onDone={vi.fn()} onReview={vi.fn()} />);
     expect(document.activeElement).toBe(screen.getByLabelText("Type web to confirm"));
-    expect(reviewFocus({ action: "restart", blocked: [], confirm_text: null })).toBe("apply");
+    expect(reviewFocus({ action: "restart", blocked: [], confirm_text: null })).toBe("cancel");
   });
 
   it("ctrl+enter confirms any review", async () => {
@@ -393,7 +399,8 @@ describe("action dialog", () => {
     const calls = serve({ "POST /api/actions/p1/apply": [ok(applied)] });
     wrap(<ActionDialog plan={plan()} onDone={vi.fn()} onReview={vi.fn()} />);
     const go = button("Restart", dialog());
-    expect(document.activeElement).toBe(go);
+    expect(document.activeElement).toBe(button("Cancel", dialog()));
+    go.focus();
     // The prevented keydown is what stops a held Enter from pressing the button (R31).
     expect(fireEvent.keyDown(go, { key: "Enter", repeat: true })).toBe(false);
     expect(fireEvent.keyDown(go, { key: "Enter", ctrlKey: true, repeat: true })).toBe(false);
@@ -685,7 +692,7 @@ describe("changes from the details", () => {
     const replicas = screen.getByLabelText("Replicas");
     await userEvent.clear(replicas);
     await userEvent.type(replicas, "2{Enter}");
-    await waitFor(() => expect(document.activeElement).toBe(button("Scale", dialog())));
+    await waitFor(() => expect(document.activeElement).toBe(button("Cancel", dialog())));
     // The same Enter, still held, repeats on the button that just took focus.
     expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false);
     expect(calls.filter((c) => c.url.endsWith("/apply"))).toHaveLength(0);
@@ -1030,8 +1037,8 @@ describe("yaml editor keys", () => {
     expect(plans(calls).map((c) => c.body)).toEqual([
       { action: "edit", target: { cluster_id: "c1", kind_key: "deployments.apps", namespace: "demo", name: "web" }, params: { yaml: EDITED } },
     ]);
-    // The normal review, opened on its action button: nothing is applied from the editor.
-    await waitFor(() => expect(document.activeElement).toBe(button("Save", dialog())));
+    // The normal review, opened on Cancel: nothing is applied from the editor.
+    await waitFor(() => expect(document.activeElement).toBe(button("Cancel", dialog())));
     expect(calls.filter((c) => c.url.endsWith("/apply"))).toEqual([]);
   }
 
@@ -1305,8 +1312,8 @@ describe("focus after a tool closes", () => {
     fireEvent.input(area, { target: { value: "kind: Deployment\nspec: {}\n" } });
     fireEvent.keyDown(area, { key: "Escape" });
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(document.activeElement).toBe(button("Save", dialog())));
-    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(button("Cancel", dialog())));
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
     const said = await screen.findByText("Saved Deployment demo/web.");
     await waitFor(() => expect(document.activeElement).toBe(said));
   });
@@ -2000,8 +2007,8 @@ describe("install and uninstall reviews", () => {
         }}
       />,
     );
-    // Focus opens on Install, as for any review that isn't destructive.
-    expect(document.activeElement).toBe(button("Install", dialog()));
+    // Focus opens on Cancel, as for every review.
+    expect(document.activeElement).toBe(button("Cancel", dialog()));
     const field = screen.getByLabelText("Keep data for");
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(results).toEqual([true]));
@@ -2056,7 +2063,7 @@ describe("install and uninstall reviews", () => {
   it("an uninstall review opens on Cancel", () => {
     expect(reviewFocus({ action: "uninstall", blocked: [], confirm_text: null })).toBe("cancel");
     expect(reviewFocus({ action: "uninstall", blocked: [], confirm_text: "monitoring" })).toBe("cancel");
-    expect(reviewFocus({ action: "install", blocked: [], confirm_text: null })).toBe("apply");
+    expect(reviewFocus({ action: "install", blocked: [], confirm_text: null })).toBe("cancel");
     expect(reviewFocus({ action: "install", blocked: [], confirm_text: "monitoring" })).toBe("typed");
     wrap(<ActionDialog plan={install({ action: "uninstall", apply_label: "Uninstall", title: "Uninstall monitoring tools" })} onDone={vi.fn()} onReview={vi.fn()} />);
     expect(document.activeElement).toBe(button("Cancel", dialog()));

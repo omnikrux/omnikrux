@@ -8,7 +8,7 @@ import { installFakeMonitoringApi, type FakeMonitoringApi } from "../../test/fak
 import { renderMonitoringApp } from "../../test/renderMonitoringApp";
 import { InstallReviewHost } from "../../install/InstallReviewHost";
 import { useInstallReviews, type InstallOutcome, type InstallReviews } from "../../install/useInstallReviews";
-import { alertsKeys, type AlertChangeOut, type SyncOut, type TargetOut } from "../api";
+import { alertsKeys, type AlertChangeOut, type RuleOut, type SyncOut, type TargetOut } from "../api";
 import { OK_STATUS_MS, ToolReviewHost } from "./ToolReviewHost";
 import { useToolReviews, type ToolReviewResult, type ToolReviews } from "./useToolReviews";
 
@@ -118,14 +118,14 @@ describe("tool review queue", () => {
     expect(screen.getByTestId("pending").textContent).toBe("2");
     // Only one review at a time.
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    // A create opens on its action button.
-    expect(document.activeElement).toBe(within(first).getByRole("button", { name: "Create" }));
+    // A create opens on Cancel: an Enter as it opens writes nothing to the cluster.
+    expect(document.activeElement).toBe(within(first).getByRole("button", { name: "Cancel" }));
 
     await user.click(within(first).getByRole("button", { name: "Cancel" }));
-    expect(status().textContent).toBe(`"Slow checkout" isn't applied in Shop's cluster yet. Review it from its panel or the Alerts page.`);
+    expect(status().textContent).toBe(`"Slow checkout" isn't applied in Shop's cluster yet. Review it from the rule on the Alerts page.`);
     const second = await screen.findByRole("dialog");
     expect(within(second).getByRole("heading").textContent).toBe("Create PrometheusRule omnikrux-errors-3c4d");
-    expect(document.activeElement).toBe(within(second).getByRole("button", { name: "Create" }));
+    expect(document.activeElement).toBe(within(second).getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).not.toBe(document.body);
 
     await user.keyboard("{Escape}");
@@ -201,11 +201,31 @@ describe("tool review queue", () => {
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(status().textContent).toBe(`"Slow checkout" isn't applied in Shop's cluster yet. Review it from its panel or the Alerts page.`);
+    expect(status().textContent).toBe(`"Slow checkout" isn't applied in Shop's cluster yet. Review it from the rule on the Alerts page.`);
     expect(seen).toContain("DELETE /api/actions/plan-1");
     expect(seen.some((r) => r.endsWith("/apply"))).toBe(false);
     expect(client.getQueryState(alertsKeys.rules())?.isInvalidated).toBe(true);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Save" }));
+  });
+
+  it("the not applied line goes once its rule is deleted, not on a list read before it", async () => {
+    const user = userEvent.setup();
+    const { fallback } = pipeline([APPLIED]);
+    installFakeMonitoringApi({ syncAnswers: { t1: review(plan()) } }, fallback);
+    const { client } = renderHost([change()]);
+    const withRule = [{ id: "r1", removing: false, targets: [target()] }] as unknown as RuleOut[];
+    // A read of every rule that started before the review and answers after it.
+    let answer!: (rules: RuleOut[]) => void;
+    const early = client.fetchQuery({ queryKey: alertsKeys.rules(), queryFn: () => new Promise<RuleOut[]>((r) => { answer = r; }) });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(status().textContent).toContain("isn't applied"));
+    await act(async () => { answer([]); await early; });
+    expect(status().textContent).toContain("isn't applied");
+    act(() => { client.setQueryData(alertsKeys.rules(), withRule); });
+    expect(status().textContent).toContain("isn't applied");
+    act(() => { client.setQueryData(alertsKeys.rules(), [{ ...withRule[0], removing: true }]); });
+    expect(status().textContent).toBe("");
   });
 
   it("between reviews and after the queue focus never rests on body", async () => {
@@ -236,7 +256,7 @@ describe("tool review queue", () => {
     await waitFor(() => expect(document.activeElement).toBe(back));
     release();
     const second = await screen.findByRole("dialog");
-    expect(document.activeElement).toBe(within(second).getByRole("button", { name: "Create" }));
+    expect(document.activeElement).toBe(within(second).getByRole("button", { name: "Cancel" }));
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(back));
