@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NoticeBell } from "./NoticeBell";
+import type { Notice } from "../settings/api/hubAccounts";
+import { fakeHub } from "../../test/fakeHub";
+
+const notice = (id: number, over: Partial<Notice> = {}): Notice => ({ id, app: "Calendar", title: `Task ${id}`, when: null, link: `/#/calendar/task/${id}`, level: "info", created_at: new Date().toISOString(), read: false, ...over });
+const shown: { title: string }[] = [];
+function stubBrowser(permission: "granted" | "denied" | "default", secure = true) {
+  class FakeNotification {
+    static permission = permission;
+    static requestPermission = vi.fn(async () => { FakeNotification.permission = "granted"; return "granted" as const; });
+    constructor(public title: string) { shown.push({ title }); }
+  }
+  vi.stubGlobal("Notification", FakeNotification);
+  Object.defineProperty(window, "isSecureContext", { value: secure, configurable: true });
+  return FakeNotification;
+}
+const poll = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+const open = () => userEvent.click(screen.getByRole("button", { name: /^Notices/ }));
+let list: Notice[];
+beforeEach(() => { shown.length = 0; list = []; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it("counts unread in the badge and lists newest first with app, title and link", async () => {
+  list = [notice(2, { when: "2026-12-02T14:30:00Z" }), notice(1, { read: true })];
+  fakeHub({ "GET /notices": () => ({ notices: list }) });
+  stubBrowser("default");
+  render(<NoticeBell />);
+  await screen.findByRole("button", { name: "Notices, 1 unread" });
+  await open();
+  const items = screen.getAllByRole("listitem");
+  expect(items[0].textContent).toContain("Task 2");
+  expect(items[0].textContent).toContain("Calendar");
+  expect(items[0].querySelector("a")!.getAttribute("href")).toBe("/#/calendar/task/2");
+  expect(items[1].textContent).toContain("Task 1");
+});
+
+it("a new notice after a poll shows on top, and Mark all read clears the badge", async () => {
+  list = [notice(1)];
+  const f = fakeHub({ "GET /notices": () => ({ notices: list }), "POST /notices/read-all": { status: 204 } });
+  stubBrowser("default");
+  render(<NoticeBell />);
+  await screen.findByRole("button", { name: "Notices, 1 unread" });
+  list = [notice(2), notice(1)];
+  await poll();
+  await screen.findByRole("button", { name: "Notices, 2 unread" });
+  await open();
+  expect(screen.getAllByRole("listitem")[0].textContent).toContain("Task 2");
+  await userEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+  await screen.findByRole("button", { name: "Notices" });
+  expect(f.mock.calls.some(([u]) => String(u).endsWith("/notices/read-all"))).toBe(true);
+});
+
+it("a blocked permission is explained and the list still works", async () => {
+  list = [notice(1)];
+  fakeHub({ "GET /notices": () => ({ notices: list }) });
+  stubBrowser("denied");
+  render(<NoticeBell />);
+  await open();
+  expect(await screen.findByText("Browser notifications are blocked for this site.")).toBeTruthy();
+  expect(screen.getByText("Task 1")).toBeTruthy();
+});
+
+it("without HTTPS or the API it says browser notifications need HTTPS or localhost", async () => {
+  fakeHub({ "GET /notices": () => ({ notices: [] }) });
+  stubBrowser("default", false);
+  render(<NoticeBell />);
+  await open();
+  expect(await screen.findByText("Browser notifications need HTTPS or localhost.")).toBeTruthy();
+});
+
+it("the permission button asks the browser", async () => {
+  fakeHub({ "GET /notices": () => ({ notices: [] }) });
+  const N = stubBrowser("default");
+  render(<NoticeBell />);
+  await open();
+  await userEvent.click(await screen.findByRole("button", { name: "Turn on browser notifications" }));
+  expect(N.requestPermission).toHaveBeenCalled();
+  expect(await screen.findByText("Browser notifications are on.")).toBeTruthy();
+});
+
+it("two tabs sharing localStorage show one browser notification for one notice", async () => {
+  fakeHub({ "GET /notices": () => ({ notices: list }) });
+  stubBrowser("granted");
+  render(<><NoticeBell /><NoticeBell /></>);
+  await waitFor(() => expect(window.localStorage.getItem("omnikrux.notices.shown")).toBe("0"));
+  list = [notice(5)];
+  await poll();
+  await waitFor(() => expect(shown).toHaveLength(1));
+  await poll();
+  expect(shown).toEqual([{ title: "Task 5" }]);
+  expect(window.localStorage.getItem("omnikrux.notices.shown")).toBe("5");
+});
+
+it("shows at most 3 browser notifications per poll, then one summary", async () => {
+  fakeHub({ "GET /notices": () => ({ notices: list }) });
+  stubBrowser("granted");
+  render(<NoticeBell />);
+  await waitFor(() => expect(window.localStorage.getItem("omnikrux.notices.shown")).toBe("0"));
+  list = [5, 4, 3, 2, 1].map(id => notice(id));
+  await poll();
+  await waitFor(() => expect(shown).toHaveLength(4));
+  expect(shown.map(s => s.title)).toEqual(["Task 1", "Task 2", "Task 3", "2 more in OmniKrux"]);
+});
+
+it("an unreachable hub says so with the last good time, never an empty list", async () => {
+  list = [notice(1)];
+  let down = false;
+  fakeHub({ "GET /notices": () => (down ? { status: 503, body: { detail: "down" } } : { notices: list }) });
+  stubBrowser("default");
+  render(<NoticeBell />);
+  await screen.findByRole("button", { name: "Notices, 1 unread" });
+  down = true;
+  await poll();
+  await open();
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toMatch(/^Could not load notices\. Last loaded at \d\d:\d\d\.$/);
+  expect(screen.queryByText("No notices.")).toBeNull();
+  expect(screen.queryByText("Task 1")).toBeNull();
+});

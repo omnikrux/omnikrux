@@ -1,0 +1,49 @@
+import { useEffect, useRef, useState } from "react";
+import { canNotify, useNotices } from "./useNotices";
+import s from "./NoticeBell.module.css";
+
+const hhmm = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+export function ago(iso: string, now = Date.now()): string {
+  const sec = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (!Number.isFinite(sec)) return "";
+  return sec < 60 ? "just now" : sec < 3600 ? `${Math.round(sec / 60)} min ago` : sec < 86400 ? `${Math.round(sec / 3600)} h ago` : `${Math.round(sec / 86400)} d ago`;
+}
+const when = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); };
+
+/** The bell in the top bar: unread count, the notices, and the browser notifications switch. */
+export function NoticeBell() {
+  const { notices, unread, failed, loadedAt, markRead, markAllRead } = useNotices();
+  const [open, setOpen] = useState(false);
+  const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "default" : Notification.permission);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+
+  return <div className={s.bell} ref={root} onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); (root.current?.firstElementChild as HTMLElement | null)?.focus(); } }}>
+    <button type="button" className={s.bellBtn} aria-expanded={open} aria-haspopup="dialog" aria-label={failed ? "Notices, could not load" : unread ? `Notices, ${unread} unread` : "Notices"} onClick={() => setOpen(o => !o)}>
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 17h12l-1.5-2v-4.5a4.5 4.5 0 0 0-9 0V15zM10 20h4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      {failed ? <span className={s.badge} aria-hidden="true">!</span> : unread > 0 && <span className={s.badge} aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
+    </button>
+    {open && <div className={s.panel} role="dialog" aria-label="Notices">
+      <h2>Notices {unread > 0 && !failed && <button type="button" className={s.btn} onClick={() => void markAllRead()}>Mark all read</button>}</h2>
+      {failed && <p className={s.err} role="alert">Could not load notices. {loadedAt ? `Last loaded at ${hhmm(loadedAt)}.` : "Nothing has loaded yet."}</p>}
+      {!failed && notices.length === 0 && <p className={s.sm}>No notices.</p>}
+      {!failed && notices.length > 0 && <ul className={s.notices}>{notices.map(n => <li key={n.id} className={s.notice} data-unread={n.read ? undefined : ""}>
+        <strong>{n.title}</strong>
+        <span className={s.sm}>{n.app}{n.when ? `, ${when(n.when)}` : ""}, {ago(n.created_at)}</span>
+        {n.link && <a href={n.link} onClick={() => { void markRead(n.id); setOpen(false); }}>Open</a>}
+        {!n.link && !n.read && <button type="button" className={s.btn} style={{ marginLeft: 0 }} onClick={() => void markRead(n.id)}>Mark read</button>}
+      </li>)}</ul>}
+      <p className={s.sm}>
+        {!canNotify() ? "Browser notifications need HTTPS or localhost."
+          : permission === "denied" ? "Browser notifications are blocked for this site."
+          : permission === "granted" ? "Browser notifications are on."
+          : <button type="button" className={s.btn} style={{ marginLeft: 0 }} onClick={() => void Notification.requestPermission().then(p => setPermission(p))}>Turn on browser notifications</button>}
+      </p>
+    </div>}
+  </div>;
+}
