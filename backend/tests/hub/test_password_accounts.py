@@ -310,3 +310,16 @@ def test_mx_hosts_come_from_the_hubs_own_lookup(hub):
     answer = hub.get("/api/hub/accounts/mx", params={"domain": "Example.ORG"})
     assert answer.json() == {"hosts": ["aspmx.l.google.com"]} and asked == ["example.org"]
     assert hub.get("/api/hub/accounts/mx", params={"domain": "not a domain"}).status_code == 422
+
+
+def test_test_reports_receiving_and_sending_apart_and_stores_nothing(hub):
+    with fake_imap() as imap, _smtp(hub) as smtp:
+        smtp.reject_auth = True
+        answer = hub.post(
+            "/api/hub/accounts/password/test", json=_imap_body(imap.server_address[1], smtp.port)
+        )
+    assert answer.json() == {
+        "receiving": {"ok": True, "message": None},
+        "sending": {"ok": False, "message": "The server refused the user name or password."},
+    }
+    assert _rows(hub) == []

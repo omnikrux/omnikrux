@@ -6,10 +6,11 @@ import { DialogShell } from "../dock/ConfirmDialog";
 import c from "../dock/ConfirmDialog.module.css";
 import { formatAgo } from "../territories/model";
 import {
-  getAccounts, getOauthClients, HubError, oauthStart, reconnectAccount, removeAccount, renameAccount, words,
+  getAccounts, getMxHosts, getOauthClients, HubError, oauthStart, reconnectAccount, removeAccount, renameAccount, words,
   type Account, type AccountProvider, type AppRef, type OauthClient, type Provider,
 } from "./api/hubAccounts";
 import { Drawer } from "./Drawer";
+import { domainOf, guessByDomain, guessByMx, PROVIDERS, type Guess, type MailProvider } from "./mailProviders";
 import { PasswordAccountForm } from "./PasswordAccountForm";
 import { isSet, ProviderGuide } from "./ProviderGuide";
 import settings from "./SettingsView.module.css";
@@ -35,7 +36,7 @@ const ERRORS: Record<string, string> = {
 export const returnError = (code: string) => ERRORS[code] ?? "Sign-in did not finish. Nothing was connected.";
 const apps = (list: AppRef[]) => list.map(a => a.title).join(" and ");
 
-type Panel = { kind: "picker" } | { kind: "guide"; provider: Provider; notice?: string } | { kind: "password"; mode: "imap" | "caldav"; prefill?: Account };
+type Panel = { kind: "picker" } | { kind: "guide"; provider: Provider; notice?: string } | { kind: "password"; mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string };
 
 function RemoveDialog({ account, onClose, onRemoved }: { account: Account; onClose: () => void; onRemoved: (r: { forgotten_by: AppRef[]; unanswered: AppRef[] }) => void }) {
   const id = useId();
@@ -101,6 +102,33 @@ function Card({ account, now, onSignIn, onEdit, onRemove, onRenamed, focus }: {
   </li>;
 }
 
+/** Add an account starts with the address: a known domain, or the host of a custom domain's mail, picks the provider. */
+function StartWithAddress({ onSignIn, onProvider }: { onSignIn: (p: "microsoft" | "google") => void; onProvider: (p: MailProvider, address: string) => void }) {
+  const [address, setAddress] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [hint, setHint] = useState<{ text: string; guess?: Guess } | null>(null);
+  const act = (g: NonNullable<Guess>) => g.kind === "sign-in" ? onSignIn(g.provider) : onProvider(g.provider, address.trim());
+  async function go(e: React.FormEvent) {
+    e.preventDefault();
+    setHint(null);
+    const domain = domainOf(address);
+    if (!domain) return setHint({ text: "Enter a full email address, or pick a provider below." });
+    const known = guessByDomain(address);
+    if (known) return act(known);
+    setBusy(true);
+    try {
+      const guess = guessByMx(await getMxHosts(domain));
+      setHint(guess ? { text: `Mail for ${domain} is hosted by ${guess.kind === "sign-in" ? (guess.provider === "google" ? "Google" : "Microsoft") : guess.provider.name}.`, guess }
+        : { text: "No provider recognised. Pick one below, or Other." });
+    } catch { setHint({ text: "Could not look the domain up. Pick a provider below." }); } finally { setBusy(false); }
+  }
+  return <form className={s.form} onSubmit={e => void go(e)} aria-label="Start with your address">
+    <label className={s.field}>Email address<input type="email" value={address} placeholder="you@example.com" onChange={e => { setAddress(e.target.value); setHint(null); }} autoComplete="off" /><small>OmniKrux picks the provider from your address. You can change it.</small></label>
+    <button type="submit" className={s.primary} disabled={busy || !address.trim()}>{busy ? "Looking…" : "Continue"}</button>
+    {hint && <p className={s.sm} role="status">{hint.text} {hint.guess && <button type="button" className={s.btn} onClick={() => act(hint.guess!)}>Use {hint.guess.kind === "sign-in" ? `Sign in with ${hint.guess.provider === "google" ? "Google" : "Microsoft"}` : hint.guess.provider.name}</button>}</p>}
+  </form>;
+}
+
 /** Settings, Mail and calendar accounts: connect once, the apps listed on a card share it. */
 export function MailAccountsSection({ ret }: { ret?: { connected?: string; error?: string } }) {
   const hid = useId();
@@ -162,14 +190,17 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     </ul>}
 
     {panel?.kind === "picker" && <Drawer title="Connect an account" hint="Where does the mailbox or calendar live?" onClose={() => setPanel(null)}>
+      <StartWithAddress onSignIn={p => void signIn(p)} onProvider={(provider, address) => show({ kind: "password", mode: "imap", provider, address })} />
       <div className={s.tiles}>
         {([["microsoft", "Sign in with Microsoft", "Microsoft 365 or Outlook.com. Email and Calendar."], ["google", "Sign in with Google", "Gmail or Workspace. Email and Calendar."]] as const).map(([p, t, d]) =>
           <button key={p} type="button" className={s.tile} onClick={() => void signIn(p)}>
             <span className={s.avatar} aria-hidden="true">{KIND[p].letter}</span><span><b>{t}</b><small>{d}{clientFor(p) && !isSet(clientFor(p)!) ? " Setup needed." : ""}</small></span></button>)}
+        {PROVIDERS.map(p => <button key={p.id} type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "imap", provider: p })}>
+          <span className={s.avatar} aria-hidden="true">{p.letter}</span><span><b>{p.name}</b><small>{p.caldav ? "Email and Calendar." : "Email only."} {p.bridge ? "Through Proton Mail Bridge." : "Uses an app password."}</small></span></button>)}
         <button type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "imap" })}>
-          <span className={s.avatar} aria-hidden="true">@</span><span><b>IMAP and SMTP</b><small>Email only. Uses an app password.</small></span></button>
+          <span className={s.avatar} aria-hidden="true">@</span><span><b>Other (IMAP and SMTP)</b><small>Email only. Any server, with an app password.</small></span></button>
         <button type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "caldav" })}>
-          <span className={s.avatar} aria-hidden="true">C</span><span><b>CalDAV</b><small>Calendar only. Nextcloud, Fastmail and others.</small></span></button>
+          <span className={s.avatar} aria-hidden="true">C</span><span><b>Other calendar (CalDAV)</b><small>Calendar only. Nextcloud and others.</small></span></button>
       </div>
     </Drawer>}
     {panel?.kind === "guide" && <Drawer wide title={`Sign in with ${panel.provider === "google" ? "Google" : "Microsoft"}: setup`} onClose={() => setPanel(null)}>
@@ -177,8 +208,8 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
         onSaved={() => void client.invalidateQueries({ queryKey: ["hub", "oauth-clients"] })} onSignIn={() => void signIn(panel.provider)} />
         : <p className={s.err} role="alert">{oauth.isError ? words(oauth.error) : "Loading the setup guide…"}</p>}
     </Drawer>}
-    {panel?.kind === "password" && <Drawer title={panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV"} hint="Use an app password from your provider." onClose={() => setPanel(null)}>
-      <PasswordAccountForm mode={panel.mode} prefill={panel.prefill} onDone={() => { setPanel(null); void refresh(); }} />
+    {panel?.kind === "password" && <Drawer title={panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
+      <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
     {removing && <RemoveDialog account={removing} onClose={() => setRemoving(null)} onRemoved={r => { setOutcome(r); void refresh(); }} />}
   </section>;

@@ -133,24 +133,24 @@ it("remove asks first with focus on Cancel, then lists apps that did not answer"
   expect((await screen.findByText("Calendar did not answer; it will drop this account's data when it next starts.")).textContent).toBeTruthy();
 });
 
-it("the IMAP form offers the presets, and a Microsoft host says to sign in with Microsoft", async () => {
+it("the Other IMAP form asks for the servers, and the named providers are cards", async () => {
   const f = fakeHub({ ...list([]), "POST /accounts/password": (b: object) => ({ ...account({ provider: "imap" }), ...b }) });
   wrap(<MailAccountsSection />);
   const user = userEvent.setup();
   await screen.findByText(/No accounts yet/);
   await user.click(screen.getByRole("button", { name: "Add an account" }));
-  await user.click(await screen.findByRole("button", { name: /IMAP and SMTP/ }));
+  const picker = within(await screen.findByRole("dialog", { name: "Connect an account" }));
+  for (const n of ["Yahoo", "AOL", "iCloud", "Proton Mail", "Fastmail", "Zoho Mail", "GMX", "mail.com", "Yandex", "Other (IMAP and SMTP)", "Other calendar (CalDAV)"])
+    expect(picker.getByRole("button", { name: new RegExp(`^${n.replace(/[().]/g, "\\$&")}`) })).toBeTruthy();
+  await user.click(picker.getByRole("button", { name: /^Other \(IMAP and SMTP\)/ }));
   const form = within(await screen.findByRole("dialog", { name: "IMAP and SMTP" }));
-  expect(form.getAllByRole("option").map(o => o.textContent)).toEqual(expect.arrayContaining(["Gmail", "iCloud", "Fastmail", "Yahoo", "Other"]));
-  await user.selectOptions(form.getByLabelText("Provider"), "iCloud");
-  expect((form.getByLabelText("IMAP server") as HTMLInputElement).value).toBe("imap.mail.me.com");
-  expect((form.getByLabelText("SMTP port") as HTMLInputElement).value).toBe("587");
-  expect((form.getByLabelText("SMTP security") as HTMLSelectElement).value).toBe("starttls");
-  await user.type(form.getByLabelText("Email address"), "me@icloud.com");
+  await user.type(form.getByLabelText("IMAP server"), "mail.example.org");
+  await user.type(form.getByLabelText("SMTP server"), "mail.example.org");
+  await user.type(form.getByLabelText(/^Email address/), "me@example.org");
   await user.type(form.getByLabelText("App password"), "abcd");
   await user.click(form.getByRole("button", { name: "Connect account" }));
   await waitFor(() => expect(calls(f, "POST /accounts/password")).toHaveLength(1));
-  expect(JSON.parse(String(calls(f, "POST /accounts/password")[0][1]!.body))).toMatchObject({ provider: "imap", username: "me@icloud.com", imap: { host: "imap.mail.me.com", port: 993, security: "tls" } });
+  expect(JSON.parse(String(calls(f, "POST /accounts/password")[0][1]!.body))).toMatchObject({ provider: "imap", username: "me@example.org", imap: { host: "mail.example.org" } });
 });
 
 it("a Microsoft host turns the submit off", async () => {
@@ -159,7 +159,7 @@ it("a Microsoft host turns the submit off", async () => {
   const user = userEvent.setup();
   await screen.findByText(/No accounts yet/);
   await user.click(screen.getByRole("button", { name: "Add an account" }));
-  await user.click(await screen.findByRole("button", { name: /IMAP and SMTP/ }));
+  await user.click(await screen.findByRole("button", { name: /^Other \(IMAP and SMTP\)/ }));
   const form = within(await screen.findByRole("dialog", { name: "IMAP and SMTP" }));
   await user.clear(form.getByLabelText("IMAP server"));
   await user.type(form.getByLabelText("IMAP server"), "outlook.office365.com");
@@ -185,7 +185,7 @@ it("a drawer takes focus on open, Escape closes it and focus returns to the butt
   const add = await screen.findByRole("button", { name: "Add an account" });
   await user.click(add);
   const dialog = screen.getByRole("dialog", { name: "Connect an account" });
-  expect(document.activeElement).toBe(dialog);
+  expect(dialog.contains(document.activeElement) && document.activeElement?.tagName).toBe("INPUT");
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(add);
