@@ -1,0 +1,121 @@
+"""Calendar's own tables (provider events are never stored). Kept identical to
+`migrations/versions/c0001_baseline.py`; a later change is a new migration file."""
+
+from datetime import UTC, date, datetime
+
+from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from omnikrux.db import Base
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def utc(moment: datetime | None) -> datetime | None:
+    """SQLite hands datetimes back without their zone; they were written in UTC."""
+    if moment is None or moment.tzinfo is not None:
+        return moment
+    return moment.replace(tzinfo=UTC)
+
+
+class Setting(Base):
+    __tablename__ = "calendar_settings"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[str] = mapped_column(String)
+
+
+class Task(Base):
+    __tablename__ = "calendar_tasks"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    title: Mapped[str] = mapped_column(String)
+    lane: Mapped[str] = mapped_column(String)  # todo, doing, waiting, done
+    position: Mapped[int] = mapped_column(Integer)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    label: Mapped[str | None] = mapped_column(String, nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    steps: Mapped[list] = mapped_column(JSON, default=list)
+    checklist_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Note(Base):
+    __tablename__ = "calendar_notes"
+    __table_args__ = (UniqueConstraint("target_kind", "target_key", name="uq_calendar_notes"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    target_kind: Mapped[str] = mapped_column(String)  # day, event
+    target_key: Mapped[str] = mapped_column(String)
+    text: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Reminder(Base):
+    __tablename__ = "calendar_reminders"
+    __table_args__ = (UniqueConstraint("target_kind", "target_key", name="uq_calendar_reminders"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    target_kind: Mapped[str] = mapped_column(String)  # task, event, window
+    target_key: Mapped[str] = mapped_column(String)
+    when_kind: Mapped[str] = mapped_column(String)
+    time_of_day: Mapped[str | None] = mapped_column(String, nullable=True)
+    at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    channels: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    fire_at: Mapped[datetime] = mapped_column(DateTime)
+    state: Mapped[str] = mapped_column(String)  # pending, sending, sent, failed, cancelled
+    late: Mapped[bool] = mapped_column(Boolean, default=False)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    seen: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Checklist(Base):
+    __tablename__ = "calendar_checklists"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    title: Mapped[str] = mapped_column(String)
+    label: Mapped[str | None] = mapped_column(String, nullable=True)
+    steps: Mapped[list] = mapped_column(JSON, default=list)
+    every: Mapped[str] = mapped_column(String)  # week, month, quarter
+    day: Mapped[int] = mapped_column(Integer)
+    due_after_days: Mapped[int] = mapped_column(Integer, default=0)
+    during_freeze: Mapped[bool] = mapped_column(Boolean, default=False)
+    start_on: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ChecklistRun(Base):
+    __tablename__ = "calendar_checklist_runs"
+    checklist_id: Mapped[str] = mapped_column(String, primary_key=True)
+    occurrence: Mapped[date] = mapped_column(Date, primary_key=True)
+    state: Mapped[str] = mapped_column(String)  # created, skipped
+    task_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class Window(Base):
+    __tablename__ = "calendar_windows"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String)  # maintenance, freeze
+    title: Mapped[str] = mapped_column(String)
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    change_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    systems: Mapped[list] = mapped_column(JSON, default=list)
+    applies_to: Mapped[str | None] = mapped_column(String, nullable=True)
+    exceptions: Mapped[str | None] = mapped_column(String, nullable=True)
+    linked_task_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
+class OnCall(Base):
+    __tablename__ = "calendar_oncall"
+    week_start: Mapped[date] = mapped_column(Date, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+
+
+class Dropped(Base):
+    __tablename__ = "calendar_dropped"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)

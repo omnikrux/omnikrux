@@ -103,7 +103,7 @@ class AuditIn(BaseModel):
     diff: str | None = None
     cluster_name: str | None = None
     provider: str | None = None
-    app: Literal["monitoring"] | None = None  # for scope "app"
+    app: Literal["monitoring", "calendar"] | None = None  # for scope "app"
 
 
 @router.post("/audit")
