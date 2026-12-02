@@ -53,6 +53,16 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["silence_remove", "Expired a silence"],
   ["loki_rule_write", "Wrote a Loki rule"],
   ["loki_rule_remove", "Removed a Loki rule"],
+  ["account_connect", "Connected a mail or calendar account"],
+  ["account_reconnect", "Signed in to an account again"],
+  ["account_rename", "Renamed an account"],
+  ["account_remove", "Removed an account"],
+  ["channel_add", "Added a notification channel"],
+  ["channel_change", "Changed a notification channel"],
+  ["channel_remove", "Removed a notification channel"],
+  ["channel_default", "Set the default notification channel"],
+  ["notify_send", "Sent a notification"],
+  ["address_change", "Changed the public address"],
 ];
 
 const BY_ACTION = new Map(ACTION_LABELS);

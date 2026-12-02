@@ -51,6 +51,8 @@ class Heartbeat(BaseModel):
     prefixes: list[str] = Field(max_length=40)
     ui_entry: str = Field(pattern=r"^/apps/[a-z][a-z0-9-]{0,31}/[^?#\s]*$")
     started_at: datetime
+    # What the app asks of mail and calendar accounts; an older app sends none.
+    needs: list[Literal["mail.read", "mail.send", "calendar"]] = Field(default=[], max_length=3)
 
 
 class HeartbeatRefused(Exception):
@@ -70,6 +72,7 @@ class RegisteredApp:
     ui_entry: str
     started_at: datetime
     last_answer_at: datetime
+    needs: tuple[str, ...] = ()
 
     def state(self, now: datetime) -> AppState:
         if version_key(self.needs_hub) > version_key(HUB_VERSION):
@@ -105,6 +108,7 @@ def _record(row: AppRecord) -> RegisteredApp:
         ui_entry=row.ui_entry,
         started_at=_aware(row.started_at),
         last_answer_at=_aware(row.last_answer_at),
+        needs=tuple(json.loads(row.needs or "[]")),
     )
 
 
@@ -202,6 +206,7 @@ class AppDirectory:
                 ui_entry=beat.ui_entry,
                 started_at=_aware(beat.started_at),
                 last_answer_at=now,
+                needs=tuple(dict.fromkeys(beat.needs)),
             )
             async with self._sessionmaker() as session:
                 await session.merge(
@@ -215,6 +220,7 @@ class AppDirectory:
                         ui_entry=app.ui_entry,
                         started_at=app.started_at,
                         last_answer_at=app.last_answer_at,
+                        needs=json.dumps(list(app.needs)),
                     )
                 )
                 await session.commit()
