@@ -5,9 +5,17 @@ interface ClusterUses {
   /** The projects whose cluster it is and the ones that link a source reached inside it. */
   projects: string[];
   sources: string[];
+  /** Grafana connections reached inside it (left out by an older server: read as none). */
+  grafana?: string[];
+  /** Where OmniKrux installed its monitoring tools in it, if it did. */
+  install_namespace?: string | null;
 }
 
 const part = (n: number, one: string, names: string[]) => `${n} ${one}${n === 1 ? "" : "s"} (${names.join(", ")})`;
+
+/** Said when OmniKrux installed its monitoring tools in the cluster: removing it here leaves them there. */
+export const installStaysWords = (namespace: string) =>
+  `The monitoring tools OmniKrux installed in its namespace ${namespace} keep running: removing the cluster here doesn't uninstall them. To remove them, uninstall them from Monitoring tools first.`;
 
 /** `A`, `A and B`, `A, B and C`. */
 function names(list: string[]): string {
@@ -41,11 +49,17 @@ export function MonitoringClusterUses({ clusterId }: { clusterId: string }) {
     retry: false,
   });
   if (!uses.data) return null;
-  const { projects, sources } = uses.data;
+  const { projects, sources, grafana = [], install_namespace: installed = null } = uses.data;
   const used = [
     ...(projects.length > 0 ? [part(projects.length, "project", projects)] : []),
     ...(sources.length > 0 ? [part(sources.length, "source", sources)] : []),
+    ...(grafana.length > 0 ? [part(grafana.length, "Grafana connection", grafana)] : []),
   ];
-  if (used.length === 0) return null;
-  return <p>Monitoring uses this cluster: {used.join(" and ")}. {afterRemoval(projects, sources.length)}</p>;
+  if (used.length === 0 && installed === null) return null;
+  return (
+    <>
+      {used.length > 0 && <p>Monitoring uses this cluster: {names(used)}. {afterRemoval(projects, sources.length + grafana.length)}</p>}
+      {installed !== null && <p>{installStaysWords(installed)}</p>}
+    </>
+  );
 }

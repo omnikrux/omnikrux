@@ -20,7 +20,7 @@ import { SourceForm } from "../sources/SourceForm";
 import { autoTypeName, sourceTypeLabel, whereLabel } from "../sources/sourceLabels";
 import { stateOf } from "../home/ProjectCard";
 import { commitImport, previewImport, TransferRequestError, type GrafanaIn, type ImportResultOut } from "../transfer/api";
-import { dashboardsWord } from "../transfer/grafanaLabels";
+import { dashboardsAndRules, dashboardsWord } from "../transfer/grafanaLabels";
 import { CHANGED } from "../transfer/importModel";
 import { CHECKING, ImportStep, PreviewLedger, skippedWords, type ImportCheck } from "./ImportStep";
 import { importFailedWords, noteImportFailed } from "./importNotice";
@@ -768,7 +768,7 @@ function SetupFlow({ view, tabId, nav, openInNewTab, onOpenSettings }: Monitorin
   const importLine = restoring ? `Import: ${CHECKING}` : !importChosen ? "Import: none"
     : imp.preview === null ? (check.state === "failed" ? `Import: ${check.message}` : `Import: ${CHECKING}`)
     : importable(imp.preview).length === 0 ? "Import: none"
-    : `Import: ${dashboardsWord(importable(imp.preview).length)} from Grafana · ${skippedWords(importSkipped(imp.preview))}`;
+    : `Import: ${dashboardsAndRules(importable(imp.preview).length, importable(imp.preview).reduce((n, d) => n + d.alerts, 0))} from Grafana · ${skippedWords(importSkipped(imp.preview))}`;
 
   // A Kubernetes project asks OmniKrux which filter each source needs. A plain call, never cached:
   // the body of a source added by hand can hold its secrets.

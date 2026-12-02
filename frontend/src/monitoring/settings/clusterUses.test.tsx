@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterRemoval, MonitoringClusterUses } from "./ClusterUses";
+import { afterRemoval, installStaysWords, MonitoringClusterUses } from "./ClusterUses";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -34,5 +34,16 @@ describe("the cluster removal review", () => {
       + `They stay, but their data can't be read any more. ${tail} kind-omnikrux-dev, M6 walkthrough dev and M6 walkthrough second again.`,
     )).toBeTruthy();
     expect(screen.queryByText(/this project|these projects/)).toBeNull();
+  });
+
+  it("names the Grafana connections inside it and the tools OmniKrux installed there", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ projects: [], sources: [], grafana: ["Grafana · dev"], install_namespace: "monitoring" })));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MonitoringClusterUses clusterId="c1" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/^Monitoring uses this cluster: 1 Grafana connection \(Grafana · dev\)\./)).toBeTruthy();
+    expect(screen.getByText(installStaysWords("monitoring"))).toBeTruthy();
   });
 });
