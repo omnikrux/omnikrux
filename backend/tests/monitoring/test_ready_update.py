@@ -354,6 +354,96 @@ async def test_an_old_copy_matches_only_when_unambiguous(monitoring_app, linked_
     assert created.json()["ready_copy_of"] is None
 
 
+# Node health at alpha.1 chose nodes by their address, in a variable named `instance`.
+ALPHA1_NODE = {
+    "name": "instance",
+    "label": "Node",
+    "type": "labelValues",
+    "source": {"type": "prometheus", "id": None},
+    "labelName": "instance",
+    "match": "node_uname_info",
+    "multi": True,
+    "includeAll": True,
+    "default": "all",
+}
+
+
+def alpha1_nodes(view: dict) -> dict:
+    """Node health as copied at alpha.1: its panels read `$instance`, its one variable."""
+    old = _nulled(view)
+    earlier = EARLIER["nodes"]
+    old["panels"] = [
+        p
+        for p in old["panels"]
+        if p["id"] in earlier and any("$instance" in q for q in earlier[p["id"]].queries)
+    ]
+    for panel in old["panels"]:
+        panel["queries"][0]["expr"] = min(
+            q for q in earlier[panel["id"]].queries if "$instance" in q
+        )
+    old["variables"] = [copy.deepcopy(ALPHA1_NODE)]
+    return old
+
+
+def exprs(doc: dict) -> list[str]:
+    return [q["expr"] for p in doc["panels"] for q in p["queries"]]
+
+
+async def test_an_old_node_health_copy_gets_one_node_picker(monitoring_app, linked_project):
+    http, app = monitoring_app
+    pid = linked_project.project_id
+    view = await view_of(http, pid, "nodes")
+    made = await old_copy(app, pid, alpha1_nodes(view), "Node health")
+    update = await ready_update(http, made.id)
+    assert update is not None
+    doc = update["document"]
+    # The view's own variable, renamed since, is replaced by the view's current one.
+    assert [(v["name"], v["label"], v["labelName"]) for v in doc["variables"]] == [
+        ("node", "Node", "nodename")
+    ]
+    assert not any("$instance" in e for e in exprs(doc))
+    assert all("$node" in e for e in exprs(doc) if "node_" in e)
+
+
+async def test_the_old_variable_stays_while_a_panel_of_the_users_reads_it(
+    monitoring_app, linked_project
+):
+    http, app = monitoring_app
+    pid = linked_project.project_id
+    view = await view_of(http, pid, "nodes")
+    old = alpha1_nodes(view)
+    mine = copy.deepcopy(old["panels"][0]) | {
+        "id": "p-20",
+        "title": "Load (5 min)",
+        "layout": {"x": 0, "y": 60, "w": 12, "h": 8},
+    }
+    mine["queries"][0]["expr"] = 'node_load5{instance=~"$instance"}'
+    old["panels"].append(mine)
+    made = await old_copy(app, pid, old, "Node health")
+    update = await ready_update(http, made.id)
+    assert update is not None
+    doc = update["document"]
+    # Its values are addresses, not node names: the user's panel keeps reading it, untouched.
+    assert [v["name"] for v in doc["variables"]] == ["instance", "node"]
+    assert by_id(doc)["p-20"]["queries"][0]["expr"] == 'node_load5{instance=~"$instance"}'
+
+
+async def test_a_variable_the_user_changed_stays(monitoring_app, linked_project):
+    http, app = monitoring_app
+    pid = linked_project.project_id
+    view = await view_of(http, pid, "nodes")
+    old = alpha1_nodes(view)
+    old["variables"][0]["match"] = 'node_uname_info{job="node"}'
+    made = await old_copy(app, pid, old, "Node health")
+    update = await ready_update(http, made.id)
+    assert update is not None
+    doc = update["document"]
+    assert [(v["name"], v["match"]) for v in doc["variables"]] == [
+        ("instance", 'node_uname_info{job="node"}'),
+        ("node", "node_uname_info"),
+    ]
+
+
 async def test_an_old_copy_keeps_what_the_user_removed_or_rewrote(monitoring_app, linked_project):
     http, app = monitoring_app
     pid = linked_project.project_id

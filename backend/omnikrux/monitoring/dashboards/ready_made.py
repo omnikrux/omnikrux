@@ -238,11 +238,13 @@ def _document(key: ReadyKey, panels: _Panels, variables: list[dict]) -> dict:
 
 # Loki logs a line about each query it runs (OmniKrux's own included), and such a line can hold
 # the query's text, `level="error"` and all. A panel that lists or counts lines leaves them out,
-# and a panel that lists lines says so in its description.
-SKIP_LOKI_QUERY_LOGS = '!~ "query_hash=|query_type=|get or create table"'
+# and a panel that lists lines says so in its description. A label read's line
+# (`msg="executing query" type=labels`) has neither query_hash= nor query_type=; it comes from
+# Loki's query frontend, `caller=roundtrip.go`.
+SKIP_LOKI_QUERY_LOGS = '!~ "query_hash=|query_type=|caller=roundtrip.go|get or create table"'
 SKIPPED_DESCRIPTION = (
-    "The newest lines, without lines that contain query_hash=, query_type= or get or create "
-    "table (Loki's own query logs)."
+    "The newest lines, without lines that contain query_hash=, query_type=, caller=roundtrip.go "
+    "or get or create table (Loki's own query logs)."
 )
 # The level values that count, read from a level field (after a `|`, never in a selector).
 ERROR_LEVELS = "(?i)(error|err|fatal|critical|crit)"

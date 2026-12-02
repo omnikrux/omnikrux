@@ -398,3 +398,51 @@ EARLIER: dict[ReadyKey, dict[str, EarlierPanel]] = {
         ),
     },
 }
+
+
+class EarlierVariable(NamedTuple):
+    """A view variable as it was at an earlier ref: what tells it apart, and its source's type."""
+
+    name: str
+    label: str
+    label_name: str
+    match: str
+    source: str
+
+
+# The variables each view had at `monitoring-v0.1.0-alpha.1` and `969dcbc`, generated the same
+# way as `EARLIER` (each ref's own `build_ready_made`, every kind, Loki and label set). A copy's
+# variable that is one of these, unchanged, is the view's: an update replaces it with the view's
+# current one (Node health named its node variable `instance` at alpha.1, `node` since).
+EARLIER_VARIABLES: dict[ReadyKey, frozenset[EarlierVariable]] = {
+    "nodes": frozenset(
+        {
+            EarlierVariable("instance", "Node", "instance", "node_uname_info", "prometheus"),
+            EarlierVariable("node", "Node", "nodename", "node_uname_info", "prometheus"),
+        }
+    ),
+    "namespaces": frozenset(
+        {
+            EarlierVariable(
+                "namespace", "Namespace", "namespace", "kube_namespace_status_phase", "prometheus"
+            ),
+        }
+    ),
+    "workloads": frozenset(
+        {
+            EarlierVariable(
+                "namespace", "Namespace", "namespace", "kube_namespace_status_phase", "prometheus"
+            ),
+        }
+    ),
+    "pods": frozenset(
+        {
+            EarlierVariable(
+                "namespace", "Namespace", "namespace", "kube_namespace_status_phase", "prometheus"
+            ),
+            EarlierVariable(
+                "pod", "Pod", "pod", 'kube_pod_info{namespace=~"$namespace"}', "prometheus"
+            ),
+        }
+    ),
+}

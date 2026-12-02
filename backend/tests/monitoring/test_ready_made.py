@@ -618,7 +618,9 @@ NAMESPACE_VARIABLE = {
 
 
 def test_logs_overview_constants():
-    assert SKIP_LOKI_QUERY_LOGS == '!~ "query_hash=|query_type=|get or create table"'
+    assert SKIP_LOKI_QUERY_LOGS == (
+        '!~ "query_hash=|query_type=|caller=roundtrip.go|get or create table"'
+    )
     assert ERROR_LEVELS == "(?i)(error|err|fatal|critical|crit)"
     assert ISSUE_LEVELS == "(?i)(error|err|fatal|critical|crit|warn|warning)"
     assert ERROR_TEXT == (
@@ -626,8 +628,8 @@ def test_logs_overview_constants():
     )
     assert WARN_TEXT == r'|~ `(?i)\b(level|lvl|severity)"?\s*[=:]\s*"?(warn|warning)\b`'
     assert SKIPPED_DESCRIPTION == (
-        "The newest lines, without lines that contain query_hash=, query_type= or get or "
-        "create table (Loki's own query logs)."
+        "The newest lines, without lines that contain query_hash=, query_type=, "
+        "caller=roundtrip.go or get or create table (Loki's own query logs)."
     )
     assert DESCRIPTIONS["logs"] == (
         "Recent lines, log lines per second, errors and warnings, the noisiest streams and "
@@ -776,10 +778,18 @@ def test_loki_query_logs_are_left_out_and_say_so():
             assert panel["queries"][0]["expr"].endswith(SKIP_LOKI_QUERY_LOGS)
             assert panel["description"] == SKIPPED_DESCRIPTION
     # The filter leaves out Loki's own lines about a query, and nothing else.
-    skipped = re.compile("query_hash=|query_type=|get or create table")
+    skipped = re.compile(SKIP_LOKI_QUERY_LOGS.removeprefix('!~ "').removesuffix('"'))
     own = 'level=info caller=metrics.go msg="query" query="{level=\\"error\\"}" query_hash=1'
     assert skipped.search(own)
+    # Loki's lines about the label reads it serves carry neither query_hash= nor query_type=.
+    labels = (
+        "level=info ts=2026-11-30T09:12:01.123Z caller=roundtrip.go:415 org_id=fake "
+        'msg="executing query" type=labels label=k8s_namespace_name length=1h0m0s '
+        'query={level="error"}'
+    )
+    assert skipped.search(labels)
     assert not skipped.search('level=info msg="served" query="/items?page=2"')
+    assert not skipped.search('level=info msg="executing query" db=orders')
 
 
 def test_logs_overview_groups_by_what_the_loki_has():

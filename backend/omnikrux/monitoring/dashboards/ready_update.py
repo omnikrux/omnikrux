@@ -36,7 +36,11 @@ from omnikrux.monitoring.dashboards.prometheus_pick import (
     pick_prometheus,
     read_prometheus_links,
 )
-from omnikrux.monitoring.dashboards.ready_history import EARLIER
+from omnikrux.monitoring.dashboards.ready_history import (
+    EARLIER,
+    EARLIER_VARIABLES,
+    EarlierVariable,
+)
 from omnikrux.monitoring.dashboards.ready_made import (
     LOKI_VIEWS,
     PROMETHEUS_VIEWS,
@@ -317,13 +321,91 @@ def _fresh_id(taken: set[str]) -> str:
     return f"p-{n}"
 
 
+def _variable_shape(variable: dict) -> EarlierVariable:
+    source = variable.get("source")
+    return EarlierVariable(
+        str(variable.get("name")),
+        str(variable.get("label")),
+        str(variable.get("labelName")),
+        str(variable.get("match")),
+        str(source.get("type") if isinstance(source, dict) else None),
+    )
+
+
+def _view_variables(
+    doc: dict, view: dict, from_view: set[str], earlier: frozenset[EarlierVariable]
+) -> list[dict]:
+    """`doc`'s variables with the view's own brought up to date. A variable is the view's when
+    it is, unchanged, one the view has or had (`earlier`); the user's (added, or changed in its
+    label, label name, match or source type) stays as it is. The view's own is replaced by the
+    view's current variable of the same name, else of the same label and source type (renamed
+    since: Node health's `instance` is `node` now), in its place; one the view no longer has
+    goes. A renamed or dropped variable that something the update keeps still reads (a panel the
+    user added, another variable of theirs) stays: its values are another label's, so rewriting
+    `$old` there would change what that panel shows."""
+    variables = [v for v in doc.get("variables", []) if isinstance(v, dict)]
+    now = [v for v in view.get("variables", []) if isinstance(v, dict)]
+    known = earlier | {_variable_shape(v) for v in now}
+    by_name = {v["name"]: v for v in now}
+    kept_uses: set[str] = set()
+    for panel in doc.get("panels", []):
+        if panel.get("id") in from_view:
+            continue
+        kept_uses.update(variables_used(panel.get("title") or ""))
+        for query in panel.get("queries", []):
+            kept_uses.update(variables_used(query.get("expr") or ""))
+    for variable in variables:
+        if _variable_shape(variable) not in known:
+            kept_uses.update(variables_used(variable.get("match") or ""))
+    names = {v.get("name") for v in variables}
+    out: list[dict] = []
+    for variable in variables:
+        shape = _variable_shape(variable)
+        if shape not in known:
+            out.append(variable)
+            continue
+        successor = by_name.get(shape.name)
+        if successor is None:
+            same = [
+                v
+                for v in now
+                if v.get("label") == shape.label and _variable_shape(v).source == shape.source
+            ]
+            successor = same[0] if len(same) == 1 else None
+        if successor is not None and successor["name"] == shape.name:
+            out.append(
+                variable if _variable_shape(successor) == shape else _successor(variable, successor)
+            )
+        elif shape.name in kept_uses:
+            out.append(variable)
+        elif successor is not None and successor["name"] not in names:
+            out.append(_successor(variable, successor))
+            names.add(successor["name"])
+    return out
+
+
+def _successor(variable: dict, successor: dict) -> dict:
+    """The view's current variable in place of the copy's, keeping the source the copy picked."""
+    new = copy.deepcopy(successor)
+    source = variable.get("source")
+    if isinstance(source, dict) and source.get("type") == new["source"]["type"]:
+        new["source"]["id"] = source.get("id")
+    return new
+
+
 def merge_update(
-    spec: dict, view: dict, panels: dict[str, str], *, linked: frozenset[str]
+    spec: dict,
+    view: dict,
+    panels: dict[str, str],
+    *,
+    linked: frozenset[str],
+    earlier: frozenset[EarlierVariable] = frozenset(),
 ) -> tuple[dict, dict[str, str]]:
     """`spec` (the copy) with `view`'s newer panels merged in, and the panel map that results.
 
-    Kept: the copy's title, description, time, refresh, every variable and every panel the user
-    added (not in `panels`). A view panel in `panels` whose copy panel still exists takes the
+    Kept: the copy's title, description, time, refresh, every variable of the user's
+    (`_view_variables` brings the view's own up to date, `earlier` naming what they were) and
+    every panel the user added (not in `panels`). A view panel in `panels` whose copy panel still exists takes the
     view's type, title, queries, options and description (`_replaced`); one the user removed
     stays removed (and stays in the map, so a later update doesn't bring it back); one the newer
     view no longer has is removed. A view panel not in the map is added below the others (as the
@@ -355,9 +437,10 @@ def merge_update(
             merged.append(new)
             mapped[panel["id"]] = new["id"]
     out["panels"] = merged
+    from_view = set(mapped.values())
+    out["variables"] = _view_variables(out, view, from_view, earlier)
 
     # The variables the view's panels use here (and the variables those use), by name.
-    from_view = set(mapped.values())
     needed: set[str] = set()
     for panel in merged:
         if panel["id"] in from_view:
@@ -424,7 +507,13 @@ async def ready_update_for(
         theirs = await fill_prometheus_ids(
             services, found.project, found.configs, theirs, ready_key=found.key, links=known
         )
-    merged, panels = merge_update(record.spec, theirs, found.panels, linked=linked)
+    merged, panels = merge_update(
+        record.spec,
+        theirs,
+        found.panels,
+        linked=linked,
+        earlier=EARLIER_VARIABLES.get(found.key, frozenset()),
+    )
     merged = adapt_sources(merged, owner_kind=owner, linked_source_ids=linked)
     if owner == "project":
         # A variable the copy keeps with a null id reads what a read proved holds its metrics

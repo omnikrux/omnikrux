@@ -1441,7 +1441,8 @@ def crash_looping(namespace: str) -> list[str]:
         "-n",
         namespace,
         "-o",
-        "jsonpath={range .items[*]}{.metadata.name}={.status.containerStatuses[*].state.waiting.reason}{'\n'}{end}",
+        # kubectl reads the two characters \ and n inside its quotes as a new line.
+        r"jsonpath={range .items[*]}{.metadata.name}={.status.containerStatuses[*].state.waiting.reason}{'\n'}{end}",
     )
     return [line.split("=")[0] for line in text.splitlines() if "CrashLoopBackOff" in line]
 
