@@ -346,6 +346,30 @@ async def test_a_tool_failure_is_a_tool_error(monitoring_app, fake_prometheus, l
     assert (status, code) == (502, "tool_error")
 
 
+@pytest.mark.parametrize("status", [502, 503])
+async def test_a_tool_that_falls_over_says_the_query_was_likely_too_big(
+    monitoring_app, linked_project, status
+):
+    from omnikrux.monitoring.query.run import QueryError, crashed
+    from omnikrux.monitoring.sources.connector import QueryRejected, status_message
+
+    broke = crashed("Shop", QueryRejected("tool_error", status_message("Shop", status), 502))
+    assert isinstance(broke, QueryError)
+    assert (broke.status, broke.code) == (502, "too_large")
+    assert broke.message.startswith(f"Shop stopped answering during this query (HTTP {status}).")
+    assert "likely too big" in broke.message
+    dropped = crashed(
+        "Shop", SourceUnreachable("unreachable", messages.DROPPED.format(name="Shop"))
+    )
+    assert dropped is not None and "(the connection broke)" in dropped.message
+    # Anything else keeps its own words.
+    assert crashed("Shop", QueryRejected("tool_error", status_message("Shop", 500), 502)) is None
+    assert (
+        crashed("Shop", SourceUnreachable("unreachable", messages.REFUSED.format(name="Shop")))
+        is None
+    )
+
+
 @pytest.mark.parametrize(
     ("code", "status", "answer"),
     [

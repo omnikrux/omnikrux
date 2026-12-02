@@ -402,6 +402,7 @@ async def test_panel_rules_are_changed_on_their_panel(monitoring_app, linked_pro
         "dashboard_title": "Latency",
         "panel_id": "p-1",
         "panel_title": "p95",
+        "added_query": None,
     }
     words = 'This rule belongs to the panel "p95" on "Latency". Change it there.'
     put = await http.put(f"{RULES}/{rule.id}", json=rule_body(pid) | {"base_version": 1})
@@ -426,6 +427,8 @@ async def test_pause_is_for_omnikrux_rules_only(monitoring_app, linked_project):
     assert paused.status_code == 200, paused.text
     assert paused.json()["paused"] is True and paused.json()["state"] == "paused"
     assert paused.json()["targets"][0]["state"] == "paused"
+    # Paused since the pause, like the rule.
+    assert paused.json()["targets"][0]["state_since"] == paused.json()["updated_at"]
     assert await alerts.due_targets(datetime.now(UTC) + timedelta(days=1)) == []
 
     resumed = await http.post(f"{RULES}/{rule['id']}/resume")

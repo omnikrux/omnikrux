@@ -47,6 +47,11 @@ type FieldKey = "name" | "username" | "host" | "port" | "from_address" | "to" | 
 /** The server's words about an address a webhook is sent to: said under that address's field. */
 export const SLACK_ADDRESS = "Use a Slack webhook address that starts with https://hooks.slack.com/.";
 const ADDRESS_WORDS: readonly string[] = [SLACK_ADDRESS, "Use an http or https address.", "Use an address without a user name or password in it."];
+/** The server's words about an email address: said under the field they name. */
+const EMAIL_WORDS: Readonly<Record<string, FieldKey>> = {
+  "The From address isn't valid. Use an address like alerts@example.test.": "from_address",
+  "A To address isn't valid. Use addresses like ops@example.test.": "to",
+};
 /** The address secret of each type that sends to one. */
 const ADDRESS_SECRET: Partial<Record<ContactPointType, string>> = { slack: "webhook_url", teams: "webhook_url", webhook: "url" };
 
@@ -146,12 +151,21 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
     return { body: { name, type, settings, secrets: sent }, patch: { name, settings, secrets: sent } };
   };
 
+  /** The email field the server's words are about (From or To), when it is on the form. */
+  const emailField = (err: unknown): FieldKey | null => {
+    const message = (err as AlertRequestError | null)?.message;
+    const key = typeof message === "string" && Object.hasOwn(EMAIL_WORDS, message) ? EMAIL_WORDS[message] : null;
+    return key && fields.current.has(key) ? key : null;
+  };
+
   const refused = (err: unknown) => {
     const e = err as AlertRequestError;
+    const email = emailField(err);
     const secret = e.field && e.field.startsWith("secrets.") ? (e.field as FieldKey) : null;
     const address = ADDRESS_SECRET[type];
     if (secret && fields.current.has(secret)) fail(secret, e.message);
     else if (address && ADDRESS_WORDS.includes(e.message) && fields.current.has(`secrets.${address}`)) fail(`secrets.${address}`, e.message);
+    else if (email) fail(email, e.message);
     else if (e.status === 409) fail("name", e.message); // the only conflict a save can answer is a name already taken
     else setFormError(failure(err, "try again"));
   };
@@ -206,7 +220,9 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
       setResult({ ok: out.ok, text: out.message });
       await refresh();
     } catch (err) {
-      setResult({ ok: false, text: failure(err, "test again") });
+      const email = emailField(err);
+      if (email) fail(email, (err as AlertRequestError).message);
+      else setResult({ ok: false, text: failure(err, "test again") });
     } finally {
       setTesting(false);
     }

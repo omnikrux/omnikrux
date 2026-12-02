@@ -52,8 +52,9 @@ export type ExploreRunState = {
   shown: ExploreOutcome;
   /** The text the last run read. */
   expr: string | null;
-  /** For `failed`: the tool didn't answer (`unreachable`) or refused the request (`error`). */
-  failure: "unreachable" | "error" | null;
+  /** For `failed`: the tool didn't answer (`unreachable`), the query was too big for it (`big`:
+   * its answer too large, or the tool fell over on it), or it refused the request (`error`). */
+  failure: "unreachable" | "error" | "big" | null;
   /** The last answered run's aligned range and step (the chart's axis; the recommendations' step). */
   range: Range | null;
   step: number | null;
@@ -84,6 +85,8 @@ export interface ExploreRunInput {
   timeText?: string;
   /** False for a log query (its lines are the result): nothing runs and the state stays idle. */
   enabled?: boolean;
+  /** True for a query that may be very large (`broadSelector`): it runs only on request, never as typed. */
+  manual?: boolean;
 }
 
 const INITIAL: ExploreRunState = {
@@ -116,6 +119,9 @@ export function explorePanel(id: string, expr: string, source: Pick<LinkOut, "so
   };
   return panel;
 }
+
+const failureOf = (code: string): ExploreRunState["failure"] =>
+  code === "too_large" ? "big" : UNREACHABLE.has(code as QueryErrorCode) ? "unreachable" : "error";
 
 const isAbort = (err: unknown) => err instanceof DOMException && err.name === "AbortError";
 
@@ -173,7 +179,7 @@ export function useExploreRun(input: ExploreRunInput): { run(now?: boolean): voi
         const message = first?.error?.message || NO_ANSWER;
         if (INVALID.has(code)) invalid(first?.error?.message || REFUSED_RUN);
         // A failure replaces the chart for good: a later typo never brings back what came before it.
-        else end({ status: "failed", shown: "failed", data: null, lastGood: null, message, failure: UNREACHABLE.has(code) ? "unreachable" : "error", tookMs: null, request: null });
+        else end({ status: "failed", shown: "failed", data: null, lastGood: null, message, failure: failureOf(code), tookMs: null, request: null });
         return;
       }
       const data = mergePanelResults(panel, run, results, "project");
@@ -187,7 +193,7 @@ export function useExploreRun(input: ExploreRunInput): { run(now?: boolean): voi
       if (INVALID.has(code)) { invalid((err as Error).message || REFUSED_RUN); return; }
       end({
         status: "failed", shown: "failed", data: null, lastGood: null, message: failure(err, "try again") || NO_ANSWER,
-        failure: UNREACHABLE.has(code as QueryErrorCode) ? "unreachable" : "error", tookMs: null, request: null,
+        failure: failureOf(code), tookMs: null, request: null,
       });
     } finally {
       if (controller.current === ctl) controller.current = null;
@@ -207,6 +213,7 @@ export function useExploreRun(input: ExploreRunInput): { run(now?: boolean): voi
   }
 
   const enabled = input.enabled ?? true;
+  const manual = input.manual ?? false;
   const key = JSON.stringify([
     input.project?.id ?? null, input.source?.source_id ?? null, input.source?.source_type ?? null,
     input.expr, input.range.start, input.range.end, input.kind, input.panelId ?? null,
@@ -238,10 +245,15 @@ export function useExploreRun(input: ExploreRunInput): { run(now?: boolean): voi
       return;
     }
     runIds.current++;
+    if (manual && refuseText(latest.current.expr) === null) {
+      // Waits for an explicit run (a text that can't run still says so at once): nothing is on its way, and the last outcome stays as it was.
+      setState((s) => (s.status === s.shown ? s : { ...s, status: s.shown }));
+      return;
+    }
     setState((s) => (s.status === "waiting" ? s : { ...s, status: "waiting" }));
     const timer = setTimeout(() => void fire(), EXPLORE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [key, nonce, fire, enabled]);
+  }, [key, nonce, fire, enabled, manual]);
 
   useEffect(() => () => {
     controller.current?.abort();

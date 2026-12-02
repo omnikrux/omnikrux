@@ -15,6 +15,9 @@ export const attachTitle = (name: string) => `Attach "${name}" to a panel`;
 export const attachedWords = (panel: string) => `Attached. The rule now lives on the panel "${panel}".`;
 export const NO_DASHBOARDS = "There are no dashboards here yet. Make one, then attach the rule to one of its panels.";
 export const NO_PANEL = "No panel on this dashboard can take this alert.";
+export const ATTACH_WORDS =
+  "The rule's query is added to the panel (unless the panel already has it), and the dashboard saves a new version with the rule as the panel's alert. Deleting the rule later takes that added query off again, if it is unchanged.";
+const PICK_BOARD = "Pick a dashboard";
 
 const panelName = (p: PanelSpec) => p.title.trim() || "Untitled panel";
 
@@ -33,6 +36,8 @@ export function AttachDialog({ rule, restoreFocusTo, onCancel, onAttached }: {
 }) {
   const id = useId();
   const go = useRef<HTMLButtonElement>(null);
+  const pick = useRef<HTMLSelectElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const boards = useOwnerDashboards({ kind: rule.scope.kind, id: rule.scope.id });
   const [boardId, setBoardId] = useState<string | null>(null);
   const [panelId, setPanelId] = useState<string | null>(null);
@@ -40,7 +45,8 @@ export function AttachDialog({ rule, restoreFocusTo, onCancel, onAttached }: {
   const [error, setError] = useState<string | null>(null);
 
   const list = boards.data ?? [];
-  const chosenBoard = boardId ?? list[0]?.id ?? null;
+  // Nothing is chosen for the user: a dashboard is picked on purpose.
+  const chosenBoard = boardId;
   const board = useQuery<DashboardOut, DashboardRequestError>({
     queryKey: dashboardKey(chosenBoard ?? ""), queryFn: ({ signal }) => getDashboard(chosenBoard as string, signal),
     enabled: chosenBoard !== null, retry: false,
@@ -50,12 +56,17 @@ export function AttachDialog({ rule, restoreFocusTo, onCancel, onAttached }: {
   const chosenPanel = panelId !== null && panels.some((p) => p.id === panelId && panelRefusal(p) === null) ? panelId : firstOpen;
   const ready = !busy && board.data !== undefined && chosenPanel !== null;
 
-  // Back from an attach that didn't go through: the keyboard returns to Attach.
-  useEffect(() => { if (!busy) go.current?.focus(); }, [busy]);
+  // Once the dashboards are listed the keyboard starts on the Dashboard picker (Cancel when there
+  // is none); back from an attach that didn't go through, it returns to Attach.
+  const loaded = boards.data !== undefined || boards.isError;
+  useEffect(() => { if (loaded) (pick.current ?? cancel.current)?.focus(); }, [loaded]);
+  const tried = useRef(false);
+  useEffect(() => { if (!busy && tried.current) go.current?.focus(); }, [busy]);
 
   const attach = async () => {
     if (!ready || !board.data || chosenPanel === null) return;
     const panel = panels.find((p) => p.id === chosenPanel)!;
+    tried.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -79,14 +90,16 @@ export function AttachDialog({ rule, restoreFocusTo, onCancel, onAttached }: {
       <div className={s.fields}>
         <div className={s.field}>
           <label htmlFor={`${id}-d`} className={s.label}>Dashboard</label>
-          <select id={`${id}-d`} className={s.input} value={chosenBoard ?? ""} disabled={busy}
-            onChange={(e) => { setBoardId(e.target.value); setPanelId(null); setError(null); }}>
+          <select ref={pick} id={`${id}-d`} className={s.input} value={chosenBoard ?? ""} disabled={busy}
+            onChange={(e) => { setBoardId(e.target.value || null); setPanelId(null); setError(null); }}>
+            {chosenBoard === null && <option value="">{PICK_BOARD}</option>}
             {list.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
           </select>
         </div>
         <div className={s.field}>
           <label htmlFor={`${id}-p`} className={s.label}>Panel</label>
-          {board.isError ? <p className={s.fieldError}>{failure(board.error, "try again")}</p>
+          {chosenBoard === null ? <p className={s.help}>Pick a dashboard first.</p>
+            : board.isError ? <p className={s.fieldError}>{failure(board.error, "try again")}</p>
             : board.data?.id !== chosenBoard ? <p className={s.help} role="status">Loading…</p>
             : (
               <>
@@ -107,14 +120,14 @@ export function AttachDialog({ rule, restoreFocusTo, onCancel, onAttached }: {
   }
 
   return (
-    <DialogShell provider="monitoring" role="dialog" busy={busy} onCancel={onCancel} onConfirm={() => void attach()} first={go}
+    <DialogShell provider="monitoring" role="dialog" busy={busy} onCancel={onCancel} onConfirm={() => void attach()} first={pick}
       restoreFocusTo={restoreFocusTo} labelledBy={`${id}-t`} className={s.dialog}>
       <h2 id={`${id}-t`} className={s.dialogTitle}>{attachTitle(rule.name)}</h2>
-      <p className={s.dialogBody}>The dashboard saves a new version with the rule as its panel's alert.</p>
+      <p className={s.dialogBody}>{ATTACH_WORDS}</p>
       {body}
       {error && <p className={s.formError} role="alert">{error}</p>}
       <div className={s.dialogActions}>
-        <button type="button" className={s.secondary} aria-disabled={busy || undefined} onClick={() => { if (!busy) onCancel(); }}>Cancel</button>
+        <button ref={cancel} type="button" className={s.secondary} aria-disabled={busy || undefined} onClick={() => { if (!busy) onCancel(); }}>Cancel</button>
         <button ref={go} type="button" className={s.primary} aria-disabled={!ready || undefined} aria-keyshortcuts="Control+Enter"
           onClick={() => void attach()}>
           Attach

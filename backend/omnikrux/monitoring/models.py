@@ -195,6 +195,8 @@ class AlertRuleRow(Base):
     origin: Mapped[str] = mapped_column(String)  # page or panel
     dashboard_id: Mapped[str | None] = mapped_column(String)
     panel_id: Mapped[str | None] = mapped_column(String)
+    # JSON {ref, source, expr}: the query attaching added to the panel (taken off with the rule).
+    added_query: Mapped[str | None] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

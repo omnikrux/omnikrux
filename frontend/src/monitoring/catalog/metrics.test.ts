@@ -38,7 +38,7 @@ describe("browseMetrics", () => {
     ));
     expect(Object.fromEntries(list.map((m) => [m.name, [m.kind, m.typeLabel]]))).toEqual({
       a_total: ["counter", "counter"], b_total: ["gauge", "gauge"], c: ["counter", "counter"],
-      d: ["unknown", "—"], e_info: ["unknown", "—"], f: ["unknown", "—"],
+      d: ["unknown", "untyped"], e_info: ["unknown", "untyped"], f: ["unknown", "untyped"],
     });
     expect(list.find((m) => m.name === "f")?.series).toBe(0);
   });

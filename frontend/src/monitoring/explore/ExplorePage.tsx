@@ -35,6 +35,7 @@ import { keyboardIsFree } from "../pages/Gone";
 import { equalMonitoringView, type ExploreView, type MonitoringView } from "../shell/tabState";
 import { DEFAULT_EXPLORE_TIME, defaultExploreProject, defaultExploreSource, exploreTime } from "./exploreDefaults";
 import { AddToDashboard, type Added } from "./AddToDashboardDialog";
+import { BROAD_QUERY, broadSelector } from "./broadQuery";
 import { BrowseList } from "./BrowseList";
 import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder } from "./builderState";
 import { LabelChips } from "./LabelChips";
@@ -43,7 +44,7 @@ import { linkedLogSelector, logMarks } from "./logLinks";
 import { FAILED_TITLE, MetaLine, NO_SUCH_METRIC, QueryBar } from "./QueryBar";
 import { Trail, trailKey } from "./Trail";
 import { heldWords, languageOf, textLanguage, useLanguageHold, type Language } from "./languageHold";
-import { clearTrail, pushTrail, readTrail, TRAIL_SHOWN, type TrailEntry } from "./trailStore";
+import { clearTrail, pushTrail, readTrail, TRAIL_SHOWN, type TrailChips, type TrailEntry } from "./trailStore";
 import { EXPLORE_DEBOUNCE_MS, explorePanel, linesKey, useExploreRun, useLinesRun } from "./useExploreRun";
 import s from "./ExplorePage.module.css";
 
@@ -149,8 +150,11 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   );
   const panelId = `explore:${tabId}`;
   // A log query has no chart: only its lines run (below), and this run stays idle.
+  // A PromQL selector without a metric name may read every series the tool has: it runs only on request.
+  const broad = language === "PromQL" && kind === "metrics" && !holding && broadSelector(expr);
   const { run, state } = useExploreRun({
     project: projectOut, source, expr, range, kind, panelId, timeText: timeLabel(time), enabled: kind !== "logs" && !holding,
+    manual: broad,
   });
   const runNow = useCallback(() => { setTick((n) => n + 1); run(true); }, [run]);
 
@@ -189,8 +193,12 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   // Each entry keeps its source's name and kind, so a chip can still say where it ran (and in
   // which language) once the project no longer links that source.
   const projectLinks = projectOut?.links;
-  const record = useCallback((entry: Omit<TrailEntry, "at">) => {
-    if (!project || entry.expr.trim() === "") return;
+  // The chips that wrote the text in the field (set below, each render): kept with that text.
+  const chipsNow = useRef<{ expr: string; chips: TrailChips } | null>(null);
+  const record = useCallback((given: Omit<TrailEntry, "at">) => {
+    if (!project || given.expr.trim() === "") return;
+    const now = chipsNow.current;
+    const entry = given.chips || now?.expr !== given.expr ? given : { ...given, chips: now.chips };
     const link = projectLinks?.find((l) => l.source_id === entry.sourceId && isQueryable(l.source_type));
     const named = link && (link.source_type === "prometheus" || link.source_type === "loki")
       ? { sourceName: link.source_name, sourceType: link.source_type }
@@ -219,13 +227,8 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
       record(entry);
       // It comes with its own source, so it fits: never held.
       languageHold.bring(entry.expr);
-      if (other) {
-        // Another source has another list.
-        setSourceId(other.source_id);
-        setBuilder(EMPTY_BUILDER);
-      } else {
-        followText(entry.expr);
-      }
+      if (other) setSourceId(other.source_id);
+      bringChips(entry, !other);
       runNow();
       return;
     }
@@ -375,6 +378,18 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     }
     runNow();
   };
+  // A pick from the trail brings back the chips that wrote it (and with them its linked logs). A
+  // text no chips wrote clears them (unless they write it now): nothing was edited by hand.
+  function bringChips(entry: TrailEntry, sameList: boolean) {
+    const c = entry.chips;
+    if (c) {
+      setBuilder({ metric: c.metric, stream: c.stream, split: c.split, only: c.only, detached: false });
+      setLogsText(c.logs ?? null);
+      setPickSeq((n) => n + 1);
+    } else if (!sameList || !isAttached(builder, entry.expr, metrics, streams)) {
+      setBuilder(EMPTY_BUILDER);
+    }
+  }
   // The chips follow the text: a hand edit detaches them, and their own query typed again attaches them.
   function followText(text: string) {
     setBuilder((b) => {
@@ -400,6 +415,8 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     ? { projectId: project, sourceId: source.source_id, metric: pickedMetric, start: labelRange.start, end: labelRange.end }
     : null;
   const known = builder.stream ? Object.fromEntries(streams.map((st) => [st.name, st.values])) : null;
+  // Logs: values that go with the chosen ones are read from the source, like the metrics' (R7).
+  const readLogs = project && source && builder.stream ? { projectId: project, sourceId: source.source_id, start: labelRange.start, end: labelRange.end } : null;
 
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -524,6 +541,9 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     : state.shown === "invalid" && state.expr === expr;
   const canAdd = source !== null && expr.trim() !== "" && runnable(expr) && !refusedNow && !holding;
   const builderWrote = builderActive(builder) && !builder.detached;
+  chipsNow.current = builderWrote
+    ? { expr, chips: { metric: builder.metric, stream: builder.stream, split: builder.split, only: builder.only, ...(logsText ? { logs: logsText } : {}) } }
+    : null;
   const panelKind = kind;
   const defaultPanelTitle = (() => {
     if (panelKind === "logs") return `Logs from ${logSelector(expr) ?? expr.trim()}`.slice(0, 120);
@@ -741,10 +761,15 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
           <div className={s.card}>
             <QueryBar ref={queryField} expr={expr} language={language} onChange={onType} onRun={runExplicitly} onLeave={leaveQuery} />
             {chipsShown && (
-              <LabelChips key={pickSeq} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read}
+              <LabelChips key={pickSeq} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
                 onSplit={(label, keyed) => applyBuilder({ type: "split", label }, keyed)}
                 onOnly={(label, value, keyed) => applyBuilder({ type: "only", label, value }, keyed)} />
             )}
+            {/* Always there (empty while the query names its metric), so the warning is read when it comes. */}
+            <div className={broad ? s.held : undefined} data-explore-broad="">
+              <p className={s.heldText} role="status">{broad ? BROAD_QUERY : ""}</p>
+              {broad && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
+            </div>
             <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
             {/* The live region is always there (empty while nothing is held), so the note is read when it comes. */}
             <div className={heldNote ? s.held : undefined} data-explore-held="">

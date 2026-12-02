@@ -412,9 +412,9 @@ def email_body(**settings) -> dict:
     [
         (email_body(to=[]), "Add at least one address to send to."),
         (email_body(to=None), "Add at least one address to send to."),
-        (email_body(to=["not-an-address"]), "Use addresses like ops@example.test."),
-        (email_body(to=["Ops <ops@example.test>"]), "Use addresses like ops@example.test."),
-        (email_body(from_address="nobody"), "Use addresses like ops@example.test."),
+        (email_body(to=["not-an-address"]), types_module.TO_RULE),
+        (email_body(to=["Ops <ops@example.test>"]), types_module.TO_RULE),
+        (email_body(from_address="nobody"), types_module.FROM_RULE),
         (email_body(port=0), "Use a port from 1 to 65535."),
         (email_body(port=65536), "Use a port from 1 to 65535."),
         (email_body(port="25"), "Use a port from 1 to 65535."),

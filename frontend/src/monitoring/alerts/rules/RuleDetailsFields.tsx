@@ -5,7 +5,8 @@
 // review of that Alertmanager's contact points).
 
 import { useId, type Ref } from "react";
-import type { CapabilityOut, ChannelsOut, ContactPointOut, Engine, Severity } from "../api";
+import type { CapabilityOut, ChannelsOut, ContactPointOut, Engine, Of, Severity } from "../api";
+import { messageLabels } from "../ruleExpr";
 import s from "./RuleForm.module.css";
 
 export interface DetailsValue {
@@ -25,6 +26,15 @@ export const ANYWHERE = "Wherever its Alertmanager sends it";
 export const INSTALLED_ALL_HELP =
   "These contact points are sent from the Alertmanager OmniKrux installed; saving asks you to review that change.";
 export const INSTALLED_SOME_HELP = "Contact points apply where OmniKrux installed the tools; the channel applies to the Prometheus you run.";
+
+/** Said under Message when the rule checks the total and the message places labels: the sum has none. */
+export function lostLabelsWords(of: Of, message: string): string | null {
+  const lost = of === "total" ? messageLabels(message) : [];
+  if (lost.length === 0) return null;
+  const names = lost.map((l) => `{{${l}}}`);
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `The total has no labels, so ${list} will be blank in the notification. Use {{value}}, or check each series instead.`;
+}
 
 /** Whether the tools a rule runs in were installed by OmniKrux: in every project it runs in, some, or none. */
 export type Installed = "all" | "some" | "none";
@@ -64,10 +74,12 @@ export interface RuleDetailsFieldsProps {
    * contact points instead of a channel; `some`: both; `none` (the default): a channel.
    */
   installed?: Installed;
+  /** What the rule checks: with the total, labels the message places are warned about. */
+  of?: Of;
 }
 
 export function RuleDetailsFields({
-  value, contactPoints, channels, onChange, onAddContactPoint, errors = {}, refs = {}, notifyNote, installed = "none",
+  value, contactPoints, channels, onChange, onAddContactPoint, errors = {}, refs = {}, notifyNote, installed = "none", of = "each",
 }: RuleDetailsFieldsProps) {
   const id = useId();
   const set = (patch: Partial<DetailsValue>) => onChange({ ...value, ...patch });
@@ -83,6 +95,7 @@ export function RuleDetailsFields({
   const tool = value.engine === "tool";
   const showNotify = !tool || installed !== "none";
   const showChannel = tool && installed !== "all";
+  const lost = lostLabelsWords(of, value.message);
   const installedHelp = !tool ? null : installed === "all" ? INSTALLED_ALL_HELP : installed === "some" ? INSTALLED_SOME_HELP : null;
 
   return (
@@ -167,9 +180,10 @@ export function RuleDetailsFields({
         <label htmlFor={`${id}-message`} className={s.label}>Message</label>
         <input ref={refs.message} id={`${id}-message`} className={s.input} type="text" autoComplete="off" spellCheck={false}
           placeholder={MESSAGE_PLACEHOLDER} value={value.message}
-          aria-invalid={err("message") ? true : undefined} aria-describedby={described("message", `${id}-message-h`)}
+          aria-invalid={err("message") ? true : undefined} aria-describedby={described("message", lost ? `${id}-message-h ${id}-message-w` : `${id}-message-h`)}
           onChange={(e) => set({ message: e.target.value })} />
         <p id={`${id}-message-h`} className={s.help}>{MESSAGE_HELP}</p>
+        {lost && <p id={`${id}-message-w`} className={s.fieldWarn} data-message-warning="">{lost}</p>}
         {err("message") && <p id={`${id}-message-e`} className={s.fieldError}>{err("message")}</p>}
       </div>
     </div>

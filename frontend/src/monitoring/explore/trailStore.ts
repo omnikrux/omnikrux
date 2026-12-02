@@ -10,10 +10,33 @@ export const TRAIL_SHOWN = 8;
 const MAX_TEXT = 10000;
 
 /**
+ * The chips that wrote a query (the builder's metric or stream, split and Only values), and the
+ * Logs field's own text if one was typed: picking the entry brings them back with the query.
+ */
+export type TrailChips = { metric: string | null; stream: boolean; split: string | null; only: Record<string, string>; logs?: string };
+
+/**
  * One kept query. `sourceName` and `sourceType` are the source it ran on, as they were then: a chip
  * can still name it, and its language is known, once the project no longer links that source.
  */
-export type TrailEntry = { expr: string; sourceId: string; at: number; sourceName?: string; sourceType?: "prometheus" | "loki" };
+export type TrailEntry = {
+  expr: string; sourceId: string; at: number; sourceName?: string; sourceType?: "prometheus" | "loki"; chips?: TrailChips;
+};
+
+const shortText = (v: unknown, max = 200): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
+
+/** Stored chips that read as chips; anything else is dropped (the entry is kept without them). */
+function readChips(x: unknown): TrailChips | null {
+  if (x === null || typeof x !== "object") return null;
+  const { metric, stream, split, only, logs } = x as Record<string, unknown>;
+  if (!(metric === null || shortText(metric)) || typeof stream !== "boolean" || !(split === null || shortText(split))) return null;
+  if (only === null || typeof only !== "object" || Array.isArray(only)) return null;
+  const pairs = Object.entries(only as Record<string, unknown>);
+  if (pairs.length > 20 || !pairs.every(([k, v]) => shortText(k) && typeof v === "string" && v.length <= 1000)) return null;
+  const out: TrailChips = { metric, stream, split, only: Object.fromEntries(pairs) as Record<string, string> };
+  if (shortText(logs, MAX_TEXT)) out.logs = logs;
+  return out;
+}
 
 const entry = (x: unknown): x is TrailEntry => {
   if (x === null || typeof x !== "object") return false;
@@ -28,6 +51,8 @@ function kept(x: TrailEntry): TrailEntry {
   const out: TrailEntry = { expr: x.expr, sourceId: x.sourceId, at: x.at };
   if (typeof x.sourceName === "string" && x.sourceName.length > 0 && x.sourceName.length <= 200) out.sourceName = x.sourceName;
   if (x.sourceType === "prometheus" || x.sourceType === "loki") out.sourceType = x.sourceType;
+  const chips = readChips(x.chips);
+  if (chips) out.chips = chips;
   return out;
 }
 

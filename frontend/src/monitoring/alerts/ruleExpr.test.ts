@@ -100,3 +100,17 @@ describe("rule expr", () => {
     expect(renderMessage("{{value}}", {}, Infinity)).toBe("–");
   });
 });
+
+describe("labels a message places", () => {
+  it("lists each label once, never value, and the total warns about them", async () => {
+    const { messageLabels } = await import("./ruleExpr");
+    const { lostLabelsWords } = await import("./rules/RuleDetailsFields");
+    expect(messageLabels("{{instance}} on {{pod}} is {{value}}, {{instance}}")).toEqual(["instance", "pod"]);
+    expect(lostLabelsWords("each", "{{instance}} is {{value}}")).toBeNull();
+    expect(lostLabelsWords("total", "up is {{value}}")).toBeNull();
+    expect(lostLabelsWords("total", "{{instance}} up is {{value}}")).toBe(
+      "The total has no labels, so {{instance}} will be blank in the notification. Use {{value}}, or check each series instead.",
+    );
+    expect(lostLabelsWords("total", "{{a}} {{b}} {{c}}")).toContain("{{a}}, {{b}} and {{c}} will be blank");
+  });
+});

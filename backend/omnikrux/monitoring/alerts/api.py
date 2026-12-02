@@ -321,6 +321,8 @@ class PanelLinkOut(BaseModel):
     dashboard_title: str
     panel_id: str
     panel_title: str
+    # The query attaching added to the panel, still as it was: it goes with the rule.
+    added_query: str | None = None
 
 
 class ScopeOut(BaseModel):
@@ -631,7 +633,10 @@ def _target_out(
         where=where(target),
         engine_note=target.engine_note,
         state=shown_state(target, rule),
-        state_since=target.state_since,
+        # A paused target is paused since the rule was (its stored state time is its own check's).
+        state_since=rule.updated_at
+        if shown_state(target, rule) == "paused"
+        else target.state_since,
         last_eval_at=target.last_eval_at,
         message=shown_message(target, rule, names.checks_on),
         eval_expr=target.eval_expr,
@@ -665,11 +670,13 @@ async def _panel_link(services: MonitoringServices, rule: RuleRecord) -> PanelLi
         None,
     )
     title = panel.get("title") if isinstance(panel, dict) else None
+    added = _added_query(panel, rule) if isinstance(panel, dict) else None
     return PanelLinkOut(
         dashboard_id=dashboard.id,
         dashboard_title=dashboard.title,
         panel_id=rule.panel_id,
         panel_title=title if isinstance(title, str) and title else PANEL_GONE_TITLE,
+        added_query=added.get("expr") if added is not None else None,
     )
 
 
@@ -1259,6 +1266,10 @@ async def _remove_panel_alert_locked(
                 await also(session)
             return
         panel["alert"] = None
+        # The query attaching added goes too, if nobody changed it since.
+        added = _added_query(panel, rule)
+        if added is not None:
+            panel["queries"] = [q for q in panel["queries"] if q is not added]
         owner_name = await _scope_name(services, board.owner_kind, board.owner_id)
         try:
             await save_document(request, board, owner_name, doc, also=also)
@@ -1431,10 +1442,25 @@ def _alert_of(rule: RuleRecord, ref: str) -> dict:
     }
 
 
-def _query_ref(doc: dict, panel: dict, rule: RuleRecord) -> str:
+def _added_query(panel: dict, rule: RuleRecord) -> dict | None:
+    """The panel's query that attaching the rule added, if it is still there exactly as added
+    (legend and hidden too) and another query stays shown (a panel never ends without one);
+    else None."""
+    added = rule.added_query
+    queries = panel.get("queries")
+    if added is None or not isinstance(queries, list):
+        return None
+    ref = added.get("ref")
+    query = next((q for q in queries if isinstance(q, dict) and q.get("ref") == ref), None)
+    shown = [q for q in queries if q is not query and isinstance(q, dict) and not q.get("hidden")]
+    return query if query == dict(added) and shown else None
+
+
+def _query_ref(doc: dict, panel: dict, rule: RuleRecord) -> tuple[str, dict | None]:
     """The ref of the panel's query that reads what the rule reads (the same source and the same
     text, as written or once its variables and built-ins are placed); else the rule's query is
-    added to the panel as the next free ref. RuleRefused when the panel has no room."""
+    added to the panel as the next free ref, and returned too. RuleRefused when the panel has no
+    room."""
     queries: list = panel.setdefault("queries", [])
     wanted = {"type": rule.source_type, "id": rule.source_id}
     defaults = variable_defaults(doc.get("variables", []))
@@ -1443,20 +1469,19 @@ def _query_ref(doc: dict, panel: dict, rule: RuleRecord) -> str:
             continue
         text = query.get("expr")
         if text == rule.expr:
-            return query["ref"]
+            return query["ref"], None
         try:
             if substitute(text, defaults, rule.condition.every_seconds) == rule.expr:
-                return query["ref"]
+                return query["ref"], None
         except (RuleExprError, TypeError):
             continue
     if len(queries) >= MAX_QUERIES:
         raise _invalid(QUERIES_FULL, "panel")
     used = {q.get("ref") for q in queries if isinstance(q, dict)}
     ref = next(c for c in string.ascii_uppercase if c not in used)
-    queries.append(
-        {"ref": ref, "source": dict(wanted), "expr": rule.expr, "legend": "", "hidden": False}
-    )
-    return ref
+    added = {"ref": ref, "source": dict(wanted), "expr": rule.expr, "legend": "", "hidden": False}
+    queries.append(added)
+    return ref, added
 
 
 @router.post("/rules/{id}/attach")
@@ -1492,7 +1517,8 @@ async def attach_rule(id: str, body: AttachIn, request: Request) -> AttachOut:
             raise _invalid(NO_ALERT_HERE.format(kind=kind), "panel")
         if panel.get("alert") is not None:
             raise _invalid(HAS_ALERT, "panel")
-        panel["alert"] = _alert_of(rule, _query_ref(doc, panel, rule))
+        ref, added = _query_ref(doc, panel, rule)
+        panel["alert"] = _alert_of(rule, ref)
     except RuleRefused as exc:
         raise exc.http() from None
     owner = await owner_of(services, board.owner_kind, board.owner_id)
@@ -1519,7 +1545,13 @@ async def attach_rule(id: str, body: AttachIn, request: Request) -> AttachOut:
             raise _stale(row.version)
         if row.origin != "page":
             raise RuleRefused(409, "panel_rule", ON_A_PANEL)
-        await services.alerts.attach_rule(id, board.id, body.panel_id, session=session)
+        await services.alerts.attach_rule(
+            id,
+            board.id,
+            body.panel_id,
+            added_query=added,
+            session=session,
+        )
 
     try:
         # The dashboard's alert lock: a reconcile of an earlier save can't work from a document

@@ -1,7 +1,7 @@
 // The label chips under the query bar (X2): Split by (one label) and Only (label values). A click
 // rewrites the query through the builder and runs it; the keyboard stays on the chip. Values come
 // from the source (`labelValues`, through the project's filter, narrowed by the values chosen so
-// far) or, for logs, from the catalog's streams.
+// far); for logs, from the catalog's streams until a value of another label is chosen.
 //
 // The chips stay small and still (C11): at most eight values per label, then "{n} more", which
 // opens the rest in place; labels that name one object each (`id`, `uid`, …) or have more than
@@ -13,7 +13,7 @@
 import { keepPreviousData, useQueries } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { failure } from "../../api/http";
-import { LEVEL_LABELS, type Only, SPLIT_LABELS, STATUS_LABELS } from "../build/writeQuery";
+import { LEVEL_LABELS, type Only, SPLIT_LABELS, STATUS_LABELS, UnwritableQuery, writeLogQuery } from "../build/writeQuery";
 import type { BrowseMetric } from "../catalog/metrics";
 import { labelValues } from "../dashboards/api";
 import { metricMatch, type ExploreBuilder } from "./builderState";
@@ -98,6 +98,8 @@ export interface LabelChipsProps {
   known: Record<string, string[]> | null;
   /** Metrics: where and for which metric to read values. */
   read: { projectId: string; sourceId: string; metric: BrowseMetric; start: number; end: number } | null;
+  /** Logs: where to read a label's values that go with the other labels' chosen values. */
+  logs?: { projectId: string; sourceId: string; start: number; end: number } | null;
   /** `keyed`: picked with the keyboard (Enter or Space), an explicit run; a mouse click isn't. */
   onSplit(label: string | null, keyed?: boolean): void;
   onOnly(label: string, value: string | null, keyed?: boolean): void;
@@ -105,7 +107,18 @@ export interface LabelChipsProps {
 
 type Values = { values: string[]; loading: boolean; error: string | null };
 
-export function LabelChips({ builder, labels, loki, known, read, onSplit, onOnly }: LabelChipsProps) {
+/** The stream selector of the chosen values (`null`: none chosen, or one the writer refuses). */
+function logMatch(only: Only): string | null {
+  if (Object.values(only).every((v) => v === "")) return null;
+  try {
+    return writeLogQuery(only, []);
+  } catch (err) {
+    if (err instanceof UnwritableQuery) return null;
+    throw err;
+  }
+}
+
+export function LabelChips({ builder, labels, loki, known, read, logs = null, onSplit, onOnly }: LabelChipsProps) {
   // The labels worth reading, fixed at the pick (a label chosen in the list is always one of them).
   const [candidates] = useState(() => rankOnlyLabels(
     labels.filter((l) => chipLabel(l) || Object.hasOwn(builder.only, l)),
@@ -114,7 +127,20 @@ export function LabelChips({ builder, labels, loki, known, read, onSplit, onOnly
   // Each label's values are read under the other labels' chosen values (never its own, so its
   // other values stay offered); the last values stay while a new read is on its way.
   const reads = useQueries({
-    queries: known !== null || read === null ? [] : candidates.map((label) => {
+    queries: known !== null && logs !== null ? candidates.map((label) => {
+      // Logs: nothing else chosen, the catalog's values; else the ones in streams that match.
+      const match = logMatch(without(builder.only, label));
+      const key = { projectId: logs.projectId, sourceId: logs.sourceId, match: match ?? "", start: logs.start, end: logs.end, label };
+      return {
+        // The catalog's values never share a cache entry with a read from the source.
+        queryKey: ["monitoring", "labelValues", key, match === null ? "catalog" : "source"],
+        queryFn: match === null
+          ? () => Promise.resolve({ values: known[label] ?? [], truncated: false })
+          : ({ signal }: { signal: AbortSignal }) => labelValues(key, signal),
+        retry: false,
+        placeholderData: keepPreviousData,
+      };
+    }) : known !== null || read === null ? [] : candidates.map((label) => {
       const match = metricMatch(read.metric, without(builder.only, label)) ?? metricMatch(read.metric) ?? read.metric.name;
       const key = { projectId: read.projectId, sourceId: read.sourceId, match, start: read.start, end: read.end, label };
       return {
@@ -125,12 +151,13 @@ export function LabelChips({ builder, labels, loki, known, read, onSplit, onOnly
       };
     }),
   });
+  const reading = known === null ? read !== null : logs !== null;
   const valuesOf = (label: string): Values => {
-    if (known) return { values: (known[label] ?? []).filter((v) => v !== ""), loading: false, error: null };
+    if (known && !reading) return { values: (known[label] ?? []).filter((v) => v !== ""), loading: false, error: null };
     const r = reads[candidates.indexOf(label)];
     return {
-      values: r?.data?.values ?? [],
-      loading: read !== null && (r === undefined || r.isFetching),
+      values: (r?.data?.values ?? []).filter((v) => v !== ""),
+      loading: reading && (r === undefined || r.isFetching),
       error: r?.error ? failure(r.error, "try again") : null,
     };
   };
@@ -138,7 +165,7 @@ export function LabelChips({ builder, labels, loki, known, read, onSplit, onOnly
 
   // The order, fixed once every first read has answered, and the labels found too fine for chips.
   const [fixed, setFixed] = useState<{ lines: Line[]; wide: ReadonlySet<string> } | null>(null);
-  const settled = known !== null || read === null || reads.every((r) => !r.isPending);
+  const settled = !reading || reads.every((r) => !r.isPending);
   if (fixed === null && settled) {
     const counts = new Map(candidates.map((l) => {
       const v = valuesOf(l);

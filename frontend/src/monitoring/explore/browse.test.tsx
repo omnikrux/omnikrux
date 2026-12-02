@@ -10,7 +10,7 @@ import { installFakeMonitoringApi, type FakeMonitoringApi } from "../test/fakeMo
 import { renderMonitoringApp, seedProject, tabsWith } from "../test/renderMonitoringApp";
 import type { ExploreView } from "../shell/tabState";
 import { windowWords } from "./BrowseList";
-import { readTrail } from "./trailStore";
+import { pushTrail, readTrail } from "./trailStore";
 
 vi.mock("../charts", async () => {
   const { createElement } = await import("react");
@@ -247,6 +247,8 @@ describe("Browse metrics and log streams", () => {
     installFakeMonitoringApi({
       projects: [{ ...seedProject("p1", "prod-east"), links: [linkTo("l1", "loki")] }],
       catalogs: { p1: catalogOf("p1", source("l1", { source_type: "loki", built_at: BUILT, streams: [stream("namespace", ["demo", "web"]), stream("pod", sixty)] })) },
+      // What the source answers under the other chosen values.
+      labelValues: { "p1|namespace": ["demo", "web"], "p1|pod": sixty },
       queryAnswers: new Proxy({} as never, { get: () => answer }),
     }, async () => json([]));
     const user = userEvent.setup();
@@ -464,6 +466,7 @@ describe("Browse metrics and log streams", () => {
 
   it("log streams are grouped by label", async () => {
     const api = loki();
+    api.state.labelValues["p1|level"] = ["error", "info"];
     const user = userEvent.setup();
     await openExplore();
     expect(await screen.findByRole("heading", { name: "Log streams in l1 name · 4" })).toBeTruthy();
@@ -548,8 +551,49 @@ describe("Browse metrics and log streams", () => {
     expect(lineReads()).toHaveLength(1);
     expect(batches(api)).toHaveLength(before);
     expect(batches(api).some((b) => /count_over_time/.test(b.queries[0].query))).toBe(false);
-    expect(api.requests.some((r) => r.url.startsWith("/api/monitoring/label-values"))).toBe(false);
+    // Other labels' values are read once, under the chosen stream; the chosen label's own never.
+    const valueReads = api.requests.filter((r) => r.url.startsWith("/api/monitoring/label-values"));
+    expect(valueReads.map((r) => new URL(r.url, "http://x").searchParams.get("label"))).toEqual(["level"]);
+    expect(new URL(valueReads[0].url, "http://x").searchParams.get("match")).toBe('{app="api"}');
     expect(warned.flatMap((w) => w.mock.calls).filter((c) => String(c[0]).includes("Duplicate"))).toEqual([]);
+  });
+
+  it("going back in the trail brings back the chips that wrote the query, and never says it was edited", async () => {
+    const api = loki();
+    api.state.labelValues["p1|level"] = ["error", "info"];
+    api.state.labelValues["p1|app"] = ["api", "web"];
+    pushTrail("p1", { expr: '{app="api",level="error"}', sourceId: "l1", at: 1, chips: { metric: null, stream: true, split: null, only: { app: "api", level: "error" } } });
+    pushTrail("p1", { expr: '{app="web"} |= "x"', sourceId: "l1", at: 2 });
+    const user = userEvent.setup();
+    await openExplore();
+    const trail = await screen.findByRole("toolbar", { name: "Recent queries" });
+    // The chips' choice tells the entry apart, not the first characters of its text.
+    const chosen = within(trail).getByRole("button", { name: '{app="api",level="error"}' });
+    expect(chosen.textContent).toBe("app=api · level=error");
+    await user.click(chosen);
+    expect(query().value).toBe('{app="api",level="error"}');
+    await waitFor(() => expect(screen.getByRole("button", { name: "level=error" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.getByRole("button", { name: "app=api" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByText(/You edited the query by hand/)).toBeNull();
+    // A text no chips wrote clears them: nothing claims a hand edit.
+    await user.click(within(trail).getByRole("button", { name: '{app="web"} |= "x"' }));
+    expect(query().value).toBe('{app="web"} |= "x"');
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Only" })).toBeNull());
+    expect(screen.queryByText(/You edited the query by hand/)).toBeNull();
+  });
+
+  it("log Only chips offer only values that go with the chosen stream", async () => {
+    const api = loki();
+    api.state.labelValues["p1|level"] = ["error"];
+    const user = userEvent.setup();
+    await openExplore();
+    const box = await list();
+    await user.click(await within(box).findByRole("option", { name: "app = api" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "level=error" })).toBeTruthy());
+    // info is in the catalog, but not in the app=api streams.
+    expect(screen.queryByRole("button", { name: "level=info" })).toBeNull();
+    // The chosen label still offers its other values.
+    expect(screen.getByRole("button", { name: "app=web" })).toBeTruthy();
   });
 
   it("chips leave out le and quantile for any metric", async () => {

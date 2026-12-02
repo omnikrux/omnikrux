@@ -218,12 +218,13 @@ describe("contact points", () => {
   });
 
   it("the email error clears when the address changes", async () => {
+    const TO_WORDS = "A To address isn't valid. Use addresses like ops@example.test.";
     const user = userEvent.setup();
     open();
     const real = globalThis.fetch;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
       String(url).endsWith("/contact-points/test") && init?.method === "POST"
-        ? Promise.resolve(json({ detail: "Use addresses like ops@example.test." }, 422))
+        ? Promise.resolve(json({ detail: TO_WORDS }, 422))
         : real(url, init));
     await user.click(await screen.findByRole("button", { name: "Add a contact point" }));
     await user.selectOptions(await screen.findByLabelText("Type"), "email");
@@ -233,9 +234,14 @@ describe("contact points", () => {
     const to = screen.getByLabelText("To");
     await user.type(to, "ops@example");
     await user.click(screen.getByRole("button", { name: "Send a test" }));
-    expect(await screen.findByText("Use addresses like ops@example.test.")).toBeTruthy();
+    expect(await screen.findByText(TO_WORDS)).toBeTruthy();
+    // Under To only: To is marked and takes the keyboard, From isn't.
+    expect(to.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText("From").getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getAllByText(TO_WORDS)).toHaveLength(1);
+    expect(document.activeElement).toBe(to);
     await user.type(to, ".test");
-    expect(screen.queryByText("Use addresses like ops@example.test.")).toBeNull();
+    expect(screen.queryByText(TO_WORDS)).toBeNull();
     expect(document.activeElement).toBe(to);
   });
 

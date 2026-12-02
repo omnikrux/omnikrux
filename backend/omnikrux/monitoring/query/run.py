@@ -33,8 +33,10 @@ from omnikrux.monitoring.sources.connector import (
     ConnectorQuery,
     QueryRejected,
     UnknownSourceType,
+    status_message,
 )
 from omnikrux.monitoring.sources.health import SECRETS_UNREADABLE
+from omnikrux.monitoring.sources.messages import DROPPED
 from omnikrux.monitoring.sources.transport import SourceUnreachable
 from omnikrux.monitoring.sources.types import SourceConfig
 
@@ -59,6 +61,13 @@ PROJECT_GONE = "That project no longer exists."
 NOT_LINKED = "This source isn't linked to that project."
 RANGE_NEEDS = "A range query needs a start, an end after it, and a step."
 TOO_MANY_POINTS = "This range has too many points for the step. Use a larger step."
+# A tool that falls over while answering one query most often ran out of memory on it (M9 R1).
+CRASHED = (
+    "{name} stopped answering during this query ({how}). The query was likely too big for it, "
+    "and the tool may be restarting. Name a metric, add labels or pick a shorter time, wait a "
+    "minute, and try again."
+)
+CRASH_STATUSES = (502, 503)
 NO_FILTER_RULE = (
     "OmniKrux can't add a project's filter to this source's queries yet, so it doesn't run them "
     "for a project."
@@ -115,6 +124,17 @@ def transport_error(exc: SourceUnreachable) -> QueryError:
     if exc.code == "too_large":
         return QueryError(502, "too_large", exc.message)
     return QueryError(502, "unreachable", exc.message)
+
+
+def crashed(name: str, exc: SourceUnreachable | QueryRejected) -> QueryError | None:
+    """The "likely too big" error when the tool broke off while answering (an HTTP 502 or 503 from
+    a proxy in front of it, or a dropped connection); None for any other failure."""
+    if isinstance(exc, SourceUnreachable):
+        how = "the connection broke" if exc.message == DROPPED.format(name=name) else None
+    else:
+        statuses = (s for s in CRASH_STATUSES if exc.message == status_message(name, s))
+        how = next((f"HTTP {s}" for s in statuses), None) if exc.code == "tool_error" else None
+    return None if how is None else QueryError(502, "too_large", CRASHED.format(name=name, how=how))
 
 
 def field_words(exc: ValidationError) -> str:
@@ -235,8 +255,10 @@ async def run_query(services: MonitoringServices, req: QueryRequest) -> QueryRes
     try:
         result = await connector.query(services.transports.for_source(source), asked, source.name)
     except SourceUnreachable as exc:
-        raise transport_error(exc) from None
+        raise crashed(source.name, exc) or transport_error(exc) from None
     except QueryRejected as exc:
+        if (broke := crashed(source.name, exc)) is not None:
+            raise broke from None
         # Only text the filter changed loses its position: a link without a filter sends the
         # user's own text, so the tool's line and column are theirs.
         raise _rejected(connector, exc, sent != req.query) from None

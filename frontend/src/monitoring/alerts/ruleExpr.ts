@@ -85,6 +85,12 @@ export function threeDigits(value: number): string {
   return negative ? `-${text}` : text;
 }
 
+/** The labels the message places (`{{instance}}`), each once, in order; never `value`. */
+export function messageLabels(message: string): string[] {
+  const names = parts(message).flatMap((p) => (p.kind === "name" && p.name !== "value" ? [p.name] : []));
+  return [...new Set(names)];
+}
+
 /** The message with `{{label}}` and `{{value}}` placed, as the notification shows it. */
 export function renderMessage(message: string, labels: Readonly<Record<string, string>>, value: number | null): string {
   return parts(message)

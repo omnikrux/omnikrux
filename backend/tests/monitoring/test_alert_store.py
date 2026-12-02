@@ -297,6 +297,28 @@ async def test_eval_and_tool_state(stores):
         )
 
 
+async def test_pause_and_resume_are_in_history(stores):
+    alerts = stores.alerts
+    r = await alerts.create_rule(rule_spec(name="paused"))
+    await alerts.put_targets(
+        r.id, [target_spec("A"), target_spec("B", engine="tool", tool_kind="loki_ruler")]
+    )
+    by_project = {t.project_id: t for t in await alerts.targets(rule_id=r.id)}
+    a = by_project["A"]
+    await alerts.set_eval(a.id, state="firing", message=None, at=T0, next_eval_at=None, failures=0)
+    [before] = [t.updated_at for t in await alerts.targets(rule_id=r.id) if t.id == a.id]
+
+    await alerts.set_paused(r.id, True)
+    [after] = [t for t in await alerts.targets(rule_id=r.id) if t.id == a.id]
+    # The target is left as it was: its own state time is still right after a resume.
+    assert (after.state_since, after.updated_at) == (T0, before)
+    await alerts.set_paused(r.id, True)  # no change, no entry
+    await alerts.set_paused(r.id, False)
+    kinds = [(h.kind, h.target_id) for h in await alerts.history(rule_id=r.id)]
+    # Only OmniKrux targets: a tool keeps checking what runs in it.
+    assert kinds == [("resumed", a.id), ("paused", a.id)]
+
+
 async def test_due_targets_skip_paused_tool_and_leaving(stores):
     alerts = stores.alerts
     due = await alerts.create_rule(rule_spec(name="due"))

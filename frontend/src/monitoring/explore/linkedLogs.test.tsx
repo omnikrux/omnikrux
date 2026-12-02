@@ -114,6 +114,9 @@ async function openExplore(view: ExploreView = { page: "explore", project: "p1" 
   renderMonitoringApp({ tabs: tabsWith(view) });
   const heading = await screen.findByRole("heading", { level: 1, name: "Explore" });
   await waitFor(() => expect(document.activeElement).toBe(heading));
+  // The project is read after the heading shows: its sources (and the Log lines section) come with
+  // it. Without this wait, a synchronous `section()` could run before they exist (a flaky test).
+  await waitFor(() => expect(screen.queryByLabelText("Source") ?? screen.queryByText(/has no source|Set up a project/)).toBeTruthy());
 }
 const section = () => screen.getByRole("region", { name: "Log lines" });
 const two = (n: number) => String(n).padStart(2, "0");
