@@ -7,11 +7,11 @@ export type MonitoringView =
   | ExploreView
   | AlertsView
   | { page: "sources" }
-  | { page: "source"; id: string }
+  | { page: "source"; id: string; name?: string }
   | { page: "setup"; clusterId?: string }
   | { page: "tools"; clusterId: string }
-  | { page: "project"; id: string }
-  | { page: "group"; id: string }
+  | { page: "project"; id: string; name?: string }
+  | { page: "group"; id: string; name?: string }
   | { page: "newGroup" }
   | { page: "import"; target?: { kind: "project" | "group"; id: string } }
   | DashboardView;
@@ -23,6 +23,8 @@ export type MonitoringView =
 export interface DashboardView {
   page: "dashboard";
   id: string;
+  /** Its last known title (as for a project, group or source's `name`): what a Gone page names. */
+  name?: string;
   tab?: "dashboard" | "json" | "versions";
   vars?: Record<string, string[] | "all">;
   time?: { from: string; to: string };
@@ -60,7 +62,9 @@ export type MonitoringTabAction =
   | { type: "activateTab" | "back" | "forward"; id: string }
   | { type: "nextTab" | "previousTab" }
   | { type: "navigate"; id: string; view: MonitoringView; mode: "push" | "replace" }
-  | { type: "scroll"; id: string; top: number };
+  | { type: "scroll"; id: string; top: number }
+  /** Keeps the name of the item a tab shows, for when it is gone: not a navigation. */
+  | { type: "name"; id: string; name: string };
 
 /** Reducer actions carry generated data (ids, `closedAt`), made at the dispatch boundary. */
 export type PreparedMonitoringTabAction =
@@ -72,6 +76,7 @@ export type PreparedMonitoringTabAction =
 const MAX_BACK = 50;
 const MAX_CLOSED = 10;
 const MAX_ID = 200;
+const MAX_NAME = 500;
 
 let counter = 0;
 function newId(): string {
@@ -179,6 +184,9 @@ export function monitoringTabsReducer(tabs: AppTabs<MonitoringView>, action: Pre
   if (action.type === "scroll") {
     if (tab.scrollTop === action.top) return tabs;
     next = { ...tab, scrollTop: action.top };
+  } else if (action.type === "name") {
+    if (!("id" in tab.view) || tab.view.name === action.name) return tabs;
+    next = { ...tab, view: { ...tab.view, name: action.name } };
   } else if (action.type === "navigate") {
     // A push to the same place is a no-op; a replace lands whenever the view state differs.
     if (action.mode === "push" ? sameMonitoringView(tab.view, action.view) : equalMonitoringView(tab.view, action.view)) return tabs;
@@ -223,6 +231,7 @@ function parseDashboard(x: Record<string, unknown>): DashboardView | null {
   if (record(x.time) && shortText(x.time.from, 40) && shortText(x.time.to, 40)) view.time = { from: x.time.from, to: x.time.to };
   if (x.refresh === null || shortText(x.refresh, 10)) view.refresh = x.refresh;
   if (validId(x.panel)) view.panel = x.panel;
+  if (shortText(x.name, MAX_NAME)) view.name = x.name;
   if (x.editAlert === true) view.editAlert = true;
   return view;
 }
@@ -263,7 +272,7 @@ function parseView(x: unknown): MonitoringView | null {
     case "home": case "sources": case "newGroup":
       return { page: x.page };
     case "source": case "project": case "group":
-      return validId(x.id) ? { page: x.page, id: x.id } : null;
+      return validId(x.id) ? { page: x.page, id: x.id, ...(shortText(x.name, MAX_NAME) ? { name: x.name } : {}) } : null;
     case "import": {
       const t = x.target;
       return record(t) && (t.kind === "project" || t.kind === "group") && validId(t.id)
@@ -333,13 +342,13 @@ export function monitoringTabLabel(view: MonitoringView, names: MonitoringNames)
     case "explore": return "Explore";
     case "alerts": return "Alerts";
     case "sources": return "Sources";
-    case "project": return names.project?.(view.id) ?? "Project";
-    case "group": return names.group?.(view.id) ?? "Group";
-    case "source": return names.source?.(view.id) ?? "Source";
+    case "project": return names.project?.(view.id) ?? view.name ?? "Project";
+    case "group": return names.group?.(view.id) ?? view.name ?? "Group";
+    case "source": return names.source?.(view.id) ?? view.name ?? "Source";
     case "setup": return "New project";
     case "tools": { const name = names.cluster?.(view.clusterId); return name ? `Tools · ${name}` : "Monitoring tools"; }
     case "newGroup": return "New group";
     case "import": return "Import";
-    case "dashboard": return names.dashboard?.(view.id) ?? "Dashboard";
+    case "dashboard": return names.dashboard?.(view.id) ?? view.name ?? "Dashboard";
   }
 }

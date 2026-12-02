@@ -163,7 +163,7 @@ function PageView({ page, tree, sources, onHome }: { page: MonitoringPageProps; 
   const fetching = view.page === "source" ? sources.fetching : tree.fetching;
   if (gone && fetching && shownGone.current !== key) gone = null;
   shownGone.current = gone ? key : null;
-  if (gone) return <Gone key={key} what={gone} onHome={onHome} />;
+  if (gone) return <Gone key={key} what={gone} name={"name" in view ? view.name : undefined} onHome={onHome} />;
   const Component = PAGES[view.page];
   // A page in its own chunk says it is on its way; the keyboard stays where it is meanwhile.
   return (
@@ -242,6 +242,9 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
     const sourceNames = new Map(sources.data?.map((x) => [x.id, x.name]));
     const dashboards = new Map([...(tree.data?.projects ?? []), ...(tree.data?.groups ?? [])].flatMap((o) => o.dashboards.map((d) => [d.id, d.title])));
     return {
+      /** The current name of the item a view shows; undefined when it has none or isn't listed. */
+      of: (v: MonitoringView): string | undefined => v.page === "project" ? projects.get(v.id)?.name : v.page === "group" ? groups.get(v.id)
+        : v.page === "source" ? sourceNames.get(v.id) : v.page === "dashboard" ? dashboards.get(v.id) : undefined,
       label: (v: MonitoringView) => monitoringTabLabel(v, {
         project: (id) => projects.get(id)?.name, group: (id) => groups.get(id), source: (id) => sourceNames.get(id),
         dashboard: (id) => dashboards.get(id), cluster: (id) => (Object.hasOwn(clusterNames, id) ? clusterNames[id] : undefined),
@@ -254,6 +257,13 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
   }, [tree.data, sources.data, clusterNames]);
   // A dashboard being edited names its tab after the draft title (a blank one: the saved name). The
   // page on screen reports it as it is typed; a tab in the background reads its edit session.
+  // Each tab keeps the name of what it shows, so once that is deleted its tab and Gone page still say which.
+  useEffect(() => {
+    for (const tab of tabs.tabs) {
+      const name = names.of(tab.view);
+      if (name !== undefined && "id" in tab.view && name !== tab.view.name) dispatchTabs({ type: "name", id: tab.id, name });
+    }
+  }, [tabs, names, dispatchTabs]);
   const [tabTitles, setTabTitles] = useState<Record<string, string>>({});
   const setTabTitle = useCallback((id: string, title: string | null) => {
     const text = title?.trim() || null;
