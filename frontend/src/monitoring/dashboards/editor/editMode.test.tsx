@@ -110,6 +110,17 @@ describe("Edit mode", () => {
     expect(document.activeElement).toBe(tile("Requests"));
   });
 
+  it("a move that can't happen says why (R45)", async () => {
+    const { user } = await editing();
+    // Free space below, but panels sit as high as they can.
+    await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    expect(tile("Requests").getAttribute("aria-label")).toBe("Requests, 8 by 8, column 1, row 1");
+    expect(await screen.findByText(/^"Requests" can't move down into empty space: panels sit as high as they can\./)).toBeTruthy();
+    await user.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+    expect(await screen.findByText('"Requests" is already at the left edge.')).toBeTruthy();
+    expect(document.activeElement).toBe(tile("Requests"));
+  });
+
   it("Ctrl+Shift+Right widens the panel", async () => {
     const { user } = await editing();
     await user.keyboard("{Control>}{Shift>}{ArrowRight}{/Shift}{/Control}");
