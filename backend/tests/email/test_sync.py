@@ -1,0 +1,119 @@
+import asyncio
+import time
+
+import pytest
+from sqlalchemy import func, select
+
+from omnikrux.email.models import HeaderRow, SyncRow
+from omnikrux.email.providers import Endpoints
+from tests.email.fakegraph import FakeGraph
+from tests.email.fakehub import account, oauth_creds, password_creds
+from tests.email.fakeimap import FakeImap
+from tests.email.helpers import header_count, until
+
+ADDRESS = "ops@northwind.example.com"
+
+
+@pytest.fixture
+async def graph_app(start_email, fake_hub):
+    async with (
+        FakeGraph().serving() as graph,
+        start_email(endpoints=Endpoints(graph=graph.url)) as client,
+    ):
+        fake_hub.accounts.append(account("acc_1", "microsoft", ADDRESS))
+        fake_hub.credentials["acc_1"] = oauth_creds("microsoft", ADDRESS)
+        client.graph = graph
+        client.sync = client.email.state.sync
+        yield client
+
+
+async def test_first_sync_fills_headers_only(graph_app):
+    graph_app.graph.add()
+    graph_app.graph.add()
+    await graph_app.sync.sync_account("acc_1")
+    assert await header_count(graph_app) == 2
+    assert not {c.name for c in HeaderRow.__table__.columns} & {"body", "snippet", "preview"}
+    assert not any("body" in path.lower() for _, path in graph_app.graph.requests)
+
+
+async def test_status_updated_and_stale(graph_app, clock):
+    await graph_app.sync.sync_account("acc_1")
+    status = graph_app.sync.status("acc_1")
+    assert status.updated_at == clock.t and not status.stale and status.problem is None
+    graph_app.graph.fail_with = 503
+    clock.advance(seconds=181)
+    await graph_app.sync.sync_account("acc_1")
+    status = graph_app.sync.status("acc_1")
+    assert status.stale and status.problem["code"] == "provider_unreachable"
+
+
+async def test_expired_account_hides_rows(graph_app, fake_hub):
+    graph_app.graph.add()
+    await graph_app.sync.sync_account("acc_1")
+    assert (await graph_app.get("/api/email/conversations")).json()["conversations"]
+    message = "Microsoft sign-in for ops expired. Sign in again in Settings."
+    fake_hub.accounts[0]["state"] = "sign_in_expired"
+    fake_hub.credentials["acc_1"] = (409, {"code": "sign_in_expired", "message": message})
+    graph_app.email.state.accounts.drop("acc_1")
+    await graph_app.sync.sync_account("acc_1")
+    assert (await graph_app.get("/api/email/conversations")).json()["conversations"] == []
+    shown = (await graph_app.get("/api/email/accounts")).json()["accounts"][0]
+    assert shown["status"]["problem"] == {"code": "sign_in_expired", "message": message}
+
+
+async def test_one_hanging_account_does_not_block_others(start_email, fake_hub):
+    async with FakeGraph().serving() as graph, FakeImap().serving() as imap:
+        imap.hang = True
+        graph.add()
+        fake_hub.accounts += [
+            account("acc_h", "imap", "slow@northwind.example.com"),
+            account("acc_g", "microsoft", ADDRESS),
+        ]
+        fake_hub.credentials["acc_h"] = {**password_creds(), **imap.creds()}
+        fake_hub.credentials["acc_g"] = oauth_creds("microsoft", ADDRESS)
+        async with start_email(endpoints=Endpoints(graph=graph.url)) as client:
+            started = time.monotonic()
+
+            async def rows():
+                found = (await client.get("/api/email/conversations")).json()["conversations"]
+                return found or None
+
+            assert await until(rows, 2)
+            asked = time.monotonic()
+            answer = await client.get("/api/email/accounts")
+            assert time.monotonic() - asked < 1 and answer.status_code == 200
+            assert time.monotonic() - started < 3
+
+
+async def test_forget_during_sync_leaves_nothing(graph_app):
+    graph_app.graph.add()
+    graph_app.graph.delay = 0.4
+    task = asyncio.create_task(graph_app.sync.sync_account("acc_1"))
+    await asyncio.sleep(0.2)
+    assert (await graph_app.post("/internal/accounts/acc_1/forget")).status_code == 204
+    await task
+    async with graph_app.email.state.sessionmaker() as session:
+        assert await session.scalar(select(func.count()).select_from(HeaderRow)) == 0
+        assert await session.scalar(select(func.count()).select_from(SyncRow)) == 0
+    assert not graph_app.email.state.accounts._cache
+
+
+async def test_idle_refreshes_open_folder(start_email, fake_hub):
+    async with FakeImap().serving() as imap:
+        imap.add()
+        async with start_email() as client:
+            fake_hub.accounts.append(account("acc_i", "imap", ADDRESS))
+            fake_hub.credentials["acc_i"] = {**password_creds(), **imap.creds()}
+            await client.email.state.sync.sync_account("acc_i")
+            assert await header_count(client) == 1
+            opened = await client.get(
+                "/api/email/conversations", params={"account": "acc_i", "folder": "INBOX"}
+            )
+            assert opened.status_code == 200
+            await asyncio.sleep(0.5)  # IDLE is established
+            imap.add()
+
+            async def two():
+                return await header_count(client) == 2
+
+            await until(two, 3)

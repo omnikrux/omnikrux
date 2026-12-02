@@ -1,0 +1,253 @@
+"""A small asyncio IMAP client: tagged commands, literals, STARTTLS, IDLE.
+
+Written here because the common async library cannot do STARTTLS, which accounts on port 143
+need. It speaks only what the Email app uses."""
+
+import asyncio
+import re
+import ssl
+from dataclasses import dataclass, field
+
+TIMEOUT = 30.0
+LITERAL_TIMEOUT = 120.0
+IDLE_REFRESH = 25 * 60.0
+_MARK = re.compile(r"\x00(\d+)\x00")
+
+
+class ImapError(Exception):
+    """`status` is NO, BAD or BYE; `text` is the server's words and is never shown to users."""
+
+    def __init__(self, status: str, text: str = "") -> None:
+        super().__init__(f"{status} {text}")
+        self.status = status
+        self.text = text
+
+
+class AuthError(ImapError):
+    """The server refused the login."""
+
+
+@dataclass
+class Literal:
+    data: bytes
+
+
+@dataclass
+class Resp:
+    kind: str  # FETCH, LIST, SEARCH, EXISTS, EXPUNGE, OK, CAPABILITY ...
+    num: int | None = None
+    items: list = field(default_factory=list)
+    text: str = ""
+
+
+def quote(value: str) -> "str | Literal":
+    if value.isascii() and not any(c in value for c in "\r\n\x00"):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return Literal(value.encode("utf-8"))
+
+
+def parse(text: str, literals: list[bytes]) -> list:
+    """Parenthesised lists, quoted strings, literals and atoms (with `[...]` sections) as
+    nested Python lists; NIL is None."""
+    pos = 0
+
+    def sequence(closing: bool) -> list:
+        nonlocal pos
+        out: list = []
+        while pos < len(text):
+            char = text[pos]
+            if char == " ":
+                pos += 1
+            elif char == ")":
+                pos += 1
+                if closing:
+                    return out
+            elif char == "(":
+                pos += 1
+                out.append(sequence(True))
+            elif char == '"':
+                pos += 1
+                value = []
+                while text[pos] != '"':
+                    if text[pos] == "\\":
+                        pos += 1
+                    value.append(text[pos])
+                    pos += 1
+                pos += 1
+                out.append("".join(value))
+            elif char == "\x00":
+                end = text.index("\x00", pos + 1)
+                out.append(literals[int(text[pos + 1 : end])])
+                pos = end + 1
+            else:
+                start = pos
+                while pos < len(text) and text[pos] not in " ()":
+                    if text[pos] == "[":
+                        pos = text.index("]", pos)
+                    pos += 1
+                atom = text[start:pos]
+                out.append(None if atom == "NIL" else atom)
+        return out
+
+    return sequence(False)
+
+
+def uid_set(uids: list[int]) -> str:
+    return ",".join(str(u) for u in uids)
+
+
+class ImapConnection:
+    def __init__(self, host: str, port: int, security: str) -> None:
+        self._host, self._port, self._security = host, port, security
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._n = 0
+        self.caps: set[str] = set()
+        self.lock = asyncio.Lock()
+
+    async def open(self, username: str, password: str) -> None:
+        context = ssl.create_default_context()
+        try:
+            self._reader, self._writer = await asyncio.wait_for(
+                asyncio.open_connection(
+                    self._host,
+                    self._port,
+                    ssl=context if self._security == "tls" else None,
+                    limit=2**22,
+                ),
+                TIMEOUT,
+            )
+        except (OSError, TimeoutError, ssl.SSLError):
+            raise ImapError("BYE", "connect") from None
+        await self._read_greeting()
+        if self._security == "starttls":
+            await self.run("STARTTLS")
+            await asyncio.wait_for(self._writer.start_tls(context), TIMEOUT)
+        try:
+            await self.run("LOGIN", quote(username), quote(password))
+        except ImapError as error:
+            if error.status == "BYE":
+                raise
+            raise AuthError(error.status, "login") from None
+        await self.run("CAPABILITY")
+
+    async def _read_greeting(self) -> None:
+        text, _ = await self._read_logical(TIMEOUT)
+        if not text.startswith("* "):
+            raise ImapError("BYE", "greeting")
+
+    async def _read_logical(self, timeout: float) -> tuple[str, list[bytes]]:
+        assert self._reader is not None
+        text, literals = "", []
+        while True:
+            try:
+                line = await asyncio.wait_for(self._reader.readline(), timeout)
+            except (TimeoutError, ssl.SSLError, ConnectionError, asyncio.IncompleteReadError):
+                raise ImapError("BYE", "read") from None
+            if not line:
+                raise ImapError("BYE", "closed")
+            decoded = line.decode("latin-1")
+            found = re.search(r"\{(\d+)\}\r\n$", decoded)
+            if found:
+                try:
+                    data = await asyncio.wait_for(
+                        self._reader.readexactly(int(found.group(1))), LITERAL_TIMEOUT
+                    )
+                except (TimeoutError, ConnectionError, asyncio.IncompleteReadError):
+                    raise ImapError("BYE", "read") from None
+                text += decoded[: found.start()] + f"\x00{len(literals)}\x00"
+                literals.append(data)
+                continue
+            return text + decoded.rstrip("\r\n"), literals
+
+    def _resp(self, text: str, literals: list[bytes]) -> Resp:
+        body = text[2:]
+        words = body.split(" ", 2)
+        if words[0].isdigit() and len(words) > 1:
+            kind = words[1].upper()
+            num = int(words[0])
+            rest = text[2 + len(words[0]) + 1 + len(words[1]) :]
+            return Resp(kind, num, parse(rest, literals) if kind == "FETCH" else [], rest)
+        kind = words[0].upper()
+        rest = body[len(words[0]) :]
+        if kind in ("OK", "NO", "BAD", "PREAUTH", "BYE"):
+            return Resp(kind, None, [], rest.strip())
+        return Resp(kind, None, parse(rest, literals), rest)
+
+    async def _send(self, data: bytes) -> None:
+        assert self._writer is not None
+        try:
+            self._writer.write(data)
+            await asyncio.wait_for(self._writer.drain(), TIMEOUT)
+        except (TimeoutError, ConnectionError, ssl.SSLError):
+            raise ImapError("BYE", "write") from None
+
+    async def run(
+        self, *parts: "str | Literal", timeout: float = TIMEOUT
+    ) -> tuple[list[Resp], str]:
+        """One command; returns its untagged answers and the tagged OK's text. NO and BAD raise."""
+        self._n += 1
+        tag = f"A{self._n}"
+        pending = tag + " "
+        for part in parts:
+            if isinstance(part, Literal):
+                await self._send(f"{pending}{{{len(part.data)}}}\r\n".encode())
+                text, _ = await self._read_logical(timeout)
+                if not text.startswith("+"):
+                    raise ImapError("NO", "literal refused")
+                await self._send(part.data)
+                pending = ""
+            else:
+                pending += part + " "
+        await self._send((pending.rstrip(" ") if pending else "").encode() + b"\r\n")
+        untagged: list[Resp] = []
+        while True:
+            text, literals = await self._read_logical(timeout)
+            if text.startswith(tag + " "):
+                status, _, note = text[len(tag) + 1 :].partition(" ")
+                if status.upper() != "OK":
+                    raise ImapError(status.upper(), note)
+                for item in untagged:
+                    if item.kind == "CAPABILITY":
+                        self.caps = {c.upper() for c in item.text.split()}
+                if "CAPABILITY" in note.upper():
+                    self.caps = {
+                        c.upper() for c in note.partition("CAPABILITY")[2].split("]")[0].split()
+                    }
+                return untagged, note
+            if text.startswith("* "):
+                untagged.append(self._resp(text, literals))
+
+    async def idle(self, timeout: float = IDLE_REFRESH) -> bool:
+        """IDLE until something changes (True) or `timeout` passes (False)."""
+        self._n += 1
+        tag = f"A{self._n}"
+        await self._send(f"{tag} IDLE\r\n".encode())
+        text, _ = await self._read_logical(TIMEOUT)
+        if not text.startswith("+"):
+            raise ImapError("NO", "idle refused")
+        changed = False
+        try:
+            while True:
+                text, _ = await self._read_logical(timeout)
+                if re.match(r"\* \d+ (EXISTS|EXPUNGE|FETCH)", text):
+                    changed = True
+                    break
+        except ImapError:
+            if self._writer is None or self._writer.is_closing():
+                raise
+        await self._send(b"DONE\r\n")
+        while True:
+            text, _ = await self._read_logical(TIMEOUT)
+            if text.startswith(tag + " "):
+                return changed
+
+    async def close(self) -> None:
+        if self._writer is None:
+            return
+        try:
+            self._writer.close()
+            await asyncio.wait_for(self._writer.wait_closed(), 2)
+        except (OSError, TimeoutError, ssl.SSLError):
+            pass
+        self._writer = None

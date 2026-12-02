@@ -1,0 +1,133 @@
+import pytest
+from sqlalchemy import select
+
+from omnikrux.email.models import HeaderRow
+from omnikrux.email.providers import Endpoints
+from tests.email.fakegraph import FakeGraph
+from tests.email.fakehub import account, oauth_creds
+
+ADDRESS = "ops@northwind.example.com"
+
+HTML_MAIL = (
+    b"From: Ana <ana@example.com>\r\nTo: ops@northwind.example.com\r\nSubject: Quote\r\n"
+    b"Date: Wed, 02 Dec 2026 09:00:00 +0000\r\nMIME-Version: 1.0\r\n"
+    b'Content-Type: multipart/mixed; boundary="B"\r\n\r\n--B\r\n'
+    b'Content-Type: text/html\r\n\r\n<p>Hello</p><img src="https://x.example.com/p.png">\r\n'
+    b"--B\r\nContent-Type: application/pdf\r\n"
+    b'Content-Disposition: attachment; filename="quote.pdf"\r\n'
+    b"Content-Transfer-Encoding: base64\r\n\r\nSGVsbG8=\r\n--B--\r\n"
+)
+
+
+@pytest.fixture
+async def graph_app(start_email, fake_hub):
+    async with (
+        FakeGraph().serving() as graph,
+        start_email(endpoints=Endpoints(graph=graph.url)) as client,
+    ):
+        fake_hub.accounts.append(account("acc_1", "microsoft", ADDRESS))
+        fake_hub.credentials["acc_1"] = oauth_creds("microsoft", ADDRESS)
+        client.graph = graph
+        yield client
+
+
+async def synced(client):
+    await client.email.state.sync.sync_account("acc_1")
+    return (await client.get("/api/email/conversations")).json()["conversations"]
+
+
+async def cached(client):
+    async with client.email.state.sessionmaker() as session:
+        return (await session.scalars(select(HeaderRow))).all()
+
+
+async def test_open_thread_marks_read(graph_app):
+    mid = graph_app.graph.add(_raw=HTML_MAIL)
+    (row,) = await synced(graph_app)
+    assert row["unread"]
+    answer = (await graph_app.get(f"/api/email/threads/acc_1/{row['thread_id']}")).json()
+    message = answer["messages"][0]
+    assert message["blocked_images"] == 1 and "http" not in message["html"]
+    assert message["attachments"] == [
+        {"part": 2, "filename": "quote.pdf", "size": 5, "content_type": "application/pdf"}
+    ]
+    assert graph_app.graph.messages[mid]["isRead"] is True
+    assert not (await cached(graph_app))[0].unread
+    shown = (
+        await graph_app.get(f"/api/email/threads/acc_1/{row['thread_id']}", params={"images": mid})
+    ).json()
+    assert shown["messages"][0]["blocked_images"] == 0
+    assert "https://x.example.com/p.png" in shown["messages"][0]["html"]
+
+
+async def test_attachment_served_sandboxed(graph_app):
+    mid = graph_app.graph.add(_raw=HTML_MAIL)
+    await synced(graph_app)
+    response = await graph_app.get(f"/api/email/messages/acc_1/{mid}/parts/2")
+    assert response.content == b"Hello"
+    assert response.headers["content-disposition"].startswith("attachment")
+    assert response.headers["content-security-policy"] == "sandbox"
+    assert (await graph_app.get(f"/api/email/messages/acc_1/{mid}/parts/9")).status_code == 404
+
+
+async def test_trash_audited_without_content(graph_app, fake_hub):
+    mid = graph_app.graph.add(subject="Secret plans")
+    await synced(graph_app)
+    answer = await graph_app.post(
+        "/api/email/messages/actions",
+        json={"account_id": "acc_1", "message_ids": [mid], "action": "trash"},
+    )
+    assert answer.json() == {"done": 1}
+    (record,) = fake_hub.audits
+    assert record["action"] == "mail_trash" and record["app"] == "email"
+    assert record["details"] == {"account": ADDRESS, "messages": 1}
+    assert "Secret" not in str(record)
+    assert fake_hub.audit_finishes[0][1]["outcome"] == "succeeded"
+
+
+async def test_trash_refused_when_audit_cannot_be_written(graph_app, fake_hub):
+    mid = graph_app.graph.add()
+    await synced(graph_app)
+    fake_hub.audit_refuses = True
+    answer = await graph_app.post(
+        "/api/email/messages/actions",
+        json={"account_id": "acc_1", "message_ids": [mid], "action": "trash"},
+    )
+    assert answer.status_code == 503 and answer.json()["detail"]["code"] == "audit_unavailable"
+    assert not any(path.endswith("/move") for _, path in graph_app.graph.requests)
+    assert len(await cached(graph_app)) == 1
+
+
+async def test_actions_change_cache_after_provider(graph_app):
+    mid = graph_app.graph.add()
+    await synced(graph_app)
+    post = lambda action, **extra: graph_app.post(
+        "/api/email/messages/actions",
+        json={"account_id": "acc_1", "message_ids": [mid], "action": action, **extra},
+    )
+    assert (await post("read")).json() == {"done": 1}
+    assert graph_app.graph.messages[mid]["isRead"] is True
+    assert (await cached(graph_app))[0].unread is False
+    await post("flag")
+    assert (await cached(graph_app))[0].flagged is True
+    graph_app.graph.fail_with = 500
+    failed = await post("unflag")
+    assert failed.status_code == 502 and failed.json()["detail"]["code"] == "provider_unreachable"
+    assert (await cached(graph_app))[0].flagged is True  # the cache followed the provider
+    graph_app.graph.fail_with = None
+    await post("archive")
+    assert await cached(graph_app) == []
+    assert graph_app.graph.messages[f"{mid}-moved"]["_folder"] == "f-archive"
+
+
+async def test_delete_and_missing_folders(graph_app, fake_hub):
+    mid = graph_app.graph.add()
+    await synced(graph_app)
+    body = {"account_id": "acc_1", "message_ids": [mid]}
+    gone = await graph_app.post(
+        "/api/email/messages/actions", json={**body, "action": "move", "folder_id": "nope"}
+    )
+    assert gone.status_code == 409
+    done = await graph_app.post("/api/email/messages/actions", json={**body, "action": "delete"})
+    assert done.json() == {"done": 1} and fake_hub.audits[0]["action"] == "mail_delete"
+    assert mid not in graph_app.graph.messages

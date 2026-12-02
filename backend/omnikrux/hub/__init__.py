@@ -8,7 +8,12 @@ PUBLIC_PORT = 8080
 INTERNAL_PORT = 8081
 
 # The apps OmniKrux knows, in the order the shell lists them.
-KNOWN_APPS = {"kubernetes": "Kubernetes", "monitoring": "Monitoring", "calendar": "Calendar"}
+KNOWN_APPS = {
+    "kubernetes": "Kubernetes",
+    "monitoring": "Monitoring",
+    "email": "Email",
+    "calendar": "Calendar",
+}
 
 # Browser paths only the hub answers; no app may claim them.
 HUB_PATHS = (

@@ -11,6 +11,7 @@ const loads = new Map<string, Entry>();
 const sources: Record<string, () => Promise<{ default: Entry }>> = import.meta.env.DEV ? {
   kubernetes: () => import("../../apps/kubernetes/entry") as never,
   monitoring: () => import("../../apps/monitoring/entry") as never,
+  email: () => import("../../apps/email/entry") as never,
   calendar: () => import("../../apps/calendar/entry") as never,
 } : {};
 

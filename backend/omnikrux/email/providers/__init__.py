@@ -1,0 +1,180 @@
+"""What every mail provider adapter offers, and the types they share."""
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import datetime
+from email.message import EmailMessage
+from typing import Literal, Protocol
+
+import aiohttp
+
+Role = Literal["inbox", "sent", "drafts", "archive", "trash", "snoozed", "junk", "label", "other"]
+TIMEOUT = aiohttp.ClientTimeout(total=30)
+
+
+@dataclass(frozen=True)
+class Endpoints:
+    graph: str = "https://graph.microsoft.com/v1.0"
+    gmail: str = "https://gmail.googleapis.com"
+    gcal: str = "https://www.googleapis.com/calendar/v3"
+
+    @property
+    def mail(self):
+        from omnikrux.mailsend import MailEndpoints  # X8's library
+
+        return MailEndpoints(graph=self.graph, gmail=self.gmail.rstrip("/") + "/gmail/v1")
+
+
+DEFAULT_ENDPOINTS = Endpoints()
+
+
+@dataclass
+class Folder:
+    folder_id: str
+    name: str
+    role: str
+    parent: str | None = None
+
+
+@dataclass
+class Header:
+    message_id: str
+    thread_id: str
+    from_name: str
+    from_addr: str
+    to_count: int
+    subject: str
+    sent_at: datetime
+    unread: bool
+    flagged: bool
+    has_attachment: bool
+    invite: bool
+    labels: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Changes:
+    upserts: list[Header]
+    removed: list[str]
+    cursor: str
+    more: bool = False
+    reset: bool = False  # the cursor was no good, so these upserts are the whole folder again
+
+
+@dataclass
+class Query:
+    text: str = ""
+    from_: str | None = None
+    to: str | None = None
+    subject: str | None = None
+    has_attachment: bool = False
+    flagged: bool = False
+
+
+class ProviderError(Exception):
+    """`code`: auth_failed, unreachable, not_found or rejected; `message` is plain words and
+    never the provider's own answer."""
+
+    def __init__(self, code: str, message: str | None = None) -> None:
+        self.code = code
+        self.message = message or MESSAGES.get(code, "The mail server refused the request.")
+        super().__init__(self.message)
+
+
+MESSAGES = {
+    "auth_failed": "The mail server did not accept the sign-in.",
+    "unreachable": "The mail server could not be reached.",
+    "not_found": "That message is no longer on the server.",
+    "rejected": "The mail server refused the request.",
+}
+
+
+class Provider(Protocol):
+    supports_idle: bool
+    supports_delete_forever: bool
+
+    async def folders(self) -> list[Folder]: ...
+    async def changes(
+        self,
+        folder: Folder,
+        cursor: str | None,
+        known: dict[str, tuple[bool, bool]] | None = None,  # message id to (unread, flagged)
+    ) -> Changes: ...
+    async def older(self, folder: Folder, before: datetime, limit: int = 200) -> list[Header]: ...
+    async def raw(self, message_id: str) -> bytes: ...
+    async def search(self, query: Query, limit: int = 100) -> list[Header]: ...
+    async def set_flags(
+        self, ids: list[str], *, unread: bool | None = None, flagged: bool | None = None
+    ) -> None: ...
+    async def move(self, ids: list[str], to: Folder) -> list[str]: ...
+    async def delete_forever(self, ids: list[str]) -> None: ...
+    async def ensure_folder(self, role: Literal["snoozed"]) -> Folder: ...
+    async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str: ...
+    async def draft(self, draft_id: str) -> bytes: ...
+    async def delete_draft(self, draft_id: str) -> None: ...
+    async def rsvp(
+        self, message_id: str, uid: str, answer: Literal["accept", "tentative", "decline"]
+    ) -> None: ...
+    def idle(self, folder: Folder) -> AsyncIterator[None]: ...
+    async def close(self) -> None: ...
+
+
+def provider_for(
+    creds: dict, endpoints: Endpoints, session: aiohttp.ClientSession, *, calendar_token=None
+) -> Provider:
+    """The adapter for a credentials answer from the hub (`creds["provider"]`)."""
+    kind = creds.get("provider")
+    if kind == "microsoft":
+        from omnikrux.email.providers.graph import GraphProvider
+
+        return GraphProvider(creds, endpoints, session)
+    if kind == "google":
+        from omnikrux.email.providers.gmail import GmailProvider
+
+        return GmailProvider(creds, endpoints, session, calendar_token=calendar_token)
+    if kind == "imap":
+        from omnikrux.email.providers.imap import ImapProvider
+
+        return ImapProvider(creds, endpoints, session)
+    raise ProviderError("rejected", "This account type cannot be used for mail.")
+
+
+async def api(
+    session: aiohttp.ClientSession,
+    method: str,
+    url: str,
+    token: str,
+    *,
+    json=None,
+    data=None,
+    params=None,
+    headers: dict | None = None,
+    raw: bool = False,
+):
+    """One HTTP call to a mail API. Failures become `ProviderError`; the provider's own answer is
+    never kept (it can hold mail content)."""
+    try:
+        async with session.request(
+            method,
+            url,
+            headers={"Authorization": f"Bearer {token}", **(headers or {})},
+            json=json,
+            data=data,
+            params=params,
+            timeout=TIMEOUT,
+        ) as response:
+            if response.status == 401:
+                raise ProviderError("auth_failed")
+            if response.status in (404, 410):
+                raise ProviderError("not_found")
+            if response.status in (408, 429) or response.status >= 500:
+                raise ProviderError("unreachable")
+            if response.status >= 400:
+                raise ProviderError("rejected")
+            if response.status == 204:
+                return None
+            if raw:
+                return await response.read()
+            return await response.json(content_type=None)
+    except (aiohttp.ClientError, TimeoutError):
+        raise ProviderError("unreachable") from None

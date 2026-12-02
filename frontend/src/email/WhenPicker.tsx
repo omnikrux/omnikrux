@@ -1,0 +1,56 @@
+import { useState } from "react";
+import { Dialog } from "./Dialog";
+import { fromInputs, whenOptions, whenText, type WhenKind } from "./when";
+import s from "./EmailApp.module.css";
+
+const HINT = {
+  snooze: () => "The conversation leaves your inbox and comes back on top at that time.",
+  later: (address: string) => `Sends from ${address} at that time. Until then it waits in Scheduled.`,
+};
+
+/** Quick choices and a custom date and time; `onPick` does the work and may throw words. */
+export function WhenPicker({ kind, address, onPick, onCancel, now = new Date() }: {
+  kind: WhenKind; address?: string; onPick(at: Date): Promise<void>; onCancel(): void; now?: Date;
+}) {
+  const options = whenOptions(now, kind);
+  const [chosen, setChosen] = useState<Date | null>(null);
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("09:00");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const custom = fromInputs(date, time);
+  const at = date ? custom : chosen;
+  const confirm = async () => {
+    if (!at) return;
+    if (at.getTime() <= Date.now()) { setError("Pick a time in the future."); return; }
+    setBusy(true); setError(null);
+    try { await onPick(at); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not set that time."); setBusy(false); }
+  };
+  const title = kind === "snooze" ? "Snooze" : "Send later";
+  return (
+    <Dialog label={title} onClose={onCancel}>
+      <h2 className={s.dialogTitle}>{title}</h2>
+      <p className={s.hint}>{HINT[kind](address ?? "")}</p>
+      <div className={s.options} role="group" aria-label="Quick choices">
+        {options.map((o, i) => (
+          <button key={o.label} type="button" data-first={i === 0 ? "" : undefined} className={s.option}
+            aria-pressed={!date && chosen?.getTime() === o.at.getTime()} onClick={() => { setDate(""); setChosen(o.at); setError(null); }}>
+            <span>{o.label}</span><span className={s.dim}>{whenText(o.at)}</span>
+          </button>
+        ))}
+      </div>
+      <div className={s.row}>
+        <label className={s.field}>Pick a date<input type="date" value={date} onChange={(e) => { setDate(e.target.value); setError(null); }} /></label>
+        <label className={s.field}>Time<input type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
+      </div>
+      {error && <p className={s.error} role="alert">{error}</p>}
+      <div className={s.actions}>
+        <button type="button" className={s.ghost} onClick={onCancel}>Cancel</button>
+        <button type="button" className={s.primary} disabled={!at || busy} onClick={() => void confirm()}>
+          {at ? `${kind === "snooze" ? "Snooze until" : "Schedule for"} ${whenText(at)}` : kind === "snooze" ? "Snooze" : "Schedule"}
+        </button>
+      </div>
+    </Dialog>
+  );
+}

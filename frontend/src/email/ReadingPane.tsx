@@ -1,0 +1,79 @@
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type Conversation, type MailAccount, type MailAction, type MailMessage } from "./api";
+import { InviteCard } from "./InviteCard";
+import { MessageBody } from "./MessageBody";
+import { whenText } from "./when";
+import s from "./EmailApp.module.css";
+
+export type ReplyMode = "reply" | "reply_all" | "forward";
+const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+
+export function ReadingPane({ conversation, account, inTrash, onAct, onSnooze, onReply, onError }: {
+  conversation: Conversation; account: MailAccount; inTrash: boolean;
+  onAct(action: MailAction, done: string, folder?: string): void; onSnooze(): void;
+  onReply(mode: ReplyMode, message: MailMessage, subject: string): void; onError(text: string): void;
+}) {
+  const client = useQueryClient();
+  const [images, setImages] = useState<string | undefined>(undefined);
+  const key = ["email", "thread", conversation.account_id, conversation.thread_id, conversation.message_ids.join(","), images];
+  const thread = useQuery({
+    queryKey: key,
+    queryFn: async () => {
+      const out = await api.thread(conversation.account_id, conversation.thread_id, { images, ids: conversation.message_ids });
+      if (conversation.unread) void client.invalidateQueries({ queryKey: ["email", "list"] });
+      return out;
+    },
+    retry: false,
+  });
+  const [shown, setShown] = useState<Set<string>>(new Set());
+  if (thread.isPending) return <p className={s.empty} role="status">Opening the conversation…</p>;
+  if (thread.isError) return <p className={s.error} role="alert">{thread.error.message}</p>;
+  const { messages, subject } = thread.data;
+  const last = messages.at(-1)!;
+  const others = account.folders.filter((f) => f.role !== "label" && f.role !== "snoozed" && f.role !== "drafts");
+  const showImages = (id: string) => { setShown(new Set(shown).add(id)); setImages(id); };
+  const del = () => {
+    if (inTrash) { if (window.confirm("Delete for good? This cannot be undone.")) onAct("delete", "Deleted for good"); }
+    else onAct("trash", "Moved to Trash");
+  };
+  return (
+    <article className={s.reading} aria-label="Conversation">
+      <div className={s.toolbar} role="toolbar" aria-label="Actions">
+        <button type="button" className={s.ghost} onClick={() => onAct("archive", "Archived")}>Archive</button>
+        {!(inTrash && account.provider === "google") && <button type="button" className={s.ghost} onClick={del}>Delete</button>}
+        <select aria-label="Move" value="" onChange={(e) => { if (e.target.value) onAct("move", "Moved", e.target.value); }}>
+          <option value="">Move</option>
+          {others.map((f) => <option key={f.folder_id} value={f.folder_id}>{f.name}</option>)}
+        </select>
+        <button type="button" className={s.ghost} aria-pressed={conversation.flagged} onClick={() => onAct(conversation.flagged ? "unflag" : "flag", conversation.flagged ? "Flag removed" : "Flagged")}>Flag</button>
+        <button type="button" className={s.ghost} onClick={onSnooze}>Snooze</button>
+        <button type="button" className={s.ghost} onClick={() => onAct("unread", "Marked unread")}>Mark unread</button>
+      </div>
+      <h2 className={s.threadTitle}>{subject || "(no subject)"}</h2>
+      {messages.map((m) => (
+        <section key={m.message_id} className={s.message} aria-label={`Message from ${m.from_name || m.from_addr}`}>
+          <header className={s.messageHead}>
+            <strong>{m.from_name || m.from_addr}</strong> <span className={s.dim}>{m.from_addr}</span>
+            {m.sent_at && <span className={s.dim}> {whenText(new Date(m.sent_at))}</span>}
+            <div className={s.dim}>To {m.to.join(", ") || "no one"}{m.cc.length ? `. Cc ${m.cc.join(", ")}` : ""}</div>
+          </header>
+          {m.invite && <InviteCard invite={m.invite} onAnswer={(a) => api.answer(conversation.account_id, m.message_id, a).catch((e) => { onError(e.message); throw e; })} />}
+          <MessageBody message={m} imagesShown={shown.has(m.message_id)} onShowImages={showImages} />
+          {m.attachments.length > 0 && (
+            <ul className={s.attachments} aria-label="Attachments">
+              {m.attachments.map((a) => (
+                <li key={a.part}><a href={`/api/email/messages/${encodeURIComponent(conversation.account_id)}/${encodeURIComponent(m.message_id)}/parts/${a.part}`}>{a.filename}</a> <span className={s.dim}>{size(a.size)}</span></li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+      <div className={s.row}>
+        <button type="button" className={s.primary} onClick={() => onReply("reply", last, subject)}>Reply</button>
+        <button type="button" className={s.ghost} onClick={() => onReply("reply_all", last, subject)}>Reply all</button>
+        <button type="button" className={s.ghost} onClick={() => onReply("forward", last, subject)}>Forward</button>
+      </div>
+    </article>
+  );
+}

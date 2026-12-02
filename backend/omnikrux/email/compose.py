@@ -1,0 +1,169 @@
+"""Building the message a draft saves: plain text, the signature, the quote and attachments."""
+
+import html as htmllib
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.message import EmailMessage
+from email.utils import format_datetime, getaddresses, make_msgid
+from typing import Literal
+
+import nh3
+
+from omnikrux.email.mail import parts_of, text_of
+
+Mode = Literal["new", "reply", "reply_all", "forward"]
+LIMIT = 25 * 1024 * 1024
+
+
+class BadAddress(ValueError):
+    pass
+
+
+@dataclass
+class DraftIn:
+    to: str = ""
+    cc: str = ""
+    bcc: str = ""
+    subject: str = ""
+    body: str = ""
+
+
+@dataclass
+class Upload:
+    filename: str
+    content_type: str
+    data: bytes
+
+
+def addresses(value: str) -> list[str]:
+    out = []
+    for name, address in getaddresses([value]):
+        if not address:
+            continue
+        if "@" not in address or " " in address:
+            raise BadAddress(address)
+        out.append(f"{name} <{address}>" if name else address)
+    return out
+
+
+def plain(message: EmailMessage) -> str:
+    text = message.get_body(("plain",))
+    if text is not None:
+        return text_of(text)
+    page = message.get_body(("html",))
+    return htmllib.unescape(nh3.clean(text_of(page), tags=set())) if page is not None else ""
+
+
+def once(prefix: str, subject: str) -> str:
+    """`Re: ` or `Fwd: ` exactly once, however the original already starts."""
+    bare = subject.strip()
+    while bare[: len(prefix)].lower() == prefix.lower():
+        bare = bare[len(prefix) :].strip()
+    return f"{prefix} {bare}".strip()
+
+
+def sender_of(original: EmailMessage) -> tuple[str, str]:
+    try:
+        first = original["From"].addresses[0]
+        return first.display_name, first.addr_spec
+    except Exception:  # noqa: BLE001 (a malformed header: reply to nobody rather than fail)
+        return "", ""
+
+
+def when_of(original: EmailMessage) -> str:
+    try:
+        return original["Date"].datetime.strftime("%a, %d %b %Y %H:%M")
+    except Exception:  # noqa: BLE001
+        return "an earlier date"
+
+
+def quoted(original: EmailMessage) -> str:
+    name, address = sender_of(original)
+    lines = plain(original).splitlines()
+    body = "\n".join(f"> {line}" if line else ">" for line in lines)
+    return f"On {when_of(original)}, {name or address} wrote:\n{body}"
+
+
+def forwarded(original: EmailMessage) -> str:
+    name, address = sender_of(original)
+    return (
+        "---------- Forwarded message ----------\n"
+        f"From: {f'{name} <{address}>' if name else address}\n"
+        f"Date: {when_of(original)}\n"
+        f"Subject: {original['Subject'] or ''}\n"
+        f"To: {original['To'] or ''}\n\n{plain(original)}"
+    )
+
+
+def recipients(draft: DraftIn, from_addr: str, original, mode: Mode) -> tuple[list, list]:
+    to, cc = addresses(draft.to), addresses(draft.cc)
+    if to or original is None or mode not in ("reply", "reply_all"):
+        return to, cc
+    reply_to = original["Reply-To"] or original["From"]
+    to = addresses(str(reply_to or ""))
+    if mode == "reply_all":
+        others = addresses(f"{original['To'] or ''}, {original['Cc'] or ''}")
+        mine = from_addr.lower()
+        cc = [a for a in others if getaddresses([a])[0][1].lower() != mine and a not in to]
+    return to, cc
+
+
+def build_message(
+    draft: DraftIn,
+    *,
+    from_addr: str,
+    signature: str | None,
+    original: EmailMessage | None,
+    mode: Mode,
+    uploads: list[Upload],
+    now: datetime | None = None,
+) -> EmailMessage:
+    message = EmailMessage()
+    to, cc = recipients(draft, from_addr, original, mode)
+    message["From"] = from_addr
+    if to:
+        message["To"] = ", ".join(to)
+    if cc:
+        message["Cc"] = ", ".join(cc)
+    if bcc := addresses(draft.bcc):
+        message["Bcc"] = ", ".join(bcc)
+    subject = draft.subject
+    if original is not None and mode != "new":
+        if not subject:
+            subject = once("Re:" if mode != "forward" else "Fwd:", str(original["Subject"] or ""))
+        if mode != "forward" and original["Message-ID"]:
+            message["In-Reply-To"] = str(original["Message-ID"])
+            refs = f"{original['References'] or ''} {original['Message-ID']}".strip()
+            message["References"] = refs
+    message["Subject"] = subject
+    message["Date"] = format_datetime(now or datetime.now(UTC))
+    message["Message-ID"] = make_msgid(domain=from_addr.rsplit("@", 1)[-1])
+    text = draft.body
+    if signature:
+        text += f"\n\n{signature}"
+    if original is not None and mode in ("reply", "reply_all"):
+        text += f"\n\n{quoted(original)}"
+    elif original is not None and mode == "forward":
+        text += f"\n\n{forwarded(original)}"
+    message.set_content(text)
+    if original is not None and mode == "forward":
+        for part in parts_of(original):
+            if part.get_content_type() == "text/calendar":
+                continue
+            if part.get_filename() or part.get_content_disposition() == "attachment":
+                maintype, _, subtype = part.get_content_type().partition("/")
+                message.add_attachment(
+                    part.get_payload(decode=True) or b"",
+                    maintype=maintype,
+                    subtype=subtype,
+                    filename=part.get_filename() or "attachment",
+                )
+    for upload in uploads:
+        maintype, _, subtype = (upload.content_type or "application/octet-stream").partition("/")
+        message.add_attachment(
+            upload.data,
+            maintype=maintype or "application",
+            subtype=subtype or "octet-stream",
+            filename=upload.filename or "attachment",
+        )
+    return message

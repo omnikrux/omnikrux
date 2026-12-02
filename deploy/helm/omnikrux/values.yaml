@@ -29,6 +29,13 @@ monitoring:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 768Mi}
 
+email:
+  enabled: false
+  image: {repository: omnikrux-email, tag: dev, pullPolicy: IfNotPresent}
+  persistence: {size: 1Gi, storageClass: ""}
+  resources:
+    requests: {cpu: 20m, memory: 96Mi}
+    limits: {memory: 384Mi}
 calendar:
   enabled: false
   image: {repository: omnikrux-calendar, tag: dev, pullPolicy: IfNotPresent}

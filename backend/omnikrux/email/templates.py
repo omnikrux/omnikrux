@@ -1,0 +1,53 @@
+"""Reply templates: stored in Email, inserted in one click."""
+
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from omnikrux.email.models import TemplateRow
+
+
+class TemplateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    shortcut: str = Field(pattern=r"^/[a-z0-9-]{1,20}$")
+    body: str = Field(max_length=5000)
+
+
+class ShortcutTaken(Exception):
+    pass
+
+
+def out(row: TemplateRow) -> dict:
+    return {"id": row.id, "name": row.name, "shortcut": row.shortcut, "body": row.body}
+
+
+async def list_templates(session) -> list[dict]:
+    rows = await session.scalars(select(TemplateRow).order_by(TemplateRow.position, TemplateRow.id))
+    return [out(r) for r in rows]
+
+
+async def taken(session, shortcut: str, except_id: int | None = None) -> bool:
+    query = select(TemplateRow.id).where(TemplateRow.shortcut == shortcut)
+    if except_id is not None:
+        query = query.where(TemplateRow.id != except_id)
+    return await session.scalar(query) is not None
+
+
+async def save(session, body: TemplateIn, template_id: int | None = None) -> dict | None:
+    """Adds, or changes `template_id`; None when that template is gone. Raises ShortcutTaken."""
+    if await taken(session, body.shortcut, template_id):
+        raise ShortcutTaken
+    if template_id is None:
+        position = (await session.scalar(select(func.max(TemplateRow.position)))) or 0
+        row = TemplateRow(**body.model_dump(), position=position + 1)
+        session.add(row)
+    else:
+        row = await session.get(TemplateRow, template_id)
+        if row is None:
+            return None
+        row.name, row.shortcut, row.body = body.name, body.shortcut, body.body
+    try:
+        await session.flush()
+    except IntegrityError:
+        raise ShortcutTaken from None
+    return out(row)

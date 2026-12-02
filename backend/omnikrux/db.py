@@ -18,10 +18,12 @@ MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 # (all apps in one process, as the tests run them).
 HUB_CHAIN = Path(__file__).parent / "hub" / "migrations"
 MONITORING_CHAIN = Path(__file__).parent / "monitoring" / "migrations"
+EMAIL_CHAIN = Path(__file__).parent / "email" / "migrations"
 CALENDAR_CHAIN = Path(__file__).parent / "calendar" / "migrations"
 _VERSION_TABLES = {
     HUB_CHAIN: "alembic_version_hub",
     MONITORING_CHAIN: "alembic_version_monitoring",
+    EMAIL_CHAIN: "alembic_version_email",
     CALENDAR_CHAIN: "alembic_version_calendar",
 }
 

@@ -1,7 +1,8 @@
 # OmniKrux: the hub plus the apps you choose.
-#   docker compose --profile all up -d          the hub, Kubernetes, Monitoring and Calendar
+#   docker compose --profile all up -d          the hub, Kubernetes, Monitoring, Email and Calendar
 #   docker compose --profile kubernetes up -d   the hub and Kubernetes only
 #   docker compose --profile monitoring up -d   the hub and Monitoring only
+#   docker compose --profile email up -d        the hub and Email only
 #   docker compose --profile calendar up -d     the hub and Calendar only
 # Needs OMNIKRUX_JOIN_KEY in a .env file next to this one (see the README).
 # Only the hub's port is published; the apps are reached through it.
@@ -19,7 +20,7 @@ services:
     <<: *app
     build: {context: ., target: hub}
     image: omnikrux-hub:dev
-    profiles: [kubernetes, monitoring, calendar, all]
+    profiles: [kubernetes, monitoring, email, calendar, all]
     ports:
       - 127.0.0.1:8080:8080
     environment:
@@ -58,6 +59,17 @@ services:
     volumes:
       - monitoring-data:/data
 
+  email:
+    <<: *app
+    build: {context: ., target: email}
+    image: omnikrux-email:dev
+    profiles: [email, all]
+    environment:
+      <<: *join-key
+      OMNIKRUX_HUB_URL: http://hub:8081
+      OMNIKRUX_APP_URL: http://email:8084
+    volumes:
+      - email-data:/data
   calendar:
     <<: *app
     build: {context: ., target: calendar}
@@ -86,6 +98,7 @@ services:
 volumes:
   hub-data:
   monitoring-data:
+  email-data:
   calendar-data:
   old-data:
     external: true
