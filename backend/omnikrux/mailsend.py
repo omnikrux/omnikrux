@@ -13,6 +13,8 @@ from email.message import EmailMessage
 
 import httpx
 
+from omnikrux import tlspin
+
 SEND_SECONDS = 30
 _ADDRESS = re.compile(r"[^\s<>@,;:\"']+@[^\s<>@,;:\"']+")
 _TITLES = {"microsoft": "Microsoft", "google": "Google"}
@@ -128,7 +130,8 @@ def refused(code: int, text: bytes | str) -> MailSendError:
 def _smtp(creds: dict, message: EmailMessage) -> SentMail:
     server = creds["smtp"]
     host, port, security = server["host"], server["port"], server["security"]
-    context = ssl.create_default_context()
+    pin = creds.get("cert_sha256")
+    context = tlspin.context(pin)
     try:
         if security == "tls":
             conn = smtplib.SMTP_SSL(host, port, timeout=SEND_SECONDS, context=context)
@@ -137,6 +140,8 @@ def _smtp(creds: dict, message: EmailMessage) -> SentMail:
         with conn:
             if security == "starttls":
                 conn.starttls(context=context)
+            if security != "none":
+                tlspin.check(conn.sock, pin)
             conn.login(creds["username"], creds["password"])
             refused_some = conn.send_message(message)
     except smtplib.SMTPAuthenticationError:
@@ -148,6 +153,8 @@ def _smtp(creds: dict, message: EmailMessage) -> SentMail:
         raise refused(code, text) from None
     except (smtplib.SMTPSenderRefused, smtplib.SMTPDataError) as exc:
         raise refused(exc.smtp_code, exc.smtp_error) from None
+    except tlspin.CertChanged:
+        raise MailSendError("unreachable", tlspin.CHANGED) from None
     except ssl.SSLError:
         raise MailSendError(
             "unreachable", f"Couldn't make a secure connection to {host}:{port}."
