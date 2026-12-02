@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { textLanguage } from "./languageHold";
-import { trailWords } from "./Trail";
+import { chipFace, trailWords } from "./Trail";
 import { clearTrail, normalizeQuery, pushTrail, readTrail, TRAIL_MAX, TRAIL_PREFIX, TRAIL_SHOWN } from "./trailStore";
 
 beforeEach(() => localStorage.clear());
@@ -116,5 +116,27 @@ describe("trail chips", () => {
     // A bare selector reads in both.
     expect(textLanguage('{app="api"}')).toBeNull();
     expect(textLanguage("")).toBeNull();
+  });
+});
+
+describe("trail chip faces", () => {
+  it("chips that look alike show where they differ, and builder entries say what was chosen", () => {
+    const a = { expr: 'sum(rate(container_cpu_usage_seconds_total{namespace="monitoring"}[5m]))' };
+    const b = { expr: 'sum(rate(container_cpu_usage_seconds_total{namespace="kube-system"}[5m]))' };
+    expect(chipFace(a)).toBe(`${a.expr.slice(0, 38)}…`);
+    expect(chipFace(a, [a, b])).toContain('namespace="monitoring"');
+    expect(chipFace(b, [a, b])).toContain('namespace="kube-system"');
+    expect(chipFace({ ...a, chips: { metric: "container_cpu_usage_seconds_total", stream: false, split: "pod", only: { namespace: "monitoring" } } }))
+      .toBe("container_cpu_usa…ds_total · namespace=monitoring · by pod");
+  });
+
+  it("stored chips that don't read as chips are dropped, the entry kept", () => {
+    localStorage.setItem(`${TRAIL_PREFIX}p1`, JSON.stringify([
+      { expr: "up", sourceId: "s1", at: 1, chips: { metric: 5, stream: false, split: null, only: {} } },
+      { expr: "down", sourceId: "s1", at: 2, chips: { metric: "down", stream: false, split: null, only: { job: "a" }, logs: '{job="a"}' } },
+    ]));
+    const [up, down] = readTrail("p1");
+    expect(up.chips).toBeUndefined();
+    expect(down.chips).toEqual({ metric: "down", stream: false, split: null, only: { job: "a" }, logs: '{job="a"}' });
   });
 });

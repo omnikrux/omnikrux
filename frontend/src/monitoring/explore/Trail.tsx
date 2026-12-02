@@ -11,17 +11,53 @@ const SHORT = 38;
 /** One chip per query: the trail keeps each text once, whatever source it ran on. */
 export const trailKey = (e: Pick<TrailEntry, "expr">) => normalizeQuery(e.expr);
 const short = (text: string) => (text.length > SHORT ? `${text.slice(0, SHORT)}…` : text);
+/** Cut in the middle, so both ends of a long name stay readable. */
+const middle = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 9)}…${text.slice(-8)}` : text);
+
+/**
+ * What a chip shows so chips can be told apart: what its chips chose (`metric · namespace=a · by
+ * pod`); else its text, from where it first differs from a chip that would read the same.
+ */
+export function chipFace(entry: Pick<TrailEntry, "expr" | "chips">, others: readonly Pick<TrailEntry, "expr">[] = []): string {
+  const c = entry.chips;
+  if (c) {
+    const parts = [
+      ...(c.metric ? [middle(c.metric, 26)] : []),
+      ...Object.entries(c.only).filter(([, v]) => v !== "").map(([k, v]) => `${k}=${v}`),
+      ...(c.split ? [`by ${c.split}`] : []),
+    ];
+    if (parts.length > 0) return middle(parts.join(" · "), SHORT + 22);
+  }
+  const text = entry.expr;
+  const face = short(text);
+  let shared = 0;
+  for (const other of others) {
+    if (other.expr === text || short(other.expr) !== face) continue;
+    let i = 0;
+    while (i < text.length && text[i] === other.expr[i]) i++;
+    shared = Math.max(shared, i);
+  }
+  if (shared === 0) return face;
+  // Back to the start of the part that differs (a matcher, an argument), a little at most.
+  let from = shared;
+  while (from > 0 && shared - from < 24 && !"{(, ".includes(text[from - 1])) from--;
+  return `…${short(text.slice(from))}`;
+}
 
 /**
  * A chip's words: its (cut) text, plus ` · {source}` when it ran on another source than the one
  * shown; its title is the whole text and its source. A source the project no longer links says so,
  * by the name the trail kept when there is one.
  */
-export function trailWords(entry: Pick<TrailEntry, "expr">, sourceName: string | null, here: boolean, linked = true): { text: string; title: string } {
+export function trailWords(
+  entry: Pick<TrailEntry, "expr" | "chips">, sourceName: string | null, here: boolean, linked = true,
+  others: readonly Pick<TrailEntry, "expr">[] = [],
+): { text: string; title: string } {
   const named = linked
     ? (sourceName === null ? "" : ` · ${sourceName}`)
     : (sourceName === null ? " · source not linked" : ` · ${sourceName} (not linked)`);
-  return { text: here ? short(entry.expr) : `${short(entry.expr)}${named}`, title: `${entry.expr}${named}` };
+  const face = chipFace(entry, others);
+  return { text: here ? face : `${face}${named}`, title: `${entry.expr}${named}` };
 }
 
 interface Props {
@@ -85,7 +121,7 @@ export function Trail({ entries, currentKey, sourceId, sourceNames, note, onPick
           const k = keys[i];
           const here = entry.sourceId === sourceId;
           const linked = Object.hasOwn(sourceNames, entry.sourceId);
-          const words = trailWords(entry, linked ? sourceNames[entry.sourceId] : (entry.sourceName ?? null), here, linked);
+          const words = trailWords(entry, linked ? sourceNames[entry.sourceId] : (entry.sourceName ?? null), here, linked, entries);
           return (
             <button
               key={k}
