@@ -404,6 +404,8 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     ? { projectId: project, sourceId: source.source_id, metric: pickedMetric, start: labelRange.start, end: labelRange.end }
     : null;
   const known = builder.stream ? Object.fromEntries(streams.map((st) => [st.name, st.values])) : null;
+  // Logs: values that go with the chosen ones are read from the source, like the metrics' (R7).
+  const readLogs = project && source && builder.stream ? { projectId: project, sourceId: source.source_id, start: labelRange.start, end: labelRange.end } : null;
 
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -745,7 +747,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
           <div className={s.card}>
             <QueryBar ref={queryField} expr={expr} language={language} onChange={onType} onRun={runExplicitly} onLeave={leaveQuery} />
             {chipsShown && (
-              <LabelChips key={pickSeq} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read}
+              <LabelChips key={pickSeq} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
                 onSplit={(label, keyed) => applyBuilder({ type: "split", label }, keyed)}
                 onOnly={(label, value, keyed) => applyBuilder({ type: "only", label, value }, keyed)} />
             )}
