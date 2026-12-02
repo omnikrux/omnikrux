@@ -62,6 +62,32 @@ class ClusterInfo:
     cloud_missing_since: datetime | None = None
 
 
+def info_json(info: ClusterInfo) -> dict:
+    """A cluster as the hub sends it to an app (no kubeconfig in it)."""
+    return {
+        **{k: getattr(info, k) for k in ClusterInfo.__dataclass_fields__},
+        "provider": info.provider.value,
+        "environment": info.environment.value,
+        "node_pools": json.loads(pools_json(info.node_pools)),
+        "cloud_missing_since": (
+            info.cloud_missing_since.isoformat() if info.cloud_missing_since else None
+        ),
+    }
+
+
+def info_from_json(data: dict) -> ClusterInfo:
+    missing = data.get("cloud_missing_since")
+    return ClusterInfo(
+        **{
+            **data,
+            "provider": Provider(data["provider"]),
+            "environment": Environment(data["environment"]),
+            "node_pools": pools_from_json(json.dumps(data.get("node_pools"))),
+            "cloud_missing_since": datetime.fromisoformat(missing) if missing else None,
+        }
+    )
+
+
 def _info(row: ClusterRecord) -> ClusterInfo:
     return ClusterInfo(
         id=row.id,

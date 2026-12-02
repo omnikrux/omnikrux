@@ -307,7 +307,7 @@ async def test_migration_0012_up_and_down(tmp_path):
         getattr(command, direction)(config, rev)
 
     engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/m.db")
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.begin() as conn:
         names = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
         assert "monitoring_dashboard_ready_origins" in names
@@ -315,7 +315,7 @@ async def test_migration_0012_up_and_down(tmp_path):
         names = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
         assert "monitoring_dashboard_ready_origins" not in names
         assert "monitoring_dashboard_origins" in names
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     await engine.dispose()
 
 
@@ -336,7 +336,7 @@ async def test_migration_0008_up_and_down(tmp_path):
 
     tables = {"monitoring_dashboards", "monitoring_dashboard_versions"}
     engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/m.db")
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.begin() as conn:
         names = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
         assert tables <= names
@@ -361,5 +361,5 @@ async def test_migration_0008_up_and_down(tmp_path):
         names = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
         assert not tables & names
         assert "monitoring_projects" in names
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     await engine.dispose()

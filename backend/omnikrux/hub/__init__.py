@@ -1,0 +1,44 @@
+"""The hub: the one published port, the shell, the clusters, cloud accounts, settings and audit.
+
+It forwards each app's paths to the app's own process (`omnikrux.hub.proxy`) and lends apps
+what they need to reach a cluster themselves (`omnikrux.hub.internal`). It imports no app."""
+
+HUB_VERSION = "0.1.0"
+PUBLIC_PORT = 8080
+INTERNAL_PORT = 8081
+
+# The apps OmniKrux knows, in the order the shell lists them.
+KNOWN_APPS = {"kubernetes": "Kubernetes", "monitoring": "Monitoring"}
+
+# Browser paths only the hub answers; no app may claim them.
+HUB_PATHS = (
+    "/api/health",
+    "/api/hub",
+    "/api/clusters",
+    "/api/cloud",
+    "/api/settings",
+    "/api/audit",
+)
+# An app may serve paths below one cluster by declaring "/api/clusters/*/<name>" ("*": any one
+# path segment, the cluster id), except the hub's own ones below a cluster.
+CLUSTER_SCOPED = "/api/clusters/*/"
+HUB_CLUSTER_PATHS = ("retry", "uses")
+
+
+def prefix_matches(prefix: str, path: str) -> bool:
+    """`path` starts with `prefix`, where a `*` segment of the prefix stands for any one segment."""
+    if "*" not in prefix:
+        return path.startswith(prefix)
+    *whole, last = prefix.split("/")
+    have = path.split("/")
+    return (
+        len(have) > len(whole)
+        and all(w == h or (w == "*" and h != "") for w, h in zip(whole, have, strict=False))
+        and have[len(whole)].startswith(last)
+    )
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    """`1.10.0` sorts after `1.9.0`; anything after a `-` or `+` is ignored."""
+    core = version.split("-", 1)[0].split("+", 1)[0]
+    return tuple(int(part) for part in core.split("."))

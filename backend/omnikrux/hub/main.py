@@ -1,0 +1,152 @@
+"""The hub process: clusters, cloud accounts, audit, the shell's files and the apps' doorway."""
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import aiohttp
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from omnikrux.audit.api import router as audit_router
+from omnikrux.audit.store import AuditLog
+from omnikrux.cloud.adapters import make_adapters
+from omnikrux.cloud.api import router as cloud_router
+from omnikrux.cloud.discovery import CloudDiscovery
+from omnikrux.cloud.exec_bridge import ExecBridge
+from omnikrux.cloud.http import CloudHttp
+from omnikrux.cloud.store import CloudAccountStore
+from omnikrux.cloud.tokens import CloudServices, TokenBroker
+from omnikrux.clusters.api import router as clusters_router
+from omnikrux.clusters.registry import ClusterRegistry
+from omnikrux.config import Settings, load_settings
+from omnikrux.db import HUB_CHAIN, init_db, make_engine, make_sessionmaker
+from omnikrux.hub import INTERNAL_PORT
+from omnikrux.hub.api import router as hub_router
+from omnikrux.hub.apps import AppDirectory, RemoteApps
+from omnikrux.hub.internal import router as internal_router
+from omnikrux.hub.proxy import CONNECT_SECONDS
+from omnikrux.hub.proxy import router as proxy_router
+from omnikrux.hub.startup import import_kubeconfig_files, mark_interrupted
+from omnikrux.joinkey import InternalGate
+from omnikrux.kube.connections import ClusterConnections
+from omnikrux.security.secrets import SecretBox
+from omnikrux.validation import validation_error
+from omnikrux.web import mount_spa
+from omnikrux.web_security import CrossOriginWriteGuard
+
+log = logging.getLogger(__name__)
+
+
+class PublicTrustedHost(TrustedHostMiddleware):
+    """Only the hosts the user reaches OmniKrux by, on the public port (no DNS rebinding); apps
+    reach the internal port by the hub's container name, behind the join key."""
+
+    def __init__(self, app: ASGIApp, *, internal_port: int, **options: Any) -> None:
+        super().__init__(app, **options)
+        self.internal_port = internal_port
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        server = scope.get("server")
+        if server is not None and server[1] == self.internal_port:
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
+def create_app(settings: Settings | None = None, *, internal_port: int = INTERNAL_PORT) -> FastAPI:
+    if settings is None:
+        settings = load_settings(join_key=True)
+    assert settings.join_key, "the hub needs the join key"
+    try:
+        endpoints = settings.endpoints
+        if settings.cloud_discovery_seconds < 60:
+            raise ValueError(
+                "OMNIKRUX_CLOUD_DISCOVERY_SECONDS must be at least 60, "
+                f"not {settings.cloud_discovery_seconds}."
+            )
+    except ValueError as exc:
+        raise SystemExit(f"OmniKrux can't start: {exc}") from None
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        engine = make_engine(settings.db_url)
+        await init_db(engine, (HUB_CHAIN,))
+        sessionmaker = make_sessionmaker(engine)
+        box = SecretBox.from_settings(settings)
+        registry = ClusterRegistry(sessionmaker, box, endpoints=endpoints)
+        http = CloudHttp()
+        store = CloudAccountStore(sessionmaker, box)
+        adapters = make_adapters(http, endpoints, settings.cloud_dirs)
+        broker = TokenBroker(registry, store, adapters)
+        bridge = ExecBridge(settings.cloud_dirs, endpoints, http)
+        connections = ClusterConnections(
+            registry, tokens_for=broker.tokens_for, exec_resolver=bridge.resolve
+        )
+        audit = AuditLog(sessionmaker, registry)
+        directory = AppDirectory(sessionmaker, audit, join_key=settings.join_key)
+        await directory.load()
+        apps = RemoteApps(directory)
+        discovery = CloudDiscovery(
+            store, adapters, registry, apps, broker, interval=settings.cloud_discovery_seconds
+        )
+        await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
+        app.state.engine = engine
+        app.state.sessionmaker = sessionmaker
+        app.state.registry = registry
+        app.state.cloud = CloudServices(store, adapters, broker, http, discovery)
+        app.state.connections = connections
+        app.state.audit = audit
+        app.state.directory = directory
+        app.state.apps = apps
+        # No pool cap: every open stream holds a connection, and the all-in-one had no limit.
+        app.state.proxy_http = aiohttp.ClientSession(
+            cookie_jar=aiohttp.DummyCookieJar(),
+            auto_decompress=False,
+            connector=aiohttp.TCPConnector(limit=0),
+            timeout=aiohttp.ClientTimeout(total=None, connect=CONNECT_SECONDS),
+        )
+        try:
+            for cluster_id in await import_kubeconfig_files(settings, registry):
+                await apps.forget(cluster_id)
+            discovery.start()
+            yield
+        finally:
+            await discovery.close()
+            await app.state.proxy_http.close()
+            await directory.close()
+            await broker.close()
+            await bridge.close()
+            await http.close()
+            await engine.dispose()
+
+    app = FastAPI(title="OmniKrux hub", lifespan=lifespan)
+    app.add_exception_handler(RequestValidationError, validation_error)
+    app.state.settings = settings
+    app.add_middleware(CrossOriginWriteGuard)
+    app.add_middleware(
+        PublicTrustedHost,
+        allowed_hosts=settings.allowed_hosts,
+        www_redirect=False,
+        internal_port=internal_port,
+    )
+    # Outermost: the internal port answers only /internal/* with the join key (apps reach it by
+    # the hub's container name, so the trusted-host check doesn't apply there).
+    app.add_middleware(InternalGate, key=settings.join_key, internal_port=internal_port)
+    app.include_router(internal_router)
+    app.include_router(hub_router)
+    app.include_router(clusters_router)
+    app.include_router(cloud_router)
+    app.include_router(audit_router)
+
+    @app.get("/api/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    app.include_router(proxy_router)  # after the hub's own routes: it takes the rest of /api
+    if settings.static_dir is not None and settings.static_dir.is_dir():
+        mount_spa(app, settings.static_dir)  # last: must not shadow /api/* or /apps/*
+    return app

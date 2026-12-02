@@ -434,7 +434,7 @@ async def test_migration_up_and_down(tmp_path):
         return set(inspect(conn).get_table_names())
 
     engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/m.db")
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.begin() as conn:
         names = await conn.run_sync(tables)
         assert {"monitoring_grafana", "monitoring_dashboard_origins"} <= names
@@ -451,7 +451,7 @@ async def test_migration_up_and_down(tmp_path):
         assert "monitoring_grafana" not in names
         assert "monitoring_dashboard_origins" not in names
         assert "monitoring_installs" in names
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.connect() as conn:
         assert {"monitoring_grafana", "monitoring_dashboard_origins"} <= await conn.run_sync(tables)
     await engine.dispose()

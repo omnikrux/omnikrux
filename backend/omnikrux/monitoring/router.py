@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
+from omnikrux.actions.pipeline import cancel_job, get_job
 from omnikrux.monitoring.alerts.router import router as alerts_router
 from omnikrux.monitoring.dashboards.api import router as dashboards_router
 from omnikrux.monitoring.explore.api import router as explore_router
@@ -38,3 +39,7 @@ adopt(install_router)
 adopt(transfer_router)
 adopt(import_router)
 adopt(update_router)
+
+# The install job's progress, under Monitoring's own paths (the hub forwards /api/monitoring).
+router.add_api_route("/actions/jobs/{job_id}", get_job, methods=["GET"])
+router.add_api_route("/actions/jobs/{job_id}/cancel", cancel_job, methods=["POST"])

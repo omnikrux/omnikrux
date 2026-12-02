@@ -9,11 +9,11 @@ import asyncio
 import logging
 import secrets
 import string
-from collections.abc import Awaitable
 
 from kubernetes_asyncio.client import ApiClient, CoreV1Api
 from kubernetes_asyncio.client.exceptions import ApiException
 
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.kube.http import read_json
 from omnikrux.kube.pods import (
     FINISHED_PHASES,
@@ -260,23 +260,6 @@ async def _delete_quietly(api: ApiClient, ns: str, name: str) -> None:
         await delete_node_shell_pod(api, ns, name)
     except Exception as exc:  # noqa: BLE001 (it stops by itself after the deadline anyway)
         log.warning("Could not delete node-shell pod %s/%s (%s)", ns, name, failure_words(exc))
-
-
-async def finish_even_if_cancelled(work: Awaitable[None]) -> None:
-    """Run `work` to the end even if the caller is cancelled meanwhile (a cleanup must not be
-    cut short); a cancellation that arrived is raised once it is done."""
-    task = asyncio.ensure_future(work)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            if task.done():  # the work itself was cancelled (the loop is closing)
-                raise
-            cancelled = True
-    task.result()
-    if cancelled:
-        raise asyncio.CancelledError
 
 
 def _timeout(timeout: float | None) -> float:

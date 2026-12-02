@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnikrux.actions import authz
 from omnikrux.actions.authz import NotAllowed
 from omnikrux.actions.jobs import JobOut, JobRunner
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import (
     AuditEntry,
     AuditLog,
@@ -38,7 +39,6 @@ from omnikrux.audit.store import (
     no_audit_message,
 )
 from omnikrux.clusters.models import Environment
-from omnikrux.exec.debug import finish_even_if_cancelled
 from omnikrux.kube.connections import ClusterConnections, kube_error_message
 from omnikrux.kube.http import KUBE_ERRORS, call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
@@ -254,17 +254,23 @@ class PlanStore:
     concurrent applies of one plan exactly one gets it."""
 
     def __init__(
-        self, ttl: float = PLAN_TTL_SECONDS, *, clock: Callable[[], float] = time.monotonic
+        self,
+        ttl: float = PLAN_TTL_SECONDS,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        id_prefix: str = "",
     ):
+        """`id_prefix` starts every plan id, so the hub can tell which app holds a plan."""
         self.ttl = ttl
         self._clock = clock
+        self._id_prefix = id_prefix
         self._plans: dict[str, tuple[float, StoredPlan]] = {}  # id -> (deadline, plan)
         self._lock = threading.Lock()
 
     def put(self, plan: StoredPlan, *, limit: int | None = None) -> str | None:
         """Keep the plan; None (nothing kept) when the actor already has `limit` open plans of
         that action."""
-        plan_id = secrets.token_urlsafe(16)
+        plan_id = self._id_prefix + secrets.token_urlsafe(16)
         with self._lock:
             now = self._clock()
             for old in [k for k, (deadline, _) in self._plans.items() if deadline <= now]:

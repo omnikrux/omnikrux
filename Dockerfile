@@ -5,6 +5,13 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
 RUN npm run build
+# Each image gets its own UI bundle from dist/<app>/. shortcut: until the UI is split into
+# dist/{hub,kubernetes,monitoring}/ (X4), the hub serves the whole build and the apps none.
+RUN set -eu; mkdir /ui; \
+    for app in hub kubernetes monitoring; do \
+        if [ -d "dist/$app" ]; then cp -r "dist/$app" "/ui/$app"; else mkdir "/ui/$app"; fi; \
+    done; \
+    if [ ! -d dist/hub ]; then rm -rf /ui/hub && cp -r dist /ui/hub; fi
 
 FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS plugins
 ARG TARGETARCH
@@ -85,35 +92,66 @@ RUN set -eu; \
     install -Dm755 "linux-${TARGETARCH}/helm" /out/helm; \
     install -Dm644 -t /out/charts "$kps" "$loki" "$alloy"
 
-FROM python:3.12-slim
+FROM python:3.12-slim AS python
 COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app/.venv
 WORKDIR /app/backend
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
-COPY backend/ ./
-RUN uv sync --frozen --no-dev --no-editable
-COPY --from=frontend /frontend/dist /app/static
-COPY --from=plugins /out/kubelogin /out/gke-gcloud-auth-plugin /usr/local/bin/
-COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
-COPY --from=monitoring-tools /out/charts /app/charts
-
 RUN useradd --uid 10001 --no-create-home --home-dir /app omnikrux \
     && mkdir /data && chown omnikrux:omnikrux /data
-USER omnikrux
-
 ENV PATH="/app/.venv/bin:$PATH" \
     OMNIKRUX_IN_CONTAINER=1 \
     OMNIKRUX_DATA_DIR=/data \
-    OMNIKRUX_STATIC_DIR=/app/static \
-    OMNIKRUX_AZURE_DIR=/cloud/azure \
+    OMNIKRUX_STATIC_DIR=/app/static
+# Each image holds only its own code (and the shared code), so a change to one app's folder
+# rebuilds only that app's image.
+
+FROM python AS kubernetes
+COPY --exclude=omnikrux/hub --exclude=omnikrux/monitoring --exclude=omnikrux/main.py backend/ ./
+RUN uv sync --frozen --no-dev --no-editable
+COPY --from=frontend /ui/kubernetes /app/static
+USER omnikrux
+EXPOSE 8082 30000-30019
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/api/health')"]
+CMD ["python", "-m", "omnikrux.kubernetes"]
+
+FROM python AS monitoring
+COPY --exclude=omnikrux/hub --exclude=omnikrux/kubernetes --exclude=omnikrux/main.py backend/ ./
+RUN uv sync --frozen --no-dev --no-editable
+COPY --from=frontend /ui/monitoring /app/static
+COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
+COPY --from=monitoring-tools /out/charts /app/charts
+USER omnikrux
+VOLUME /data
+ENV OMNIKRUX_HELM_BINARY=/usr/local/bin/helm \
+    OMNIKRUX_CHARTS_DIR=/app/charts
+EXPOSE 8083
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8083/api/health')"]
+CMD ["python", "-m", "omnikrux.monitoring"]
+
+# The hub last: a plain `docker build .` builds it.
+FROM python AS hub
+# Nor the Kubernetes app's code: the hub only lends clusters, it never reads them.
+COPY --exclude=omnikrux/kubernetes --exclude=omnikrux/monitoring --exclude=omnikrux/main.py \
+    --exclude=omnikrux/actions --exclude=omnikrux/exec --exclude=omnikrux/logs --exclude=omnikrux/metrics \
+    --exclude=omnikrux/portforward --exclude=omnikrux/resources --exclude=omnikrux/watch \
+    --exclude=omnikrux/stream_sessions.py --exclude=omnikrux/kube/source.py \
+    backend/ ./
+RUN uv sync --frozen --no-dev --no-editable
+COPY --from=frontend /ui/hub /app/static
+COPY --from=plugins /out/kubelogin /out/gke-gcloud-auth-plugin /usr/local/bin/
+# Where migrate-from-single finds the new volumes (owned by the user, so a fresh volume is too).
+RUN mkdir -p /migrate/hub /migrate/monitoring && chown -R omnikrux:omnikrux /migrate
+USER omnikrux
+VOLUME /data
+ENV OMNIKRUX_AZURE_DIR=/cloud/azure \
     OMNIKRUX_AWS_DIR=/cloud/aws \
     OMNIKRUX_GCLOUD_DIR=/cloud/gcloud \
-    OMNIKRUX_OCI_DIR=/cloud/oci \
-    OMNIKRUX_HELM_BINARY=/usr/local/bin/helm \
-    OMNIKRUX_CHARTS_DIR=/app/charts
-VOLUME /data
-EXPOSE 8080 30000-30019
+    OMNIKRUX_OCI_DIR=/cloud/oci
+EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health')"]
-CMD ["uvicorn", "omnikrux.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["python", "-m", "omnikrux.hub"]

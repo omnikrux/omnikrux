@@ -1,7 +1,7 @@
 import pytest
 from sqlalchemy import inspect
 
-from omnikrux.db import init_db, make_engine
+from omnikrux.db import MIGRATIONS_DIR, init_db, make_engine
 
 
 async def test_init_db_creates_clusters_table(tmp_settings):
@@ -45,12 +45,19 @@ async def test_migration_matches_orm_model(tmp_settings):
     from omnikrux.cloud import models as cloud_models  # noqa: F401
     from omnikrux.clusters import models  # noqa: F401
     from omnikrux.db import Base
+    from omnikrux.hub import models as hub_models  # noqa: F401
+    from omnikrux.monitoring import models as monitoring_models  # noqa: F401
+
+    def tracked(name, type_, parent_names):  # each chain's own version table is not a model
+        return not (type_ == "table" and name.startswith("alembic_version"))
 
     engine = make_engine(tmp_settings.db_url)
     await init_db(engine)
     async with engine.connect() as conn:
         diff = await conn.run_sync(
-            lambda c: compare_metadata(MigrationContext.configure(c), Base.metadata)
+            lambda c: compare_metadata(
+                MigrationContext.configure(c, opts={"include_name": tracked}), Base.metadata
+            )
         )
     await engine.dispose()
     assert diff == []
@@ -78,7 +85,7 @@ async def test_upgrade_from_0001_keeps_rows_and_adds_original_server(tmp_setting
                 " 'development', x'00', '2026-01-01', '2026-01-01')"
             )
         )
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.connect() as conn:
         row = (await conn.execute(text("SELECT name, original_server FROM clusters"))).one()
     await engine.dispose()
@@ -120,7 +127,7 @@ async def test_migration_0003_collapses_duplicates(tmp_settings):
             _row("other", "kubeconfig", "lab", "https://lab:6443", "2026-01-01 09:00:00"),
         ):
             await conn.execute(stmt)
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.connect() as conn:
         rows = (
             await conn.execute(text("SELECT id, source, server FROM clusters ORDER BY id"))
@@ -137,7 +144,7 @@ async def test_migration_0003_downgrade_restores_old_identity(tmp_settings):
     from sqlalchemy.exc import IntegrityError
 
     engine = make_engine(tmp_settings.db_url)
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.begin() as conn:
         await conn.execute(_row("f", "file", "kind-dev", "https://h:1", "2026-01-01 10:00:00"))
         await conn.execute(_row("g", "file", "lab", "https://lab:6443", "2026-01-01 10:00:00"))
@@ -156,7 +163,7 @@ async def test_migration_0003_downgrade_restores_old_identity(tmp_settings):
             await conn.execute(_row("q", "kubeconfig", "kind-dev", "https://h:3", "2026-01-03"))
     async with engine.begin() as conn:
         await conn.execute(text("DELETE FROM clusters WHERE id = 'p'"))
-    await init_db(engine)  # and back up again
+    await init_db(engine, (MIGRATIONS_DIR,))  # and back up again
     async with engine.connect() as conn:
         rows = (await conn.execute(text("SELECT id, source FROM clusters ORDER BY id"))).all()
     await engine.dispose()
@@ -176,7 +183,7 @@ async def test_migration_0004_upgrade_and_downgrade(tmp_settings):
     async with engine.begin() as conn:
         await conn.run_sync(_migrate, "upgrade", "0003")
         await conn.execute(_row("f", "file", "kind-dev", "https://h:1", "2026-01-01 10:00:00"))
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.begin() as conn:
         names, indexes = await conn.run_sync(tables_and_indexes)
         assert "audit" in names

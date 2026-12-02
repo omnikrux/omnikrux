@@ -34,8 +34,8 @@ from omnikrux.actions.pipeline import (
     Planned,
     Target,
 )
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.clusters.models import Environment
-from omnikrux.exec.debug import finish_even_if_cancelled
 from omnikrux.kube.connections import ClusterConnections
 from omnikrux.kube.http import call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT

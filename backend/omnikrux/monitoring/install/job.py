@@ -28,7 +28,7 @@ from kubernetes_asyncio.client.exceptions import ApiException
 
 from omnikrux.actions.jobs import REMOVED, UNEXPECTED, Job, JobFailed
 from omnikrux.actions.pipeline import ClusterRef
-from omnikrux.exec.debug import finish_even_if_cancelled
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error, kube_error_message
 from omnikrux.kube.http import KUBE_ERRORS, call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT

@@ -1,0 +1,4 @@
+The single-image chain (0001 to 0013), frozen. Only `migrate-from-single` (omnikrux/hub/migrate.py)
+runs it, on a copy of an old volume's database, before copying the rows to the hub and Monitoring.
+New tables and changes go to the hub chain (omnikrux/hub/migrations) or to an app's own chain
+(omnikrux/monitoring/migrations), never here.

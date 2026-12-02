@@ -1,0 +1,78 @@
+# OmniKrux: the hub plus the apps you choose.
+#   docker compose --profile all up -d          the hub, Kubernetes and Monitoring
+#   docker compose --profile kubernetes up -d   the hub and Kubernetes only
+#   docker compose --profile monitoring up -d   the hub and Monitoring only
+# Needs OMNIKRUX_JOIN_KEY in a .env file next to this one (see the README).
+# Only the hub's port is published; the apps are reached through it.
+
+x-app: &app
+  extra_hosts:
+    - host.docker.internal:host-gateway
+  restart: unless-stopped
+
+x-join-key: &join-key
+  OMNIKRUX_JOIN_KEY: "${OMNIKRUX_JOIN_KEY:?Set OMNIKRUX_JOIN_KEY in .env (openssl rand -hex 32)}"
+
+services:
+  hub:
+    <<: *app
+    build: {context: ., target: hub}
+    image: omnikrux-hub:dev
+    profiles: [kubernetes, monitoring, all]
+    ports:
+      - 127.0.0.1:8080:8080
+    environment:
+      <<: *join-key
+    volumes:
+      - ~/.kube:/kube:ro
+      - hub-data:/data
+      # Cloud logins, read-only, when you use them:
+      # - ~/.azure:/cloud/azure:ro
+      # - ~/.aws:/cloud/aws:ro
+      # - ~/.config/gcloud:/cloud/gcloud:ro
+      # - ~/.oci:/cloud/oci:ro
+
+  kubernetes:
+    <<: *app
+    build: {context: ., target: kubernetes}
+    image: omnikrux-kubernetes:dev
+    profiles: [kubernetes, all]
+    ports:
+      - 127.0.0.1:30000-30019:30000-30019  # port-forwards, on this machine only
+    environment:
+      <<: *join-key
+      OMNIKRUX_HUB_URL: http://hub:8081
+      OMNIKRUX_APP_URL: http://kubernetes:8082
+      OMNIKRUX_PORT_FORWARD_BIND: 0.0.0.0  # inside the container, so the published range reaches it
+
+  monitoring:
+    <<: *app
+    build: {context: ., target: monitoring}
+    image: omnikrux-monitoring:dev
+    profiles: [monitoring, all]
+    environment:
+      <<: *join-key
+      OMNIKRUX_HUB_URL: http://hub:8081
+      OMNIKRUX_APP_URL: http://monitoring:8083
+    volumes:
+      - monitoring-data:/data
+
+  # Once, from the single-image OmniKrux: copies the old volume into the hub's and Monitoring's.
+  #   docker compose --profile migrate run --rm migrate
+  # The old volume is mounted read-only and never changed. OMNIKRUX_OLD_VOLUME: its name.
+  migrate:
+    build: {context: ., target: hub}
+    image: omnikrux-hub:dev
+    profiles: [migrate]
+    command: [python, -m, omnikrux.hub.migrate, --from, /old, --hub, /migrate/hub, --monitoring, /migrate/monitoring]
+    volumes:
+      - old-data:/old:ro
+      - hub-data:/migrate/hub
+      - monitoring-data:/migrate/monitoring
+
+volumes:
+  hub-data:
+  monitoring-data:
+  old-data:
+    external: true
+    name: ${OMNIKRUX_OLD_VOLUME:-omnikrux-data}

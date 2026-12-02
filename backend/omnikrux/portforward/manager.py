@@ -20,6 +20,7 @@ from kubernetes_asyncio.client.exceptions import ApiException
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnikrux.actions import authz
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import (
     AuditEntry,
     AuditLog,
@@ -27,7 +28,6 @@ from omnikrux.audit.store import (
     no_audit_message,
 )
 from omnikrux.clusters.registry import ClusterInfo
-from omnikrux.exec.debug import finish_even_if_cancelled
 from omnikrux.kube.connections import ClusterConnections, kube_error_message
 from omnikrux.kube.http import KUBE_ERRORS, read_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT, pod_missing_message, read_pod

@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+from base64 import b64encode
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from typing import Protocol
@@ -19,8 +20,10 @@ from omnikrux.kube.client import (
     kubeconfig_user,
     make_api_client,
     make_ws_api_client,
+    without_login,
 )
 from omnikrux.kube.tokens import (
+    BearerToken,
     CachedToken,
     CloudClusterUnavailable,
     CloudTokenSource,
@@ -29,6 +32,8 @@ from omnikrux.kube.tokens import (
     NativeToken,
     RunPlugin,
     TokenSource,
+    UnsupportedPluginOutput,
+    reject_token,
 )
 
 MAX_REASON = 200
@@ -86,6 +91,27 @@ class ClusterConnections:
 
     def forget(self, cluster_id: str) -> None:
         self._exec_tokens.pop(cluster_id, None)
+
+    async def lend(
+        self, cluster_id: str, *, reject: str | None = None
+    ) -> tuple[dict, BearerToken | None, bool]:
+        """What an app needs to reach the cluster itself: the kubeconfig and, when the cluster
+        signs in through a cloud or a login command, a fresh bearer token instead of that login
+        (the hub keeps the cloud accounts and login plugins). `reject`: a token the cluster
+        refused (401), dropped first. Returns (kubeconfig, token, whether it is a cloud token)."""
+        kubeconfig, token = await self._client_inputs(cluster_id)
+        if token is None:
+            return kubeconfig, None, False
+        if reject:
+            reject_token(token, reject)
+        lent, user = without_login(kubeconfig)
+        try:
+            credential = await token()
+        except UnsupportedPluginOutput as credentials:  # a client certificate, not a token
+            user["client-certificate-data"] = b64encode(credentials.certificate.encode()).decode()
+            user["client-key-data"] = b64encode(credentials.key.encode()).decode()
+            return lent, None, False
+        return lent, credential, isinstance(token, CloudTokenSource)
 
     async def open_api(self, cluster_id: str) -> ApiClient:
         """A fresh client the caller owns and must close."""

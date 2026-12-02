@@ -3,9 +3,11 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import AuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.cloud.messages import missing_from_cloud
 from omnikrux.cloud.types import NodePool
+from omnikrux.clusters.apps import UNKNOWN_STATUS, ClusterStatus
 from omnikrux.clusters.models import Environment, Provider
 from omnikrux.clusters.registry import (
     SOURCE_CLOUD,
@@ -14,7 +16,6 @@ from omnikrux.clusters.registry import (
     ClusterInfo,
     Source,
 )
-from omnikrux.exec.debug import finish_even_if_cancelled
 
 router = APIRouter(prefix="/api/clusters")
 
@@ -62,9 +63,13 @@ class KubeconfigIn(BaseModel):
 
 
 def cluster_out(
-    info: ClusterInfo, request: Request, *, account_name: str | None = None
+    info: ClusterInfo,
+    *,
+    account_name: str | None = None,
+    status: ClusterStatus = UNKNOWN_STATUS,
 ) -> ClusterOut:
-    state, message = request.app.state.hub.status(info.id)
+    """`status`: what the Kubernetes app says of the cluster's connection (unknown while it
+    can't say, for example when it isn't running)."""
     is_cloud = info.source == SOURCE_CLOUD
     link = None
     note = None
@@ -87,11 +92,7 @@ def cluster_out(
         region=info.region,
         environment=info.environment,
         source=info.source,
-        kubernetes_version=(
-            info.kubernetes_version
-            if is_cloud
-            else request.app.state.catalog.cached_version(info.id)
-        ),
+        kubernetes_version=info.kubernetes_version if is_cloud else status.kubernetes_version,
         node_pools=(
             None
             if info.node_pools is None
@@ -100,8 +101,8 @@ def cluster_out(
         node_count=info.node_count,
         cloud=link,
         cloud_note=note,
-        state=state,
-        message=message,
+        state=status.state,
+        message=status.message,
     )
 
 
@@ -113,8 +114,13 @@ async def list_clusters(request: Request) -> list[ClusterOut]:
         account_names = {
             account.id: account.name for account in await request.app.state.cloud.store.list()
         }
+    statuses = await request.app.state.apps.statuses([info.id for info in infos])
     return [
-        cluster_out(info, request, account_name=account_names.get(info.cloud_account_id))
+        cluster_out(
+            info,
+            account_name=account_names.get(info.cloud_account_id),
+            status=statuses.get(info.id, UNKNOWN_STATUS),
+        )
         for info in infos
     ]
 
@@ -125,7 +131,7 @@ async def retry_cluster(cluster_id: str, request: Request) -> None:
         await request.app.state.registry.get(cluster_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Unknown cluster") from exc
-    await request.app.state.hub.retry(cluster_id)
+    await request.app.state.apps.retry(cluster_id)
 
 
 @router.delete("/{cluster_id}", status_code=204)
@@ -144,7 +150,7 @@ async def delete_cluster(cluster_id: str, request: Request) -> None:
         raise HTTPException(status_code=503, detail=no_audit_message(exc)) from None
 
     async def remove() -> None:
-        async with state.streams.removing(cluster_id=cluster_id):
+        async with state.apps.removing(cluster_id=cluster_id):
             try:
                 await state.registry.delete(cluster_id)
             except KeyError:
@@ -155,7 +161,7 @@ async def delete_cluster(cluster_id: str, request: Request) -> None:
                 await audit.finish(record, "failed", message)
                 raise HTTPException(status_code=503, detail=message) from None
             await audit.finish(record, "succeeded")
-            await state.hub.forget(cluster_id)
+            await state.apps.forget(cluster_id)
 
     await finish_even_if_cancelled(remove())
 
@@ -171,5 +177,5 @@ async def import_kubeconfig(body: KubeconfigIn, request: Request) -> list[Cluste
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await request.app.state.hub.clusters_changed()  # open watch sockets pick up new clusters
-    return [cluster_out(info, request) for info in infos]
+    await request.app.state.apps.clusters_changed()  # open watch sockets pick up new clusters
+    return [cluster_out(info) for info in infos]

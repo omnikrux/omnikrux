@@ -38,7 +38,7 @@ from omnikrux.actions.pipeline import (
     Target,
     is_conflict,
 )
-from omnikrux.exec.debug import finish_even_if_cancelled
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.kube.connections import kube_error_message
 from omnikrux.kube.discovery import ApiResource
 from omnikrux.kube.http import call_json

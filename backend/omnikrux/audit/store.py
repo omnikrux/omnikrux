@@ -74,8 +74,10 @@ Action = Literal[
     "grafana_add",
     "grafana_change",
     "grafana_remove",
+    "app_remove",
 ]
-App = Literal["kubernetes", "monitoring"]
+App = Literal["kubernetes", "monitoring", "hub"]
+ANY_APP = "*"
 Outcome = Literal["started", "succeeded", "failed", "ended", "unknown"]
 STARTED: Outcome = "started"
 
@@ -110,7 +112,7 @@ class AppAuditEntry:
     """An entry for an app whose changes belong to no cluster."""
 
     actor: str
-    app: Literal["monitoring"]
+    app: Literal["monitoring", "hub"]
     action: Action
     kind: str
     name: str | None
@@ -206,9 +208,10 @@ class AuditLog:
         self._sessionmaker = sessionmaker
         self._registry = registry
 
-    async def begin(self, entry: AuditEntry) -> int:
+    async def begin(self, entry: AuditEntry, *, opened_by: str | None = None) -> int:
         """Write a `started` record and return its id. The cluster's name and provider are
-        snapshotted (its id stands in for an unknown cluster). Raises AuditUnavailable."""
+        snapshotted (its id stands in for an unknown cluster). `opened_by`: the app process
+        that will finish it, when it isn't this one. Raises AuditUnavailable."""
         try:
             try:
                 info = await self._registry.get(entry.cluster_id)
@@ -229,6 +232,7 @@ class AuditLog:
                 name=entry.name,
                 outcome=STARTED,
                 message=None,
+                opened_by=opened_by,
                 diff=entry.diff,
                 details=(
                     json.dumps(entry.details, ensure_ascii=False)  # searchable as written
@@ -245,7 +249,7 @@ class AuditLog:
             log.warning("Could not write the audit record for %s (%s)", entry.action, reason)
             raise AuditUnavailable(reason) from exc
 
-    async def begin_app(self, entry: AppAuditEntry) -> int:
+    async def begin_app(self, entry: AppAuditEntry, *, opened_by: str | None = None) -> int:
         """Write a `started` record for an app without clusters and return its id.
         Raises AuditUnavailable."""
         try:
@@ -263,6 +267,7 @@ class AuditLog:
                 name=entry.name,
                 outcome=STARTED,
                 message=None,
+                opened_by=opened_by,
                 diff=entry.diff,
                 details=(
                     json.dumps(entry.details, ensure_ascii=False)
@@ -377,14 +382,22 @@ class AuditLog:
             records=[_out(row) for row in rows], next_before=rows[-1].id if more else None
         )
 
-    async def mark_interrupted(self) -> int:
+    async def mark_interrupted(
+        self, *, opened_by: str | None = ANY_APP, before: datetime | None = None
+    ) -> int:
         """At startup: records still `started` were cut off when the console stopped; they
-        become `unknown`. Returns how many."""
-        async with self._sessionmaker() as session:
-            result = await session.execute(
-                update(AuditRecord)
-                .where(AuditRecord.outcome == STARTED)
-                .values(outcome="unknown", message=INTERRUPTED)
+        become `unknown`. `opened_by`: only the records that app process opened (None: this
+        process's own); `before`: only those started before then. Returns how many."""
+        query = update(AuditRecord).where(AuditRecord.outcome == STARTED)
+        if opened_by != ANY_APP:
+            query = query.where(
+                AuditRecord.opened_by.is_(None)
+                if opened_by is None
+                else AuditRecord.opened_by == opened_by
             )
+        if before is not None:
+            query = query.where(AuditRecord.started_at < before)
+        async with self._sessionmaker() as session:
+            result = await session.execute(query.values(outcome="unknown", message=INTERRUPTED))
             await session.commit()
         return result.rowcount
