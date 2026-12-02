@@ -1,0 +1,78 @@
+import { failure } from "../../../api/http";
+
+/** What the hub's browser routes under /api/hub answer; the shapes are the backend's (X8 browser API). */
+export type Provider = "microsoft" | "google";
+export type AccountProvider = Provider | "imap" | "caldav";
+export type Need = "mail.read" | "mail.send" | "calendar";
+export type Security = "tls" | "starttls" | "none";
+export interface Endpoint { host: string; port: number; security: Security }
+export interface AppRef { id: string; title: string }
+export interface Account {
+  id: string; provider: AccountProvider; address: string; name: string;
+  state: "connected" | "sign_in_expired" | "unreachable";
+  needs: Need[]; missing: { id: string; title: string; needs: Need[] }[]; used_by: AppRef[];
+  last_used_at: string | null; last_error: string | null;
+  server: null | { username: string; imap?: Endpoint; smtp?: Endpoint; caldav?: { url: string } };
+}
+export interface Address { address: string | null; effective: string; needs_https: boolean }
+export interface OauthClient { provider: Provider; client_id: string | null; secret_set: boolean; redirect_url: string }
+export type ChannelKind = "omnikrux" | "email" | "slack" | "teams" | "ntfy" | "webhook";
+export interface Channel {
+  id: string; kind: ChannelKind; name: string; builtin: boolean; is_default: boolean;
+  settings: Record<string, string>; secret_set: Record<string, boolean>;
+  last_ok: boolean | null; last_message: string | null; last_sent_at: string | null;
+}
+export interface ChannelBody { kind: ChannelKind; name: string; settings: Record<string, string>; secrets: Record<string, string> }
+export interface ChannelResult { ok: boolean; message: string | null; sent_at?: string }
+export interface Notice {
+  id: number; app: string; title: string; when: string | null; link: string | null;
+  level: "info" | "warning"; created_at: string; read: boolean;
+}
+export type PasswordBody =
+  | { provider: "imap"; address: string; name?: string; username: string; password: string; imap: Endpoint; smtp: Endpoint }
+  | { provider: "caldav"; address: string; name?: string; username: string; password: string; caldav: { url: string } };
+
+/** A refusal with the hub's `{code, message}` detail: `message` is fit to show as it is. */
+export class HubError extends Error {
+  readonly status: number;
+  readonly code: string | undefined;
+  constructor(status: number, message: string, code?: string) { super(message); this.name = "HubError"; this.status = status; this.code = code; }
+}
+
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`/api/hub${path}`, { method, signal, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`.trim(), code: string | undefined;
+    try {
+      const d = (await res.json())?.detail;
+      if (typeof d === "string") message = d;
+      else if (d && typeof d.message === "string") { message = d.message; code = typeof d.code === "string" ? d.code : undefined; }
+    } catch { /* not JSON */ }
+    throw new HubError(res.status, message, code);
+  }
+  return res.status === 204 ? (undefined as T) : (await res.json()) as T;
+}
+
+/** Words for any failure: the hub's message, or what to check when nothing answered. */
+export const words = (err: unknown): string => failure(err);
+
+export const getAddress = () => call<Address>("GET", "/address");
+export const putAddress = (address: string | null) => call<Address>("PUT", "/address", { address });
+export const getOauthClients = () => call<OauthClient[]>("GET", "/oauth-clients").then(r => { if (!Array.isArray(r)) throw new Error("The hub's sign-in setup came back in a form this page does not know."); return r; });
+export const putOauthClient = (provider: Provider, body: { client_id: string; client_secret?: string }) => call<OauthClient>("PUT", `/oauth-clients/${provider}`, body);
+export const oauthStart = (provider: Provider, account_id?: string) => call<{ authorize_url: string }>("POST", "/accounts/oauth/start", { provider, account_id });
+export const getAccounts = () => call<{ accounts: Account[] }>("GET", "/accounts").then(r => { if (!Array.isArray(r?.accounts)) throw new Error("The hub's accounts came back in a form this page does not know."); return r.accounts; });
+export const addPasswordAccount = (body: PasswordBody) => call<Account>("POST", "/accounts/password", body);
+export const renameAccount = (id: string, name: string) => call<Account>("PATCH", `/accounts/${encodeURIComponent(id)}`, { name });
+export const reconnectAccount = (id: string) => call<{ authorize_url: string }>("POST", `/accounts/${encodeURIComponent(id)}/reconnect`);
+export const removeAccount = (id: string) => call<{ forgotten_by: AppRef[]; unanswered: AppRef[] }>("DELETE", `/accounts/${encodeURIComponent(id)}`);
+export const getChannels = () => call<{ channels: Channel[]; default_id: string }>("GET", "/channels").then(r => { if (!Array.isArray(r?.channels)) throw new Error("The hub's channels came back in a form this page does not know."); return r; });
+export const addChannel = (body: ChannelBody) => call<Channel>("POST", "/channels", body);
+export const patchChannel = (id: string, body: Partial<Pick<ChannelBody, "name" | "settings" | "secrets">>) => call<Channel>("PATCH", `/channels/${encodeURIComponent(id)}`, body);
+export const removeChannel = (id: string) => call<void>("DELETE", `/channels/${encodeURIComponent(id)}`);
+export const setDefaultChannel = (id: string) => call<{ default_id: string }>("POST", `/channels/${encodeURIComponent(id)}/default`);
+export const testChannel = (id: string) => call<ChannelResult>("POST", `/channels/${encodeURIComponent(id)}/test`);
+export const testDraftChannel = (body: ChannelBody) => call<ChannelResult>("POST", "/channels/test", body);
+export const getNotices = (after?: number, signal?: AbortSignal) => call<{ notices: Notice[] }>("GET", `/notices${after === undefined ? "" : `?after=${after}`}`, undefined, signal).then(r => { if (!Array.isArray(r?.notices)) throw new Error("The hub's notices came back in a form this page does not know."); return r.notices; });
+export const readNotice = (id: number) => call<void>("POST", `/notices/${id}/read`);
+export const readAllNotices = () => call<void>("POST", "/notices/read-all");

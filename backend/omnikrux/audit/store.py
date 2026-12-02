@@ -75,6 +75,17 @@ Action = Literal[
     "grafana_change",
     "grafana_remove",
     "app_remove",
+    "account_connect",
+    "account_reconnect",
+    "account_rename",
+    "account_remove",
+    "channel_add",
+    "channel_change",
+    "channel_remove",
+    "channel_default",
+    "notify_send",
+    "address_change",
+    "oauth_client_change",
 ]
 App = Literal["kubernetes", "monitoring", "hub"]
 ANY_APP = "*"

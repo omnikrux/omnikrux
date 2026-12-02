@@ -1,0 +1,65 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getNotices, readAllNotices, readNotice, type Notice } from "../settings/api/hubAccounts";
+
+const POLL_MS = 20000;
+const SHOWN = "omnikrux.notices.shown";
+const MAX_BROWSER = 3;
+
+export const canNotify = () => typeof Notification !== "undefined" && window.isSecureContext === true;
+
+const storage = {
+  get: (): number | null => { try { const v = window.localStorage.getItem(SHOWN); return v === null || !Number.isFinite(Number(v)) ? null : Number(v); } catch { return null; } },
+  set: (n: number) => { try { window.localStorage.setItem(SHOWN, String(n)); } catch { /* private mode: this tab alone decides */ } },
+};
+
+/**
+ * One browser notification per notice across tabs: a tab shows only notices above the highest id any tab
+ * has shown, and writes that mark first. shortcut: two tabs polling in the same instant can both pass the
+ * check; storage events would close it, upgrade if duplicates are reported.
+ */
+function showInBrowser(list: Notice[], first: boolean): void {
+  const stored = storage.get();
+  const fresh = list.filter(n => !n.read);
+  if (stored === null && first) { storage.set(Math.max(0, ...list.map(n => n.id))); return; } // a new browser: what is already there is not news
+  if (!canNotify() || Notification.permission !== "granted") return;
+  const news = fresh.filter(n => n.id > (stored ?? 0)).sort((a, b) => a.id - b.id);
+  if (news.length === 0) return;
+  storage.set(news[news.length - 1].id);
+  for (const n of news.slice(0, MAX_BROWSER)) new Notification(n.title, { body: n.app, tag: `omnikrux-notice-${n.id}` });
+  if (news.length > MAX_BROWSER) new Notification(`${news.length - MAX_BROWSER} more in OmniKrux`, { tag: "omnikrux-notice-more" });
+}
+
+/** The hub's notices, newest first, refreshed every 20 s and when the tab gets focus. */
+export function useNotices() {
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
+  const first = useRef(true);
+
+  const load = useCallback(async () => {
+    try {
+      const list = await getNotices();
+      setNotices(list); setFailed(false); setLoadedAt(new Date());
+      showInBrowser(list, first.current);
+      first.current = false;
+    } catch { setFailed(true); }
+  }, []);
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), POLL_MS);
+    const onFocus = () => void load();
+    window.addEventListener("focus", onFocus);
+    return () => { clearInterval(timer); window.removeEventListener("focus", onFocus); };
+  }, [load]);
+
+  const markRead = useCallback(async (id: number) => {
+    setNotices(old => old.map(n => n.id === id ? { ...n, read: true } : n));
+    try { await readNotice(id); } catch { void load(); }
+  }, [load]);
+  const markAllRead = useCallback(async () => {
+    setNotices(old => old.map(n => ({ ...n, read: true })));
+    try { await readAllNotices(); } catch { void load(); }
+  }, [load]);
+
+  return { notices, unread: notices.filter(n => !n.read).length, failed, loadedAt, markRead, markAllRead };
+}

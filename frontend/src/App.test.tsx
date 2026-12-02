@@ -120,6 +120,7 @@ describe("Console page states", () => {
     const fetch = vi.fn((url: string) => {
       if (url.startsWith("/api/kinds")) return json(KINDS);
       if (url === "/api/port-forwards") return json([]);
+      if (url.startsWith("/api/hub/")) return json({ notices: [] });
       if (first) {
         first = false;
         return json({ detail: "database is locked" }, 500);

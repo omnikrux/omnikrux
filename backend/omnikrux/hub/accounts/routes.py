@@ -1,0 +1,421 @@
+"""Accounts in the browser (Settings) and on the internal port (lending to apps)."""
+
+import asyncio
+import contextlib
+import logging
+from typing import Annotated, Any, Literal
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
+
+from omnikrux.hub.accounts.checks import (
+    CheckFailed,
+    check_caldav,
+    check_imap,
+    check_smtp,
+    is_microsoft,
+)
+from omnikrux.hub.accounts.oauth import OAuthError, address_of, exchange
+from omnikrux.hub.accounts.providers import (
+    GOOGLE_REVOKE,
+    GRANTABLE,
+    OAUTH_PROVIDERS,
+    TITLES,
+    needs_granted,
+    ordered,
+)
+from omnikrux.hub.accounts.service import AccountService, LendError
+from omnikrux.hub.accounts.store import Account
+from omnikrux.hub.address import is_local, public_address, remember_origin
+from omnikrux.hub.api import audited, audited_change
+
+log = logging.getLogger(__name__)
+router = APIRouter(dependencies=[Depends(remember_origin)])
+internal = APIRouter(prefix="/internal", include_in_schema=False)
+
+CALLBACK = "/api/hub/oauth/callback"
+BACK = "/#/settings/mail-accounts"
+FORGET_SECONDS = 3
+Need = Literal["mail.read", "mail.send", "calendar"]
+OAuthProvider = Literal["microsoft", "google"]
+AccountId = Annotated[str, Field(pattern=r"^acc_[0-9a-f]{12}$")]
+
+
+def _service(request: Request) -> AccountService:
+    return request.app.state.accounts
+
+
+def fail(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+async def _account(request: Request, account_id: str) -> Account:
+    account = await _service(request).store.get(account_id)
+    if account is None:
+        raise fail(404, "account_not_found", "This account isn't connected any more.")
+    return account
+
+
+# --- app registrations ---------------------------------------------------------------------
+
+
+async def _redirect_url(request: Request) -> str:
+    return await public_address(request.app.state, request) + CALLBACK
+
+
+@router.get("/api/hub/oauth-clients")
+async def oauth_clients(request: Request) -> list[dict[str, Any]]:
+    clients = await _service(request).store.clients()
+    redirect_url = await _redirect_url(request)
+    return [
+        {
+            "provider": provider,
+            "client_id": clients.get(provider, (None, False))[0],
+            "secret_set": clients.get(provider, (None, False))[1],
+            "redirect_url": redirect_url,
+        }
+        for provider in OAUTH_PROVIDERS
+    ]
+
+
+class ClientIn(BaseModel):
+    client_id: str = Field(min_length=1, max_length=300, pattern=r"^\S+$")
+    client_secret: str | None = Field(default=None, min_length=1, max_length=1000)
+
+
+@router.put("/api/hub/oauth-clients/{provider}")
+async def set_oauth_client(
+    provider: OAuthProvider, body: ClientIn, request: Request
+) -> dict[str, Any]:
+    details = {"provider": provider, "secret_changed": body.client_secret is not None}
+    async with audited_change(request, "oauth_client_change", "Setting", TITLES[provider], details):
+        await _service(request).store.set_client(provider, body.client_id, body.client_secret)
+    return next(c for c in await oauth_clients(request) if c["provider"] == provider)
+
+
+# --- OAuth sign-in -------------------------------------------------------------------------
+
+
+async def _authorize_url(request: Request, provider: str, account: Account | None) -> str:
+    service = _service(request)
+    client = await service.store.client(provider)
+    if client is None or client[1] is None:
+        title = TITLES[provider]
+        raise fail(
+            409,
+            "client_not_set",
+            f"Add the {title} client ID and secret first. The setup guide shows where to find "
+            "them.",
+        )
+    return service.signins.start(
+        provider,
+        service.wanted(account),
+        await _redirect_url(request),
+        account.id if account else None,
+        client[0],
+    )
+
+
+class StartIn(BaseModel):
+    provider: OAuthProvider
+    account_id: AccountId | None = None
+
+
+@router.post("/api/hub/accounts/oauth/start")
+async def oauth_start(body: StartIn, request: Request) -> dict[str, str]:
+    account = await _account(request, body.account_id) if body.account_id else None
+    provider = account.provider if account else body.provider
+    if provider not in OAUTH_PROVIDERS:
+        raise _password_form()
+    return {"authorize_url": await _authorize_url(request, provider, account)}
+
+
+def _back(**query: str) -> RedirectResponse:
+    key, value = next(iter(query.items()))
+    return RedirectResponse(f"{BACK}?{key}={value}", status_code=303)
+
+
+@router.get(CALLBACK)
+async def oauth_callback(
+    request: Request,
+    state: Annotated[str, Query(max_length=200)] = "",
+    code: Annotated[str, Query(max_length=4000)] = "",
+    error: Annotated[str, Query(max_length=200)] = "",
+) -> RedirectResponse:
+    service = _service(request)
+    pending = service.signins.take(state) if state else None
+    if error:
+        return _back(error="access_denied" if error == "access_denied" else "sign_in_failed")
+    if pending is None:
+        return _back(error="sign_in_expired_try_again")
+    if not code:
+        return _back(error="sign_in_failed")
+    provider = pending.provider
+    client = await service.store.client(provider)
+    if client is None or client[1] is None:
+        return _back(error="sign_in_failed")
+    try:
+        tokens = await exchange(
+            service.http,
+            provider,
+            client[0],
+            client[1],
+            code,
+            pending.verifier,
+            pending.redirect_url,
+        )
+    except OAuthError as exc:
+        log.info("%s sign-in failed: %s", TITLES[provider], exc.code)
+        return _back(
+            error="provider_unreachable" if exc.code == "provider_unreachable" else "sign_in_failed"
+        )
+    address = address_of(provider, tokens.id_claims)
+    if address is None:
+        return _back(error="no_address")
+    needs = needs_granted(provider, tokens.scopes) if tokens.scopes is not None else pending.needs
+    if pending.account_id:
+        target = await service.store.get(pending.account_id)
+        if target is not None and target.address.lower() != address.lower():
+            log.info("%s sign-in again came back as another mailbox", TITLES[provider])
+            return _back(error="wrong_account")
+    existing = await service.store.find(provider, address)
+    if existing is None and not tokens.refresh_token:
+        log.info("%s gave no refresh token for a new account", TITLES[provider])
+        return _back(error="sign_in_failed")
+    try:
+        record = await audited(
+            request,
+            "account_reconnect" if existing else "account_connect",
+            "Account",
+            address,
+            {"provider": provider, "address": address, "needs": ordered(needs)},
+        )
+    except HTTPException:
+        return _back(error="audit_unavailable")
+    try:
+        # Under the account's lock: a refresh running now would save its old grant over this one.
+        async with service.lock(existing.id) if existing else contextlib.nullcontext():
+            account = await service.store.upsert_oauth(provider, address, list(needs), tokens)
+            service.remember(account.id, tokens)
+    except Exception as exc:
+        await request.app.state.audit.finish(
+            record, "failed", f"Couldn't save the account ({type(exc).__name__})."
+        )
+        raise
+    await request.app.state.audit.finish(record, "succeeded")
+    return _back(connected=account.id)
+
+
+# --- password accounts ---------------------------------------------------------------------
+
+
+class ServerIn(BaseModel):
+    host: str = Field(min_length=1, max_length=253, pattern=r"^[A-Za-z0-9.\-]+$")
+    port: int = Field(ge=1, le=65535)
+    security: Literal["tls", "starttls", "none"]
+
+
+class CalDavIn(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
+
+
+class PasswordIn(BaseModel):
+    provider: Literal["imap", "caldav"]
+    address: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
+    name: str | None = Field(default=None, max_length=60)
+    username: str = Field(min_length=1, max_length=254)
+    password: str = Field(min_length=1, max_length=1000)
+    imap: ServerIn | None = None
+    smtp: ServerIn | None = None
+    caldav: CalDavIn | None = None
+
+
+def _password_form() -> HTTPException:
+    return fail(409, "use_password_form", "Enter the password again to sign in to this account.")
+
+
+def _caldav_url(url: str) -> str:
+    try:
+        parts = httpx.URL(url.strip())
+    except httpx.InvalidURL:
+        parts = None
+    if parts is None or parts.scheme not in ("http", "https") or not parts.host:
+        raise fail(422, "bad_server", "That is not a web address.")
+    if parts.userinfo:
+        raise fail(422, "bad_server", "Put the user name and password in their own fields.")
+    if parts.scheme == "http" and not is_local(parts.host):
+        raise fail(422, "bad_server", "Use https:// for any address other than localhost.")
+    return str(parts)
+
+
+@router.post("/api/hub/accounts/password", status_code=201)
+async def add_password_account(body: PasswordIn, request: Request) -> dict[str, Any]:
+    service = _service(request)
+    server: dict[str, Any] = {"username": body.username}
+    try:
+        if body.provider == "imap":
+            if body.imap is None or body.smtp is None:
+                raise fail(422, "bad_server", "Fill in the IMAP and the SMTP server.")
+            if is_microsoft(body.imap.host) or is_microsoft(body.smtp.host):
+                raise fail(
+                    422, "use_microsoft_sign_in", "Microsoft accounts sign in with Microsoft."
+                )
+            server |= {"imap": body.imap.model_dump(), "smtp": body.smtp.model_dump()}
+            await check_imap(server["imap"], body.username, body.password)
+            await check_smtp(server["smtp"], body.username, body.password)
+        else:
+            if body.caldav is None:
+                raise fail(422, "bad_server", "Fill in the CalDAV address.")
+            url = _caldav_url(body.caldav.url)
+            if is_microsoft(httpx.URL(url).host):
+                raise fail(
+                    422, "use_microsoft_sign_in", "Microsoft accounts sign in with Microsoft."
+                )
+            server["caldav"] = {"url": url}
+            await check_caldav(service.http, url, body.username, body.password)
+    except CheckFailed as exc:
+        raise fail(422, exc.code, exc.message) from None
+    address = body.address.strip()
+    existing = await service.store.find(body.provider, address)
+    record = await audited(
+        request,
+        "account_reconnect" if existing else "account_connect",
+        "Account",
+        address,
+        {"provider": body.provider, "address": address},
+    )
+    try:
+        account = await service.store.upsert_password(
+            body.provider,
+            address,
+            sorted(GRANTABLE[body.provider]),
+            body.password,
+            server,
+            (body.name or "").strip() or None,
+        )
+    except Exception as exc:
+        await request.app.state.audit.finish(
+            record, "failed", f"Couldn't save the account ({type(exc).__name__})."
+        )
+        raise
+    await request.app.state.audit.finish(record, "succeeded")
+    return service.out(account)
+
+
+# --- the list, rename, sign in again, remove ------------------------------------------------
+
+
+@router.get("/api/hub/accounts")
+async def list_accounts(request: Request) -> dict[str, Any]:
+    service = _service(request)
+    return {"accounts": [service.out(account) for account in await service.store.list()]}
+
+
+class NameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+@router.patch("/api/hub/accounts/{account_id}")
+async def rename_account(account_id: str, body: NameIn, request: Request) -> dict[str, Any]:
+    account = await _account(request, account_id)
+    name = body.name.strip()
+    if not name:
+        raise fail(422, "bad_name", "Give the account a name.")
+    async with audited_change(
+        request, "account_rename", "Account", account.address, {"from": account.name, "to": name}
+    ):
+        renamed = await _service(request).store.rename(account.id, name)
+    return _service(request).out(renamed)
+
+
+@router.post("/api/hub/accounts/{account_id}/reconnect")
+async def reconnect_account(account_id: str, request: Request) -> dict[str, str]:
+    account = await _account(request, account_id)
+    if account.provider not in OAUTH_PROVIDERS:
+        raise _password_form()
+    return {"authorize_url": await _authorize_url(request, account.provider, account)}
+
+
+@router.delete("/api/hub/accounts/{account_id}")
+async def remove_account(account_id: str, request: Request) -> dict[str, Any]:
+    service = _service(request)
+    account = await _account(request, account_id)
+    record = await audited(
+        request,
+        "account_remove",
+        "Account",
+        account.address,
+        {"provider": account.provider, "address": account.address},
+    )
+    secret: dict = {}
+    try:
+        if account.provider == "google":
+            secret = await service.store.secret(account.id)
+        await service.store.remove(account.id)
+    except Exception as exc:
+        await request.app.state.audit.finish(
+            record, "failed", f"Couldn't remove the account ({type(exc).__name__})."
+        )
+        raise
+    service.drop(account.id)
+    directory = service.directory
+    apps = [app for app in directory.reachable() if app.needs]
+
+    async def forget(app) -> bool:
+        try:
+            await directory.call(
+                app, "POST", f"/internal/accounts/{account.id}/forget", timeout=FORGET_SECONDS
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001 (listed as unanswered)
+            log.info("%s didn't forget an account (%s)", app.title, type(exc).__name__)
+            return False
+
+    async def revoke() -> None:
+        if not secret.get("refresh_token"):
+            return
+        try:  # best effort: the account is gone from OmniKrux whatever Google answers
+            await service.http.post(
+                GOOGLE_REVOKE, data={"token": secret["refresh_token"]}, timeout=FORGET_SECONDS
+            )
+        except httpx.HTTPError as exc:
+            log.info("Google didn't take the revoke (%s)", type(exc).__name__)
+
+    answers, _ = await asyncio.gather(asyncio.gather(*(forget(app) for app in apps)), revoke())
+    unanswered = [app for app, ok in zip(apps, answers, strict=True) if not ok]
+    await request.app.state.audit.finish(
+        record,
+        "succeeded",
+        f"{', '.join(app.title for app in unanswered)} didn't answer." if unanswered else None,
+    )
+    return {
+        "forgotten_by": [
+            {"id": app.id, "title": app.title} for app, ok in zip(apps, answers, strict=True) if ok
+        ],
+        "unanswered": [{"id": app.id, "title": app.title} for app in unanswered],
+    }
+
+
+# --- lending (internal port) ---------------------------------------------------------------
+
+
+@internal.get("/accounts")
+async def internal_accounts(
+    request: Request, app: Annotated[str, Query(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
+) -> dict[str, Any]:
+    return {"accounts": await _service(request).accounts_for(app)}
+
+
+class LendIn(BaseModel):
+    app: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")
+    need: Need
+
+
+@internal.post("/accounts/{account_id}/credentials")
+async def lend(account_id: str, body: LendIn, request: Request) -> dict[str, Any]:
+    try:
+        return await _service(request).lend(account_id, body.app, body.need)
+    except LendError as exc:
+        raise fail(exc.status, exc.code, exc.message) from None

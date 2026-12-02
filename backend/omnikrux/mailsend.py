@@ -1,0 +1,159 @@
+"""Sending one mail through an account the hub lent: Microsoft Graph, the Gmail API, or SMTP.
+Shared by the hub (the Email channel) and the Email app; `creds` is exactly a credentials answer
+of `POST /internal/accounts/{id}/credentials`. Errors never carry an address or a secret."""
+
+import asyncio
+import base64
+import re
+import smtplib
+import ssl
+from dataclasses import dataclass
+from email import policy
+from email.message import EmailMessage
+
+import httpx
+
+SEND_SECONDS = 30
+_ADDRESS = re.compile(r"[^\s<>@,;:\"']+@[^\s<>@,;:\"']+")
+_TITLES = {"microsoft": "Microsoft", "google": "Google"}
+
+
+@dataclass(frozen=True)
+class MailEndpoints:
+    graph: str = "https://graph.microsoft.com/v1.0"
+    gmail: str = "https://gmail.googleapis.com/gmail/v1"
+
+
+DEFAULT = MailEndpoints()
+
+
+@dataclass(frozen=True)
+class SentMail:
+    provider_id: str | None
+    refused: tuple[str, ...] = ()  # SMTP only: recipients the server refused while others got it
+
+
+class MailSendError(Exception):
+    """`code` is `auth_failed`, `rejected`, `unreachable` or `too_large`."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def scrubbed(text: str) -> str:
+    """A server's short reason, on one line, with every mail address taken out."""
+    return _ADDRESS.sub("(address)", " ".join(text.split()))[:200]
+
+
+async def send_mail(
+    creds: dict,
+    message: EmailMessage,
+    *,
+    http: httpx.AsyncClient | None = None,
+    endpoints: MailEndpoints = DEFAULT,
+) -> SentMail:
+    if creds.get("kind") == "oauth":
+        client = http or httpx.AsyncClient(trust_env=False)
+        try:
+            return await _api(client, creds, message, endpoints)
+        finally:
+            if http is None:
+                await client.aclose()
+    if creds.get("kind") == "password" and "smtp" in creds:
+        return await asyncio.to_thread(_smtp, creds, message)
+    raise ValueError("these credentials can't send mail")
+
+
+async def _api(
+    http: httpx.AsyncClient, creds: dict, message: EmailMessage, endpoints: MailEndpoints
+) -> SentMail:
+    provider = creds["provider"]
+    title = _TITLES.get(provider, provider)
+    raw = message.as_bytes(policy=policy.SMTP)
+    headers = {"Authorization": f"Bearer {creds['access_token']}"}
+    try:
+        if provider == "microsoft":
+            answer = await http.post(
+                f"{endpoints.graph}/me/sendMail",
+                content=base64.b64encode(raw),
+                headers=headers | {"Content-Type": "text/plain"},
+                timeout=SEND_SECONDS,
+            )
+        else:
+            answer = await http.post(
+                f"{endpoints.gmail}/users/me/messages/send",
+                json={"raw": base64.urlsafe_b64encode(raw).decode()},
+                headers=headers,
+                timeout=SEND_SECONDS,
+            )
+    except httpx.HTTPError:
+        raise MailSendError("unreachable", f"Couldn't reach {title} to send the mail.") from None
+    status = answer.status_code
+    if status in (401, 403):
+        raise MailSendError("auth_failed", f"{title} refused the sign-in for sending mail.")
+    if status == 413:
+        raise MailSendError("too_large", f"The mail is too large for {title}.")
+    if status >= 500:
+        raise MailSendError("unreachable", f"{title} couldn't send the mail just now ({status}).")
+    if status >= 300:
+        raise MailSendError("rejected", f"{title} refused the mail ({status}{_reason(answer)}).")
+    if provider == "microsoft":
+        return SentMail(None)
+    try:
+        sent_id = answer.json().get("id")
+    except (ValueError, AttributeError):
+        sent_id = None
+    return SentMail(sent_id if isinstance(sent_id, str) else None)
+
+
+def _reason(answer: httpx.Response) -> str:
+    try:
+        error = answer.json().get("error")
+        text = error.get("message") if isinstance(error, dict) else error
+    except (ValueError, AttributeError):
+        return ""
+    return f": {scrubbed(text)}" if isinstance(text, str) and text else ""
+
+
+def refused(code: int, text: bytes | str) -> MailSendError:
+    """What an SMTP refusal means; 552 (and 5.3.4) is a mail too large."""
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    if code == 552 or "5.3.4" in text:
+        return MailSendError("too_large", "The mail is too large for the mail server.")
+    return MailSendError("rejected", f"The mail server refused the mail: {code} {scrubbed(text)}")
+
+
+def _smtp(creds: dict, message: EmailMessage) -> SentMail:
+    server = creds["smtp"]
+    host, port, security = server["host"], server["port"], server["security"]
+    context = ssl.create_default_context()
+    try:
+        if security == "tls":
+            conn = smtplib.SMTP_SSL(host, port, timeout=SEND_SECONDS, context=context)
+        else:
+            conn = smtplib.SMTP(host, port, timeout=SEND_SECONDS)
+        with conn:
+            if security == "starttls":
+                conn.starttls(context=context)
+            conn.login(creds["username"], creds["password"])
+            refused_some = conn.send_message(message)
+    except smtplib.SMTPAuthenticationError:
+        raise MailSendError(
+            "auth_failed", "The mail server refused the user name or password."
+        ) from None
+    except smtplib.SMTPRecipientsRefused as exc:
+        code, text = next(iter(exc.recipients.values()))
+        raise refused(code, text) from None
+    except (smtplib.SMTPSenderRefused, smtplib.SMTPDataError) as exc:
+        raise refused(exc.smtp_code, exc.smtp_error) from None
+    except ssl.SSLError:
+        raise MailSendError(
+            "unreachable", f"Couldn't make a secure connection to {host}:{port}."
+        ) from None
+    except (OSError, smtplib.SMTPException):
+        raise MailSendError(
+            "unreachable", f"Couldn't reach the mail server at {host}:{port}."
+        ) from None
+    return SentMail(message.get("Message-ID"), tuple(refused_some))

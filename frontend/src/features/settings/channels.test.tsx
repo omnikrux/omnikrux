@@ -1,0 +1,85 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ChannelsSection } from "./ChannelsSection";
+import type { Channel } from "./api/hubAccounts";
+import { calls, fakeHub, refusal } from "../../test/fakeHub";
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const wrap = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ChannelsSection /></QueryClientProvider>);
+const ch = (over: Partial<Channel>): Channel => ({ id: "ch_x", kind: "slack", name: "#it-alerts", builtin: false, is_default: false, settings: {}, secret_set: { webhook_url: true }, last_ok: null, last_message: null, last_sent_at: null, ...over });
+const base = [ch({ id: "ch_omnikrux", kind: "omnikrux", name: "OmniKrux", builtin: true, is_default: true, secret_set: {} }), ch({ id: "ch_slack" })];
+
+it("lists channels as a table, marks the default and keeps the built in one fixed", async () => {
+  fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" } });
+  wrap();
+  const builtin = await screen.findByRole("radio", { name: "Make OmniKrux (always on) the default" });
+  expect((builtin as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole("radio", { name: "Make #it-alerts the default" }) as HTMLInputElement).checked).toBe(false);
+  const row = within(builtin.closest("tr")!);
+  expect(row.queryByRole("button", { name: /Remove|Edit/ })).toBeNull();
+  expect(row.getByText("Never tested")).toBeTruthy();
+});
+
+it("makes another channel the default", async () => {
+  const f = fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" }, "POST /channels/ch_slack/default": { default_id: "ch_slack" } });
+  wrap();
+  await userEvent.click(await screen.findByRole("radio", { name: "Make #it-alerts the default" }));
+  await waitFor(() => expect(calls(f, "POST /channels/ch_slack/default")).toHaveLength(1));
+});
+
+it("Send test shows the result with its time, and a failure with its reason", async () => {
+  fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" }, "POST /channels/ch_slack/test": { ok: false, message: "Slack answered 404", sent_at: "2026-12-02T09:12:00Z" } });
+  wrap();
+  await userEvent.click(await screen.findByRole("button", { name: "Send test to #it-alerts" }));
+  const row = within((await screen.findByText("Failed")).closest("tr")!);
+  expect(row.getByText(/\d\d:\d\d.*Slack answered 404/)).toBeTruthy();
+});
+
+it("adds a Slack channel with the secret in secrets, and shows a refusal", async () => {
+  const f = fakeHub({
+    "GET /channels": { channels: base, default_id: "ch_omnikrux" },
+    "POST /channels": refusal(422, "bad_webhook_url", "Use a Slack webhook address that starts with https://hooks.slack.com/."),
+  });
+  wrap();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Add a channel" }));
+  const form = within(await screen.findByRole("dialog", { name: "Add a channel" }));
+  await user.type(form.getByLabelText("Name"), "#ops");
+  await user.type(form.getByLabelText("Slack webhook URL"), "https://example.org/x");
+  await user.click(form.getByRole("button", { name: "Add channel" }));
+  expect((await form.findByRole("alert")).textContent).toContain("hooks.slack.com");
+  expect(JSON.parse(String(calls(f, "POST /channels")[0][1]!.body))).toEqual({ kind: "slack", name: "#ops", settings: {}, secrets: { webhook_url: "https://example.org/x" } });
+});
+
+it("remove asks first with focus on Cancel", async () => {
+  const f = fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" }, "DELETE /channels/ch_slack": { status: 204 } });
+  wrap();
+  await userEvent.click(await screen.findByRole("button", { name: "Remove #it-alerts" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Cancel" })));
+  expect(calls(f, "DELETE /channels/ch_slack")).toHaveLength(0);
+  await userEvent.click(dialog.getByRole("button", { name: "Remove channel" }));
+  await waitFor(() => expect(calls(f, "DELETE /channels/ch_slack")).toHaveLength(1));
+});
+
+it("ntfy starts with the default server, not required, and switching kind clears an old error", async () => {
+  fakeHub({
+    "GET /channels": { channels: base, default_id: "ch_omnikrux" },
+    "POST /channels": refusal(422, "bad_webhook_url", "Use a Slack webhook address."),
+  });
+  wrap();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Add a channel" }));
+  const form = within(await screen.findByRole("dialog", { name: "Add a channel" }));
+  await user.type(form.getByLabelText("Name"), "#ops");
+  await user.type(form.getByLabelText("Slack webhook URL"), "https://example.org/x");
+  await user.click(form.getByRole("button", { name: "Add channel" }));
+  await form.findByRole("alert");
+  await user.selectOptions(form.getByLabelText("Kind"), "ntfy");
+  expect(form.queryByRole("alert")).toBeNull();
+  const server = form.getByLabelText("ntfy server") as HTMLInputElement;
+  expect(server.value).toBe("https://ntfy.sh");
+  expect(server.required).toBe(false);
+});

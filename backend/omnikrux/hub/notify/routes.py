@@ -1,0 +1,218 @@
+"""Channels and the bell in the browser (Settings, the shell), and delivery for apps on the
+internal port."""
+
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import BaseModel, Field
+
+from omnikrux.audit.store import actor_of
+from omnikrux.hub.accounts.routes import fail
+from omnikrux.hub.address import public_address, remember_origin
+from omnikrux.hub.api import audited_change
+from omnikrux.hub.notify.channels import (
+    BUILTIN,
+    Channel,
+    ChannelInvalid,
+    ChannelStore,
+    checked,
+)
+from omnikrux.hub.notify.notifier import Notifier, NotifyRequest
+from omnikrux.hub.notify.senders import Outgoing
+
+router = APIRouter(dependencies=[Depends(remember_origin)])
+internal = APIRouter(prefix="/internal", include_in_schema=False)
+
+AppId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
+ChannelKind = Literal["email", "slack", "teams", "ntfy", "webhook"]
+Strings = dict[Annotated[str, Field(max_length=40)], Annotated[str, Field(max_length=2000)]]
+TEST_TITLE = "Test notification from OmniKrux"
+
+
+def _notifier(request: Request) -> Notifier:
+    return request.app.state.notifier
+
+
+def _store(request: Request) -> ChannelStore:
+    return _notifier(request).channels
+
+
+async def _channel(request: Request, channel_id: str) -> tuple[Channel, dict]:
+    found = await _store(request).get(channel_id)
+    if found is None:
+        raise fail(404, "channel_not_found", "This channel doesn't exist any more.")
+    return found
+
+
+async def _valid(
+    request: Request, kind: str, name: str, settings: dict, secrets: dict, stored=None
+):
+    try:
+        name, clean, secret = checked(kind, name, settings, secrets, stored)
+    except ChannelInvalid as exc:
+        raise fail(422, exc.code, exc.message) from None
+    if kind == "email":
+        account = await request.app.state.accounts.store.get(clean["account_id"])
+        if account is None or "mail.send" not in account.needs:
+            raise fail(422, "bad_account", "Pick a connected account that can send mail.")
+    return name, clean, secret
+
+
+async def _list(request: Request) -> dict[str, Any]:
+    store = _store(request)
+    return {
+        "channels": [c.out() for c in await store.list()],
+        "default_id": await store.default_id(),
+    }
+
+
+def _test_out() -> Outgoing:
+    now = datetime.now(UTC)
+    return Outgoing("hub", TEST_TITLE, None, None, "info", False, now)
+
+
+# --- channels ------------------------------------------------------------------------------
+
+
+class ChannelIn(BaseModel):
+    kind: ChannelKind
+    name: str = Field(max_length=200)
+    settings: Strings = Field(default_factory=dict)
+    secrets: Strings = Field(default_factory=dict)
+
+
+class ChannelPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    settings: Strings | None = None
+    secrets: Strings = Field(default_factory=dict)
+
+
+@router.get("/api/hub/channels")
+async def list_channels(request: Request) -> dict[str, Any]:
+    return await _list(request)
+
+
+@router.post("/api/hub/channels", status_code=201)
+async def add_channel(body: ChannelIn, request: Request) -> dict[str, Any]:
+    name, settings, secret = await _valid(
+        request, body.kind, body.name, body.settings, body.secrets
+    )
+    async with audited_change(request, "channel_add", "Channel", name, {"kind": body.kind}):
+        channel = await _store(request).add(body.kind, name, settings, secret)
+    return channel.out()
+
+
+@router.patch("/api/hub/channels/{channel_id}")
+async def change_channel(channel_id: str, body: ChannelPatch, request: Request) -> dict[str, Any]:
+    channel, stored = await _channel(request, channel_id)
+    if channel.kind == "omnikrux":
+        raise fail(409, "builtin_channel", "The OmniKrux channel can't be changed or removed.")
+    name, settings, secret = await _valid(
+        request,
+        channel.kind,
+        channel.name if body.name is None else body.name,
+        channel.settings if body.settings is None else body.settings,
+        body.secrets,
+        stored,
+    )
+    async with audited_change(request, "channel_change", "Channel", name, {"kind": channel.kind}):
+        changed = await _store(request).change(channel_id, name, settings, secret)
+    return changed.out()
+
+
+@router.delete("/api/hub/channels/{channel_id}", status_code=204)
+async def remove_channel(channel_id: str, request: Request) -> Response:
+    channel, _ = await _channel(request, channel_id)
+    if channel.kind == "omnikrux":
+        raise fail(409, "builtin_channel", "The OmniKrux channel can't be changed or removed.")
+    details = {"kind": channel.kind}
+    async with audited_change(request, "channel_remove", "Channel", channel.name, details):
+        await _store(request).remove(channel_id)
+    return Response(status_code=204)
+
+
+@router.post("/api/hub/channels/{channel_id}/default")
+async def set_default(channel_id: str, request: Request) -> dict[str, str]:
+    channel, _ = await _channel(request, channel_id)
+    details = {"kind": channel.kind}
+    async with audited_change(request, "channel_default", "Channel", channel.name, details):
+        await _store(request).set_default(channel_id)
+    return {"default_id": channel_id}
+
+
+@router.post("/api/hub/channels/test")
+async def test_unsaved(body: ChannelIn, request: Request) -> dict[str, Any]:
+    name, settings, secret = await _valid(
+        request, body.kind, body.name, body.settings, body.secrets
+    )
+    unsaved = Channel("", body.kind, name, settings, False, {}, None, None, None)
+    reason = await _notifier(request).send(unsaved, secret, _test_out(), actor_of(request))
+    return {"ok": reason is None, "message": reason}
+
+
+@router.post("/api/hub/channels/{channel_id}/test")
+async def test_channel(channel_id: str, request: Request) -> dict[str, Any]:
+    channel, secret = await _channel(request, channel_id)
+    notifier = _notifier(request)
+    await notifier.notices.add("hub", TEST_TITLE, None, None, "info")
+    reason = await notifier.send(channel, secret, _test_out(), actor_of(request))
+    sent, _ = await notifier.channels.record(channel_id, reason is None, reason)
+    return {"ok": reason is None, "message": reason, "sent_at": sent.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+# --- notices (the bell) --------------------------------------------------------------------
+
+
+@router.get("/api/hub/notices")
+async def list_notices(request: Request, after: Annotated[int | None, Query(ge=0)] = None):
+    return {"notices": await _notifier(request).notices.list(after=after)}
+
+
+@router.post("/api/hub/notices/read-all", status_code=204)
+async def read_all(request: Request) -> Response:
+    await _notifier(request).notices.mark_read()
+    return Response(status_code=204)
+
+
+@router.post("/api/hub/notices/{notice_id}/read", status_code=204)
+async def read_one(notice_id: int, request: Request) -> Response:
+    await _notifier(request).notices.mark_read(notice_id)
+    return Response(status_code=204)
+
+
+# --- delivery for apps (internal port) -----------------------------------------------------
+
+
+class NotifyIn(BaseModel):
+    app: AppId
+    title: str = Field(min_length=1, max_length=200)
+    when: datetime | None = None
+    link: str | None = Field(default=None, max_length=500, pattern=r"^/#/")
+    level: Literal["info", "warning"] = "info"
+    channels: list[Annotated[str, Field(max_length=40)]] | None = Field(default=None, max_length=20)
+    late: bool = False
+
+
+@internal.get("/channels")
+async def internal_channels(request: Request) -> dict[str, Any]:
+    store = _store(request)
+    return {
+        "channels": [
+            {"id": c.id, "kind": c.kind, "name": c.name, "is_default": c.is_default}
+            for c in await store.list()
+        ],
+        "default_id": await store.default_id(),
+    }
+
+
+@internal.post("/notify")
+async def notify(body: NotifyIn, request: Request) -> dict[str, Any]:
+    when = body.when if body.when is None or body.when.tzinfo else body.when.replace(tzinfo=UTC)
+    req = NotifyRequest(body.app, body.title, when, body.link, body.level, body.channels, body.late)
+    return await _notifier(request).notify(
+        req, base=await public_address(request.app.state), actor=body.app
+    )
+
+
+__all__ = ["BUILTIN", "internal", "router"]
