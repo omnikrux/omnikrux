@@ -23,3 +23,13 @@ describe("hash routing", () => {
     expect(parseHash("#/unknown")).toBeNull();
   });
 });
+
+describe("settings sections", () => {
+  it("opens a hub settings section with the provider's return in the query", () => {
+    expect(parseHash("#/settings/mail-accounts?connected=acc_1")).toEqual({ app: "settings", section: "mail-accounts", query: { connected: "acc_1" } });
+    expect(parseHash("#/settings/mail-accounts?error=access_denied")).toEqual({ app: "settings", section: "mail-accounts", query: { error: "access_denied" } });
+    expect(parseHash("#/settings/channels")).toEqual({ app: "settings", section: "channels", query: {} });
+    expect(parseHash("#/settings/address")).toEqual({ app: "settings", section: "address", query: {} });
+  });
+  it("ignores an unknown section", () => { expect(parseHash("#/settings/other")).toBeNull(); });
+});
