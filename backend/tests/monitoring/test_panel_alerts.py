@@ -82,6 +82,7 @@ async def test_saving_a_panel_alert_creates_its_rule(monitoring_app, linked_proj
         "dashboard_title": "Latency",
         "panel_id": "p-1",
         "panel_title": "p95",
+        "added_query": None,
     }
     assert rule["scope"] == {"kind": "project", "id": pid, "name": "Shop"}
     # The panel's query with its built-ins placed at the alert's interval.
@@ -448,6 +449,40 @@ async def test_attach_a_page_rule_to_a_panel(monitoring_app, linked_project):
     )
     actions = [r["action"] for r in await monitoring_records(http)]
     assert actions.count("dashboard_save") == 2 and actions.count("alert_rule_change") == 2
+
+
+async def test_deleting_an_attached_rule_takes_off_the_query_it_added(
+    monitoring_app, linked_project
+):
+    http, _ = monitoring_app
+    pid = linked_project.project_id
+    up = [{"ref": "A", "source": {"type": "prometheus", "id": None}, "expr": "up"}]
+    made = await create(http, pid, board(panel(), panel("p-2", "Up", x=6, queries=up)))
+
+    async def attach_and_delete(name: str, expr: str, panel_id: str, version: int) -> dict:
+        made_rule = (await http.post(RULES, json=rule_body(pid, name=name, expr=expr))).json()
+        rule_id = made_rule["rule"]["id"]
+        attached = await http.post(
+            f"{RULES}/{rule_id}/attach",
+            json={"dashboard_id": made["id"], "panel_id": panel_id, "base_version": version},
+        )
+        assert attached.status_code == 200, attached.text
+        review = (await http.get(f"{RULES}/{rule_id}/delete-review")).json()
+        gone = await http.delete(f"{RULES}/{rule_id}", params={"token": review["token"]})
+        assert gone.status_code == 200, gone.text
+        return review
+
+    # Attaching added B to the Up panel: the review says it goes, and it goes with the rule.
+    review = await attach_and_delete("Errors", "rate(errors[5m])", "p-2", 1)
+    assert review["panel"]["added_query"] == "rate(errors[5m])"
+    now = (await http.get(f"{DASHBOARDS}/{made['id']}")).json()
+    up_panel = now["spec"]["panels"][1]
+    assert [q["ref"] for q in up_panel["queries"]] == ["A"] and up_panel["alert"] is None
+    # A query the panel already had is the panel's: it stays.
+    review = await attach_and_delete("Latency", "rate(x[4m])", "p-1", now["version"])
+    assert review["panel"]["added_query"] is None
+    now = (await http.get(f"{DASHBOARDS}/{made['id']}")).json()
+    assert now["spec"]["panels"][0]["queries"] == made["spec"]["panels"][0]["queries"]
 
 
 async def test_attach_refusals(monitoring_app, two_projects_on_one_source):

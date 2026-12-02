@@ -402,6 +402,7 @@ async def test_panel_rules_are_changed_on_their_panel(monitoring_app, linked_pro
         "dashboard_title": "Latency",
         "panel_id": "p-1",
         "panel_title": "p95",
+        "added_query": None,
     }
     words = 'This rule belongs to the panel "p95" on "Latency". Change it there.'
     put = await http.put(f"{RULES}/{rule.id}", json=rule_body(pid) | {"base_version": 1})

@@ -96,6 +96,8 @@ export interface PanelLinkOut {
   dashboard_title: string;
   panel_id: string;
   panel_title: string;
+  /** The query attaching added to the panel, still unchanged: deleting the rule takes it off. */
+  added_query?: string | null;
 }
 
 export interface ContactPointRefOut {

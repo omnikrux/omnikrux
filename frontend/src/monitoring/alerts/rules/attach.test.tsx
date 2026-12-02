@@ -45,8 +45,13 @@ describe("attach to a panel", () => {
 
     const dialog = await screen.findByRole("dialog", { name: 'Attach "Slow checkout" to a panel' });
     const go = within(dialog).getByRole("button", { name: "Attach" });
-    expect(document.activeElement).toBe(go);
-    const dashboard = within(dialog).getByLabelText("Dashboard") as HTMLSelectElement;
+    // It says the query is added, chooses nothing, and the keyboard starts on the Dashboard picker.
+    expect(dialog.textContent).toContain("The rule's query is added to the panel");
+    const dashboard = await within(dialog).findByLabelText("Dashboard") as HTMLSelectElement;
+    await waitFor(() => expect(document.activeElement).toBe(dashboard));
+    expect([...dashboard.options].map((o) => o.textContent)).toEqual(["Pick a dashboard", "Checkout"]);
+    expect(go.getAttribute("aria-disabled")).toBe("true");
+    await user.selectOptions(dashboard, "Checkout");
     expect([...dashboard.options].map((o) => o.textContent)).toEqual(["Checkout"]);
     const panels = await within(dialog).findByLabelText("Panel") as HTMLSelectElement;
     expect([...panels.options].map((o) => [o.textContent, o.disabled])).toEqual([

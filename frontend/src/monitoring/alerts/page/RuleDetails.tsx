@@ -230,7 +230,13 @@ function DeleteRuleDialog({ rule, restoreFocusTo, onCancel, onDeleted }: {
       {!review && !error && <p>Checking what goes with it…</p>}
       {clusters.map((c) => <p key={c}>It's also removed from {c}; that opens its own review.</p>)}
       {review && review.loki_removals.length > 0 && <p>It's also removed from Loki.</p>}
-      {review?.panel && <p>Its panel "{review.panel.panel_title}" loses its alert; the dashboard saves a new version.</p>}
+      {review?.panel && (
+        <p>
+          {review.panel.added_query
+            ? <>Its panel "{review.panel.panel_title}" loses its alert and the query attaching added to it (<code>{review.panel.added_query}</code>); the dashboard saves a new version.</>
+            : <>Its panel "{review.panel.panel_title}" loses its alert; the dashboard saves a new version.</>}
+        </p>
+      )}
     </DeleteReviewDialog>
   );
 }

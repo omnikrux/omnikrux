@@ -141,6 +141,8 @@ class RuleRecord:
     deleted_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    # The query attaching added to the panel ({ref, source, expr}); None when it read one there.
+    added_query: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -322,6 +324,7 @@ def _rule(row: AlertRuleRow) -> RuleRecord:
         deleted_at=utc(row.deleted_at),
         created_at=utc(row.created_at),
         updated_at=utc(row.updated_at),
+        added_query=json.loads(row.added_query) if row.added_query else None,
     )
 
 
@@ -630,16 +633,24 @@ class AlertStore:
                 row.origin = "page"
                 row.dashboard_id = None
                 row.panel_id = None
+                row.added_query = None  # the panel keeps it: it is the dashboard's query now
                 row.version = row.version + 1
                 row.updated_at = now()
             await s.flush()
             return _rule(row)
 
     async def attach_rule(
-        self, id: str, dashboard_id: str, panel_id: str, *, session: AsyncSession | None = None
+        self,
+        id: str,
+        dashboard_id: str,
+        panel_id: str,
+        *,
+        added_query: Mapping[str, Any] | None = None,
+        session: AsyncSession | None = None,
     ) -> RuleRecord:
-        """The page rule becomes that panel's rule, at its next version. UnknownRule (deleted
-        too); ValueError when it already belongs to a panel."""
+        """The page rule becomes that panel's rule, at its next version; `added_query` is the
+        query attaching added to the panel, if it added one. UnknownRule (deleted too);
+        ValueError when it already belongs to a panel."""
         async with self._locked(session) as s:
             row = await _live_rule_row(s, id)
             if row.origin != "page" or row.dashboard_id is not None or row.panel_id is not None:
@@ -647,6 +658,7 @@ class AlertStore:
             row.origin = "panel"
             row.dashboard_id = dashboard_id
             row.panel_id = panel_id
+            row.added_query = json.dumps(dict(added_query)) if added_query is not None else None
             row.version = row.version + 1
             row.updated_at = now()
             await s.flush()
