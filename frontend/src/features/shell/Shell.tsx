@@ -122,10 +122,11 @@ export function Shell() {
   const hub = useHubApps();
   const hubApps = hub.data?.apps;
   const appById = (id: string): HubApp | undefined => hubApps?.find(a => a.id === id);
-  const fallback = hubApps?.find(a => a.state === "running" && (a.id === "kubernetes" || a.id === "monitoring"))?.id as AppId | undefined;
+  const fallback = hubApps?.find(a => a.state === "running" && (a.id === "kubernetes" || a.id === "monitoring" || a.id === "calendar"))?.id as AppId | undefined;
   const current: AppId = ws.app === "audit" || ws.app === "settings" || !hubApps || appById(ws.app) ? ws.app : fallback ?? "settings";
   const kube = current === "kubernetes";
   const monitoring = current === "monitoring";
+  const calendar = current === "calendar";
   const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, number>>(new Map());
   // A forwarded call answered "app not responding": show that app's page now, before the list catches up.
   useEffect(() => {
@@ -314,12 +315,12 @@ export function Shell() {
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} />}
             onPalette={monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} />
-          {!monitoring && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
+          {!monitoring && !calendar && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
           <main ref={main} className={s.main} tabIndex={-1} data-page-keys>
-            {kube || monitoring ? (
+            {kube || monitoring || calendar ? (
               !hubApps || !appById(current) ? (
                 hub.isError ? <AppStop title="The hub is not answering" text="OmniKrux could not read its list of apps. Check that the hub is running, then try again." onRetry={() => void hub.refetch()} />
                   : <p className={dockStyles.hint} role="status">Loading the apps…</p>
@@ -339,7 +340,7 @@ export function Shell() {
                         ))}
                       </div>
                     </>
-                  ) : (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })()} />
+                  ) : calendar ? (() => { const Calendar = Entry as ComponentType<{ onOpenSettings(section?: "mail-accounts" | "channels"): void }>; return <Calendar onOpenSettings={openSettings} />; })() : (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })()} />
               )
             ) : current === "audit" ? (
               <ViewBoundary key="audit" label="the audit log">

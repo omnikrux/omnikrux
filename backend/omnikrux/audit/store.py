@@ -75,6 +75,24 @@ Action = Literal[
     "grafana_change",
     "grafana_remove",
     "app_remove",
+    "calendar_event_add",
+    "calendar_event_change",
+    "calendar_event_remove",
+    "calendar_task_add",
+    "calendar_task_change",
+    "calendar_task_move",
+    "calendar_task_remove",
+    "calendar_note_save",
+    "calendar_reminder_set",
+    "calendar_checklist_add",
+    "calendar_checklist_change",
+    "calendar_checklist_remove",
+    "calendar_window_add",
+    "calendar_window_change",
+    "calendar_window_remove",
+    "calendar_oncall_set",
+    "calendar_oncall_remove",
+    "calendar_zone_set",
     "account_connect",
     "account_reconnect",
     "account_rename",
@@ -87,7 +105,7 @@ Action = Literal[
     "address_change",
     "oauth_client_change",
 ]
-App = Literal["kubernetes", "monitoring", "hub"]
+App = Literal["kubernetes", "monitoring", "calendar", "hub"]
 ANY_APP = "*"
 Outcome = Literal["started", "succeeded", "failed", "ended", "unknown"]
 STARTED: Outcome = "started"
@@ -123,7 +141,7 @@ class AppAuditEntry:
     """An entry for an app whose changes belong to no cluster."""
 
     actor: str
-    app: Literal["monitoring", "hub"]
+    app: Literal["monitoring", "calendar", "hub"]
     action: Action
     kind: str
     name: str | None

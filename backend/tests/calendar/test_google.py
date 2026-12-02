@@ -1,0 +1,179 @@
+from datetime import UTC, date, datetime, timedelta
+
+import aiohttp
+import pytest
+import pytest_asyncio
+
+from omnikrux.calendar.providers import EventIn, ProviderError
+from omnikrux.calendar.providers.google import GoogleCalendar
+from tests.calendar.conftest import NOW
+from tests.calendar.fake_google import TOKEN, FakeGoogle
+from tests.hub.split import bind, serving
+
+WEEK = datetime(2026, 12, 8, 9, tzinfo=UTC)
+
+
+def lent(token: str = TOKEN) -> dict:
+    return {
+        "kind": "oauth",
+        "provider": "google",
+        "access_token": token,
+        "expires_at": (NOW + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "address": "ana@example.com",
+    }
+
+
+@pytest_asyncio.fixture
+async def google(cal):
+    fake = FakeGoogle()
+    sock = bind()
+    cal.hub.creds["acc_g"] = lent()
+    async with serving(fake.app(), [sock]), aiohttp.ClientSession() as http:
+        base = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        yield GoogleCalendar("acc_g", cal.app.state.accounts, http, base), fake, cal
+
+
+def raw(eid: str, hour: int, day: int = 8, **more) -> dict:
+    return {
+        "id": eid,
+        "summary": eid,
+        "start": {"dateTime": f"2026-12-{day:02d}T{hour:02d}:00:00Z"},
+        "end": {"dateTime": f"2026-12-{day:02d}T{hour + 1:02d}:00:00Z"},
+        **more,
+    }
+
+
+def series(fake: FakeGoogle) -> None:
+    master = raw("m1", 9, 1, _master=True)
+    master["start"]["timeZone"] = "Europe/Berlin"
+    fake.events["m1"] = master
+    fake.events["m1_8"] = raw("m1_8", 9, 8, recurringEventId="m1")
+
+
+async def test_lists_all_pages_and_occurrences(google):
+    provider, fake, _ = google
+    fake.calendars = [
+        {"id": "a", "summary": "Work", "accessRole": "owner", "backgroundColor": "#112233"},
+        {"id": "b", "summary": "Holidays", "accessRole": "reader"},
+        {"id": "c", "summary": "Team", "summaryOverride": "Mine", "accessRole": "writer"},
+    ]
+    calendars = await provider.calendars()
+    assert [(c.name, c.writable) for c in calendars] == [
+        ("Work", True),
+        ("Holidays", False),
+        ("Mine", True),
+    ]
+    assert calendars[0].colour == "#112233"
+    series(fake)
+    fake.events["x"] = raw("x", 12, 9)
+    fake.events["y"] = raw("y", 13, 10)
+    got = await provider.events("a", NOW, NOW + timedelta(days=30))
+    assert [e.id for e in got] == ["m1_8", "x", "y"]
+    assert got[0].series_id == "m1"
+    assert fake.calls[-1][2]["singleEvents"] == "true"
+
+
+async def test_all_day_event_keeps_dates(google):
+    provider, fake, _ = google
+    fake.events["d"] = {
+        "id": "d",
+        "summary": "Holiday",
+        "start": {"date": "2026-12-25"},
+        "end": {"date": "2026-12-26"},
+    }
+    (event,) = await provider.events("a", NOW, NOW + timedelta(days=30))
+    assert event.all_day and event.start == date(2026, 12, 25)
+
+
+async def test_edit_all_shifts_master_time(google):
+    provider, fake, _ = google
+    series(fake)
+    data = EventIn(
+        title="Standup",
+        start=WEEK + timedelta(hours=1),
+        end=WEEK + timedelta(hours=2),
+        all_day=False,
+    )
+    await provider.update("a", "m1_8", data, "all")
+    master = fake.events["m1"]
+    assert master["start"] == {"dateTime": "2026-12-01T10:00:00Z", "timeZone": "Europe/Berlin"}
+    assert master["summary"] == "Standup"
+    assert fake.events["m1_8"]["start"]["dateTime"] == "2026-12-08T09:00:00Z"
+
+
+async def test_edit_this_changes_only_the_occurrence(google):
+    provider, fake, _ = google
+    series(fake)
+    data = EventIn(
+        title="Moved",
+        start=WEEK + timedelta(days=1),
+        end=WEEK + timedelta(days=1, hours=1),
+        all_day=False,
+    )
+    await provider.update("a", "m1_8", data, "this")
+    assert fake.events["m1_8"]["start"]["dateTime"] == "2026-12-09T09:00:00Z"
+    assert fake.events["m1"]["summary"] == "m1"
+
+
+async def test_edit_all_to_other_day_refused(google):
+    provider, fake, _ = google
+    series(fake)
+    data = EventIn(
+        title="x",
+        start=WEEK + timedelta(days=1),
+        end=WEEK + timedelta(days=1, hours=1),
+        all_day=False,
+    )
+    with pytest.raises(ProviderError) as err:
+        await provider.update("a", "m1_8", data, "all")
+    assert err.value.code == "series_move"
+    assert not [c for c in fake.calls if c[0] == "PATCH"]
+
+
+async def test_create_weekly_sends_rule(google):
+    provider, fake, _ = google
+    data = EventIn(
+        title="Review", start=WEEK, end=WEEK + timedelta(hours=1), all_day=False, repeat="weekly"
+    )
+    await provider.create("a", data)
+    assert fake.calls[-1][3]["recurrence"] == ["RRULE:FREQ=WEEKLY"]
+
+
+async def test_delete_all_removes_the_series(google):
+    provider, fake, _ = google
+    series(fake)
+    await provider.delete("a", "m1_8", "all")
+    assert "m1" not in fake.events
+
+
+async def test_missing_event_is_not_found(google):
+    provider, _, _ = google
+    assert await provider.get_event("a", "nope") is None
+    with pytest.raises(ProviderError) as err:
+        await provider.delete("a", "nope", "this")
+    assert err.value.code == "not_found"
+
+
+async def test_401_asks_hub_once_then_works(google):
+    provider, fake, cal = google
+    fake.reject_first = 1
+    await provider.calendars()
+    assert len(cal.hub.credential_calls) == 2
+
+
+async def test_401_twice_is_sign_in_expired(google):
+    provider, fake, cal = google
+    fake.reject_first = 5
+    with pytest.raises(ProviderError) as err:
+        await provider.calendars()
+    assert err.value.code == "sign_in_expired"
+    assert len(cal.hub.credential_calls) == 2
+
+
+async def test_provider_error_body_never_surfaces(google):
+    provider, fake, _ = google
+    fake.down = True
+    with pytest.raises(ProviderError) as err:
+        await provider.calendars()
+    assert err.value.code == "unreachable"
+    assert "secret" not in err.value.message

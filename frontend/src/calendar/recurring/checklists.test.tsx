@@ -1,0 +1,50 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import CalendarApp from "../CalendarApp";
+
+const list = [{ id: "c1", title: "Patch Tuesday", label: "patching", steps: [{ text: "Snapshot", done: false }], schedule: { every: "week", day: 1, due_after_days: 2 }, during_freeze: false, next: "2027-01-01", last: { occurrence: "2026-12-25", state: "created", task_id: "t1" } }];
+let calls: { url: string; method: string; body?: any }[];
+
+beforeEach(() => {
+  localStorage.clear();
+  calls = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const answer = (v: unknown) => ({ ok: true, status: 200, json: async () => v, text: async () => "" }) as Response;
+    if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events: [] });
+    if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
+    if (url.startsWith("/api/calendar/checklists")) return answer(method === "GET" ? list : list[0]);
+    if (url.startsWith("/api/calendar/windows") || url.startsWith("/api/calendar/oncall")) return answer([]);
+    if (url.startsWith("/api/calendar/status")) return answer({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, dropped: [], reminder_problems: [] });
+    if (url.startsWith("/api/calendar/channels")) return answer({ channels: [], default_id: null });
+    return answer(null);
+  }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+async function open() {
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CalendarApp onOpenSettings={vi.fn()} /></QueryClientProvider>);
+  await userEvent.click(screen.getByRole("tab", { name: "Recurring checklists" }));
+}
+
+describe("Recurring checklists", () => {
+  it("shows next and last of a checklist", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: /Patch Tuesday/ }));
+    expect(await screen.findByText("Next: Fri 1 Jan 2027")).toBeTruthy();
+    expect(screen.getByText(/Last: Fri 25 Dec 2026/)).toBeTruthy();
+  });
+
+  it("saves a weekly schedule", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.type(screen.getByLabelText("Checklist name"), "Backups");
+    await userEvent.clear(screen.getByLabelText("Due after (days)"));
+    await userEvent.type(screen.getByLabelText("Due after (days)"), "2");
+    await userEvent.click(screen.getByRole("button", { name: "Save template" }));
+    await waitFor(() => expect(calls.find(c => c.method === "POST" && c.url === "/api/calendar/checklists")?.body.schedule).toEqual({ every: "week", day: 0, due_after_days: 2 }));
+  });
+});
