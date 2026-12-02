@@ -20,6 +20,7 @@ from omnikrux.appkit import (
     secure_app,
 )
 from omnikrux.calendar.accounts import HubAccounts
+from omnikrux.calendar.events import EventsService
 from omnikrux.calendar.providers import Endpoints
 from omnikrux.calendar.router import router as calendar_router
 from omnikrux.config import Settings, load_settings
@@ -40,6 +41,7 @@ async def forget(account_id: str, request: Request) -> Response:
     the removal); each part that removed something says so in `calendar_dropped`."""
     state = request.app.state
     state.accounts.forget(account_id)
+    state.events.forget(account_id)
     return Response(status_code=204)
 
 
@@ -67,6 +69,8 @@ def create_app(
         state.audit = RemoteAudit(hub_client, "calendar")
         state.clock = lambda: datetime.now(UTC)
         state.accounts = HubAccounts(hub_client, lambda: state.clock())
+        state.http = http
+        state.events = EventsService(state.accounts, http, endpoints, lambda: state.clock())
         runner: asyncio.Task | None = None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):

@@ -2,9 +2,10 @@
 
 from fastapi import APIRouter, Depends
 
-from omnikrux.calendar import status, zones
+from omnikrux.calendar import events, status, zones
 from omnikrux.calendar.web import refuse_cross_origin
 
 router = APIRouter(prefix="/api/calendar", dependencies=[Depends(refuse_cross_origin)])
 router.include_router(zones.router)
+router.include_router(events.router)
 router.include_router(status.router)
