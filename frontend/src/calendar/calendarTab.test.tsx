@@ -1,0 +1,91 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { browserZone } from "./api/hooks";
+import CalendarApp from "./CalendarApp";
+import { dayOf, fromZoned, zonedParts } from "./time";
+
+const zone = browserZone();
+const today = dayOf(new Date(), zone);
+const noon = () => { const p = zonedParts(new Date(), zone); return fromZoned(p.y, p.m, p.d, 12, 0, zone); };
+const iso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+
+const cal = (over: object = {}) => ({
+  key: "acc_g/ops", account_id: "acc_g", name: "Ops", provider: "google", address: "a@example.com", colour: null,
+  writable: true, state: "ok", message: null, updated_at: iso(new Date()), ...over,
+});
+const task = { id: "t1", title: "Patch the gateway", column: "todo", position: 1, due_date: today, label: null, notes: "", steps: [], checklist: null, reminder: null };
+
+interface World { events: object; tasks: object }
+let calls: { url: string; method: string; body?: unknown }[];
+function serve(world: World) {
+  calls = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value, text: async () => JSON.stringify(value) }) as Response;
+    if (url.startsWith("/api/calendar/events?")) return answer(world.events);
+    if (url.startsWith("/api/calendar/events")) return answer(method === "PUT" ? { ...(world.events as { events: object[] }).events[0] } : {});
+    if (url.startsWith("/api/calendar/tasks")) return answer(world.tasks);
+    if (url.startsWith("/api/calendar/windows")) return answer([]);
+    if (url.startsWith("/api/calendar/oncall")) return answer([]);
+    if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });
+    if (url.startsWith("/api/calendar/channels")) return answer({ channels: [], default_id: null });
+    if (url.startsWith("/api/calendar/notes")) return answer({ text: "", updated_at: null });
+    return answer({});
+  }));
+}
+
+function show(onOpenSettings = vi.fn()) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><CalendarApp onOpenSettings={onOpenSettings} /></QueryClientProvider>);
+  return onOpenSettings;
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("Calendar tab", () => {
+  it("shows the expired sign-in alert and opens Settings", async () => {
+    serve({ events: { calendars: [cal({ name: "Corporate", provider: "microsoft", state: "sign_in_expired" })], events: [] }, tasks: { tasks: [], labels: [] } });
+    const open = show();
+    expect(await screen.findByText("Corporate (Microsoft 365): sign-in expired")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Sign in again in Settings" }));
+    expect(open).toHaveBeenCalledWith("mail-accounts");
+    expect(screen.queryByText("Standup")).toBeNull();
+  });
+
+  it("shows the empty state with tasks still on the calendar", async () => {
+    serve({ events: { calendars: [], events: [] }, tasks: { tasks: [task], labels: [] } });
+    show();
+    expect(await screen.findByText("No calendars connected yet")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Task: Patch the gateway/ })).toBeTruthy();
+  });
+
+  it("refetches events when the view range changes", async () => {
+    serve({ events: { calendars: [cal()], events: [] }, tasks: { tasks: [], labels: [] } });
+    show();
+    await screen.findByRole("group", { name: "View" });
+    await waitFor(() => expect(calls.filter(c => c.url.startsWith("/api/calendar/events?")).length).toBe(1));
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(calls.filter(c => c.url.startsWith("/api/calendar/events?")).length).toBe(2));
+    const [a, b] = calls.filter(c => c.url.startsWith("/api/calendar/events?")).map(c => c.url);
+    expect(a).not.toBe(b);
+  });
+
+  it("asks this or all for a recurring occurrence", async () => {
+    const start = noon();
+    const event = { key: "acc_g/ops/e1", calendar: "acc_g/ops", id: "e1", series_id: "s1", title: "Standup", start: iso(start), end: iso(new Date(start.getTime() + 3_600_000)), all_day: false, description: null };
+    serve({ events: { calendars: [cal()], events: [event] }, tasks: { tasks: [], labels: [] } });
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: /Standup/ }));
+    const panel = await screen.findByRole("dialog", { name: "Event" });
+    await userEvent.click(within(panel).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Change only this event, or all events in the series?")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "All events" }));
+    await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
+    expect(calls.find(c => c.method === "PUT")?.body).toMatchObject({ scope: "all", event_id: "e1", account_id: "acc_g", calendar_id: "ops" });
+  });
+});

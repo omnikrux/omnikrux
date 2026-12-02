@@ -1,0 +1,37 @@
+import { deleteEmpty, getJson, postEmpty, postJson, putJson } from "../../api/http";
+import type {
+  ChannelsOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotaWeekOut, Scope, StatusOut, TaskIn, TaskOut, TasksOut, Column, WindowOut,
+} from "./types";
+
+const BASE = "/api/calendar";
+const enc = encodeURIComponent;
+
+export const listEvents = (start: string, end: string) => getJson<EventsOut>(`${BASE}/events?start=${enc(start)}&end=${enc(end)}`);
+export const createEvent = (account_id: string, calendar_id: string, event: EventIn) => postJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event });
+export const editEvent = (account_id: string, calendar_id: string, event_id: string, event: EventIn, scope: Scope) =>
+  putJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event_id, event, scope });
+export const removeEvent = (account_id: string, calendar_id: string, event_id: string, scope: Scope) =>
+  postEmpty(`${BASE}/events/delete`, { account_id, calendar_id, event_id, scope });
+
+export const listTasks = (due_from?: string, due_to?: string) => {
+  const q = [due_from && `due_from=${due_from}`, due_to && `due_to=${due_to}`].filter(Boolean).join("&");
+  return getJson<TasksOut>(`${BASE}/tasks${q ? `?${q}` : ""}`);
+};
+export const createTask = (body: TaskIn) => postJson<TaskOut>(`${BASE}/tasks`, body);
+export const updateTask = (id: string, body: TaskIn) => putJson<TaskOut>(`${BASE}/tasks/${enc(id)}`, body);
+export const moveTask = (id: string, column: Column) => postJson<TaskOut>(`${BASE}/tasks/${enc(id)}/move`, { column });
+export const removeTask = (id: string) => deleteEmpty(`${BASE}/tasks/${enc(id)}`);
+
+export const setReminder = (target_kind: "task" | "event" | "window", target_key: string, reminder: ReminderIn | null) =>
+  putJson<ReminderOut | null>(`${BASE}/reminders`, { target_kind, target_key, reminder });
+export const reminderSeen = (id: string) => postEmpty(`${BASE}/reminders/${enc(id)}/seen`);
+
+export const listWindows = (from: string, to: string) => getJson<WindowOut[]>(`${BASE}/windows?from=${enc(from)}&to=${enc(to)}`);
+export const listOncall = () => getJson<RotaWeekOut[]>(`${BASE}/oncall`);
+export const getStatus = () => getJson<StatusOut>(`${BASE}/status`);
+export const dismissDropped = (id: string) => deleteEmpty(`${BASE}/status/dropped/${enc(id)}`);
+export const getChannels = () => getJson<ChannelsOut>(`${BASE}/channels`);
+export const putZone = (zone: string) => putJson<{ zone: string }>(`${BASE}/zone`, { zone });
+
+export const getNote = (kind: "day" | "event", key: string) => getJson<NoteOut>(`${BASE}/notes?kind=${kind}&key=${enc(key)}`);
+export const saveNote = (kind: "day" | "event", key: string, text: string) => putJson<NoteOut>(`${BASE}/notes`, { kind, key, text });

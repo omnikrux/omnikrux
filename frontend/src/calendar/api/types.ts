@@ -1,0 +1,47 @@
+export type Provider = "google" | "microsoft" | "caldav" | "imap";
+export type CalendarState = "ok" | "sign_in_expired" | "need_missing" | "unreachable";
+
+export interface CalendarOut {
+  key: string; account_id: string; name: string; provider: Provider; address: string | null; colour: string | null;
+  writable: boolean; state: CalendarState; message: string | null; updated_at: string | null;
+}
+export interface EventOut {
+  key: string; calendar: string; id: string; series_id: string | null; title: string;
+  start: string; end: string; all_day: boolean; description: string | null;
+}
+export interface EventsOut { calendars: CalendarOut[]; events: EventOut[] }
+export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
+export type Scope = "this" | "all";
+export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null }
+
+export type Column = "todo" | "doing" | "done";
+export interface Step { text: string; done: boolean }
+export type ReminderWhen = "day_before" | "hour_before" | "15_min_before" | "at_due" | "at";
+export interface ReminderOut {
+  id: string; when: ReminderWhen; time: string | null; at: string | null; channels: string[] | null; fire_at: string | null;
+  state: "pending" | "sent" | "failed" | "late"; late: boolean; message: string | null; sent_at: string | null;
+}
+export interface ReminderIn { when: ReminderWhen; time: string | null; at: string | null; channels: string[] | null }
+export interface TaskOut {
+  id: string; title: string; column: Column; position: number; due_date: string | null; label: string | null; notes: string;
+  steps: Step[]; checklist: { id: string } | null; reminder: ReminderOut | null;
+}
+export interface TaskIn { title: string; column: Column; due_date: string | null; label: string | null; notes: string; steps: Step[] }
+export interface TasksOut { tasks: TaskOut[]; labels: string[] }
+
+export interface FreezeOut { id: string; kind: "freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string; exceptions: string }
+export interface MaintenanceOut {
+  id: string; kind: "maintenance"; title: string; notes: string; starts_at: string; ends_at: string; change_ref: string | null;
+  systems: string | null; linked_task_id: string | null;
+}
+export type WindowOut = FreezeOut | MaintenanceOut;
+export interface RotaWeekOut { week_start: string; name: string }
+
+export interface StatusOut {
+  zone: string;
+  dropped: { id: string; text: string; created_at: string }[];
+  reminder_problems: { id: string; target_kind: string; target_key: string; title: string; fire_at: string | null; message: string | null }[];
+}
+export interface ChannelOut { id: string; kind: string; name: string; is_default: boolean }
+export interface ChannelsOut { channels: ChannelOut[]; default_id: string | null }
+export interface NoteOut { text: string; updated_at: string | null }
