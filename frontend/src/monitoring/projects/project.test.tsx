@@ -469,10 +469,12 @@ describe("Project delete review", () => {
   it("project delete tells two rules of the same name apart", async () => {
     const user = userEvent.setup();
     const api = withEverything();
-    api.state.ownerRules.p1 = { alert_rules: [
+    // The server adds these to rules whose names repeat (the fake's own type only knows id and name).
+    const twins = [
       { id: "r1", name: "Targets down", dashboard: "Live check", created_at: "2026-12-02T10:00:00Z" },
       { id: "r2", name: "Targets down", dashboard: null, created_at: "2026-12-02T11:00:00Z" },
-    ] };
+    ];
+    api.state.ownerRules.p1 = { alert_rules: twins };
     open("p1");
     await user.click(await screen.findByRole("button", { name: "Delete project…" }));
     const dialog = await screen.findByRole("alertdialog");
