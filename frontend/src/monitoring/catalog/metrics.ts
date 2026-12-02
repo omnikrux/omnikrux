@@ -57,7 +57,7 @@ export function browseMetrics(catalog: OwnerCatalog): BrowseMetric[] {
     } else if (METRIC_NAME.test(m.name)) {
       const kind = kindOf(m);
       out.push({
-        name: m.name, kind, typeLabel: kind === "unknown" ? "—" : kind, help: m.help,
+        name: m.name, kind, typeLabel: kind === "unknown" ? "untyped" : kind, help: m.help,
         labels: labelsOf(m.labels), series: m.series, sourceId: m.sourceId,
       });
     }

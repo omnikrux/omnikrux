@@ -225,7 +225,7 @@ export function SilenceForm({ prefill, onDone, leaveRef, tabId, problems = [] }:
             <label key={p.key} className={s.place}>
               <input ref={p.key === firstOn ? whereRef : undefined} type="radio" name={`${ids}-where`} checked={whereKey === p.key} disabled={p.off || undefined}
                 onChange={() => { setPicked(p.key); setErrors({}); }} />
-              <span><strong>{p.label}</strong> <span className={s.hint}>— {p.hint}</span></span>
+              <span><strong>{p.label}</strong><span className={s.hint}>: {p.hint}</span></span>
             </label>
           ))}
         </div>

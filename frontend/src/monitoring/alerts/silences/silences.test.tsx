@@ -103,7 +103,7 @@ describe("silences", () => {
     await user.click(screen.getByRole("button", { name: "Silence" }));
     const matchers = (await screen.findByLabelText("Matchers")) as HTMLInputElement;
     expect(matchers.value).toBe('omnikrux_rule="r7"');
-    await waitFor(() => expect((screen.getByRole("radio", { name: /^Alertmanager —/ }) as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect((screen.getByRole("radio", { name: /^Alertmanager.*: for rules/ }) as HTMLInputElement).checked).toBe(true));
     expect(screen.getByText(/for rules that run in Prometheus or Loki/)).toBeTruthy();
     // Only the project's Alertmanager is offered; OmniKrux can't hold a tool rule's silence.
     expect(screen.queryByRole("radio", { name: /Elsewhere/ })).toBeNull();
@@ -143,7 +143,7 @@ describe("silences", () => {
     expect(alert.textContent).toContain("The channels couldn't be read.");
     fail = false;
     await user.click(within(alert).getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect((screen.getByRole("radio", { name: /^Alertmanager —/ }) as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect((screen.getByRole("radio", { name: /^Alertmanager.*: for rules/ }) as HTMLInputElement).checked).toBe(true));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
