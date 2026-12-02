@@ -1,0 +1,124 @@
+"""Delivery for apps: every notification lands in the bell, and goes out to the channels it names
+(or the default) in parallel, once, within SEND_SECONDS each. Each outside delivery is audited."""
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+import httpx
+
+from omnikrux.audit.store import AppAuditEntry, AuditLog, AuditUnavailable, no_audit_message
+from omnikrux.hub.accounts.service import AccountService, LendError
+from omnikrux.hub.notify.channels import BUILTIN, KIND_TITLES, Channel, ChannelStore
+from omnikrux.hub.notify.notices import Notices, iso
+from omnikrux.hub.notify.senders import DeliveryFailed, Outgoing, deliver
+
+log = logging.getLogger(__name__)
+CHANNELS_LINK = "/#/settings/channels"
+
+
+@dataclass
+class NotifyRequest:
+    app: str
+    title: str
+    when: datetime | None = None
+    link: str | None = None
+    level: str = "info"
+    channels: list[str] | None = None
+    late: bool = False
+
+
+class Notifier:
+    def __init__(
+        self,
+        channels: ChannelStore,
+        notices: Notices,
+        accounts: AccountService,
+        audit: AuditLog,
+        http: httpx.AsyncClient,
+    ) -> None:
+        self.channels, self.notices = channels, notices
+        self._accounts, self._audit, self._http = accounts, audit, http
+
+    async def notify(self, req: NotifyRequest, *, base: str, actor: str) -> dict:
+        """`base` is the public address links are made absolute with; `actor` goes in the log."""
+        title = f"{req.title} (late)" if req.late else req.title
+        notice_id = await self.notices.add(req.app, title, iso(req.when), req.link, req.level)
+        ids = list(dict.fromkeys(req.channels or [await self.channels.default_id()]))
+        out = Outgoing(
+            app=req.app,
+            title=title,
+            when=req.when.astimezone(UTC) if req.when else None,
+            link=f"{base.rstrip('/')}{req.link}" if req.link else None,
+            level=req.level,
+            late=req.late,
+            sent_at=datetime.now(UTC),
+        )
+        results = await asyncio.gather(*(self._one(cid, out, actor) for cid in ids))
+        return {"notice_id": notice_id, "results": results}
+
+    async def send(self, channel: Channel, secret: dict, out: Outgoing, actor: str) -> str | None:
+        """Deliver to one channel, audited; the plain reason it failed, or None."""
+        if channel.kind == "omnikrux":
+            return None
+        try:
+            record = await self._audit.begin_app(
+                AppAuditEntry(
+                    actor=actor,
+                    app="hub",
+                    action="notify_send",
+                    kind="Channel",
+                    name=channel.name,
+                    details={"app": out.app, "channel_kind": channel.kind},
+                )
+            )
+        except AuditUnavailable as exc:
+            return f"Not sent: {no_audit_message(exc)}"
+        try:
+            await deliver(channel.kind, channel.settings, secret, out, self._http, self._lend)
+        except DeliveryFailed as exc:
+            await self._audit.finish(record, "failed", exc.reason)
+            return exc.reason
+        except Exception as exc:  # noqa: BLE001 (one channel never breaks the others)
+            log.warning("%s channel failed: %s", channel.kind, type(exc).__name__)
+            await self._audit.finish(record, "failed", "Something went wrong.")
+            return "Something went wrong."
+        await self._audit.finish(record, "succeeded")
+        return None
+
+    async def _lend(self, account_id: str) -> dict:
+        try:
+            return await self._accounts.lend(account_id, "hub", "mail.send")
+        except LendError as exc:
+            raise DeliveryFailed(exc.message) from None
+
+    async def _one(self, channel_id: str, out: Outgoing, actor: str) -> dict:
+        found = await self.channels.get(channel_id)
+        if found is None:
+            return {
+                "channel_id": channel_id,
+                "kind": None,
+                "ok": False,
+                "message": "Channel was removed",
+            }
+        channel, secret = found
+        reason = await self.send(channel, secret, out, actor)
+        failing_before = False
+        if channel.id != BUILTIN:
+            _, before = await self.channels.record(channel.id, reason is None, reason)
+            failing_before = before is False
+        if reason is not None and not failing_before:  # one warning until it works again
+            await self.notices.add(
+                "hub",
+                f"{KIND_TITLES[channel.kind]} channel {channel.name} could not deliver: {reason}",
+                None,
+                CHANNELS_LINK,
+                "warning",
+            )
+        return {
+            "channel_id": channel.id,
+            "kind": channel.kind,
+            "ok": reason is None,
+            "message": reason,
+        }

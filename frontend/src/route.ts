@@ -5,10 +5,14 @@ export function isKindKey(key: string): boolean {
   return key.length <= 253 && KIND_KEY.test(key);
 }
 
-export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string } | { legacyKind: string } | null;
+export const HUB_SECTIONS = ["address", "mail-accounts", "channels"] as const;
+export type HubSection = (typeof HUB_SECTIONS)[number];
+export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; query?: Record<string, string> } | { legacyKind: string } | null;
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };
   if (hash === "#/settings") return { app: "settings" };
+  const section = /^#\/settings\/(address|mail-accounts|channels)(?:\?(.*))?$/.exec(hash);
+  if (section) return { app: "settings", section: section[1] as HubSection, query: Object.fromEntries(new URLSearchParams(section[2] ?? "")) };
   if (hash === "#/kubernetes") return { app: "kubernetes" };
   if (hash === "#/monitoring") return { app: "monitoring" };
   if (hash === "#/calendar" || hash.startsWith("#/calendar/")) return { app: "calendar" };

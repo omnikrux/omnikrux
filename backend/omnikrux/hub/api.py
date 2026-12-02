@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
 
 from omnikrux.audit.store import (
     AppAuditEntry,
@@ -14,11 +16,20 @@ from omnikrux.audit.store import (
     no_audit_message,
 )
 from omnikrux.hub import HUB_VERSION
+from omnikrux.hub.address import (
+    BadAddress,
+    checked,
+    needs_https,
+    public_address,
+    remember_origin,
+    save_address,
+    saved_address,
+)
 from omnikrux.hub.apps import AppDirectory, RegisteredApp
 from omnikrux.hub.startup import mark_interrupted
 
 log = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(remember_origin)])
 
 
 def _directory(request: Request) -> AppDirectory:
@@ -102,3 +113,75 @@ async def cluster_uses(cluster_id: str, request: Request) -> dict[str, Any]:
         ],
         "unanswered": [app.id for app, items in zip(apps, answers, strict=True) if items is None],
     }
+
+
+@asynccontextmanager
+async def audited_change(request: Request, action: str, kind: str, name: str | None, details=None):
+    """An audited write: 503 before it when the log can't be written; the record ends failed
+    when the write raises, succeeded otherwise."""
+    audit: AuditLog = request.app.state.audit
+    record = await audited(request, action, kind, name, details)
+    try:
+        yield record
+    except Exception as exc:
+        await audit.finish(record, "failed", f"Couldn't save it ({type(exc).__name__}).")
+        raise
+    await audit.finish(record, "succeeded")
+
+
+async def audited(request: Request, action: str, kind: str, name: str | None, details=None):
+    """Begin a hub audit record; 503 with the plain reason when the log can't be written."""
+    try:
+        return await request.app.state.audit.begin_app(
+            AppAuditEntry(
+                actor=actor_of(request),
+                app="hub",
+                action=action,  # type: ignore[arg-type]
+                kind=kind,
+                name=name,
+                details=details,
+            )
+        )
+    except AuditUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail={"code": "audit_unavailable", "message": no_audit_message(exc)}
+        ) from None
+
+
+async def _address_out(request: Request) -> dict[str, Any]:
+    effective = await public_address(request.app.state, request)
+    return {
+        "address": await saved_address(request.app.state.sessionmaker),
+        "effective": effective,
+        "needs_https": needs_https(effective),
+    }
+
+
+@router.get("/api/hub/address")
+async def get_address(request: Request) -> dict[str, Any]:
+    return await _address_out(request)
+
+
+class AddressIn(BaseModel):
+    address: str | None = Field(max_length=300)
+
+
+@router.put("/api/hub/address")
+async def put_address(body: AddressIn, request: Request) -> dict[str, Any]:
+    try:
+        address = checked(body.address) if body.address else None
+    except BadAddress as exc:
+        raise HTTPException(
+            status_code=422, detail={"code": exc.code, "message": exc.message}
+        ) from None
+    audit: AuditLog = request.app.state.audit
+    record = await audited(
+        request, "address_change", "Setting", "Public address", {"address": address}
+    )
+    try:
+        await save_address(request.app.state.sessionmaker, address)
+    except Exception as exc:
+        await audit.finish(record, "failed", f"Couldn't save it ({type(exc).__name__}).")
+        raise
+    await audit.finish(record, "succeeded")
+    return await _address_out(request)

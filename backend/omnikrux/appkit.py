@@ -277,7 +277,7 @@ class AppIdentity:
     needs_hub: str
     prefixes: list[str]
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
-    needs: list[str] = field(default_factory=list)
+    needs: list[str] = field(default_factory=list)  # of mail and calendar accounts
 
     @property
     def ui_entry(self) -> str:

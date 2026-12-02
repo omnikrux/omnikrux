@@ -8,6 +8,7 @@ import pytest
 
 from omnikrux.appkit import HubClient, RemoteAudit
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
+from omnikrux.hub import HUB_VERSION
 from omnikrux.joinkey import HEADER
 from tests.fakekube import kubeconfig_for
 from tests.hub.split import KEY, split
@@ -41,7 +42,7 @@ async def test_apps_register_and_their_paths_go_through_the_hub(tmp_path, fake_a
     async with split(tmp_path, kubeconfig_for(fake_api)) as s:
         status, body = await get(f"{s.public}/api/hub/apps")
         assert status == 200
-        assert body["hub"] == {"version": "0.1.0"}
+        assert body["hub"] == {"version": HUB_VERSION}
         assert [(a["id"], a["state"]) for a in body["apps"]] == [
             ("kubernetes", "running"),
             ("monitoring", "running"),

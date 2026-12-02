@@ -1,0 +1,192 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { AddressSection } from "./AddressSection";
+import { leave, MailAccountsSection } from "./MailAccountsSection";
+import type { Account, OauthClient } from "./api/hubAccounts";
+import { calls, fakeHub, refusal } from "../../test/fakeHub";
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+const wrap = (ui: React.ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
+
+const client = (provider: "microsoft" | "google", over: Partial<OauthClient> = {}): OauthClient =>
+  ({ provider, client_id: null, secret_set: false, redirect_url: `https://omnikrux.example.org/api/hub/accounts/oauth/${provider}/callback`, ...over });
+const account = (over: Partial<Account> = {}): Account => ({
+  id: "acc_1", provider: "microsoft", address: "anna@contoso.example", name: "Microsoft 365", state: "connected",
+  needs: ["mail.read", "mail.send"], missing: [], used_by: [{ id: "email", title: "Email" }], last_used_at: null, last_error: null, server: null, ...over,
+});
+const list = (accounts: Account[], clients = [client("microsoft"), client("google")]) => ({
+  "GET /accounts": { accounts }, "GET /oauth-clients": clients,
+});
+
+it("shows the HTTPS message for an http address on a non-local host", async () => {
+  fakeHub({ "GET /address": { address: "http://omnikrux.example.org", effective: "http://omnikrux.example.org", needs_https: true } });
+  wrap(<AddressSection />);
+  expect((await screen.findByRole("alert")).textContent).toBe("Use https:// for any address other than localhost.");
+});
+
+it("saves the address and shows a refusal in words", async () => {
+  const f = fakeHub({
+    "GET /address": { address: null, effective: "http://localhost:8080", needs_https: false },
+    "PUT /address": refusal(422, "needs_https", "Use https:// for any address other than localhost."),
+  });
+  wrap(<AddressSection />);
+  const user = userEvent.setup();
+  await user.type(await screen.findByRole("textbox", { name: /Public address/ }), "http://example.org");
+  await user.click(screen.getByRole("button", { name: "Save address" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Use https://");
+  expect(JSON.parse(String(calls(f, "PUT /address")[0][1]!.body))).toEqual({ address: "http://example.org" });
+  await user.type(screen.getByRole("textbox", { name: /Public address/ }), "x");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("without a Google client, Sign in with Google opens the guide and says so", async () => {
+  fakeHub(list([]));
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await screen.findByText(/No accounts yet/);
+  await user.click(screen.getByRole("button", { name: "Add an account" }));
+  await user.click(await screen.findByRole("button", { name: /Sign in with Google/ }));
+  const guide = await screen.findByRole("dialog", { name: /Google/ });
+  expect(within(guide).getByText(/Add the Google client ID and secret first/)).toBeTruthy();
+});
+
+it("the guide shows the redirect URL with a copy button and the secret only as Set once saved", async () => {
+  let saved = client("microsoft");
+  const f = fakeHub({
+    ...list([]),
+    "GET /oauth-clients": () => [saved, client("google")],
+    "PUT /oauth-clients/microsoft": (b: { client_id: string }) => (saved = { ...saved, client_id: b.client_id, secret_set: true }),
+  });
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, "writeText");
+  await screen.findByText(/No accounts yet/);
+  await user.click(screen.getByRole("button", { name: "Add an account" }));
+  await user.click(await screen.findByRole("button", { name: /Sign in with Microsoft/ }));
+  const guide = await screen.findByRole("dialog", { name: /Microsoft/ });
+  const url = within(guide).getByLabelText("Redirect URL") as HTMLInputElement;
+  expect(url.value).toBe("https://omnikrux.example.org/api/hub/accounts/oauth/microsoft/callback");
+  await user.click(within(guide).getByRole("button", { name: "Copy" }));
+  expect(write).toHaveBeenCalledWith(url.value);
+  expect(within(guide).getByRole("button", { name: "Sign in with Microsoft" }).hasAttribute("disabled")).toBe(true);
+  await user.type(within(guide).getByLabelText("Client ID"), "abc-123");
+  await user.type(within(guide).getByLabelText(/Client secret/), "s3cret-value");
+  await user.click(within(guide).getByRole("button", { name: "Save sign-in setup" }));
+  const status = within(await screen.findByRole("list", { name: "Values status" }));
+  await waitFor(() => expect(status.getByText("Client secret").parentElement!.textContent).toContain("Set"));
+  expect(status.getByText("Client secret").parentElement!.textContent).not.toContain("Not set");
+  expect((within(guide).getByLabelText(/Client secret/) as HTMLInputElement).value).toBe("");
+  expect(guide.textContent).not.toContain("s3cret-value");
+  expect(JSON.parse(String(calls(f, "PUT /oauth-clients/microsoft")[0][1]!.body))).toEqual({ client_id: "abc-123", client_secret: "s3cret-value" });
+});
+
+it("signs in through the provider when it is set up", async () => {
+  fakeHub({ ...list([], [client("microsoft", { client_id: "x", secret_set: true }), client("google")]), "POST /accounts/oauth/start": { authorize_url: "https://login.example/auth" } });
+  const go = vi.spyOn(leave, "to").mockImplementation(() => {});
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await screen.findByText(/No accounts yet/);
+  await user.click(screen.getByRole("button", { name: "Add an account" }));
+  await user.click(await screen.findByRole("button", { name: /Sign in with Microsoft/ }));
+  await waitFor(() => expect(go).toHaveBeenCalledWith("https://login.example/auth"));
+});
+
+it("a returned error code is shown in words, and an unknown one generically", async () => {
+  fakeHub(list([]));
+  wrap(<MailAccountsSection ret={{ error: "access_denied" }} />);
+  expect((await screen.findByRole("alert")).textContent).toBe("Sign-in was cancelled. Nothing was connected.");
+  cleanup();
+  wrap(<MailAccountsSection ret={{ error: "weird" }} />);
+  expect((await screen.findByRole("alert")).textContent).toBe("Sign-in did not finish. Nothing was connected.");
+});
+
+it("a returned connected id focuses the new card", async () => {
+  fakeHub(list([account({ id: "acc_1" }), account({ id: "acc_2", address: "new@contoso.example" })]));
+  wrap(<MailAccountsSection ret={{ connected: "acc_2" }} />);
+  const card = (await screen.findByRole("listitem", { name: /new@contoso.example/ }));
+  await waitFor(() => expect(document.activeElement).toBe(card));
+});
+
+it("an expired account offers Sign in again and a missing need explains itself", async () => {
+  fakeHub(list([account({ state: "sign_in_expired", missing: [{ id: "calendar", title: "Calendar", needs: ["calendar"] }] })]));
+  wrap(<MailAccountsSection />);
+  const card = within(await screen.findByRole("listitem", { name: /anna@contoso.example/ }));
+  expect(card.getByText("Sign-in expired")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+  expect(card.getByText("Calendar cannot use this account yet. Sign in again to allow it.")).toBeTruthy();
+});
+
+it("remove asks first with focus on Cancel, then lists apps that did not answer", async () => {
+  const f = fakeHub({
+    ...list([account()]),
+    "DELETE /accounts/acc_1": { forgotten_by: [], unanswered: [{ id: "calendar", title: "Calendar" }] },
+  });
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Remove anna@contoso.example" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Cancel" })));
+  expect(calls(f, "DELETE /accounts/acc_1")).toHaveLength(0);
+  await user.click(dialog.getByRole("button", { name: "Remove account" }));
+  expect((await screen.findByText("Calendar did not answer; it will drop this account's data when it next starts.")).textContent).toBeTruthy();
+});
+
+it("the IMAP form offers the presets, and a Microsoft host says to sign in with Microsoft", async () => {
+  const f = fakeHub({ ...list([]), "POST /accounts/password": (b: object) => ({ ...account({ provider: "imap" }), ...b }) });
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await screen.findByText(/No accounts yet/);
+  await user.click(screen.getByRole("button", { name: "Add an account" }));
+  await user.click(await screen.findByRole("button", { name: /IMAP and SMTP/ }));
+  const form = within(await screen.findByRole("dialog", { name: "IMAP and SMTP" }));
+  expect(form.getAllByRole("option").map(o => o.textContent)).toEqual(expect.arrayContaining(["Gmail", "iCloud", "Fastmail", "Yahoo", "Other"]));
+  await user.selectOptions(form.getByLabelText("Provider"), "iCloud");
+  expect((form.getByLabelText("IMAP server") as HTMLInputElement).value).toBe("imap.mail.me.com");
+  expect((form.getByLabelText("SMTP port") as HTMLInputElement).value).toBe("587");
+  expect((form.getByLabelText("SMTP security") as HTMLSelectElement).value).toBe("starttls");
+  await user.type(form.getByLabelText("Email address"), "me@icloud.com");
+  await user.type(form.getByLabelText("App password"), "abcd");
+  await user.click(form.getByRole("button", { name: "Connect account" }));
+  await waitFor(() => expect(calls(f, "POST /accounts/password")).toHaveLength(1));
+  expect(JSON.parse(String(calls(f, "POST /accounts/password")[0][1]!.body))).toMatchObject({ provider: "imap", username: "me@icloud.com", imap: { host: "imap.mail.me.com", port: 993, security: "tls" } });
+});
+
+it("a Microsoft host turns the submit off", async () => {
+  fakeHub(list([]));
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await screen.findByText(/No accounts yet/);
+  await user.click(screen.getByRole("button", { name: "Add an account" }));
+  await user.click(await screen.findByRole("button", { name: /IMAP and SMTP/ }));
+  const form = within(await screen.findByRole("dialog", { name: "IMAP and SMTP" }));
+  await user.clear(form.getByLabelText("IMAP server"));
+  await user.type(form.getByLabelText("IMAP server"), "outlook.office365.com");
+  expect(form.getByText("Microsoft accounts sign in with Microsoft.")).toBeTruthy();
+  expect(form.getByRole("button", { name: "Connect account" }).hasAttribute("disabled")).toBe(true);
+});
+
+it("reconnecting a password account opens the form prefilled with an empty password", async () => {
+  const imap = account({ provider: "imap", state: "sign_in_expired", needs: ["mail.read"], server: { username: "it", imap: { host: "mail.example.org", port: 993, security: "tls" }, smtp: { host: "mail.example.org", port: 587, security: "starttls" } } });
+  fakeHub({ ...list([imap]), "POST /accounts/acc_1/reconnect": refusal(409, "use_password_form", "Enter the password again.") });
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+  const form = within(await screen.findByRole("dialog", { name: "IMAP and SMTP" }));
+  expect((form.getByLabelText("IMAP server") as HTMLInputElement).value).toBe("mail.example.org");
+  expect((form.getByLabelText("App password") as HTMLInputElement).value).toBe("");
+});
+
+it("a drawer takes focus on open, Escape closes it and focus returns to the button", async () => {
+  fakeHub(list([], []));
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  const add = await screen.findByRole("button", { name: "Add an account" });
+  await user.click(add);
+  const dialog = screen.getByRole("dialog", { name: "Connect an account" });
+  expect(document.activeElement).toBe(dialog);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(add);
+});
