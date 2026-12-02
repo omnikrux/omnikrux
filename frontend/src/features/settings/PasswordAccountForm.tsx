@@ -29,7 +29,7 @@ function Guide({ provider }: { provider: MailProvider }) {
     <p><b>{provider.guide.title}</b></p>
     <ol>{provider.guide.steps.map(t => <li key={t}>{t}</li>)}</ol>
     <div className={s.foot}>
-      <a className={s.btn} href={provider.guide.link} target="_blank" rel="noreferrer">Create app password</a>
+      <a className={s.btn} href={provider.guide.link} target="_blank" rel="noreferrer">{provider.bridge ? "Get Proton Mail Bridge" : "Create app password"}</a>
       <button type="button" className={s.btn} onClick={() => void copy()}>{copied ? "Copied" : "Copy link"}</button>
     </div>
     <ul>{provider.guide.limits.map(t => <li key={t} className={s.sm}>{t}</li>)}</ul>
