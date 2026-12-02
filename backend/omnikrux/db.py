@@ -2,7 +2,7 @@ from pathlib import Path
 
 from alembic import command, context
 from alembic.config import Config
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -65,6 +65,12 @@ def run_chain() -> None:
             context.run_migrations()
 
 
+def _is_single_image_db(connection: Connection) -> bool:
+    """The single image's database: the old chain's version table and none of the new ones."""
+    tables = set(inspect(connection).get_table_names())
+    return "alembic_version" in tables and not tables & set(_VERSION_TABLES.values())
+
+
 async def init_db(
     engine: AsyncEngine, chains: tuple[Path, ...] = (HUB_CHAIN, MONITORING_CHAIN)
 ) -> None:
@@ -73,5 +79,10 @@ async def init_db(
     if url.get_backend_name() == "sqlite" and url.database and url.database != ":memory:":
         Path(url.database).parent.mkdir(parents=True, exist_ok=True)
     async with engine.begin() as conn:
+        if MIGRATIONS_DIR not in chains and await conn.run_sync(_is_single_image_db):
+            raise RuntimeError(
+                "This data folder holds a database from the single OmniKrux image. Move it to "
+                "the new images first: docker compose --profile migrate run --rm migrate"
+            )
         for chain in chains:
             await conn.run_sync(upgrade_chain, chain)

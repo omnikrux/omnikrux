@@ -15,6 +15,7 @@ from omnikrux.audit.store import (
 )
 from omnikrux.hub import HUB_VERSION
 from omnikrux.hub.apps import AppDirectory, RegisteredApp
+from omnikrux.hub.startup import mark_interrupted
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -68,6 +69,8 @@ async def remove_app(app_id: str, request: Request) -> Response:
         )
         raise
     await audit.finish(record, "succeeded")
+    # Its next heartbeat would close what it left open, but a removed app sends none.
+    await mark_interrupted(audit, opened_by=app_id)
     return Response(status_code=204)
 
 

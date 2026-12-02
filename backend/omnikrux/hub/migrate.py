@@ -8,6 +8,7 @@ the secret key to both. Everything is built aside first and moved in at the very
 failure leaves the new volumes as they were. Volumes that already hold OmniKrux data refuse."""
 
 import argparse
+import os
 import sqlite3
 import sys
 import tempfile
@@ -143,8 +144,10 @@ def migrate(old: Path, hub: Path, monitoring: Path) -> str:
                 staged.append((key_file, folder / KEY_NAME))
             moved: list[Path] = []
             try:
-                for tmp, final in staged:
-                    tmp.replace(final)
+                # Keys first: a hub started on a half-moved volume must not make a new key.
+                # A link never overwrites a file a starting hub may have just made.
+                for tmp, final in sorted(staged, key=lambda s: s[1].name != KEY_NAME):
+                    os.link(tmp, final)
                     moved.append(final)
             except OSError:
                 for final in moved:

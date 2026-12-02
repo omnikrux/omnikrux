@@ -28,6 +28,7 @@ from omnikrux.hub import INTERNAL_PORT
 from omnikrux.hub.api import router as hub_router
 from omnikrux.hub.apps import AppDirectory, RemoteApps
 from omnikrux.hub.internal import router as internal_router
+from omnikrux.hub.proxy import CONNECT_SECONDS
 from omnikrux.hub.proxy import router as proxy_router
 from omnikrux.hub.startup import import_kubeconfig_files, mark_interrupted
 from omnikrux.joinkey import InternalGate
@@ -101,8 +102,12 @@ def create_app(settings: Settings | None = None, *, internal_port: int = INTERNA
         app.state.audit = audit
         app.state.directory = directory
         app.state.apps = apps
+        # No pool cap: every open stream holds a connection, and the all-in-one had no limit.
         app.state.proxy_http = aiohttp.ClientSession(
-            cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False
+            cookie_jar=aiohttp.DummyCookieJar(),
+            auto_decompress=False,
+            connector=aiohttp.TCPConnector(limit=0),
+            timeout=aiohttp.ClientTimeout(total=None, connect=CONNECT_SECONDS),
         )
         try:
             for cluster_id in await import_kubeconfig_files(settings, registry):

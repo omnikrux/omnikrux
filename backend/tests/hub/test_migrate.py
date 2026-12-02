@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import create_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
-from omnikrux.db import HUB_CHAIN, MIGRATIONS_DIR, MONITORING_CHAIN, upgrade_chain
+from omnikrux.db import HUB_CHAIN, MIGRATIONS_DIR, MONITORING_CHAIN, init_db, upgrade_chain
 from omnikrux.hub.migrate import main
 
 NOW = "2026-11-30 10:00:00.000000"
@@ -153,3 +154,29 @@ def test_not_an_old_volume(tmp_path, capsys):
         (tmp_path / name).mkdir()
     assert run(tmp_path / "old", tmp_path / "hub", tmp_path / "monitoring") == 1
     assert "is that the old volume" in capsys.readouterr().err
+
+
+def test_a_hub_that_started_meanwhile_keeps_its_database(volumes, monkeypatch, capsys):
+    old, hub, monitoring, _ = volumes
+    from omnikrux.hub import migrate
+
+    def hub_starts(path, chain):
+        upgrade(path, chain)
+        (hub / "omnikrux.db").write_bytes(b"the hub's own")
+
+    monkeypatch.setattr(migrate, "_upgrade", hub_starts)
+    assert run(old, hub, monitoring) == 1
+    capsys.readouterr()
+    assert [f.name for f in hub.iterdir()] == ["omnikrux.db"]
+    assert (hub / "omnikrux.db").read_bytes() == b"the hub's own"
+    assert list(monitoring.iterdir()) == []
+
+
+async def test_a_new_image_on_an_old_volume_says_to_migrate(volumes):
+    old, *_ = volumes
+    engine = create_async_engine(f"sqlite+aiosqlite:///{old / 'omnikrux.db'}")
+    try:
+        with pytest.raises(RuntimeError, match="--profile migrate run --rm migrate"):
+            await init_db(engine, (HUB_CHAIN,))
+    finally:
+        await engine.dispose()

@@ -76,11 +76,14 @@ def test_dockerfile_checks_every_download():
 
 def test_image_ships_the_tools_where_settings_look():
     text = (REPO / "Dockerfile").read_text(encoding="utf-8")
-    final = text[text.rindex("\nFROM ") :]
-    assert "COPY --from=monitoring-tools /out/helm /usr/local/bin/helm" in final
-    assert "COPY --from=monitoring-tools /out/charts /app/charts" in final
-    assert "OMNIKRUX_HELM_BINARY=/usr/local/bin/helm" in final
-    assert "OMNIKRUX_CHARTS_DIR=/app/charts" in final
+    start = text.index("\nFROM python AS monitoring")
+    stage = text[start : text.index("\nFROM ", start + 1)]
+    assert "COPY --from=monitoring-tools /out/helm /usr/local/bin/helm" in stage
+    assert "COPY --from=monitoring-tools /out/charts /app/charts" in stage
+    assert "OMNIKRUX_HELM_BINARY=/usr/local/bin/helm" in stage
+    assert "OMNIKRUX_CHARTS_DIR=/app/charts" in stage
+    hub = text[text.index("\nFROM python AS hub") :]
+    assert "--from=monitoring-tools" not in hub
 
 
 def test_chart_urls_are_https_and_name_their_version():

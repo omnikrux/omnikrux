@@ -99,9 +99,19 @@ async def test_an_app_that_stops_answering_reads_503_and_can_be_removed(tmp_path
 
         status, body = await call("DELETE", f"{s.public}/api/hub/apps/kubernetes")
         assert status == 409
+        audit_log = s.hub.state.audit
+        left_open = await audit_log.begin_app(
+            AppAuditEntry(
+                actor="local", app="monitoring", action="create", kind="Source", name="x"
+            ),
+            opened_by="monitoring",
+        )
         status, _ = await call("DELETE", f"{s.public}/api/hub/apps/monitoring")
         assert status in (200, 204)
+        # A removed app sends no heartbeat that would close what it left open: removing closes it.
         _, audit = await get(f"{s.public}/api/audit")
+        outcome = {r["id"]: r["outcome"] for r in audit["records"]}
+        assert outcome[left_open] == "unknown"
         assert [(r["action"], r["name"]) for r in audit["records"]][:1] == [
             ("app_remove", "monitoring")
         ]
