@@ -278,7 +278,9 @@ class AppDirectory:
             allow_redirects=False,
         ) as response:
             response.raise_for_status()
-            return await response.json() if response.content_length != 0 else None
+            if response.status == 204 or response.content_length == 0:
+                return None  # a 204 may come without a Content-Length
+            return await response.json()
 
     async def call_all(self, method: str, path: str, *, body: Any = None) -> None:
         """Tell every app something; one that can't be reached is logged and skipped."""
