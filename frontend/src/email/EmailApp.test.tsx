@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import EmailApp from "./EmailApp";
-import { account, conversation, installFakeEmailApi, message } from "./test/fakeEmailApi";
+import { account, installFakeEmailApi, message } from "./test/fakeEmailApi";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();

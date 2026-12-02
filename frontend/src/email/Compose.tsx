@@ -31,7 +31,7 @@ export function Compose({ init, accounts, templates, onClose, onDone }: {
   const [later, setLater] = useState(false);
   const draft = useRef<string | undefined>(init.draft_id);
   const area = useRef<HTMLTextAreaElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const timer = useRef<number | undefined>(undefined);
   const dirty = useRef(false);
   const latest = useRef({ account, to, cc, bcc, subject, body, files });
   latest.current = { account, to, cc, bcc, subject, body, files };
