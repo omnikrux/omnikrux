@@ -383,6 +383,9 @@ describe("reading the cluster", () => {
     expect(screen.queryByRole("table", { name: "Installed tools" })).toBeNull();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Uninstall monitoring tools…" })).toBeNull();
+    // What OmniKrux recorded still shows, read-only.
+    expect(screen.getByText(/^This is what OmniKrux recorded\./)).toBeTruthy();
+    expect(screen.getByText("Components").nextElementSibling?.textContent).toBe(record().components.map((c) => (c === "metrics" ? "Metrics" : "Logs")).join(" and "));
 
     // The answer works again: the rows come back.
     fake.state.install.status.c1 = status({ install: record(), releases: [release()] });

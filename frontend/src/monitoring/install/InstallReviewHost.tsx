@@ -29,8 +29,7 @@ import { InstallProgress, LOST, type InstallJobState } from "./InstallProgress";
 import { UninstallOptions } from "./UninstallOptions";
 import { InstallSettingsPanel } from "./InstallSettingsPanel";
 import {
-  contactsAppliedWords, contactsCancelledWords, installingWords, InstallReviewsContext, notInstalledWords, notUninstalledWords,
-  reviewFailedWords, stoppingWords, uninstallingWords, type FocusAfter, type InstallOutcome, type InstallReviews,
+  contactsAppliedWords, contactsCancelledWords, installingWords, InstallReviewsContext, reviewFailedWords, stoppingWords, uninstallingWords, type FocusAfter, type InstallOutcome, type InstallReviews,
 } from "./useInstallReviews";
 
 type Kind = "install" | "uninstall" | "contacts";
@@ -66,6 +65,8 @@ interface Line {
 }
 
 const MAX_LINES = 6;
+/** How long a line that says what is left (a failure, a stopped job) stays with no review open. */
+export const LEFT_STATUS_MS = 30000;
 /** How often a job that carries on after its review closed is read, until it ends. */
 export const WATCH_MS = 3000;
 
@@ -282,9 +283,10 @@ export function InstallReviewHost({ children, place }: {
     const { kind } = now.item;
     const cluster = now.plan.cluster.name;
     if (outcome === undefined) {
-      // Closed without an apply: the review is closed on the server too.
+      // Closed without an apply: the review is closed on the server too. A cancelled install or
+      // uninstall changed nothing, so nothing is said; contact points left behind are.
       discardPlans([now.plan.plan_id]);
-      say("wait", kind === "install" ? notInstalledWords(cluster) : kind === "uninstall" ? notUninstalledWords(cluster) : contactsCancelledWords(cluster));
+      if (kind === "contacts") say("wait", contactsCancelledWords(cluster));
       finish("cancelled");
       return;
     }
@@ -400,16 +402,27 @@ export function InstallReviewHost({ children, place }: {
     setLines([]);
   }, []);
 
-  // Successes only, with no review open: they go by themselves (not while the keyboard is on the
-  // status) and when the workspace shows another page. A line that says what is left stays.
-  const onlyOk = hasLines && lines.every((l) => l.tone === "ok") && open === null && queue.current.length === 0;
+  // With no review open, the lines go by themselves (not while the keyboard is on the status):
+  // successes soon, a line that says what is left after longer. Successes also go when the
+  // workspace shows another page.
+  const settled = hasLines && open === null && queue.current.length === 0;
+  const onlyOk = settled && lines.every((l) => l.tone === "ok");
   useEffect(() => {
-    if (!onlyOk) return;
+    if (!settled) return;
     const timer = window.setTimeout(() => {
       if (!region.current?.contains(document.activeElement)) setLines([]);
-    }, OK_STATUS_MS);
+    }, onlyOk ? OK_STATUS_MS : LEFT_STATUS_MS);
     return () => window.clearTimeout(timer);
-  }, [onlyOk, lines]);
+  }, [settled, onlyOk, lines]);
+  // While it shows, the page gets room below its end, so it scrolls clear of the status: the
+  // status never has to sit on a page control.
+  useEffect(() => {
+    const page = region.current?.parentElement?.querySelector<HTMLElement>("[data-monitoring-page]");
+    if (!hasLines || !page || !region.current) return;
+    const kept = page.style.paddingBottom;
+    page.style.paddingBottom = `${region.current.offsetHeight + lift + 40}px`;
+    return () => { page.style.paddingBottom = kept; };
+  }, [hasLines, lines, lift]);
   const seenPlace = useRef(place);
   useEffect(() => {
     if (seenPlace.current === place) return;

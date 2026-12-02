@@ -228,6 +228,7 @@ export default function ToolsPage({ view, nav, openInNewTab }: MonitoringPagePro
   );
 
   let body: ReactNode = null;
+  if (status?.problem && install !== null) body = <Recorded install={install} onSource={openSource} />;
   if (status && !status.problem) {
     body = install === null
       ? <FreshInstall charts={status.tools.charts} gate={gate} onReview={runInstall} others={others} />
@@ -282,6 +283,48 @@ export default function ToolsPage({ view, nav, openInNewTab }: MonitoringPagePro
       {unavailable && !problem && <p className={s.warn} role="status">{unavailable}</p>}
       {body}
     </section>
+  );
+}
+
+// --- An install OmniKrux recorded, in a cluster it can't read ----------------------------------
+
+/** `Metrics and Logs`. */
+const componentList = (components: Component[]) => components.map((c) => COMPONENT_WORDS[c]).join(" and ");
+
+/** What OmniKrux's own record says it installed: read-only, since every change needs the cluster. */
+function Recorded({ install, onSource }: { install: InstallOut; onSource(id: string, newTab: boolean): void }) {
+  const connected = (Object.keys(install.sources) as ToolType[]).filter((t) => install.sources[t] !== null);
+  return (
+    <>
+      <div className={s.summary}>
+        <p className={s.state} data-state={install.state}>{headline(install)}</p>
+        <p className={s.message}>This is what OmniKrux recorded. Updating or uninstalling needs the cluster: try again once it can be reached.</p>
+      </div>
+      <div className={s.row}>
+        <span className={s.rowLabel}>Components</span>
+        <span>{install.components.length > 0 ? componentList(install.components) : "None"}</span>
+      </div>
+      <div className={s.row}>
+        <span className={s.rowLabel}>Keeps data</span>
+        <span>{counted(install.settings.retention_days, "day", "days")}{install.settings.persist ? ", on volumes" : ", not on volumes"}</span>
+      </div>
+      {connected.length > 0 && (
+        <div className={s.row}>
+          <span className={s.rowLabel}>Sources</span>
+          <ul className={s.sourceList}>
+            {connected.map((t) => {
+              const ref = install.sources[t];
+              return ref && (
+                <li key={t}>
+                  <button type="button" className={s.link} onClick={(e) => onSource(ref.id, e.ctrlKey || e.metaKey)}>{ref.name}</button>
+                  <span className={s.sourceType}>{TOOL_WORDS[t]}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </>
   );
 }
 
