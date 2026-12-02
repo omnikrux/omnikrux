@@ -39,9 +39,9 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
   // keeps the tab needs no browser write at all.
   const replace = useCallback(() => {
     const state = current.current;
-    // A Settings tab or section address is kept as it is: the Settings view owns it.
-    const hash = state.app === "settings" && parseHash(location.hash)?.hasOwnProperty("settingsTab") ? location.hash
-      : hashFor(state.app, state.app === "monitoring" ? state.monitoring.active : state.kubernetes.active);
+    // Settings keeps its tab or section address, Email the part after #/email (#/email/scheduled): their own views wrote them.
+    const own = (state.app === "settings" && parseHash(location.hash)?.hasOwnProperty("settingsTab")) || (state.app === "email" && location.hash.startsWith("#/email"));
+    const hash = own ? location.hash : hashFor(state.app, state.app === "monitoring" ? state.monitoring.active : state.kubernetes.active);
     if (location.hash === hash && history.state?.omnikrux === seq.current) return;
     write("replaceState", seq.current, hash);
   }, []);

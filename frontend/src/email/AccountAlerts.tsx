@@ -1,0 +1,59 @@
+import type { MailAccount } from "./api";
+import { clock } from "./when";
+import s from "./EmailApp.module.css";
+
+const PROVIDER = { microsoft: "Microsoft", google: "Google", imap: "IMAP" } as const;
+export const isExpired = (a: MailAccount) => a.state === "sign_in_expired" || a.status.problem?.code === "sign_in_expired";
+export const notGranted = (a: MailAccount) => a.missing.includes("mail.read") || a.status.problem?.code === "need_not_granted";
+export const isDown = (a: MailAccount) => a.state === "unreachable" || a.status.problem?.code === "provider_unreachable";
+
+/** How old an account's last update is, in the words under the account name. */
+export function updatedText(a: MailAccount, now: Date): string | null {
+  if (!a.status.updated_at) return null;
+  const secs = Math.max(0, Math.floor((now.getTime() - new Date(a.status.updated_at).getTime()) / 1000));
+  if (secs < 5) return "Updated just now";
+  return secs < 60 ? `Updated ${secs} s ago` : `Updated ${Math.floor(secs / 60)} min ago`;
+}
+
+/** What is wrong with each account, above the list; an account that works says nothing. */
+export function AccountAlerts({ accounts, now, onTry, onSettings }: {
+  accounts: MailAccount[]; now: Date; onTry(id: string): void; onSettings(): void;
+}) {
+  return (
+    <div className={s.alerts}>
+      {accounts.map((a) => {
+        const at = a.status.updated_at ? new Date(a.status.updated_at) : null;
+        if (isExpired(a)) return (
+          <div key={a.id} className={s.alert} role="alert">
+            <strong>Sign-in expired for {a.address}</strong>
+            <span>Mail from this {PROVIDER[a.provider]} account is paused. Last sync: {at ? clock(at) : "never"}.</span>
+            <button type="button" className={s.ghost} onClick={onSettings}>Sign in again in Settings</button>
+          </div>
+        );
+        if (notGranted(a)) return (
+          <div key={a.id} className={s.alert} role="alert">
+            <strong>{a.address}</strong>
+            <span>Sign in again in Settings to let Email read mail from this account.</span>
+            <button type="button" className={s.ghost} onClick={onSettings}>Sign in again in Settings</button>
+          </div>
+        );
+        if (a.status.stale) {
+          const minutes = at ? Math.max(1, Math.floor((now.getTime() - at.getTime()) / 60000)) : null;
+          return (
+            <div key={a.id} className={s.alert} role="alert">
+              <strong>No update from {a.address}{minutes ? ` for ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : ""}: {a.status.problem?.message ?? "the server has not answered."}</strong>
+              <button type="button" className={s.ghost} onClick={() => onTry(a.id)}>Try now</button>
+            </div>
+          );
+        }
+        if (isDown(a)) return (
+          <div key={a.id} className={s.alert} role="alert">
+            <strong>Could not reach the server for {a.address}</strong>
+            <span>{a.status.problem?.message ?? "The mail server could not be reached."} Trying again every minute.</span>
+          </div>
+        );
+        return null;
+      })}
+    </div>
+  );
+}

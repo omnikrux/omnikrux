@@ -1,0 +1,97 @@
+// Every call to the Email app's own routes. The server answers errors as {detail: {code, message}}.
+export interface MailFolder { folder_id: string; name: string; role: string; parent: string | null; unread: number }
+export interface AccountStatus { phase: "waiting" | "syncing" | "done"; updated_at: string | null; stale: boolean; problem: { code: string; message: string } | null }
+export interface MailAccount {
+  id: string; provider: "microsoft" | "google" | "imap"; address: string; name: string; state: string;
+  needs: string[]; missing: string[]; folders: MailFolder[]; status: AccountStatus;
+}
+export interface Conversation {
+  account_id: string; thread_id: string; message_ids: string[]; from_name: string; from_addr: string; subject: string;
+  sent_at: string; count: number; unread: boolean; flagged: boolean; has_attachment: boolean; invite: boolean;
+  labels: string[]; back_from_snooze: boolean; back_at: string | null;
+}
+export interface Invite {
+  uid: string; title: string; start: string; end: string; tz: string; location: string;
+  organizer_name: string; organizer_addr: string; guests: number; answer: "accepted" | "tentative" | "declined" | null;
+}
+export interface Attachment { part: number; filename: string; size: number; content_type: string }
+export interface MailMessage {
+  message_id: string; from_name: string; from_addr: string; to: string[]; cc: string[]; sent_at: string | null;
+  html: string | null; text: string | null; blocked_images: number; attachments: Attachment[]; invite: Invite | null;
+}
+export interface Template { id: number; name: string; shortcut: string; body: string }
+export interface ScheduledJob { id: number; account_id: string; draft_id: string; due_at: string; tz: string; state: "pending" | "missed"; subject: string }
+export type MailAction = "read" | "unread" | "flag" | "unflag" | "archive" | "move" | "trash" | "delete";
+
+export class EmailError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) { super(message); }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const form = body instanceof FormData;
+  let res: Response;
+  try {
+    res = await fetch(`/api/email${path}`, {
+      method,
+      ...(body === undefined ? {} : form ? { body } : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new EmailError(0, "unreachable", "Can't reach the console's server. Check that it's running, then try again.");
+  }
+  if (!res.ok) {
+    let code = "failed";
+    let message = `${res.status} ${res.statusText}`.trim();
+    try {
+      const { detail } = await res.json();
+      if (detail && typeof detail === "object" && typeof detail.message === "string") { code = String(detail.code ?? code); message = detail.message; }
+      else if (typeof detail === "string") message = detail;
+    } catch { /* not JSON */ }
+    throw new EmailError(res.status, code, message);
+  }
+  return res.status === 204 || res.status === 202 && !res.headers.get("content-length") ? (undefined as T) : ((await res.json()) as T);
+}
+
+const enc = encodeURIComponent;
+const query = (params: Record<string, string | undefined>) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) q.set(k, v);
+  const text = q.toString();
+  return text ? `?${text}` : "";
+};
+
+export interface ListQuery { view: "inbox" | "drafts" | "snoozed"; account?: string; folder?: string; filter: "all" | "unread" | "flagged"; before?: string }
+export interface Draft { account_id: string; mode: "new" | "reply" | "reply_all" | "forward"; reply_to?: string; to: string; cc: string; bcc: string; subject: string; body: string; draft_id?: string; files: File[] }
+
+export const api = {
+  accounts: () => call<{ accounts: MailAccount[] }>("GET", "/accounts"),
+  refresh: (id: string) => call<void>("POST", `/accounts/${enc(id)}/refresh`),
+  conversations: (q: ListQuery) => call<{ conversations: Conversation[]; next: string | null }>("GET", `/conversations${query({ ...q })}`),
+  search: (q: string, account?: string) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/search${query({ q, account })}`),
+  flagged: (account?: string) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/flagged${query({ account })}`),
+  thread: (account: string, thread: string, o: { images?: string; ids?: string[] } = {}) =>
+    call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids?.join(",") })}`),
+  act: (account_id: string, message_ids: string[], action: MailAction, folder_id?: string) => call<{ done: number }>("POST", "/messages/actions", { account_id, message_ids, action, folder_id }),
+  answer: (account: string, message: string, answer: "accept" | "tentative" | "decline") => call<{ answer: string }>("POST", `/invites/${enc(account)}/${enc(message)}`, { answer }),
+  saveDraft: (d: Draft) => {
+    const form = new FormData();
+    form.set("account_id", d.account_id); form.set("mode", d.mode);
+    if (d.reply_to) form.set("reply_to", d.reply_to);
+    if (d.draft_id) form.set("draft_id", d.draft_id);
+    for (const k of ["to", "cc", "bcc", "subject", "body"] as const) form.set(k, d[k]);
+    for (const f of d.files) form.append("files", f);
+    return call<{ account_id: string; draft_id: string; saved_at: string }>("POST", "/drafts", form);
+  },
+  deleteDraft: (account: string, draft: string) => call<void>("DELETE", `/drafts/${enc(account)}/${enc(draft)}`),
+  send: (account_id: string, draft_id: string) => call<void>("POST", "/send", { account_id, draft_id }),
+  signature: (account: string) => call<{ text: string }>("GET", `/signatures/${enc(account)}`),
+  setSignature: (account: string, text: string) => call<{ text: string }>("PUT", `/signatures/${enc(account)}`, { text }),
+  templates: () => call<{ templates: Template[] }>("GET", "/templates"),
+  addTemplate: (t: Omit<Template, "id">) => call<unknown>("POST", "/templates", t),
+  changeTemplate: (id: number, t: Omit<Template, "id">) => call<unknown>("PUT", `/templates/${id}`, t),
+  removeTemplate: (id: number) => call<void>("DELETE", `/templates/${id}`),
+  snooze: (account_id: string, message_ids: string[], until: Date, tz: string) => call<{ snoozed: number }>("POST", "/snooze", { account_id, message_ids, until: until.toISOString(), tz }),
+  schedule: (account_id: string, draft_id: string, due: Date, tz: string) => call<{ id: number }>("POST", "/scheduled", { account_id, draft_id, due_at: due.toISOString(), tz }),
+  scheduled: () => call<{ jobs: ScheduledJob[] }>("GET", "/scheduled"),
+  sendNow: (id: number) => call<void>("POST", `/scheduled/${id}/send-now`),
+  discard: (id: number) => call<void>("DELETE", `/scheduled/${id}`),
+};

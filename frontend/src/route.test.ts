@@ -11,6 +11,7 @@ describe("hash routing", () => {
   });
   it("parses and writes Monitoring hashes", () => {
     expect(parseHash("#/monitoring")).toEqual({ app: "monitoring" });
+    expect(parseHash("#/email/scheduled")).toEqual({ app: "email" });
     expect(parseHash("#/monitoring/tab-2")).toEqual({ app: "monitoring", tab: "tab-2" });
     expect(hashFor("monitoring", "tab-2")).toBe("#/monitoring/tab-2");
     expect(hashFor("monitoring")).toBe("#/monitoring");

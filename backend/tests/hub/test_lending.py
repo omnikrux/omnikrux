@@ -160,8 +160,8 @@ def test_accounts_for_lists_missing(hub):
     assert hub.internal("GET", "/internal/accounts?app=unknown").json() == {"accounts": []}
     browser = hub.get("/api/hub/accounts").json()["accounts"][0]
     assert browser["missing"] == [
-        {"id": "calendar", "title": "Calendar", "needs": ["calendar"]},
         {"id": "email", "title": "Email", "needs": ["mail.read"]},
+        {"id": "calendar", "title": "Calendar", "needs": ["calendar"]},
     ]
 
 

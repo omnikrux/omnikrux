@@ -847,10 +847,12 @@ it("a pinned-only write failure stays accurately visible after leaving Settings"
     originalSet.call(this, key, value);
   });
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Kubernetes" }));
   removePinned("Pods");
   fireEvent.click(screen.getByRole("button", { name: "Kubernetes" }));
   expect(screen.getByRole("alert").textContent).toBe("Pinned kinds can't be saved in this browser (storage is full). Your changes last until you close this page.");
   set.mockRestore(); fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Kubernetes" }));
   fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
   fireEvent.click(screen.getByRole("button", { name: "Kubernetes" }));
   expect(screen.queryByRole("alert")).toBeNull();

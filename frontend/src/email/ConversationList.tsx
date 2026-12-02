@@ -1,0 +1,58 @@
+import type { Conversation } from "./api";
+import { clock, dayText } from "./when";
+import s from "./EmailApp.module.css";
+
+export const keyOf = (c: Conversation) => `${c.account_id}|${c.thread_id}`;
+
+function dayLabel(d: Date, now: Date): string {
+  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+  if (same(d, now)) return "Today";
+  const y = new Date(now); y.setDate(y.getDate() - 1);
+  return same(d, y) ? "Yesterday" : dayText(d);
+}
+
+export function ConversationList({ rows, selected, now, onSelect, onMore }: {
+  rows: Conversation[]; selected: string | null; now: Date; onSelect(c: Conversation): void; onMore?: () => void;
+}) {
+  const groups: { label: string; rows: Conversation[] }[] = [];
+  for (const c of rows) {
+    // a conversation back from snooze sits on top, with no day heading
+    const label = c.back_from_snooze ? "" : dayLabel(new Date(c.sent_at), now);
+    const last = groups.at(-1);
+    if (last?.label === label) last.rows.push(c); else groups.push({ label, rows: [c] });
+  }
+  const move = (e: React.KeyboardEvent<HTMLUListElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button[data-row]")];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const next = all[e.key === "ArrowDown" ? Math.min(all.length - 1, at + 1) : Math.max(0, at - 1)];
+    if (next) { e.preventDefault(); next.focus(); }
+  };
+  return (
+    <ul className={s.list} aria-label="Conversations" onKeyDown={move}>
+      {groups.map((g) => (
+        <li key={g.label || "back"}>
+          {g.label && <h2 className={s.day}>{g.label}</h2>}
+          <ul className={s.rows}>
+            {g.rows.map((c) => (
+              <li key={keyOf(c)}>
+                <button type="button" data-row className={s.rowBtn} data-unread={c.unread || undefined} aria-current={selected === keyOf(c) ? "true" : undefined} onClick={() => onSelect(c)}>
+                  <span className={s.from}>{c.from_name || c.from_addr}{c.count > 1 ? <span className={s.dim}> {c.count}</span> : null}</span>
+                  <span className={s.time}>{clock(new Date(c.sent_at))}</span>
+                  <span className={s.subject}>{c.subject || "(no subject)"}</span>
+                  <span className={s.badges}>
+                    {c.back_from_snooze && <span className={s.badge}>Back from snooze</span>}
+                    {c.flagged && <span className={s.badge}>Flagged</span>}
+                    {c.has_attachment && <span className={s.badge}>Attachment</span>}
+                    {c.invite && <span className={s.badge}>Invitation</span>}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </li>
+      ))}
+      {onMore && <li><button type="button" className={s.ghost} onClick={onMore}>Load more</button></li>}
+    </ul>
+  );
+}

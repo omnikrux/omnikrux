@@ -11,6 +11,7 @@ from fastapi import FastAPI
 
 from omnikrux.calendar.app import create_app as create_calendar
 from omnikrux.config import Settings
+from omnikrux.email.app import create_app as create_email
 from omnikrux.hub.main import create_app as create_hub
 from omnikrux.kubernetes.main import create_app as create_kubernetes
 from omnikrux.monitoring.app import create_app as create_monitoring
@@ -67,6 +68,7 @@ async def split(tmp_path, kubeconfig: dict | None = None, apps=("kubernetes", "m
         makers = {
             "kubernetes": create_kubernetes,
             "monitoring": create_monitoring,
+            "email": create_email,
             "calendar": create_calendar,
         }
         for app_id in apps:

@@ -1,0 +1,129 @@
+"""Meeting invitations in mail: what the card shows, and the reply that answers one."""
+
+from datetime import UTC, date, datetime
+from email.message import EmailMessage
+from typing import Literal, TypedDict
+
+from icalendar import Calendar, Event, vCalAddress, vText
+
+from omnikrux.mailsend import send_mail
+
+Answer = Literal["accept", "tentative", "decline"]
+PARTSTAT = {"accept": "ACCEPTED", "tentative": "TENTATIVE", "decline": "DECLINED"}
+DONE = {"accept": "accepted", "tentative": "tentative", "decline": "declined"}
+WORDS = {"accept": "Accepted", "tentative": "Tentative", "decline": "Declined"}
+BACK = {"ACCEPTED": "accepted", "TENTATIVE": "tentative", "DECLINED": "declined"}
+
+
+class Invite(TypedDict):
+    uid: str
+    title: str
+    start: str
+    end: str
+    tz: str
+    location: str
+    organizer_name: str
+    organizer_addr: str
+    guests: int
+    answer: str | None
+
+
+def calendar_bytes(message: EmailMessage) -> bytes | None:
+    for part in message.walk():
+        if part.get_content_type() == "text/calendar":
+            return part.get_payload(decode=True) or None
+    return None
+
+
+def address_of(value) -> str:
+    text = str(value)
+    return text[7:] if text.lower().startswith("mailto:") else text
+
+
+def attendees_of(event) -> list:
+    found = event.get("ATTENDEE")
+    return [] if found is None else found if isinstance(found, list) else [found]
+
+
+def moment(value: date | datetime) -> str:
+    return value.isoformat()
+
+
+def request_event(ics: bytes):
+    """The first event of a METHOD:REQUEST calendar, or None for anything else."""
+    try:
+        calendar = Calendar.from_ical(ics)
+    except ValueError:
+        return None
+    if str(calendar.get("METHOD", "")).upper() != "REQUEST":
+        return None
+    return next(iter(calendar.walk("VEVENT")), None)
+
+
+def read_invite(message: EmailMessage, own_addr: str) -> Invite | None:
+    ics = calendar_bytes(message)
+    event = request_event(ics) if ics else None
+    if event is None or "DTSTART" not in event:
+        return None
+    start = event.decoded("DTSTART")
+    end = event.decoded("DTEND") if "DTEND" in event else start
+    organizer = event.get("ORGANIZER")
+    guests = attendees_of(event)
+    mine = next((g for g in guests if address_of(g).lower() == own_addr.lower()), None)
+    answered = str(mine.params.get("PARTSTAT", "")).upper() if mine is not None else ""
+    return {
+        "uid": str(event.get("UID", "")),
+        "title": str(event.get("SUMMARY", "")),
+        "start": moment(start),
+        "end": moment(end),
+        "tz": str(event["DTSTART"].params.get("TZID", "UTC")),
+        "location": str(event.get("LOCATION", "")),
+        "organizer_name": str(organizer.params.get("CN", "")) if organizer else "",
+        "organizer_addr": address_of(organizer) if organizer else "",
+        "guests": len(guests),
+        "answer": BACK.get(answered),
+    }
+
+
+def ical_reply(request_ics: bytes, own_addr: str, answer: Answer) -> bytes:
+    """A METHOD:REPLY with the same UID and SEQUENCE, saying how `own_addr` answers."""
+    event = request_event(request_ics)
+    if event is None:
+        raise ValueError("not an invitation")
+    reply = Calendar()
+    reply.add("PRODID", "-//OmniKrux//Email//EN")
+    reply.add("VERSION", "2.0")
+    reply.add("METHOD", "REPLY")
+    out = Event()
+    for key in ("UID", "SUMMARY", "DTSTART", "DTEND", "ORGANIZER"):
+        if key in event:
+            out.add(key, event[key])
+    out.add("SEQUENCE", int(event.get("SEQUENCE", 0)))
+    out.add("DTSTAMP", datetime.now(UTC))
+    me = vCalAddress(f"mailto:{own_addr}")
+    me.params["PARTSTAT"] = PARTSTAT[answer]
+    me.params["CN"] = vText(own_addr)
+    out.add("ATTENDEE", me)
+    reply.add_component(out)
+    return reply.to_ical()
+
+
+def reply_message(request_ics: bytes, own_addr: str, answer: Answer, invite: Invite):
+    """The mail an IMAP account sends to the organizer."""
+    message = EmailMessage()
+    message["From"] = own_addr
+    message["To"] = invite["organizer_addr"]
+    message["Subject"] = f"{WORDS[answer]}: {invite['title']}"
+    message.set_content(f"{own_addr} {DONE[answer]} the invitation.")
+    message.add_alternative(
+        ical_reply(request_ics, own_addr, answer).decode(),
+        subtype="calendar",
+        params={"method": "REPLY"},
+    )
+    return message
+
+
+async def send_reply(state, account_id: str, message: EmailMessage) -> None:
+    await send_mail(
+        await state.accounts.creds(account_id, "mail.send"), message, endpoints=state.endpoints.mail
+    )

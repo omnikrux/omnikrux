@@ -127,6 +127,7 @@ export function Shell() {
   const current: AppId = ws.app === "audit" || ws.app === "settings" || !hubApps || appById(ws.app) ? ws.app : fallback ?? "settings";
   const kube = current === "kubernetes";
   const monitoring = current === "monitoring";
+  const email = current === "email";
   const calendar = current === "calendar";
   const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, number>>(new Map());
   // A forwarded call answered "app not responding": show that app's page now, before the list catches up.
@@ -321,14 +322,14 @@ export function Shell() {
         <div className={s.content}>
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} />}
-            onAppSettings={kube || monitoring || calendar ? () => openAppSettings(current as SettingsTab) : undefined}
+            onAppSettings={kube || monitoring || email || calendar ? () => openAppSettings(current as SettingsTab) : undefined}
             onPalette={monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} />
-          {!monitoring && !calendar && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
+          {!monitoring && !email && !calendar && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
           <main ref={main} className={s.main} tabIndex={-1} data-page-keys>
-            {kube || monitoring || calendar ? (
+            {kube || monitoring || email || calendar ? (
               !hubApps || !appById(current) ? (
                 hub.isError ? <AppStop title="The hub is not answering" text="OmniKrux could not read its list of apps. Check that the hub is running, then try again." onRetry={() => void hub.refetch()} />
                   : <p className={dockStyles.hint} role="status">Loading the apps…</p>
@@ -348,7 +349,7 @@ export function Shell() {
                         ))}
                       </div>
                     </>
-                  ) : calendar ? (() => { const Calendar = Entry as ComponentType<{ onOpenSettings(section?: "mail-accounts" | "channels"): void }>; return <Calendar onOpenSettings={openSettings} />; })() : (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })()} />
+                  ) : calendar ? (() => { const Calendar = Entry as ComponentType<{ onOpenSettings(section?: "mail-accounts" | "channels"): void }>; return <Calendar onOpenSettings={openSettings} />; })() : monitoring ? (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })() : (() => { const Email = Entry as ComponentType<{ onOpenSettings(section?: string): void; onOpenAppSettings(): void }>; return <Email onOpenSettings={openSettings} onOpenAppSettings={() => openAppSettings("email")} />; })()} />
               )
             ) : current === "audit" ? (
               <ViewBoundary key="audit" label="the audit log">
