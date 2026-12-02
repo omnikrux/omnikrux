@@ -450,7 +450,8 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     setUndoRefused(false);
   }, [jsonPending]);
   const tree = useMonitoringTree().data;
-  const clash = editing && tree ? takenTitle(tree, { kind: dashboard.owner_kind, id: dashboard.owner_id }, editing.draft.title, dashboard.id) : null;
+  // Its own title kept as saved never clashes (twins that differ only in case predate the rule).
+  const clash = editing && tree && editing.draft.title.trim() !== dashboard.title ? takenTitle(tree, { kind: dashboard.owner_kind, id: dashboard.owner_id }, editing.draft.title, dashboard.id) : null;
   const titleProblem = !editing ? null
     : titleRefused && jsonPending ? JSON_FIRST
     : editing.draft.title.trim() === "" ? TITLE_BLANK

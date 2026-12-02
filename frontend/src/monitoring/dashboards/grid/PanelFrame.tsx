@@ -170,10 +170,10 @@ export const PanelFrame = memo(function PanelFrame({
   }, [panel, debounced.queries, debounced.limit]);
   // While editing, queries applied after the page's "now" run over the window as it is when they
   // are applied (Ctrl+Enter or the typing stopping), not the one from when the dashboard opened.
-  const [applied, setApplied] = useState({ queries: debounced.queries, limit: debounced.limit, at: 0 });
-  if (applied.queries !== debounced.queries || applied.limit !== debounced.limit) {
-    setApplied({ queries: debounced.queries, limit: debounced.limit, at: tile ? Math.floor(Date.now() / 1000) : 0 });
-  }
+  // By text: equal queries handed over as new objects (a JSON edit, Undo) don't move the window.
+  const appliedText = JSON.stringify([debounced.queries, debounced.limit]);
+  const [applied, setApplied] = useState({ text: appliedText, at: 0 });
+  if (applied.text !== appliedText) setApplied({ text: appliedText, at: tile ? Math.floor(Date.now() / 1000) : 0 });
   const runRange = useMemo(() => (applied.at > 0 ? rangeAtNow(range, applied.at) : range), [range, applied.at]);
   const built = useMemo(
     () => (owner ? buildPanelRun({ panel: runPanel, owner, vars, range: runRange, ownerName }) : NO_RUN),

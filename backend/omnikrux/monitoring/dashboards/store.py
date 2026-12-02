@@ -236,15 +236,21 @@ async def _title_free(
     *,
     besides: str | None = None,
 ) -> None:
-    """NameTaken when the owner has another dashboard of that title in any case and spacing."""
+    """NameTaken when the owner has another dashboard of that title in any case and spacing. A
+    save that keeps the dashboard's own title as it is passes, so twins made before this rule
+    (titles that differ only in case) can still be saved and renamed."""
     # shortcut: compared in Python, so two creates racing with titles that differ only in case
     # can both land (the unique index catches exact twins only); a casefold column when it bites.
-    query = select(DashboardRow.id, DashboardRow.title).where(*_owned(owner_kind, owner_id))
-    if besides is not None:
-        query = query.where(DashboardRow.id != besides)
+    found = (
+        await session.execute(
+            select(DashboardRow.id, DashboardRow.title).where(*_owned(owner_kind, owner_id))
+        )
+    ).all()
+    if any(id == besides and taken == title for id, taken in found):
+        return
     key = _title_key(title)
-    for _, taken in await session.execute(query):
-        if _title_key(taken) == key:
+    for id, taken in found:
+        if id != besides and _title_key(taken) == key:
             raise NameTaken("dashboard", taken)
 
 
