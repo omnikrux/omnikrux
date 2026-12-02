@@ -6,11 +6,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.calendar.audit import run_audited
-from omnikrux.calendar.models import Task, now
+from omnikrux.calendar.models import Reminder, Task, now
+from omnikrux.calendar.reminders import on_task_changed, reminder_of, reminder_out
 from omnikrux.calendar.web import Session, fail, new_id
 
 router = APIRouter()
@@ -71,6 +72,10 @@ def fill(task: Task, body: TaskIn) -> None:
     task.updated_at = now()
 
 
+async def out(session: AsyncSession, task: Task) -> dict:
+    return task_out(task, reminder_out(await reminder_of(session, "task", task.id)))
+
+
 @router.get("/tasks")
 async def list_tasks(
     session: Session, due_from: date | None = None, due_to: date | None = None
@@ -82,8 +87,12 @@ async def list_tasks(
         query = query.where(Task.due_date <= due_to)
     tasks = (await session.scalars(query)).all()
     labels = (await session.scalars(select(Task.label).where(Task.label.is_not(None)))).all()
+    reminders = {
+        r.target_key: r
+        for r in (await session.scalars(select(Reminder).where(Reminder.target_kind == "task")))
+    }
     return {
-        "tasks": [task_out(t) for t in tasks],
+        "tasks": [task_out(t, reminder_out(reminders.get(t.id))) for t in tasks],
         "labels": sorted(set(labels)),
     }
 
@@ -111,7 +120,8 @@ async def change_task(task_id: str, body: TaskIn, request: Request, session: Ses
             task.lane = body.column
         fill(task, body)
         await session.flush()
-        return task_out(task)
+        await on_task_changed(request.app.state, session, task)
+        return await out(session, task)
 
     return await run_audited(
         request, session, "calendar_task_change", "task", task.title, None, work
@@ -127,7 +137,8 @@ async def move_task(task_id: str, body: MoveIn, request: Request, session: Sessi
         task.lane = body.column
         task.updated_at = now()
         await session.flush()
-        return task_out(task)
+        await on_task_changed(request.app.state, session, task)
+        return await out(session, task)
 
     return await run_audited(
         request, session, "calendar_task_move", "task", task.title, {"column": body.column}, work
@@ -139,6 +150,9 @@ async def delete_task(task_id: str, request: Request, session: Session) -> None:
     task = await find(session, task_id)
 
     async def work() -> None:
+        await session.execute(
+            delete(Reminder).where(Reminder.target_kind == "task", Reminder.target_key == task.id)
+        )
         await session.delete(task)
 
     await run_audited(request, session, "calendar_task_remove", "task", task.title, None, work)

@@ -19,10 +19,11 @@ from omnikrux.appkit import (
     own_url,
     secure_app,
 )
-from omnikrux.calendar import notes
+from omnikrux.calendar import notes, reminders
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.events import EventsService
 from omnikrux.calendar.providers import Endpoints
+from omnikrux.calendar.reminders import Scheduler
 from omnikrux.calendar.router import router as calendar_router
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import CALENDAR_CHAIN, init_db, make_engine, make_sessionmaker
@@ -45,6 +46,7 @@ async def forget(account_id: str, request: Request) -> Response:
     state.events.forget(account_id)
     async with state.sessionmaker() as session:
         await notes.forget(session, account_id)
+        await reminders.forget(session, account_id)
         await session.commit()
     return Response(status_code=204)
 
@@ -75,7 +77,8 @@ def create_app(
         state.accounts = HubAccounts(hub_client, lambda: state.clock())
         state.http = http
         state.events = EventsService(state.accounts, http, endpoints, lambda: state.clock())
-        runner: asyncio.Task | None = None
+        state.scheduler = Scheduler(state)
+        runner = asyncio.create_task(state.scheduler.run()) if scheduler else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield

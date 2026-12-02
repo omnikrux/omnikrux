@@ -1,2 +1,400 @@
-async def recompute_pending(state, session) -> None:
-    return None
+"""Reminders through the hub's channels, and the scheduler that sends them.
+
+A reminder is anchored on a task's due date, an event's start or a window's start. Times are
+UTC in the database; "09:00" and "day before" are read in the zone the browser reported. Only
+the title, the time and a link leave the app (never notes, descriptions or steps)."""
+
+import asyncio
+import logging
+from datetime import date, datetime, timedelta
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from omnikrux.appkit import HubAnswered, HubUnreachable
+from omnikrux.calendar.audit import run_audited
+from omnikrux.calendar.models import Reminder, Task, Window, utc
+from omnikrux.calendar.providers import ProviderError, as_utc
+from omnikrux.calendar.status import add_dropped, iso
+from omnikrux.calendar.web import Session, fail, new_id
+from omnikrux.calendar.zones import get_zone, local_to_utc
+
+log = logging.getLogger(__name__)
+TICK_SECONDS = 30
+LATE_AFTER = timedelta(minutes=2)
+DEFAULT_TIME = "09:00"
+WHENS = ("day_before", "hour_before", "15_min_before", "at_due", "at")
+STOPPED = "OmniKrux stopped while sending this reminder, so it may not have gone out."
+HUB_DOWN = "OmniKrux's hub can't be reached, so the channels can't be listed."
+
+
+def fire_at(
+    when: str,
+    time: str | None,
+    at: datetime | None,
+    anchor_day: date | None,
+    anchor: datetime | None,
+    zone: ZoneInfo,
+) -> datetime:
+    """When a reminder goes out. `anchor` is a moment (an event or window start), `anchor_day`
+    a date (a due date, an all-day event, a freeze) read at `time` in `zone`."""
+    if when == "at":
+        if at is None:
+            raise ValueError("a date and time is needed")
+        return as_utc(at)
+    clock = time or DEFAULT_TIME
+    if when == "day_before":
+        day = anchor.astimezone(zone).date() if anchor is not None else anchor_day
+        if day is None:
+            raise ValueError("an anchor is needed")
+        return local_to_utc(day - timedelta(days=1), clock, zone)
+    moment = anchor if anchor is not None else None
+    if moment is None:
+        if anchor_day is None:
+            raise ValueError("an anchor is needed")
+        moment = local_to_utc(anchor_day, clock, zone)
+    moment = as_utc(moment)
+    return moment - {"hour_before": timedelta(hours=1), "15_min_before": timedelta(minutes=15)}.get(
+        when, timedelta()
+    )
+
+
+class ReminderIn(BaseModel):
+    when: str
+    time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    at: datetime | None = None
+    channels: list[str] | None = Field(default=None, max_length=10)
+
+    @field_validator("when")
+    @classmethod
+    def _known(cls, value: str) -> str:
+        if value not in WHENS:
+            raise ValueError("unknown reminder time")
+        return value
+
+    @field_validator("at")
+    @classmethod
+    def _aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("a time with a zone is needed")
+        return value
+
+
+class PutIn(BaseModel):
+    target_kind: str = Field(pattern="^(task|event|window)$")
+    target_key: str = Field(min_length=1, max_length=600)
+    reminder: ReminderIn | None = None
+
+
+def reminder_out(r: Reminder | None) -> dict | None:
+    if r is None:
+        return None
+    return {
+        "id": r.id,
+        "when": r.when_kind,
+        "time": r.time_of_day,
+        "at": iso(r.at),
+        "channels": r.channels,
+        "fire_at": iso(r.fire_at),
+        "state": r.state,
+        "late": r.late,
+        "message": r.message,
+        "sent_at": iso(r.sent_at),
+    }
+
+
+async def reminder_of(session: AsyncSession, kind: str, key: str) -> Reminder | None:
+    return await session.scalar(
+        select(Reminder).where(Reminder.target_kind == kind, Reminder.target_key == key)
+    )
+
+
+class Target:
+    def __init__(self, title, link, name, anchor_day=None, anchor=None, when=None):
+        self.title, self.link, self.name = title, link, name
+        self.anchor_day, self.anchor = anchor_day, anchor
+        self.when = when  # shown in the notice; None for a date without a time
+
+
+async def split_event_key(service, key: str) -> tuple[dict, str, str]:
+    """ "<account>/<calendar>/<event>"; a CalDAV calendar id is a URL with slashes, so the
+    calendar is the one of that account the rest starts with."""
+    account_id, _, rest = key.partition("/")
+    account = await service.account_named(account_id)
+    provider = service.provider(account)
+    for info in service._known.get(account_id) or await provider.calendars():
+        if rest.startswith(info.id + "/"):
+            return account, info.id, rest[len(info.id) + 1 :]
+    raise ProviderError("not_found", "This event is no longer in the calendar.")
+
+
+async def resolve(state, session: AsyncSession, kind: str, key: str) -> Target:
+    if kind == "task":
+        task = await session.get(Task, key)
+        if task is None:
+            raise fail(404, "not_found", "That task no longer exists.")
+        return Target(
+            task.title, f"/#/calendar/task/{task.id}", task.title, anchor_day=task.due_date
+        )
+    if kind == "window":
+        window = await session.get(Window, key)
+        if window is None:
+            raise fail(404, "not_found", "That window no longer exists.")
+        link = f"/#/calendar/window/{window.id}"
+        if window.kind == "freeze":
+            return Target(window.title, link, window.title, anchor_day=window.start_date)
+        starts = utc(window.starts_at)
+        return Target(window.title, link, window.title, anchor=starts, when=iso(starts))
+    service = state.events
+    try:
+        account, calendar_id, event_id = await split_event_key(service, key)
+        provider = service.provider(account)
+        name = await service.calendar_name(provider, account["id"], calendar_id)
+        event = await provider.get_event(calendar_id, event_id)
+    except ProviderError as exc:
+        raise fail(404 if exc.code == "not_found" else 502, exc.code, exc.message) from None
+    if event is None:
+        raise fail(404, "not_found", "This event is no longer in the calendar.")
+    link = f"/#/calendar/event/{quote(key, safe='')}"
+    if event.all_day:
+        return Target(event.title, link, name, anchor_day=event.start)
+    return Target(event.title, link, name, anchor=event.start, when=iso(event.start))
+
+
+def when_of(r: Reminder, target: Target, zone: ZoneInfo) -> datetime:
+    return fire_at(r.when_kind, r.time_of_day, utc(r.at), target.anchor_day, target.anchor, zone)
+
+
+router = APIRouter()
+
+
+@router.put("/reminders")
+async def put_reminder(body: PutIn, request: Request, session: Session) -> dict | None:
+    state = request.app.state
+    target = await resolve(state, session, body.target_kind, body.target_key)
+    existing = await reminder_of(session, body.target_kind, body.target_key)
+    new = body.reminder
+    if new is not None:
+        if new.when != "at" and target.anchor is None and target.anchor_day is None:
+            raise fail(422, "needs_due_date", "Set a due date first, or pick a date and time.")
+        if new.when == "at" and new.at is None:
+            raise fail(422, "needs_time", "Pick a date and time.")
+        when = fire_at(
+            new.when, new.time, new.at, target.anchor_day, target.anchor, await get_zone(session)
+        )
+        if when <= state.clock():
+            raise fail(422, "in_the_past", "That time has already passed.")
+
+    async def work() -> dict | None:
+        if new is None:
+            if existing is not None:
+                await session.delete(existing)
+            return None
+        row = existing or Reminder(
+            id=new_id("r"), target_kind=body.target_kind, target_key=body.target_key
+        )
+        row.when_kind, row.time_of_day, row.at = new.when, new.time, new.at
+        row.channels, row.fire_at, row.state = new.channels, when, "pending"
+        row.late, row.message, row.sent_at, row.seen = False, None, None, False
+        session.add(row)
+        await session.flush()
+        return reminder_out(row)
+
+    return await run_audited(
+        request,
+        session,
+        "calendar_reminder_set",
+        "reminder",
+        target.name,
+        None if new else {"cleared": True},
+        work,
+    )
+
+
+@router.post("/reminders/{reminder_id}/seen", status_code=204)
+async def seen(reminder_id: str, session: Session) -> None:
+    await session.execute(update(Reminder).where(Reminder.id == reminder_id).values(seen=True))
+    await session.commit()
+
+
+@router.get("/channels")
+async def channels(request: Request) -> dict:
+    try:
+        return await request.app.state.hub.call("GET", "/internal/channels")
+    except (HubUnreachable, HubAnswered):
+        raise fail(502, "hub_unreachable", HUB_DOWN) from None
+
+
+async def on_task_changed(state, session: AsyncSession, task: Task) -> None:
+    """A task's reminder follows its due date, and ends when the task is done."""
+    r = await reminder_of(session, "task", task.id)
+    if r is None or r.state != "pending":
+        return
+    if task.lane == "done":
+        r.state, r.message = "cancelled", "The task is done."
+    elif r.when_kind != "at":
+        if task.due_date is None:
+            r.state, r.message = "cancelled", "The due date was removed."
+        else:
+            moved = fire_at(
+                r.when_kind, r.time_of_day, None, task.due_date, None, await get_zone(session)
+            )
+            if moved <= state.clock():
+                r.state, r.message = "cancelled", "The new date has already passed."
+            else:
+                r.fire_at = moved
+
+
+async def recompute_pending(state, session: AsyncSession) -> None:
+    """A zone change moves what "09:00" means: recompute pending task and window reminders."""
+    zone = await get_zone(session)
+    rows = (
+        await session.scalars(
+            select(Reminder).where(
+                Reminder.state == "pending",
+                Reminder.when_kind != "at",
+                Reminder.target_kind.in_(("task", "window")),
+            )
+        )
+    ).all()
+    for r in rows:
+        try:
+            r.fire_at = when_of(r, await resolve(state, session, r.target_kind, r.target_key), zone)
+        except Exception:  # noqa: BLE001 - the target is gone; leave the reminder as it was
+            log.info("Could not recompute reminder %s", r.id)
+    await session.commit()
+
+
+async def forget(session: AsyncSession, account_id: str) -> int:
+    where = (Reminder.target_kind == "event", Reminder.target_key.startswith(f"{account_id}/"))
+    count = await session.scalar(select(func.count()).select_from(Reminder).where(*where)) or 0
+    if count:
+        await session.execute(delete(Reminder).where(*where))
+        word = "reminder" if count == 1 else "reminders"
+        await add_dropped(session, f"Removed with the account: {count} {word}")
+    return count
+
+
+class Scheduler:
+    def __init__(self, state) -> None:
+        self._state = state
+
+    async def recover(self) -> None:
+        """A reminder left "sending" by a stop may or may not have gone out: say so, never resend."""
+        async with self._state.sessionmaker() as session:
+            await session.execute(
+                update(Reminder)
+                .where(Reminder.state == "sending")
+                .values(state="failed", message=STOPPED)
+            )
+            await session.commit()
+
+    async def run(self) -> None:
+        await self.recover()
+        while True:
+            try:
+                await self.tick()
+            except Exception:
+                log.exception("Calendar scheduler tick failed")
+            await asyncio.sleep(TICK_SECONDS)
+
+    async def tick(self) -> None:
+        state = self._state
+        moment = state.clock()
+        async with state.sessionmaker() as session:
+            due = (
+                await session.scalars(
+                    select(Reminder)
+                    .where(Reminder.state == "pending", Reminder.fire_at <= moment)
+                    .order_by(Reminder.fire_at)
+                )
+            ).all()
+            names: dict[str, str] | None = None
+            for r in due:
+                names = await self._send(session, r, moment, names)
+
+    async def _target(self, session: AsyncSession, r: Reminder, zone: ZoneInfo):
+        """The reminder's target now, or a reason it should not go out."""
+        state = self._state
+        if r.target_kind == "event":
+            try:
+                target = await resolve(state, session, "event", r.target_key)
+            except Exception as exc:  # noqa: BLE001 - a provider problem: fire on the stored time
+                gone = getattr(exc, "status_code", None) == 404
+                if gone:
+                    return None, "The event was removed from the calendar."
+                return Target(
+                    "Event reminder", f"/#/calendar/event/{quote(r.target_key, safe='')}", ""
+                ), None
+            if r.when_kind != "at":
+                moved = when_of(r, target, zone)
+                if moved != utc(r.fire_at):
+                    r.fire_at = moved
+                    if moved > state.clock():
+                        return None, ""
+            return target, None
+        try:
+            return await resolve(state, session, r.target_kind, r.target_key), None
+        except Exception:  # noqa: BLE001 - deleted since
+            return None, "This item was removed."
+
+    async def _send(self, session, r: Reminder, moment: datetime, names) -> dict | None:
+        state = self._state
+        zone = await get_zone(session)
+        target, reason = await self._target(session, r, zone)
+        if target is None:
+            if reason:
+                r.state, r.message = "cancelled", reason
+            await session.commit()
+            return names
+        late = moment - utc(r.fire_at) > LATE_AFTER
+        r.state, r.late = "sending", late
+        await session.commit()
+        body = {
+            "app": "calendar",
+            "title": target.title,
+            "when": target.when,
+            "link": target.link,
+            "level": "info",
+            "channels": r.channels,
+            "late": late,
+        }
+        try:
+            answer = await state.hub.call("POST", "/internal/notify", body)
+        except HubUnreachable:
+            r.state = "pending"
+        except HubAnswered as exc:
+            if exc.status >= 500:
+                r.state = "pending"
+            else:
+                detail = exc.detail if isinstance(exc.detail, dict) else {}
+                r.state, r.message = "failed", str(detail.get("message") or "The hub refused it.")
+        else:
+            bad = [x for x in answer.get("results", []) if not x.get("ok")]
+            if bad:
+                names = names if names is not None else await self._channel_names()
+                r.state = "failed"
+                r.message = "; ".join(_describe(x, names) for x in bad)
+            else:
+                r.state = "sent"
+            if r.state == "sent" or bad:
+                r.sent_at = moment
+        await session.commit()
+        return names
+
+    async def _channel_names(self) -> dict[str, str]:
+        try:
+            answer = await self._state.hub.call("GET", "/internal/channels")
+        except (HubUnreachable, HubAnswered):
+            return {}
+        return {c["id"]: c["name"] for c in answer.get("channels", [])}
+
+
+def _describe(result: dict, names: dict[str, str]) -> str:
+    name = names.get(result.get("channel_id", ""), "")
+    label = f"{result.get('kind', 'channel')} {name}".strip()
+    return f"{label}: {result.get('message') or 'not delivered'}"
