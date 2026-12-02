@@ -58,6 +58,8 @@ HistoryKind = Literal[
     "applied",
     "apply_failed",
     "removed",
+    "paused",
+    "resumed",
 ]
 Origin = Literal["page", "panel"]
 
@@ -587,13 +589,35 @@ class AlertStore:
             return _rule(row)
 
     async def set_paused(self, id: str, paused: bool) -> RuleRecord:
-        """Pause or resume the rule (its version stays: what the rule says is unchanged).
-        UnknownRule."""
+        """Pause or resume the rule (its version stays: what the rule says is unchanged). Each of
+        its OmniKrux targets gets a "paused" or "resumed" history entry; a pause also moves their
+        state time to the pause (a paused target is paused since then). Targets' `updated_at`
+        stays, so the engine still sees the rule changed after their last check. UnknownRule."""
         async with self._sessionmaker.begin() as session:
             row = await _rule_row(session, id)
             if bool(row.paused) != paused:
+                moment = now()
                 row.paused = paused
-                row.updated_at = now()
+                row.updated_at = moment
+                targets = await session.scalars(
+                    select(AlertTargetRow).where(
+                        AlertTargetRow.rule_id == id,
+                        AlertTargetRow.engine == "omnikrux",
+                        AlertTargetRow.leaving.is_(False),
+                    )
+                )
+                for target in targets:
+                    if paused:
+                        target.state_since = moment
+                    session.add(
+                        AlertHistoryRow(
+                            target_id=target.id,
+                            rule_id=id,
+                            project_id=target.project_id,
+                            at=moment,
+                            kind="paused" if paused else "resumed",
+                        )
+                    )
             await session.flush()
             return _rule(row)
 

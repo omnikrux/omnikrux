@@ -32,7 +32,7 @@ export type SourceType = "prometheus" | "loki";
 export type Every = "30s" | "1m" | "5m";
 export type TargetState = "ok" | "pending" | "firing" | "no_data" | "unreachable" | "error" | "paused" | "waiting" | "not_applied";
 export type ToolState = "in_sync" | "needs_review" | "failed";
-export type HistoryKind = "firing" | "resolved" | "cant_check" | "checking_again" | "error" | "applied" | "apply_failed" | "removed";
+export type HistoryKind = "firing" | "resolved" | "cant_check" | "checking_again" | "error" | "applied" | "apply_failed" | "removed" | "paused" | "resumed";
 export type AlertChangeKind = "review" | "written" | "failed" | "removed" | "contacts";
 export type ContactPointType = "slack" | "email" | "teams" | "pagerduty" | "webhook";
 

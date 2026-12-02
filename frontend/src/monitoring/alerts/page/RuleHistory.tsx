@@ -21,10 +21,13 @@ export const HISTORY_WORDS: Record<HistoryKind, string> = {
   applied: "Applied",
   apply_failed: "Couldn't apply",
   removed: "Removed",
+  paused: "Paused",
+  resumed: "Resumed",
 };
 
 const TONE: Record<HistoryKind, "bad" | "ok" | "warn" | "muted"> = {
   firing: "bad", resolved: "ok", cant_check: "warn", checking_again: "muted", error: "warn", applied: "ok", apply_failed: "warn", removed: "muted",
+  paused: "muted", resumed: "muted",
 };
 
 export function RuleHistory({ rule }: { rule: RuleOut }) {
