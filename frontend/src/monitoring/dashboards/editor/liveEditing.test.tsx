@@ -49,7 +49,7 @@ function shop(): FakeMonitoringApi {
   }, async () => json([]));
 }
 
-type Batch = { queries: { query: string; project_id: string }[] };
+type Batch = { queries: { query: string; project_id: string; start?: number; end?: number }[] };
 const batches = (api: FakeMonitoringApi) => api.requests.filter((r) => r.url === "/api/monitoring/query/batch").map((r) => r.body as Batch);
 const panels = () => screen.getByRole("group", { name: "Panels" });
 const tile = (title: string) => {
@@ -122,7 +122,7 @@ describe("Live editing", () => {
   it("an edited query runs over the window as it is now, not the one from when the page opened (R40)", async () => {
     const { api } = await openSettings();
     const field = within(settings()).getByRole("textbox", { name: "Query A" });
-    const opened = (batches(api).at(-1)!.queries[0] as { end: number }).end;
+    const opened = batches(api).at(-1)!.queries[0].end!;
     const before = batches(api).length;
     // Eight minutes later, with auto refresh off.
     const later = Date.now() + 8 * 60_000;
@@ -134,10 +134,10 @@ describe("Live editing", () => {
     } finally {
       spy.mockRestore();
     }
-    const sent = batches(api)[before].queries[0] as { query: string; start: number; end: number };
+    const sent = batches(api)[before].queries[0];
     expect(sent.query).toBe("upx");
-    expect(sent.end).toBeGreaterThan(opened + 7 * 60);
-    expect(sent.end - sent.start).toBeGreaterThan(5 * 3600);
+    expect(sent.end!).toBeGreaterThan(opened + 7 * 60);
+    expect(sent.end! - sent.start!).toBeGreaterThan(5 * 3600);
   });
 
   it("option changes redraw without a query", async () => {
