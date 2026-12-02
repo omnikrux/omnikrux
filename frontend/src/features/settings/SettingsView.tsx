@@ -3,6 +3,7 @@ import type { KindInfo } from "../../api/types";
 import { PinnedKindsSection } from "./PinnedKindsSection";
 import { usePinnedKinds } from "./pinnedKinds";
 import { StorageSaveNotices } from "./StorageSaveNotices";
+import { AppsSection } from "./AppsSection";
 import { AccountsSection } from "./AccountsSection";
 import { ClustersSection } from "./ClustersSection";
 import { EncryptionSection } from "./EncryptionSection";
@@ -18,6 +19,7 @@ export function SettingsView({ kinds, saveProblem = null, section }: {
   useEffect(() => { if (section) root.current?.querySelector(`#${section}`)?.scrollIntoView?.({ block: "start" }); }, [section]);
   return <div className={s.viewport} ref={root}><div className={s.page}>
     <h1>Settings</h1>
+    <AppsSection />
     <AccountsSection />
     <ClustersSection />
     <EncryptionSection />
