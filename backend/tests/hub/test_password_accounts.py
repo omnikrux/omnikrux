@@ -323,3 +323,10 @@ def test_test_reports_receiving_and_sending_apart_and_stores_nothing(hub):
         "sending": {"ok": False, "message": "The server refused the user name or password."},
     }
     assert _rows(hub) == []
+
+
+def test_a_pin_never_goes_with_an_unencrypted_connection(hub):
+    body = _imap_body(1, 1, cert_sha256=PIN)
+    for route in ("/api/hub/accounts/password", "/api/hub/accounts/password/test"):
+        answer = hub.post(route, json=body)
+        assert answer.status_code == 422 and answer.json()["detail"]["code"] == "bad_server"

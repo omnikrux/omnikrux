@@ -292,6 +292,11 @@ async def _half(check) -> dict[str, Any]:
     return {"ok": True, "message": None}
 
 
+def _pin_needs_tls(body: PasswordIn) -> None:
+    if "none" in (body.imap.security, body.smtp.security):  # type: ignore[union-attr]
+        raise fail(422, "bad_server", "A pinned certificate needs an encrypted connection.")
+
+
 @router.post("/api/hub/accounts/password/test")
 async def test_password_account(body: PasswordIn, request: Request) -> dict[str, Any]:
     """Each half apart (receiving, sending, calendar), nothing stored."""
@@ -301,6 +306,8 @@ async def test_password_account(body: PasswordIn, request: Request) -> dict[str,
     if body.provider == "imap":
         if body.imap is None or body.smtp is None:
             raise fail(422, "bad_server", "Fill in the IMAP and the SMTP server.")
+        if pin is not None:
+            _pin_needs_tls(body)
         imap, smtp = body.imap.model_dump(), body.smtp.model_dump()
         return {
             "receiving": await _half(check_imap(imap, body.username, body.password, pin)),
@@ -333,10 +340,7 @@ async def add_password_account(body: PasswordIn, request: Request) -> dict[str, 
                 )
             server |= {"imap": body.imap.model_dump(), "smtp": body.smtp.model_dump()}
             if pin is not None:
-                if "none" in (body.imap.security, body.smtp.security):
-                    raise fail(
-                        422, "bad_server", "A pinned certificate needs an encrypted connection."
-                    )
+                _pin_needs_tls(body)
                 server["pinned"] = True
             await check_imap(server["imap"], body.username, body.password, pin)
             await check_smtp(server["smtp"], body.username, body.password, pin)
