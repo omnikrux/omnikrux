@@ -80,7 +80,8 @@ URL_RULE = "Use an http or https address."
 SLACK_ADDRESS = "Use a Slack webhook address that starts with https://hooks.slack.com/."
 SLACK_PREFIX = "https://hooks.slack.com/"
 TO_NEEDED = "Add at least one address to send to."
-ADDRESS_RULE = "Use addresses like ops@example.test."
+FROM_RULE = "The From address isn't valid. Use an address like alerts@example.test."
+TO_RULE = "A To address isn't valid. Use addresses like ops@example.test."
 PORT_RULE = "Use a port from 1 to 65535."
 TYPE_FIXED = "A contact point's type can't change. Add a new one instead."
 SECRET_UNREADABLE = "The saved secret of {name} can't be read. Enter it again."
@@ -256,12 +257,13 @@ def url_host(url: str) -> str:
     return f"{parts.scheme.lower()}://{host}{port}"
 
 
-def checked_address(address: object) -> str:
+def checked_address(address: object, rule: str) -> str:
+    """The address, trimmed; `rule` (the field's own words) when it isn't one."""
     if not isinstance(address, str):
-        raise ContactPointInvalid(ADDRESS_RULE)
+        raise ContactPointInvalid(rule)
     address = address.strip()
     if len(address) > 254 or not _ADDRESS.fullmatch(address):
-        raise ContactPointInvalid(ADDRESS_RULE)
+        raise ContactPointInvalid(rule)
     return address
 
 
@@ -297,19 +299,19 @@ def _email_settings(given: Mapping[str, object]) -> dict[str, object]:
 
     from_address = given.get("from_address")
     if from_address is None or from_address == "":
-        raise ContactPointInvalid(ADDRESS_RULE)
-    from_address = checked_address(from_address)
+        raise ContactPointInvalid(FROM_RULE)
+    from_address = checked_address(from_address, FROM_RULE)
 
     to = given.get("to")
     if to is None or to == [] or to == "":
         raise ContactPointInvalid(TO_NEEDED)
     if not isinstance(to, list):
-        raise ContactPointInvalid(ADDRESS_RULE)
+        raise ContactPointInvalid(TO_RULE)
     if len(to) > MAX_RECIPIENTS:
         raise ContactPointInvalid(TOO_MANY_TO)
     addresses: list[str] = []
     for each in to:
-        address = checked_address(each)
+        address = checked_address(each, TO_RULE)
         if address not in addresses:
             addresses.append(address)
     return {
