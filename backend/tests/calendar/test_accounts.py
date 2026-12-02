@@ -45,7 +45,12 @@ async def test_need_not_granted_is_need_missing(cal):
 
 
 async def test_forget_drops_cached_password(cal):
-    cal.hub.creds["acc_d"] = {"kind": "password", "provider": "caldav", "username": "ana", "password": "x"}
+    cal.hub.creds["acc_d"] = {
+        "kind": "password",
+        "provider": "caldav",
+        "username": "ana",
+        "password": "x",
+    }
     accounts = cal.app.state.accounts
     await accounts.creds("acc_d")
     await accounts.creds("acc_d")
@@ -65,11 +70,15 @@ def test_event_in_rejects_end_before_start():
     with pytest.raises(ValidationError):
         EventIn(title="a", start=t, end=t, all_day=False)
     with pytest.raises(ValidationError):
-        EventIn(title="a", start=datetime(2026, 12, 2, 9), end=datetime(2026, 12, 2, 10), all_day=False)
+        EventIn(
+            title="a", start=datetime(2026, 12, 2, 9), end=datetime(2026, 12, 2, 10), all_day=False
+        )
     with pytest.raises(ValidationError):
         EventIn(title="a", start=date(2026, 12, 2), end=date(2026, 12, 2), all_day=True)
 
 
 def test_all_day_event_takes_dates_from_json():
-    e = EventIn.model_validate({"title": "a", "start": "2026-12-08", "end": "2026-12-09", "all_day": True})
+    e = EventIn.model_validate(
+        {"title": "a", "start": "2026-12-08", "end": "2026-12-09", "all_day": True}
+    )
     assert e.start == date(2026, 12, 8)

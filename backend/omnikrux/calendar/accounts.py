@@ -47,7 +47,7 @@ class HubAccounts:
         expires = lent.get("expires_at") if lent.get("kind") == "oauth" else None
         self._cache[account_id] = (
             lent,
-            datetime.fromisoformat(expires.replace("Z", "+00:00")) if expires else None,
+            datetime.fromisoformat(expires) if expires else None,
         )
         return lent
 

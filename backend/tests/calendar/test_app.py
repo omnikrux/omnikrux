@@ -8,7 +8,11 @@ from tests.calendar.conftest import table_names
 
 async def test_heartbeat_says_who_and_needs(cal):
     beat = cal.hub.heartbeats[0]
-    assert (beat["id"], beat["title"], beat["prefixes"]) == ("calendar", "Calendar", ["/api/calendar"])
+    assert (beat["id"], beat["title"], beat["prefixes"]) == (
+        "calendar",
+        "Calendar",
+        ["/api/calendar"],
+    )
     assert beat["needs"] == ["calendar"]
     assert beat["ui_entry"] == "/apps/calendar/entry.js"
 
@@ -20,9 +24,16 @@ async def test_database_has_own_version_table(cal):
 
 
 async def test_zone_put_is_audited_and_kept(cal):
-    assert (await cal.client.put("/api/calendar/zone", json={"zone": "Europe/Berlin"})).status_code == 200
+    assert (
+        await cal.client.put("/api/calendar/zone", json={"zone": "Europe/Berlin"})
+    ).status_code == 200
     assert (await cal.client.get("/api/calendar/zone")).json() == {"zone": "Europe/Berlin"}
-    want = {"app": "calendar", "action": "calendar_zone_set", "kind": "zone", "name": "Europe/Berlin"}
+    want = {
+        "app": "calendar",
+        "action": "calendar_zone_set",
+        "kind": "zone",
+        "name": "Europe/Berlin",
+    }
     assert cal.hub.audits[-1].items() >= want.items()
 
 
@@ -51,5 +62,9 @@ async def test_status_starts_empty(cal):
 
 def test_local_to_utc_across_dst():
     berlin = ZoneInfo("Europe/Berlin")
-    assert local_to_utc(date(2027, 3, 27), "09:00", berlin) == datetime(2027, 3, 27, 8, 0, tzinfo=UTC)
-    assert local_to_utc(date(2027, 3, 28), "09:00", berlin) == datetime(2027, 3, 28, 7, 0, tzinfo=UTC)
+    assert local_to_utc(date(2027, 3, 27), "09:00", berlin) == datetime(
+        2027, 3, 27, 8, 0, tzinfo=UTC
+    )
+    assert local_to_utc(date(2027, 3, 28), "09:00", berlin) == datetime(
+        2027, 3, 28, 7, 0, tzinfo=UTC
+    )

@@ -52,9 +52,7 @@ def create_app(
 ) -> FastAPI:
     if settings is None:
         settings = load_settings(join_key=True)
-    me = AppIdentity(
-        "calendar", "Calendar", CALENDAR_VERSION, NEEDS_HUB, PREFIXES, needs=NEEDS
-    )
+    me = AppIdentity("calendar", "Calendar", CALENDAR_VERSION, NEEDS_HUB, PREFIXES, needs=NEEDS)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

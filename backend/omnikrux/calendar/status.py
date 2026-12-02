@@ -3,12 +3,12 @@ reminders that failed."""
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.calendar.models import Dropped, Reminder, Task, Window, utc
-from omnikrux.calendar.web import db, new_id
+from omnikrux.calendar.web import Session, new_id
 from omnikrux.calendar.zones import get_zone
 
 router = APIRouter()
@@ -30,7 +30,7 @@ def iso(moment: datetime | None) -> str | None:
 
 
 @router.get("/status")
-async def status(session: AsyncSession = Depends(db)) -> dict:
+async def status(session: Session) -> dict:
     dropped = (await session.scalars(select(Dropped).order_by(Dropped.created_at))).all()
     failed = (
         await session.scalars(
@@ -39,9 +39,7 @@ async def status(session: AsyncSession = Depends(db)) -> dict:
     ).all()
     return {
         "zone": (await get_zone(session)).key,
-        "dropped": [
-            {"id": d.id, "text": d.text, "created_at": iso(d.created_at)} for d in dropped
-        ],
+        "dropped": [{"id": d.id, "text": d.text, "created_at": iso(d.created_at)} for d in dropped],
         "reminder_problems": [
             {
                 "id": r.id,
@@ -57,6 +55,6 @@ async def status(session: AsyncSession = Depends(db)) -> dict:
 
 
 @router.delete("/status/dropped/{dropped_id}", status_code=204)
-async def dismiss(dropped_id: str, session: AsyncSession = Depends(db)) -> None:
+async def dismiss(dropped_id: str, session: Session) -> None:
     await session.execute(delete(Dropped).where(Dropped.id == dropped_id))
     await session.commit()

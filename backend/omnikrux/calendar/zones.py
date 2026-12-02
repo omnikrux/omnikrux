@@ -4,13 +4,13 @@ read in it; stored times are UTC and dates without a time are never shifted."""
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.calendar.audit import begin_change, finish_change
 from omnikrux.calendar.models import Setting
-from omnikrux.calendar.web import db, fail
+from omnikrux.calendar.web import Session, fail
 
 router = APIRouter()
 DEFAULT = "UTC"
@@ -45,12 +45,12 @@ class ZoneIn(BaseModel):
 
 
 @router.get("/zone")
-async def read_zone(session: AsyncSession = Depends(db)) -> dict:
+async def read_zone(session: Session) -> dict:
     return {"zone": (await get_zone(session)).key}
 
 
 @router.put("/zone")
-async def put_zone(body: ZoneIn, request: Request, session: AsyncSession = Depends(db)) -> dict:
+async def put_zone(body: ZoneIn, request: Request, session: Session) -> dict:
     zone = zone_of(body.zone)
     if (await get_zone(session)).key == zone.key:
         return {"zone": zone.key}

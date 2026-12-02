@@ -2,8 +2,9 @@
 
 import secrets
 from collections.abc import AsyncIterator
+from typing import Annotated
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.web_security import is_cross_origin
@@ -26,3 +27,6 @@ async def db(request: Request) -> AsyncIterator[AsyncSession]:
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(6)}"
+
+
+Session = Annotated[AsyncSession, Depends(db)]
