@@ -17,7 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.audit.store import AuditLog
 from omnikrux.clusters.apps import UNKNOWN_STATUS, ClusterStatus
-from omnikrux.hub import HUB_PATHS, HUB_VERSION, KNOWN_APPS, version_key
+from omnikrux.hub import (
+    CLUSTER_SCOPED,
+    HUB_CLUSTER_PATHS,
+    HUB_PATHS,
+    HUB_VERSION,
+    KNOWN_APPS,
+    prefix_matches,
+    version_key,
+)
 from omnikrux.hub.models import AppRecord
 from omnikrux.joinkey import HEADER
 
@@ -152,7 +160,7 @@ class AppDirectory:
         best: tuple[int, RegisteredApp] | None = None
         for app in self._apps.values():
             for prefix in (*app.prefixes, f"/apps/{app.id}/"):
-                if path.startswith(prefix) and (best is None or len(prefix) > best[0]):
+                if prefix_matches(prefix, path) and (best is None or len(prefix) > best[0]):
                     best = (len(prefix), app)
         return best[1] if best else None
 
@@ -160,6 +168,20 @@ class AppDirectory:
         for prefix in beat.prefixes:
             if not prefix.startswith("/api/") or len(prefix) <= len("/api/"):
                 raise HeartbeatRefused(f"The path prefix {prefix!r} must start with /api/.")
+            if prefix.startswith(CLUSTER_SCOPED):
+                rest = prefix.removeprefix(CLUSTER_SCOPED)
+                name = rest.split("/", 1)[0]
+                if (
+                    name
+                    and "*" not in rest
+                    and not any(o.startswith(name) for o in HUB_CLUSTER_PATHS)
+                ):
+                    continue
+                raise HeartbeatRefused(f"The path prefix {prefix!r} belongs to the hub.")
+            if "*" in prefix:
+                raise HeartbeatRefused(
+                    f"The path prefix {prefix!r}: only {CLUSTER_SCOPED}<name> may hold a *."
+                )
             if any(prefix.startswith(own) or own.startswith(prefix) for own in HUB_PATHS):
                 raise HeartbeatRefused(f"The path prefix {prefix!r} belongs to the hub.")
         if not beat.ui_entry.startswith(f"/apps/{beat.id}/"):

@@ -52,10 +52,8 @@ async def test_apps_register_and_their_paths_go_through_the_hub(tmp_path, fake_a
         assert status == 200 and len(clusters) == 1
         cluster_id = clusters[0]["id"]
         # Kubernetes reads the pod through the cluster credentials the hub lends.
-        status, pod = await get(
-            f"{s.public}/api/pods/default/web-1/yaml", params={"cluster": cluster_id}
-        )
-        assert status in (200, 404), pod
+        status, pod = await get(f"{s.public}/api/clusters/{cluster_id}/pods/demo/web-1/yaml")
+        assert status == 200, pod
         assert (await get(f"{s.public}/api/monitoring/sources"))[0] == 200
         assert (await get(f"{s.public}/api/port-forwards"))[0] == 200
 

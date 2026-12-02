@@ -19,6 +19,23 @@ HUB_PATHS = (
     "/api/settings",
     "/api/audit",
 )
+# An app may serve paths below one cluster by declaring "/api/clusters/*/<name>" ("*": any one
+# path segment, the cluster id), except the hub's own ones below a cluster.
+CLUSTER_SCOPED = "/api/clusters/*/"
+HUB_CLUSTER_PATHS = ("retry", "uses")
+
+
+def prefix_matches(prefix: str, path: str) -> bool:
+    """`path` starts with `prefix`, where a `*` segment of the prefix stands for any one segment."""
+    if "*" not in prefix:
+        return path.startswith(prefix)
+    *whole, last = prefix.split("/")
+    have = path.split("/")
+    return (
+        len(have) > len(whole)
+        and all(w == h or (w == "*" and h != "") for w, h in zip(whole, have, strict=False))
+        and have[len(whole)].startswith(last)
+    )
 
 
 def version_key(version: str) -> tuple[int, ...]:

@@ -56,6 +56,7 @@ Your clusters appear on Home. The `omnikrux-data` volume keeps your clusters, se
 
 ## Good to know
 
+- **Docker Compose** (`docker compose --profile all up -d`, or `kubernetes` or `monitoring` for one app) needs a join key in a `.env` file next to `docker-compose.yml`: `echo OMNIKRUX_JOIN_KEY=$(openssl rand -hex 32) > .env`.
 - **Port 8080 taken?** Use another host port, for example `-p 127.0.0.1:8090:8080`.
 - **On Linux** the container cannot read a private `~/.kube/config`, and kind clusters need the host network. [Getting started](https://omnikrux.com/docs/user/getting-started#linux-specifics) has the commands.
 - **Port-forwards** need a port range published as well. See [Port-forwards](https://omnikrux.com/docs/user/kubernetes#port-forwards).

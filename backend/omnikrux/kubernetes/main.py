@@ -56,6 +56,12 @@ PREFIXES = [
     "/api/actions",
     "/api/metrics",
     "/api/port-forwards",
+    # One cluster's resources, logs download and metrics, below the hub's /api/clusters/<id>.
+    "/api/clusters/*/pods",
+    "/api/clusters/*/resources",
+    "/api/clusters/*/deployments",
+    "/api/clusters/*/nodes",
+    "/api/clusters/*/secrets",
 ]
 HOLD_SECONDS = 60  # a removal the hub never finishes lets go of its hold after this long
 REMOVING_WAIT_SECONDS = 38  # under the hub's 40 s call limit

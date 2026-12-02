@@ -34,7 +34,23 @@ async def directory(tmp_path):
     await engine.dispose()
 
 
-@pytest.mark.parametrize("prefix", ["/api/clusters", "/api/health", "/api/hub/x", "/x", "/api/"])
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "/api/clusters",
+        "/api/health",
+        "/api/hub/x",
+        "/x",
+        "/api/",
+        "/api/clusters/*/",
+        "/api/clusters/*/retry",
+        "/api/clusters/*/uses",
+        "/api/clusters/*/re",
+        "/api/clusters/*/pods/*",
+        "/api/clusters/x/pods",
+        "/api/*/pods",
+    ],
+)
 async def test_hub_paths_and_non_api_prefixes_are_refused(directory, prefix):
     with pytest.raises(HeartbeatRefused):
         await directory.heartbeat(beat("kubernetes", [prefix]))
@@ -53,6 +69,12 @@ async def test_longest_prefix_owns_the_path_and_registrations_persist(directory,
     assert directory.owner("/api/actions/xyz/apply").id == "kubernetes"
     assert directory.owner("/apps/monitoring/entry.js").id == "monitoring"
     assert directory.owner("/api/other") is None
+    await directory.heartbeat(beat("kubernetes", ["/api/actions", "/api/clusters/*/pods"]))
+    assert directory.owner("/api/clusters/c1/pods/default/web/yaml").id == "kubernetes"
+    assert directory.owner("/api/clusters/c1/retry") is None
+    assert directory.owner("/api/clusters//pods/default/web/yaml") is None
+    assert directory.owner("/api/clusters/c1") is None
     fresh = AppDirectory(directory._sessionmaker, directory._audit, join_key="k" * 40)
     await fresh.load()
     assert [a.id for a in fresh.apps()] == ["kubernetes", "monitoring"]
+    assert fresh.owner("/api/clusters/c1/pods/default/web/yaml").id == "kubernetes"

@@ -144,7 +144,9 @@ def test_file_with_no_usable_context_skips_reconcile(tmp_path, caplog):
     first.write_text(yaml.safe_dump(doc), encoding="utf-8")
     with caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"):
         assert _names(settings) == ["kind-a", "kind-b"]
-    assert any(str(first) in r.getMessage() for r in caplog.records if r.name == "omnikrux.hub.startup")
+    assert any(
+        str(first) in r.getMessage() for r in caplog.records if r.name == "omnikrux.hub.startup"
+    )
 
 
 def test_malformed_context_is_removed_while_the_rest_of_its_file_imports(tmp_path):
