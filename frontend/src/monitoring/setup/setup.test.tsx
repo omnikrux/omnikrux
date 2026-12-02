@@ -523,7 +523,7 @@ describe("Setup installs what's missing", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Install monitoring tools in monitoring")).toBeTruthy();
-    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Install" })));
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" })));
     expect(selectedTab().textContent).toContain(CLUSTER);
     expect(screen.getByRole("heading", { level: 1, name: CLUSTER })).toBeTruthy();
 

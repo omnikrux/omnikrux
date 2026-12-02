@@ -158,7 +158,7 @@ describe("install review", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading").textContent).toBe("Install monitoring tools in monitoring");
     expect(within(dialog).getByText("Creates the namespace monitoring.")).toBeTruthy();
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Install" }));
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
     // The settings read as one line, closed.
     const toggle = within(dialog).getByRole("button", { name: "Settings" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");

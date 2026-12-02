@@ -134,6 +134,11 @@ function samePageAndItem(a: MonitoringView, b: MonitoringView): boolean {
   return a.page === b.page && (a.page === "explore" || a.page === "alerts" || ("id" in a && "id" in b && a.id === b.id));
 }
 
+/** The key a project, group, source or dashboard view's last known name is kept under; null for other pages. */
+function itemKey(view: MonitoringView): string | null {
+  return view.page === "project" || view.page === "group" || view.page === "source" || view.page === "dashboard" ? `${view.page}:${view.id}` : null;
+}
+
 /** Whether a dashboard is listed in the tree, under its project (saved or ready-made) or its group. */
 function listsDashboard(tree: TreeOut, id: string): boolean {
   return tree.projects.some((p) => p.dashboards.some((d) => d.id === id)) || tree.groups.some((g) => g.dashboards.some((d) => d.id === id));
@@ -152,7 +157,12 @@ function goneKind(view: MonitoringView, tree: TreeOut | undefined, sources: Sour
 interface Listed<T> { data: T | undefined; fetching: boolean }
 
 /** Renders the page for a view, after checking that what it names still exists. */
-function PageView({ page, tree, sources, onHome }: { page: MonitoringPageProps; tree: Listed<TreeOut>; sources: Listed<SourceOut[]>; onHome(): void }) {
+function PageView({ page, tree, sources, known, onHome }: {
+  page: MonitoringPageProps; tree: Listed<TreeOut>; sources: Listed<SourceOut[]>;
+  /** The last known name of the item the view shows. */
+  known?: string;
+  onHome(): void;
+}) {
   const { view } = page;
   const id = "id" in view ? view.id : null;
   const key = `${view.page}:${id}`;
@@ -163,7 +173,7 @@ function PageView({ page, tree, sources, onHome }: { page: MonitoringPageProps; 
   const fetching = view.page === "source" ? sources.fetching : tree.fetching;
   if (gone && fetching && shownGone.current !== key) gone = null;
   shownGone.current = gone ? key : null;
-  if (gone) return <Gone key={key} what={gone} onHome={onHome} />;
+  if (gone) return <Gone key={key} what={gone} name={known} onHome={onHome} />;
   const Component = PAGES[view.page];
   // A page in its own chunk says it is on its way; the keyboard stays where it is meanwhile.
   return (
@@ -236,24 +246,41 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
     () => (tree.data ? buildSearchIndex({ tree: tree.data, sources: sources.data ?? [], clusterNames, pages: true }) : []),
     [tree.data, sources.data, clusterNames],
   );
+  const known = tabs.names;
   const names = useMemo(() => {
     const projects = new Map(tree.data?.projects.map((p) => [p.id, p]));
     const groups = new Map(tree.data?.groups.map((g) => [g.id, g.name]));
     const sourceNames = new Map(sources.data?.map((x) => [x.id, x.name]));
     const dashboards = new Map([...(tree.data?.projects ?? []), ...(tree.data?.groups ?? [])].flatMap((o) => o.dashboards.map((d) => [d.id, d.title])));
+    /** The last known name of the item a view shows, kept by the tabs. */
+    const knownName = (v: MonitoringView) => { const key = itemKey(v); return key === null ? undefined : known?.[key]; };
     return {
+      known: knownName,
+      /** The current name of the item a view shows; undefined when it has none or isn't listed. */
+      of: (v: MonitoringView): string | undefined => v.page === "project" ? projects.get(v.id)?.name : v.page === "group" ? groups.get(v.id)
+        : v.page === "source" ? sourceNames.get(v.id) : v.page === "dashboard" ? dashboards.get(v.id) : undefined,
       label: (v: MonitoringView) => monitoringTabLabel(v, {
-        project: (id) => projects.get(id)?.name, group: (id) => groups.get(id), source: (id) => sourceNames.get(id),
-        dashboard: (id) => dashboards.get(id), cluster: (id) => (Object.hasOwn(clusterNames, id) ? clusterNames[id] : undefined),
+        // An item no longer listed keeps its last known name.
+        project: (id) => projects.get(id)?.name ?? known?.[`project:${id}`], group: (id) => groups.get(id) ?? known?.[`group:${id}`],
+        source: (id) => sourceNames.get(id) ?? known?.[`source:${id}`], dashboard: (id) => dashboards.get(id) ?? known?.[`dashboard:${id}`],
+        cluster: (id) => (Object.hasOwn(clusterNames, id) ? clusterNames[id] : undefined),
       }),
       color: (v: MonitoringView) => {
         const p = v.page === "project" ? projects.get(v.id) : undefined;
         return p ? DOT[p.color] : "var(--focus)";
       },
     };
-  }, [tree.data, sources.data, clusterNames]);
+  }, [tree.data, sources.data, clusterNames, known]);
   // A dashboard being edited names its tab after the draft title (a blank one: the saved name). The
   // page on screen reports it as it is typed; a tab in the background reads its edit session.
+  // The tabs keep the name of what they show, so once that is deleted its tab and Gone page still say which.
+  useEffect(() => {
+    for (const tab of tabs.tabs) {
+      const key = itemKey(tab.view);
+      const name = names.of(tab.view);
+      if (key !== null && name !== undefined && name !== tabs.names?.[key]) dispatchTabs({ type: "name", key, name });
+    }
+  }, [tabs, names, dispatchTabs]);
   const [tabTitles, setTabTitles] = useState<Record<string, string>>({});
   const setTabTitle = useCallback((id: string, title: string | null) => {
     const text = title?.trim() || null;
@@ -635,7 +662,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
             onClose={(id) => dispatchTabs({ type: "closeTab", id }) === true}
             onNew={() => dispatchTabs({ type: "newTab" })} />
           <div ref={scroller} className={s.page} data-monitoring-page data-monitoring-tab={tabId} onScroll={(e) => nav.setScroll(e.currentTarget.scrollTop)}>
-            <PageView key={tabId} page={page} onHome={goHome}
+            <PageView key={tabId} page={page} onHome={goHome} known={names.known(view)}
               tree={{ data: tree.data, fetching: tree.isFetching }} sources={{ data: sources.data, fetching: sources.isFetching }} />
           </div>
         </div>

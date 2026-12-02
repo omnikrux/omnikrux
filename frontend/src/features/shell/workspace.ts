@@ -10,7 +10,11 @@ export function kindView(from: KubeView, kind: string, clusters?: string[] | nul
 }
 export interface Tab<V> { id: string; view: V; back: V[]; forward: V[]; scrollTop: number }
 export interface ClosedTab<V> { tab: Tab<V>; closedAt: number }
-export interface AppTabs<V> { tabs: Tab<V>[]; active: string; closed: ClosedTab<V>[] }
+export interface AppTabs<V> {
+  tabs: Tab<V>[]; active: string; closed: ClosedTab<V>[];
+  /** Monitoring: the last known name of each item its tabs show, by `page:id` (what a Gone page names). */
+  names?: Record<string, string>;
+}
 export interface Workspace {
   version: 1;
   app: AppId;

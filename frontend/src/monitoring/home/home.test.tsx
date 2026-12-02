@@ -317,6 +317,20 @@ describe("Home focus on leaving", () => {
     expect(onMain()).toBe(true);
   });
 
+  it("Home reached by Back leaves the search alone, so Forward still works", async () => {
+    seedHealthy();
+    const { navigate, back } = renderMonitoringApp();
+    const search = (await screen.findByRole("combobox", { name: "Search Monitoring" })) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(search));
+    navigate({ page: "project", id: "p1" }, "push");
+    await screen.findByRole("heading", { level: 1, name: "Dev cluster" });
+    (document.querySelector("main") as HTMLElement).focus();
+    back();
+    const again = (await screen.findByRole("combobox", { name: "Search Monitoring" })) as HTMLInputElement;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.activeElement).not.toBe(again);
+  });
+
   it("Enter in the search hands the keyboard to the workspace", async () => {
     seedHealthy();
     renderMonitoringApp();

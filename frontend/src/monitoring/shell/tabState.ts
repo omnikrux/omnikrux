@@ -60,7 +60,9 @@ export type MonitoringTabAction =
   | { type: "activateTab" | "back" | "forward"; id: string }
   | { type: "nextTab" | "previousTab" }
   | { type: "navigate"; id: string; view: MonitoringView; mode: "push" | "replace" }
-  | { type: "scroll"; id: string; top: number };
+  | { type: "scroll"; id: string; top: number }
+  /** Keeps the name of an item a tab shows (`itemKey`), for when it is gone: not a navigation. */
+  | { type: "name"; key: string; name: string };
 
 /** Reducer actions carry generated data (ids, `closedAt`), made at the dispatch boundary. */
 export type PreparedMonitoringTabAction =
@@ -72,6 +74,7 @@ export type PreparedMonitoringTabAction =
 const MAX_BACK = 50;
 const MAX_CLOSED = 10;
 const MAX_ID = 200;
+const MAX_NAME = 500;
 
 let counter = 0;
 function newId(): string {
@@ -163,6 +166,9 @@ export function monitoringTabsReducer(tabs: AppTabs<MonitoringView>, action: Pre
     const id = tabs.tabs[(activeIndex + (action.type === "nextTab" ? 1 : -1) + n) % n].id;
     return id === tabs.active ? tabs : { ...tabs, active: id };
   }
+  if (action.type === "name") {
+    return tabs.names?.[action.key] === action.name ? tabs : { ...tabs, names: { ...tabs.names, [action.key]: action.name } };
+  }
   if (!("id" in action)) return tabs;
   const index = tabs.tabs.findIndex((t) => t.id === action.id);
   if (index < 0) return tabs;
@@ -173,12 +179,13 @@ export function monitoringTabsReducer(tabs: AppTabs<MonitoringView>, action: Pre
     if (!list.length) list.push(newTab(action.replacementId));
     const active = tabs.active === tab.id ? list[Math.min(index, list.length - 1)].id : tabs.active;
     const closed = tab.view.page === "home" ? tabs.closed : [{ tab, closedAt: action.closedAt }, ...tabs.closed].slice(0, MAX_CLOSED);
-    return { tabs: list, active, closed };
+    return { ...tabs, tabs: list, active, closed };
   }
   let next: Tab<MonitoringView>;
   if (action.type === "scroll") {
     if (tab.scrollTop === action.top) return tabs;
     next = { ...tab, scrollTop: action.top };
+
   } else if (action.type === "navigate") {
     // A push to the same place is a no-op; a replace lands whenever the view state differs.
     if (action.mode === "push" ? sameMonitoringView(tab.view, action.view) : equalMonitoringView(tab.view, action.view)) return tabs;
@@ -316,7 +323,9 @@ export function parseMonitoringTabs(x: unknown): { tabs: AppTabs<MonitoringView>
     }
   }
   const active = typeof x.active === "string" && tabs.some((t) => t.id === x.active) ? x.active : tabs[0].id;
-  return { tabs: { tabs, active, closed }, dropped };
+  // shortcut: keeps the latest names whether or not a tab still shows their item; prune by use if 100 ever is too few.
+  const names = record(x.names) ? Object.fromEntries((Object.entries(x.names).filter(([, v]) => shortText(v, MAX_NAME)) as [string, string][]).slice(-100)) : {};
+  return { tabs: { tabs, active, closed, ...(Object.keys(names).length ? { names } : {}) }, dropped };
 }
 
 export interface MonitoringNames {

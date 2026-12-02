@@ -15,17 +15,16 @@ import s from "./ActionDialog.module.css";
 export const PRODUCTION = "This is a production cluster.";
 export const typeToConfirm = (name: string) => `Type ${name} to confirm`;
 
-/** Applies that take something away get the danger colour on their button, and open on Cancel. */
+/** Applies that take something away get the danger colour on their button. */
 const DESTRUCTIVE = new Set(["delete", "drain", "evict", "uninstall"]);
 
 /**
- * Where a review's focus starts: Cancel for what takes something away and for a review that can't
- * be applied, the name field where the name must be typed, the action button otherwise.
+ * Where a review's focus starts: never on the button that writes to the cluster, so an Enter
+ * pressed as it opens cancels. The name field where the name must be typed (it applies nothing on
+ * its own), Cancel otherwise, and always for what takes something away or can't be applied.
  */
-export function reviewFocus(plan: Pick<Plan, "action" | "blocked" | "confirm_text">): "cancel" | "typed" | "apply" {
-  if (DESTRUCTIVE.has(plan.action) || plan.blocked.length > 0) return "cancel";
-  if (plan.confirm_text !== null) return "typed";
-  return "apply";
+export function reviewFocus(plan: Pick<Plan, "action" | "blocked" | "confirm_text">): "cancel" | "typed" {
+  return plan.confirm_text !== null && !DESTRUCTIVE.has(plan.action) && plan.blocked.length === 0 ? "typed" : "cancel";
 }
 
 type Failure = { message: string; review: boolean };
@@ -63,11 +62,10 @@ export function ActionDialog({
   const id = useId();
   const actions = useActions();
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const applyRef = useRef<HTMLButtonElement>(null);
   const typedRef = useRef<HTMLInputElement>(null);
   // Read once, on open: a review planned again keeps the focus where it is.
   const [focus] = useState(() => reviewFocus(plan));
-  const first = focus === "cancel" ? cancelRef : focus === "typed" ? typedRef : applyRef;
+  const first = focus === "cancel" ? cancelRef : typedRef;
   /** An apply on its way: a second confirm in the same moment never sends it twice. */
   const applying = useRef(false);
   const [typed, setTyped] = useState("");
@@ -209,7 +207,6 @@ export function ActionDialog({
             Cancel
           </button>
           <button
-            ref={applyRef}
             type="button"
             className={`${s.btn} ${DESTRUCTIVE.has(plan.action) ? s.danger : s.go}`}
             onClick={() => void apply()}

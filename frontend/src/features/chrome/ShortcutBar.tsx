@@ -44,7 +44,8 @@ export function AllShortcuts({ groups, onClose }: { groups: readonly ShortcutGro
         </div>
         <div className={s.groups}>
           {groups.map(([group, rows]) => (
-            <section key={group} className={s.group} aria-label={group}>
+            // Dashboards' long lines get two columns' room (Monitoring only).
+            <section key={group} className={rows[0]?.scope === "dashboard" ? `${s.group} ${s.wide}` : s.group} aria-label={group}>
               <h3 className={s.groupTitle}>{group}</h3>
               <dl className={s.list}>
                 {rows.map((x) => (

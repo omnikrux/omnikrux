@@ -442,7 +442,7 @@ describe("The Alert tab", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const status = screen.getByTestId("tool-review-status").querySelector('[role="status"]') as HTMLElement;
-    await waitFor(() => expect(status.textContent).toBe(`"Requests" isn't applied in Shop's cluster yet. Review it from its panel or the Alerts page.`));
+    await waitFor(() => expect(status.textContent).toBe(`"Requests" isn't applied in Shop's cluster yet. Review it from the rule on the Alerts page.`));
     expect(seen).toContain("DELETE /api/actions/plan-1");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit" })));
   });

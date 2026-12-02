@@ -74,7 +74,9 @@ export function renderMonitoringApp(opts: { tabs?: AppTabs<MonitoringView>; onOp
   const current = () => seen.tabs;
   /** The active tab's navigation as the shell hands it to the app (asking its leave check first). */
   const navigate: TabNav<MonitoringView>["navigate"] = (view, mode) => act(() => seen.nav?.navigate(view, mode));
-  return { ...result, client, current, navigate };
+  /** Back in the active tab, as the shell's Alt+Left does. */
+  const back = () => act(() => seen.nav?.back());
+  return { ...result, client, current, navigate, back };
 }
 
 /** A saved project as the API returns it. */

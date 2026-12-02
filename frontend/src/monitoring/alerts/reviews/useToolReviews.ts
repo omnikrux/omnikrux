@@ -46,7 +46,7 @@ export function useToolReviews(): ToolReviews {
 export const appliedWords = (rule: string, project: string) => `Applied "${rule}" in ${project}'s cluster.`;
 export const removedWords = (rule: string, project: string) => `Removed "${rule}" from ${project}'s cluster.`;
 export const cancelledWords = (rule: string, project: string) =>
-  `"${rule}" isn't applied in ${project}'s cluster yet. Review it from its panel or the Alerts page.`;
+  `"${rule}" isn't applied in ${project}'s cluster yet. Review it from the rule on the Alerts page.`;
 export const failedWords = (rule: string, project: string, message: string) =>
   `"${rule}" couldn't be applied in ${project}'s cluster: ${message}`;
 export const lokiFailedWords = (rule: string, message: string) => `"${rule}" couldn't be written to Loki: ${message}`;

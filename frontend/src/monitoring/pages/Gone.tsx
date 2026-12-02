@@ -13,13 +13,13 @@ export function keyboardIsFree(): boolean {
   return active.closest("[data-monitoring-page]") !== null;
 }
 
-/** A page whose project, group, source or dashboard was removed: say so, and offer Home. */
-export function Gone({ what, onHome }: { what: GoneWhat; onHome(): void }) {
+/** A page whose project, group, source or dashboard was removed: say which (its last known name), and offer Home. */
+export function Gone({ what, name, onHome }: { what: GoneWhat; name?: string; onHome(): void }) {
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (keyboardIsFree()) button.current?.focus(); }, []);
   return (
     <section className={s.gone}>
-      <p className={s.goneText}>This {what} no longer exists.</p>
+      <p className={s.goneText}>{name ? `${what[0].toUpperCase()}${what.slice(1)} "${name}" no longer exists.` : `This ${what} no longer exists.`}</p>
       <button ref={button} type="button" className={s.primary} onClick={onHome}>Go to Home</button>
     </section>
   );
