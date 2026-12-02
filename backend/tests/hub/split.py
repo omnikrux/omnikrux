@@ -10,6 +10,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from omnikrux.config import Settings
+from omnikrux.email.app import create_app as create_email
 from omnikrux.hub.main import create_app as create_hub
 from omnikrux.kubernetes.main import create_app as create_kubernetes
 from omnikrux.monitoring.app import create_app as create_monitoring
@@ -63,7 +64,11 @@ async def split(tmp_path, kubeconfig: dict | None = None, apps=("kubernetes", "m
         hub = create_hub(hub_settings, internal_port=internal.getsockname()[1])
         await stack.enter_async_context(serving(hub, [public, internal]))
         out = Split(hub, f"http://127.0.0.1:{public.getsockname()[1]}", hub_url)
-        makers = {"kubernetes": create_kubernetes, "monitoring": create_monitoring}
+        makers = {
+            "kubernetes": create_kubernetes,
+            "monitoring": create_monitoring,
+            "email": create_email,
+        }
         for app_id in apps:
             sock = bind()
             port = sock.getsockname()[1]
