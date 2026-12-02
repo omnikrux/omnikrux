@@ -180,7 +180,8 @@ describe("New dashboard", () => {
     const dialog = await screen.findByRole("dialog", { name: "New dashboard" });
     const title = within(dialog).getByLabelText("Title") as HTMLInputElement;
     expect(title.value).toBe("New dashboard (2)");
-    fireEvent.change(title, { target: { value: "New dashboard" } });
+    // Case and surrounding spaces don't make it another name (R11); the words name the one that exists.
+    fireEvent.change(title, { target: { value: " new DASHBOARD " } });
     within(dialog).getByRole("button", { name: "Create dashboard" }).focus();
     fireEvent.click(within(dialog).getByRole("button", { name: "Create dashboard" }));
     expect(await within(dialog).findByText('A dashboard named "New dashboard" already exists. Pick another name.')).toBeTruthy();

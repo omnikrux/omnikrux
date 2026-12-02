@@ -236,13 +236,20 @@ async def _title_free(
     *,
     besides: str | None = None,
 ) -> None:
-    query = select(DashboardRow.id).where(
-        *_owned(owner_kind, owner_id), DashboardRow.title == title
-    )
+    """NameTaken when the owner has another dashboard of that title in any case and spacing."""
+    # shortcut: compared in Python, so two creates racing with titles that differ only in case
+    # can both land (the unique index catches exact twins only); a casefold column when it bites.
+    query = select(DashboardRow.id, DashboardRow.title).where(*_owned(owner_kind, owner_id))
     if besides is not None:
         query = query.where(DashboardRow.id != besides)
-    if await session.scalar(query) is not None:
-        raise NameTaken("dashboard", title)
+    key = _title_key(title)
+    for _, taken in await session.execute(query):
+        if _title_key(taken) == key:
+            raise NameTaken("dashboard", taken)
+
+
+def _title_key(title: str) -> str:
+    return title.strip().casefold()
 
 
 async def _flush(session: AsyncSession, title: str) -> None:
@@ -348,12 +355,15 @@ class DashboardStore:
         base = base.strip()[:MAX_TITLE]
         async with self._sessionmaker() as session:
             taken = set(
-                await session.scalars(
-                    select(DashboardRow.title).where(*_owned(owner_kind, owner_id))
+                map(
+                    _title_key,
+                    await session.scalars(
+                        select(DashboardRow.title).where(*_owned(owner_kind, owner_id))
+                    ),
                 )
             )
         title, n = base, 1
-        while title in taken:
+        while _title_key(title) in taken:
             n += 1
             suffix = f" ({n})"
             title = base[: MAX_TITLE - len(suffix)].rstrip() + suffix

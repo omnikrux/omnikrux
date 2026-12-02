@@ -163,6 +163,10 @@ async def test_titles_are_unique_per_owner(stores, pid):
     with pytest.raises(NameTaken) as caught:
         await stores.dashboards.create("project", pid, doc("API latency"))
     assert str(caught.value) == 'A dashboard named "API latency" already exists. Pick another name.'
+    # Case and surrounding spaces don't make a new name; the message names the one that exists.
+    with pytest.raises(NameTaken) as caught:
+        await stores.dashboards.create("project", pid, doc(" api LATENCY "))
+    assert caught.value.name == "API latency"
     await stores.dashboards.create("project", other, doc("API latency"))
     await stores.dashboards.create("group", group, doc("API latency", owner_kind="group"))
 
@@ -179,6 +183,7 @@ async def test_titles_are_unique_per_owner(stores, pid):
 
     assert await stores.dashboards.unique_title("project", pid, "API latency") == "API latency (2)"
     assert await stores.dashboards.unique_title("project", pid, "Errors") == "Errors"
+    assert await stores.dashboards.unique_title("project", pid, "api LATENCY") == "api LATENCY (2)"
     await stores.dashboards.create("project", pid, doc("API latency (2)"))
     assert await stores.dashboards.unique_title("project", pid, "API latency") == "API latency (3)"
     assert await stores.dashboards.unique_title("group", group, "API latency") == "API latency (2)"

@@ -66,3 +66,15 @@ export function titlesOf(tree: TreeOut, owner: Pick<Owner, "kind" | "id">): Set<
   const o = owner.kind === "project" ? tree.projects.find((p) => p.id === owner.id) : tree.groups.find((g) => g.id === owner.id);
   return new Set((o?.dashboards ?? []).filter((d) => !d.ready_made).map((d) => d.title));
 }
+
+/**
+ * The title of the owner's saved dashboard (other than `besides`) that `title` clashes with: names
+ * are the same without regard to case and surrounding spaces, as the backend checks. Null: free.
+ */
+export function takenTitle(tree: TreeOut, owner: Pick<Owner, "kind" | "id">, title: string, besides?: string): string | null {
+  const o = owner.kind === "project" ? tree.projects.find((p) => p.id === owner.id) : tree.groups.find((g) => g.id === owner.id);
+  const key = title.trim().toLowerCase();
+  return o?.dashboards.find((d) => !d.ready_made && d.id !== besides && d.title.trim().toLowerCase() === key)?.title ?? null;
+}
+
+export const titleTakenWords = (title: string) => `A dashboard named "${title}" already exists. Pick another name.`;

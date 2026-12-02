@@ -26,6 +26,8 @@ import type { MonitoringPageProps } from "../../MonitoringApp";
 import { Gone, keyboardIsFree } from "../../pages/Gone";
 import { MONITORING_HOME, type MonitoringView } from "../../shell/tabState";
 import { refreshAfterDashboardChange, useDashboard, useReadyMade, useReadyUpdate, type DashboardOut, type DashboardRequestError, type ReadyUpdateSave } from "../api";
+import { useMonitoringTree } from "../../api/hooks";
+import { takenTitle, titleTakenWords } from "../create/currentOwner";
 import { focusHeadingOnArrival, forgetArrival, openMade, peekArrival, useCopyToEdit } from "../create/arrival";
 import { CopyDashboardDialog } from "../create/CopyDashboardDialog";
 import { DeleteDashboardDialog } from "../create/DeleteDashboardDialog";
@@ -439,9 +441,12 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     setTitleRefused(false);
     setUndoRefused(false);
   }, [jsonPending]);
+  const tree = useMonitoringTree().data;
+  const clash = editing && tree ? takenTitle(tree, { kind: dashboard.owner_kind, id: dashboard.owner_id }, editing.draft.title, dashboard.id) : null;
   const titleProblem = !editing ? null
     : titleRefused && jsonPending ? JSON_FIRST
-    : editing.draft.title.trim() === "" ? TITLE_BLANK : null;
+    : editing.draft.title.trim() === "" ? TITLE_BLANK
+    : clash !== null ? titleTakenWords(clash) : null;
   // The workspace tab shows the title being edited; the saved one again once editing ends.
   const draftTitle = editing ? editing.draft.title : null;
   useEffect(() => { setTabTitle?.(tabId, draftTitle); }, [setTabTitle, tabId, draftTitle]);

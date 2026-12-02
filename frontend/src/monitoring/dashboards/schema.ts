@@ -678,6 +678,11 @@ function tableSort(w: Walk, raw: unknown, path: string): unknown {
   return { column, descending };
 }
 
+function maxAboveMin(w: Walk, out: Obj, path: string) {
+  const { min, max } = out;
+  if (typeof min === "number" && typeof max === "number" && max <= min) w.add(at(path, "max"), "Max must be above Min.");
+}
+
 function options(w: Walk, raw: unknown, path: string, kind: PanelType): Obj {
   const obj = object(w, raw, path);
   if (obj === null) return {};
@@ -685,6 +690,7 @@ function options(w: Walk, raw: unknown, path: string, kind: PanelType): Obj {
   if (kind === "timeseries") {
     out.min = optNumber(w, obj, path, "min", null);
     out.max = optNumber(w, obj, path, "max", null);
+    maxAboveMin(w, out, path);
     out.legend = optEnum(w, obj, path, "legend", LEGENDS);
     out.style = optEnum(w, obj, path, "style", ["lines", "area", "stacked", "bars"] as const);
   } else if (kind === "stat") {
@@ -693,6 +699,7 @@ function options(w: Walk, raw: unknown, path: string, kind: PanelType): Obj {
   } else if (kind === "gauge") {
     out.min = optNumber(w, obj, path, "min", 0);
     out.max = optNumber(w, obj, path, "max", null);
+    maxAboveMin(w, out, path);
     out.calc = optEnum(w, obj, path, "calc", CALCS);
   } else if (kind === "bar") {
     out.min = optNumber(w, obj, path, "min", null);
