@@ -6,7 +6,7 @@ import type { ChartSeries, PanelData } from "../dashboards/runPanel";
 import { newAlert, newPanel, type PanelSpec, type TimeseriesOptions } from "../dashboards/schema";
 import ChartView, { type ChartViewProps } from "./index";
 import userEvent from "@testing-library/user-event";
-import { buildFrame, drawTimeSeries, HIGHLIGHT_DIM, type CanvasLike } from "./drawTimeSeries";
+import { buildFrame, drawTimeSeries, fitLabels, HIGHLIGHT_DIM, type CanvasLike } from "./drawTimeSeries";
 import { formatTooltipTime } from "./scale";
 
 const tweenMock = vi.hoisted(() => vi.fn((_ms: number, _on: (k: number) => void) => () => {}));
@@ -819,5 +819,28 @@ describe("tooltip width", () => {
   it("the tooltip can't widen the page", () => {
     const css = readFileSync(resolve(process.cwd(), "src/monitoring/charts/Charts.module.css"), "utf8");
     expect(/\.tip \{[^}]*max-width: min\(420px, calc\(100vw - 16px\)\);/.test(css)).toBe(true);
+  });
+});
+
+describe("fitLabels (R38)", () => {
+  const W = 5 * 6.6; // "06:00" in the axis font
+  it("leaves out a label that would run into the one before it", () => {
+    // A narrow panel: 06:00 is pinned to the left edge and 07:00 sits a third of a step later.
+    const labels = [
+      { x: 60, width: W, align: "left" as const, text: "06:00" },
+      { x: 80, width: W, align: "center" as const, text: "07:00" },
+      { x: 140, width: W, align: "center" as const, text: "08:00" },
+      { x: 200, width: W, align: "center" as const, text: "09:00" },
+    ];
+    expect(fitLabels(labels).map((l) => l.text)).toEqual(["06:00", "08:00", "09:00"]);
+  });
+
+  it("keeps labels with room between them, and drops a right-pinned one that would touch", () => {
+    const labels = [
+      { x: 50, width: W, align: "center" as const, text: "a" },
+      { x: 150, width: W, align: "center" as const, text: "b" },
+      { x: 190, width: W, align: "right" as const, text: "c" },
+    ];
+    expect(fitLabels(labels).map((l) => l.text)).toEqual(["a", "b"]);
   });
 });

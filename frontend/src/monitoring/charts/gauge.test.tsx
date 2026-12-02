@@ -15,12 +15,23 @@ describe("gauge panel", () => {
 
   it("defaults percentunit to 1 and percent to 100, with a text equivalent", () => {
     draw({ unit: "percentunit", max: null });
-    const meter = screen.getByRole("meter", { name: "cpu" });
+    // Named by the panel's title, never the series' raw query (R44).
+    const meter = screen.getByRole("meter", { name: "Panel" });
     expect(meter.getAttribute("aria-valuemax")).toBe("1");
     expect(meter.getAttribute("aria-valuetext")).toBe("50% of 0% to 100%");
     cleanup();
     draw({ unit: "percent", max: null }, 40);
     expect(screen.getByRole("meter").getAttribute("aria-valuemax")).toBe("100");
+  });
+
+  it("names each meter by the panel and its series when there are several (R44)", () => {
+    render(<ChartView panel={panelOf("gauge", { unit: "none", max: 1 }, { title: "CPU requested" })}
+      data={dataOf([series("a", [0.2]), series("b", [0.4])])} range={RANGE} animate={false} changeId={0} />);
+    expect(screen.getAllByRole("meter").map((m) => m.getAttribute("aria-label"))).toEqual(["CPU requested, a", "CPU requested, b"]);
+    cleanup();
+    render(<ChartView panel={panelOf("gauge", { unit: "none", max: 1 }, { title: "" })}
+      data={dataOf([series("sum(x)", [0.2])])} range={RANGE} animate={false} changeId={0} />);
+    expect(screen.getByRole("meter", { name: "sum(x)" })).toBeTruthy();
   });
 
   it("asks for a maximum above the minimum when they meet or cross", () => {

@@ -13,6 +13,8 @@ import {
   rangeWords,
   storedTime,
   LOCAL_TIME_COPY,
+  timeProblem,
+  rangeAtNow,
 } from "./time";
 
 describe("time", () => {
@@ -103,5 +105,28 @@ describe("custom ranges in words", () => {
     expect(storedTime("2026-02-30 10:00")).toBeNull();
     expect(storedTime("yesterday")).toBeNull();
     expect(LOCAL_TIME_COPY).toBe("Use now, now-6h, now-7d, or a local time like 2026-11-25 10:00.");
+  });
+});
+
+describe("timeProblem (R42)", () => {
+  it("says what is wrong with the text typed, never the formats again", () => {
+    expect(timeProblem("now-6h", "From")).toBeNull();
+    expect(timeProblem("2026-11-25 10:00", "To")).toBeNull();
+    expect(timeProblem("  ", "To")).toBe("Type a To time.");
+    expect(timeProblem("now-6", "From")).toBe(`"now-6" isn't a time OmniKrux reads: after now, write a minus, a number and a unit (s, m, h, d or w), like now-6h.`);
+    expect(timeProblem("2026-02-30 10:00", "From")).toBe(`"2026-02-30 10:00" isn't a real time: check the day, month, hour and minute.`);
+    expect(timeProblem("2026-11-25", "From")).toBe(`"2026-11-25" isn't a time OmniKrux reads: write the date, a space and the hour, like 2026-11-25 10:00.`);
+    expect(timeProblem("yesterday-ish", "From")).toBe(`"yesterday-ish" isn't a time OmniKrux reads.`);
+  });
+});
+
+describe("rangeAtNow (R40)", () => {
+  it("slides a relative range, grows one from an absolute start, keeps an absolute window", () => {
+    expect(rangeAtNow({ start: 100, end: 200 }, 260)).toEqual({ start: 160, end: 260 });
+    expect(rangeAtNow({ start: 100, end: 200, pin: "start" as const }, 260)).toEqual({ start: 100, end: 260, pin: "start" });
+    const fixed = { start: 100, end: 200, pin: "window" as const };
+    expect(rangeAtNow(fixed, 260)).toBe(fixed);
+    const r = { start: 100, end: 200 };
+    expect(rangeAtNow(r, 150)).toBe(r);
   });
 });

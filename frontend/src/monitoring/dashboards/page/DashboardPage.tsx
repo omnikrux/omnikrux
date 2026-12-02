@@ -26,6 +26,8 @@ import type { MonitoringPageProps } from "../../MonitoringApp";
 import { Gone, keyboardIsFree } from "../../pages/Gone";
 import { MONITORING_HOME, type MonitoringView } from "../../shell/tabState";
 import { refreshAfterDashboardChange, useDashboard, useReadyMade, useReadyUpdate, type DashboardOut, type DashboardRequestError, type ReadyUpdateSave } from "../api";
+import { useMonitoringTree } from "../../api/hooks";
+import { takenTitle, titleTakenWords } from "../create/currentOwner";
 import { focusHeadingOnArrival, forgetArrival, openMade, peekArrival, useCopyToEdit } from "../create/arrival";
 import { CopyDashboardDialog } from "../create/CopyDashboardDialog";
 import { DeleteDashboardDialog } from "../create/DeleteDashboardDialog";
@@ -41,7 +43,7 @@ import { sameJson } from "../sameJson";
 import { SaveConflict } from "../editor/SaveConflict";
 import { editSessions, JSON_SAVE_REFUSED, useDashboardEditor } from "../editor/useDashboardEditor";
 import { DraftBanner, DraftsOffNotice, EditedElsewhere } from "../drafts/DraftBanner";
-import { forgetSession, useDraftOffer } from "../drafts/useDraft";
+import { forgetSession, readyInDraft, useDraftOffer } from "../drafts/useDraft";
 import { readDraft, removeDraft, type StoredDraft } from "../drafts/draftStore";
 import { JsonTab, ReadyMadeJson } from "../json/JsonTab";
 import { VersionsTab } from "../versions/VersionsTab";
@@ -220,6 +222,9 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     const d = readDraft(dashboard.id) ?? offered;
     if (d) editor.restore(d, dashboard.spec, dashboard.owner_kind);
     else editor.dispatch({ type: "start", dashboardId: dashboard.id, version: dashboard.version, spec: dashboard.spec });
+    // A draft that already holds the ready-made view's update says so, rather than offering it again.
+    const held = d?.ready;
+    if (held && (!newer || held.digest === newer.digest)) setReadyApplied({ before: dashboard.spec, save: held, kept: true });
     offer.dismiss();
     return true;
   };
@@ -309,8 +314,11 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     return chosen;
   };
   const edit = ready ? () => copyToEdit.copy(dashboard.id, dashboard.owner_id, selections()) : () => { if (!askForDraft()) startEditing(null); };
+  /** The title a save sent: a "name taken" refusal goes once the title is changed from it. */
+  const titleSaved = useRef<string | null>(null);
   const save = () => {
     flushJson.current?.();
+    titleSaved.current = editor.state.mode === "edit" ? editor.state.draft.title : null;
     return editor.save();
   };
   const saveRef = useRef(save);
@@ -346,9 +354,13 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   // One suggestion source for the column and Add panel: read and previewed only while editing with
   // either open (never for a dashboard that is only viewed).
   const railOpen = editing !== null && editing.suggestions === "open";
-  const railShown = railOpen && tab === "dashboard" && !ctx.ownerFailure && !searching;
+  // A panel's settings take the rail's place (they would cover the panel being edited); closing
+  // them brings the rail back.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const railWanted = railOpen && tab === "dashboard" && !ctx.ownerFailure && !searching;
+  const railShown = railWanted && !settingsOpen;
   const suggestions = useSuggestions({
-    owner: editing !== null && (railShown || searching) ? ctx.owner : null,
+    owner: editing !== null && (railWanted || searching) ? ctx.owner : null,
     ownerName: ctx.ownerName || dashboard.owner_name, vars: ctx.vars, range: ctx.range,
   });
   // The Suggestions button and `s` show the column and send the keyboard to its first unused card.
@@ -359,6 +371,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const railAsks = useRef(0);
   const showSuggestions = (from: Element | null) => {
     if (editor.state.mode !== "edit") return;
+    if (settingsOpen) grid.current?.closeSettings();
     if (editor.state.suggestions !== "open") editor.dispatch({ type: "suggestions", open: true });
     // Off the Dashboard tab the column opens there, without taking the keyboard later.
     if (tab === "dashboard" && !ctx.ownerFailure) setRailFocus({ seq: (railAsks.current += 1), from });
@@ -439,9 +452,13 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     setTitleRefused(false);
     setUndoRefused(false);
   }, [jsonPending]);
+  const tree = useMonitoringTree().data;
+  // Its own title kept as saved never clashes (twins that differ only in case predate the rule).
+  const clash = editing && tree && editing.draft.title.trim() !== dashboard.title ? takenTitle(tree, { kind: dashboard.owner_kind, id: dashboard.owner_id }, editing.draft.title, dashboard.id) : null;
   const titleProblem = !editing ? null
     : titleRefused && jsonPending ? JSON_FIRST
-    : editing.draft.title.trim() === "" ? TITLE_BLANK : null;
+    : editing.draft.title.trim() === "" ? TITLE_BLANK
+    : clash !== null ? titleTakenWords(clash) : null;
   // The workspace tab shows the title being edited; the saved one again once editing ends.
   const draftTitle = editing ? editing.draft.title : null;
   useEffect(() => { setTabTitle?.(tabId, draftTitle); }, [setTabTitle, tabId, draftTitle]);
@@ -555,6 +572,15 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const [later, setLater] = useState(() => laterDigest(dashboard.id));
   const updateApplied = editing !== null && readyApplied !== null && inDraft(editing, readyApplied);
   useEffect(() => { if (!editing && readyApplied) setReadyApplied(null); }, [editing, readyApplied]);
+  // The stored draft remembers the update it holds, so restoring it later doesn't offer it again.
+  const draftWriter = editing?.writer ?? null;
+  const heldUpdate = updateApplied && readyApplied ? readyApplied.save : null;
+  useEffect(() => {
+    if (draftWriter === null) return;
+    if (heldUpdate) readyInDraft.set(draftWriter, heldUpdate);
+    else readyInDraft.delete(draftWriter);
+    // Kept past unmount: the draft may be written as the page goes (each session has its own writer).
+  }, [draftWriter, heldUpdate]);
   // The update's step left undo's steps: Undo went past it (the draft is what it replaced), or the
   // step limit pushed it out, and then it stays in the draft until Discard.
   useLayoutEffect(() => {
@@ -951,7 +977,8 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         <SaveConflict version={conflict} saved={dashboard} draft={editing.draft} saving={editor.saving} error={otherError}
           onSaveOver={(version, base) => { void editor.saveOver(version, base); }} />
       )}
-      {editing && conflict === null && otherError && !(tab === "json" && otherError.message === JSON_SAVE_REFUSED) && <EditNotice error={otherError} onShowJson={() => selectTab("json")} actionRef={showInJson} />}
+      {editing && conflict === null && otherError && !(tab === "json" && otherError.message === JSON_SAVE_REFUSED)
+        && !(otherError.code === "name_taken" && editing.draft.title !== titleSaved.current) && <EditNotice error={otherError} onShowJson={() => selectTab("json")} actionRef={showInJson} />}
       {asking === "copy" && (
         <CopyDashboardDialog dashboard={dashboard} restoreFocusTo={moreButton} onCancel={() => setAsking(null)}
           onCopied={(out) => { setAsking(null); openMade(out, { edit: false }, opener); }} />
@@ -1013,7 +1040,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
               } : undefined}
               onAddPanel={editing ? openSearch : undefined} controls={grid}
               board={editing !== null && editing.suggestions === "open" && editing.draft.panels.length === 0}
-              openRule={openRule} spotlight={spotlight} />
+              openRule={openRule} spotlight={spotlight} onSettings={setSettingsOpen} />
             </RailLayout>
           </>
         )}

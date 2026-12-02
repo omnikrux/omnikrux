@@ -80,10 +80,13 @@ export function AddPanelSearch({ suggestions, owner, ownerName, ownerKind, vars,
 
   // The active option: the first, until the arrows move it; a new list starts at its first again.
   const listKey = JSON.stringify([query, candidates.map((c) => c.key)]);
+  const nothing = searching && catalog !== null && candidates.length === 0;
   const [picked, setPicked] = useState({ key: listKey, at: 0 });
   const count = candidates.length + 1; // the results, then Empty panel
   const empty = candidates.length;
   const active = picked.key === listKey ? Math.min(picked.at, count - 1) : 0;
+  /** Nothing matches and the reader hasn't moved to Empty panel: nothing is highlighted, Enter adds nothing. */
+  const idle = nothing && picked.key !== listKey;
   const moveTo = (at: number) => setPicked({ key: listKey, at: (at + count) % count });
   const results = useRef<HTMLDivElement>(null);
   /** Cards in one grid row, measured: the options that share the first one's top. */
@@ -147,10 +150,11 @@ export function AddPanelSearch({ suggestions, owner, ownerName, ownerKind, vars,
         // Typed faster than the list followed: Enter adds the first match of what is typed now.
         const now = listFor(typed);
         setQuery(typed);
-        if (now.length > 0) add(now[0], rectOf(0));
-        else onEmpty();
+        if (now.length > 0) add(now[0], rectOf(0)); // nothing matches: nothing is added
         return;
       }
+      // Nothing matches what is typed: Enter adds nothing, unless the reader moved to Empty panel.
+      if (idle) return;
       pick(active);
     } else if (e.key === "Escape" && text !== "") {
       // Esc clears first; the dialog closes on the next one.
@@ -189,14 +193,14 @@ export function AddPanelSearch({ suggestions, owner, ownerName, ownerKind, vars,
     if (hadFailed.current && !failedShown && lost()) input.current?.focus();
     hadFailed.current = failedShown;
   }, [failedShown]);
-  const nothing = searching && catalog !== null && candidates.length === 0;
+
   const matches = searching && candidates.length > 0
     ? `${candidates.length} ${candidates.length === 1 ? "panel matches" : "panels match"}.`
     : "";
   const age = catalog ? catalogAge(catalog.builtAt, Date.now()) : "";
   const statusText = reading ? `Reading what ${ownerName}'s sources have…`
     : readFailed ? `Couldn't read the metrics: ${readFailed}`
-      : nothing ? "Nothing matches yet. Try another word." : matches;
+      : nothing ? `No panel matches "${query.trim()}". Try other words, or pick Empty panel and write the query yourself.` : matches;
 
   return (
     <DialogShell provider="monitoring" role="dialog" busy={false} onCancel={onClose} first={input}
@@ -206,11 +210,11 @@ export function AddPanelSearch({ suggestions, owner, ownerName, ownerKind, vars,
         <span className={s.plus} aria-hidden="true">＋</span>
         <input ref={input} className={s.input} type="text" autoComplete="off" spellCheck={false}
           role="combobox" aria-label="What do you want to see" aria-expanded="true" aria-autocomplete="list"
-          aria-controls={ids.list} aria-activedescendant={ids.option(active)} aria-describedby={ids.hint}
+          aria-controls={ids.list} aria-activedescendant={idle ? undefined : ids.option(active)} aria-describedby={ids.hint}
           aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Enter Control+End Escape"
           placeholder="Type what you want to see, like errors by route"
           value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
-        <span id={ids.hint} className={s.hint}>{active === 0 ? "Enter adds the first" : "Enter adds the highlighted one"}</span>
+        <span id={ids.hint} className={s.hint}>{idle ? "Nothing to add" : active === 0 && !nothing ? "Enter adds the first" : "Enter adds the highlighted one"}</span>
       </div>
       {refused && <p key={refused.attempt} className={s.refused} role="alert">{refused.text}</p>}
 
@@ -241,14 +245,14 @@ export function AddPanelSearch({ suggestions, owner, ownerName, ownerKind, vars,
             <PreviewCard key={c.key} option id={ids.option(i)} candidate={c} preview={previews[c.key]}
               active={i === active} added={added.has(c.key)} onPick={(rect) => pick(i, rect)} />
           ))}
-          <div role="option" id={ids.option(empty)} aria-selected={active === empty}
+          <div role="option" id={ids.option(empty)} aria-selected={active === empty && !idle}
             aria-labelledby={`${ids.option(empty)}-t`} aria-describedby={`${ids.option(empty)}-d`}
-            className={s.empty} data-active={active === empty ? "true" : undefined}
+            className={s.empty} data-active={active === empty && !idle ? "true" : undefined}
             onMouseDown={(e) => e.preventDefault()} onClick={() => pick(empty)}>
             <span className={s.emptyHead}>
               <span className={s.emptyMark} aria-hidden="true">＋</span>
               <span className={s.emptyTitle} id={`${ids.option(empty)}-t`}>Empty panel</span>
-              {active === empty && <span className={s.emptyKey}>Enter to add</span>}
+              {active === empty && !idle && <span className={s.emptyKey}>Enter to add</span>}
             </span>
             <span className={s.emptyLine} id={`${ids.option(empty)}-d`}>Write the query yourself.</span>
           </div>

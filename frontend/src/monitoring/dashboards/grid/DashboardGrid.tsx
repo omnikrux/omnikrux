@@ -36,12 +36,14 @@ interface Props {
   openRule?(ruleId: string, newTab: boolean): void;
   /** The panel to flash (a link to it arrived); `seq` rises with each arrival. */
   spotlight?: { id: string; seq: number } | null;
+  /** Edit mode: a panel's settings opened (true) or closed (false). */
+  onSettings?(open: boolean): void;
 }
 
-export type GridControls = Pick<GridEditing, "addEmpty" | "announce" | "focusPanel" | "openPanel">;
+export type GridControls = Pick<GridEditing, "addEmpty" | "announce" | "focusPanel" | "openPanel" | "closeSettings">;
 
 export function DashboardGrid({
-  dashboardId, panels, owner, ownerName, vars, range, waiting, blocked, blockedDown, refreshSeq, status, editor, onAddPanel, controls, board, openRule, spotlight,
+  dashboardId, panels, owner, ownerName, vars, range, waiting, blocked, blockedDown, refreshSeq, status, editor, onAddPanel, controls, board, openRule, spotlight, onSettings,
 }: Props) {
   const gridRef = useRef<HTMLDivElement>(null);
   const edit = useEditableGrid(editor ?? null, gridRef, owner, { onAddPanel });
@@ -49,12 +51,16 @@ export function DashboardGrid({
   const announce = edit?.announce;
   const focusPanel = edit?.focusPanel;
   const openPanel = edit?.openPanel;
+  const closeSettings = edit?.closeSettings;
   useLayoutEffect(() => {
     if (!controls) return;
     const ref = controls as { current: GridControls | null };
-    ref.current = addEmpty && announce && focusPanel && openPanel ? { addEmpty, announce, focusPanel, openPanel } : null;
+    ref.current = addEmpty && announce && focusPanel && openPanel && closeSettings ? { addEmpty, announce, focusPanel, openPanel, closeSettings } : null;
     return () => { ref.current = null; };
-  }, [controls, addEmpty, announce, focusPanel, openPanel]);
+  }, [controls, addEmpty, announce, focusPanel, openPanel, closeSettings]);
+  const settingsOpen = edit?.aside != null;
+  useLayoutEffect(() => { onSettings?.(settingsOpen); }, [onSettings, settingsOpen]);
+  useLayoutEffect(() => () => onSettings?.(false), [onSettings]); // the grid goes (another tab): so do its settings
   const ordered = useMemo(
     () => [...panels].sort((a, b) => a.layout.y - b.layout.y || a.layout.x - b.layout.x),
     [panels],

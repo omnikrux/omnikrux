@@ -505,6 +505,12 @@ def _table_sort(w: _Walk, raw: object, path: str):
     return {"column": column, "descending": descending}
 
 
+def _max_above_min(w: _Walk, out: dict, path: str) -> None:
+    low, high = out["min"], out["max"]
+    if low is not None and high is not None and high <= low:
+        w.add(_at(path, "max"), "Max must be above Min.")
+
+
 def _options(w: _Walk, raw: object, path: str, kind: str) -> dict:
     obj = _object(w, raw, path)
     if obj is None:
@@ -514,6 +520,7 @@ def _options(w: _Walk, raw: object, path: str, kind: str) -> dict:
     if kind == "timeseries":
         out["min"] = _opt_number(w, obj, path, "min", None)
         out["max"] = _opt_number(w, obj, path, "max", None)
+        _max_above_min(w, out, path)
         out["legend"] = _opt_enum(w, obj, path, "legend", _LEGENDS)
         out["style"] = _opt_enum(w, obj, path, "style", ("lines", "area", "stacked", "bars"))
     elif kind == "stat":
@@ -522,6 +529,7 @@ def _options(w: _Walk, raw: object, path: str, kind: str) -> dict:
     elif kind == "gauge":
         out["min"] = _opt_number(w, obj, path, "min", 0)
         out["max"] = _opt_number(w, obj, path, "max", None)
+        _max_above_min(w, out, path)
         out["calc"] = _opt_enum(w, obj, path, "calc", _CALCS)
     elif kind == "bar":
         out["min"] = _opt_number(w, obj, path, "min", None)

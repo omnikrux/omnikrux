@@ -16,6 +16,7 @@ import type { TileProps } from "../editor/EditableGrid";
 import { panelName } from "../editor/SidePanel";
 import { useDebouncedQueries } from "../editor/useDebouncedQueries";
 import { FLASH_MS, usePrefersReducedMotion } from "../motion";
+import { rangeAtNow } from "../time";
 import { useSourcesDown, type PanelStatusStore } from "../page/useDashboardContext";
 import { PanelBody } from "./PanelBody";
 import s from "./DashboardGrid.module.css";
@@ -167,12 +168,19 @@ export const PanelFrame = memo(function PanelFrame({
     const p = { ...panel, queries: debounced.queries } as PanelSpec;
     return p.type === "logs" && debounced.limit !== null ? { ...p, options: { ...p.options, limit: debounced.limit } } : p;
   }, [panel, debounced.queries, debounced.limit]);
+  // While editing, queries applied after the page's "now" run over the window as it is when they
+  // are applied (Ctrl+Enter or the typing stopping), not the one from when the dashboard opened.
+  // By text: equal queries handed over as new objects (a JSON edit, Undo) don't move the window.
+  const appliedText = JSON.stringify([debounced.queries, debounced.limit]);
+  const [applied, setApplied] = useState({ text: appliedText, at: 0 });
+  if (applied.text !== appliedText) setApplied({ text: appliedText, at: tile ? Math.floor(Date.now() / 1000) : 0 });
+  const runRange = useMemo(() => (applied.at > 0 ? rangeAtNow(range, applied.at) : range), [range, applied.at]);
   const built = useMemo(
-    () => (owner ? buildPanelRun({ panel: runPanel, owner, vars, range, ownerName }) : NO_RUN),
-    [runPanel, owner, vars, range, ownerName],
+    () => (owner ? buildPanelRun({ panel: runPanel, owner, vars, range: runRange, ownerName }) : NO_RUN),
+    [runPanel, owner, vars, runRange, ownerName],
   );
   const run = useStableRun(built);
-  const ran = usePanelData(dashboardId, runPanel, run, null, owner !== null && !waiting && blocked === null, changeId, range.pin);
+  const ran = usePanelData(dashboardId, runPanel, run, null, owner !== null && !waiting && blocked === null, changeId, runRange.pin);
   const result = useMemo<PanelDataResult>(
     () => (blocked === null || waiting ? ran : { ...ran, data: blockedData(blocked, blockedDown !== null), fetching: false, stale: false, updatedAt: null, failedAt: null }),
     [ran, blocked, blockedDown, waiting],

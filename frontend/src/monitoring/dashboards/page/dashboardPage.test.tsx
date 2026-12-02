@@ -264,8 +264,10 @@ describe("Dashboard page", () => {
     await user.clear(from);
     await user.type(from, "yesterday");
     await user.click(screen.getByRole("button", { name: "Apply" }));
-    // The formats, said up front, are said again as the problem.
-    expect(screen.getAllByText("Use now, now-6h, now-7d, or a local time like 2026-11-25 10:00.")).toHaveLength(2);
+    // The problem says what is wrong; the formats, said up front, are said once (R42).
+    expect(screen.getAllByText("Use now, now-6h, now-7d, or a local time like 2026-11-25 10:00.")).toHaveLength(1);
+    expect(screen.getByText(`"yesterday" isn't a time OmniKrux reads.`)).toBeTruthy();
+    expect(from.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByRole("menu", { name: "Time range" })).toBeTruthy();
     await user.clear(from);
     await user.type(from, "now-2h");
@@ -957,6 +959,29 @@ describe("A copy of a ready-made view", () => {
     // Viewing changed nothing: no edit mode, no save.
     expect(screen.queryByRole("button", { name: "Save dashboard" })).toBeNull();
     notBody();
+  });
+
+  it("a restored draft that already holds the update doesn't offer it again (R41)", async () => {
+    const user = userEvent.setup();
+    const api = seed(newer("a".repeat(64)));
+    const first = renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    expect(await screen.findByText("Updated to the newer version of Cluster health. Check the panels, then save, or undo.")).toBeTruthy();
+    window.dispatchEvent(new Event("pagehide"));
+    const stored = () => JSON.parse(localStorage.getItem("omnikrux.monitoring.draft.d1") ?? "null");
+    await waitFor(() => expect(stored()?.ready?.digest).toBe("a".repeat(64)));
+    // A reload: the page and its memory go, the draft stays.
+    first.unmount();
+    editSessions.clear();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    const banner = await screen.findByRole("region", { name: "Unsaved draft" });
+    await user.click(within(banner).getByRole("button", { name: "Restore draft" }));
+    expect(await screen.findByText("Updated to the newer version of Cluster health. Check the panels, then save, or undo.")).toBeTruthy();
+    expect(screen.queryByText(OFFER)).toBeNull();
+    // Its save still records the update, so the note doesn't come back after.
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(api.requests.some((r) => r.method === "PUT" && (r.body as { ready_digest?: string }).ready_digest === "a".repeat(64))).toBe(true));
   });
 
   it("Not now hides the note for this version", async () => {

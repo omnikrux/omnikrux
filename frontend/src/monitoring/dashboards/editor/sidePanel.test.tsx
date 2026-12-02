@@ -277,6 +277,8 @@ describe("The panel side panel", () => {
     await user.click(tabNamed("Chart"));
     await user.click(within(settings()).getByRole("radio", { name: "Logs" }));
     expect(within(settings()).getByText("A logs panel needs a Loki query. Pick a Loki source in Query.")).toBeTruthy();
+    // The panel itself says it too, never a blank tile (R36).
+    expect(await within(tile("Requests")).findByText("A logs panel needs a Loki query. Pick a Loki source in Query.")).toBeTruthy();
     expect(within(settings()).getByRole("textbox", { name: "Lines" })).toBeTruthy();
     expect(within(settings()).getByRole("checkbox", { name: "Wrap long lines" })).toBeTruthy();
     expect(within(settings()).getByRole("combobox", { name: "Order" })).toBeTruthy();
@@ -518,7 +520,7 @@ describe("Narrow settings", () => {
     // The settings overlay is one state (the grid frame's query, which every viewport under 960 px
     // meets), drawn as this sheet.
     const css = readFileSync(join(process.cwd(), "src", "monitoring", "dashboards", "editor", "SidePanel.module.css"), "utf8");
-    const overlay = css.slice(css.indexOf("@container (max-width: 1093px)"));
+    const overlay = css.slice(css.indexOf("@container (max-width: 933px)"));
     expect(overlay).toMatch(/top: var\(--sheet-top/);
     expect(overlay).toMatch(/height: var\(--sheet-h/);
     // The wide column keeps its own limits.

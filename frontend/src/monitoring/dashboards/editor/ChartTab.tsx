@@ -2,12 +2,11 @@
 // chosen type offers. A new type keeps the queries, title and size; its options start from that
 // type's defaults, keeping the unit, decimals and thresholds when it has them.
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { LOGS_NEED_LOKI, metricQueryInLogs } from "../logQueries";
 import { defaultOptions, type PanelSpec, type PanelType } from "../schema";
 import { CheckRow, NumberRow, Row, SelectRow } from "./OptionsTab";
 import type { PanelUpdate } from "./SidePanel";
 import s from "./SidePanel.module.css";
-
-export const LOGS_NEED_LOKI = "A logs panel needs a Loki query. Pick a Loki source in Query.";
 
 const CALCS = [["last", "Last"], ["mean", "Mean"], ["max", "Max"], ["min", "Min"], ["sum", "Sum"]] as const;
 const KEPT = ["unit", "decimals", "thresholds"] as const;
@@ -85,7 +84,7 @@ export function ChartTab({ panel, update, onRunNow }: { panel: PanelSpec; update
       )}
       {panel.type === "logs" && (
         <>
-          {panel.queries.some((q) => q.source.type !== "loki") && <p className={s.warning} role="note">{LOGS_NEED_LOKI}</p>}
+          {metricQueryInLogs(panel) && <p className={s.warning} role="note">{LOGS_NEED_LOKI}</p>}
           {/* Lines is part of the request: it runs with the queries, after the typing stops or on Ctrl+Enter. */}
           <NumberRow label="Lines" value={panel.options.limit} whole={[1, 1000]} onRunNow={onRunNow}
             onValue={(limit) => { if (limit !== null) set({ limit }, "limit"); }} />

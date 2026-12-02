@@ -8,7 +8,7 @@ import { useMonitoringTree } from "../../api/hooks";
 import type { TreeOut } from "../../api/types";
 import { createDashboard, dashboardKey, useDashboardMutation, type DashboardOut } from "../api";
 import { emptyDashboard } from "../schema";
-import { freeTitle, ownerIn, titlesOf, type Owner } from "./currentOwner";
+import { freeTitle, ownerIn, takenTitle, titlesOf, titleTakenWords, type Owner } from "./currentOwner";
 import s from "./Create.module.css";
 
 const MAX_TITLE = 120;
@@ -79,8 +79,9 @@ export function OwnerDialog({ heading, action, busyAction, owner, titleFor, send
       selectRef.current?.focus();
       return;
     }
-    if (name === "") {
-      setTitleError(NEED_TITLE);
+    const taken = name === "" || !tree ? null : takenTitle(tree, picked, name);
+    if (name === "" || taken !== null) {
+      setTitleError(taken === null ? NEED_TITLE : titleTakenWords(taken));
       titleRef.current?.focus();
       return;
     }

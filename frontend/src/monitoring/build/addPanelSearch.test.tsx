@@ -206,14 +206,23 @@ describe("Add panel search", () => {
     expect(draft().draft.panels).toHaveLength(1);
   });
 
-  it("nothing matches says so and keeps Empty panel", async () => {
+  it("nothing matches says so, keeps Empty panel, and Enter adds nothing (R37)", async () => {
     const { user } = await opened();
-    await user.keyboard("zzqx");
-    expect(await within(dialog()).findByText("Nothing matches yet. Try another word.")).toBeTruthy();
+    const before = draft().draft.panels.length;
+    await user.keyboard("zzzz no such metric");
+    expect(await within(dialog()).findByText('No panel matches "zzzz no such metric". Try other words, or pick Empty panel and write the query yourself.')).toBeTruthy();
     const list = options();
     expect(list).toHaveLength(1);
     expect(list[0].textContent).toContain("Empty panel");
+    expect(list[0].getAttribute("aria-selected")).toBe("false");
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: "Add panel" })).toBeTruthy();
+    expect(draft().draft.panels).toHaveLength(before);
+    // Moving to Empty panel on purpose still adds it.
+    await user.keyboard("{ArrowDown}");
     expect(active()).toBe(list[0]);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(draft().draft.panels).toHaveLength(before + 1));
   });
 
   it("a group dashboard adds a panel with a null source", async () => {

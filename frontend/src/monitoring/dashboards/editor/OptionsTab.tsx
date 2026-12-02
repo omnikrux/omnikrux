@@ -8,6 +8,8 @@ import type { PanelUpdate } from "./SidePanel";
 import s from "./SidePanel.module.css";
 
 export const NUMBER_PROBLEM = "Use a number.";
+/** The schema's words for the same rule (`schema.ts`, backend `schema.py`). */
+const MAX_NOT_ABOVE_MIN = "Max must be above Min.";
 
 const UNIT_LABELS: readonly [Unit, string][] = [
   ["none", "None"], ["short", "Number (short)"], ["percent", "Percent (0–100)"], ["percentunit", "Percent (0–1)"],
@@ -95,19 +97,22 @@ export function useNumberText(value: number | null, onValue: (n: number | null) 
   return { text, problem, onText };
 }
 
-export function NumberRow({ label, value, onValue, allowEmpty = false, placeholder, whole, onRunNow }: {
+export function NumberRow({ label, value, onValue, allowEmpty = false, placeholder, whole, onRunNow, refused = null }: {
   label: string; value: number | null; onValue(n: number | null): void; allowEmpty?: boolean; placeholder?: string;
   whole?: readonly [number, number];
+  /** Why the value in the draft can't be saved (Max not above Min); said when the text itself is fine. */
+  refused?: string | null;
   /** Ctrl+Enter here runs the panel now (a field that is part of its request). */
   onRunNow?(): void;
 }) {
   const id = useId();
   const field = useNumberText(value, onValue, { allowEmpty, whole });
+  const problem = field.problem ?? refused;
   return (
-    <Row label={label} htmlFor={id} problem={field.problem} problemId={`${id}-problem`}>
+    <Row label={label} htmlFor={id} problem={problem} problemId={`${id}-problem`}>
       <input id={id} type="text" inputMode="decimal" autoComplete="off" className={s.input} value={field.text}
-        placeholder={placeholder} aria-invalid={field.problem ? true : undefined}
-        aria-describedby={field.problem ? `${id}-problem` : undefined} onChange={(e) => field.onText(e.target.value)}
+        placeholder={placeholder} aria-invalid={problem ? true : undefined}
+        aria-describedby={problem ? `${id}-problem` : undefined} onChange={(e) => field.onText(e.target.value)}
         aria-keyshortcuts={onRunNow ? "Control+Enter" : undefined}
         onKeyDown={onRunNow ? (e) => { if (pressed("queryRun", e)) { e.preventDefault(); onRunNow(); } } : undefined} />
     </Row>
@@ -156,7 +161,8 @@ export function OptionsTab({ panel, update }: { panel: PanelSpec; update: PanelU
         <>
           <NumberRow label="Min" value={bounds.min} allowEmpty placeholder="Auto" onValue={(min) => set({ min }, "min")} />
           {"max" in bounds && (
-            <NumberRow label="Max" value={bounds.max ?? null} allowEmpty placeholder="Auto" onValue={(max) => set({ max }, "max")} />
+            <NumberRow label="Max" value={bounds.max ?? null} allowEmpty placeholder="Auto" onValue={(max) => set({ max }, "max")}
+              refused={bounds.min !== null && bounds.max != null && bounds.max <= bounds.min ? MAX_NOT_ABOVE_MIN : null} />
           )}
         </>
       )}

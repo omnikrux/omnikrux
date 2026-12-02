@@ -74,6 +74,8 @@ export interface GridEditing {
    * field with a problem, else Threshold (an alert's Edit on its panel, a refused save).
    */
   openPanel(id: string, tab: SideTab): void;
+  /** Closes the selected panel's settings (the keyboard goes to its tile). */
+  closeSettings(): void;
 }
 
 export interface GridOptions {
@@ -128,6 +130,24 @@ const resizedWords = (id: string) => (n: EditingState) => {
   const p = panelIn(n, id);
   return p ? `Resized "${panelName(p)}" to ${p.layout.w} by ${p.layout.h}.` : null;
 };
+/** Why a keyboard move did nothing: said, so a key that changes nothing never goes unanswered. */
+function cantMove(p: PanelSpec, dir: Dir): string {
+  const name = `"${panelName(p)}"`;
+  if (dir === "left") return `${name} is already at the left edge.`;
+  if (dir === "right") return `${name} is already at the right edge.`;
+  if (dir === "up") return `${name} is already at the top.`;
+  return `${name} can't move down into empty space: panels sit as high as they can. Move another panel above it, or make it taller with Control+Shift+ArrowDown.`;
+}
+
+/** Why a keyboard resize did nothing. */
+function cantResize(p: PanelSpec, dir: Dir): string {
+  const name = `"${panelName(p)}"`;
+  if (dir === "right") return `${name} already reaches the right edge.`;
+  if (dir === "left") return `${name} is as narrow as a panel can be.`;
+  if (dir === "down") return `${name} is as tall as a panel can be.`;
+  return `${name} is as short as this chart type allows.`;
+}
+
 const byReading = (a: PanelSpec, b: PanelSpec) => a.layout.y - b.layout.y || a.layout.x - b.layout.x;
 const panelIn = (st: EditingState, id: string | null) => (id === null ? undefined : st.draft.panels.find((p) => p.id === id));
 
@@ -381,11 +401,13 @@ export function useEditableGrid(
       if (dir && pressed("panelResize", e)) {
         e.preventDefault();
         refocus.current = id;
-        act({ type: "grow", id, dir }, resizedWords(id));
+        const before = latest.current?.state;
+        if (act({ type: "grow", id, dir }, resizedWords(id)) === before) setMessage(cantResize(panel, dir));
       } else if (dir && pressed("panelMove", e)) {
         e.preventDefault();
         refocus.current = id;
-        act({ type: "nudge", id, dir }, movedWords(id));
+        const before = latest.current?.state;
+        if (act({ type: "nudge", id, dir }, movedWords(id)) === before) setMessage(cantMove(panel, dir));
       } else if (dir && pressed("panelFocus", e)) {
         e.preventDefault();
         const to = neighbour(panels, id, dir);
@@ -547,5 +569,6 @@ export function useEditableGrid(
     announce,
     focusPanel,
     openPanel,
+    closeSettings,
   };
 }

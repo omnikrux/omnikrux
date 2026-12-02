@@ -1,6 +1,7 @@
 /* The panel side panel (E2): a 360 px column at the right of the grid. The grid never narrows
-   below 720 px for it: where the frame is under 720 + 14 + 360 px wide (a viewport under 960 px
-   always is) it is the "settings overlay" instead: a sheet over the grid's right side, from below
+   below 560 px for it (so on a desktop window the panel being edited stays beside it, never under
+   it): where the frame is under 560 + 14 + 360 px wide (a viewport under 960 px always is) it is
+   the "settings overlay" instead: a sheet over the grid's right side, from below
    the dashboard header to the bottom of the page area. That is one state, one query. Quiet rows and
    hairlines; the chart type tiles and the run line carry the panel's state. Territories tokens only.
    `--sheet-top` (the header's height) and `--sheet-h` (from where the settings show to the page
@@ -23,7 +24,7 @@
   overflow: hidden;
 }
 
-@container (max-width: 1093px) {
+@container (max-width: 933px) {
   .side {
     /* Out of the flow: the grid keeps the whole width, and the settings cover its right side as
        a sheet that meets the header and runs to the page area's bottom, so Discard and Save (in the

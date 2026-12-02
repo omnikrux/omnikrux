@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { escapeCloses } from "../../focus";
 import type { TimeSpec } from "../schema";
-import { LOCAL_TIME_COPY, parseTimeExpr, rangeWords, storedTime, TIME_PRESETS } from "../time";
+import { LOCAL_TIME_COPY, parseTimeExpr, rangeWords, storedTime, timeProblem, TIME_PRESETS } from "../time";
 import { closesOnLeave, menuKeys, POPUP, useCloseOutside } from "./popover";
 import s from "./DashboardPage.module.css";
 
@@ -57,8 +57,8 @@ export function TimeRangePicker({ time, open, onOpen, onClose, onPick, buttonRef
     const start = fromText === null ? null : parseTimeExpr(fromText, now);
     const end = toText === null ? null : parseTimeExpr(toText, now);
     const next = {
-      from: start === null ? LOCAL_TIME_COPY : undefined,
-      to: end === null ? LOCAL_TIME_COPY : start !== null && start >= end ? AFTER : undefined,
+      from: start === null ? timeProblem(from, "From") ?? LOCAL_TIME_COPY : undefined,
+      to: end === null ? timeProblem(to, "To") ?? LOCAL_TIME_COPY : start !== null && start >= end ? AFTER : undefined,
     };
     setProblems(next);
     if (next.from) { fromField.current?.focus(); return; }

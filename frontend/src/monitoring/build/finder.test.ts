@@ -30,6 +30,31 @@ describe("findPanels", () => {
     expect(findPanels(buildFinderIndex(CAT), "show me the")).toEqual([]);
   });
 
+  it("every typed word must match: nonsense finds nothing (R37)", () => {
+    expect(findPanels(buildFinderIndex(CAT), "zzzz no such metric")).toEqual([]);
+    expect(findPanels(buildFinderIndex(KIND), "zzzz no such metric")).toEqual([]);
+    // One known word among unknown ones is not enough.
+    expect(findPanels(buildFinderIndex(CAT), "memory zzzz")).toEqual([]);
+  });
+
+  it("memory by namespace finds working-set memory first (R37)", () => {
+    const cadvisor = catalog([
+      // As cAdvisor writes them: the failure counters' help says "memory", the working set's doesn't.
+      { ...counter("container_memory_failures_total", ["namespace", "pod", "failure_type"], 80), help: "Cumulative count of memory allocation failures." },
+      { ...counter("container_memory_failcnt", ["namespace", "pod"], 60), help: "Number of memory usage hits limits" },
+      counter("container_memory_events_total", ["namespace", "pod"], 50),
+      gauge("container_memory_pressure", ["namespace", "pod"], 40),
+      gauge("container_memory_cache", ["namespace", "pod"], 30),
+      gauge("container_memory_usage_bytes", ["namespace", "pod"], 30),
+      { ...gauge("container_memory_working_set_bytes", ["namespace", "pod", "container"], 30), help: "Current working set of the container in bytes" },
+      counter("container_cpu_usage_seconds_total", ["namespace", "pod"], 30),
+    ]);
+    const r = findPanels(buildFinderIndex(cadvisor), "memory by namespace");
+    expect(r[0].title).toBe("Memory by namespace");
+    expect(r[0].expr).toContain("container_memory_working_set_bytes");
+    expect(r.some((c) => c.expr.includes("cpu"))).toBe(false);
+  });
+
   it("a split the metric lacks ranks it lower", () => {
     const r = findPanels(buildFinderIndex(CAT), "errors by route");
     const lines = r.findIndex((c) => c.title === "Error lines from level=error");

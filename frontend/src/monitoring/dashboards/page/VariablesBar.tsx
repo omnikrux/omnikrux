@@ -1,6 +1,6 @@
 // The variables bar: on a group, Projects first; then each variable as a button with its
 // selection, opening its values (radios, or checkboxes when several may be chosen).
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { escapeCloses } from "../../focus";
 import type { VarValue } from "../interpolate";
 import { closesOnLeave, POPUP, useCloseOutside } from "./popover";
@@ -101,6 +101,26 @@ function Picker({
     if (multi && values.length > 0 && !allChecksEach) onChange([values[0].value]);
   };
 
+  // One value: arrows only move between the values (a native radio group would pick on every
+  // arrow and close); Enter or Space picks the one with the keyboard and closes.
+  const onChoiceKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (multi || !(e.target instanceof HTMLInputElement)) return;
+    const radios = [...e.currentTarget.querySelectorAll<HTMLInputElement>("input")];
+    const at = radios.indexOf(e.target);
+    if (at < 0) return;
+    const to = (el: HTMLElement | null | undefined) => { e.preventDefault(); el?.focus({ preventScroll: true }); };
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") to(radios[Math.min(at + 1, radios.length - 1)]);
+    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+      to(at > 0 ? radios[at - 1] : popup.current?.querySelector<HTMLElement>("[data-values-filter]") ?? radios[0]);
+    } else if (e.key === "Home") to(radios[0]);
+    else if (e.key === "End") to(radios[radios.length - 1]);
+    else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (e.target.checked) close(true);
+      else e.target.click(); // its change picks it and closes
+    }
+  };
+
   const type = multi ? "checkbox" : "radio";
   const groupName = `${id}-choice`;
   // Nothing chosen and nothing to choose from: say it failed, never "None".
@@ -140,7 +160,7 @@ function Picker({
                 next.focus({ preventScroll: true });
               }} />
           )}
-          <div className={s.choices} data-choices="">
+          <div className={s.choices} data-choices="" onKeyDown={onChoiceKey}>
             {includeAll && (
               <label className={s.choice}>
                 <input type={type} name={groupName} checked={selected === "all"} onChange={toggleAll} />

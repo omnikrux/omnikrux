@@ -56,6 +56,16 @@ export function resolveTime(
   return { start, end };
 }
 
+/**
+ * The range as it is at `nowSeconds`: a relative one slides forward, one with an absolute start
+ * grows to now, an absolute window stays. Never moves back.
+ */
+export function rangeAtNow<T extends { start: number; end: number; pin?: "window" | "start" }>(range: T, nowSeconds: number): T {
+  const ahead = nowSeconds - range.end;
+  if (range.pin === "window" || !(ahead > 0)) return range;
+  return { ...range, start: range.pin === "start" ? range.start : range.start + ahead, end: nowSeconds };
+}
+
 /** What the custom form says before anything is typed, and when a time can't be read. */
 export const LOCAL_TIME_COPY = "Use now, now-6h, now-7d, or a local time like 2026-11-25 10:00.";
 
@@ -82,6 +92,21 @@ export function storedTime(text: string): string | null {
   if (t === "now" || REL_TIME.test(t) || validUtc(t)) return t;
   const local = parseLocal(t);
   return local === null ? null : new Date(local * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/**
+ * Why a typed From or To can't be read, said about what was typed (the formats hint stays above
+ * the fields, so this never repeats it); null when it can be read.
+ */
+export function timeProblem(text: string, field: "From" | "To"): string | null {
+  const t = text.trim();
+  if (storedTime(t) !== null) return null;
+  if (t === "") return `Type a ${field} time.`;
+  const quoted = `"${t.length > 40 ? `${t.slice(0, 40)}…` : t}"`;
+  if (/^now/i.test(t)) return `${quoted} isn't a time OmniKrux reads: after now, write a minus, a number and a unit (s, m, h, d or w), like now-6h.`;
+  if (LOCAL_TIME.test(t)) return `${quoted} isn't a real time: check the day, month, hour and minute.`;
+  if (/^[0-9]{4}-/.test(t)) return `${quoted} isn't a time OmniKrux reads: write the date, a space and the hour, like 2026-11-25 10:00.`;
+  return `${quoted} isn't a time OmniKrux reads.`;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

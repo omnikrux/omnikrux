@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import inspect, update
 
 from omnikrux.db import MIGRATIONS_DIR, init_db, make_engine
 from omnikrux.monitoring.dashboards.schema import validate_dashboard
@@ -16,6 +16,7 @@ from omnikrux.monitoring.dashboards.store import (
     UnknownVersion,
     VersionConflict,
 )
+from omnikrux.monitoring.models import DashboardRow
 from omnikrux.monitoring.projects.types import UnknownGroup, UnknownProject
 from omnikrux.monitoring.sources.types import NameTaken
 
@@ -156,6 +157,21 @@ async def test_restore_refuses_a_stale_base_or_an_unknown_version(stores, pid):
     assert (await stores.dashboards.get(d.id)).version == 2
 
 
+async def test_case_twins_from_before_the_rule_can_still_be_saved(stores, pid):
+    await stores.dashboards.create("project", pid, doc("Cluster health"))
+    twin = await stores.dashboards.create("project", pid, doc("Other"))
+    # Made before titles were compared without regard to case.
+    async with stores.dashboards._sessionmaker() as s, s.begin():
+        await s.execute(
+            update(DashboardRow).where(DashboardRow.id == twin.id).values(title="cluster HEALTH")
+        )
+    # Keeping its own title saves; another title in that case still clashes.
+    await stores.dashboards.save(twin.id, 1, doc("cluster HEALTH"))
+    with pytest.raises(NameTaken):
+        await stores.dashboards.save(twin.id, 2, doc("Cluster Health"))
+    await stores.dashboards.save(twin.id, 2, doc("Cluster health (old)"))
+
+
 async def test_titles_are_unique_per_owner(stores, pid):
     other = (await stores.projects.create("Billing", "custom", None)).id
     group = (await stores.groups.create("Production", [pid])).id
@@ -163,6 +179,10 @@ async def test_titles_are_unique_per_owner(stores, pid):
     with pytest.raises(NameTaken) as caught:
         await stores.dashboards.create("project", pid, doc("API latency"))
     assert str(caught.value) == 'A dashboard named "API latency" already exists. Pick another name.'
+    # Case and surrounding spaces don't make a new name; the message names the one that exists.
+    with pytest.raises(NameTaken) as caught:
+        await stores.dashboards.create("project", pid, doc(" api LATENCY "))
+    assert caught.value.name == "API latency"
     await stores.dashboards.create("project", other, doc("API latency"))
     await stores.dashboards.create("group", group, doc("API latency", owner_kind="group"))
 
@@ -179,6 +199,7 @@ async def test_titles_are_unique_per_owner(stores, pid):
 
     assert await stores.dashboards.unique_title("project", pid, "API latency") == "API latency (2)"
     assert await stores.dashboards.unique_title("project", pid, "Errors") == "Errors"
+    assert await stores.dashboards.unique_title("project", pid, "api LATENCY") == "api LATENCY (2)"
     await stores.dashboards.create("project", pid, doc("API latency (2)"))
     assert await stores.dashboards.unique_title("project", pid, "API latency") == "API latency (3)"
     assert await stores.dashboards.unique_title("group", group, "API latency") == "API latency (2)"

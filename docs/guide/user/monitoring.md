@@ -11,7 +11,7 @@ Open it from the left rail, or press `Alt 2`.
 - A **label filter** is how a project sees only its part of a source. It is a list of label matchers, for example `cluster="prod-east"` or `namespace="shop", team!="infra"`. OmniKrux adds the filter to every query a project makes, so one shared Prometheus or Loki can serve several projects without any of them seeing another's data. Two projects can use the same source with different filters.
 - A **group** combines projects you pick, so you can look at them together. The projects stay where they are, and a project can be in several groups.
 - An **alert rule** watches a query and tells you when it crosses a line. See [Alerts](#alerts).
-- A **dashboard** is a page of panels that run queries against a project's sources (or, for a group, against each of its projects). Every dashboard belongs to one project or one group, and its title is unique among that owner's dashboards. Dashboards are described in [Dashboards](#dashboards) below.
+- A **dashboard** is a page of panels that run queries against a project's sources (or, for a group, against each of its projects). Every dashboard belongs to one project or one group, and its title is unique among that owner's dashboards (letter case and spaces at either end don't make a new title). Dashboards are described in [Dashboards](#dashboards) below.
 
 ## Set up a project
 
@@ -96,7 +96,7 @@ The time range, auto-refresh, the variables and the open view belong to the work
 
 ### Variables and the Projects dropdown
 
-A dashboard can have variables, shown as buttons under the header such as **Namespace: All**. A variable's values are read from its source (through the project's filter) for the time range in use. Open one to choose a value, or several when it allows it (**All** is there when the variable includes it). With more than ten values a **Filter values** box appears. A variable can depend on the ones before it, for example a Pod list that follows the chosen namespaces. A value chosen earlier that no longer exists shows as "(not found)" until you change it.
+A dashboard can have variables, shown as buttons under the header such as **Namespace: All**. A variable's values are read from its source (through the project's filter) for the time range in use. Open one to choose a value, or several when it allows it (**All** is there when the variable includes it). In a one-value list the arrow keys move between the values; Enter or Space picks one and closes the list, and Esc closes it without a change. With more than ten values a **Filter values** box appears. A variable can depend on the ones before it, for example a Pod list that follows the chosen namespaces. A value chosen earlier that no longer exists shows as "(not found)" until you change it.
 
 Open **Variables** while editing to add, change, reorder or remove them without the JSON (see [Edit a dashboard](#edit-a-dashboard)). If a variable's values can't be read, the list says why. **Try again** appears when the read failed, and **Link one on …'s page** when the project has no source of that type.
 
@@ -147,7 +147,7 @@ Press **Edit** (or `e`). The header then says **Editing** and shows **Undo**, **
 
 - **Add:** the dashed **Add panel** tile (or `a`) opens a search where you type what you want to see; see [Adding panels](#adding-panels).
 - **Move and resize with the mouse:** drag a panel by its **⋮⋮** handle, and resize it from its corner. Other panels move out of the way, and Esc cancels a drag in progress.
-- **Move and resize with the keys:** click a panel, or Tab to one. The arrow keys move between panels. Shift with an arrow moves the panel one step, and Ctrl Shift with an arrow makes it narrower, wider, shorter or taller. A message announces each change.
+- **Move and resize with the keys:** click a panel, or Tab to one. The arrow keys move between panels. Shift with an arrow moves the panel one step, and Ctrl Shift with an arrow makes it narrower, wider, shorter or taller. A message announces each change, or why nothing changed: panels sit as high as they can, so one can't move down into empty space.
 - **Remove and duplicate:** a panel's **⋯** menu has **Settings**, **Duplicate** and **Remove** (Ctrl Del, Cmd Backspace on a Mac, removes it; `d` duplicates it as "{title} (copy)" under the original, without its alert). A removal says `Removed "{title}". Ctrl+Z brings it back.` with **Undo** for ten seconds.
 - **Undo:** **Undo** or Ctrl Z takes back the last change, one step at a time (up to fifty). Each add, remove, pick and choice is its own step: adding or removing a query, choosing a source, a chart type or option, a threshold or a colour, adding or removing an alert, a pick in the Alert tab, and the **Hide** checkbox. Typing in one field is one step per field (a query, a legend, a title, a description, **Min**, **Max**, a threshold value, **Lines**, **Columns**, an alert's name, threshold or message), and a pick in between starts a new step. What OmniKrux clears by itself (the contact points of an alert you hide) is never a step of its own. It is a draft edit like any other: **Discard** still throws all of it away. There is no redo.
 - **Variables:** **Variables** opens a dialog with a row for each variable (**Name**, **Label**, **Source**, **Label name**, **Match**, **Several values**, **Offer All**, move up and down, **Remove**), **Add variable**, **Apply** (Ctrl Enter) and **Cancel**. A variable a panel still uses can't be removed; the dialog names the panels. **Apply** is one undo step.
@@ -164,7 +164,7 @@ Charts redraw as you edit. A panel whose query you change morphs to the new data
 
 ### Adding panels
 
-**Add panel** (the dashed tile, or `a`) opens a search over what the owner's sources hold. Type plain words, such as `errors by route`, `p99 latency`, `crashes` or `api logs`, and the matching panels are listed as cards, best first, up to six. A word such as `cpu` lists the curated panels first; titles keep CPU, HTTP and the like in capitals, and a legend names its grouping labels instead of the query.
+**Add panel** (the dashed tile, or `a`) opens a search over what the owner's sources hold. Type plain words, such as `errors by route`, `p99 latency`, `crashes` or `api logs`, and the matching panels are listed as cards, best first, up to six. Every word you type must match; when nothing does, the search says so and Enter adds nothing (`Ctrl End` still reaches **Empty panel**). A word such as `cpu` lists the curated panels first; titles keep CPU, HTTP and the like in capitals, and a legend names its grouping labels instead of the query.
 
 - **What it matches.** The words are matched against metric names, their help text and their labels, and against log label values. Filler words ("show me the") are ignored. Related words count as the same thing, so `errors`, `failures` and `5xx` find alike, as do `latency` and `duration`, `restarts` and `crashes`, or `logs` and `lines`. `by route` splits a panel by that label, and `p50`, `p90`, `p95` or `p99` picks a latency percentile. It is fixed rules over names, help text and labels: no AI and no paid service is involved, and your words are never sent anywhere.
 - **What it writes.** A counter is shown as a rate per second, a histogram as a percentile and a gauge as it is. An error card for a request counter keeps the 5xx status codes, using the label that holds the status. Each card names its metric and kind, so you can see what it will run.
@@ -182,6 +182,7 @@ When you start editing a dashboard that has no panels (a new one, or one you emp
 - Pick a card with the mouse or Enter. It flies to its place in the grid and the card reads **Added**. The keyboard stays in the rail on the next suggestion, so a dashboard can be built with Enter alone.
 - `s` (or the **Suggestions** button) shows the rail and moves to the first suggestion not yet added.
 - **Hide suggestions** closes the rail for this edit. Esc on a suggestion goes back to **Add panel**.
+- A panel's settings take the rail's place while they are open, so the panel you edit stays in view; closing them brings the rail back.
 - When nothing in the sources fits, the rail says so and points to **Add panel**.
 
 ### Recommendations

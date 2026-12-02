@@ -76,6 +76,37 @@ describe("Dashboard variables", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Namespace: web" }));
   });
 
+  it("arrow keys move between single values without picking; Enter picks and runs once (R9)", async () => {
+    const user = userEvent.setup();
+    const { api, answer, view } = seed(undefined);
+    api.state.labelValues["p1|namespace"] = ["api", "web", "zoo"];
+    answer['kube_pod_restarts{namespace=~"api", pod=~".+"}'] = ok;
+    answer['kube_pod_restarts{namespace=~"zoo", pod=~".+"}'] = ok;
+    const { current } = renderMonitoringApp({ tabs: tabsWith(view) });
+    expect(await screen.findByText("chart 1")).toBeTruthy();
+    const before = batches(api).length;
+    await user.click(screen.getByRole("button", { name: "Namespace: api" }));
+    const list = screen.getByRole("group", { name: "Namespace" });
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(document.activeElement).toBe(within(list).getByRole("radio", { name: "zoo" }));
+    expect((within(list).getByRole("radio", { name: "api" }) as HTMLInputElement).checked).toBe(true);
+    expect(batches(api).length).toBe(before);
+    await user.keyboard("{ArrowUp}{ArrowDown}{Enter}");
+    expect(current().tabs[0].view).toMatchObject({ vars: { namespace: ["zoo"] } });
+    expect(screen.queryByRole("group", { name: "Namespace" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Namespace: zoo" }));
+    await waitFor(() => expect(batches(api).length).toBe(before + 1));
+    expect(batches(api).at(-1)![0].query).toBe('kube_pod_restarts{namespace=~"zoo", pod=~".+"}');
+
+    // Space picks too; Escape closes without a change.
+    await user.click(screen.getByRole("button", { name: "Namespace: zoo" }));
+    await user.keyboard("{ArrowUp}{Escape}");
+    expect(current().tabs[0].view).toMatchObject({ vars: { namespace: ["zoo"] } });
+    await user.click(screen.getByRole("button", { name: "Namespace: zoo" }));
+    await user.keyboard("{ArrowUp}{ArrowUp}[Space]");
+    expect(current().tabs[0].view).toMatchObject({ vars: { namespace: ["api"] } });
+  });
+
   it("a value that disappeared stays selected and says so", async () => {
     const user = userEvent.setup();
     const { api, answer, view } = seed({ namespace: ["gone"], pod: ["api-1", "api-9"] });

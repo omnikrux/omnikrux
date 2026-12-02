@@ -72,7 +72,10 @@ export function buildFinderIndex(catalog: OwnerCatalog): FinderIndex {
   for (const m of browseMetrics(catalog)) {
     const i = entries.length;
     entries.push({ metric: m, label: "", value: "", sourceId: m.sourceId, labels: m.labels });
-    for (const t of splitName(m.name)) push(tokens, t, i);
+    const parts = splitName(m.name);
+    for (const t of parts) push(tokens, t, i);
+    // Two-part words too, so a synonym like working_set finds container_memory_working_set_bytes.
+    for (let k = 1; k < parts.length; k++) push(tokens, `${parts[k - 1]}_${parts[k]}`, i);
     for (const l of m.labels) push(labels, l.toLowerCase(), i);
     if (m.help) for (const w of m.help.toLowerCase().split(/[^\p{L}\p{N}_]+/u)) if (w) push(help, w, i);
   }
@@ -130,21 +133,50 @@ export function findPanels(index: FinderIndex, text: string, limit = FINDER_MAX_
 
   const points = new Map<number, number>();
   const add = (i: number, n: number) => points.set(i, (points.get(i) ?? 0) + n);
-  for (const w of content) {
+  // Which typed words each entry's name, labels or help hold: every word must be accounted for.
+  const hits = new Map<number, Set<number>>();
+  const hit = (i: number, j: number) => { const h = hits.get(i); if (h) h.add(j); else hits.set(i, new Set([j])); };
+  for (const [j, w] of content.entries()) {
     const four = new Set<number>();
-    for (const x of expand(w)) for (const i of index.tokens.get(x) ?? []) four.add(i);
-    for (const i of four) add(i, 4);
+    const twice = new Set<number>();
+    for (const x of expand(w)) {
+      for (const i of index.tokens.get(x) ?? []) (four.has(i) ? twice : four).add(i);
+    }
+    for (const i of four) { add(i, 4); hit(i, j); }
+    // A name that says it two ways (memory and working_set) is more about it than one that says it once.
+    for (const i of twice) add(i, 1);
+    const inPrefix = new Set<number>();
     if (w.length >= 3) {
-      const two = new Set<number>();
       for (const tok of index.tokenList) {
         if (!tok.startsWith(w)) continue;
-        for (const i of index.tokens.get(tok)!) if (!four.has(i)) two.add(i);
+        for (const i of index.tokens.get(tok)!) if (!four.has(i)) inPrefix.add(i);
       }
-      for (const i of two) add(i, 2);
+      for (const i of inPrefix) { add(i, 2); hit(i, j); }
     }
-    for (const i of index.labels.get(w) ?? []) add(i, 2);
-    for (const i of index.help.get(w) ?? []) add(i, 1);
+    for (const i of index.labels.get(w) ?? []) { add(i, 2); hit(i, j); }
+    // Help is a fallback for a word the name lacks: it never lifts a name that already says it.
+    for (const i of index.help.get(w) ?? []) {
+      if (!four.has(i) && !inPrefix.has(i)) add(i, 1);
+      hit(i, j);
+    }
   }
+  // A word no name holds still counts where it names the kind of panel: "logs" for a stream's
+  // lines, "errors" for 5xx rates and error lines, "latency" for a timing histogram.
+  const inGroup = (group: readonly string[]) => (w: string) => [...expand(w)].some((x) => group.includes(x));
+  const isLog = inGroup(LOG_GROUP);
+  const isError = inGroup(ERROR_GROUP);
+  const isLatency = inGroup(LATENCY_GROUP);
+  const isVolume = (w: string) => w === "volume" || w === "count";
+  const NONE = () => false;
+  const accounted = (i: number, kind: Kind, timing: boolean) => {
+    const intent = kind === "lines" ? isLog
+      : kind === "volume" ? (w: string) => isLog(w) || isVolume(w)
+      : kind === "errors" ? (index.entries[i].metric ? isError : (w: string) => isError(w) || isLog(w))
+      : kind === "quantile" && timing ? isLatency
+      : NONE;
+    const h = hits.get(i);
+    return content.every((w, j) => h?.has(j) || intent(w));
+  };
   const withSplit = new Set<number>(splitWord === null ? [] : (index.labels.get(splitWord) ?? []));
   for (const i of withSplit) add(i, 4);
 
@@ -173,16 +205,17 @@ export function findPanels(index: FinderIndex, text: string, limit = FINDER_MAX_
     const base = p - (splitWord !== null && !withSplit.has(i) ? 3 : 0);
     const split = withSplit.has(i) ? (e.labels.find((l) => l.toLowerCase() === splitWord) ?? null) : null;
     const by = split === null ? "" : ` by ${split}`;
-    const put = (kind: Kind, bonus: number, title: string) =>
-      scored.push({ score: base + bonus, kind, series: e.metric?.series ?? 0, title, entry: e, split });
     const m = e.metric;
+    const timing = m !== null && /duration|latency|seconds/.test(m.name);
+    const put = (kind: Kind, bonus: number, title: string) => {
+      if (accounted(i, kind, timing)) scored.push({ score: base + bonus, kind, series: m?.series ?? 0, title, entry: e, split });
+    };
     if (m) {
       const t = humanTitle(m.name);
       if (m.kind === "counter") {
         put("rate", 0, `${t} per second${by}`);
         if (errorIntent && statusLabel(m) !== null) put("errors", 3, `${t} errors per second${by}`);
       } else if (m.kind === "histogram") {
-        const timing = /duration|latency|seconds/.test(m.name);
         put("quantile", latencyIntent && timing ? 3 : 0, `p${Math.round(quantile * 100)} ${t}${by}`);
       } else put("value", 0, `${t}${by}`);
     } else {

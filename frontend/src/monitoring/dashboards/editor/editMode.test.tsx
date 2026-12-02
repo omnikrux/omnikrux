@@ -110,6 +110,36 @@ describe("Edit mode", () => {
     expect(document.activeElement).toBe(tile("Requests"));
   });
 
+  it("a title another dashboard has in another case is refused, and the refusal goes once it changes (R11)", async () => {
+    const api = shop();
+    api.state.dashboards.d2 = seedDashboard("d2", SHOP, spec("Cluster health", []));
+    const { user } = await editing(api);
+    const field = screen.getByRole("textbox", { name: "Dashboard title" });
+    await user.clear(field);
+    await user.type(field, "cluster HEALTH");
+    const taken = 'A dashboard named "Cluster health" already exists. Pick another name.';
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getAllByText(taken)).toHaveLength(1);
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(puts(api)).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByText(taken)).toHaveLength(2));
+    // Changed: the field and the save's refusal both stop saying it.
+    await user.type(field, " 2");
+    expect(screen.queryByText(taken)).toBeNull();
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("a move that can't happen says why (R45)", async () => {
+    const { user } = await editing();
+    // Free space below, but panels sit as high as they can.
+    await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    expect(tile("Requests").getAttribute("aria-label")).toBe("Requests, 8 by 8, column 1, row 1");
+    expect(await screen.findByText(/^"Requests" can't move down into empty space: panels sit as high as they can\./)).toBeTruthy();
+    await user.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+    expect(await screen.findByText('"Requests" is already at the left edge.')).toBeTruthy();
+    expect(document.activeElement).toBe(tile("Requests"));
+  });
+
   it("Ctrl+Shift+Right widens the panel", async () => {
     const { user } = await editing();
     await user.keyboard("{Control>}{Shift>}{ArrowRight}{/Shift}{/Control}");
@@ -221,8 +251,8 @@ describe("Edit mode", () => {
 
     await user.click(screen.getByRole("button", { name: "Review differences" }));
     const dialog = screen.getByRole("dialog", { name: "Saved version 2 and your draft" });
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Save over it" }));
-    expect(within(dialog).getByRole("button", { name: "Keep editing" })).toBeTruthy();
+    // The keyboard starts on Keep editing: Enter there never overwrites the other save (R14).
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep editing" }));
     expect(within(dialog).getByText("Saved version 2")).toBeTruthy();
     expect(within(dialog).getByText("Your draft")).toBeTruthy();
     expect((await within(dialog).findByTestId("diff-before")).textContent).toContain("Errors (theirs)");
