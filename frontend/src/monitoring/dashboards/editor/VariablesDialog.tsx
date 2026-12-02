@@ -236,7 +236,8 @@ export function VariablesDialog({ draft, ownerKind, owner, onApply, onCancel, re
                     </div>
                   );
                 })}
-                <div className={s.field}>
+                {/* The whole row: a source's name with its cluster runs long, and a cut one can't be told apart. */}
+                <div className={`${s.field} ${s.wide}`}>
                   <label htmlFor={`${id}-${r.key}-source`} className={s.fieldLabel}>Source</label>
                   <select id={`${id}-${r.key}-source`} className={s.input} value={value} aria-invalid={shown(i, "source") ? true : undefined}
                     aria-describedby={shown(i, "source") ? `${id}-${r.key}-source-p` : undefined}
