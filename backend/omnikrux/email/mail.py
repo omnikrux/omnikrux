@@ -1,0 +1,135 @@
+"""Reading one message and changing messages: the parts that go to the provider live."""
+
+import asyncio
+import re
+from dataclasses import asdict
+from email import policy
+from email.message import EmailMessage
+from email.parser import BytesParser
+from types import SimpleNamespace
+from urllib.parse import quote
+
+from sqlalchemy import delete, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from omnikrux.email.models import HeaderRow
+from omnikrux.email.providers import Header
+from omnikrux.email.safehtml import safe_html
+
+
+def parse(raw: bytes) -> EmailMessage:
+    return BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[return-value]
+
+
+def parts_of(msg: EmailMessage) -> list[EmailMessage]:
+    """Every leaf part, numbered by position: the number in `/parts/{n}` is index + 1."""
+    return [p for p in msg.walk() if not p.is_multipart()]
+
+
+def cids_of(parts: list[EmailMessage]) -> dict[str, int]:
+    out = {}
+    for number, part in enumerate(parts, 1):
+        cid = str(part.get("Content-ID") or "").strip("<> ")
+        if cid:
+            out[cid] = number
+    return out
+
+
+def addresses(msg: EmailMessage, name: str) -> list[str]:
+    try:
+        header = msg[name]
+        return [a.addr_spec for a in header.addresses] if header else []
+    except Exception:  # noqa: BLE001 (a malformed header is shown as empty, not as an error)
+        return []
+
+
+def sender(msg: EmailMessage) -> tuple[str, str]:
+    try:
+        first = msg["From"].addresses[0]
+        return first.display_name, first.addr_spec
+    except Exception:  # noqa: BLE001
+        return "", ""
+
+
+def text_of(part: EmailMessage | None) -> str:
+    if part is None:
+        return ""
+    try:
+        return part.get_content()
+    except Exception:  # noqa: BLE001 (an unknown charset: show what decodes)
+        return part.get_payload(decode=True).decode("utf-8", "replace")
+
+
+def read_message(raw: bytes, *, account_id: str, message_id: str, allow_images: bool) -> dict:
+    msg = parse(raw)
+    parts = parts_of(msg)
+    html_part = msg.get_body(("html",))
+    text_part = msg.get_body(("plain",))
+    body_parts = {id(html_part), id(text_part)}
+    path = f"/api/email/messages/{quote(account_id, safe='')}/{quote(message_id, safe='')}"
+    html = text_of(html_part)
+    cids = cids_of(parts)
+    safe = safe_html(html, message_path=path, allow_images=allow_images, cids=cids)
+    attachments = []
+    for number, part in enumerate(parts, 1):
+        if id(part) in body_parts or part.get_content_type() == "text/calendar":
+            continue
+        cid = str(part.get("Content-ID") or "").strip("<> ")
+        if cid and re.search(rf"cid:\s*<?{re.escape(cid)}", html, re.IGNORECASE):
+            continue  # an inline picture, not a file
+        if part.get_filename() or part.get_content_disposition() == "attachment":
+            payload = part.get_payload(decode=True) or b""
+            attachments.append(
+                {
+                    "part": number,
+                    "filename": part.get_filename() or "attachment",
+                    "size": len(payload),
+                    "content_type": part.get_content_type(),
+                }
+            )
+    name, address = sender(msg)
+    try:
+        sent_at = msg["Date"].datetime.isoformat() if msg["Date"] else None
+    except Exception:  # noqa: BLE001
+        sent_at = None
+    return {
+        "message_id": message_id,
+        "from_name": name,
+        "from_addr": address,
+        "to": addresses(msg, "To"),
+        "cc": addresses(msg, "Cc"),
+        "sent_at": sent_at,
+        "html": safe.html if html_part is not None else None,
+        "text": text_of(text_part) if text_part is not None else None,
+        "blocked_images": safe.blocked_images,
+        "attachments": attachments,
+        "invite": None,
+    }
+
+
+def part_of(raw: bytes, number: int) -> EmailMessage | None:
+    parts = parts_of(parse(raw))
+    return parts[number - 1] if 1 <= number <= len(parts) else None
+
+
+def as_row(account_id: str, header: Header) -> SimpleNamespace:
+    """A search hit shaped like a cache row, so one grouping serves both."""
+    return SimpleNamespace(**asdict(header), account_id=account_id, back_at=None)
+
+
+async def update_cache(
+    sessions: async_sessionmaker, account_id: str, message_ids: list[str], **values
+) -> None:
+    where = (HeaderRow.account_id == account_id, HeaderRow.message_id.in_(message_ids))
+    async with sessions() as session, session.begin():
+        if values:
+            await session.execute(update(HeaderRow).where(*where).values(**values))
+        else:  # moved or deleted: the next sync lists them where they went
+            await session.execute(delete(HeaderRow).where(*where))
+
+
+async def gather_limited(coros: list, timeout: float) -> list:
+    async def one(coro):
+        return await asyncio.wait_for(coro, timeout)
+
+    return await asyncio.gather(*[one(c) for c in coros], return_exceptions=True)

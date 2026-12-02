@@ -27,6 +27,7 @@ class FakeHub:
         self.audit_finishes: list[tuple[int, dict]] = []
         self.heartbeats: list[dict] = []
         self.down = False
+        self.audit_refuses = False
         self.url = ""
         self.app = self._build()
 
@@ -63,6 +64,8 @@ class FakeHub:
 
         @app.post("/internal/audit")
         async def audit(body: dict) -> dict:
+            if fake.audit_refuses:
+                raise HTTPException(500, {"reason": "disk full"})
             fake.audits.append(body)
             return {"id": len(fake.audits)}
 

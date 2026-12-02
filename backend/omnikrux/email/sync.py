@@ -210,6 +210,22 @@ class Sync:
             if not changes.more:
                 break
 
+    async def use(self, account_id: str, work, need="mail.read"):
+        """Run `work(provider)` with a provider for the account; one retry with a fresh token
+        when an OAuth token is refused."""
+        for attempt in (1, 2):
+            creds = await self.accounts.creds(account_id, need)
+            provider = provider_for(creds, self.endpoints, self._http)
+            try:
+                return await work(provider)
+            except ProviderError as error:
+                if error.code == "auth_failed" and creds["kind"] == "oauth" and attempt == 1:
+                    self.accounts.reject(account_id)
+                    continue
+                raise
+            finally:
+                await provider.close()
+
     async def older(self, account_id: str, folder: Folder, before: datetime) -> int:
         creds = await self.accounts.creds(account_id, "mail.read")
         provider = provider_for(creds, self.endpoints, self._http)

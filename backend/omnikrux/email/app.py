@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 from omnikrux.appkit import (
     AppIdentity,
@@ -21,7 +21,8 @@ from omnikrux.appkit import (
 )
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import EMAIL_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.email.providers import DEFAULT_ENDPOINTS, Endpoints
+from omnikrux.email.accounts import AccountProblem
+from omnikrux.email.providers import DEFAULT_ENDPOINTS, Endpoints, ProviderError
 from omnikrux.email.router import router as email_router
 
 EMAIL_VERSION = "0.1.0"
@@ -44,6 +45,20 @@ async def forget(account_id: str, request: Request) -> Response:
     for part in state.forgetters:
         await part(account_id)
     return Response(status_code=204)
+
+
+def failure(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse({"detail": {"code": code, "message": message}}, status_code=status)
+
+
+async def provider_failed(request: Request, error: ProviderError) -> JSONResponse:
+    code = "provider_unreachable" if error.code == "unreachable" else error.code
+    return failure(404 if error.code == "not_found" else 502, code, error.message)
+
+
+async def account_failed(request: Request, error: AccountProblem) -> JSONResponse:
+    status = {"sign_in_expired": 409, "need_not_granted": 403, "account_not_found": 404}
+    return failure(status.get(error.code, 502), error.code, error.message)
 
 
 def create_app(
@@ -90,6 +105,8 @@ def create_app(
 
     app = FastAPI(title="OmniKrux Email", lifespan=lifespan)
     app.state.settings = settings
+    app.add_exception_handler(ProviderError, provider_failed)
+    app.add_exception_handler(AccountProblem, account_failed)
     secure_app(app, settings)
     app.include_router(internal)
     app.include_router(email_router)
