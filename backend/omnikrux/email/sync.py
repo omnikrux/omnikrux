@@ -215,7 +215,14 @@ class Sync:
         when an OAuth token is refused."""
         for attempt in (1, 2):
             creds = await self.accounts.creds(account_id, need)
-            provider = provider_for(creds, self.endpoints, self._http)
+            calendar_token = None
+            if need == "calendar" and creds.get("provider") == "google":
+                # Google lends a separate token per service: mail for the adapter, this for events
+                calendar_token = creds["access_token"]
+                creds = await self.accounts.creds(account_id, "mail.read")
+            provider = provider_for(
+                creds, self.endpoints, self._http, calendar_token=calendar_token
+            )
             try:
                 return await work(provider)
             except ProviderError as error:

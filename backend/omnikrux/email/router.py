@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
-from omnikrux.email import audit, compose, mail, templates
+from omnikrux.email import audit, compose, invites, mail, templates
 from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.jobs import TimeInPast
 from omnikrux.email.models import (
@@ -327,12 +327,15 @@ async def thread(
         return raws, unread
 
     raws, marked = await state.sync.use(account_id, read)
+    own = await address_of(request, account_id)
     if marked:
         await mail.update_cache(state.sessionmaker, account_id, marked, unread=False)
     return {
         "subject": subject,
         "messages": [
-            mail.read_message(raw, account_id=account_id, message_id=m, allow_images=images == m)
+            mail.read_message(
+                raw, account_id=account_id, message_id=m, allow_images=images == m, own_addr=own
+            )
             for m, raw in zip(message_ids, raws, strict=True)
         ],
     }
@@ -694,3 +697,53 @@ async def send_now(job_id: int, request: Request) -> Response:
 async def discard(job_id: int, request: Request) -> Response:
     await request.app.state.jobs.discard(job_id)
     return Response(status_code=204)
+
+
+class AnswerIn(BaseModel):
+    answer: invites.Answer
+
+
+@router.post("/invites/{account_id}/{message_id:path}")
+async def answer_invite(account_id: str, message_id: str, body: AnswerIn, request: Request) -> dict:
+    state = request.app.state
+    account = next((a for a in await hub_accounts(request) if a["id"] == account_id), None)
+    if account is None:
+        raise fail(404, "account_not_found", "This account is no longer in OmniKrux.")
+    if account["provider"] != "imap" and "calendar" in account["missing"]:
+        raise fail(
+            403,
+            "need_not_granted",
+            "Sign in again in Settings to let Email answer invitations from this account.",
+        )
+    raw = await state.sync.use(account_id, lambda p: p.raw(message_id))
+    message = mail.parse(raw)
+    invite = invites.read_invite(message, account["address"])
+    if invite is None:
+        raise fail(404, "not_found", "That message has no invitation to answer.")
+    record = await audit.begin(
+        request,
+        "invite_answer",
+        "invite",
+        None,
+        {"account": account["address"], "answer": body.answer},
+    )
+    try:
+        if account["provider"] == "imap":
+            reply = invites.reply_message(
+                invites.calendar_bytes(message), account["address"], body.answer, invite
+            )
+            await invites.send_reply(state, account_id, reply)
+        else:
+            await state.sync.use(
+                account_id,
+                lambda p: p.rsvp(message_id, invite["uid"], body.answer),
+                need="calendar",
+            )
+    except MailSendError as error:
+        await audit.finish(request, record, False, error.message)
+        raise fail(502, error.code, error.message) from None
+    except BaseException as error:
+        await audit.finish(request, record, False, getattr(error, "message", None))
+        raise
+    await audit.finish(request, record, True)
+    return {"answer": invites.DONE[body.answer]}

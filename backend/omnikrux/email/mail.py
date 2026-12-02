@@ -12,6 +12,7 @@ from urllib.parse import quote
 from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from omnikrux.email.invites import read_invite
 from omnikrux.email.models import HeaderRow
 from omnikrux.email.providers import Header
 from omnikrux.email.safehtml import safe_html
@@ -60,7 +61,9 @@ def text_of(part: EmailMessage | None) -> str:
         return part.get_payload(decode=True).decode("utf-8", "replace")
 
 
-def read_message(raw: bytes, *, account_id: str, message_id: str, allow_images: bool) -> dict:
+def read_message(
+    raw: bytes, *, account_id: str, message_id: str, allow_images: bool, own_addr: str = ""
+) -> dict:
     msg = parse(raw)
     parts = parts_of(msg)
     html_part = msg.get_body(("html",))
@@ -103,7 +106,7 @@ def read_message(raw: bytes, *, account_id: str, message_id: str, allow_images: 
         "text": text_of(text_part) if text_part is not None else None,
         "blocked_images": safe.blocked_images,
         "attachments": attachments,
-        "invite": None,
+        "invite": read_invite(msg, own_addr),
     }
 
 
