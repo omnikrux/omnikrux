@@ -119,6 +119,27 @@ describe("Live editing", () => {
     expect(batches(api)).toHaveLength(before + 1);
   });
 
+  it("an edited query runs over the window as it is now, not the one from when the page opened (R40)", async () => {
+    const { api } = await openSettings();
+    const field = within(settings()).getByRole("textbox", { name: "Query A" });
+    const opened = (batches(api).at(-1)!.queries[0] as { end: number }).end;
+    const before = batches(api).length;
+    // Eight minutes later, with auto refresh off.
+    const later = Date.now() + 8 * 60_000;
+    const spy = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      fireEvent.change(field, { target: { value: "upx" } });
+      fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+      await waitFor(() => expect(batches(api)).toHaveLength(before + 1));
+    } finally {
+      spy.mockRestore();
+    }
+    const sent = batches(api)[before].queries[0] as { query: string; start: number; end: number };
+    expect(sent.query).toBe("upx");
+    expect(sent.end).toBeGreaterThan(opened + 7 * 60);
+    expect(sent.end - sent.start).toBeGreaterThan(5 * 3600);
+  });
+
   it("option changes redraw without a query", async () => {
     const { user, api } = await openSettings();
     await user.click(within(settings()).getByRole("tab", { name: "Options" }));

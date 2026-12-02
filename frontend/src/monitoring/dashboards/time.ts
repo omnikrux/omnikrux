@@ -56,6 +56,16 @@ export function resolveTime(
   return { start, end };
 }
 
+/**
+ * The range as it is at `nowSeconds`: a relative one slides forward, one with an absolute start
+ * grows to now, an absolute window stays. Never moves back.
+ */
+export function rangeAtNow<T extends { start: number; end: number; pin?: "window" | "start" }>(range: T, nowSeconds: number): T {
+  const ahead = nowSeconds - range.end;
+  if (range.pin === "window" || !(ahead > 0)) return range;
+  return { ...range, start: range.pin === "start" ? range.start : range.start + ahead, end: nowSeconds };
+}
+
 /** What the custom form says before anything is typed, and when a time can't be read. */
 export const LOCAL_TIME_COPY = "Use now, now-6h, now-7d, or a local time like 2026-11-25 10:00.";
 
