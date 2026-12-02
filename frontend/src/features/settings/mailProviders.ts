@@ -83,7 +83,7 @@ export const PROVIDERS: MailProvider[] = [
   },
   {
     id: "zoho", name: "Zoho Mail", letter: "Z", example: "you@zoho.com",
-    domains: ["zoho.com", "zohomail.com"], mx: ["zoho.com", "zoho.eu", "zoho.in"],
+    domains: ["zoho.com", "zohomail.com"], mx: ["zoho.com"],
     imap: ep("imap.zoho.com", 993), smtp: ep("smtp.zoho.com", 465), caldav: "https://calendar.zoho.com/",
     guide: {
       title: "Zoho needs IMAP turned on and an app password",

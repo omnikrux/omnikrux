@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   addPasswordAccount, getCertFingerprint, testPasswordAccount, words,
   type Account, type Endpoint, type PasswordBody, type Security, type TestResult,
 } from "./api/hubAccounts";
-import type { MailProvider } from "./mailProviders";
+import { domainOf, type MailProvider } from "./mailProviders";
 import s from "./HubSettings.module.css";
 
 export const MICROSOFT_WORDS = "Microsoft accounts sign in with Microsoft.";
@@ -46,8 +46,8 @@ function lines(r: TestResult): { text: string; ok: boolean }[] {
  * IMAP and SMTP (mail) or CalDAV (calendar) with an app password. `provider` is a named provider: its servers are
  * filled in and hidden, and mail plus calendar connect with one save. `prefill` is an account being fixed: the password stays empty.
  */
-export function PasswordAccountForm({ mode, prefill, provider, address: first, onDone }: {
-  mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string; onDone: (a: Account) => void;
+export function PasswordAccountForm({ mode, prefill, provider, address: first, onSaved, onDone }: {
+  mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string; onSaved?: () => void; onDone: (a: Account) => void;
 }) {
   const srv = prefill?.server;
   const [address, setAddress] = useState(prefill?.address ?? first ?? "");
@@ -63,15 +63,16 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
   const [print, setPrint] = useState<string | null>(null); // Bridge: the certificate shown, then confirmed
   const [confirmed, setConfirmed] = useState(false);
   const [mailSaved, setMailSaved] = useState<Account | null>(null);
+  const run = useRef(0); // a Test answer that arrives after a field changed is for old values: dropped
   const bridge = !!provider?.bridge;
   const microsoft = mode === "imap" && (isMicrosoft(imap.host) || isMicrosoft(smtp.host));
   const cal = provider?.caldav;
-  const signIn = provider?.username === "local" ? address.split("@")[0] : (username || address);
+  const signIn = provider?.username === "local" && provider.domains.includes(domainOf(address) ?? "") ? address.split("@")[0] : (username || address);
 
   const base = () => ({ address: address.trim(), ...(name.trim() ? { name: name.trim() } : {}), username: signIn.trim(), password });
   const mailBody = (): PasswordBody => ({ provider: "imap", ...base(), imap, smtp, ...(bridge && print ? { cert_sha256: print } : {}) });
   const calBody = (u: string): PasswordBody => ({ provider: "caldav", ...base(), caldav: { url: u.trim() } });
-  const changed = () => { setError(null); setTested(null); };
+  const changed = () => { run.current++; setError(null); setTested(null); setMailSaved(null); };
   const moved = (set: (e: Endpoint) => void) => (e: Endpoint) => { set(e); setPrint(null); setConfirmed(false); };
 
   async function show() {
@@ -80,10 +81,11 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
   }
   async function test() {
     setError(null); setBusy(true);
+    const mine = ++run.current;
     try {
       const mail = mode === "imap" ? await testPasswordAccount(mailBody()) : {};
       const calendar = mode === "caldav" ? await testPasswordAccount(calBody(url)) : cal ? await testPasswordAccount(calBody(cal)) : {};
-      setTested({ ...mail, ...calendar });
+      if (mine === run.current) setTested({ ...mail, ...calendar });
     } catch (err) { setError(words(err)); } finally { setBusy(false); }
   }
   async function submit(e: React.FormEvent) {
@@ -93,6 +95,7 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
       if (mode === "caldav") return onDone(await addPasswordAccount(calBody(url)));
       const mail = mailSaved ?? await addPasswordAccount(mailBody());
       setMailSaved(mail);
+      onSaved?.();
       if (cal) {
         try { await addPasswordAccount(calBody(cal)); } catch (err) { setError(`Mail is connected. The calendar did not connect: ${words(err)}`); return; }
       }

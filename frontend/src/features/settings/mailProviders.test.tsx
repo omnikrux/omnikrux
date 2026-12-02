@@ -127,3 +127,27 @@ it("the calendar failing after mail connected says so and retries only the calen
   await waitFor(() => expect(calls(f, "POST /accounts/password")).toHaveLength(3));
   expect(body(f, "POST /accounts/password", 2).provider).toBe("caldav");
 });
+
+it("a half-saved account refreshes the list at once, and editing after a partial failure saves the mail again", async () => {
+  let n = 0;
+  const f = fakeHub({ ...base, "POST /accounts/password": (b: object) => (++n === 2 ? refusal(422, "auth_failed", "The server refused the user name or password.") : saved(b)) });
+  const { user, picker } = await open();
+  await user.click(picker.getByRole("button", { name: /^iCloud/ }));
+  const form = within(await screen.findByRole("dialog", { name: "iCloud" }));
+  await user.type(form.getByLabelText(/^Email address/), "ana@icloud.com");
+  await user.type(form.getByLabelText("App password"), "abcd");
+  const before = calls(f, "GET /accounts").length;
+  await user.click(form.getByRole("button", { name: "Connect account" }));
+  await form.findByRole("alert");
+  await waitFor(() => expect(calls(f, "GET /accounts").length).toBeGreaterThan(before));
+  await user.type(form.getByLabelText("App password"), "x");
+  await user.click(form.getByRole("button", { name: "Connect account" }));
+  await waitFor(() => expect(calls(f, "POST /accounts/password")).toHaveLength(4));
+  expect(body(f, "POST /accounts/password", 2).provider).toBe("imap");
+});
+
+it("Yandex signs in with the part before the @ only for its own domains", () => {
+  const yandex = PROVIDERS.find(p => p.id === "yandex")!;
+  expect(yandex.domains).toContain("yandex.com");
+  expect(yandex.username).toBe("local");
+});

@@ -62,7 +62,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   const root = useRef<HTMLDivElement>(null);
   const hub = useHubApps();
   const [asked, setAsked] = useState<SettingsTab>(tab ?? tabOf(section));
-  const dirty = useRef(false);
+  const dirty = useRef<Element | null>(null); // the open panel that has input in it
   const installed = hub.data?.apps.map(a => a.id);
   // Until the hub's list is known the asked-for tab is trusted; after it, an app that is not installed has no tab.
   const tabs: SettingsTab[] = ["general", ...SETTINGS_TABS.filter(t => installed ? installed.includes(t) : t === asked)];
@@ -83,17 +83,17 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  // shortcut: "typed in a form" is any edit made inside an open panel; a form-by-form check is not worth it yet.
+  // shortcut: "typed in a form" is any edit made inside an open panel, and the Back button is not guarded; a form-by-form check is not worth it yet.
   useEffect(() => {
-    const note = (e: Event) => { if ((e.target as Element | null)?.closest?.('[role="dialog"]')) dirty.current = true; };
+    const note = (e: Event) => { const d = (e.target as Element | null)?.closest?.('[role="dialog"]'); if (d) dirty.current = d; };
     document.addEventListener("input", note);
     return () => document.removeEventListener("input", note);
   }, []);
 
   function go(next: SettingsTab, section?: "mail-accounts" | "channels") {
     if (next !== current) {
-      if (dirty.current && document.querySelector('[role="dialog"]') && !window.confirm(LEAVE)) return;
-      dirty.current = false;
+      if (dirty.current && document.contains(dirty.current) && !window.confirm(LEAVE)) return;
+      dirty.current = null;
       try { history.pushState(history.state, "", settingsHash(next)); } catch { /* throttled: the tab still switches */ }
       setAsked(next);
     }

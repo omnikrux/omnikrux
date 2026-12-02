@@ -185,7 +185,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     {list && list.length > 0 && <ul className={s.cards} aria-label="Mail and calendar accounts">
       {list.map(a => <Card key={a.id} account={a} now={now} focus={ret?.connected === a.id}
         onSignIn={() => a.provider === "microsoft" || a.provider === "google" ? void signIn(a.provider, a.id) : void reconnect(a)}
-        onEdit={() => show({ kind: "password", mode: a.provider === "caldav" ? "caldav" : "imap", prefill: a })}
+        onEdit={() => show({ kind: "password", mode: a.provider === "caldav" ? "caldav" : "imap", prefill: a, provider: a.server?.pinned ? PROVIDERS.find(p => p.bridge) : undefined })}
         onRemove={() => setRemoving(a)} onRenamed={() => void refresh()} />)}
     </ul>}
 
@@ -209,7 +209,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
         : <p className={s.err} role="alert">{oauth.isError ? words(oauth.error) : "Loading the setup guide…"}</p>}
     </Drawer>}
     {panel?.kind === "password" && <Drawer title={panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
-      <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} onDone={() => { setPanel(null); void refresh(); }} />
+      <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} onSaved={() => void refresh()} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
     {removing && <RemoveDialog account={removing} onClose={() => setRemoving(null)} onRemoved={r => { setOutcome(r); void refresh(); }} />}
   </section>;
