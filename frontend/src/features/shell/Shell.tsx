@@ -120,13 +120,14 @@ export function Shell() {
     setTarget((old) => value ? { id, value } : old?.id === id ? null : old);
   }, []);
 
-  const focusView = useCallback(() => {
+  const focusView = useCallback((stepped = false) => {
     const before = document.activeElement;
     if (isEditable(before)) return;
     requestAnimationFrame(() => {
       const target = document.activeElement;
-      // A pane may claim focus as it mounts. Fall back when the prior target was removed.
-      if (target === before || target === document.body) main.current?.focus({ preventScroll: true });
+      // A pane may claim focus as it mounts. Fall back when the prior target was removed, and after
+      // Back or Forward when a field claimed it: the next Alt+Left or Alt+Right must still work.
+      if (target === before || target === document.body || (stepped && isEditable(target))) main.current?.focus({ preventScroll: true });
     });
   }, []);
   // A page load starts like an app switch: the keyboard goes to the workspace unless a
@@ -235,6 +236,7 @@ export function Shell() {
       // Monitoring's own tabs while it is shown; the Kubernetes tabs stay as they are.
       // A held key leaves the keyboard where it is: the app's leave dialog takes it.
       let held: boolean;
+      const stepped = pressed("back", e) || pressed("forward", e);
       if (pressed("newTab", e)) held = dispatchMonitoring({ type: "newTab" });
       else if (pressed("closeTab", e)) held = dispatchMonitoring({ type: "closeTab", id: ws.monitoring.active });
       else if (pressed("nextTab", e)) held = dispatchMonitoring({ type: "nextTab" });
@@ -243,7 +245,7 @@ export function Shell() {
       else if (pressed("forward", e)) held = history.stepMonitoring(ws.monitoring.active, "forward");
       else return;
       e.preventDefault();
-      if (!held) focusView();
+      if (!held) focusView(stepped);
       return;
     }
     if (!kube) return;

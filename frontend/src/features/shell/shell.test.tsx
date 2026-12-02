@@ -62,11 +62,18 @@ vi.mock("../../monitoring/MonitoringApp", async () => {
     }, []);
     return h("input", { id: "probe-find", "aria-label": "Find anything" });
   };
+  // A page whose search field takes the keyboard as it appears (as Monitoring Home's does).
+  const SearchPage = () => {
+    useEffect(() => { document.getElementById("probe-search")?.focus(); }, []);
+    return h("input", { id: "probe-search", "aria-label": "Search sources" });
+  };
   return {
     default: ({ nav, tabs, dispatchTabs }: MonitoringAppProps) => h("section", null,
       h(FindProbe),
       h("h1", null, "Monitoring"),
       h("p", { "data-testid": "monitoring-view" }, JSON.stringify(nav.view)),
+      nav.view.page === "sources" && h(SearchPage),
+      h("button", { type: "button", onClick: () => nav.navigate({ page: "sources" }, "push") }, "Open sources"),
       h("button", { type: "button", onClick: () => nav.navigate({ page: "project", id: "p1" }, "push") }, "Open project p1"),
       h("button", { type: "button", onClick: () => nav.navigate(() => ({ page: "group", id: "g1" }), "push") }, "Open group g1"),
       h("button", { type: "button", onClick: () => nav.navigate({ page: "dashboard", id: "d1", tab: "dashboard", time: { from: "now-1h", to: "now" } }, "push") }, "Open dashboard d1"),
@@ -177,6 +184,20 @@ it("Alt+T and Alt+W manage Monitoring tabs while Monitoring is shown", async () 
   await waitFor(() => expect(document.activeElement).not.toBe(document.body));
   fireEvent.keyDown(document.body, { key: "1", code: "Digit1", altKey: true });
   expect(within(screen.getByRole("tablist", { name: "Kubernetes tabs" })).getAllByRole("tab")).toHaveLength(1);
+});
+it("Alt+Right works right after Alt+Left lands on a page whose field takes the keyboard", async () => {
+  renderShell();
+  fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
+  await screen.findByRole("heading", { name: "Monitoring" });
+  fireEvent.click(screen.getByRole("button", { name: "Open sources" }));
+  await waitFor(() => expect(document.activeElement?.id).toBe("probe-search"));
+  fireEvent.click(screen.getByRole("button", { name: "Open project p1" }));
+  fireEvent.keyDown(document.body, { key: "ArrowLeft", code: "ArrowLeft", altKey: true });
+  expect(monitoringView()).toEqual({ page: "sources" });
+  // Back leaves the keyboard on the workspace, not in the field, so the next key still steps.
+  await waitFor(() => expect(document.activeElement?.tagName).toBe("MAIN"));
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowRight", code: "ArrowRight", altKey: true });
+  expect(monitoringView()).toEqual({ page: "project", id: "p1" });
 });
 it("Back in Kubernetes is unaffected by Monitoring navigation", async () => {
   renderShell();

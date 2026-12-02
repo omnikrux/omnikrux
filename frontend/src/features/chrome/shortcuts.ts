@@ -143,7 +143,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "layout", scope: "dock", keys: ["Ctrl \\"], match: ["\\"], code: ["Backslash"], ctrl: true, label: "Switch the bottom dock between one pane and side by side" },
   // In the Monitoring app; the "?" sheet lists them only there.
   // Ctrl K comes here too while Monitoring is shown (Shell sends it to Monitoring's Find).
-  { id: "monitoringFind", scope: "monitoring", keys: ["/", "Ctrl K"], macKeys: ["/", "⌘ K"], match: ["/"], label: "Find a project, group or source" },
+  { id: "monitoringFind", scope: "monitoring", keys: ["/", "Ctrl K"], macKeys: ["/", "⌘ K"], match: ["/"], label: "Find a project, group, source, dashboard or ready-made view" },
   { id: "monitoringTree", scope: "monitoring", keys: ["↑ ↓", "← →", "Enter"], label: "In the sidebar: move, close or open a group, open the item" },
   { id: "monitoringNewDashboard", scope: "monitoring", keys: ["N"], match: ["n", "N"], label: "New dashboard" },
   { id: "monitoringImport", scope: "monitoring", keys: ["I"], match: ["i", "I"], label: "Import dashboards" },

@@ -104,7 +104,15 @@
 .groups {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  /* A wide group leaves no hole: the next one fills it. */
+  grid-auto-flow: dense;
   gap: 18px 24px;
+}
+
+@media (min-width: 560px) {
+  .wide {
+    grid-column: span 2;
+  }
 }
 
 .groupTitle {
