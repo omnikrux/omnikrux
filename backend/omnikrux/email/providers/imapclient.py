@@ -8,6 +8,8 @@ import re
 import ssl
 from dataclasses import dataclass, field
 
+from omnikrux import tlspin
+
 TIMEOUT = 30.0
 LITERAL_TIMEOUT = 120.0
 IDLE_REFRESH = 25 * 60.0
@@ -97,8 +99,8 @@ def uid_set(uids: list[int]) -> str:
 
 
 class ImapConnection:
-    def __init__(self, host: str, port: int, security: str) -> None:
-        self._host, self._port, self._security = host, port, security
+    def __init__(self, host: str, port: int, security: str, pin: str | None = None) -> None:
+        self._host, self._port, self._security, self._pin = host, port, security, pin
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._n = 0
@@ -106,7 +108,7 @@ class ImapConnection:
         self.lock = asyncio.Lock()
 
     async def open(self, username: str, password: str) -> None:
-        context = ssl.create_default_context()
+        context = tlspin.context(self._pin)
         try:
             self._reader, self._writer = await asyncio.wait_for(
                 asyncio.open_connection(
@@ -123,6 +125,11 @@ class ImapConnection:
         if self._security == "starttls":
             await self.run("STARTTLS")
             await asyncio.wait_for(self._writer.start_tls(context), TIMEOUT)
+        if self._pin and self._security != "none":
+            try:  # a changed pinned certificate is refused before the password goes out
+                tlspin.check(self._writer.get_extra_info("ssl_object"), self._pin)
+            except tlspin.CertChanged:
+                raise ImapError("BYE", "certificate") from None
         try:
             await self.run("LOGIN", quote(username), quote(password))
         except ImapError as error:
