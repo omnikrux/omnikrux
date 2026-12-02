@@ -115,12 +115,14 @@ describe("The Versions tab", () => {
     expect(three.textContent).toContain(`${at(T3)} · 1 panel · Restored from version 1`);
     expect(within(three).getByText("Current")).toBeTruthy();
     // The current one is what the dashboard shows: nothing to compare it with or restore.
-    expect(within(three).queryByRole("button", { name: "Compare with current" })).toBeNull();
-    expect(within(three).queryByRole("button", { name: "Restore…" })).toBeNull();
+    expect(within(three).queryByRole("button", { name: /^Compare with current, version \d+$/ })).toBeNull();
+    expect(within(three).queryByRole("button", { name: /^Restore version \d+…$/ })).toBeNull();
     const two = await row(2);
     expect(two.textContent).toContain(`${at(T2)} · 2 panels · Saved`);
-    expect(within(two).getByRole("button", { name: "Compare with current" })).toBeTruthy();
-    expect(within(two).getByRole("button", { name: "Restore…" })).toBeTruthy();
+    expect(within(two).getByRole("button", { name: /^Compare with current, version \d+$/ })).toBeTruthy();
+    expect(within(two).getByRole("button", { name: /^Restore version \d+…$/ })).toBeTruthy();
+    expect(within(two).getByRole("button", { name: "Restore version 2…" })).toBeTruthy();
+    expect(within(two).getByRole("button", { name: "Compare with current, version 2" })).toBeTruthy();
     expect((await row(1)).textContent).toContain(`${at(T1)} · 1 panel · Copied from Old API`);
   });
 
@@ -155,18 +157,18 @@ describe("The Versions tab", () => {
     expect([pick(1).checked, pick(2).checked, pick(3).checked]).toEqual([false, true, true]);
     // Compare with current: that version on the left, the current one on the right.
     const two = await row(2);
-    await user.click(within(two).getByRole("button", { name: "Compare with current" }));
+    await user.click(within(two).getByRole("button", { name: /^Compare with current, version \d+$/ }));
     const withCurrent = await screen.findByRole("figure", { name: "Version 2 and Version 3" });
     await waitFor(() => expect(JSON.parse(within(withCurrent).getByTestId("diff-before").textContent ?? "")).toEqual(v2()));
     // Closing the comparison gives the keyboard back to what opened it.
     await user.click(screen.getByRole("button", { name: "Close comparison" }));
     expect(screen.queryByRole("figure")).toBeNull();
-    expect(document.activeElement).toBe(within(await row(2)).getByRole("button", { name: "Compare with current" }));
+    expect(document.activeElement).toBe(within(await row(2)).getByRole("button", { name: /^Compare with current, version \d+$/ }));
   });
 
   it("restore asks first and saves a new version", async () => {
     const { user, api } = await versionsTab();
-    const opener = within(await row(2)).getByRole("button", { name: "Restore…" });
+    const opener = within(await row(2)).getByRole("button", { name: /^Restore version \d+…$/ });
     await user.click(opener);
     const dialog = screen.getByRole("dialog", { name: "Restore version 2?" });
     expect(within(dialog).getByText("This saves a new version with what version 2 had. No version is deleted.")).toBeTruthy();
@@ -200,7 +202,7 @@ describe("The Versions tab", () => {
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await screen.findByRole("button", { name: "Save dashboard" });
     await user.click(viewTab("Versions"));
-    const opener = within(await row(2)).getByRole("button", { name: "Restore…" });
+    const opener = within(await row(2)).getByRole("button", { name: /^Restore version \d+…$/ });
     await user.click(opener);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(await screen.findByText("Save or discard your draft before restoring a version.")).toBeTruthy();
@@ -214,7 +216,7 @@ describe("The Versions tab", () => {
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await screen.findByRole("button", { name: "Save dashboard" });
     await user.click(viewTab("Versions"));
-    await user.click(within(await row(2)).getByRole("button", { name: "Restore…" }));
+    await user.click(within(await row(2)).getByRole("button", { name: /^Restore version \d+…$/ }));
     expect(screen.getByText("Save or discard your draft before restoring a version.")).toBeTruthy();
     // Edit mode ends (nothing changed, so nothing is asked): the refusal goes with it.
     await user.click(screen.getByRole("button", { name: "Discard" }));
@@ -222,7 +224,7 @@ describe("The Versions tab", () => {
     notBody();
 
     // A draft appears while the question is open (another window): confirming is refused.
-    const opener = within(await row(2)).getByRole("button", { name: "Restore…" });
+    const opener = within(await row(2)).getByRole("button", { name: /^Restore version \d+…$/ });
     await user.click(opener);
     expect(screen.getByRole("dialog", { name: "Restore version 2?" })).toBeTruthy();
     writeDraft({ v: 1, dashboardId: "d1", baseVersion: 3, savedAt: Date.now(), draft: v2(), jsonText: null, writer: "w-other" });

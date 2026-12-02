@@ -111,7 +111,7 @@ describe("Variables dialog", () => {
     const { user } = await editing();
     await user.click(screen.getByRole("button", { name: "Variables" }));
     notBody();
-    await user.click(within(row(1)).getByRole("button", { name: "Remove" }));
+    await user.click(within(row(1)).getByRole("button", { name: "Remove variable namespace" }));
     notBody();
     expect(await within(dialog()).findByText(PANELS_USE("namespace"))).toBeTruthy();
     expect(PANELS_USE("namespace")).toBe("Panels use $namespace: change their queries before removing it.");
@@ -168,12 +168,12 @@ describe("Variables dialog", () => {
     notBody();
     await user.type(within(row(2)).getByLabelText("Label name"), "pod");
     notBody();
-    await user.click(within(row(2)).getByRole("button", { name: "Move up" }));
+    await user.click(within(row(2)).getByRole("button", { name: "Move up variable pod" }));
     expect((within(row(1)).getByLabelText("Name") as HTMLInputElement).value).toBe("pod");
-    expect(document.activeElement).toBe(within(row(1)).getByRole("button", { name: "Move up" }));
-    await user.click(within(row(1)).getByRole("button", { name: "Move down" }));
+    expect(document.activeElement).toBe(within(row(1)).getByRole("button", { name: "Move up variable pod" }));
+    await user.click(within(row(1)).getByRole("button", { name: "Move down variable pod" }));
     expect((within(row(2)).getByLabelText("Name") as HTMLInputElement).value).toBe("pod");
-    expect(document.activeElement).toBe(within(row(2)).getByRole("button", { name: "Move down" }));
+    expect(document.activeElement).toBe(within(row(2)).getByRole("button", { name: "Move down variable pod" }));
     notBody();
   });
 

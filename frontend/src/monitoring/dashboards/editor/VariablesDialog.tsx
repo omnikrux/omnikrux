@@ -93,6 +93,9 @@ function toVariables(rows: Row[]): VariableSpec[] {
 
 type Focus = { key: number; to: "up" | "down" | "name" } | "add" | null;
 
+/** How a row's buttons name it: "variable ns", or its place while it has no name yet. */
+const rowName = (r: Row, i: number) => (r.name.trim() === "" ? `variable ${i + 1}` : `variable ${r.name.trim()}`);
+
 const TEXT_FIELDS = [["name", "Name"], ["label", "Label"], ["labelName", "Label name"], ["match", "Match"]] as const;
 
 export function VariablesDialog({ draft, ownerKind, owner, onApply, onCancel, restoreFocusTo }: {
@@ -257,9 +260,9 @@ export function VariablesDialog({ draft, ownerKind, owner, onApply, onCancel, re
                   <span>Offer All</span>
                 </label>
                 <span className={s.spacer} />
-                <button type="button" data-act="up" className={s.small} aria-disabled={i === 0 || undefined} onClick={() => move(i, -1)}>Move up</button>
-                <button type="button" data-act="down" className={s.small} aria-disabled={i === rows.length - 1 || undefined} onClick={() => move(i, 1)}>Move down</button>
-                <button type="button" className={`${s.small} ${s.removeButton}`} onClick={() => remove(i)}>Remove</button>
+                <button type="button" data-act="up" className={s.small} aria-disabled={i === 0 || undefined} aria-label={`Move up ${rowName(r, i)}`} onClick={() => move(i, -1)}>Move up</button>
+                <button type="button" data-act="down" className={s.small} aria-disabled={i === rows.length - 1 || undefined} aria-label={`Move down ${rowName(r, i)}`} onClick={() => move(i, 1)}>Move down</button>
+                <button type="button" className={`${s.small} ${s.removeButton}`} aria-label={`Remove ${rowName(r, i)}`} onClick={() => remove(i)}>Remove</button>
               </div>
             </div>
           );

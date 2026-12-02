@@ -49,6 +49,10 @@ export interface GaugeChartProps {
   alert?: AlertBand | null;
 }
 
+/** A meter is named by its panel (and its series when there are several), never by a raw query. */
+const meterName = (title: string, series: string, several: boolean) =>
+  title.trim() === "" ? series : several ? `${title}, ${series}` : title;
+
 export default function GaugeChart({ panel, series, alert = null }: GaugeChartProps) {
   const o = panel.options;
   if (series.length === 0) return null;
@@ -76,7 +80,7 @@ export default function GaugeChart({ panel, series, alert = null }: GaugeChartPr
               className={styles.gaugeTile}
               data-tone={tone ?? "none"}
               role="meter"
-              aria-label={s.name}
+              aria-label={meterName(panel.title, s.name, series.length > 1)}
               aria-valuemin={min}
               aria-valuemax={max}
               aria-valuenow={value ?? undefined}

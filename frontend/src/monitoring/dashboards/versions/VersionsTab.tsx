@@ -156,8 +156,10 @@ export function VersionsTab({ dashboard, restoreBlocked, onRestored }: {
               </div>
               {!current && (
                 <div className={s.actions}>
-                  <button type="button" className={s.btn} onClick={(e) => compareWithCurrent(v.version, e)}>Compare with current</button>
-                  <button type="button" className={s.btn} onClick={(e) => askRestore(v.version, e)}>Restore…</button>
+                  <button type="button" className={s.btn} aria-label={`Compare with current, version ${v.version}`}
+                    onClick={(e) => compareWithCurrent(v.version, e)}>Compare with current</button>
+                  <button type="button" className={s.btn} aria-label={`Restore version ${v.version}…`}
+                    onClick={(e) => askRestore(v.version, e)}>Restore…</button>
                 </div>
               )}
               {blockedNow && refused === v.version && <p className={s.refused} role="alert">{RESTORE_REFUSED}</p>}
