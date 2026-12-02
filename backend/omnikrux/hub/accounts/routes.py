@@ -284,6 +284,38 @@ def _caldav_url(url: str) -> str:
     return str(parts)
 
 
+async def _half(check) -> dict[str, Any]:
+    try:
+        await check
+    except CheckFailed as exc:
+        return {"ok": False, "message": exc.message}
+    return {"ok": True, "message": None}
+
+
+@router.post("/api/hub/accounts/password/test")
+async def test_password_account(body: PasswordIn, request: Request) -> dict[str, Any]:
+    """Each half apart (receiving, sending, calendar), nothing stored."""
+    pin = tlspin.normalize(body.cert_sha256) if body.cert_sha256 else None
+    if body.cert_sha256 and (pin is None or body.provider != "imap"):
+        raise fail(422, "bad_fingerprint", "That is not a certificate fingerprint.")
+    if body.provider == "imap":
+        if body.imap is None or body.smtp is None:
+            raise fail(422, "bad_server", "Fill in the IMAP and the SMTP server.")
+        imap, smtp = body.imap.model_dump(), body.smtp.model_dump()
+        return {
+            "receiving": await _half(check_imap(imap, body.username, body.password, pin)),
+            "sending": await _half(check_smtp(smtp, body.username, body.password, pin)),
+        }
+    if body.caldav is None:
+        raise fail(422, "bad_server", "Fill in the CalDAV address.")
+    url = _caldav_url(body.caldav.url)
+    return {
+        "calendar": await _half(
+            check_caldav(_service(request).http, url, body.username, body.password)
+        )
+    }
+
+
 @router.post("/api/hub/accounts/password", status_code=201)
 async def add_password_account(body: PasswordIn, request: Request) -> dict[str, Any]:
     service = _service(request)

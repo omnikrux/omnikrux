@@ -12,7 +12,7 @@ export interface Account {
   state: "connected" | "sign_in_expired" | "unreachable";
   needs: Need[]; missing: { id: string; title: string; needs: Need[] }[]; used_by: AppRef[];
   last_used_at: string | null; last_error: string | null;
-  server: null | { username: string; imap?: Endpoint; smtp?: Endpoint; caldav?: { url: string } };
+  server: null | { username: string; imap?: Endpoint; smtp?: Endpoint; caldav?: { url: string }; pinned?: boolean };
 }
 export interface Address { address: string | null; effective: string; needs_https: boolean }
 export interface OauthClient { provider: Provider; client_id: string | null; secret_set: boolean; redirect_url: string }
@@ -29,7 +29,7 @@ export interface Notice {
   level: "info" | "warning"; created_at: string; read: boolean;
 }
 export type PasswordBody =
-  | { provider: "imap"; address: string; name?: string; username: string; password: string; imap: Endpoint; smtp: Endpoint }
+  | { provider: "imap"; address: string; name?: string; username: string; password: string; imap: Endpoint; smtp: Endpoint; cert_sha256?: string }
   | { provider: "caldav"; address: string; name?: string; username: string; password: string; caldav: { url: string } };
 
 /** A refusal with the hub's `{code, message}` detail: `message` is fit to show as it is. */
@@ -63,6 +63,11 @@ export const putOauthClient = (provider: Provider, body: { client_id: string; cl
 export const oauthStart = (provider: Provider, account_id?: string) => call<{ authorize_url: string }>("POST", "/accounts/oauth/start", { provider, account_id });
 export const getAccounts = () => call<{ accounts: Account[] }>("GET", "/accounts").then(r => { if (!Array.isArray(r?.accounts)) throw new Error("The hub's accounts came back in a form this page does not know."); return r.accounts; });
 export const addPasswordAccount = (body: PasswordBody) => call<Account>("POST", "/accounts/password", body);
+export interface HalfResult { ok: boolean; message: string | null }
+export interface TestResult { receiving?: HalfResult; sending?: HalfResult; calendar?: HalfResult }
+export const testPasswordAccount = (body: PasswordBody) => call<TestResult>("POST", "/accounts/password/test", body);
+export const getMxHosts = (domain: string) => call<{ hosts: string[] }>("GET", `/accounts/mx?domain=${encodeURIComponent(domain)}`).then(r => r.hosts);
+export const getCertFingerprint = (protocol: "imap" | "smtp", server: Endpoint) => call<{ sha256: string }>("POST", "/accounts/cert-fingerprint", { protocol, server }).then(r => r.sha256);
 export const renameAccount = (id: string, name: string) => call<Account>("PATCH", `/accounts/${encodeURIComponent(id)}`, { name });
 export const reconnectAccount = (id: string) => call<{ authorize_url: string }>("POST", `/accounts/${encodeURIComponent(id)}/reconnect`);
 export const removeAccount = (id: string) => call<{ forgotten_by: AppRef[]; unanswered: AppRef[] }>("DELETE", `/accounts/${encodeURIComponent(id)}`);
