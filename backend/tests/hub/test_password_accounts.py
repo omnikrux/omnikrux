@@ -297,3 +297,16 @@ def test_a_malformed_fingerprint_is_refused(hub):
         "/api/hub/accounts/password", json=_imap_body(1, 1, cert_sha256="not-a-fingerprint")
     )
     assert answer.json()["detail"]["code"] == "bad_fingerprint"
+
+
+def test_mx_hosts_come_from_the_hubs_own_lookup(hub):
+    asked = []
+
+    async def fake(domain):
+        asked.append(domain)
+        return ["aspmx.l.google.com"]
+
+    hub.app.state.mx_lookup = fake
+    answer = hub.get("/api/hub/accounts/mx", params={"domain": "Example.ORG"})
+    assert answer.json() == {"hosts": ["aspmx.l.google.com"]} and asked == ["example.org"]
+    assert hub.get("/api/hub/accounts/mx", params={"domain": "not a domain"}).status_code == 422

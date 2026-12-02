@@ -19,6 +19,7 @@ from omnikrux.hub.accounts.checks import (
     fetch_fingerprint,
     is_microsoft,
 )
+from omnikrux.hub.accounts.mx import mx_hosts
 from omnikrux.hub.accounts.oauth import OAuthError, address_of, exchange
 from omnikrux.hub.accounts.providers import (
     GOOGLE_REVOKE,
@@ -251,6 +252,18 @@ async def cert_fingerprint(body: FingerprintIn) -> dict[str, str]:
     except CheckFailed as exc:
         raise fail(422, exc.code, exc.message) from None
     return {"sha256": found}
+
+
+@router.get("/api/hub/accounts/mx")
+async def mail_hosts(
+    request: Request,
+    domain: Annotated[
+        str, Query(max_length=253, pattern=r"^[A-Za-z0-9][A-Za-z0-9.\-]*\.[A-Za-z]{2,}$")
+    ],
+) -> dict[str, list[str]]:
+    """The MX hosts of a domain, so the form can suggest a provider for a custom domain."""
+    lookup = getattr(request.app.state, "mx_lookup", None) or mx_hosts
+    return {"hosts": await lookup(domain.lower())}
 
 
 def _password_form() -> HTTPException:
