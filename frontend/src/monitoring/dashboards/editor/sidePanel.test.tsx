@@ -520,7 +520,7 @@ describe("Narrow settings", () => {
     // The settings overlay is one state (the grid frame's query, which every viewport under 960 px
     // meets), drawn as this sheet.
     const css = readFileSync(join(process.cwd(), "src", "monitoring", "dashboards", "editor", "SidePanel.module.css"), "utf8");
-    const overlay = css.slice(css.indexOf("@container (max-width: 1093px)"));
+    const overlay = css.slice(css.indexOf("@container (max-width: 933px)"));
     expect(overlay).toMatch(/top: var\(--sheet-top/);
     expect(overlay).toMatch(/height: var\(--sheet-h/);
     // The wide column keeps its own limits.

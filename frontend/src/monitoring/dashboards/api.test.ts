@@ -76,12 +76,13 @@ describe("dashboard client", () => {
     expect(err.currentVersion).toBeNull();
   });
 
-  it("titles are unique per owner, case-sensitively", async () => {
+  it("titles are unique per owner, without regard to case or spaces", async () => {
     installFakeMonitoringApi({ projects: [shop] });
     await createDashboard({ owner_kind: "project", owner_id: "p1", spec: withPanel("Overview") });
     const err = await refused(createDashboard({ owner_kind: "project", owner_id: "p1", spec: withPanel("Overview") }));
     expect(err).toMatchObject({ status: 409, code: "name_taken", message: 'A dashboard named "Overview" already exists. Pick another name.' });
-    await expect(createDashboard({ owner_kind: "project", owner_id: "p1", spec: withPanel("overview") })).resolves.toMatchObject({ title: "overview" });
+    const again = await refused(createDashboard({ owner_kind: "project", owner_id: "p1", spec: withPanel(" overview ") }));
+    expect(again).toMatchObject({ status: 409, code: "name_taken", message: 'A dashboard named "Overview" already exists. Pick another name.' });
   });
 
   it("copies with a unique title and the owner's own sources", async () => {

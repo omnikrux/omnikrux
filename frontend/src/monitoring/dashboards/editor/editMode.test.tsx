@@ -110,6 +110,25 @@ describe("Edit mode", () => {
     expect(document.activeElement).toBe(tile("Requests"));
   });
 
+  it("a title another dashboard has in another case is refused, and the refusal goes once it changes (R11)", async () => {
+    const api = shop();
+    api.state.dashboards.d2 = seedDashboard("d2", SHOP, spec("Cluster health", []));
+    const { user } = await editing(api);
+    const field = screen.getByRole("textbox", { name: "Dashboard title" });
+    await user.clear(field);
+    await user.type(field, "cluster HEALTH");
+    const taken = 'A dashboard named "Cluster health" already exists. Pick another name.';
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getAllByText(taken)).toHaveLength(1);
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(puts(api)).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByText(taken)).toHaveLength(2));
+    // Changed: the field and the save's refusal both stop saying it.
+    await user.type(field, " 2");
+    expect(screen.queryByText(taken)).toBeNull();
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+  });
+
   it("a move that can't happen says why (R45)", async () => {
     const { user } = await editing();
     // Free space below, but panels sit as high as they can.

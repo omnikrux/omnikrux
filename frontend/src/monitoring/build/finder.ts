@@ -145,16 +145,20 @@ export function findPanels(index: FinderIndex, text: string, limit = FINDER_MAX_
     for (const i of four) { add(i, 4); hit(i, j); }
     // A name that says it two ways (memory and working_set) is more about it than one that says it once.
     for (const i of twice) add(i, 1);
+    const inPrefix = new Set<number>();
     if (w.length >= 3) {
-      const two = new Set<number>();
       for (const tok of index.tokenList) {
         if (!tok.startsWith(w)) continue;
-        for (const i of index.tokens.get(tok)!) if (!four.has(i)) two.add(i);
+        for (const i of index.tokens.get(tok)!) if (!four.has(i)) inPrefix.add(i);
       }
-      for (const i of two) { add(i, 2); hit(i, j); }
+      for (const i of inPrefix) { add(i, 2); hit(i, j); }
     }
     for (const i of index.labels.get(w) ?? []) { add(i, 2); hit(i, j); }
-    for (const i of index.help.get(w) ?? []) { add(i, 1); hit(i, j); }
+    // Help is a fallback for a word the name lacks: it never lifts a name that already says it.
+    for (const i of index.help.get(w) ?? []) {
+      if (!four.has(i) && !inPrefix.has(i)) add(i, 1);
+      hit(i, j);
+    }
   }
   // A word no name holds still counts where it names the kind of panel: "logs" for a stream's
   // lines, "errors" for 5xx rates and error lines, "latency" for a timing histogram.

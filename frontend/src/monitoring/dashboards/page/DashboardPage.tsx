@@ -314,8 +314,11 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     return chosen;
   };
   const edit = ready ? () => copyToEdit.copy(dashboard.id, dashboard.owner_id, selections()) : () => { if (!askForDraft()) startEditing(null); };
+  /** The title a save sent: a "name taken" refusal goes once the title is changed from it. */
+  const titleSaved = useRef<string | null>(null);
   const save = () => {
     flushJson.current?.();
+    titleSaved.current = editor.state.mode === "edit" ? editor.state.draft.title : null;
     return editor.save();
   };
   const saveRef = useRef(save);
@@ -974,7 +977,8 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         <SaveConflict version={conflict} saved={dashboard} draft={editing.draft} saving={editor.saving} error={otherError}
           onSaveOver={(version, base) => { void editor.saveOver(version, base); }} />
       )}
-      {editing && conflict === null && otherError && !(tab === "json" && otherError.message === JSON_SAVE_REFUSED) && <EditNotice error={otherError} onShowJson={() => selectTab("json")} actionRef={showInJson} />}
+      {editing && conflict === null && otherError && !(tab === "json" && otherError.message === JSON_SAVE_REFUSED)
+        && !(otherError.code === "name_taken" && editing.draft.title !== titleSaved.current) && <EditNotice error={otherError} onShowJson={() => selectTab("json")} actionRef={showInJson} />}
       {asking === "copy" && (
         <CopyDashboardDialog dashboard={dashboard} restoreFocusTo={moreButton} onCancel={() => setAsking(null)}
           onCopied={(out) => { setAsking(null); openMade(out, { edit: false }, opener); }} />

@@ -282,8 +282,14 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
   }
 
   /** Titles are unique per owner, case-sensitively (like the backend). */
-  const titleTaken = (kind: OwnerKind, id: string, title: string, besides?: string) =>
-    saved().some((d) => d.out.owner_kind === kind && d.out.owner_id === id && d.out.title === title && d.out.id !== besides);
+  /** The owner's other dashboard whose title matches without regard to case and spaces (as the backend checks); its title, or null. */
+  const titleTaken = (kind: OwnerKind, id: string, title: string, besides?: string): string | null => {
+    const mine = saved().find((d) => d.out.id === besides);
+    if (mine && mine.out.title === title) return null; // keeping its own title is never a clash
+    const key = title.trim().toLowerCase();
+    return saved().find((d) => d.out.owner_kind === kind && d.out.owner_id === id && d.out.id !== besides
+      && d.out.title.trim().toLowerCase() === key)?.out.title ?? null;
+  };
   const takenTitle = (title: string) => dashboardError(409, "name_taken", `A dashboard named "${title}" already exists. Pick another name.`);
   const versionConflict = (d: FakeDashboard) =>
     dashboardError(409, "version_conflict", conflict(d.out.version), { current_version: d.out.version });
@@ -316,7 +322,8 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
   }
 
   function addDashboard(owner: Owner, spec: DashboardSpec, origin: "created" | "copied", copiedFrom: string | null): Response {
-    if (titleTaken(owner.kind, owner.id, spec.title)) return takenTitle(spec.title);
+    const clash = titleTaken(owner.kind, owner.id, spec.title);
+    if (clash !== null) return takenTitle(clash);
     const id = nextId("d");
     const d: FakeDashboard = {
       out: {
@@ -401,7 +408,8 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
         const spec = checked(body.spec, owner);
         if (spec instanceof Response) return spec;
         if (base !== d.out.version) return versionConflict(d);
-        if (titleTaken(owner.kind, owner.id, spec.title, d.out.id)) return takenTitle(spec.title);
+        const clash = titleTaken(owner.kind, owner.id, spec.title, d.out.id);
+        if (clash !== null) return takenTitle(clash);
         addVersion(d, spec, "saved");
         const offered = state.readyUpdates[id];
         if (offered && typeof body.ready_digest === "string" && body.ready_digest === offered.digest) state.readyUpdates[id] = null;
@@ -434,7 +442,8 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
         if (base === null) return dashboardError(422, "bad_request", VERSION_NUMBER);
         if (!found) return dashboardError(404, "not_found", VERSION_GONE);
         if (base !== d.out.version) return versionConflict(d);
-        if (titleTaken(d.out.owner_kind, d.out.owner_id, found.spec.title, d.out.id)) return takenTitle(found.spec.title);
+        const clash = titleTaken(d.out.owner_kind, d.out.owner_id, found.spec.title, d.out.id);
+        if (clash !== null) return takenTitle(clash);
         addVersion(d, found.spec, "restored", { restored_from: found.out.version });
         return json(dashboardOut(d));
       }
