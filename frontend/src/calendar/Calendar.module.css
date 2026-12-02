@@ -1,4 +1,4 @@
-.app { height: 100%; min-height: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font-size: 13px; }
+.app { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font-size: 13px; }
 .top { flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px; height: 52px; border-bottom: 1px solid var(--rule); background: var(--surf); }
 .title { margin: 0; font-size: 17px; font-weight: 600; }
 .sp { flex: 1; }
@@ -95,3 +95,8 @@
 .skeleton { height: 14px; border-radius: 4px; background: var(--surf-2); }
 .notes { border-top: 1px solid var(--rule); padding: 16px 20px; display: grid; gap: 8px; }
 .notes textarea { font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; padding: 8px; min-height: 90px; resize: vertical; }
+.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.col2 { border: 1px solid var(--rule); border-radius: 8px; background: var(--surf); padding: 10px; display: grid; gap: 8px; align-content: start; min-height: 160px; }
+.col2[data-over="true"] { border-color: var(--focus); }
+.card { border: 1px solid var(--rule); border-radius: 6px; background: var(--surf-2); padding: 8px; display: grid; gap: 6px; cursor: grab; }
+@media (max-width: 900px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

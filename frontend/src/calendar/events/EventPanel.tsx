@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { failure } from "../../api/http";
-import { createEvent, editEvent, removeEvent } from "../api/client";
-import type { CalendarOut, EventIn, EventOut, Repeat, Scope } from "../api/types";
+import { createEvent, editEvent, removeEvent, setReminder } from "../api/client";
+import { useReminder } from "../api/hooks";
+import type { CalendarOut, ChannelsOut, EventIn, EventOut, ReminderIn, Repeat, Scope } from "../api/types";
 import styles from "../Calendar.module.css";
+import ReminderPicker, { reminderIn } from "../board/ReminderPicker";
 import { NoteBox } from "../notes/DayNotes";
 import { addDays, fromZoned, zonedParts } from "../time";
 
@@ -15,9 +17,12 @@ const utc = (value: string, zone: string) => {
 const REPEATS: [Repeat | "", string][] = [["", "None"], ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"], ["yearly", "Yearly"]];
 const split = (key: string): [string, string] => { const i = key.indexOf("/"); return [key.slice(0, i), key.slice(i + 1)]; };
 
-interface Props { calendars: CalendarOut[]; event: EventOut | null; day: string; zone: string; onClose(): void; onChanged(): void }
+interface Props {
+  calendars: CalendarOut[]; event: EventOut | null; day: string; zone: string; channels: ChannelsOut | undefined;
+  onOpenChannels(): void; onClose(): void; onChanged(): void;
+}
 
-export default function EventPanel({ calendars, event, day, zone, onClose, onChanged }: Props) {
+export default function EventPanel({ calendars, event, day, zone, channels, onOpenChannels, onClose, onChanged }: Props) {
   const writable = calendars.filter(c => c.state === "ok" && c.writable);
   const current = event ? calendars.find(c => c.key === event.calendar) : undefined;
   const editable = event === null ? writable.length > 0 : current?.writable === true;
@@ -31,6 +36,9 @@ export default function EventPanel({ calendars, event, day, zone, onClose, onCha
   const [error, setError] = useState<string | null>(null);
   const [ask, setAsk] = useState<"save" | "delete" | null>(null);
   const [busy, setBusy] = useState(false);
+  const stored = useReminder("event", event?.key ?? null);
+  const [picked, setPicked] = useState<ReminderIn | null | undefined>(undefined);
+  const reminder = picked !== undefined ? picked : reminderIn(stored.data);
 
   const flip = (on: boolean) => {
     setAllDay(on);
@@ -47,14 +55,20 @@ export default function EventPanel({ calendars, event, day, zone, onClose, onCha
     repeat: event ? null : repeat || null,
   });
 
-  const run = async (work: () => Promise<unknown>) => {
+  const run = async (work: () => Promise<EventOut | void>, withReminder = false) => {
     setBusy(true);
     setError(null);
-    try { await work(); onChanged(); onClose(); } catch (err) { setError(failure(err)); setAsk(null); } finally { setBusy(false); }
+    try {
+      const saved = await work();
+      // The event is saved first, so a refused reminder never loses the event.
+      if (withReminder && saved && picked !== undefined) await setReminder("event", saved.key, picked);
+      onChanged();
+      onClose();
+    } catch (err) { setError(failure(err)); setAsk(null); } finally { setBusy(false); }
   };
   const save = (scope: Scope) => {
     const [account, cal] = split(calendar);
-    return run(() => (event ? editEvent(account, cal, event.id, body(), scope) : createEvent(account, cal, body())));
+    return run(() => (event ? editEvent(account, cal, event.id, body(), scope) : createEvent(account, cal, body())), true);
   };
   const remove = (scope: Scope) => {
     const [account, cal] = split(event!.calendar);
@@ -93,6 +107,7 @@ export default function EventPanel({ calendars, event, day, zone, onClose, onCha
           </div>
         )}
         <div className={styles.field}><label htmlFor="ev-desc">Description</label><textarea id="ev-desc" value={description} disabled={!editable} onChange={e => setDescription(e.target.value)} /></div>
+        {editable && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} onChange={setPicked} onOpenChannels={onOpenChannels} />}
         {event && <NoteBox kind="event" noteKey={event.key} label="OmniKrux note" hint="Stays in OmniKrux. It is not sent to the calendar." />}
         {error && <p className={styles.err} role="alert">{error}</p>}
         {ask && (

@@ -175,3 +175,14 @@ async def rows(cal):
 
     async with cal.app.state.sessionmaker() as session:
         return list((await session.scalars(select(Reminder))).all())
+
+
+async def test_a_reminder_can_be_read_back_by_its_target(cal):
+    t = await task(cal, due_date="2026-12-04")
+    url = "/api/calendar/reminders"
+    params = {"target_kind": "task", "target_key": t["id"]}
+    assert (await cal.client.get(url, params=params)).json() is None
+    await remind(cal, "task", t["id"], {"when": "day_before", "time": "09:00"})
+    assert (await cal.client.get(url, params=params)).json()["when"] == "day_before"
+    bad = await cal.client.get(url, params={**params, "target_kind": "mail"})
+    assert bad.status_code == 422

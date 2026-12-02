@@ -14,7 +14,7 @@ export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
 export type Scope = "this" | "all";
 export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null }
 
-export type Column = "todo" | "doing" | "done";
+export type Column = "todo" | "doing" | "waiting" | "done";
 export interface Step { text: string; done: boolean }
 export type ReminderWhen = "day_before" | "hour_before" | "15_min_before" | "at_due" | "at";
 export interface ReminderOut {
@@ -45,3 +45,9 @@ export interface StatusOut {
 export interface ChannelOut { id: string; kind: string; name: string; is_default: boolean }
 export interface ChannelsOut { channels: ChannelOut[]; default_id: string | null }
 export interface NoteOut { text: string; updated_at: string | null }
+
+export interface Schedule { every: "week" | "month" | "quarter"; day: number; due_after_days: number }
+export interface ChecklistIn { title: string; label: string | null; steps: { text: string; done: boolean }[]; schedule: Schedule; during_freeze: boolean }
+export interface ChecklistOut extends ChecklistIn {
+  id: string; next: string; last: { occurrence: string; state: string; task_id: string | null } | null;
+}

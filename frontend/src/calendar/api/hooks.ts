@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getChannels, getStatus, listEvents, listOncall, listTasks, listWindows, putZone } from "./client";
+import { getChannels, getReminder, getStatus, listChecklists, listEvents, listOncall, listTasks, listWindows, putZone } from "./client";
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -27,3 +27,9 @@ export function useRefresh(): () => Promise<void> {
   const client = useQueryClient();
   return () => client.invalidateQueries({ queryKey: ["calendar"] });
 }
+
+export const useChecklists = () => useQuery({ queryKey: ["calendar", "checklists"], queryFn: listChecklists });
+
+/** The reminder of an event or window (a task's comes with the task). */
+export const useReminder = (kind: "event" | "window", key: string | null) =>
+  useQuery({ queryKey: ["calendar", "reminder", kind, key], queryFn: () => getReminder(kind, key!), enabled: key !== null });

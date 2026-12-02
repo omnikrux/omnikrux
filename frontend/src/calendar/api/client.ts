@@ -1,5 +1,6 @@
 import { deleteEmpty, getJson, postEmpty, postJson, putJson } from "../../api/http";
 import type {
+  ChecklistOut,
   ChannelsOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotaWeekOut, Scope, StatusOut, TaskIn, TaskOut, TasksOut, Column, WindowOut,
 } from "./types";
 
@@ -35,3 +36,8 @@ export const putZone = (zone: string) => putJson<{ zone: string }>(`${BASE}/zone
 
 export const getNote = (kind: "day" | "event", key: string) => getJson<NoteOut>(`${BASE}/notes?kind=${kind}&key=${enc(key)}`);
 export const saveNote = (kind: "day" | "event", key: string, text: string) => putJson<NoteOut>(`${BASE}/notes`, { kind, key, text });
+
+export const listChecklists = () => getJson<ChecklistOut[]>(`${BASE}/checklists`);
+
+export const getReminder = (target_kind: "task" | "event" | "window", target_key: string) =>
+  getJson<ReminderOut | null>(`${BASE}/reminders?target_kind=${target_kind}&target_key=${enc(target_key)}`);

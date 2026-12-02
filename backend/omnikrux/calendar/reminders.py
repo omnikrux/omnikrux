@@ -7,10 +7,11 @@ the title, the time and a link leave the app (never notes, descriptions or steps
 import asyncio
 import logging
 from datetime import date, datetime, timedelta
+from typing import Annotated
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -170,6 +171,15 @@ def when_of(r: Reminder, target: Target, zone: ZoneInfo) -> datetime:
 
 
 router = APIRouter()
+
+
+@router.get("/reminders")
+async def read_reminder(
+    session: Session,
+    target_kind: Annotated[str, Query(pattern="^(task|event|window)$")],
+    target_key: Annotated[str, Query(min_length=1, max_length=600)],
+) -> dict | None:
+    return reminder_out(await reminder_of(session, target_kind, target_key))
 
 
 @router.put("/reminders")

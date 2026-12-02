@@ -32,6 +32,8 @@ function serve(world: World) {
     if (url.startsWith("/api/calendar/oncall")) return answer([]);
     if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });
     if (url.startsWith("/api/calendar/channels")) return answer({ channels: [], default_id: null });
+    if (url.startsWith("/api/calendar/reminders")) return answer(null);
+    if (url.startsWith("/api/calendar/checklists")) return answer([]);
     if (url.startsWith("/api/calendar/notes")) return answer({ text: "", updated_at: null });
     return answer({});
   }));
