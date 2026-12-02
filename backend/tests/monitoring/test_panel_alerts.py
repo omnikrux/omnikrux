@@ -485,6 +485,22 @@ async def test_deleting_an_attached_rule_takes_off_the_query_it_added(
     assert now["spec"]["panels"][0]["queries"] == made["spec"]["panels"][0]["queries"]
 
 
+def test_only_an_added_query_left_exactly_as_added_goes():
+    from types import SimpleNamespace
+
+    from omnikrux.monitoring.alerts.api import _added_query
+
+    added = {"ref": "B", "source": {"type": "prometheus", "id": None}, "expr": "x"}
+    added |= {"legend": "", "hidden": False}
+    a = {"ref": "A", "source": added["source"], "expr": "up", "legend": "", "hidden": False}
+    rule = SimpleNamespace(added_query=added)  # only the added query is read
+    assert _added_query({"queries": [a, dict(added)]}, rule) == added
+    assert _added_query({"queries": [a, {**added, "legend": "mine"}]}, rule) is None
+    # Never the last query shown.
+    assert _added_query({"queries": [{**a, "hidden": True}, dict(added)]}, rule) is None
+    assert _added_query({"queries": [dict(added)]}, rule) is None
+
+
 async def test_attach_refusals(monitoring_app, two_projects_on_one_source):
     http, _ = monitoring_app
     pair = two_projects_on_one_source

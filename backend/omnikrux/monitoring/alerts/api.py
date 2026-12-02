@@ -633,7 +633,10 @@ def _target_out(
         where=where(target),
         engine_note=target.engine_note,
         state=shown_state(target, rule),
-        state_since=target.state_since,
+        # A paused target is paused since the rule was (its stored state time is its own check's).
+        state_since=rule.updated_at
+        if shown_state(target, rule) == "paused"
+        else target.state_since,
         last_eval_at=target.last_eval_at,
         message=shown_message(target, rule, names.checks_on),
         eval_expr=target.eval_expr,
@@ -1440,20 +1443,17 @@ def _alert_of(rule: RuleRecord, ref: str) -> dict:
 
 
 def _added_query(panel: dict, rule: RuleRecord) -> dict | None:
-    """The panel's query that attaching the rule added, if it is still there unchanged and is not
-    the panel's only query (a panel never ends without one); else None."""
+    """The panel's query that attaching the rule added, if it is still there exactly as added
+    (legend and hidden too) and another query stays shown (a panel never ends without one);
+    else None."""
     added = rule.added_query
     queries = panel.get("queries")
-    if added is None or not isinstance(queries, list) or len(queries) < 2:
+    if added is None or not isinstance(queries, list):
         return None
-    for query in queries:
-        if isinstance(query, dict) and query.get("ref") == added.get("ref"):
-            same = (query.get("source"), query.get("expr")) == (
-                added.get("source"),
-                added.get("expr"),
-            )
-            return query if same else None
-    return None
+    ref = added.get("ref")
+    query = next((q for q in queries if isinstance(q, dict) and q.get("ref") == ref), None)
+    shown = [q for q in queries if q is not query and isinstance(q, dict) and not q.get("hidden")]
+    return query if query == dict(added) and shown else None
 
 
 def _query_ref(doc: dict, panel: dict, rule: RuleRecord) -> tuple[str, dict | None]:
@@ -1549,9 +1549,7 @@ async def attach_rule(id: str, body: AttachIn, request: Request) -> AttachOut:
             id,
             board.id,
             body.panel_id,
-            added_query=(
-                {k: added[k] for k in ("ref", "source", "expr")} if added is not None else None
-            ),
+            added_query=added,
             session=session,
         )
 

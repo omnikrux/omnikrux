@@ -427,6 +427,8 @@ async def test_pause_is_for_omnikrux_rules_only(monitoring_app, linked_project):
     assert paused.status_code == 200, paused.text
     assert paused.json()["paused"] is True and paused.json()["state"] == "paused"
     assert paused.json()["targets"][0]["state"] == "paused"
+    # Paused since the pause, like the rule.
+    assert paused.json()["targets"][0]["state_since"] == paused.json()["updated_at"]
     assert await alerts.due_targets(datetime.now(UTC) + timedelta(days=1)) == []
 
     resumed = await http.post(f"{RULES}/{rule['id']}/resume")

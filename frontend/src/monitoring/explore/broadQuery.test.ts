@@ -10,6 +10,9 @@ describe("a selector without a metric name", () => {
       '{__name__!="up"}',
       "{",
       'up + {job="x"}',
+      'up{job="a"} or {job="b"}',
+      'up or {__name__=~".+"}',
+      'up > bool {job="x"}',
     ]) expect(broadSelector(text), text).toBe(true);
   });
 
@@ -22,6 +25,9 @@ describe("a selector without a metric name", () => {
       'up{path="{x}"}',
       'up # {job="x"}',
       'label_replace(up, "a", "{b}", "c", "d")',
+      "rate(x[${__rate_interval}])",
+      '{"up", job="a"}',
+      'up or down{job="b"}',
       "",
     ]) expect(broadSelector(text), text).toBe(false);
   });

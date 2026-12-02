@@ -593,10 +593,10 @@ class AlertStore:
 
     async def set_paused(self, id: str, paused: bool) -> RuleRecord:
         """Pause or resume the rule (its version stays: what the rule says is unchanged). Each of
-        its OmniKrux targets gets a "paused" or "resumed" history entry; a pause also moves their
-        state time to the pause (a paused target is paused since then). Targets' `updated_at`
-        stays, so the engine still sees the rule changed after their last check. UnknownRule."""
-        async with self._sessionmaker.begin() as session:
+        its OmniKrux targets gets a "paused" or "resumed" history entry; the targets themselves
+        are left as they are (a paused target shows the rule's `updated_at` as its state time).
+        UnknownRule."""
+        async with self._locked(None) as session:
             row = await _rule_row(session, id)
             if bool(row.paused) != paused:
                 moment = now()
@@ -610,8 +610,6 @@ class AlertStore:
                     )
                 )
                 for target in targets:
-                    if paused:
-                        target.state_since = moment
                     session.add(
                         AlertHistoryRow(
                             target_id=target.id,

@@ -14,8 +14,12 @@ function afterString(text: string, i: number): number {
   return j + 1;
 }
 
-/** An exact metric name inside a selector's braces: `__name__="up"`. */
-const EXACT_NAME = /(?:^|,)\s*__name__\s*=\s*["'`]/;
+/** An exact metric name inside a selector's braces: `__name__="up"`, or Prometheus 3's `"up"`. */
+const EXACT_NAME = /(?:^|,)\s*(?:__name__\s*=\s*["'`]|["'`][^"'`]*["'`]\s*(?:,|$))/;
+/** Words that can stand right before a selector without naming it. */
+const KEYWORDS = new Set(["and", "or", "unless", "bool", "offset", "by", "without", "on", "ignoring", "group_left", "group_right", "atan2"]);
+/** The metric name (or keyword) the text ends with, spaces aside. */
+const LAST_WORD = /([A-Za-z_:][A-Za-z0-9_:]*)\s*$/;
 
 /** Whether a PromQL text has a selector without a metric name (a half-typed one counts). */
 export function broadSelector(text: string): boolean {
@@ -26,9 +30,14 @@ export function broadSelector(text: string): boolean {
       i = afterString(text, i);
     } else if (c === "#") {
       while (i < text.length && text[i] !== "\n") i++;
+    } else if (c === "$" && text[i + 1] === "{") {
+      // `${var}`: a variable, not a selector.
+      while (i < text.length && text[i] !== "}") i++;
+      i++;
     } else if (c === "{") {
-      // A metric name right before the brace, spaces aside, names the selector.
-      const named = /[A-Za-z0-9_:]\s*$/.test(text.slice(0, i));
+      // A metric name right before the brace, spaces aside, names the selector; a keyword doesn't.
+      const word = LAST_WORD.exec(text.slice(0, i))?.[1];
+      const named = word !== undefined && !KEYWORDS.has(word.toLowerCase());
       let j = i + 1;
       let body = "";
       while (j < text.length && text[j] !== "}") {
