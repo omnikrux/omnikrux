@@ -78,7 +78,7 @@ export function InstallProgress({
     queryKey: jobKey(jobId),
     queryFn: async () => {
       try {
-        const out = await getJson<Job>(`/api/actions/jobs/${encodeURIComponent(jobId)}`);
+        const out = await getJson<Job>(`/api/monitoring/actions/jobs/${encodeURIComponent(jobId)}`);
         failures.current = 0;
         return out;
       } catch (err) {
@@ -190,7 +190,7 @@ export function InstallProgress({
     closeRef.current?.focus();
     try {
       // No time limit here: the server waits for Helm to stop (up to its grace) before it answers.
-      const out = await cancelJob(jobId);
+      const out = await cancelJob(jobId, "/api/monitoring/actions");
       // A poll still on its way would show the job running again: drop it, keep how it ended.
       await queryClient.cancelQueries({ queryKey: jobKey(jobId) });
       queryClient.setQueryData(jobKey(jobId), out);

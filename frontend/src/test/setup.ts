@@ -1,5 +1,13 @@
-import { beforeEach } from "vitest";
+import { beforeEach, vi } from "vitest";
+import { bothRunning, hubFixture } from "./hubApps";
+// The hub's app list is answered from a fixture (both apps running) so each test needs no route for it.
+// Tests of the real hook use vi.importActual.
+vi.mock("../features/shell/hubApps", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../features/shell/hubApps")>()),
+  useHubApps: () => ({ data: hubFixture.current, isError: false, dataUpdatedAt: 0, refetch: async () => ({}) }),
+}));
 beforeEach(async () => {
+  hubFixture.current = bothRunning();
   if (typeof window !== "undefined") { window.localStorage.clear(); window.sessionStorage.clear(); window.history.replaceState(null, "", "/"); }
   // Load after test-module mocks are registered; the store shares the storage validator's imports.
   const { resetPinnedKinds } = await import("../features/settings/pinnedKinds");

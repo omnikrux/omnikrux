@@ -1,0 +1,20 @@
+.rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+.row { display: grid; grid-template-columns: 28px 150px 1fr auto; gap: 12px; align-items: center; padding: 13px 8px 13px 4px; border-bottom: 1px solid var(--rule); }
+.row > svg { color: var(--ink-2); }
+.name { font-weight: 600; }
+.meta { color: var(--ink-3); font-size: 13px; line-height: 1.45; }
+.meta .mono { color: var(--ink-2); font-size: 12px; }
+.mono { font-family: var(--mono, "Geist Mono", ui-monospace, monospace); }
+.actions { display: inline-flex; align-items: center; gap: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 9px; border-radius: 999px; background: var(--surf); border: 1px solid var(--rule); white-space: nowrap; }
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+.why { grid-column: 2 / -1; color: var(--ink-2); font-size: 13px; margin-top: -4px; }
+.add { margin-top: 18px; border: 1px solid var(--rule); border-radius: 9px; background: var(--surf); }
+.add summary { padding: 11px 14px; cursor: pointer; font-weight: 600; font-size: 14px; }
+.add summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 8px; }
+.addBody { padding: 0 14px 14px; color: var(--ink-3); font-size: 13px; line-height: 1.55; }
+.addBody p { margin: 6px 0; }
+.addBody pre { margin: 6px 0 10px; background: var(--bg); border: 1px solid var(--rule); border-radius: 7px; padding: 9px 11px; color: var(--ink); font-size: 12px; overflow-x: auto; }

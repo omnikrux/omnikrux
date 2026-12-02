@@ -50,8 +50,8 @@ export function discardPlans(planIds: Iterable<string>): void {
   for (const planId of planIds) void deleteEmpty(`/api/actions/${encodeURIComponent(planId)}`).catch(() => {});
 }
 
-function jobPath(jobId: string): string {
-  return `/api/actions/jobs/${encodeURIComponent(jobId)}`;
+function jobPath(jobId: string, base = "/api/actions"): string {
+  return `${base}/jobs/${encodeURIComponent(jobId)}`;
 }
 
 /** A job (a drain) as it is now, read every second while it runs, and not after. */
@@ -70,8 +70,8 @@ export function useJob(jobId: string | null): UseQueryResult<Job> {
 }
 
 /** Stops a running job; what it already did stays done (a drained node stays cordoned). */
-export function cancelJob(jobId: string): Promise<Job> {
-  return postJson<Job>(`${jobPath(jobId)}/cancel`);
+export function cancelJob(jobId: string, base?: string): Promise<Job> {
+  return postJson<Job>(`${jobPath(jobId, base)}/cancel`);
 }
 
 /** A deployment's revisions, newest first, for a rollback. */

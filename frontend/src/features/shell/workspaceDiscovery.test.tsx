@@ -158,7 +158,7 @@ it("opens discovery in the Pods pane with one Back entry and leaves the Home pee
   const tabs = within(screen.getByRole("tablist", { name: "Kubernetes tabs" }));
   fireEvent.contextMenu(await tabs.findByRole("tab", { name: "Pods · East" }));
   await user.click(screen.getByRole("menuitem", { name: "Split side by side" }));
-  const peer = screen.getByRole("region", { name: "Home" });
+  const peer = await screen.findByRole("region", { name: "Home" });
   const peerSearch = within(peer).getByRole<HTMLInputElement>("combobox", { name: "Search Kubernetes" });
   await user.type(peerSearch, "peer search");
   expect(document.activeElement).toBe(peerSearch);

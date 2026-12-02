@@ -93,7 +93,7 @@ function pipeline({ applies = [STARTED], jobs = [] as Answer[], cancels = [] as 
       const a = next(applies);
       return json(a.body, a.status);
     }
-    if (method === "GET" && url.startsWith("/api/actions/jobs/")) {
+    if (method === "GET" && url.startsWith("/api/monitoring/actions/jobs/")) {
       const a = next(jobs);
       return json(a.body, a.status);
     }
@@ -412,7 +412,7 @@ describe("install progress", () => {
     await user.click(within(dialog).getByRole("button", { name: "Cancel install" }));
     await user.click(within(dialog).getByRole("button", { name: "Stop install" }));
     expect(await within(dialog).findByText(ended.message)).toBeTruthy();
-    expect(seen).toContain("POST /api/actions/jobs/j1/cancel");
+    expect(seen).toContain("POST /api/monitoring/actions/jobs/j1/cancel");
     expect(within(dialog).queryByRole("button", { name: "Cancel install" })).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
 
@@ -460,9 +460,9 @@ describe("install progress", () => {
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(results()).toBe("started"));
     expect(status().textContent).toBe("Stopping the install in kind-install. Follow it on Monitoring tools.");
-    const readsNow = seen.filter((x) => x.startsWith("GET /api/actions/jobs/")).length;
+    const readsNow = seen.filter((x) => x.startsWith("GET /api/monitoring/actions/jobs/")).length;
     await new Promise((r) => setTimeout(r, 1500));
-    expect(seen.filter((x) => x.startsWith("GET /api/actions/jobs/")).length).toBe(readsNow);
+    expect(seen.filter((x) => x.startsWith("GET /api/monitoring/actions/jobs/")).length).toBe(readsNow);
   });
 
   it("stopping says it waits for Helm", async () => {
@@ -563,7 +563,7 @@ describe("install progress polling", () => {
   function renderProgress(answers: (() => Response)[]) {
     const reads: number[] = [];
     vi.stubGlobal("fetch", vi.fn((url: string) => {
-      if (!String(url).startsWith("/api/actions/jobs/")) return Promise.resolve(new Response("{}", { status: 404 }));
+      if (!String(url).startsWith("/api/monitoring/actions/jobs/")) return Promise.resolve(new Response("{}", { status: 404 }));
       reads.push(Date.now());
       const answer = answers.length > 1 ? answers.shift()! : answers[0];
       return Promise.resolve(answer());
@@ -757,7 +757,7 @@ describe("a job that carries on after its review closed", () => {
     const box = { job: first };
     const { fallback: base, seen } = pipeline();
     const fallback = (url: string, init?: RequestInit) =>
-      (init?.method ?? "GET").toUpperCase() === "GET" && url.startsWith("/api/actions/jobs/")
+      (init?.method ?? "GET").toUpperCase() === "GET" && url.startsWith("/api/monitoring/actions/jobs/")
         ? (seen.push(`GET ${url}`), json(box.job))
         : base(url, init);
     return { box, seen, fallback };
@@ -831,7 +831,7 @@ describe("a job that carries on after its review closed", () => {
     const user = userEvent.setup();
     const { box, fallback } = liveJob(job());
     const forgot = (url: string, init?: RequestInit) =>
-      box.job.state === "failed" && url.startsWith("/api/actions/jobs/")
+      box.job.state === "failed" && url.startsWith("/api/monitoring/actions/jobs/")
         ? json({ detail: "OmniKrux doesn't know that job (it may have restarted)." }, 404)
         : fallback(url, init);
     installFakeMonitoringApi({ install: { plans: [planned()] } }, forgot);

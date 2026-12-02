@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentType } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { clusterLifecycle } from "../../api/clusterLifecycle";
 import { useClusters } from "../../api/useClusters";
@@ -13,13 +13,16 @@ import { allGroups, isEditable, pageKey, pressed } from "../chrome/shortcuts";
 import { TopBar, type ScopeCluster } from "../chrome/TopBar";
 import { Dock, type DockHandle } from "../dock/Dock";
 import { useDock } from "../dock/useDock";
-import { KubernetesTab, type KubernetesTabProps } from "../kubernetes/KubernetesTab";
+import type { KubernetesTabProps } from "../kubernetes/KubernetesTab";
 import { CommandPalette, usePaletteKeys, type PaletteMode } from "../palette/CommandPalette";
 import { ForwardsMenu } from "../portforward/ForwardsMenu";
 import { forgetClusterForwards, usePortForwards } from "../portforward/usePortForwards";
 import { StorageSaveNotices } from "../settings/StorageSaveNotices";
 import { APPS, appForKey } from "./apps";
 import { useMonitoringNav, usePaneNav, useWorkspaceNav, type WorkspaceNav } from "./browserHistory";
+import { AppHost } from "./AppHost";
+import { AppStop } from "./AppStop";
+import { useHubApps, type HubApp } from "./hubApps";
 import { Rail } from "./Rail";
 import { ShellBridge, type PaletteTarget } from "./ShellBridge";
 import { useWorkspace } from "./storage";
@@ -27,10 +30,13 @@ import { tabLabel } from "./tabLabel";
 import { kindView, type AppId, type KubeView, type Tab } from "./workspace";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import type { MonitoringAppProps } from "../../monitoring/MonitoringApp";
+import { APP_UNRESPONSIVE } from "../../api/http";
 import { monitoringLeaveHeld, type MonitoringTabAction } from "../../monitoring/shell/tabState";
 import s from "./Shell.module.css";
+import dockStyles from "../dock/Dock.module.css";
 
 interface PaneProps extends Omit<KubernetesTabProps, "nav" | "paneActive"> {
+  Entry: ComponentType<KubernetesTabProps>;
   tab: Tab<KubeView>;
   title: string;
   history: WorkspaceNav;
@@ -42,7 +48,7 @@ interface PaneProps extends Omit<KubernetesTabProps, "nav" | "paneActive"> {
   reportTarget(id: string, target: PaletteTarget | null): void;
 }
 
-function KubePane({ tab, title, history, active, split, zoneActive, onFocusPane, reportScope, reportTarget, ...props }: PaneProps) {
+function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFocusPane, reportScope, reportTarget, ...props }: PaneProps) {
   const nav = usePaneNav(history, tab);
   const id = tab.id;
   const bridge = useMemo(() => ({
@@ -63,7 +69,7 @@ function KubePane({ tab, title, history, active, split, zoneActive, onFocusPane,
     >
       {split && <div className={s.paneTitle}>{title}</div>}
       <ShellBridge.Provider value={bridge}>
-        <KubernetesTab {...props} nav={nav} paneActive={active} />
+        <Entry {...props} nav={nav} paneActive={active} />
       </ShellBridge.Provider>
     </section>
   );
@@ -73,7 +79,6 @@ const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: 
 const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ default: m.SettingsView })));
 /** Monitoring's empty-dock words (a literal here: no Monitoring module joins the initial graph). */
 export const MONITORING_DOCK_HINT = "Press ? to see all keys.";
-const MonitoringApp = lazy(() => import("../../monitoring/MonitoringApp"));
 /** In Monitoring, Ctrl K and the top bar's box go to its Find (MonitoringApp listens; the same literal there). */
 const findInMonitoring = () => window.dispatchEvent(new Event("omnikrux:monitoring-find"));
 const MONITORING_FIND_BOX = { hint: "projects, dashboards, sources…", label: "Find in Monitoring", prompt: "/", keys: "/ Control+K" };
@@ -102,8 +107,30 @@ export function Shell() {
   const forwards = usePortForwards().query.data?.length ?? 0;
   const main = useRef<HTMLElement>(null);
   const dockRef = useRef<DockHandle>(null);
-  const kube = ws.app === "kubernetes";
-  const monitoring = ws.app === "monitoring";
+  // The rail follows the hub's list. The saved app stays saved: when it is not installed the shell shows
+  // another one, and the saved tabs come back if it is installed again.
+  const hub = useHubApps();
+  const hubApps = hub.data?.apps;
+  const appById = (id: string): HubApp | undefined => hubApps?.find(a => a.id === id);
+  const fallback = hubApps?.find(a => a.state === "running" && (a.id === "kubernetes" || a.id === "monitoring"))?.id as AppId | undefined;
+  const current: AppId = ws.app === "audit" || ws.app === "settings" || !hubApps || appById(ws.app) ? ws.app : fallback ?? "settings";
+  const kube = current === "kubernetes";
+  const monitoring = current === "monitoring";
+  const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, number>>(new Map());
+  // A forwarded call answered "app not responding": show that app's page now, before the list catches up.
+  useEffect(() => {
+    const onDown = (e: Event) => {
+      const title = (e as CustomEvent<string>).detail;
+      const id = hubApps?.find(a => a.title === title)?.id;
+      if (id) setForcedDown(old => new Map(old).set(id, Date.now()));
+    };
+    window.addEventListener(APP_UNRESPONSIVE, onDown);
+    return () => window.removeEventListener(APP_UNRESPONSIVE, onDown);
+  }, [hubApps]);
+  const retryApp = useCallback((id: string) => {
+    setForcedDown(old => { const next = new Map(old); next.delete(id); return next; });
+    void hub.refetch();
+  }, [hub]);
   // Outside Kubernetes no view holds a watch. Dock sessions and forwards still learn of a removed
   // cluster from clusterLifecycle: the registry poll (useClusters, every 15 s) and removals made
   // here; the server closes the removed cluster's sockets itself.
@@ -228,7 +255,7 @@ export function Shell() {
   const onKey = useEffectEvent((e: KeyboardEvent) => {
     if (!pageKey(e)) return;
     const app = appForKey(e);
-    if (app) { e.preventDefault(); switchApp(app); return; }
+    if (app) { if (app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
     if (pressed("help", e)) { e.preventDefault(); setHelp(true); return; }
     // Alt+Down: into the logs, from any app (the dock is shared). Held, it moves in once.
     if (pressed("enterLogs", e)) { e.preventDefault(); if (!e.repeat) dockRef.current?.enter(); return; }
@@ -268,34 +295,39 @@ export function Shell() {
   return (
     <ActionsProvider>
       <div className={s.shell}>
-        <Rail app={ws.app} onSelect={switchApp} />
+        <Rail app={current} apps={hubApps} onSelect={switchApp} />
         <div className={s.content}>
-          <TopBar appName={APPS.find((a) => a.id === ws.app)?.title} clusters={activeScope}
+          <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} forwards={<ForwardsMenu openRequest={forwardsAsk} />}
             onPalette={monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} />
-          {!monitoring && <WorkspaceTabs app={ws.app} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
+          {!monitoring && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
-          {ws.app !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
+          {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
           <main ref={main} className={s.main} tabIndex={-1} data-page-keys>
-            {kube ? (
-              <>
-                {ws.split && <div className={s.splitTools}><button type="button" onClick={closeSplit}>Close split</button></div>}
-                <div className={ws.split ? s.split : s.single}>
-                  {visible.map((tab) => (
-                    <KubePane key={tab.id} tab={tab} title={tabLabel(tab.view, { clusters, kinds })} history={history}
-                      active={tab.id === activeId} zoneActive={zone === "table" && tab.id === activeId && tab.view.page === "kind"} split={ws.split !== undefined} onFocusPane={focusPane}
-                      reportScope={reportScope} reportTarget={reportTarget}
-                      dock={dock} closed={closed} onReopen={(index) => dispatch({ type: "reopenClosed", index })}
-                      loadProblem={loadProblem} onDismissLoadProblem={dismissLoadProblem} onEditPinned={editPinned} onOpenView={openView} />
-                  ))}
-                </div>
-              </>
-            ) : monitoring ? (
-              <ViewBoundary key="monitoring" label="Monitoring">
-                <MonitoringApp {...monitoringProps} />
-              </ViewBoundary>
-            ) : ws.app === "audit" ? (
+            {kube || monitoring ? (
+              !hubApps || !appById(current) ? (
+                hub.isError ? <AppStop title="The hub is not answering" text="OmniKrux could not read its list of apps. Check that the hub is running, then try again." onRetry={() => void hub.refetch()} />
+                  : <p className={dockStyles.hint} role="status">Loading the apps…</p>
+              ) : (
+                <AppHost app={appById(current)!} hubVersion={hub.data!.hub.version} down={(forcedDown.get(current) ?? 0) > hub.dataUpdatedAt || (forcedDown.has(current) && appById(current)!.state !== "running")}
+                  onRetry={() => retryApp(current)} onSettings={openSettings}
+                  render={(Entry) => kube ? (
+                    <>
+                      {ws.split && <div className={s.splitTools}><button type="button" onClick={closeSplit}>Close split</button></div>}
+                      <div className={ws.split ? s.split : s.single}>
+                        {visible.map((tab) => (
+                          <KubePane key={tab.id} Entry={Entry as ComponentType<KubernetesTabProps>} tab={tab} title={tabLabel(tab.view, { clusters, kinds })} history={history}
+                            active={tab.id === activeId} zoneActive={zone === "table" && tab.id === activeId && tab.view.page === "kind"} split={ws.split !== undefined} onFocusPane={focusPane}
+                            reportScope={reportScope} reportTarget={reportTarget}
+                            dock={dock} closed={closed} onReopen={(index) => dispatch({ type: "reopenClosed", index })}
+                            loadProblem={loadProblem} onDismissLoadProblem={dismissLoadProblem} onEditPinned={editPinned} onOpenView={openView} />
+                        ))}
+                      </div>
+                    </>
+                  ) : (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })()} />
+              )
+            ) : current === "audit" ? (
               <ViewBoundary key="audit" label="the audit log">
                 <AuditView filters={ws.audit.filters} onFilters={(filters) => dispatch({ type: "auditFilters", filters })} />
               </ViewBoundary>
@@ -310,7 +342,7 @@ export function Shell() {
           {(kind || zone === "logs" || zone === "shell") && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
         </div>
       </div>
-      {help && <AllShortcuts groups={allGroups(kind, ws.app)} onClose={() => setHelp(false)} />}
+      {help && <AllShortcuts groups={allGroups(kind, current)} onClose={() => setHelp(false)} />}
       {palette && <CommandPalette mode={palette} kinds={kinds} kindsError={kindsError}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={newTab}

@@ -1,3 +1,6 @@
+import { bothRunning, hubApp, hubFixture } from "../../test/hubApps";
+import type { HubApp, HubApps } from "./hubApps";
+import { getJson } from "../../api/http";
 import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -111,7 +114,7 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();setMonitoringLeaveCheck(null);});
 function renderShell(){return render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Shell/></QueryClientProvider>);}
 it("lists the built apps and marks the current app", () => {
-  render(<Rail app="kubernetes" onSelect={() => {}} />);
+  render(<Rail app="kubernetes" apps={bothRunning().apps} onSelect={() => {}} />);
   const nav = screen.getByRole("navigation", { name: "Apps" });
   expect(nav.querySelectorAll("button")).toHaveLength(4);
   expect(screen.getByRole("button", { name: "Kubernetes" }).getAttribute("aria-current")).toBe("page");
@@ -1338,4 +1341,74 @@ it("the top bar names Monitoring's Find", async () => {
   // Back in Kubernetes, the box and Ctrl K are the palette's again.
   fireEvent.keyDown(document.body, { key: "1", code: "Digit1", altKey: true });
   expect(await screen.findByRole("button", { name: "Commands and kinds" })).toBeTruthy();
+});
+
+// The rail and the app pages follow the hub's list of apps (GET /api/hub/apps).
+const hubWith = (monitoring?: Partial<HubApp>): HubApps => ({
+  hub: { version: "0.1.0" },
+  apps: [hubApp("kubernetes"), ...(monitoring ? [hubApp("monitoring", monitoring)] : [])],
+  available: monitoring ? [] : [{ id: "monitoring", title: "Monitoring" }],
+});
+
+it("the rail shows an app that is running without a dot", () => {
+  render(<Rail app="kubernetes" apps={hubWith({}).apps} onSelect={() => {}} />);
+  expect(screen.getByRole("button", { name: "Monitoring" })).toBeTruthy();
+  expect(screen.queryByTestId("app-warn-dot")).toBeNull();
+});
+it("the rail keeps an app that is not responding and marks it", () => {
+  render(<Rail app="kubernetes" apps={hubWith({ state: "not_responding" }).apps} onSelect={() => {}} />);
+  expect(screen.getByRole("button", { name: "Monitoring, not responding" })).toBeTruthy();
+  expect(screen.getAllByTestId("app-warn-dot")).toHaveLength(1);
+});
+it("the rail keeps an app that needs a newer hub, without a dot", () => {
+  render(<Rail app="kubernetes" apps={hubWith({ state: "needs_newer_hub" }).apps} onSelect={() => {}} />);
+  expect(screen.getByRole("button", { name: "Monitoring" })).toBeTruthy();
+  expect(screen.queryByTestId("app-warn-dot")).toBeNull();
+});
+it("the rail leaves out an app that is not installed, and shows only the hub's items while loading", () => {
+  const { rerender } = render(<Rail app="kubernetes" apps={hubWith().apps} onSelect={() => {}} />);
+  expect(screen.queryByRole("button", { name: "Monitoring" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Kubernetes" })).toBeTruthy();
+  rerender(<Rail app="settings" apps={undefined} onSelect={() => {}} />);
+  expect(Array.from(screen.getByRole("navigation", { name: "Apps" }).querySelectorAll("button")).map(b => b.getAttribute("aria-label"))).toEqual(["Audit log", "Settings"]);
+});
+
+it("Alt+2 does nothing when Monitoring is not installed", async () => {
+  hubFixture.current = hubWith();
+  renderShell();
+  await screen.findByRole("button", { name: "Kubernetes" });
+  fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
+  expect(screen.queryByText("Loading Monitoring…")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Monitoring" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Kubernetes" }).getAttribute("aria-current")).toBe("page");
+});
+it("a Monitoring that is not responding shows the full page with Try again and the way to Settings", async () => {
+  hubFixture.current = hubWith({ state: "not_responding" });
+  renderShell();
+  fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
+  expect(await screen.findByRole("heading", { name: "Monitoring is not responding" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Monitoring" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Open Settings, Apps" }));
+  expect(await screen.findByRole("heading", { name: "Apps" })).toBeTruthy();
+});
+it("a Monitoring that needs a newer hub shows that page and never loads its screens", async () => {
+  hubFixture.current = hubWith({ state: "needs_newer_hub", version: "0.3.0", needs_hub: "0.2.0" });
+  renderShell();
+  fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
+  expect(await screen.findByRole("heading", { name: "Monitoring needs a newer hub" })).toBeTruthy();
+  expect(screen.getByText("monitoring-v0.3.0 needs hub 0.2.0 or newer, and this hub is 0.1.0. Update the hub image to load it.")).toBeTruthy();
+  expect(screen.queryByText("Loading Monitoring…")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Monitoring" })).toBeNull();
+});
+it("a forwarded 503 app_not_responding switches the open app to the not responding page", async () => {
+  renderShell();
+  fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
+  expect(await screen.findByRole("heading", { name: "Monitoring" })).toBeTruthy();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(
+    JSON.stringify({ detail: { code: "app_not_responding", message: "Monitoring is not responding." } }),
+    { status: 503, headers: { "content-type": "application/json" } })));
+  await act(async () => { await getJson("/api/monitoring/sources").catch(() => {}); });
+  expect(await screen.findByRole("heading", { name: "Monitoring is not responding" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Monitoring" })).toBeNull();
 });
