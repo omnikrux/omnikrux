@@ -36,6 +36,13 @@ email:
   resources:
     requests: {cpu: 20m, memory: 96Mi}
     limits: {memory: 384Mi}
+calendar:
+  enabled: false
+  image: {repository: omnikrux-calendar, tag: dev, pullPolicy: IfNotPresent}
+  persistence: {size: 1Gi, storageClass: ""}
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 256Mi}
 
 # Allowed Host header values, comma separated, when you reach the hub by a name other than
 # localhost (for example through an Ingress you add yourself). Empty: the hub's defaults.

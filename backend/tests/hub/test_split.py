@@ -47,7 +47,7 @@ async def test_apps_register_and_their_paths_go_through_the_hub(tmp_path, fake_a
             ("kubernetes", "running"),
             ("monitoring", "running"),
         ]
-        assert body["available"] == [{"id": "email", "title": "Email"}]
+        assert body["available"] == [{"id": "email", "title": "Email"}, {"id": "calendar", "title": "Calendar"}]
 
         status, clusters = await get(f"{s.public}/api/clusters")
         assert status == 200 and len(clusters) == 1
@@ -81,6 +81,7 @@ async def test_only_kubernetes_lists_monitoring_as_available(tmp_path):
         assert body["available"] == [
             {"id": "monitoring", "title": "Monitoring"},
             {"id": "email", "title": "Email"},
+            {"id": "calendar", "title": "Calendar"},
         ]
         status, answer = await get(f"{s.public}/apps/monitoring/entry.js")
         assert status == 404 and answer["detail"]["code"] == "app_not_installed"
@@ -123,6 +124,7 @@ async def test_an_app_that_stops_answering_reads_503_and_can_be_removed(tmp_path
         assert body["available"] == [
             {"id": "monitoring", "title": "Monitoring"},
             {"id": "email", "title": "Email"},
+            {"id": "calendar", "title": "Calendar"},
         ]
 
         # The next heartbeat brings it back without restarting the hub.

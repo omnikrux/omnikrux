@@ -2,7 +2,7 @@ import { NO_AUDIT_FILTER, type AuditFilters } from "../audit/useAudit";
 import { NO_FILTER, type Filters, type RowRef } from "../territories/model";
 import { defaultMonitoringTabs, monitoringTabsReducer, type MonitoringTabAction, type MonitoringView, type PreparedMonitoringTabAction } from "../../monitoring/shell/tabState";
 
-export type AppId = "kubernetes" | "monitoring" | "email" | "audit" | "settings";
+export type AppId = "kubernetes" | "monitoring" | "email" | "calendar" | "audit" | "settings";
 /** Home return controls are page-session history; storage deliberately omits them. */
 export type KubeView = { page: "home"; section?: "discovered"; attention?: { expanded: boolean; target: string; clusterId: string } } | { page: "kind"; kind: string; clusters: string[] | null; filters: Filters; selected: RowRef | null; open: boolean; fromAttention?: { clusterId: string; uid: string; namespace: string | null } };
 export function kindView(from: KubeView, kind: string, clusters?: string[] | null): Extract<KubeView, { page: "kind" }> {

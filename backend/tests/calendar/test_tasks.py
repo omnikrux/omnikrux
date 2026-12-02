@@ -1,0 +1,130 @@
+import json
+
+NOTES = "zone access from Dan"
+
+
+async def make(cal, title="Cert renewal: api.example.com", **more) -> dict:
+    body = {"title": title, "column": "todo", **more}
+    answer = await cal.client.post("/api/calendar/tasks", json=body)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def test_task_with_due_date_is_listed_for_that_day(cal):
+    task = await make(cal, due_date="2026-12-04", label="certs")
+    day = "/api/calendar/tasks?due_from=2026-12-04&due_to=2026-12-04"
+    body = (await cal.client.get(day)).json()
+    assert [t["id"] for t in body["tasks"]] == [task["id"]]
+    assert body["labels"] == ["certs"]
+    later = (await cal.client.get("/api/calendar/tasks?due_from=2026-12-05")).json()
+    assert later["tasks"] == []
+
+
+async def test_move_goes_to_end_of_column_and_is_audited(cal):
+    a = await make(cal)
+    other = await make(cal, "Other", column="doing")
+    moved = (
+        await cal.client.post(f"/api/calendar/tasks/{a['id']}/move", json={"column": "doing"})
+    ).json()
+    assert moved["column"] == "doing" and moved["position"] > other["position"]
+    assert (
+        cal.hub.audits[-1].items()
+        >= {
+            "kind": "task",
+            "action": "calendar_task_move",
+            "name": "Cert renewal: api.example.com",
+            "details": {"column": "doing"},
+        }.items()
+    )
+
+
+async def test_unknown_column_refused(cal):
+    task = await make(cal)
+    answer = await cal.client.post(
+        f"/api/calendar/tasks/{task['id']}/move", json={"column": "later"}
+    )
+    assert answer.status_code == 422
+
+
+async def test_task_audit_never_holds_notes_or_steps(cal):
+    task = await make(cal, notes=NOTES, steps=[{"text": "Generate CSR"}])
+    await cal.client.put(
+        f"/api/calendar/tasks/{task['id']}",
+        json={
+            "title": "Renew",
+            "column": "doing",
+            "notes": NOTES,
+            "steps": [{"text": "Generate CSR"}],
+        },
+    )
+    await cal.client.delete(f"/api/calendar/tasks/{task['id']}")
+    everything = json.dumps([cal.hub.audits, cal.hub.finished])
+    assert NOTES not in everything and "Generate CSR" not in everything
+    assert [a["action"] for a in cal.hub.audits] == [
+        "calendar_task_add",
+        "calendar_task_change",
+        "calendar_task_remove",
+    ]
+
+
+async def test_change_keeps_steps_and_moves_column(cal):
+    task = await make(cal)
+    changed = (
+        await cal.client.put(
+            f"/api/calendar/tasks/{task['id']}",
+            json={"title": "x", "column": "waiting", "steps": [{"text": "a", "done": True}]},
+        )
+    ).json()
+    assert changed["column"] == "waiting" and changed["steps"] == [{"text": "a", "done": True}]
+
+
+async def test_missing_task_is_plain_404(cal):
+    answer = await cal.client.delete("/api/calendar/tasks/t_nope")
+    assert answer.status_code == 404 and answer.json()["detail"]["code"] == "not_found"
+
+
+async def test_hub_down_changes_nothing(cal):
+    cal.hub.audit_down = True
+    answer = await cal.client.post("/api/calendar/tasks", json={"title": "x"})
+    assert answer.status_code == 503
+    cal.hub.audit_down = False
+    assert (await cal.client.get("/api/calendar/tasks")).json()["tasks"] == []
+
+
+async def test_day_note_round_trip_and_audit_has_no_text(cal):
+    saved = await cal.client.put(
+        "/api/calendar/notes", json={"kind": "day", "key": "2026-12-02", "text": NOTES}
+    )
+    assert saved.json()["text"] == NOTES
+    got = (await cal.client.get("/api/calendar/notes?kind=day&key=2026-12-02")).json()
+    assert got["text"] == NOTES and got["updated_at"]
+    record = cal.hub.audits[-1]
+    assert (record["kind"], record["name"], record["details"]) == ("note", "2026-12-02", None)
+    assert NOTES not in json.dumps(cal.hub.audits)
+
+
+async def test_empty_note_deletes(cal):
+    put = {"kind": "day", "key": "2026-12-02"}
+    await cal.client.put("/api/calendar/notes", json={**put, "text": "x"})
+    await cal.client.put("/api/calendar/notes", json={**put, "text": "  "})
+    got = (await cal.client.get("/api/calendar/notes?kind=day&key=2026-12-02")).json()
+    assert got == {"text": "", "updated_at": None}
+
+
+async def test_bad_day_key_refused(cal):
+    answer = await cal.client.put(
+        "/api/calendar/notes", json={"kind": "day", "key": "monday", "text": "x"}
+    )
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "bad_key"
+
+
+async def test_forget_drops_event_notes_of_that_account(cal):
+    for key in ("acc_m/cal1/e1", "acc_g/ops/e2"):
+        await cal.client.put("/api/calendar/notes", json={"kind": "event", "key": key, "text": "x"})
+    assert (await cal.client.post("/internal/accounts/acc_m/forget")).status_code == 204
+    status = (await cal.client.get("/api/calendar/status")).json()
+    assert [d["text"] for d in status["dropped"]] == ["Removed with the account: 1 note"]
+    left = (await cal.client.get("/api/calendar/notes?kind=event&key=acc_g/ops/e2")).json()
+    assert left["text"] == "x"
+    gone = (await cal.client.get("/api/calendar/notes?kind=event&key=acc_m/cal1/e1")).json()
+    assert gone["text"] == ""

@@ -12,6 +12,7 @@ const sources: Record<string, () => Promise<{ default: Entry }>> = import.meta.e
   kubernetes: () => import("../../apps/kubernetes/entry") as never,
   monitoring: () => import("../../apps/monitoring/entry") as never,
   email: () => import("../../apps/email/entry") as never,
+  calendar: () => import("../../apps/calendar/entry") as never,
 } : {};
 
 const keyOf = (app: HubApp) => `${app.ui_entry}?v=${encodeURIComponent(app.version)}`;

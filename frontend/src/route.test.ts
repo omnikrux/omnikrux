@@ -17,6 +17,11 @@ describe("hash routing", () => {
     expect(hashFor("monitoring")).toBe("#/monitoring");
     expect(hashFor("audit", "tab-2")).toBe("#/audit");
   });
+  it("opens Calendar from its hash and below it", () => {
+    expect(parseHash("#/calendar")).toEqual({ app: "calendar" });
+    expect(parseHash("#/calendar/task/t_1a2b")).toEqual({ app: "calendar" });
+    expect(parseHash("#/calendars")).toBeNull();
+  });
   it("accepts old links and rejects unknown hashes", () => {
     expect(parseHash("#kind=deployments.apps")).toEqual({ legacyKind: "deployments.apps" });
     expect(parseHash("#audit")).toEqual({ app: "audit" });

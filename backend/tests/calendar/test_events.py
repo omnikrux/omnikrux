@@ -1,0 +1,222 @@
+import json
+import time
+from contextlib import AsyncExitStack
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest_asyncio
+
+from omnikrux.calendar.providers import Endpoints
+from tests.calendar.conftest import NOW, start_cal
+from tests.calendar.fake_google import TOKEN, FakeGoogle
+from tests.calendar.fake_graph import FakeGraph
+from tests.hub.split import bind, serving
+
+RANGE = "/api/calendar/events?start=2026-11-30T00:00:00Z&end=2026-12-14T00:00:00Z"
+
+
+def account(account_id: str, provider: str, **more) -> dict:
+    return {
+        "id": account_id,
+        "provider": provider,
+        "address": f"{account_id}@example.com",
+        "name": "Work",
+        "state": "connected",
+        "needs": ["calendar"],
+        "missing": [],
+        **more,
+    }
+
+
+def lent(provider: str) -> dict:
+    return {
+        "kind": "oauth",
+        "provider": provider,
+        "access_token": TOKEN,
+        "expires_at": (NOW + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "address": "ana@example.com",
+    }
+
+
+@pytest_asyncio.fixture
+async def cal_two(tmp_path):
+    async with AsyncExitStack() as stack:
+        google, graph = FakeGoogle(), FakeGraph()
+        socks = [bind(), bind()]
+        await stack.enter_async_context(serving(google.app(), [socks[0]]))
+        await stack.enter_async_context(serving(graph.app(), [socks[1]]))
+        endpoints = Endpoints(
+            google=f"http://127.0.0.1:{socks[0].getsockname()[1]}",
+            graph=f"http://127.0.0.1:{socks[1].getsockname()[1]}",
+        )
+        cal = await start_cal(
+            stack,
+            tmp_path,
+            endpoints=endpoints,
+            accounts=[account("acc_g", "google"), account("acc_m", "microsoft")],
+        )
+        cal.hub.creds["acc_g"], cal.hub.creds["acc_m"] = lent("google"), lent("microsoft")
+        google.calendars = [{"id": "ops", "summary": "Ops team", "accessRole": "owner"}]
+        google.events["standup_20261202T093000Z"] = {
+            "id": "standup_20261202T093000Z",
+            "summary": "Standup",
+            "start": {"dateTime": "2026-12-02T09:30:00Z"},
+            "end": {"dateTime": "2026-12-02T10:00:00Z"},
+        }
+        graph.calendars = [{"id": "cal1", "name": "Calendar", "canEdit": True}]
+        graph.events["m1"] = {
+            "id": "m1",
+            "subject": "Dentist",
+            "isAllDay": False,
+            "start": {"dateTime": "2026-12-03T08:00:00.0000000", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-12-03T09:00:00.0000000", "timeZone": "UTC"},
+        }
+        yield SimpleNamespace(
+            client=cal.client, hub=cal.hub, app=cal.app, google=google, graph=graph
+        )
+
+
+def cal_of(body: dict, key: str) -> dict:
+    return next(c for c in body["calendars"] if c["key"] == key)
+
+
+def titles(body: dict, key: str) -> list[str]:
+    return [e["title"] for e in body["events"] if e["calendar"] == key]
+
+
+def edit(title: str, **more) -> dict:
+    return {
+        "account_id": "acc_g",
+        "calendar_id": "ops",
+        "event_id": "standup_20261202T093000Z",
+        "scope": "this",
+        "event": {
+            "title": title,
+            "start": "2026-12-02T09:30:00Z",
+            "end": "2026-12-02T10:00:00Z",
+            "all_day": False,
+            **{k: v for k, v in more.items() if k != "scope"},
+        },
+        **({"scope": more["scope"]} if "scope" in more else {}),
+    }
+
+
+async def test_events_from_two_providers_in_one_answer(cal_two):
+    body = (await cal_two.client.get(RANGE)).json()
+    assert cal_of(body, "acc_g/ops")["state"] == "ok"
+    assert cal_of(body, "acc_m/cal1")["state"] == "ok"
+    assert cal_of(body, "acc_g/ops")["updated_at"] == "2026-12-02T10:00:00Z"
+    keys = [e["key"] for e in body["events"]]
+    assert keys == ["acc_g/ops/standup_20261202T093000Z", "acc_m/cal1/m1"]
+
+
+async def test_slow_provider_does_not_hold_the_others(cal_two):
+    cal_two.graph.delay = 20
+    started = time.monotonic()
+    body = (await cal_two.client.get(RANGE)).json()
+    assert time.monotonic() - started < 17
+    assert cal_of(body, "acc_g/ops")["state"] == "ok"
+    assert titles(body, "acc_g/ops") == ["Standup"]
+    assert [c["state"] for c in body["calendars"] if c["account_id"] == "acc_m"] == ["unreachable"]
+
+
+async def test_unreachable_keeps_last_good_with_its_time(cal_two):
+    first = (await cal_two.client.get(RANGE)).json()
+    cal_two.graph.down = True
+    cal_two.app.state.clock = lambda: NOW + timedelta(seconds=200)
+    again = (await cal_two.client.get(RANGE)).json()
+    assert cal_of(again, "acc_m/cal1")["updated_at"] == cal_of(first, "acc_m/cal1")["updated_at"]
+    assert cal_of(again, "acc_m/cal1")["message"] == "Could not reach Microsoft 365."
+    assert cal_of(again, "acc_m/cal1")["state"] == "unreachable"
+    assert titles(again, "acc_m/cal1") == titles(first, "acc_m/cal1") == ["Dentist"]
+
+
+async def test_expired_sign_in_hides_events(cal_two):
+    await cal_two.client.get(RANGE)
+    cal_two.hub.accounts[1]["state"] = "sign_in_expired"
+    body = (await cal_two.client.get(RANGE)).json()
+    assert titles(body, "acc_m/cal1") == []
+    assert cal_of(body, "acc_m/cal1")["state"] == "sign_in_expired"
+    assert "Sign in again in Settings" in cal_of(body, "acc_m/cal1")["message"]
+    assert titles(body, "acc_g/ops") == ["Standup"]
+
+
+async def test_missing_need_is_said(cal_two):
+    cal_two.hub.accounts[1]["missing"] = ["calendar"]
+    body = (await cal_two.client.get(RANGE)).json()
+    (problem,) = [c for c in body["calendars"] if c["account_id"] == "acc_m"]
+    assert problem["state"] == "need_missing"
+    assert problem["message"] == "Sign in again in Settings to let Calendar use this account."
+    assert not [e for e in body["events"] if e["key"].startswith("acc_m")]
+
+
+async def test_edit_audits_calendar_name_not_title_or_description(cal_two):
+    answer = await cal_two.client.put(
+        "/api/calendar/events", json=edit("Secret meeting", description="private words")
+    )
+    assert answer.status_code == 200
+    record = cal_two.hub.audits[-1]
+    assert (record["kind"], record["name"], record["details"]) == (
+        "event",
+        "Ops team",
+        {"account": "acc_g", "scope": "this"},
+    )
+    assert "Secret" not in json.dumps(record) and "private" not in json.dumps(record)
+    assert cal_two.hub.finished[-1]["outcome"] == "succeeded"
+    assert cal_two.google.events["standup_20261202T093000Z"]["summary"] == "Secret meeting"
+
+
+async def test_create_and_delete_are_audited(cal_two):
+    body = {
+        "account_id": "acc_m",
+        "calendar_id": "cal1",
+        "event": {
+            "title": "Review",
+            "start": "2026-12-09T10:00:00Z",
+            "end": "2026-12-09T11:00:00Z",
+            "all_day": False,
+            "repeat": "weekly",
+        },
+    }
+    made = (await cal_two.client.post("/api/calendar/events", json=body)).json()
+    assert cal_two.hub.audits[-1]["details"] == {"account": "acc_m", "repeat": "weekly"}
+    gone = await cal_two.client.post(
+        "/api/calendar/events/delete",
+        json={"account_id": "acc_m", "calendar_id": "cal1", "event_id": made["id"], "scope": "all"},
+    )
+    assert gone.status_code == 204
+    assert made["id"] not in cal_two.graph.events
+    assert cal_two.hub.audits[-1]["action"] == "calendar_event_remove"
+
+
+async def test_provider_refusal_is_plain_and_audited_failed(cal_two):
+    body = edit("x")
+    body["event_id"] = "missing"
+    answer = await cal_two.client.put("/api/calendar/events", json=body)
+    assert answer.status_code == 404
+    assert answer.json()["detail"]["code"] == "not_found"
+    assert cal_two.hub.finished[-1]["outcome"] == "failed"
+
+
+async def test_hub_down_leaves_provider_untouched(cal_two):
+    cal_two.hub.audit_down = True
+    answer = await cal_two.client.put("/api/calendar/events", json=edit("x"))
+    assert answer.status_code == 503
+    assert answer.json()["detail"]["code"] == "audit_unavailable"
+    assert not [c for c in cal_two.google.calls if c[0] == "PATCH"]
+
+
+async def test_range_over_62_days_refused(cal_two):
+    answer = await cal_two.client.get(
+        "/api/calendar/events?start=2026-01-01T00:00:00Z&end=2026-04-01T00:00:00Z"
+    )
+    assert answer.status_code == 422
+    assert answer.json()["detail"]["code"] == "range_too_long"
+
+
+async def test_forget_drops_last_good(cal_two):
+    await cal_two.client.get(RANGE)
+    assert (await cal_two.client.post("/internal/accounts/acc_m/forget")).status_code == 204
+    cal_two.graph.down = True
+    body = (await cal_two.client.get(RANGE)).json()
+    assert not [e for e in body["events"] if e["key"].startswith("acc_m")]

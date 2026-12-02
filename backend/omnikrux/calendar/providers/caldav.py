@@ -1,0 +1,327 @@
+"""CalDAV (Nextcloud, Radicale, iCloud, Fastmail...) through the `caldav` library.
+
+The library is synchronous, so each call runs in a worker thread with its own client and a
+15 s timeout. Occurrences are expanded on our side (`expand=True`), so servers without
+server-side expansion work too.
+
+- Calendar ids are calendar URLs. Event ids are "<resource url>|<RECURRENCE-ID>" where the id
+  part is `YYYYMMDDTHHMMSSZ` (timed), `YYYYMMDD` (all-day) or empty (a plain event or a
+  series' master).
+- Scope "this" edit: add or replace the VEVENT override with that RECURRENCE-ID. Scope "this"
+  delete: add an EXDATE to the master and drop any override. Scope "all" edit changes the
+  master (same `series_move` rule as the other providers). Scope "all" delete deletes the
+  resource.
+- Saves carry the loaded ETag (If-Match); a changed resource is `conflict`.
+
+shortcut: floating times are read as UTC and edits are written in UTC, not in the series' own
+zone; fine for single events, upgrade if series must keep their TZID across daylight saving.
+"""
+
+import asyncio
+import copy
+import uuid
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import icalendar
+from caldav import DAVClient
+from caldav.elements.ical import CalendarColor
+from caldav.lib import error
+
+from omnikrux.calendar.accounts import HubAccounts
+from omnikrux.calendar.providers import (
+    DEFAULT_COLOUR,
+    PROVIDER_SECONDS,
+    CalendarInfo,
+    Event,
+    EventIn,
+    ProviderError,
+    Scope,
+    shifted_series,
+)
+
+RULE = {"daily": "DAILY", "weekly": "WEEKLY", "monthly": "MONTHLY", "yearly": "YEARLY"}
+GONE = "This event is no longer in the calendar."
+
+
+def _utc(value: datetime | date) -> datetime | date:
+    if isinstance(value, datetime):
+        return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+    return value
+
+
+def recurrence_id(value: datetime | date) -> str:
+    value = _utc(value)
+    return (
+        value.strftime("%Y%m%dT%H%M%SZ")
+        if isinstance(value, datetime)
+        else value.strftime("%Y%m%d")
+    )
+
+
+def parse_recurrence_id(text: str) -> datetime | date | None:
+    if not text:
+        return None
+    if len(text) == 8:
+        return datetime.strptime(text, "%Y%m%d").date()
+    return datetime.strptime(text, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+
+
+def _mapped(exc: Exception) -> ProviderError:
+    if isinstance(exc, ProviderError):
+        return exc
+    if isinstance(exc, error.AuthorizationError):
+        return ProviderError(
+            "sign_in_expired",
+            "The CalDAV server refused the saved password. Sign in again in Settings.",
+        )
+    if isinstance(exc, error.NotFoundError):
+        return ProviderError("not_found", GONE)
+    if (
+        isinstance(
+            exc,
+            error.ETagMismatchError | error.ScheduleTagMismatchError | error.UidConflictError,
+        )
+        or "412" in str(getattr(exc, "reason", "")) + str(exc)[:200]
+    ):
+        return ProviderError(
+            "conflict",
+            "This event changed in the calendar since it was loaded. Reload and try again.",
+        )
+    if isinstance(exc, error.DAVError):
+        return ProviderError("rejected", "The calendar refused this change.")
+    return ProviderError("unreachable", "Could not reach the CalDAV server.")
+
+
+def _event_of(url: str, comp: icalendar.Event) -> Event:
+    start_raw, end_raw = comp.decoded("DTSTART"), None
+    all_day = not isinstance(start_raw, datetime)
+    if "DTEND" in comp:
+        end_raw = comp.decoded("DTEND")
+    elif "DURATION" in comp:
+        end_raw = start_raw + comp.decoded("DURATION")
+    else:
+        end_raw = start_raw + (timedelta(days=1) if all_day else timedelta())
+    rec = comp.decoded("RECURRENCE-ID") if "RECURRENCE-ID" in comp else None
+    description = str(comp["DESCRIPTION"]) if "DESCRIPTION" in comp else None
+    return Event(
+        id=f"{url}|{recurrence_id(rec) if rec is not None else ''}",
+        series_id=url if rec is not None else None,
+        title=str(comp.get("SUMMARY") or "(No title)"),
+        start=_utc(start_raw),
+        end=_utc(end_raw),
+        all_day=all_day,
+        description=description or None,
+        etag=None,
+    )
+
+
+def _set(comp: icalendar.Event, name: str, value: Any) -> None:
+    if name in comp:
+        del comp[name]
+    if value is not None:
+        comp.add(name, value)
+
+
+def _fill(comp: icalendar.Event, data: EventIn, start, end) -> None:
+    _set(comp, "SUMMARY", data.title)
+    _set(comp, "DESCRIPTION", data.description or None)
+    _set(comp, "DTSTART", _utc(start))
+    _set(comp, "DURATION", None)
+    _set(comp, "DTEND", _utc(end))
+
+
+def _master_of(cal: icalendar.Calendar) -> icalendar.Event:
+    for comp in cal.walk("VEVENT"):
+        if "RECURRENCE-ID" not in comp:
+            return comp
+    raise ProviderError("not_found", GONE)
+
+
+def _override_of(cal: icalendar.Calendar, recid: datetime | date) -> icalendar.Event | None:
+    for comp in cal.walk("VEVENT"):
+        if "RECURRENCE-ID" in comp and _utc(comp.decoded("RECURRENCE-ID")) == recid:
+            return comp
+    return None
+
+
+class CalDavCalendar:
+    def __init__(self, account_id: str, accounts: HubAccounts) -> None:
+        self._account_id = account_id
+        self._accounts = accounts
+
+    async def _run(self, work: Callable[[DAVClient], Any]) -> Any:
+        creds = await self._accounts.creds(self._account_id)
+
+        def job() -> Any:
+            client = DAVClient(
+                url=creds["caldav"]["url"],
+                username=creds.get("username"),
+                password=creds.get("password"),
+                timeout=PROVIDER_SECONDS,
+                enable_rfc6764=False,
+            )
+            try:
+                return work(client)
+            finally:
+                client.close()
+
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(job), PROVIDER_SECONDS * 2)
+        except Exception as exc:  # noqa: BLE001 - every failure becomes a plain ProviderError
+            problem = _mapped(exc)
+            if problem.code == "sign_in_expired":
+                self._accounts.forget(self._account_id)
+            raise problem from None
+
+    async def calendars(self) -> list[CalendarInfo]:
+        def work(client: DAVClient) -> list[CalendarInfo]:
+            found = []
+            for cal in client.principal().calendars():
+                colour = (cal.get_properties([CalendarColor()]) or {}).get(CalendarColor.tag)
+                found.append(
+                    CalendarInfo(
+                        id=str(cal.url),
+                        name=cal.get_display_name() or str(cal.url).rstrip("/").rsplit("/", 1)[-1],
+                        colour=(colour or DEFAULT_COLOUR)[:7],
+                        # shortcut: every calendar is offered as writable; a read-only share is
+                        # refused by the server on save, upgrade when users hit that.
+                        writable=True,
+                    )
+                )
+            return found
+
+        return await self._run(work)
+
+    async def events(self, calendar_id: str, start: datetime, end: datetime) -> list[Event]:
+        def work(client: DAVClient) -> list[Event]:
+            found = client.calendar(url=calendar_id).search(
+                start=start, end=end, event=True, expand=True
+            )
+            out = [
+                _event_of(str(obj.url), comp)
+                for obj in found
+                for comp in obj.icalendar_instance.walk("VEVENT")
+            ]
+            out.sort(
+                key=lambda e: (
+                    _utc(e.start)
+                    if isinstance(e.start, datetime)
+                    else datetime.combine(e.start, datetime.min.time(), UTC)
+                )
+            )
+            return out
+
+        return await self._run(work)
+
+    def _load(self, client: DAVClient, calendar_id: str, href: str):
+        obj = client.calendar(url=calendar_id).event_by_url(href)
+        obj.load()
+        return obj
+
+    async def get_event(self, calendar_id: str, event_id: str) -> Event | None:
+        href, _, text = event_id.partition("|")
+        recid = parse_recurrence_id(text)
+
+        def work(client: DAVClient) -> Event | None:
+            try:
+                if recid is None:
+                    obj = self._load(client, calendar_id, href)
+                    return _event_of(href, _master_of(obj.icalendar_instance))
+                moment = (
+                    recid
+                    if isinstance(recid, datetime)
+                    else datetime.combine(recid, datetime.min.time(), UTC)
+                )
+                found = client.calendar(url=calendar_id).search(
+                    start=moment,
+                    end=moment
+                    + timedelta(days=1 if not isinstance(recid, datetime) else 0, seconds=1),
+                    event=True,
+                    expand=True,
+                )
+            except error.NotFoundError:
+                return None
+            for obj in found:
+                for comp in obj.icalendar_instance.walk("VEVENT"):
+                    event = _event_of(str(obj.url), comp)
+                    if event.id == event_id:
+                        return event
+            return None
+
+        try:
+            return await self._run(work)
+        except ProviderError as exc:
+            if exc.code == "not_found":
+                return None
+            raise
+
+    async def create(self, calendar_id: str, data: EventIn) -> Event:
+        def work(client: DAVClient) -> Event:
+            cal = icalendar.Calendar()
+            cal.add("PRODID", "-//OmniKrux//Calendar//EN")
+            cal.add("VERSION", "2.0")
+            comp = icalendar.Event()
+            comp.add("UID", str(uuid.uuid4()))
+            comp.add("DTSTAMP", datetime.now(UTC))
+            _fill(comp, data, data.start, data.end)
+            if data.repeat:
+                comp.add("RRULE", {"FREQ": RULE[data.repeat]})
+            cal.add_component(comp)
+            saved = client.calendar(url=calendar_id).save_event(cal.to_ical().decode())
+            event = _event_of(str(saved.url), comp)
+            if data.repeat:
+                event.id += recurrence_id(data.start)
+                event.series_id = str(saved.url)
+            return event
+
+        return await self._run(work)
+
+    async def update(self, calendar_id: str, event_id: str, data: EventIn, scope: Scope) -> Event:
+        href, _, text = event_id.partition("|")
+        recid = parse_recurrence_id(text)
+
+        def work(client: DAVClient) -> Event:
+            obj = self._load(client, calendar_id, href)
+            cal = obj.icalendar_instance
+            master = _master_of(cal)
+            if recid is None or scope == "all":
+                master_start = _utc(master.decoded("DTSTART"))
+                if recid is None and "RRULE" not in master:
+                    start, end = data.start, data.end
+                else:
+                    start, end = shifted_series(recid or master_start, master_start, data)
+                _fill(master, data, start, end)
+                target = master
+            else:
+                target = _override_of(cal, recid)
+                if target is None:
+                    target = copy.deepcopy(master)
+                    for name in ("RRULE", "RDATE", "EXDATE"):
+                        _set(target, name, None)
+                    _set(target, "RECURRENCE-ID", recid)
+                    cal.add_component(target)
+                _fill(target, data, data.start, data.end)
+            obj.save(precondition="etag", increase_seqno=False)
+            return _event_of(href, target)
+
+        return await self._run(work)
+
+    async def delete(self, calendar_id: str, event_id: str, scope: Scope) -> None:
+        href, _, text = event_id.partition("|")
+        recid = parse_recurrence_id(text)
+
+        def work(client: DAVClient) -> None:
+            obj = self._load(client, calendar_id, href)
+            if recid is None or scope == "all":
+                obj.delete()
+                return
+            cal = obj.icalendar_instance
+            override = _override_of(cal, recid)
+            if override is not None:
+                cal.subcomponents.remove(override)
+            _master_of(cal).add("EXDATE", recid)
+            obj.save(precondition="etag", increase_seqno=False)
+
+        await self._run(work)

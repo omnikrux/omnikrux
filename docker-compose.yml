@@ -1,8 +1,9 @@
 # OmniKrux: the hub plus the apps you choose.
-#   docker compose --profile all up -d          the hub, Kubernetes, Monitoring and Email
+#   docker compose --profile all up -d          the hub, Kubernetes, Monitoring, Email and Calendar
 #   docker compose --profile kubernetes up -d   the hub and Kubernetes only
 #   docker compose --profile monitoring up -d   the hub and Monitoring only
 #   docker compose --profile email up -d        the hub and Email only
+#   docker compose --profile calendar up -d     the hub and Calendar only
 # Needs OMNIKRUX_JOIN_KEY in a .env file next to this one (see the README).
 # Only the hub's port is published; the apps are reached through it.
 
@@ -19,7 +20,7 @@ services:
     <<: *app
     build: {context: ., target: hub}
     image: omnikrux-hub:dev
-    profiles: [kubernetes, monitoring, email, all]
+    profiles: [kubernetes, monitoring, email, calendar, all]
     ports:
       - 127.0.0.1:8080:8080
     environment:
@@ -69,6 +70,17 @@ services:
       OMNIKRUX_APP_URL: http://email:8084
     volumes:
       - email-data:/data
+  calendar:
+    <<: *app
+    build: {context: ., target: calendar}
+    image: omnikrux-calendar:dev
+    profiles: [calendar, all]
+    environment:
+      <<: *join-key
+      OMNIKRUX_HUB_URL: http://hub:8081
+      OMNIKRUX_APP_URL: http://calendar:8085
+    volumes:
+      - calendar-data:/data
 
   # Once, from the single-image OmniKrux: copies the old volume into the hub's and Monitoring's.
   #   docker compose --profile migrate run --rm migrate
@@ -87,6 +99,7 @@ volumes:
   hub-data:
   monitoring-data:
   email-data:
+  calendar-data:
   old-data:
     external: true
     name: ${OMNIKRUX_OLD_VOLUME:-omnikrux-data}

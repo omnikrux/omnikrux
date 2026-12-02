@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import uvicorn
 from fastapi import FastAPI
 
+from omnikrux.calendar.app import create_app as create_calendar
 from omnikrux.config import Settings
 from omnikrux.email.app import create_app as create_email
 from omnikrux.hub.main import create_app as create_hub
@@ -68,6 +69,7 @@ async def split(tmp_path, kubeconfig: dict | None = None, apps=("kubernetes", "m
             "kubernetes": create_kubernetes,
             "monitoring": create_monitoring,
             "email": create_email,
+            "calendar": create_calendar,
         }
         for app_id in apps:
             sock = bind()

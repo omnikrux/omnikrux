@@ -1,0 +1,181 @@
+import asyncio
+from datetime import UTC, date, datetime, timedelta
+
+import httpx
+import pytest
+import pytest_asyncio
+from caldav import DAVClient
+
+from omnikrux.calendar.providers import EventIn, ProviderError
+from omnikrux.calendar.providers.caldav import CalDavCalendar
+from tests.calendar.radicale_server import radicale
+
+T0 = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)
+DAILY = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:daily-1
+DTSTAMP:20261101T000000Z
+DTSTART:20261130T093000Z
+DTEND:20261130T103000Z
+RRULE:FREQ=DAILY;COUNT=5
+SUMMARY:Standup
+END:VEVENT
+END:VCALENDAR
+"""
+HOLIDAY = (
+    DAILY.replace("daily-1", "day-1")
+    .replace("Standup", "Holiday")
+    .replace(
+        "DTSTART:20261130T093000Z\nDTEND:20261130T103000Z\nRRULE:FREQ=DAILY;COUNT=5",
+        "DTSTART;VALUE=DATE:20261208\nDTEND;VALUE=DATE:20261209",
+    )
+)
+
+
+class Dav:
+    def __init__(self, provider, ops, put, base):
+        self.provider, self.ops, self.put, self.base = provider, ops, put, base
+
+
+@pytest_asyncio.fixture
+async def dav(cal, tmp_path):
+    with radicale(tmp_path / "radicale") as base:
+
+        def prepare() -> str:
+            principal = '<d:mkcol xmlns:d="DAV:"><d:set><d:prop><d:resourcetype><d:collection/>'
+            principal += "<d:principal/></d:resourcetype></d:prop></d:set></d:mkcol>"
+            httpx.request("MKCOL", f"{base}/ana/", content=principal).raise_for_status()
+            body = '<c:mkcalendar xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:d="DAV:">'
+            body += (
+                "<d:set><d:prop><d:displayname>ops</d:displayname></d:prop></d:set></c:mkcalendar>"
+            )
+            httpx.request("MKCALENDAR", f"{base}/ana/ops/", content=body).raise_for_status()
+            client = DAVClient(
+                url=f"{base}/ana/", username="ana", password="x", enable_rfc6764=False
+            )
+            ops = client.principal().calendars()[0]
+            ops.save_event(DAILY)
+            ops.save_event(HOLIDAY)
+            client.close()
+            return str(ops.url)
+
+        ops = await asyncio.to_thread(prepare)
+        cal.hub.creds["acc_d"] = {
+            "kind": "password",
+            "provider": "caldav",
+            "address": "ana@example.com",
+            "username": "ana",
+            "password": "x",
+            "caldav": {"url": f"{base}/ana/"},
+        }
+        yield Dav(CalDavCalendar("acc_d", cal.app.state.accounts), ops, None, base)
+
+
+async def week(dav: Dav):
+    return await dav.provider.events(dav.ops, T0, T0 + timedelta(days=10))
+
+
+def timed(day: int, hour: int, title: str = "Standup") -> EventIn:
+    start = datetime(2026, 12, day, hour, 30, tzinfo=UTC)
+    return EventIn(title=title, start=start, end=start + timedelta(hours=1), all_day=False)
+
+
+async def test_lists_calendars(dav):
+    (info,) = await dav.provider.calendars()
+    assert (info.name, info.id) == ("ops", dav.ops)
+
+
+async def test_expands_recurring_event(dav):
+    events = [e for e in await week(dav) if e.title == "Standup"]
+    assert [e.start for e in events][:2] == [
+        datetime(2026, 11, 30, 9, 30, tzinfo=UTC),
+        datetime(2026, 12, 1, 9, 30, tzinfo=UTC),
+    ]
+    assert len(events) == 5
+    assert events[1].id.endswith("|20261201T093000Z") and events[1].series_id is not None
+
+
+async def test_all_day_stays_on_date(dav):
+    (holiday,) = [e for e in await week(dav) if e.title != "Standup"]
+    assert holiday.all_day and holiday.start == date(2026, 12, 8)
+    assert holiday.end == date(2026, 12, 9)
+
+
+async def test_edit_this_adds_override(dav):
+    second = [e for e in await week(dav) if e.title == "Standup"][1]
+    await dav.provider.update(dav.ops, second.id, timed(1, 11, "Moved"), "this")
+    events = [e for e in await week(dav) if e.title in ("Standup", "Moved")]
+    assert len(events) == 5
+    moved = [e for e in events if e.title == "Moved"]
+    assert [e.start for e in moved] == [datetime(2026, 12, 1, 11, 30, tzinfo=UTC)]
+    assert sum(e.title == "Standup" for e in events) == 4
+
+
+async def test_delete_this_adds_exdate(dav):
+    second = [e for e in await week(dav) if e.title == "Standup"][1]
+    await dav.provider.delete(dav.ops, second.id, "this")
+    assert len([e for e in await week(dav) if e.title == "Standup"]) == 4
+    assert await dav.provider.get_event(dav.ops, second.id) is None
+
+
+async def test_edit_all_changes_master_title(dav):
+    second = [e for e in await week(dav) if e.title == "Standup"][1]
+    await dav.provider.update(dav.ops, second.id, timed(1, 10, "Daily sync"), "all")
+    events = [e for e in await week(dav) if e.title == "Daily sync"]
+    assert len(events) == 5
+    assert events[0].start == datetime(2026, 11, 30, 10, 30, tzinfo=UTC)
+
+
+async def test_edit_all_to_other_day_refused(dav):
+    second = [e for e in await week(dav) if e.title == "Standup"][1]
+    with pytest.raises(ProviderError) as err:
+        await dav.provider.update(dav.ops, second.id, timed(2, 9), "all")
+    assert err.value.code == "series_move"
+
+
+async def test_delete_all_removes_resource(dav):
+    second = [e for e in await week(dav) if e.title == "Standup"][1]
+    await dav.provider.delete(dav.ops, second.id, "all")
+    assert [e for e in await week(dav) if e.title == "Standup"] == []
+
+
+async def test_create_and_get(dav):
+    made = await dav.provider.create(dav.ops, timed(3, 14, "Review"))
+    got = await dav.provider.get_event(dav.ops, made.id)
+    assert got is not None and got.title == "Review"
+
+
+async def test_stale_etag_is_conflict(dav, monkeypatch):
+    from caldav.calendarobjectresource import CalendarObjectResource
+
+    original = CalendarObjectResource.save
+    event = [e for e in await week(dav) if e.title == "Standup"][1]
+    target = event.id.split("|")[0]
+
+    def behind_the_back(self, *args, **kwargs):
+        httpx.put(
+            target,
+            content=DAILY.replace("Standup", "Changed elsewhere"),
+            headers={"Content-Type": "text/calendar"},
+        ).raise_for_status()
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(CalendarObjectResource, "save", behind_the_back)
+    with pytest.raises(ProviderError) as err:
+        await dav.provider.update(dav.ops, event.id, timed(1, 9, "Mine"), "all")
+    assert err.value.code == "conflict"
+
+
+async def test_unreachable_server_is_plain(cal):
+    cal.hub.creds["acc_x"] = {
+        "kind": "password",
+        "provider": "caldav",
+        "username": "a",
+        "password": "b",
+        "caldav": {"url": "http://127.0.0.1:9/ana/"},
+    }
+    with pytest.raises(ProviderError) as err:
+        await CalDavCalendar("acc_x", cal.app.state.accounts).calendars()
+    assert err.value.code == "unreachable"

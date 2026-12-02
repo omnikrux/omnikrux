@@ -6,9 +6,9 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 # Each image gets its own UI bundle from dist/<app>/. shortcut: until the UI is split into
-# dist/{hub,kubernetes,monitoring,email}/ (X4), the hub serves the whole build and the apps none.
+# dist/{hub,kubernetes,monitoring,email,calendar}/ (X4), the hub serves the whole build and the apps none.
 RUN set -eu; mkdir /ui; \
-    for app in hub kubernetes monitoring email; do \
+    for app in hub kubernetes monitoring email calendar; do \
         if [ -d "dist/$app" ]; then cp -r "dist/$app" "/ui/$app"; else mkdir "/ui/$app"; fi; \
     done; \
     if [ ! -d dist/hub ]; then rm -rf /ui/hub && cp -r dist /ui/hub; fi
@@ -108,7 +108,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
 # rebuilds only that app's image.
 
 FROM python AS kubernetes
-COPY --exclude=omnikrux/hub --exclude=omnikrux/monitoring --exclude=omnikrux/email --exclude=omnikrux/main.py backend/ ./
+COPY --exclude=omnikrux/hub --exclude=omnikrux/monitoring --exclude=omnikrux/email --exclude=omnikrux/calendar --exclude=omnikrux/main.py backend/ ./
 RUN uv sync --frozen --no-dev --no-editable
 COPY --from=frontend /ui/kubernetes /app/static
 USER omnikrux
@@ -118,7 +118,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.kubernetes"]
 
 FROM python AS monitoring
-COPY --exclude=omnikrux/hub --exclude=omnikrux/kubernetes --exclude=omnikrux/email --exclude=omnikrux/main.py backend/ ./
+COPY --exclude=omnikrux/hub --exclude=omnikrux/kubernetes --exclude=omnikrux/email --exclude=omnikrux/calendar --exclude=omnikrux/main.py backend/ ./
 RUN uv sync --frozen --no-dev --no-editable
 COPY --from=frontend /ui/monitoring /app/static
 COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
@@ -133,7 +133,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.monitoring"]
 
 FROM python AS email
-COPY --exclude=omnikrux/hub --exclude=omnikrux/kubernetes --exclude=omnikrux/monitoring --exclude=omnikrux/main.py backend/ ./
+COPY --exclude=omnikrux/hub --exclude=omnikrux/kubernetes --exclude=omnikrux/monitoring --exclude=omnikrux/calendar --exclude=omnikrux/main.py backend/ ./
 RUN uv sync --frozen --no-dev --no-editable
 COPY --from=frontend /ui/email /app/static
 USER omnikrux
@@ -142,10 +142,20 @@ EXPOSE 8084
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8084/api/health')"]
 CMD ["python", "-m", "omnikrux.email"]
 
+FROM python AS calendar
+COPY --exclude=omnikrux/hub --exclude=omnikrux/kubernetes --exclude=omnikrux/monitoring --exclude=omnikrux/email --exclude=omnikrux/main.py     --exclude=omnikrux/actions --exclude=omnikrux/exec --exclude=omnikrux/logs --exclude=omnikrux/metrics     --exclude=omnikrux/portforward --exclude=omnikrux/resources --exclude=omnikrux/watch     --exclude=omnikrux/stream_sessions.py --exclude=omnikrux/kube/source.py     backend/ ./
+RUN uv sync --frozen --no-dev --no-editable
+COPY --from=frontend /ui/calendar /app/static
+USER omnikrux
+VOLUME /data
+EXPOSE 8085
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/api/health')"]
+CMD ["python", "-m", "omnikrux.calendar"]
+
 # The hub last: a plain `docker build .` builds it.
 FROM python AS hub
 # Nor the Kubernetes app's code: the hub only lends clusters, it never reads them.
-COPY --exclude=omnikrux/kubernetes --exclude=omnikrux/monitoring --exclude=omnikrux/email --exclude=omnikrux/main.py \
+COPY --exclude=omnikrux/kubernetes --exclude=omnikrux/monitoring --exclude=omnikrux/email --exclude=omnikrux/calendar --exclude=omnikrux/main.py \
     --exclude=omnikrux/actions --exclude=omnikrux/exec --exclude=omnikrux/logs --exclude=omnikrux/metrics \
     --exclude=omnikrux/portforward --exclude=omnikrux/resources --exclude=omnikrux/watch \
     --exclude=omnikrux/stream_sessions.py --exclude=omnikrux/kube/source.py \
