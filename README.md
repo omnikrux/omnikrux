@@ -9,7 +9,7 @@
   &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-OmniKrux is a web console for your infrastructure that runs on your own machine as one Docker image. Point it at your kubeconfig and cloud logins, and it shows every cluster in one place: what is running, what is failing, its logs and metrics, and safe ways to change it.
+OmniKrux is a web console for your infrastructure that runs on your own machine or in a cluster. A small hub holds the shell, your clusters and the audit log, and each app (Kubernetes, Monitoring) runs in its own container next to it. Point it at your kubeconfig and cloud logins, and it shows every cluster in one place: what is running, what is failing, its logs and metrics, and safe ways to change it.
 
 > **Early alpha.** OmniKrux has no login yet, so run it on your own machine only (the commands below keep it on `127.0.0.1`).
 
@@ -26,41 +26,61 @@ Everything works from the keyboard: `Ctrl K` opens commands, `:` jumps to a kind
 
 ## Quick start
 
-You need Docker and a kubeconfig (usually `~/.kube/config`).
+You need Docker with Compose and a kubeconfig (usually `~/.kube/config`).
 
-**1. Build the image**
+**1. Get the code and make a join key**
 
-```bash
-docker build -t omnikrux:dev .
-```
-
-**2. Run it**
+The key is a shared secret the hub and the apps use between themselves. It stays in a `.env` file next to `docker-compose.yml`.
 
 Linux and macOS:
 
 ```bash
-docker run --rm -p 127.0.0.1:8080:8080 --add-host=host.docker.internal:host-gateway \
-  -v ~/.kube:/kube:ro -v omnikrux-data:/data omnikrux:dev
+git clone https://github.com/omnikrux/omnikrux.git && cd omnikrux
+echo OMNIKRUX_JOIN_KEY=$(openssl rand -hex 32) > .env
 ```
 
 Windows PowerShell:
 
 ```powershell
-docker run --rm -p 127.0.0.1:8080:8080 --add-host=host.docker.internal:host-gateway `
-  -v "${env:USERPROFILE}\.kube:/kube:ro" -v omnikrux-data:/data omnikrux:dev
+git clone https://github.com/omnikrux/omnikrux.git; cd omnikrux
+"OMNIKRUX_JOIN_KEY=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" | Out-File -Encoding ascii .env
 ```
+
+**2. Build and start it**
+
+```bash
+docker compose --profile all up -d --build
+```
+
+The first build takes a few minutes. Pick the apps with the profile: `all` (Kubernetes and Monitoring), `kubernetes` or `monitoring`. The hub is always started. To change the choice later, run the command again with another profile and `--remove-orphans`.
 
 **3. Open http://localhost:8080**
 
-Your clusters appear on Home. The `omnikrux-data` volume keeps your clusters, settings and audit log between runs.
+Your clusters appear on Home. The `hub-data` and `monitoring-data` volumes keep your clusters, settings, dashboards and audit log between runs.
+
+**Coming from the single image?** Move your old data in once, before the first start (the old volume, `omnikrux-data` by default, is only read, never changed):
+
+```bash
+docker compose --profile migrate run --rm migrate
+```
+
+If your old volume has another name, set `OMNIKRUX_OLD_VOLUME` first.
+
+**In a cluster?** A Helm chart is in [deploy/helm/omnikrux](deploy/helm/omnikrux). Install the hub with only the Kubernetes app, and add Monitoring later with `--set monitoring.enabled=true`:
+
+```bash
+helm install omnikrux deploy/helm/omnikrux -n omnikrux --create-namespace --set monitoring.enabled=false
+kubectl -n omnikrux port-forward svc/omnikrux-omnikrux-hub 8080:8080
+```
+
+The chart expects the three images in a registry your cluster can pull from (set `hub.image`, `kubernetes.image` and `monitoring.image`). Port-forwards made from the console stay inside the pod in this setup.
 
 ## Good to know
 
-- **Docker Compose** (`docker compose --profile all up -d`, or `kubernetes` or `monitoring` for one app) needs a join key in a `.env` file next to `docker-compose.yml`: `echo OMNIKRUX_JOIN_KEY=$(openssl rand -hex 32) > .env`.
-- **Port 8080 taken?** Use another host port, for example `-p 127.0.0.1:8090:8080`.
+- **Port 8080 taken?** Change the hub's published port in `docker-compose.yml`, for example `127.0.0.1:8090:8080`.
 - **On Linux** the container cannot read a private `~/.kube/config`, and kind clusters need the host network. [Getting started](https://omnikrux.com/docs/user/getting-started#linux-specifics) has the commands.
-- **Port-forwards** need a port range published as well. See [Port-forwards](https://omnikrux.com/docs/user/kubernetes#port-forwards).
-- **Cloud logins** are mounted read-only, or entered in Settings and stored encrypted. See [Cloud accounts](https://omnikrux.com/docs/user/cloud).
+- **Port-forwards** use the port range `docker-compose.yml` publishes for the Kubernetes app (30000 to 30019). See [Port-forwards](https://omnikrux.com/docs/user/kubernetes#port-forwards).
+- **Cloud logins** are mounted read-only (uncomment the lines in `docker-compose.yml`), or entered in Settings and stored encrypted. See [Cloud accounts](https://omnikrux.com/docs/user/cloud).
 - **Secrets** stay masked until you reveal a single key, and each reveal is written to Audit.
 
 ## Documentation
@@ -77,7 +97,7 @@ Working on the code? Start with [developer setup](https://omnikrux.com/docs/deve
 
 ## Built with
 
-FastAPI and Python on the backend, React and TypeScript on the frontend, shipped together as one Docker image.
+FastAPI and Python on the backend, React and TypeScript on the frontend, shipped as one image per part: the hub and each app.
 
 ## Status
 
