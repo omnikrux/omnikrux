@@ -1,0 +1,6 @@
+OmniKrux is starting. Open it with:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "omnikrux.name" . }}-hub 8080:{{ .Values.hub.service.port }}
+
+then go to http://localhost:8080 and add your clusters in Settings (upload a kubeconfig).
+There is no login yet: do not expose this Service to the internet.

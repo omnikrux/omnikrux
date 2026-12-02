@@ -1,0 +1,6 @@
+apiVersion: v2
+name: omnikrux
+description: "OmniKrux, a web console for Kubernetes and its tools (the hub plus the apps you choose)."
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

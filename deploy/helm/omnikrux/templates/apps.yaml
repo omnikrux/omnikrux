@@ -1,0 +1,70 @@
+{{- range $id, $port := dict "kubernetes" 8082 "monitoring" 8083 }}
+{{- $app := index $.Values $id }}
+{{- if $app.enabled }}
+{{- $name := printf "%s-%s" (include "omnikrux.name" $) $id }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "omnikrux.labels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ $.Release.Name }}, omnikrux/component: {{ $id }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: omnikrux, app.kubernetes.io/instance: {{ $.Release.Name }}, omnikrux/component: {{ $id }}}
+    spec:
+      {{- include "omnikrux.podSecurity" $ | nindent 6 }}
+      containers:
+        - name: {{ $id }}
+          image: {{ $app.image.repository }}:{{ $app.image.tag }}
+          imagePullPolicy: {{ $app.image.pullPolicy }}
+          {{- include "omnikrux.containerSecurity" $ | nindent 10 }}
+          env:
+            {{- include "omnikrux.joinKeyEnv" $ | nindent 12 }}
+            - {name: OMNIKRUX_HUB_URL, value: "http://{{ include "omnikrux.name" $ }}-hub-internal:8081"}
+            - {name: OMNIKRUX_APP_URL, value: "http://{{ $name }}:{{ $port }}"}
+          ports: [{name: http, containerPort: {{ $port }}}]
+          # exec, not httpGet: the hub refuses a Host header that is a pod address
+          readinessProbe:
+            exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{{ $port }}/api/health')"]}
+            periodSeconds: 10
+          {{- if eq $id "monitoring" }}
+          volumeMounts: [{name: data, mountPath: /data}]
+          {{- end }}
+          resources: {{- toYaml $app.resources | nindent 12 }}
+      {{- if eq $id "monitoring" }}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: {{ $name }}-data}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "omnikrux.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/instance: {{ $.Release.Name }}, omnikrux/component: {{ $id }}}
+  ports: [{name: http, port: {{ $port }}, targetPort: http}]
+---
+{{- if eq $id "monitoring" }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-data
+  labels: {{- include "omnikrux.labels" $ | nindent 4 }}
+  annotations: {helm.sh/resource-policy: keep}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $app.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources: {requests: {storage: {{ $app.persistence.size }}}}
+---
+{{- end }}
+{{- end }}
+{{- end }}
