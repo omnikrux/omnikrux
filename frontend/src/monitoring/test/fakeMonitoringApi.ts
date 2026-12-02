@@ -8,7 +8,7 @@ import type {
   FilterCheckOut, QueryErrorCode, QueryRequest, QueryResponse, SetupIn, SourceIn, SourceOut, SuggestOut, TreeColor, TreeDashboard, TreeOut,
 } from "../api/types";
 import type { CatalogOut } from "../catalog/api";
-import type { BatchItemOut, DashboardOut, ReadyMadeOut, VersionOut, WhyEmptyOut } from "../dashboards/api";
+import type { BatchItemOut, DashboardOut, ReadyMadeOut, ReadyUpdateOut, VersionOut, WhyEmptyOut } from "../dashboards/api";
 import { emptyTransferState, transferRoute, type FakeTransferState } from "./fakeTransferApi";
 import { alertsRoute, emptyAlertsState, type FakeAlertsState, type FakeRefusal } from "./fakeAlertsApi";
 import { splitMatchers } from "../alerts/silences/when";
@@ -80,6 +80,11 @@ export interface FakeMonitoringState extends FakeAlertsState {
   dashboards: Record<string, FakeDashboard>;
   /** Ready-made views by project id (also listed in the tree); `source_name` left out answers null. */
   readyMade: Record<string, FakeReadyMade[]>;
+  /**
+   * `GET /dashboards/{id}/ready-update` by dashboard id (absent: null). A save that sends the
+   * answer's `ready_digest` takes it (the view's version is the copy's now): it then answers null.
+   */
+  readyUpdates: Record<string, ReadyUpdateOut | null>;
   /** Label values by `"<project id>|<label>"`. */
   labelValues: Record<string, string[]>;
   /** Project catalogs by project id (`GET /projects/{id}/catalog`; absent answers 404). */
@@ -175,7 +180,7 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
   const state: FakeMonitoringState = {
     sources: [], projects: [], groups: [], health: {}, discovery: {}, filterChecks: {}, fields: {}, queries: {},
     suggestion: { filter: "", origin: "none", reason: null },
-    queryAnswers: {}, dashboards: {}, readyMade: {}, labelValues: {}, catalogs: {},
+    queryAnswers: {}, dashboards: {}, readyMade: {}, readyUpdates: {}, labelValues: {}, catalogs: {},
     whyEmpty: { reason: "unknown", message: null },
     ...emptyAlertsState(),
     ...seed,
@@ -398,6 +403,8 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
         if (base !== d.out.version) return versionConflict(d);
         if (titleTaken(owner.kind, owner.id, spec.title, d.out.id)) return takenTitle(spec.title);
         addVersion(d, spec, "saved");
+        const offered = state.readyUpdates[id];
+        if (offered && typeof body.ready_digest === "string" && body.ready_digest === offered.digest) state.readyUpdates[id] = null;
         return json(dashboardOut(d, state.alertChangesOnSave));
       }
       if (method === "DELETE") {
@@ -408,6 +415,10 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
         delete state.dashboards[id];
         return empty();
       }
+    }
+    if (sub === "ready-update" && seg.length === 3 && method === "GET") {
+      if (!d || readOnly) return gone();
+      return json(state.readyUpdates[id] ?? null);
     }
     if (sub === "versions") {
       // Ready-made views have no versions: the store doesn't know them.
@@ -492,7 +503,10 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
     }
     if (is("GET", "projects", null, "catalog")) {
       const found = state.catalogs[b];
-      return found && project(b) ? json(found) : queryError(404, "not_found", QUERY_PROJECT_GONE);
+      // A seeded source without a level field has none, as the server says.
+      return found && project(b)
+        ? json({ ...found, sources: found.sources.map((src) => ({ ...src, level_field: src.level_field ?? null })) })
+        : queryError(404, "not_found", QUERY_PROJECT_GONE);
     }
     if (is("POST", "query", "batch")) {
       const items = (body as Obj).queries;

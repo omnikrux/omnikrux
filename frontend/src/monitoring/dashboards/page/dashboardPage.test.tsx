@@ -6,7 +6,7 @@ import type { QueryRequest } from "../../api/types";
 import type { GroupOut } from "../../api/types";
 import { readRecent, recordRecent } from "../../home/recent";
 import { installFakeMonitoringApi, type FakeMonitoringApi } from "../../test/fakeMonitoringApi";
-import { gate, intercept, linkedProject, panel, seedDashboard, spec, variable } from "../../test/dashboardSeeds";
+import { gate, intercept, linkedProject, panel, seedDashboard, serverFailure, spec, variable } from "../../test/dashboardSeeds";
 import { renderMonitoringApp, tabsWith } from "../../test/renderMonitoringApp";
 import type { ReadyMadeOut } from "../api";
 import { rangeWords } from "../time";
@@ -513,7 +513,8 @@ describe("Dashboard page", () => {
     }, fallback);
     renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id }) });
     expect(await screen.findByRole("heading", { level: 1, name: "Pod health" })).toBeTruthy();
-    expect(screen.getByText("Ready-made")).toBeTruthy();
+    // The page's own mark (the tree, open to the project, has its Ready-made heading too).
+    expect(within(document.querySelector("[data-monitoring-page]") as HTMLElement).getByText("Ready-made")).toBeTruthy();
     expect(screen.getByText("Ready-made views are generated from what Shop's Prometheus has. Copy one to change it.")).toBeTruthy();
     expect(await screen.findByText(ready.notes[0])).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy to edit" })).toBeTruthy();
@@ -525,6 +526,18 @@ describe("Dashboard page", () => {
     await user.keyboard("{Escape}");
     notBody();
     expect(api.requests.some((r) => r.url.includes("/versions"))).toBe(false);
+  });
+
+  it("the menu offers to import a dashboard into this owner", async () => {
+    shop();
+    const user = userEvent.setup();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByRole("heading", { level: 1 });
+    await user.click(await screen.findByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Import a dashboard into Shop…" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Import into Shop…" })).toBeNull();
+    await user.keyboard("{Escape}");
+    notBody();
   });
 
   it("the Logs overview says it comes from Loki, not Prometheus", async () => {
@@ -905,5 +918,395 @@ describe("Copy to edit", () => {
     // The copy opens with demo chosen, not the document's own default.
     expect(await screen.findByText('Copied "Pod health". Changes go to your copy.')).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Namespace: demo" })).toBeTruthy();
+  });
+});
+
+describe("A copy of a ready-made view", () => {
+  const OFFER = "This is a copy of the ready-made view Cluster health, which has changed since. Nothing here changes until you update.";
+  const KEY = "omnikrux.monitoring.readyUpdate.d1";
+  const copied = () => {
+    const d = seedDashboard("d1", SHOP, spec("Cluster health", [panel("p-1", "CPU requested", "old_cpu")]));
+    d.out = { ...d.out, ready_copy_of: "Cluster health" };
+    return d;
+  };
+  const newer = (digest: string) => ({
+    key: "cluster" as const, title: "Cluster health", digest,
+    document: spec("Cluster health", [panel("p-1", "CPU requested", "up")]), panels: { "p-1": "p-1" },
+  });
+  const seed = (update: ReturnType<typeof newer> | null) => installFakeMonitoringApi({
+    projects: [linkedProject("p1", "Shop", "s1")],
+    dashboards: { d1: copied() },
+    readyUpdates: { d1: update },
+    queryAnswers: { up: ok, old_cpu: ok },
+  }, fallback);
+  const asked = (api: FakeMonitoringApi) => api.requests.filter((r) => r.url === "/api/monitoring/dashboards/d1/ready-update").length;
+
+  it("a changed view offers Update to the newer version", async () => {
+    seed(newer("a".repeat(64)));
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    const line = await screen.findByText(OFFER);
+    const note = line.closest('[role="status"]');
+    expect(note).toBeTruthy();
+    const update = within(note as HTMLElement).getByRole("button", { name: "Update to the newer version" });
+    const later = within(note as HTMLElement).getByRole("button", { name: "Not now" });
+    // The update comes first, in drawing and keyboard order.
+    expect(update.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Under the header, above the panels.
+    const panelEl = document.querySelector("[data-panel-id]") as HTMLElement;
+    expect((note as HTMLElement).compareDocumentPosition(panelEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Viewing changed nothing: no edit mode, no save.
+    expect(screen.queryByRole("button", { name: "Save dashboard" })).toBeNull();
+    notBody();
+  });
+
+  it("Not now hides the note for this version", async () => {
+    const user = userEvent.setup();
+    const api = seed(newer("a".repeat(64)));
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByText(OFFER)).toBeNull();
+    expect(localStorage.getItem(KEY)).toBe("a".repeat(64));
+    notBody();
+    // Opened again: still hidden for this version.
+    cleanup();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByRole("heading", { level: 1, name: "Cluster health" })).toBeTruthy();
+    await waitFor(() => expect(asked(api)).toBe(2));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.queryByText(OFFER)).toBeNull();
+    // A newer version of the view is offered again.
+    cleanup();
+    api.state.readyUpdates.d1 = newer("b".repeat(64));
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByText(OFFER)).toBeTruthy();
+  });
+
+  it("Not now still works where the browser keeps nothing", async () => {
+    const user = userEvent.setup();
+    seed(newer("a".repeat(64)));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByText(OFFER)).toBeNull();
+    notBody();
+  });
+
+  it("no note on a copy whose view hasn't changed", async () => {
+    const api = seed(null);
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByRole("heading", { level: 1, name: "Cluster health" })).toBeTruthy();
+    await waitFor(() => expect(asked(api)).toBe(1));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.queryByText(OFFER)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update to the newer version" })).toBeNull();
+    // A dashboard that isn't a copy of a view never asks.
+    cleanup();
+    const other = shop();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByText("chart 1")).toBeTruthy();
+    expect(other.requests.some((r) => r.url.endsWith("/ready-update"))).toBe(false);
+  });
+});
+
+describe("A dashboard whose sources are gone", () => {
+  const BANNER = "No source of this dashboard answers, so its panels can't be read.";
+  const PAUSED = "Paused while no source answers.";
+  const GONE = "Can't reach kind-gone, so s1 name can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
+  const down = { error: { code: "unreachable" as const, message: GONE }, status: 502 };
+  const doc = () => spec("Cluster overview", [
+    panel("p-1", "CPU", "cpu", { x: 0, y: 0, w: 12 }),
+    panel("p-2", "Memory", "memory", { x: 12, y: 0, w: 12 }),
+  ]);
+  const gone = (answers: Record<string, unknown> = { cpu: down, memory: down }, extra: Parameters<typeof installFakeMonitoringApi>[0] = {}) => installFakeMonitoringApi({
+    projects: [linkedProject("p1", "Shop", "s1", "s2")],
+    dashboards: { d1: seedDashboard("d1", SHOP, doc()) },
+    queryAnswers: answers as never,
+    ...extra,
+  }, fallback);
+  const region = (name: string) => within(screen.getByRole("region", { name }));
+
+  it("a dashboard whose every source is unreachable says so once", async () => {
+    gone();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    const banner = (await screen.findByText(BANNER)).closest("[data-sources-down]") as HTMLElement;
+    expect(banner).toBeTruthy();
+    // The first panel's words, once, in the banner; one Try again on the page.
+    expect(within(banner).getByText(GONE)).toBeTruthy();
+    expect(screen.getAllByText(GONE)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+    expect(within(banner).getByRole("button", { name: "Try again" })).toBeTruthy();
+    // Each panel: only "Source unreachable", its reason kept for assistive technology.
+    for (const name of ["CPU", "Memory"]) {
+      const line = region(name).getByRole("heading", { name: "Source unreachable" });
+      expect(region(name).queryByText(GONE)).toBeNull();
+      expect(region(name).queryByRole("button")).toBeNull();
+      const compact = line.closest("[data-compact]") as HTMLElement;
+      expect(compact.getAttribute("title")).toBe(GONE);
+      expect(compact.getAttribute("aria-description")).toBe(GONE);
+    }
+    notBody();
+  });
+
+  it("one unreachable source of two keeps the per-panel boxes", async () => {
+    gone({ cpu: down, memory: ok });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByText("chart 1")).toBeTruthy();
+    expect(await region("CPU").findByText(GONE)).toBeTruthy();
+    expect(region("CPU").getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByText(BANNER)).toBeNull();
+    expect(document.querySelector("[data-compact]")).toBeNull();
+  });
+
+  it("a ready-made view's notes wait while the banner says no source answers", async () => {
+    const id = "ready:p1:pods";
+    const UNREAD = `OmniKrux couldn't read this Loki's labels (${GONE}), so its log panels assume namespace and pod labels and may stay empty.`;
+    const ready: ReadyMadeOut = {
+      key: "pods", id, title: "Pod health", description: "Pods", missing: [], checked: false, check_message: null, source_name: null, notes: [UNREAD],
+    };
+    installFakeMonitoringApi({
+      projects: [linkedProject("p1", "Shop", "s1")],
+      dashboards: { [id]: seedDashboard(id, SHOP, spec("Pod health", [panel("p-1", "CPU", "cpu"), panel("p-2", "Memory", "memory", { x: 12 })]), true) },
+      readyMade: { p1: [ready] },
+      queryAnswers: { cpu: down, memory: down },
+    }, fallback);
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id }) });
+    await screen.findByText(BANNER);
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    // One banner: the note that would repeat its words waits; where the view comes from stays.
+    expect(screen.getByText("Ready-made views are generated from what Shop's Prometheus has. Copy one to change it.")).toBeTruthy();
+    expect(screen.queryByText(UNREAD)).toBeNull();
+    expect(screen.getAllByText(new RegExp(GONE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toHaveLength(1);
+    notBody();
+  });
+
+  it("the banner never shows while a healthy panel waits for its first answer", async () => {
+    gone({ cpu: down, memory: ok });
+    // The healthy panel's answer is held; the gone source refuses at once.
+    const held = gate();
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const pass = () => inner(input, init);
+      return url === "/api/monitoring/query/batch" && String(init?.body).includes("memory") ? held.opened.then(pass) : pass();
+    }));
+    let shown = false;
+    const seen = new MutationObserver(() => {
+      if (screen.queryByText(BANNER) || document.querySelector("[data-compact]")) shown = true;
+    });
+    seen.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    try {
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+      const cpu = await screen.findByRole("region", { name: "CPU" });
+      expect(await within(cpu).findByText(GONE)).toBeTruthy();
+      await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+      expect(screen.queryByText(BANNER)).toBeNull();
+      act(() => held.open());
+      expect(await screen.findByText("chart 1")).toBeTruthy();
+      expect(screen.queryByText(BANNER)).toBeNull();
+      expect(shown).toBe(false);
+      notBody();
+    } finally {
+      seen.disconnect();
+    }
+  });
+
+  it("the keyboard on a panel's Try again goes to the banner's when the last source goes down", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const api = gone({ cpu: down, memory: ok });
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1", refresh: "30s" }) });
+      expect(await screen.findByText("chart 1")).toBeTruthy();
+      const own = await within(await screen.findByRole("region", { name: "CPU" })).findByRole("button", { name: "Try again" });
+      own.focus();
+      expect(document.activeElement).toBe(own);
+      // The healthy source stops answering at the next auto-refresh.
+      api.state.queryAnswers.memory = down;
+      act(() => { vi.advanceTimersByTime(30_000); });
+      const banner = (await screen.findByText(BANNER)).closest("[data-sources-down]") as HTMLElement;
+      await waitFor(() => expect(region("CPU").queryByRole("button", { name: "Try again" })).toBeNull());
+      notBody();
+      expect(document.activeElement).toBe(within(banner).getByRole("button", { name: "Try again" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("auto-refresh pauses while no source answers and Try again runs again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const api = gone();
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1", refresh: "30s" }) });
+      await screen.findByText(BANNER);
+      const select = screen.getByRole("combobox", { name: "Auto-refresh" }) as HTMLSelectElement;
+      await waitFor(() => expect(select.title).toBe(PAUSED));
+      expect(select.getAttribute("aria-description")).toBe(PAUSED);
+      // The choice itself stays: it applies again once a source answers.
+      expect(select.value).toBe("30s");
+      await waitFor(() => expect(batches(api).length).toBe(2));
+      act(() => { vi.advanceTimersByTime(5 * 60_000); });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(batches(api)).toHaveLength(2);
+      // Try again: one run of every panel, with the keyboard kept on the button.
+      const again = within(screen.getByText(BANNER).closest("[data-sources-down]") as HTMLElement).getByRole("button", { name: "Try again" });
+      again.focus();
+      fireEvent.click(again);
+      await waitFor(() => expect(batches(api)).toHaveLength(4));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(screen.getByText(BANNER)).toBeTruthy();
+      expect(document.activeElement).toBe(again);
+      // Still no source answers: still paused.
+      act(() => { vi.advanceTimersByTime(60_000); });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(batches(api)).toHaveLength(4);
+      notBody();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the banner goes and refresh resumes when a source answers", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const api = gone();
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1", refresh: "30s" }) });
+      await screen.findByText(BANNER);
+      api.state.queryAnswers.memory = ok;
+      const again = screen.getByRole("button", { name: "Try again" });
+      again.focus();
+      fireEvent.click(again);
+      expect(await screen.findByText("chart 1")).toBeTruthy();
+      await waitFor(() => expect(screen.queryByText(BANNER)).toBeNull());
+      // Mixed answers: the unreachable panel has its own box again.
+      expect(region("CPU").getByText(GONE)).toBeTruthy();
+      expect(region("CPU").getByRole("button", { name: "Try again" })).toBeTruthy();
+      // The keyboard was on the banner's Try again: it lands on the title, never on <body>.
+      notBody();
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Cluster overview" }));
+      const select = screen.getByRole("combobox", { name: "Auto-refresh" }) as HTMLSelectElement;
+      expect(select.title).toBe("");
+      const sent = batches(api).length;
+      act(() => { vi.advanceTimersByTime(30_000); });
+      await waitFor(() => expect(batches(api).length).toBe(sent + 2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the ready-made update note waits while no source answers", async () => {
+    const d = seedDashboard("d1", SHOP, doc());
+    d.out = { ...d.out, ready_copy_of: "Cluster health" };
+    gone(undefined, {
+      dashboards: { d1: d },
+      readyUpdates: { d1: { key: "cluster", title: "Cluster health", digest: "b".repeat(64), document: doc(), panels: { "p-1": "p-1" } } },
+    });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(BANNER);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByRole("button", { name: "Update to the newer version" })).toBeNull();
+  });
+});
+
+describe("A dashboard whose sources are gone, fix round 1", () => {
+  const BANNER = "No source of this dashboard answers, so its panels can't be read.";
+  const PAUSED = "Paused while no source answers.";
+  const GONE = "Can't reach kind-gone, so s1 name can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
+  const down = { error: { code: "unreachable" as const, message: GONE }, status: 502 };
+  const allDown = new Proxy({} as never, { get: () => down });
+  const banner = () => screen.getByText(BANNER).closest("[data-sources-down]") as HTMLElement;
+  const byVariable = () => spec("Pod health", [
+    panel("p-1", "CPU", 'cpu{namespace="$namespace"}', { x: 0, y: 0, w: 12 }),
+    panel("p-2", "Memory", 'memory{namespace="$namespace"}', { x: 12, y: 0, w: 12 }),
+  ], [variable("namespace", "Namespace")]);
+
+  it("the offer's keyboard goes to Try again when no source answers", async () => {
+    const d = seedDashboard("d1", SHOP, spec("Cluster overview", [panel("p-1", "CPU", "cpu"), panel("p-2", "Memory", "memory", { x: 12 })]));
+    d.out = { ...d.out, ready_copy_of: "Cluster health" };
+    installFakeMonitoringApi({
+      projects: [linkedProject("p1", "Shop", "s1")],
+      dashboards: { d1: d },
+      readyUpdates: { d1: { key: "cluster", title: "Cluster health", digest: "c".repeat(64), document: spec("Cluster health", []), panels: {} } },
+      queryAnswers: allDown,
+    }, fallback);
+    const held = gate();
+    intercept((url, pass) => (url === "/api/monitoring/query/batch" ? held.opened.then(pass) : null));
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    const update = await screen.findByRole("button", { name: "Update to the newer version" });
+    update.focus();
+    expect(document.activeElement).toBe(update);
+    act(() => held.open());
+    await screen.findByText(BANNER);
+    expect(screen.queryByRole("button", { name: "Update to the newer version" })).toBeNull();
+    notBody();
+    expect(document.activeElement).toBe(within(banner()).getByRole("button", { name: "Try again" }));
+  });
+
+  it("a dashboard whose variable reads from the unreachable source shows the banner and pauses", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const api = installFakeMonitoringApi({
+        projects: [linkedProject("p1", "Shop", "s1")],
+        dashboards: { d1: seedDashboard("d1", SHOP, byVariable()) },
+        queryAnswers: allDown,
+      }, fallback);
+      intercept((url) => (url.includes("/label-values") ? serverFailure(502, "unreachable", GONE) : null));
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1", refresh: "30s" }) });
+      await screen.findByText(BANNER);
+      expect(within(banner()).getByText(GONE)).toBeTruthy();
+      for (const name of ["CPU", "Memory"]) {
+        expect(within(screen.getByRole("region", { name })).getByRole("heading", { name: "Source unreachable" })).toBeTruthy();
+      }
+      const select = screen.getByRole("combobox", { name: "Auto-refresh" }) as HTMLSelectElement;
+      await waitFor(() => expect(select.title).toBe(PAUSED));
+      act(() => { vi.advanceTimersByTime(5 * 60_000); });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(batches(api)).toHaveLength(0);
+      expect(screen.getByText(BANNER)).toBeTruthy();
+      notBody();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a new time range or variable value with every source still down keeps the banner and the pause", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const user = userEvent.setup();
+      const api = installFakeMonitoringApi({
+        projects: [linkedProject("p1", "Shop", "s1")],
+        dashboards: { d1: seedDashboard("d1", SHOP, byVariable()) },
+        queryAnswers: allDown,
+        labelValues: { "p1|namespace": ["api", "web"] },
+      }, fallback);
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1", refresh: "30s" }) });
+      await screen.findByText(BANNER);
+      await waitFor(() => expect(batches(api)).toHaveLength(2));
+      // The banner never leaves while the panels run again.
+      let left = false;
+      const watch = new MutationObserver(() => { if (!document.querySelector("[data-sources-down]")) left = true; });
+      watch.observe(document.body, { childList: true, subtree: true });
+      // A new time range: every panel runs again and still nothing answers.
+      await user.click(screen.getByRole("button", { name: "Last 6 hours" }));
+      await user.click(screen.getByRole("menuitemradio", { name: "Last 1 hour" }));
+      await waitFor(() => expect(batches(api)).toHaveLength(4));
+      await new Promise((r) => setTimeout(r, 30));
+      // A new variable value: the same.
+      await user.click(screen.getByRole("button", { name: "Namespace: api" }));
+      await user.click(within(screen.getByRole("group", { name: "Namespace" })).getByRole("radio", { name: "web" }));
+      await waitFor(() => expect(batches(api)).toHaveLength(6));
+      await new Promise((r) => setTimeout(r, 30));
+      watch.disconnect();
+      expect(left).toBe(false);
+      expect(screen.getByText(BANNER)).toBeTruthy();
+      expect((screen.getByRole("combobox", { name: "Auto-refresh" }) as HTMLSelectElement).title).toBe(PAUSED);
+      act(() => { vi.advanceTimersByTime(5 * 60_000); });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(batches(api)).toHaveLength(6);
+      notBody();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

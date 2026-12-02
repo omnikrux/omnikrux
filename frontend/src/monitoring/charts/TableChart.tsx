@@ -1,11 +1,12 @@
-// Table panel: label columns then one value column per query, sortable by header (click, Enter or
-// Space), virtualized so a long answer stays light.
+// Table panel: label columns then one value column per query (none when the panel hides it: a
+// table whose rows say it all), sortable by header (click, Enter or Space), virtualized so a long
+// answer stays light.
 
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChartSeries } from "../dashboards/runPanel";
 import type { PanelSpec } from "../dashboards/schema";
-import { tableRows, valueColumns, type TableData } from "./reduce";
+import { tableRows, VALUE_COLUMN, valueColumns, type TableData } from "./reduce";
 import { formatValue, NO_VALUE } from "./units";
 import styles from "./Charts.module.css";
 
@@ -33,9 +34,15 @@ function compare(a: string | number | null, b: string | number | null): number {
   return String(a).localeCompare(String(b), undefined, { numeric: true });
 }
 
-function initialSort(sort: TablePanel["options"]["sort"], columns: string[]): Sort {
-  const column = sort ? columns.indexOf(sort.column) : -1;
-  return sort && column >= 0 ? { column, descending: sort.descending } : null;
+/**
+ * The saved sort's column, by name. A sort saved on "Value" (a one-query table before its column
+ * took the legend's name) is the table's one value column, whatever it is called now.
+ */
+function initialSort(sort: TablePanel["options"]["sort"], columns: string[], values: number): Sort {
+  if (!sort) return null;
+  let column = columns.indexOf(sort.column);
+  if (column < 0 && sort.column === VALUE_COLUMN && values === 1) column = columns.length - 1;
+  return column >= 0 ? { column, descending: sort.descending } : null;
 }
 
 export default function TableChart({ panel, series }: TableChartProps) {
@@ -49,14 +56,15 @@ export default function TableChart({ panel, series }: TableChartProps) {
 function TableList({ panel, table }: { panel: TablePanel; table: TableData }) {
   const o = panel.options;
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [sort, setSort] = useState<Sort>(() => initialSort(o.sort, table.columns));
+  const values = valueColumns(panel).names.length;
+  const [sort, setSort] = useState<Sort>(() => initialSort(o.sort, table.columns, values));
   // The panel's own sort option changing (an edit) resets the header state.
   const [seenOption, setSeenOption] = useState(o.sort);
   if (seenOption?.column !== o.sort?.column || seenOption?.descending !== o.sort?.descending) {
     setSeenOption(o.sort);
-    setSort(initialSort(o.sort, table.columns));
+    setSort(initialSort(o.sort, table.columns, values));
   }
-  const valueFrom = table.columns.length - valueColumns(panel).names.length;
+  const valueFrom = table.columns.length - values;
 
   const rows = useMemo(() => {
     if (!sort) return table.rows;

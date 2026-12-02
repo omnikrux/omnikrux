@@ -33,6 +33,8 @@ export interface AddPanelSearchProps {
   vars: ResolvedVars;
   range: { start: number; end: number };
   draft: DashboardSpec;
+  /** Ids a new panel never takes besides the draft's (the saved dashboard's, a ready-made view's map). */
+  reserved?: readonly string[];
   /** A result picked: the panel it becomes (next id in the draft) and where its card was. */
   onAdd(panel: NewPanel, from: DOMRect): void;
   onEmpty(): void;
@@ -46,7 +48,7 @@ export interface AddPanelSearchProps {
   restoreFocusTo?: RefObject<HTMLElement | null>;
 }
 
-export function AddPanelSearch({ suggestions, owner, ownerName, ownerKind, vars, range, draft, onAdd, onEmpty, onClose, refused = null, restoreFocusTo }: AddPanelSearchProps) {
+export function AddPanelSearch({ suggestions, owner, ownerName, ownerKind, vars, range, draft, reserved = [], onAdd, onEmpty, onClose, refused = null, restoreFocusTo }: AddPanelSearchProps) {
   const base = useId();
   const ids = { heading: `${base}-h`, list: `${base}-l`, hint: `${base}-k`, option: (i: number) => `${base}-o${i}` };
   const input = useRef<HTMLInputElement>(null);
@@ -112,7 +114,7 @@ export function AddPanelSearch({ suggestions, owner, ownerName, ownerKind, vars,
   }, [active, base]);
 
   const rectOf = (i: number) => document.getElementById(ids.option(i))?.getBoundingClientRect() ?? new DOMRect();
-  const add = (c: Candidate, from: DOMRect) => onAdd(candidatePanel(c, nextPanelId(draft), ownerKind), from);
+  const add = (c: Candidate, from: DOMRect) => onAdd(candidatePanel(c, nextPanelId(draft, reserved), ownerKind), from);
   const pick = (i: number, from?: DOMRect) => {
     if (i >= candidates.length) onEmpty();
     else add(candidates[i], from ?? rectOf(i));
@@ -223,8 +225,8 @@ export function AddPanelSearch({ suggestions, owner, ownerName, ownerKind, vars,
           )}
         </div>
         {catalog && (!searching || catalog.notes.length > 0) && (
-          <div className={s.headingRow}>
-            {!searching && <h3 className={s.heading}>{suggestions.heading}</h3>}
+          <div className={s.headingRow} data-heading-row="">
+            <h3 className={s.heading}>{searching ? "Matches" : suggestions.heading}</h3>
             {catalog.notes.length > 0 && (
               <HelpTip label="About this list">
                 {catalog.notes.map((n) => <span key={n} className={s.tipLine}>{n}</span>)}

@@ -184,6 +184,40 @@ describe("The panel side panel", () => {
     expect((draftPanel("p-1").options as { style: string }).style).toBe("bars");
   });
 
+  it("the table chart tab offers Show the value column", async () => {
+    const { user } = await openSettings();
+    await user.click(tabNamed("Chart"));
+    await user.click(within(settings()).getByRole("radio", { name: "Table" }));
+    const box = within(settings()).getByRole("checkbox", { name: "Show the value column" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect((draftPanel("p-1").options as { valueColumn: boolean }).valueColumn).toBe(true);
+    await user.click(box);
+    expect((draftPanel("p-1").options as { valueColumn: boolean }).valueColumn).toBe(false);
+    expect(box.checked).toBe(false);
+    notBody();
+    // Only a table offers it.
+    await user.click(within(settings()).getByRole("radio", { name: "Bar" }));
+    expect(within(settings()).queryByRole("checkbox", { name: "Show the value column" })).toBeNull();
+  });
+
+  it("a table saved before the value column option shows it ticked", async () => {
+    const table = panel("p-1", "Requests", "up", { x: 0, y: 0, w: 8, h: 8 }, "table");
+    delete (table.options as { valueColumn?: boolean }).valueColumn;
+    const api = installFakeMonitoringApi({
+      projects: [linkedProject("p1", "Shop", "s1")],
+      dashboards: { d1: seedDashboard("d1", SHOP, spec("API latency", [table, panel("p-2", "Errors", "errors", { x: 12, y: 0, w: 12, h: 8 })])) },
+      queryAnswers: { up: ok, errors: ok },
+    }, async () => json([]));
+    const { user } = await openSettings(api);
+    await user.click(tabNamed("Chart"));
+    const box = within(settings()).getByRole("checkbox", { name: "Show the value column" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    await user.click(box);
+    expect((draftPanel("p-1").options as { valueColumn: boolean }).valueColumn).toBe(false);
+    expect(box.checked).toBe(false);
+    notBody();
+  });
+
   it("changing type keeps queries and unit", async () => {
     const { user } = await openSettings();
     const before = draftPanel("p-1");
@@ -328,6 +362,14 @@ describe("A log query in a chart panel", () => {
     expect(within(settings()).queryByRole("textbox", { name: "Query A legend" })).toBeNull();
     expect(within(settings()).getByRole("checkbox", { name: "Hide query A" })).toBeTruthy();
     void user;
+  });
+
+  it("a log query's run line counts lines", async () => {
+    await openSettings(lokiShop([lokiPanel("p-1", "Lines", LOGS, 0)]));
+    // A chart panel holding a log query: what came back is lines, not series.
+    expect(await within(settings()).findByText(/^1 line · \d+ ms$/)).toBeTruthy();
+    expect(within(settings()).queryByText(/^0 series/)).toBeNull();
+    notBody();
   });
 
   it("Switch to a logs panel keeps the query and moves the keyboard to it", async () => {

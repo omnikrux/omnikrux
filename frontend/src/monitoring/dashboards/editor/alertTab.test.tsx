@@ -97,6 +97,48 @@ const dryRun = (fired: number, candidates: { threshold: number; fired: number }[
 });
 
 describe("The Alert tab", () => {
+  it("typed runs in Name, Message and Threshold are one Undo each, and a pick splits a run", async () => {
+    shop();
+    const { user } = await alertTab();
+    await user.click(within(settings()).getByRole("button", { name: "Add an alert" }));
+    const field = (name: string) => within(settings()).getByRole("textbox", { name }) as HTMLInputElement;
+    const undo = () => user.click(screen.getByRole("button", { name: "Undo" }));
+    const name0 = field("Name").value;
+    const thr0 = threshold().value;
+    await user.click(field("Name"));
+    await user.type(field("Name"), " abc");
+    await user.click(field("Message"));
+    await user.type(field("Message"), "hello");
+    await user.click(threshold());
+    await user.type(threshold(), "12");
+    expect(field("Name").value).toBe(name0 + " abc");
+    expect(field("Message").value).toBe("hello");
+    await undo();
+    expect(threshold().value).toBe(thr0);
+    expect(field("Message").value).toBe("hello");
+    await undo();
+    expect(field("Message").value).toBe("");
+    expect(field("Name").value).toBe(name0 + " abc");
+    await undo();
+    expect(field("Name").value).toBe(name0);
+    // A pick between two typed runs splits them.
+    await user.click(field("Name"));
+    await user.type(field("Name"), "12");
+    await user.click(within(settings()).getByRole("radio", { name: "Critical" }));
+    await user.click(field("Name"));
+    await user.type(field("Name"), "34");
+    expect(field("Name").value).toBe(name0 + "1234");
+    await undo();
+    expect(field("Name").value).toBe(name0 + "12");
+    expect((within(settings()).getByRole("radio", { name: "Critical" }) as HTMLInputElement).checked).toBe(true);
+    await undo();
+    expect((within(settings()).getByRole("radio", { name: "Critical" }) as HTMLInputElement).checked).toBe(false);
+    expect(field("Name").value).toBe(name0 + "12");
+    await undo();
+    expect(field("Name").value).toBe(name0);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it("Add an alert fills a sentence from the panel", async () => {
     shop();
     const { user } = await alertTab();
@@ -350,6 +392,8 @@ describe("The Alert tab", () => {
     let api = shop(doc((p) => withAlert(p, { engine: "tool", notify: ["c1"] })), { capabilities: [cap] });
     let out = await openedOnAlert();
     await waitFor(() => expect(draftPanel("p-1").alert?.notify).toEqual([]));
+    // The clearing is not a step the user took: Undo has nothing to undo.
+    expect(screen.getByRole("button", { name: "Undo" }).getAttribute("aria-disabled")).toBe("true");
     expect(within(settings()).queryByRole("group", { name: "Notify" })).toBeNull();
     await out.user.click(screen.getByRole("button", { name: "Save dashboard" }));
     await waitFor(() => expect(saved(api)).toMatchObject({ engine: "tool", notify: [] }));

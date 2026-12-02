@@ -602,6 +602,35 @@ async def test_cluster_uses_lists_projects_and_sources(monitoring_app, kube_clus
     assert other.json() == {"projects": [], "sources": []}
 
 
+async def test_cluster_uses_lists_projects_that_link_its_sources(monitoring_app, kube_cluster):
+    """A project on another cluster (or none) that links a source reached inside this cluster
+    uses it too: it is named once, beside the projects whose cluster it is."""
+    http, _ = monitoring_app
+    dev = await set_up(http, "Dev", kind="kubernetes", cluster_id=kube_cluster)
+    inside = {
+        "source": {
+            "type": "prometheus",
+            "reach": "cluster",
+            "cluster_id": kube_cluster,
+            "namespace": "monitoring",
+            "service": "prometheus-server",
+            "port": "80",
+            "name": "Inside",
+        }
+    }
+    second = await set_up(http, "second walkthrough", sources=[inside])
+    [link] = (await http.get(f"{API}/projects/{second['id']}")).json()["links"]
+    # The cluster's own project links it too: still named once.
+    linked = await http.put(
+        f"{API}/projects/{dev['id']}/sources/{link['source_id']}", json={"filter": ""}
+    )
+    assert linked.status_code == 200, linked.text
+    outside = await add_source(http, "Outside")
+    await set_up(http, "Elsewhere", sources=[{"source_id": outside["id"]}])
+    uses = await http.get(f"{API}/clusters/{kube_cluster}/uses")
+    assert uses.json() == {"projects": ["Dev", "second walkthrough"], "sources": ["Inside"]}
+
+
 async def test_cluster_uses_refuses_cross_origin(monitoring_app, kube_cluster):
     http, _ = monitoring_app
     refused = await http.get(

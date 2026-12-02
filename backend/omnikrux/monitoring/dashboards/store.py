@@ -6,14 +6,15 @@ current state, in one transaction. A save, a restore or a delete names the versi
 from; when another save landed since, it is refused (`VersionConflict`) and nothing changes.
 
 The store trusts its caller to pass a validated, normalised document (`validate_dashboard`).
-Deleting a dashboard (alone or with its owner) also forgets where it was imported from (M6)."""
+Deleting a dashboard (alone or with its owner) also forgets where it was imported from (M6) and
+the ready-made view it was copied from (`ReadyOrigin`)."""
 
 from __future__ import annotations
 
 import json
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -24,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from omnikrux.monitoring.dashboards.schema import OwnerKind, panel_count
 from omnikrux.monitoring.models import (
     DashboardOriginRow,
+    DashboardReadyOriginRow,
     DashboardRow,
     DashboardVersionRow,
     GroupRecord,
@@ -102,6 +104,46 @@ class DashboardRef:
     id: str
     title: str
     versions: int
+
+
+# In a ready origin's panel map: the view panel isn't (or is no longer) a panel of the copy. It
+# can't be a panel id, so a panel that later takes the old id is never taken for the view's.
+REMOVED = "-"
+# A restored copy's digest: never a view's, so whether the view is newer is decided afresh.
+RESTORED = "restored"
+
+
+def retired(panels: dict[str, str], spec: dict) -> dict[str, str]:
+    """`panels` with each copy panel `spec` no longer has turned into `REMOVED`."""
+    ids = {p.get("id") for p in spec.get("panels", []) if isinstance(p, dict)}
+    return {v: c if c in ids or c == REMOVED else REMOVED for v, c in panels.items()}
+
+
+@dataclass(frozen=True)
+class ReadyOrigin:
+    """The ready-made view a copy was made from: its project and key, the view's digest when it
+    was copied or last updated, and `panels` = {view panel id: copy panel id} (a copy panel the
+    user removed stays named, so an update doesn't bring it back). `copied_at` None on a new one:
+    the moment it is written."""
+
+    project_id: str
+    key: str
+    digest: str
+    panels: dict[str, str] = field(default_factory=dict)
+    copied_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+def _ready(row: DashboardReadyOriginRow) -> ReadyOrigin:
+    panels = json.loads(row.panels)
+    return ReadyOrigin(
+        project_id=row.project_id,
+        key=row.key,
+        digest=row.digest,
+        panels={str(k): str(v) for k, v in panels.items()} if isinstance(panels, dict) else {},
+        copied_at=utc(row.copied_at),
+        updated_at=utc(row.updated_at),
+    )
 
 
 def _spec_text(spec: dict) -> str:
@@ -328,10 +370,12 @@ class DashboardStore:
         origin: Origin = "created",
         copied_from: str | None = None,
         session: AsyncSession | None = None,
+        ready: ReadyOrigin | None = None,
     ) -> DashboardRecord:
         """A new dashboard at version 1, titled after the document. UnknownProject or
         UnknownGroup (the owner), NameTaken. With `session`, the dashboard is part of the
-        caller's transaction and commits with it."""
+        caller's transaction and commits with it. `ready`: it is a copy of that ready-made view,
+        remembered with it."""
         title = spec["title"]
         text = _spec_text(spec)
         moment = now()
@@ -353,7 +397,49 @@ class DashboardStore:
             s.add(row)
             s.add(_version_row(row.id, 1, spec, text, moment, origin, copied_from=copied_from))
             await _flush(s, title)
+            if ready is not None:
+                await self.put_ready_origin(s, row.id, ready, at=moment)
         return _record(row)
+
+    # -- the ready-made view a copy came from ----------------------------------------------------
+
+    async def ready_origin(self, id: str) -> ReadyOrigin | None:
+        """The ready-made view the dashboard was copied from; None when none is remembered."""
+        async with self._sessionmaker() as session:
+            row = await session.get(DashboardReadyOriginRow, id)
+        return None if row is None else _ready(row)
+
+    async def put_ready_origin(
+        self,
+        session: AsyncSession,
+        dashboard_id: str,
+        origin: ReadyOrigin,
+        *,
+        at: datetime | None = None,
+    ) -> None:
+        """Remember `origin` for the dashboard inside the caller's transaction: a new row is
+        copied at `origin.copied_at` (else `at`, else now); an existing one keeps its project, key
+        and copy time, and takes the digest and panels, updated at `at` (else now)."""
+        moment = at or now()
+        text = json.dumps(origin.panels, sort_keys=True, separators=(",", ":"))
+        row = await session.get(DashboardReadyOriginRow, dashboard_id)
+        if row is None:
+            session.add(
+                DashboardReadyOriginRow(
+                    dashboard_id=dashboard_id,
+                    project_id=origin.project_id,
+                    key=origin.key,
+                    digest=origin.digest,
+                    panels=text,
+                    copied_at=origin.copied_at or moment,
+                    updated_at=origin.updated_at,
+                )
+            )
+        else:
+            row.digest = origin.digest
+            row.panels = text
+            row.updated_at = moment
+        await session.flush()
 
     async def _advance(
         self,
@@ -404,6 +490,7 @@ class DashboardStore:
             )
         )
         await session.flush()
+        await self._ready_follows(session, id, spec, restored=origin == "restored")
         return DashboardRecord(
             id=id,
             owner_kind=owner_kind,
@@ -414,6 +501,32 @@ class DashboardStore:
             created_at=utc(created_at),
             updated_at=moment,
         )
+
+    async def _ready_follows(
+        self, session: AsyncSession, id: str, spec: dict, *, restored: bool
+    ) -> None:
+        """Keep a copy's ready origin true to the version just written: a copy panel the version
+        no longer has becomes `REMOVED` in the map (so a panel that later takes its id stays the
+        user's). A restored version is an older one: its digest becomes `RESTORED` (never a
+        view's), and the map keeps every `REMOVED` entry (what the user removed stays removed)
+        and each entry whose copy panel the version has; a panel the version lacks (one an update
+        had added) is dropped, so it is offered again."""
+        row = await session.get(DashboardReadyOriginRow, id)
+        if row is None:
+            return
+        try:
+            panels = json.loads(row.panels)
+        except ValueError:
+            panels = {}
+        panels = {str(k): str(v) for k, v in panels.items()} if isinstance(panels, dict) else {}
+        if restored:
+            ids = {p.get("id") for p in spec.get("panels", []) if isinstance(p, dict)}
+            kept = {v: c for v, c in panels.items() if c == REMOVED or c in ids}
+            row.digest = RESTORED
+        else:
+            kept = retired(panels, spec)
+        row.panels = json.dumps(kept, sort_keys=True, separators=(",", ":"))
+        await session.flush()
 
     async def save(
         self,
@@ -483,7 +596,7 @@ class DashboardStore:
         )
 
     async def delete(self, id: str, version: int) -> None:
-        """Delete the dashboard, all its versions and its origin when it is still at `version`.
+        """Delete the dashboard, all its versions and its origins when it is still at `version`.
         UnknownDashboard, VersionConflict (nothing changed)."""
         async with self._sessionmaker.begin() as session:
             removed = await session.scalar(
@@ -498,6 +611,9 @@ class DashboardStore:
             )
             await session.execute(
                 delete(DashboardOriginRow).where(DashboardOriginRow.dashboard_id == id)
+            )
+            await session.execute(
+                delete(DashboardReadyOriginRow).where(DashboardReadyOriginRow.dashboard_id == id)
             )
 
     # -- owners --------------------------------------------------------------------------------
@@ -537,6 +653,9 @@ class DashboardStore:
             )
             await session.execute(
                 delete(DashboardOriginRow).where(DashboardOriginRow.dashboard_id.in_(ids))
+            )
+            await session.execute(
+                delete(DashboardReadyOriginRow).where(DashboardReadyOriginRow.dashboard_id.in_(ids))
             )
             await session.execute(delete(DashboardRow).where(DashboardRow.id.in_(ids)))
         return refs

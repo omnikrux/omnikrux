@@ -9,13 +9,6 @@ export function clockTime(iso: string): string {
   return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 
-/** `HH:MM` in local time; "" for a time that can't be read. */
-export function hourMinute(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-}
-
 /** Labels OmniKrux or the rule set itself, never the series': its name, severity, rule and project. */
 const ownLabel = (key: string) => key === "alertname" || key === "severity" || key.startsWith("omnikrux_");
 

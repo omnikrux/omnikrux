@@ -4,7 +4,7 @@
 // narrows them to exactly that window; Show all goes back. Its states are its own: a failure here
 // never touches the chart above, and a text that can't run names nothing but its own error.
 
-import { forwardRef, lazy, Suspense, useMemo, useState, type Ref } from "react";
+import { forwardRef, lazy, Suspense, useCallback, useMemo, useState, type Ref } from "react";
 import { useEmptyReason } from "../dashboards/emptyReason";
 import type { PanelData } from "../dashboards/runPanel";
 import { newPanel, type PanelSpec } from "../dashboards/schema";
@@ -40,8 +40,8 @@ export interface LinkedLogsProps {
   field?: { value: string; onChange(text: string): void };
   /** Metrics mode: the Only chips are shown, so the hint can point to them. */
   chips?: boolean;
-  /** The selector shown in the info line; `null` when there is none. */
-  selector: string | null;
+  /** The whole text that runs (trimmed), named in the info line; `null` when nothing runs. */
+  query: string | null;
   /** The text is a LogQL metric query: a chart, no lines. */
   metricQuery: boolean;
   /** The run, and whether it is about the current text, place and range (else it isn't shown). */
@@ -56,8 +56,11 @@ export interface LinkedLogsProps {
 }
 
 export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function LinkedLogs(props, ref) {
-  const { mode, sourceName, field, chips = false, selector, metricQuery, state, current, window, range, onShowAll, onRetry, showAllRef, headingRef } = props;
+  const { mode, sourceName, field, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, showAllRef, headingRef } = props;
   const [wrap, setWrap] = useState(readWrap);
+  // The list is as tall as its rows measure (wrapped, or stacked in a narrow box), up to MAX_LIST.
+  const [content, setContent] = useState<number | null>(null);
+  const onContentHeight = useCallback((px: number) => setContent(px), []);
   const panel = useMemo<PanelSpec>(() => {
     const p = newPanel("logs", "explore:lines", { x: 0, y: 0, w: 12, h: 8 });
     p.title = "Log lines";
@@ -70,9 +73,9 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
     summary: { series: 0, points: 0, tookMs: 0 }, editId: 0,
   }), [lines]);
 
-  // A text that can't run is about itself only: its lines are gone and no selector is named.
+  // A text that can't run is about itself only: its lines are gone and no query is named.
   const invalid = !metricQuery && current && state.status === "invalid";
-  const nothing = metricQuery || selector === null || invalid;
+  const nothing = metricQuery || query === null || invalid;
   const loading = !nothing && (!current || state.status === "waiting" || state.status === "running");
   const done = !nothing && current && state.status === "done";
   const failed = !nothing && current && state.status === "failed";
@@ -90,10 +93,10 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
     <section ref={ref} className={s.section} aria-label="Log lines">
       <header className={s.head}>
         <h2 ref={headingRef} className={s.title} tabIndex={-1}>Log lines</h2>
-        {selector !== null && !metricQuery && !invalid && (
-          <p className={s.info}>Logs from <code className={s.selector}>{selector}</code> · {sourceName}</p>
+        {query !== null && !metricQuery && !invalid && (
+          <p className={s.info}>Logs from <code className={s.selector} title={query}>{query}</code> · {sourceName}</p>
         )}
-        {selector !== null && !metricQuery && !invalid && (
+        {query !== null && !metricQuery && !invalid && (
           <button type="button" className={s.wrap} aria-pressed={wrap} onClick={() => { saveWrap(!wrap); setWrap(!wrap); }}>
             Wrap lines
           </button>
@@ -131,7 +134,7 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
               <span className={s.invalidMark} aria-hidden="true">✗</span> {state.message} <span className={s.invalidStep}>{FIX_QUERY}</span>
             </p>
           )
-      ) : selector === null ? (
+      ) : query === null ? (
         mode === "metrics" ? <p className={s.note}>{chips ? LINKED_HINT : SELECTOR_HINT}</p> : null
       ) : (
         <>
@@ -154,10 +157,10 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
             ? <p className={`${s.note} ${s.reason}`} data-empty-reason="">{reason}</p>
             : <p className={s.note}>{state.window ? "No log lines in this window." : "No log lines in this time range."}</p>)}
           {done && state.lines.length > 0 && (
-            <div className={s.lines} style={{ height: wrap ? MAX_LIST : Math.min(MAX_LIST, state.lines.length * ROW + 8) }}>
+            <div className={s.lines} style={{ height: Math.min(MAX_LIST, (content ?? state.lines.length * ROW) + 8) }}>
               <Suspense fallback={<p className={s.note}>Loading lines…</p>}>
                 <ChartView panel={panel} data={data} range={state.window ?? range} animate={false} changeId={0}
-                  lineTone={lineTone} listKeyshortcuts="l" />
+                  lineTone={lineTone} listKeyshortcuts="l" onContentHeight={onContentHeight} />
               </Suspense>
             </div>
           )}

@@ -17,6 +17,7 @@ export const catalog = (
 ): OwnerCatalog => ({
   ownerKind: kind, metrics: metrics.flat(), streams,
   hasPrometheus: metrics.length > 0, hasLoki: streams.length > 0, builtAt: null, problems: [], notes: [], notesBy: { prometheus: [], loki: [] }, streamWindowSeconds: null,
+  levelField: null,
 });
 
 export const CAT = catalog(

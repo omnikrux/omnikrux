@@ -709,6 +709,50 @@ describe("Explore with Loki: one query, one result", () => {
     expect(within(section()).getByRole("button", { name: "Wrap lines" }).getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("the header names the whole query that ran", async () => {
+    shop();
+    const sent = batchItems();
+    await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{a="b"} |~ "x"' });
+    await waitFor(() => expect(linesSent(sent).at(-1)).toMatchObject({ query: '{a="b"} |~ "x"' }));
+    expect(await within(section()).findByText("Last 1 hour · 3 log lines")).toBeTruthy();
+    const info = within(section()).getByText((_, el) => el?.tagName === "P" && el.textContent === 'Logs from {a="b"} |~ "x" · l1 name');
+    const code = info.querySelector("code")!;
+    expect(code.textContent).toBe('{a="b"} |~ "x"');
+    // Cut to its width on screen; the whole text on hover.
+    expect(code.getAttribute("title")).toBe('{a="b"} |~ "x"');
+  });
+
+  it("Wrap lines with three lines is shorter than 320 px", async () => {
+    shop();
+    batchItems();
+    localStorage.setItem("omnikrux.monitoring.explore.wrap", "1");
+    await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{app="shop"}' });
+    expect(await within(section()).findByText("Last 1 hour · 3 log lines")).toBeTruthy();
+    expect(within(section()).getByRole("button", { name: "Wrap lines" }).getAttribute("aria-pressed")).toBe("true");
+    const list = await within(section()).findByRole("list", { name: "Log lines" });
+    let box: HTMLElement | null = list.parentElement;
+    while (box && box.style.height === "") box = box.parentElement;
+    expect(box).toBeTruthy();
+    await waitFor(() => expect(parseFloat(box!.style.height)).toBeLessThan(320));
+    // The three wrapped rows, measured, and the well's padding.
+    expect(parseFloat(box!.style.height)).toBe(3 * 22 + 8);
+  });
+
+  it("at phone width the stacked lines get their measured height", async () => {
+    vi.restoreAllMocks();
+    // 375 px wide: each line stacks its time over its text, two lines tall.
+    fakeBox(300, 375, 44);
+    shop();
+    batchItems();
+    await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{app="shop"}' });
+    expect(await within(section()).findByText("Last 1 hour · 3 log lines")).toBeTruthy();
+    const list = await within(section()).findByRole("list", { name: "Log lines" });
+    expect(within(list).getAllByRole("listitem").every((i) => i.getAttribute("data-narrow") === "true")).toBe(true);
+    let box: HTMLElement | null = list.parentElement;
+    while (box && box.style.height === "") box = box.parentElement;
+    await waitFor(() => expect(parseFloat(box!.style.height)).toBe(3 * 44 + 8));
+  });
+
   it("a full page of lines says there may be more", async () => {
     shop({
       '{namespace="api"}': {

@@ -70,6 +70,40 @@ describe("Monitoring app shell", () => {
     expect(await screen.findByText("This source no longer exists.")).toBeTruthy();
   });
 
+  it("opening Home from another page starts at the top", async () => {
+    installFakeMonitoringApi({ projects: [seedProject("p1", "Shop")] });
+    const app = renderMonitoringApp({ tabs: tabsWith({ page: "sources" }, { page: "project", id: "p1" }) });
+    const page = () => document.querySelector("[data-monitoring-page]") as HTMLElement;
+    await screen.findByRole("treeitem", { name: "Shop" });
+    // Scrolled down on Sources, then Home opens in the same tab: it starts at the top.
+    page().scrollTop = 640;
+    fireEvent.scroll(page());
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    await waitFor(() => expect(tabs()[0].textContent).toContain("Home"));
+    expect(page().scrollTop).toBe(0);
+    await waitFor(() => expect(app.current().tabs[0].scrollTop).toBe(0));
+    expect(document.activeElement).not.toBe(document.body);
+    // A replace onto another page starts at the top too.
+    page().scrollTop = 300;
+    fireEvent.scroll(page());
+    app.navigate({ page: "alerts" }, "replace");
+    await waitFor(() => expect(tabs()[0].textContent).toContain("Alerts"));
+    expect(page().scrollTop).toBe(0);
+    // Switching back to an open tab keeps its place (a press on a tab puts the keyboard on it).
+    const press = (tab: HTMLElement) => { tab.focus(); fireEvent.click(tab); };
+    press(tabs()[1]);
+    await waitFor(() => expect(tabs()[1].getAttribute("aria-selected")).toBe("true"));
+    page().scrollTop = 220;
+    fireEvent.scroll(page());
+    await waitFor(() => expect(app.current().tabs[1].scrollTop).toBe(220));
+    press(tabs()[0]);
+    await waitFor(() => expect(tabs()[0].getAttribute("aria-selected")).toBe("true"));
+    press(tabs()[1]);
+    await waitFor(() => expect(tabs()[1].getAttribute("aria-selected")).toBe("true"));
+    expect(page().scrollTop).toBe(220);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it("the tab strip moves with arrows, closes and opens tabs", async () => {
     installFakeMonitoringApi({ projects: [seedProject("p1", "Shop")] });
     renderMonitoringApp({ tabs: tabsWith({ page: "home" }, { page: "project", id: "p1" }) });

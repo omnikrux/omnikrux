@@ -523,7 +523,8 @@
             "sort": {
               "column": "pod",
               "descending": true
-            }
+            },
+            "valueColumn": true
           },
           "alert": null
         },
@@ -867,7 +868,8 @@
             "decimals": null,
             "thresholds": [],
             "columns": [],
-            "sort": null
+            "sort": null,
+            "valueColumn": true
           },
           "alert": null
         },
@@ -7178,6 +7180,133 @@
       {
         "path": "panels[0].options.style",
         "message": "Use one of: lines, area, stacked, bars."
+      }
+    ]
+  },
+  {
+    "name": "table_value_column_false_is_valid",
+    "owner": "project",
+    "input": {
+      "schemaVersion": 1,
+      "title": "Doc",
+      "panels": [
+        {
+          "id": "t",
+          "type": "table",
+          "title": "Ready",
+          "layout": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 8
+          },
+          "queries": [
+            {
+              "ref": "A",
+              "source": {
+                "type": "prometheus",
+                "id": null
+              },
+              "expr": "kube_pod_status_ready == 1"
+            }
+          ],
+          "options": {
+            "columns": [
+              "pod"
+            ],
+            "valueColumn": false
+          }
+        }
+      ]
+    },
+    "normalized": {
+      "schemaVersion": 1,
+      "title": "Doc",
+      "description": "",
+      "time": {
+        "from": "now-6h",
+        "to": "now"
+      },
+      "refresh": null,
+      "variables": [],
+      "panels": [
+        {
+          "id": "t",
+          "type": "table",
+          "title": "Ready",
+          "description": "",
+          "layout": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 8
+          },
+          "queries": [
+            {
+              "ref": "A",
+              "source": {
+                "type": "prometheus",
+                "id": null
+              },
+              "expr": "kube_pod_status_ready == 1",
+              "legend": "",
+              "hidden": false
+            }
+          ],
+          "options": {
+            "unit": "none",
+            "decimals": null,
+            "thresholds": [],
+            "columns": [
+              "pod"
+            ],
+            "sort": null,
+            "valueColumn": false
+          },
+          "alert": null
+        }
+      ]
+    },
+    "problems": []
+  },
+  {
+    "name": "table_value_column_no_is_refused",
+    "owner": "project",
+    "input": {
+      "schemaVersion": 1,
+      "title": "Doc",
+      "panels": [
+        {
+          "id": "t",
+          "type": "table",
+          "title": "Ready",
+          "layout": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 8
+          },
+          "queries": [
+            {
+              "ref": "A",
+              "source": {
+                "type": "prometheus",
+                "id": null
+              },
+              "expr": "kube_pod_status_ready == 1"
+            }
+          ],
+          "options": {
+            "valueColumn": "no"
+          }
+        }
+      ]
+    },
+    "normalized": null,
+    "problems": [
+      {
+        "path": "panels[0].options.valueColumn",
+        "message": "Expected true or false."
       }
     ]
   }

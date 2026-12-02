@@ -1,5 +1,5 @@
-// Where a new dashboard goes when nothing else is said: the project or group the active tab is
-// about, else the one opened most recently that still exists.
+// Where a new dashboard goes: the project or group the active tab is about (the bar says it), and
+// when the page is about none, the dialog starts on the one opened most recently that still exists.
 import type { TreeOut } from "../../api/types";
 import type { RecentItem } from "../../home/recent";
 import type { MonitoringView } from "../../shell/tabState";
@@ -26,14 +26,24 @@ export function ownerOfDashboard(tree: TreeOut, dashboardId: string): Owner | nu
 }
 
 /**
- * The project or group of the active tab's view (its page, a dashboard's owner, or the Import
- * page's target); else the most recently opened project or group that still exists; else null.
+ * The project or group the active tab's page is about (the project or group itself, a dashboard's
+ * owner, or the Import page's target); null on any other page. What the New dashboard bar and the
+ * tree's + name, so they never name a place the page isn't about.
  */
-export function currentOwner(view: MonitoringView, tree: TreeOut, recent: RecentItem[]): Owner | null {
-  const here = view.page === "project" || view.page === "group" ? ownerIn(tree, view.page, view.id)
+export function pageOwner(view: MonitoringView, tree: TreeOut): Owner | null {
+  return view.page === "project" || view.page === "group" ? ownerIn(tree, view.page, view.id)
     : view.page === "dashboard" ? ownerOfDashboard(tree, view.id)
     : view.page === "import" && view.target ? ownerIn(tree, view.target.kind, view.target.id)
     : null;
+}
+
+/**
+ * Where something new starts when nothing else is said (the New dashboard dialog, a new alert
+ * rule): the page's owner (`pageOwner`); else the most recently opened project or group that still
+ * exists; else null.
+ */
+export function currentOwner(view: MonitoringView, tree: TreeOut, recent: RecentItem[]): Owner | null {
+  const here = pageOwner(view, tree);
   if (here) return here;
   for (const r of [...recent].sort((a, b) => b.at - a.at)) {
     if (r.kind === "dashboard") continue;

@@ -252,6 +252,52 @@ async def test_delete_owned_rolls_back_with_its_transaction(stores):
     assert (await stores.dashboards.get(d.id)).version == 1
 
 
+async def test_deleting_a_copy_deletes_its_ready_origin(stores, db_path):
+    from omnikrux.monitoring.dashboards.store import ReadyOrigin
+
+    a = (await stores.projects.create("A", "custom", None)).id
+    ready = ReadyOrigin(project_id=a, key="nodes", digest="d" * 64, panels={"p-1": "p-1"})
+    one = await stores.dashboards.create(
+        "project", a, doc("Node health", panels=1), origin="copied", ready=ready
+    )
+    two = await stores.dashboards.create(
+        "project", a, doc("Node health (2)", panels=1), origin="copied", ready=ready
+    )
+    found = await stores.dashboards.ready_origin(one.id)
+    assert found is not None and found.panels == {"p-1": "p-1"} and found.copied_at is not None
+    assert len(rows(db_path, "monitoring_dashboard_ready_origins")) == 2
+
+    await stores.dashboards.delete(one.id, 1)
+    assert await stores.dashboards.ready_origin(one.id) is None
+    assert [r[0] for r in rows(db_path, "monitoring_dashboard_ready_origins")] == [two.id]
+    async with stores.sessionmaker.begin() as session:
+        await stores.dashboards.delete_owned("project", a, session=session)
+    assert rows(db_path, "monitoring_dashboard_ready_origins") == []
+
+
+async def test_migration_0012_up_and_down(tmp_path):
+    from alembic import command
+    from alembic.config import Config
+
+    def migrate(conn, direction, rev):
+        config = Config()
+        config.set_main_option("script_location", str(MIGRATIONS_DIR))
+        config.attributes["connection"] = conn
+        getattr(command, direction)(config, rev)
+
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/m.db")
+    await init_db(engine)
+    async with engine.begin() as conn:
+        names = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
+        assert "monitoring_dashboard_ready_origins" in names
+        await conn.run_sync(migrate, "downgrade", "0011")
+        names = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
+        assert "monitoring_dashboard_ready_origins" not in names
+        assert "monitoring_dashboard_origins" in names
+    await init_db(engine)
+    await engine.dispose()
+
+
 async def test_the_services_carry_the_dashboard_store(monitoring_app):
     _, app = monitoring_app
     assert isinstance(app.state.monitoring.dashboards, DashboardStore)

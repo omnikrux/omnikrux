@@ -41,7 +41,8 @@ function tellsApart(labelSets: Record<string, string>[], keys: string[]): boolea
  * well-known labels (`namespace`, `pod`, `container`, `instance`, `job`, `node`, then `k8s_*`) lead
  * and are enough when they tell the series apart; other labels are added when they don't, and the
  * noisy ones (`id`, `name`, `image`, `container_id`, `uid`) only when nothing else does. A lone
- * series keeps its metric name. "" means nothing tells it apart: the caller's own words stand.
+ * series keeps its metric name. One well-known label (or `k8s_*`) that tells the series apart names
+ * each by its value alone (`argocd`); any other label keeps `k=v`. "" means nothing tells it apart: the caller's own words stand.
  */
 export function seriesNames(labelSets: Record<string, string>[]): string[] {
   if (labelSets.length === 1) return [labelSets[0].__name__ ?? ""];
@@ -55,5 +56,9 @@ export function seriesNames(labelSets: Record<string, string>[]): string[] {
   const noisy = NOISY.filter((k) => differing.includes(k));
   const tiers = [known, [...known, ...other], [...known, ...other, ...noisy]];
   const chosen = tiers.find((t) => t.length > 0 && tellsApart(labelSets, t)) ?? tiers[2];
+  // One telling label that people recognise is the name by its value alone (`argocd`); any other
+  // label keeps `k=v`, so a bare `500` or `0` never stands alone.
+  const bare = chosen.length === 1 && chosen[0] !== "__name__" && (WELL_KNOWN.includes(chosen[0]) || chosen[0].startsWith("k8s_"));
+  if (bare) return labelSets.map((l) => (Object.hasOwn(l, chosen[0]) ? l[chosen[0]] : ""));
   return labelSets.map((l) => chosen.filter((k) => Object.hasOwn(l, k)).map((k) => `${k}=${l[k]}`).join(", "));
 }

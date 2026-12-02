@@ -23,8 +23,7 @@ from omnikrux.monitoring.dashboards.loki_labels import (
     CLASSIC,
     LokiFacts,
     LokiLabelSet,
-    group_label,
-    level_label,
+    log_group,
     pick_label_set,
 )
 from omnikrux.monitoring.dashboards.schema import validate_dashboard
@@ -54,7 +53,10 @@ DESCRIPTIONS: dict[ReadyKey, str] = {
     "namespaces": "Pods and resource use per namespace.",
     "workloads": "Replicas and resource use per Deployment, StatefulSet and DaemonSet.",
     "pods": "Readiness, restarts, waiting reasons and resource use per Pod.",
-    "logs": "Log lines per second, errors and warnings, the noisiest streams and recent error lines.",
+    "logs": (
+        "Recent lines, log lines per second, errors and warnings, the noisiest streams and "
+        "recent error lines."
+    ),
 }
 NEEDS: dict[ReadyKey, tuple[Need, ...]] = {
     "cluster": ("kube_state", "cadvisor"),
@@ -164,25 +166,37 @@ def _lq(ref: str, expr: str, legend: str | None = None) -> dict:
 
 
 class _Panels:
-    """Panels numbered `p-1`, `p-2`… in the order they are added."""
+    """Panels numbered `p-1`, `p-2`… in the order they are added, unless `id` names one.
+
+    A copy of a ready-made view is matched to the view by panel id, so a view never reuses an id
+    for a different panel: a panel added later takes a new id, wherever it sits in the layout."""
 
     def __init__(self) -> None:
         self.items: list[dict] = []
 
     def add(
-        self, kind: str, title: str, at: tuple[int, int, int, int], queries: list[dict], **options
+        self,
+        kind: str,
+        title: str,
+        at: tuple[int, int, int, int],
+        queries: list[dict],
+        *,
+        id: str | None = None,
+        description: str | None = None,
+        **options,
     ) -> None:
         x, y, w, h = at
-        self.items.append(
-            {
-                "id": f"p-{len(self.items) + 1}",
-                "type": kind,
-                "title": title,
-                "layout": {"x": x, "y": y, "w": w, "h": h},
-                "queries": queries,
-                "options": options,
-            }
-        )
+        panel = {
+            "id": id or f"p-{len(self.items) + 1}",
+            "type": kind,
+            "title": title,
+            "layout": {"x": x, "y": y, "w": w, "h": h},
+            "queries": queries,
+            "options": options,
+        }
+        if description is not None:
+            panel["description"] = description
+        self.items.append(panel)
 
 
 def _above(value: float, color: str) -> dict:
@@ -221,6 +235,23 @@ def _document(key: ReadyKey, panels: _Panels, variables: list[dict]) -> dict:
 
 
 # --- Query texts --------------------------------------------------------------------------------
+
+# Loki logs a line about each query it runs (OmniKrux's own included), and such a line can hold
+# the query's text, `level="error"` and all. A panel that lists or counts lines leaves them out,
+# and a panel that lists lines says so in its description. A label read's line
+# (`msg="executing query" type=labels`) has neither query_hash= nor query_type=; it comes from
+# Loki's query frontend, `caller=roundtrip.go`.
+SKIP_LOKI_QUERY_LOGS = '!~ "query_hash=|query_type=|caller=roundtrip.go|get or create table"'
+SKIPPED_DESCRIPTION = (
+    "The newest lines, without lines that contain query_hash=, query_type=, caller=roundtrip.go "
+    "or get or create table (Loki's own query logs)."
+)
+# The level values that count, read from a level field (after a `|`, never in a selector).
+ERROR_LEVELS = "(?i)(error|err|fatal|critical|crit)"
+ISSUE_LEVELS = "(?i)(error|err|fatal|critical|crit|warn|warning)"
+# Without a level field: the level words of the line (`level=error`, `"level": "error"`).
+ERROR_TEXT = r'|~ `(?i)\b(level|lvl|severity)"?\s*[=:]\s*"?(error|err|fatal|critical|crit)\b`'
+WARN_TEXT = r'|~ `(?i)\b(level|lvl|severity)"?\s*[=:]\s*"?(warn|warning)\b`'
 
 _NS = 'namespace=~"$namespace"'
 _NODE = 'nodename=~"$node"'
@@ -263,6 +294,21 @@ def _requested(resource: str) -> str:
 
 CPU_REQUESTED = _requested("cpu")
 MEMORY_REQUESTED = _requested("memory")
+
+# The namespace's Pods that are failing: in phase Failed or Unknown, or with a container stuck
+# waiting for a reason it won't leave by itself (a crash loop, an image or config it can't get).
+# 0 while the namespace has Pods, and no data (not 0) when nothing is reported.
+_WAITING_FAILED = (
+    "CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError|"
+    "CreateContainerError|InvalidImageName"
+)
+PODS_FAILING = (
+    "count((sum by (namespace, pod) "
+    f'(kube_pod_status_phase{{phase=~"Failed|Unknown",{_NS}}}) > 0) or '
+    "(sum by (namespace, pod) "
+    f'(kube_pod_container_status_waiting_reason{{reason=~"{_WAITING_FAILED}",{_NS}}}) > 0))'
+    f" or (sum(kube_pod_status_phase{{{_NS}}}) * 0)"
+)
 
 PODS_BY_PHASE = "sort_desc(sum by (phase) (kube_pod_status_phase))"
 NAMESPACE_PODS_BY_PHASE = f"sort_desc(sum by (phase) (kube_pod_status_phase{{{_NS}}}))"
@@ -470,6 +516,7 @@ def _nodes(kind: ProjectKind) -> dict:
             (0, 24, 24, 6),
             [_pq("A", 'kube_node_status_condition{status="true"} == 1')],
             columns=["node", "condition"],
+            valueColumn=False,  # each row's value is 1: the row says it all
         )
     variable = _variable("node", "Node", "nodename", "node_uname_info")
     return _document("nodes", p, [variable])
@@ -478,29 +525,30 @@ def _nodes(kind: ProjectKind) -> dict:
 def _namespaces() -> dict:
     p = _Panels()
     ns = 'namespace=~"$namespace"'
+    # The top row is tall enough for all five phases in Pods by phase.
     p.add(
         "stat",
         "Pods running",
-        (0, 0, 6, 4),
+        (0, 0, 6, 6),
         [_pq("A", f'sum(kube_pod_status_phase{{phase="Running",{ns}}})')],
     )
     p.add(
         "stat",
         "Pods failing",
-        (6, 0, 6, 4),
-        [_pq("A", f'sum(kube_pod_status_phase{{phase=~"Failed|Unknown",{ns}}})')],
+        (6, 0, 6, 6),
+        [_pq("A", PODS_FAILING)],
         thresholds=[_above(1, "bad")],
     )
     p.add(
         "bar",
         "Pods by phase",
-        (12, 0, 12, 4),
+        (12, 0, 12, 6),
         [_pq("A", NAMESPACE_PODS_BY_PHASE, "{{phase}}")],
     )
     p.add(
         "timeseries",
         "CPU used",
-        (0, 4, 12, 8),
+        (0, 6, 12, 8),
         [
             _pq(
                 "A",
@@ -515,7 +563,7 @@ def _namespaces() -> dict:
     p.add(
         "timeseries",
         "Memory used",
-        (12, 4, 12, 8),
+        (12, 6, 12, 8),
         [
             _pq(
                 "A",
@@ -528,7 +576,7 @@ def _namespaces() -> dict:
     p.add(
         "timeseries",
         "Container restarts",
-        (0, 12, 24, 8),
+        (0, 14, 24, 8),
         [
             _pq(
                 "A",
@@ -600,6 +648,7 @@ def _pods(has_loki: bool, loki: LokiFacts | None) -> dict:
         (0, 0, 12, 8),
         [_pq("A", f'kube_pod_status_ready{{condition="false",{sel}}} == 1')],
         columns=["namespace", "pod"],
+        valueColumn=False,  # each row's value is 1: the row says it all
     )
     p.add(
         "table",
@@ -610,6 +659,7 @@ def _pods(has_loki: bool, loki: LokiFacts | None) -> dict:
                 "A",
                 "sum by (namespace, pod, reason) "
                 f"(kube_pod_container_status_waiting_reason{{{sel}}}) > 0",
+                "Containers",  # how many of the Pod's containers wait for that reason
             )
         ],
         columns=["namespace", "pod", "reason"],
@@ -681,80 +731,113 @@ def _pods(has_loki: bool, loki: LokiFacts | None) -> dict:
     )
     if has_loki:
         s = _pod_label_set(loki)
+        selector = f'{{{s.namespace}=~"$namespace", {s.pod}=~"$pod"}}'
         p.add(
             "logs",
             "Logs",
             (0, 24, 24, 10),
-            [_lq("A", f'{{{s.namespace}=~"$namespace", {s.pod}=~"$pod"}}')],
+            [_lq("A", f"{selector} {SKIP_LOKI_QUERY_LOGS}")],
+            description=SKIPPED_DESCRIPTION,
             limit=200,
         )
     pod = _variable("pod", "Pod", "pod", 'kube_pod_info{namespace=~"$namespace"}')
     return _document("pods", p, [_namespace_variable(), pod])
 
 
-def _log_labels(loki: LokiFacts | None) -> tuple[str, str | None]:
-    """(the label the Logs overview groups streams by, the label a line's level is in or None).
+def _log_labels(loki: LokiFacts | None) -> tuple[str, LokiLabelSet | None]:
+    """(the label the Logs overview selects and groups streams by, the Pod label set or None).
     Grouped by the Pod label set's namespace label when there is one, else by the first group
     label the streams carry, else (no labels at all) by `job`. Labels unread (or not read): the
-    classic set's `namespace`, and line filters instead of a level label."""
+    classic set's `namespace`, and no Pod label set (so no variable)."""
     labels = loki.labels if loki is not None else None
     if labels is None:
         return CLASSIC.namespace, None
-    found = pick_label_set(labels)
-    group = found.namespace if found is not None else group_label(labels) or "job"
-    return group, level_label(labels)
+    return log_group(labels) or "job", pick_label_set(labels)
 
 
 def _logs(loki: LokiFacts | None) -> dict:
     p = _Panels()
-    g, level = _log_labels(loki)
-    sel = f'{{{g}=~".+"}}'
+    g, found = _log_labels(loki)
+    # Only a level field the sampled lines carry is read, after a `|`; else their level words.
+    level = loki.level if loki is not None and loki.labels is not None else None
+    variables = []
+    if found is not None:
+        variables.append(
+            {
+                "name": "namespace",
+                "label": "Namespace",
+                "type": "labelValues",
+                "source": dict(_LOKI),
+                "labelName": found.namespace,
+                "match": f'{{{found.namespace}=~".+"}}',
+                "multi": True,
+                "includeAll": True,
+                "default": "all",
+            }
+        )
+    sel = f'{{{g}=~"$namespace"}}' if found is not None else f'{{{g}=~".+"}}'
     by_group = "{{" + g + "}}"
     p.add(
         "timeseries",
         "Log lines per second",
-        (0, 0, 24, 8),
+        (0, 0, 24, 6),
         [_lq("A", f"sum by ({g}) (rate({sel}[$__rate_interval]))", by_group)],
+        id="p-1",
         unit="short",
     )
+    # Recent lines came after the other four panels: it keeps its own id (see `_Panels`).
+    p.add(
+        "logs",
+        "Recent lines",
+        (0, 6, 24, 12),
+        [_lq("A", f"{sel} {SKIP_LOKI_QUERY_LOGS}")],
+        id="p-5",
+        description=SKIPPED_DESCRIPTION,
+        limit=200,
+    )
     if level is not None:
-        levels = "(?i)(error|err|fatal|critical|crit|warn|warning)"
         errors_and_warnings = [
             _lq(
                 "A",
-                f'sum by ({level}) (count_over_time({{{g}=~".+", {level}=~"{levels}"}}'
-                "[$__interval]))",
+                f'sum by ({level}) (count_over_time({sel} | {level}=~"{ISSUE_LEVELS}"'
+                " [$__interval]))",
                 "{{" + level + "}}",
             )
         ]
-        error_lines = f'{{{g}=~".+", {level}=~"(?i)(error|err|fatal|critical|crit)"}}'
+        error_lines = f'{sel} | {level}=~"{ERROR_LEVELS}"'
     else:
+        skipped = f"{sel} {SKIP_LOKI_QUERY_LOGS}"
         errors_and_warnings = [
-            _lq(
-                "A",
-                f'sum(count_over_time({sel} |~ "(?i)(error|fatal|panic)" [$__interval]))',
-                "Errors",
-            ),
-            _lq("B", f'sum(count_over_time({sel} |~ "(?i)warn" [$__interval]))', "Warnings"),
+            _lq("A", f"sum(count_over_time({skipped} {ERROR_TEXT} [$__interval]))", "Errors"),
+            _lq("B", f"sum(count_over_time({skipped} {WARN_TEXT} [$__interval]))", "Warnings"),
         ]
-        error_lines = f'{sel} |~ "(?i)(error|fatal|panic)"'
+        error_lines = f"{skipped} {ERROR_TEXT}"
     p.add(
         "timeseries",
         "Errors and warnings",
-        (0, 8, 12, 8),
+        (0, 18, 12, 8),
         errors_and_warnings,
+        id="p-2",
         style="bars",
         decimals=0,
     )
     p.add(
         "bar",
         "Noisiest streams",
-        (12, 8, 12, 8),
+        (12, 18, 12, 8),
         [_lq("A", f"topk(10, sum by ({g}) (count_over_time({sel}[$__range])))", by_group)],
+        id="p-3",
         decimals=0,
     )
-    p.add("logs", "Recent error lines", (0, 16, 24, 10), [_lq("A", error_lines)], limit=100)
-    return _document("logs", p, [])
+    p.add(
+        "logs",
+        "Recent error lines",
+        (0, 26, 24, 10),
+        [_lq("A", error_lines)],
+        id="p-4",
+        limit=100,
+    )
+    return _document("logs", p, variables)
 
 
 def _built(key: ReadyKey, kind: ProjectKind, has_loki: bool, loki: LokiFacts | None) -> dict:

@@ -11,7 +11,7 @@ import type { DashboardOwner, PanelData, PanelRun } from "../runPanel";
 import type { OwnerKind, PanelSpec, Problem } from "../schema";
 import { AlertTab, alertRunKey, type AlertDryRun } from "./AlertTab";
 import { ChartTab } from "./ChartTab";
-import { JSON_FIRST, type EditingState, type EditorAction, type SideTab } from "./editorState";
+import { JSON_FIRST, type EditingState, type EditorAction, type PanelStep, type SideTab } from "./editorState";
 import { OptionsTab } from "./OptionsTab";
 import { QueryTab } from "./QueryTab";
 import s from "./SidePanel.module.css";
@@ -34,7 +34,7 @@ export interface PanelLive {
 }
 
 /** Changes one panel of the draft; `update` gets the panel as the draft has it. */
-export type PanelUpdate = (update: (p: PanelSpec) => PanelSpec) => void;
+export type PanelUpdate = (update: (p: PanelSpec) => PanelSpec, step?: PanelStep) => void;
 
 const TABS: readonly [SideTab, string][] = [["query", "Query"], ["chart", "Chart"], ["options", "Options"], ["alert", "Alert"]];
 
@@ -163,7 +163,7 @@ export function SidePanel({
 
   if (!panel) return null;
   const id = panel.id;
-  const update: PanelUpdate = (fn) => dispatch({ type: "updatePanel", id, update: fn });
+  const update: PanelUpdate = (fn, step) => dispatch({ type: "updatePanel", id, update: fn, step });
 
   const select = (t: SideTab) => {
     dispatch({ type: "sideTab", tab: t });
@@ -180,7 +180,7 @@ export function SidePanel({
   // Apply is a draft edit, so it is refused while the JSON tab holds text that doesn't apply.
   const applyRecommendation = (apply: (p: PanelSpec) => PanelSpec) => {
     if (state.jsonText !== null) return JSON_FIRST;
-    update(apply);
+    update(apply, "once");
   };
   return (
     <aside ref={side} className={s.side} aria-label="Panel settings" onKeyDown={escapeCloses(onClose)}>

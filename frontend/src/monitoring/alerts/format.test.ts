@@ -1,9 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { DryRunOut } from "./api";
 import {
-  STATE_LABEL, dryRunSentence, durationWords, numberText, seriesWord, sentence, sinceShort, stateTone, whereLabel,
+  STATE_LABEL, clockWords, dryRunSentence, durationWords, numberText, seriesWord, sentence, sinceShort, stateTone, whereLabel,
 } from "./format";
 import { labelsText } from "./page/words";
+
+describe("times in words", () => {
+  it("clock words add the date when not today", () => {
+    const now = new Date(2026, 10, 27, 19, 30, 0).getTime();
+    expect(clockWords(new Date(2026, 10, 27, 15, 31, 40).getTime(), now)).toBe("15:31");
+    expect(clockWords(new Date(2026, 10, 27, 0, 0, 0).getTime(), now)).toBe("00:00");
+    expect(clockWords(new Date(2026, 10, 26, 15, 31).getTime(), now)).toBe("26 Nov 15:31");
+    expect(clockWords(new Date(2026, 0, 3, 9, 5).getTime(), now)).toBe("3 Jan 09:05");
+    // Tomorrow is another day too (a silence that starts later).
+    expect(clockWords(new Date(2026, 10, 28, 8, 0).getTime(), now)).toBe("28 Nov 08:00");
+    expect(clockWords(Number.NaN, now)).toBe("");
+  });
+});
 
 describe("numbers and labels in words", () => {
   it("thresholds print as written", () => {

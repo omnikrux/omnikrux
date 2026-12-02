@@ -26,13 +26,17 @@ BAD_ADDRESS = (
 )
 BAD_HEADER = "{name} has a header OmniKrux can't send. Check the source's custom headers."
 CLUSTER_AUTH = "{name} is reached through a cluster, which can't send credentials or custom headers. Set Authentication to None and remove the headers."
+# A cluster may be gone for good (deleted, not just stopped): the words say what to do then.
+GONE_FOR_GOOD = "If it's gone for good, remove it in Settings."
 CLUSTER_UNREACHABLE = (
-    "OmniKrux can't reach {cluster}. Check that the cluster is running, then try again."
+    "OmniKrux can't reach {cluster}. Check that the cluster is running, then try again. "
+    + GONE_FOR_GOOD
 )
 
 
 SOURCE_CLUSTER_DOWN = (
-    "Can't reach {cluster}, so {name} can't be read. Check that the cluster is running."
+    "Can't reach {cluster}, so {name} can't be read. Check that the cluster is running. "
+    + GONE_FOR_GOOD
 )
 
 

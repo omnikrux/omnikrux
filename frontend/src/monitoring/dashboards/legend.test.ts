@@ -37,6 +37,16 @@ describe("seriesNames", () => {
     expect(seriesNames([{ x: "1" }, { x: "1", y: "2" }])).toEqual(["", "y=2"]);
   });
 
+  it("one telling label names series by value only", () => {
+    expect(seriesNames([{ k8s_namespace_name: "argocd" }, { k8s_namespace_name: "monitoring" }])).toEqual(["argocd", "monitoring"]);
+    expect(seriesNames([{ namespace: "a", job: "x" }, { namespace: "b", job: "x" }])).toEqual(["a", "b"]);
+    // A number alone reads as nothing: other labels keep their name.
+    expect(seriesNames([{ code: "200" }, { code: "500" }])).toEqual(["code=200", "code=500"]);
+    // Two or more labels keep k=v.
+    expect(seriesNames([{ namespace: "a", pod: "p1" }, { namespace: "a", pod: "p2" }, { namespace: "b", pod: "p3" }]))
+      .toEqual(["namespace=a, pod=p1", "namespace=a, pod=p2", "namespace=b, pod=p3"]);
+  });
+
   it("cAdvisor series lead with namespace and pod, never with a cgroup path", () => {
     const cadvisor = (over: Record<string, string>) => ({
       __name__: "container_cpu_usage_seconds_total", instance: "omnikrux-dev-control-plane", job: "kubelet",
@@ -74,7 +84,7 @@ describe("seriesNames", () => {
     expect(seriesNames([
       { k8s_namespace_name: "demo", k8s_pod_name: "a", image: "x:1" },
       { k8s_namespace_name: "demo", k8s_pod_name: "b", image: "x:2" },
-    ])).toEqual(["k8s_pod_name=a", "k8s_pod_name=b"]);
+    ])).toEqual(["a", "b"]);
   });
 
   it("a single series keeps its metric name", () => {

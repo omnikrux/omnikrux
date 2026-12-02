@@ -4,9 +4,11 @@
 project's filter, the same way the query did, so each reason is about this project only:
 
 - Prometheus: each metric the query names is looked up over the whole retention. The first one
-  with no series is `missing_metric`; when all have series, `nothing_matched`. Its words advise a
-  longer range only when one can help: the range is shorter than 7 days and every metric has
-  samples from before it.
+  with no series is `missing_metric`, said under the source's name; when another Prometheus the
+  project links has it (read under that link's filter), the words say so. When all have series,
+  `nothing_matched`. Its words advise a longer range only when one can help: the range is
+  shorter than 7 days, the query compares nothing (`… > 0` may hold for no older sample either)
+  and every selector it reads (without them, every metric) has samples from before it.
 - Loki: the stream labels of the last 30 days are read; a label the selector needs that no stream
   has is `missing_labels`. Then the selector's streams are counted (none: `no_streams`), and
   its newest line up to now is read: none (`no_streams`), older than the range (`older_lines`),
@@ -31,8 +33,9 @@ from pydantic import (
     model_validator,
 )
 
-from omnikrux.monitoring.projects.types import Matcher
+from omnikrux.monitoring.projects.types import Matcher, UnknownProject
 from omnikrux.monitoring.query.filters import FilterError, parse_matchers
+from omnikrux.monitoring.query.promql_text import has_comparison
 from omnikrux.monitoring.query.run import (
     NOT_AN_OBJECT,
     QUERY_LENGTH,
@@ -46,16 +49,26 @@ from omnikrux.monitoring.query.run import (
 )
 from omnikrux.monitoring.query.series import MAX_QUERY_CHARS
 from omnikrux.monitoring.services import MonitoringServices
-from omnikrux.monitoring.sources.connector import Connector, QueryRejected, gather_all
+from omnikrux.monitoring.sources.connector import (
+    Connector,
+    QueryRejected,
+    UnknownSourceType,
+    gather_all,
+)
 from omnikrux.monitoring.sources.loki import LokiConnector
 from omnikrux.monitoring.sources.transport import SourceTransport, SourceUnreachable
+from omnikrux.monitoring.sources.types import SourceConfig
 
 WHY_EMPTY_SECONDS = 10.0
 LOKI_LOOKBACK = 30 * 86400
 LONG_RANGE = 7 * 86400  # a range this long is never told to try a longer one
 MAX_METRICS = 5
+MAX_SELECTORS = 5
 MAX_SELECTOR_CHARS = 2000
+OTHER_SECONDS = 5.0  # the other links' read: a slow one never costs the proved words
 METRIC_PATTERN = r"^[A-Za-z_:][A-Za-z0-9_:]*$"
+# The metric name a selector starts with (`name{…}` or a bare `name`), if any.
+_SELECTOR_NAME = re.compile(r"\s*([A-Za-z_:][A-Za-z0-9_:]*)\s*(?:\{|$)")
 
 WhyEmptyReason = Literal[
     "missing_metric",
@@ -68,8 +81,10 @@ WhyEmptyReason = Literal[
 ]
 
 # The answers' words.
-MISSING_METRIC = "This Prometheus doesn't collect {thing} for this project: {metric} has no series."
-MISSING_METRIC_PLAIN = "This Prometheus doesn't collect {metric} for this project."
+MISSING_METRIC = "{source} doesn't collect {thing} for this project: {metric} has no series."
+MISSING_METRIC_PLAIN = "{source} doesn't collect {metric} for this project."
+# Added when another Prometheus the project links, read under its own filter, has the metric.
+OTHER_HAS_IT = " {other} also belongs to this project and has it: pick it as the source."
 # What a metric's prefix says is missing, checked in this order (the first match wins).
 METRIC_THINGS = (
     ("container_cpu_cfs_", "CPU throttling"),
@@ -80,8 +95,8 @@ METRIC_THINGS = (
 NOTHING_MATCHED = (
     "The query's metrics are collected for this project, but nothing matched in this time range."
 )
-# Only when a longer range can help: the range is shorter than `LONG_RANGE` and every metric has
-# samples from before it.
+# Only when a longer range can help: the range is shorter than `LONG_RANGE`, the query compares
+# nothing and every selector (or metric) has samples from before it.
 TRY_LONGER = " Try a longer range."
 MISSING_LABELS = (
     "This Loki has no streams with {labels} for this project in the last 30 days, so nothing "
@@ -100,6 +115,7 @@ METRICS_LIST = "Send the metrics as a list of at most 5 metric names."
 METRIC_NAME = "Use metric names: letters, digits, _ and :, not starting with a digit."
 WINDOW_ORDER = "Send the time range the query ran over: a start, and an end after it."
 SELECTOR_LENGTH = "Write a stream selector of 1 to 2000 characters."
+SELECTORS_LIST = "Send the selectors as a list of at most 5, each at most 2000 characters."
 PROJECT_NAMED = "Choose the project the query ran for."
 _FIELD_WORDS = {
     "": WINDOW_ORDER,  # the model's own check: the end after the start
@@ -110,16 +126,19 @@ _FIELD_WORDS = {
     "end": TIME_NUMBER,
     "metrics": METRICS_LIST,
     "selector": SELECTOR_LENGTH,
+    "selectors": SELECTORS_LIST,
 }
 _FIELD_INVALID = "A field has a value that can't be used. Check the request and try again."
 
 MetricName = Annotated[str, StringConstraints(pattern=METRIC_PATTERN)]
+SelectorText = Annotated[str, StringConstraints(min_length=1, max_length=MAX_SELECTOR_CHARS)]
 
 
 class WhyEmptyIn(BaseModel):
     """The query that came back empty: the source and project it ran on, the text it ran (after
     variables, before the filter) and the range it covered (seconds). `metrics` are the metric
-    names a Prometheus query reads; `selector` is a Loki query's stream selector `{…}`."""
+    names a Prometheus query reads and `selectors` its selectors as written (`name{…}`, at most
+    5); `selector` is a Loki query's stream selector `{…}`."""
 
     # NaN and the infinities pass comparisons unnoticed: refuse them here.
     model_config = ConfigDict(allow_inf_nan=False)
@@ -130,6 +149,7 @@ class WhyEmptyIn(BaseModel):
     start: float
     end: float
     metrics: list[MetricName] = Field(default=[], max_length=MAX_METRICS)
+    selectors: list[SelectorText] = Field(default=[], max_length=MAX_SELECTORS)
     selector: str | None = Field(None, min_length=1, max_length=MAX_SELECTOR_CHARS)
 
     @model_validator(mode="after")
@@ -168,11 +188,12 @@ def why_empty_request(data: object) -> WhyEmptyIn:
 # --- Words --------------------------------------------------------------------------------------
 
 
-def missing_metric_words(metric: str) -> str:
+def missing_metric_words(metric: str, source: str) -> str:
+    """That `source` (its name) doesn't collect `metric`, the exporter named by its prefix."""
     for prefix, thing in METRIC_THINGS:
         if metric.startswith(prefix):
-            return MISSING_METRIC.format(thing=thing, metric=metric)
-    return MISSING_METRIC_PLAIN.format(metric=metric)
+            return MISSING_METRIC.format(source=source, thing=thing, metric=metric)
+    return MISSING_METRIC_PLAIN.format(source=source, metric=metric)
 
 
 def labels_words(names: list[str]) -> str:
@@ -216,56 +237,106 @@ async def explain_empty(services: MonitoringServices, body: WhyEmptyIn, now: flo
             if isinstance(connector, LokiConnector):
                 return await _loki(connector, t, body, matchers, now)
             if connector.language == "promql":
-                return await _prometheus(connector, t, body, matchers)
+                return await _prometheus(services, connector, t, source, body, matchers)
             return UNKNOWN
     except (TimeoutError, SourceUnreachable, QueryRejected, FilterError):
         return UNKNOWN
 
 
+async def _has_series(
+    connector: Connector, t: SourceTransport, matchers: tuple[Matcher, ...], metric: str
+) -> bool:
+    # No start or end: Prometheus searches its whole retention.
+    names = await connector.label_values(
+        t, "__name__", matchers=matchers, selector=f'{{__name__="{metric}"}}'
+    )
+    return metric in names
+
+
 async def _prometheus(
-    connector: Connector, t: SourceTransport, body: WhyEmptyIn, matchers: tuple[Matcher, ...]
+    services: MonitoringServices,
+    connector: Connector,
+    t: SourceTransport,
+    source: SourceConfig,
+    body: WhyEmptyIn,
+    matchers: tuple[Matcher, ...],
 ) -> WhyEmptyOut:
     if not body.metrics:
         return UNKNOWN
-
-    async def has_series(metric: str) -> bool:
-        # No start or end: Prometheus searches its whole retention.
-        names = await connector.label_values(
-            t, "__name__", matchers=matchers, selector=f'{{__name__="{metric}"}}'
-        )
-        return metric in names
-
-    found = await gather_all([has_series(m) for m in body.metrics])
+    found = await gather_all([_has_series(connector, t, matchers, m) for m in body.metrics])
     for metric, present in zip(body.metrics, found, strict=True):
         if not present:
-            return WhyEmptyOut(reason="missing_metric", message=missing_metric_words(metric))
+            words = missing_metric_words(metric, source.name)
+            other = await _other_with(services, body.project_id, source, metric)
+            if other is not None:
+                words += OTHER_HAS_IT.format(other=other)
+            return WhyEmptyOut(reason="missing_metric", message=words)
     words = NOTHING_MATCHED
-    if body.end - body.start < LONG_RANGE and await _older_than(connector, t, body, matchers):
+    if (
+        body.end - body.start < LONG_RANGE
+        and not has_comparison(body.query)
+        and await _older_than(connector, t, body, matchers)
+    ):
         words += TRY_LONGER
     return WhyEmptyOut(reason="nothing_matched", message=words)
+
+
+async def _other_with(
+    services: MonitoringServices, project_id: str, source: SourceConfig, metric: str
+) -> str | None:
+    """The name of the first other Prometheus link of the project (in link order) that has
+    `metric` under its own filter. None when none does, or when a read fails or is slow: its
+    silence proves nothing, so nothing is added."""
+    try:
+        project = await services.projects.get(project_id)
+    except UnknownProject:
+        return None
+
+    async def holds(source_id: str, matchers: tuple[Matcher, ...]) -> str | None:
+        try:
+            other = await services.sources.get(source_id)
+            connector = services.connectors.get(other.type)
+            if connector.language != "promql" or other.secrets_unreadable:
+                return None
+            t = services.transports.for_source(other)
+            return other.name if await _has_series(connector, t, matchers, metric) else None
+        except (KeyError, UnknownSourceType, SourceUnreachable, QueryRejected, FilterError):
+            return None
+
+    others = [link for link in project.links if link.source_id != source.id]
+    if not others:
+        return None
+    try:
+        async with asyncio.timeout(OTHER_SECONDS):
+            names = await asyncio.gather(*(holds(o.source_id, o.matchers) for o in others))
+    except TimeoutError:
+        return None
+    return next((name for name in names if name is not None), None)
 
 
 async def _older_than(
     connector: Connector, t: SourceTransport, body: WhyEmptyIn, matchers: tuple[Matcher, ...]
 ) -> bool:
-    """Whether every metric has samples from before the range, so a longer range can reach them.
-    False when the check fails: the advice is left out, never guessed."""
+    """Whether every selector the query reads (each under the filter; without them, every
+    metric) has samples from before the range, so a longer range can reach them. False when the
+    check fails: the advice is left out, never guessed."""
 
-    async def older(metric: str) -> bool:
+    async def older(selector: str, name: str | None) -> bool:
         # No start: from the oldest sample kept. Prometheus answers by block, so this can say yes
         # for samples a little after `end`, never no for older ones.
         names = await connector.label_values(
-            t,
-            "__name__",
-            matchers=matchers,
-            selector=f'{{__name__="{metric}"}}',
-            end=body.start,
+            t, "__name__", matchers=matchers, selector=selector, end=body.start
         )
-        return metric in names
+        return name in names if name is not None else bool(names)
 
+    if body.selectors:
+        checks = [(s, _SELECTOR_NAME.match(s)) for s in body.selectors]
+        reads = [older(s, m[1] if m else None) for s, m in checks]
+    else:
+        reads = [older(f'{{__name__="{m}"}}', m) for m in body.metrics]
     try:
-        return all(await gather_all([older(m) for m in body.metrics]))
-    except (SourceUnreachable, QueryRejected):
+        return all(await gather_all(reads))
+    except (SourceUnreachable, QueryRejected, FilterError):
         return False
 
 

@@ -33,6 +33,8 @@ import s from "./SidePanel.module.css";
 
 export const NO_ALERT = "This panel has no alert.";
 export const ADD_ALERT = "Add an alert";
+/** The alert fields that are typed into (their edits in a row are one undo step). */
+const TYPED: ReadonlySet<string> = new Set(["name", "threshold", "message"]);
 export const cantHaveAlert = (type: string) => `A ${type} panel can't have an alert. Use a time series, stat, gauge or bar panel.`;
 export const BAND_NOTE = "On the chart, the dashed line and shaded area show where the alert would fire.";
 export const REMOVE_NOTE = "Removing the alert deletes its rule when you save.";
@@ -223,7 +225,7 @@ export function AlertTab(props: AlertTabProps) {
   if (panel.alert === null) {
     if (focusRef) focusRef.current = () => addRef.current?.focus();
     const add = () => {
-      update((p) => (p.alert === null ? { ...p, alert: newAlert(p, startThreshold(p, panelData)) } : p));
+      update((p) => (p.alert === null ? { ...p, alert: newAlert(p, startThreshold(p, panelData)) } : p), "once");
       setFocusNext("threshold");
     };
     return (
@@ -253,7 +255,15 @@ function AlertForm({
   const where = scopeOf(owner);
   const query = panel.queries.find((q) => q.ref === alert.query) ?? null;
 
-  const set = (patch: Partial<PanelAlert>) => update((p) => (p.alert === null ? p : { ...p, alert: { ...p.alert, ...patch } }));
+  // Typing in the name, threshold and message joins one step; every pick (query, series, direction, For, severity, where it runs, channel, contact points) is a step of its own.
+  // The fields send their whole value on each edit, so what counts is what changed.
+  const set = (patch: Partial<PanelAlert>) => {
+    const changed = (Object.keys(patch) as (keyof PanelAlert)[]).filter((k) => JSON.stringify(patch[k]) !== JSON.stringify(alert[k])).sort();
+    update(
+      (p) => (p.alert === null ? p : { ...p, alert: { ...p.alert, ...patch } }),
+      changed.length > 0 && changed.every((k) => TYPED.has(k)) ? `alert:${changed.join("+")}` : "once",
+    );
+  };
 
   // Problems: the document walker's on the draft, and a save's refusal for this panel's alert. A
   // refused field's words go once that field changes (the refusal was about what it held then).
@@ -302,7 +312,7 @@ function AlertForm({
   // (being read, or the read failed), the saved ones stay as they are.
   const hiddenNotify = alert.engine === "tool" && installedKnown === "none" && alert.notify.length > 0;
   useEffect(() => {
-    if (hiddenNotify) set({ notify: [] });
+    if (hiddenNotify) update((p) => (p.alert === null ? p : { ...p, alert: { ...p.alert, notify: [] } }), "auto");
     // `set` writes into the draft; it runs once each time hidden contact points show up.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hiddenNotify]);
@@ -370,7 +380,7 @@ function AlertForm({
     : null;
 
   const remove = () => {
-    update((p) => ({ ...p, alert: null }));
+    update((p) => ({ ...p, alert: null }), "once");
     onRemoved();
   };
 

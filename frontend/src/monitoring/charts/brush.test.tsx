@@ -314,9 +314,9 @@ describe("the level column", () => {
     expect(items[1].textContent).toContain("error");
   });
 
-  it("dashboards show no level column", () => {
+  it("dashboards show the level column too, from each line's own level", () => {
     fakeBox();
     render(<ChartView panel={logsPanel()} data={{ ...dataOf([]), logs: [logLine(1, "boom ERROR")] }} range={RANGE} animate={false} changeId={0} />);
-    expect(document.querySelector("[data-tone]")).toBeNull();
+    expect(document.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("error");
   });
 });

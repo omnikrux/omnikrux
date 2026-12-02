@@ -142,6 +142,8 @@ export interface BarOptions extends CommonOptions {
 export interface TableOptions extends CommonOptions {
   columns: string[];
   sort: { column: string; descending: boolean } | null;
+  /** False hides the value column (a table whose rows say it all); added in schema 1, default true. */
+  valueColumn: boolean;
 }
 export interface LogsOptions {
   limit: number;
@@ -661,7 +663,7 @@ const OPTION_KEYS: Record<PanelType, readonly string[]> = {
   stat: [...COMMON_KEYS, "calc", "sparkline"],
   gauge: [...COMMON_KEYS, "min", "max", "calc"],
   bar: [...COMMON_KEYS, "min", "legend", "orientation"],
-  table: [...COMMON_KEYS, "columns", "sort"],
+  table: [...COMMON_KEYS, "columns", "sort", "valueColumn"],
   logs: ["limit", "wrap", "order"],
 };
 
@@ -706,6 +708,7 @@ function options(w: Walk, raw: unknown, path: string, kind: PanelType): Obj {
     }
     out.columns = columns;
     out.sort = hasOwn(obj, "sort") ? tableSort(w, obj.sort, at(path, "sort")) : null;
+    out.valueColumn = optBool(w, obj, path, "valueColumn", true);
   } else {
     out.limit = hasOwn(obj, "limit")
       ? whole(w, obj.limit, at(path, "limit"), 1, 1000, "Use a whole number from 1 to 1000.")
@@ -1220,7 +1223,7 @@ export function defaultOptions(type: PanelType): PanelSpec["options"] {
     case "bar":
       return { ...common, min: null, legend: "bottom", orientation: "horizontal" };
     case "table":
-      return { ...common, columns: [], sort: null };
+      return { ...common, columns: [], sort: null, valueColumn: true };
     case "logs":
       return { limit: 100, wrap: true, order: "newest" };
   }
@@ -1267,8 +1270,13 @@ export function newPanel(type: PanelType, id: string, layoutOf: Layout): PanelSp
   } as PanelSpec;
 }
 
-export function nextPanelId(spec: DashboardSpec): string {
-  const used = new Set(spec.panels.map((p) => p.id));
+/**
+ * The first `p-N` no panel has and `reserved` doesn't hold (ids held elsewhere: the saved
+ * dashboard's, a ready-made view's panel map), so a new panel never takes an id that stands for
+ * another panel.
+ */
+export function nextPanelId(spec: DashboardSpec, reserved: Iterable<string> = []): string {
+  const used = new Set([...spec.panels.map((p) => p.id), ...reserved]);
   let n = 1;
   while (used.has(`p-${n}`)) n++;
   return `p-${n}`;

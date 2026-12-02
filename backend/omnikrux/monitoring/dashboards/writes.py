@@ -32,6 +32,7 @@ from omnikrux.monitoring.dashboards.schema import (
 from omnikrux.monitoring.dashboards.store import (
     DashboardRecord,
     Origin,
+    ReadyOrigin,
     UnknownDashboard,
     VersionConflict,
 )
@@ -246,9 +247,11 @@ async def create_dashboard_audited(
     copied_from: str | None = None,
     action: Action = "dashboard_add",
     details: dict | None = None,
+    ready: ReadyOrigin | None = None,
 ) -> tuple[DashboardRecord, list[AlertChangeOut]]:
     """Check `spec` for the owner, audit, then store it as a new dashboard at version 1 whose
-    first version records `origin` and `copied_from`; then bring its panels' rules in line.
+    first version records `origin` and `copied_from` (and, for a copy of a ready-made view, that
+    view: `ready`, in the same transaction); then bring its panels' rules in line.
 
     404 `unknown_owner` (also when the owner goes away meanwhile), 422 `invalid_dashboard`, 409
     `name_taken`; 503 when the audit record can't be written. `details` replace the default
@@ -264,7 +267,7 @@ async def create_dashboard_audited(
     record = await begin_change(request, action, "dashboard", doc["title"], details)
     try:
         created = await services.dashboards.create(
-            owner.kind, owner.id, doc, origin=origin, copied_from=copied_from
+            owner.kind, owner.id, doc, origin=origin, copied_from=copied_from, ready=ready
         )
     except NameTaken as exc:
         await finish_change(request, record, False, str(exc))

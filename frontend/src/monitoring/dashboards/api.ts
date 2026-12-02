@@ -38,6 +38,27 @@ export interface DashboardOut {
   updated_at: string | null;
   /** What a save did to the rules of its panels in their tools (empty when nothing changed there). */
   alert_changes: AlertChangeOut[];
+  /** A saved copy of a ready-made view: that view's title (the page then asks for its newer version). */
+  ready_copy_of?: string | null;
+}
+
+/**
+ * The newer version of the ready-made view a saved copy came from, merged into the copy. Nothing
+ * is saved: `document` is applied as one draft edit, and its save sends `digest` and `panels`.
+ */
+export interface ReadyUpdateOut {
+  key: ReadyKey;
+  title: string;
+  digest: string;
+  document: DashboardSpec;
+  /** View panel id to copy panel id. */
+  panels: Record<string, string>;
+}
+
+/** What a save that carries the ready-made update sends with it. */
+export interface ReadyUpdateSave {
+  digest: string;
+  panels: Record<string, string>;
 }
 
 export interface DashboardSummaryOut {
@@ -78,7 +99,7 @@ export interface ReadyMadeOut {
   notes: string[];
   checked: boolean;
   check_message: string | null;
-  /** The Prometheus a Prometheus view reads (the one that holds its metrics); null for the Logs overview. */
+  /** The source a view reads: a Prometheus view's (the one that holds its metrics), the Logs overview's Loki. */
   source_name: string | null;
 }
 
@@ -98,6 +119,8 @@ export interface WhyEmptyIn {
   start: number;
   end: number;
   metrics?: string[];
+  /** A Prometheus query's selectors as written (`name{…}`), at most 5 of at most 2000 characters. */
+  selectors?: string[];
   selector?: string | null;
 }
 
@@ -222,9 +245,20 @@ export function listDashboards(owner?: { kind: OwnerKind; id: string }): Promise
 export const createDashboard = (body: { owner_kind: OwnerKind; owner_id: string; spec: DashboardSpec }) =>
   request<DashboardOut>("POST", "/dashboards", body);
 
-/** 409 `version_conflict` (with `currentVersion`) when another save landed since `baseVersion`. */
-export const saveDashboard = (id: string, baseVersion: number, spec: DashboardSpec, origin: "editor" | "explore" = "editor") =>
-  request<DashboardOut>("PUT", `/dashboards/${enc(id)}`, { base_version: baseVersion, spec, origin });
+/**
+ * 409 `version_conflict` (with `currentVersion`) when another save landed since `baseVersion`.
+ * `ready`: the draft holds the ready-made update, and the copy remembers that version of its view.
+ */
+export const saveDashboard = (
+  id: string, baseVersion: number, spec: DashboardSpec, origin: "editor" | "explore" = "editor", ready: ReadyUpdateSave | null = null,
+) =>
+  request<DashboardOut>("PUT", `/dashboards/${enc(id)}`, {
+    base_version: baseVersion, spec, origin, ...(ready ? { ready_digest: ready.digest, ready_panels: ready.panels } : {}),
+  });
+
+/** Null when the dashboard isn't a copy of a ready-made view, its view is unchanged, or the view couldn't be checked. */
+export const getReadyUpdate = (id: string, signal?: AbortSignal) =>
+  request<ReadyUpdateOut | null>("GET", `/dashboards/${enc(id)}/ready-update`, undefined, signal);
 
 export const deleteDashboard = (id: string, version: number) =>
   request<void>("DELETE", `/dashboards/${enc(id)}?version=${enc(String(version))}`);
@@ -277,6 +311,8 @@ export const whyEmpty = (body: WhyEmptyIn, signal?: AbortSignal) =>
 export const dashboardKey = (id: string) => ["monitoring", "dashboard", id] as const;
 export const versionsKey = (id: string) => ["monitoring", "dashboard", id, "versions"] as const;
 export const readyMadeKey = (projectId: string) => ["monitoring", "readyMade", projectId] as const;
+/** Per saved version: a save asks again (and shows nothing from before it meanwhile). */
+export const readyUpdateKey = (id: string, version: number) => ["monitoring", "dashboard", id, "readyUpdate", version] as const;
 
 export const useDashboard = (id: string): UseQueryResult<DashboardOut, DashboardRequestError> =>
   useQuery<DashboardOut, DashboardRequestError>({ queryKey: dashboardKey(id), queryFn: ({ signal }) => getDashboard(id, signal), retry: false });
@@ -287,6 +323,12 @@ export const useVersions = (id: string, enabled = true): UseQueryResult<VersionO
 
 export const useReadyMade = (projectId: string): UseQueryResult<ReadyMadeOut[], DashboardRequestError> =>
   useQuery<ReadyMadeOut[], DashboardRequestError>({ queryKey: readyMadeKey(projectId), queryFn: () => readyMade(projectId), retry: false });
+
+/** The ready-made update of a saved copy (`enabled` only for one: the route reads its project's tools). */
+export const useReadyUpdate = (id: string, version: number, enabled: boolean): UseQueryResult<ReadyUpdateOut | null, DashboardRequestError> =>
+  useQuery<ReadyUpdateOut | null, DashboardRequestError>({
+    queryKey: readyUpdateKey(id, version), queryFn: ({ signal }) => getReadyUpdate(id, signal), enabled, retry: false,
+  });
 
 export type LabelValuesParams = Parameters<typeof labelValues>[0];
 

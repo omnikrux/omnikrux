@@ -20,6 +20,8 @@ interface Props {
   waiting(panel: PanelSpec): boolean;
   /** Why a panel can't run (a variable it uses has no values), else null. */
   blocked(panel: PanelSpec): string | null;
+  /** When `blocked` is because the variable's source didn't answer: that read's words, else null. */
+  blockedDown?(panel: PanelSpec): string | null;
   refreshSeq: number;
   status: PanelStatusStore;
   /** Edit mode: the draft's panels are `panels`. */
@@ -39,7 +41,7 @@ interface Props {
 export type GridControls = Pick<GridEditing, "addEmpty" | "announce" | "focusPanel" | "openPanel">;
 
 export function DashboardGrid({
-  dashboardId, panels, owner, ownerName, vars, range, waiting, blocked, refreshSeq, status, editor, onAddPanel, controls, board, openRule, spotlight,
+  dashboardId, panels, owner, ownerName, vars, range, waiting, blocked, blockedDown, refreshSeq, status, editor, onAddPanel, controls, board, openRule, spotlight,
 }: Props) {
   const gridRef = useRef<HTMLDivElement>(null);
   const edit = useEditableGrid(editor ?? null, gridRef, owner, { onAddPanel });
@@ -67,7 +69,7 @@ export function DashboardGrid({
         role={edit ? "group" : undefined} aria-label={edit ? "Panels" : undefined}>
         {ordered.map((panel) => (
           <PanelFrame key={panel.id} dashboardId={dashboardId} panel={panel} owner={owner} ownerName={ownerName}
-            vars={vars} range={range} waiting={waiting(panel)} blocked={blocked(panel)} refreshSeq={refreshSeq} status={status}
+            vars={vars} range={range} waiting={waiting(panel)} blocked={blocked(panel)} blockedDown={blockedDown?.(panel) ?? null} refreshSeq={refreshSeq} status={status}
             changeId={editor?.state.changes[panel.id] ?? 0} layout={edit?.layoutOf(panel)} tile={edit?.tile(panel)}
             savedAlert={saved ? saved.get(panel.id) ?? null : panel.alert} openRule={openRule}
             spotlight={spotlight?.id === panel.id ? spotlight.seq : 0} />

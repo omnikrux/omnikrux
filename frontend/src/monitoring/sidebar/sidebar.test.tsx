@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { GroupOut } from "../api/types";
@@ -5,6 +7,7 @@ import { readRecent, recordRecent } from "../home/recent";
 import { installFakeMonitoringApi } from "../test/fakeMonitoringApi";
 import { renderMonitoringApp, seedProject, tabsWith } from "../test/renderMonitoringApp";
 import { seedDashboard, spec } from "../test/dashboardSeeds";
+import { hitLine } from "../search/search";
 import { treeRows } from "./treeModel";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -226,6 +229,202 @@ describe("Monitoring sidebar", () => {
     find().focus();
     fireEvent.change(find(), { target: { value: "A" } });
     await waitFor(() => expect(screen.getByRole("option", { name: /^AProject/ }).textContent).toContain("Kubernetes · East cluster"));
+  });
+
+  it("opening a dashboard from Find reveals and marks it in the tree", async () => {
+    const A = { kind: "project" as const, id: "p1", name: "A" };
+    const BOTH = { kind: "group" as const, id: "g1", name: "Both" };
+    installFakeMonitoringApi({
+      projects: [seedProject("p1", "A"), seedProject("p2", "B")],
+      groups: [group("g1", "Both", ["p1", "p2"])],
+      dashboards: {
+        d1: seedDashboard("d1", A, spec("Alpha", [])),
+        d3: seedDashboard("d3", BOTH, spec("Overview", [])),
+        "ready:p1:logs": seedDashboard("ready:p1:logs", A, spec("Logs overview", []), true),
+      },
+      readyMade: { p1: [{ key: "logs", id: "ready:p1:logs", title: "Logs overview", description: "", missing: [], notes: [], checked: true, check_message: null }] },
+    });
+    const scrolled: [Element, unknown][] = [];
+    const had = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.scrollIntoView = function (this: Element, arg?: boolean | ScrollIntoViewOptions) { scrolled.push([this, arg]); };
+    // The tree shows 0 to 400 px; every row sits below that, out of view.
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const [top, bottom] = this.getAttribute("role") === "treeitem" ? [900, 920] : [0, 400];
+      return { top, bottom, left: 0, right: 240, width: 240, height: bottom - top, x: 0, y: top, toJSON() {} } as DOMRect;
+    };
+    try {
+      renderMonitoringApp();
+      await screen.findByRole("treeitem", { name: "Both" });
+      // Everything folded: the dashboard has no row yet.
+      expect(screen.queryByRole("treeitem", { name: "Logs overview, ready-made" })).toBeNull();
+      find().focus();
+      fireEvent.change(find(), { target: { value: "logs over" } });
+      fireEvent.keyDown(find(), { key: "Enter" });
+      await waitFor(() => expect(activeTab().textContent).toContain("Logs overview"));
+      // Its project opens to it, the row is the current page and is scrolled into view; the
+      // keyboard stays with the page.
+      const row = await screen.findByRole("treeitem", { name: "Logs overview, ready-made" });
+      expect(row.getAttribute("aria-current")).toBe("page");
+      expect(screen.getByRole("treeitem", { name: "A" }).getAttribute("aria-expanded")).toBe("true");
+      await waitFor(() => expect(scrolled.some(([el, arg]) => el === row && JSON.stringify(arg) === JSON.stringify({ block: "nearest" }))).toBe(true));
+      const page = document.querySelector("[data-monitoring-page]") as HTMLElement;
+      await waitFor(() => expect(document.activeElement === screen.getByRole("main") || page.contains(document.activeElement)).toBe(true));
+      expect(tree().contains(document.activeElement)).toBe(false);
+      expect(document.activeElement).not.toBe(document.body);
+      // A group's dashboard in a new tab: the group opens to it.
+      fireEvent.change(find(), { target: { value: "overview" } });
+      fireEvent.keyDown(find(), { key: "Enter", ctrlKey: true });
+      await waitFor(() => expect(activeTab().textContent).toContain("Overview"));
+      const overview = await screen.findByRole("treeitem", { name: "Overview" });
+      await waitFor(() => expect(overview.getAttribute("aria-current")).toBe("page"));
+      expect(screen.getByRole("treeitem", { name: "Both" }).getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).not.toBe(document.body);
+      // Back to the first tab: its row is marked and scrolled to again.
+      scrolled.length = 0;
+      fireEvent.click(within(screen.getByRole("tablist", { name: "Monitoring tabs" })).getAllByRole("tab")[0]);
+      await waitFor(() => expect(screen.getByRole("treeitem", { name: "Logs overview, ready-made" }).getAttribute("aria-current")).toBe("page"));
+      await waitFor(() => expect(scrolled.some(([el]) => el === screen.getByRole("treeitem", { name: "Logs overview, ready-made" }))).toBe(true));
+      expect(screen.getByRole("treeitem", { name: "Overview" }).hasAttribute("aria-current")).toBe(false);
+      expect(document.activeElement).not.toBe(document.body);
+    } finally {
+      Element.prototype.getBoundingClientRect = rect;
+      if (had) Object.defineProperty(Element.prototype, "scrollIntoView", had);
+      else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it("the drawer's tree scrolls to the open page's row when it opens", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("760px"), media: q, addEventListener() {}, removeEventListener() {} }));
+    const A = { kind: "project" as const, id: "p1", name: "A" };
+    installFakeMonitoringApi({
+      projects: [seedProject("p1", "A"), seedProject("p2", "B")],
+      dashboards: { "ready:p1:logs": seedDashboard("ready:p1:logs", A, spec("Logs overview", []), true) },
+      readyMade: { p1: [{ key: "logs", id: "ready:p1:logs", title: "Logs overview", description: "", missing: [], notes: [], checked: true, check_message: null }] },
+    });
+    const scrolled: [Element, unknown][] = [];
+    const had = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.scrollIntoView = function (this: Element, arg?: boolean | ScrollIntoViewOptions) { scrolled.push([this, arg]); };
+    // A folded drawer has no box at all; open, its tree shows 0 to 400 px and the rows sit below.
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const [top, bottom] = this.closest("nav[hidden]") ? [0, 0] : this.getAttribute("role") === "treeitem" ? [900, 920] : [0, 400];
+      return { top, bottom, left: 0, right: 240, width: bottom === 0 ? 0 : 240, height: bottom - top, x: 0, y: top, toJSON() {} } as DOMRect;
+    };
+    try {
+      renderMonitoringApp();
+      const toggle = () => screen.getByRole("button", { name: "Projects and pages" });
+      fireEvent.click(toggle());
+      await screen.findByRole("treeitem", { name: "A" });
+      fireEvent.change(find(), { target: { value: "logs over" } });
+      fireEvent.keyDown(find(), { key: "Enter" });
+      // The drawer closes with the dashboard open: nothing to scroll while it is folded.
+      await waitFor(() => expect(activeTab().textContent).toContain("Logs overview"));
+      expect(toggle().getAttribute("aria-expanded")).toBe("false");
+      await waitFor(() => expect(document.getElementById(toggle().getAttribute("aria-controls")!)!.querySelector('[aria-current="page"][role="treeitem"]')).not.toBeNull());
+      expect(scrolled.filter(([el]) => el.getAttribute("role") === "treeitem")).toEqual([]);
+      expect(document.activeElement).not.toBe(document.body);
+      // Opened again: its tree scrolls to the open page's row.
+      fireEvent.click(toggle());
+      const row = screen.getByRole("treeitem", { name: "Logs overview, ready-made" });
+      await waitFor(() => expect(scrolled.some(([el, arg]) => el === row && JSON.stringify(arg) === JSON.stringify({ block: "nearest" }))).toBe(true));
+      expect(document.activeElement).not.toBe(document.body);
+    } finally {
+      Element.prototype.getBoundingClientRect = rect;
+      if (had) Object.defineProperty(Element.prototype, "scrollIntoView", had);
+      else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it("the new-dashboard line follows the page", async () => {
+    seedTwo();
+    // Opened before: B. Home has no owner of its own, so the line doesn't name B.
+    recordRecent({ kind: "project", id: "p2" }, 1);
+    renderMonitoringApp();
+    const note = () => document.querySelector("[data-new-dashboard-note]")!;
+    await screen.findByRole("treeitem", { name: "Both" });
+    await waitFor(() => expect(note().textContent).toBe("Pick where it goes when you create it."));
+    fireEvent.click(screen.getByRole("treeitem", { name: "A" }));
+    await waitFor(() => expect(note().textContent).toBe("New dashboards go to A"));
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    await waitFor(() => expect(note().textContent).toBe("Pick where it goes when you create it."));
+    expect(note().hasAttribute("title")).toBe(false);
+    // The dialog still offers the most recent one.
+    fireEvent.click(screen.getByRole("button", { name: "New dashboard" }));
+    const dialog = await screen.findByRole("dialog", { name: "New dashboard" });
+    expect((within(dialog).getByLabelText("Goes to") as HTMLSelectElement).value).toBe("project:p1");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).not.toBe(document.body);
+    fireEvent.click(screen.getByRole("treeitem", { name: "Both" }));
+    await waitFor(() => expect(note().textContent).toBe("New dashboards go to Both"));
+    fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
+    await waitFor(() => expect(note().textContent).toBe("Pick where it goes when you create it."));
+  });
+
+  it("the Find box spans the drawer at 375 px", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("760px"), media: q, addEventListener() {}, removeEventListener() {} }));
+    seedTwo();
+    renderMonitoringApp();
+    fireEvent.click(screen.getByRole("button", { name: "Projects and pages" }));
+    await screen.findByRole("treeitem", { name: "Both" });
+    const box = find().closest("[data-find]")!;
+    expect(box.getAttribute("data-span")).toBe("drawer");
+    expect(find().getAttribute("placeholder")).toBe("Find anything");
+    expect(document.activeElement).not.toBe(document.body);
+    cleanup();
+    vi.unstubAllGlobals();
+    // A wide window: the sidebar's own column, no drawer.
+    seedTwo();
+    renderMonitoringApp();
+    await screen.findByRole("treeitem", { name: "Both" });
+    expect(find().closest("[data-find]")!.hasAttribute("data-span")).toBe(false);
+  });
+
+  it("find results keep the whole project name", async () => {
+    const DEV = { kind: "project" as const, id: "p1", name: "M6 walkthrough dev" };
+    const SECOND = { kind: "project" as const, id: "p2", name: "M6 walkthrough second" };
+    const logs = (p: string) => ({ key: "logs" as const, id: `ready:${p}:logs`, title: "Logs overview", description: "", missing: [], notes: [], checked: true, check_message: null });
+    installFakeMonitoringApi({
+      projects: [seedProject("p1", DEV.name), seedProject("p2", SECOND.name)],
+      dashboards: {
+        "ready:p1:logs": seedDashboard("ready:p1:logs", DEV, spec("Logs overview", []), true),
+        "ready:p2:logs": seedDashboard("ready:p2:logs", SECOND, spec("Logs overview", []), true),
+      },
+      readyMade: { p1: [logs("p1")], p2: [logs("p2")] },
+    });
+    renderMonitoringApp();
+    await screen.findByRole("treeitem", { name: SECOND.name });
+    find().focus();
+    fireEvent.change(find(), { target: { value: "logs" } });
+    const hits = await waitFor(() => {
+      const found = within(screen.getByRole("listbox", { name: "Find results" })).getAllByRole("option");
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    // Line 1 the title; line 2 the kind (which shortens first) and the owner, whole, in its own part.
+    expect(hits.map((h) => h.querySelector("[data-hit-owner]")?.textContent)).toEqual([DEV.name, SECOND.name]);
+    expect(hits.map((h) => h.querySelector("[data-hit-kind]")?.textContent)).toEqual(["Ready-made view", "Ready-made view"]);
+    expect(hits[1].querySelector("[data-hit-line]")?.getAttribute("title")).toBe(`Ready-made view · ${SECOND.name}`);
+    expect(hitLine({ kind: "dashboard", id: "d", name: "X", subtitle: "Dashboard · Shop", owner: "Shop", view: { page: "dashboard", id: "d" } }))
+      .toEqual({ kind: "Dashboard", owner: "Shop" });
+    expect(hitLine({ kind: "page", id: "home", name: "Home", subtitle: "Page", view: { page: "home" } })).toEqual({ kind: "Page", owner: null });
+    expect(document.activeElement).toBe(find());
+  });
+
+  it("a find result's project name is never cut: the kind gives way first, then the name wraps", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/monitoring/sidebar/Sidebar.module.css"), "utf8");
+    const rule = (name: string) => new RegExp(`\\.${name} \\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+    const owner = rule("hitOwner");
+    // At any width (1600, 700 and 375 px alike) the owner keeps every letter: no cap, no ellipsis.
+    expect(owner).not.toMatch(/max-width/);
+    expect(owner).not.toMatch(/text-overflow/);
+    expect(owner).not.toMatch(/overflow: hidden/);
+    expect(owner).toMatch(/white-space: normal/);
+    expect(owner).toMatch(/overflow-wrap: anywhere/);
+    // The kind shortens first.
+    expect(rule("hitKind")).toMatch(/text-overflow: ellipsis/);
+    expect(Number(/flex: 0 (\d+)/.exec(rule("hitKind"))?.[1])).toBeGreaterThan(Number(/flex: 0 (\d+)/.exec(owner)?.[1] ?? 0));
   });
 
   it("treeRows lays out the sections", () => {

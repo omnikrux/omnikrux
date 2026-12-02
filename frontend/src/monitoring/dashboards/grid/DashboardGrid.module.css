@@ -438,6 +438,21 @@
   background: color-mix(in srgb, var(--bad) 6%, transparent);
 }
 
+/* No source of the dashboard answers and the page says why once: each panel only names its state,
+   quietly (the banner carries the red), centred in the room the chart would take. */
+.failureCompact {
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-left-color: color-mix(in srgb, var(--bad) 45%, var(--rule));
+  background: color-mix(in srgb, var(--bad) 3%, transparent);
+}
+
+.failureCompact .failureTitle {
+  color: var(--ink-3);
+  font-weight: 600;
+}
+
 .failureTitle {
   margin: 0;
   color: var(--bad);

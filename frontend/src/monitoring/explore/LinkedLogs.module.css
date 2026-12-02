@@ -28,12 +28,16 @@
   outline-offset: 3px;
 }
 
+/* One line: the whole query is in the code's title (and read in full), cut here to the width. */
 .info {
+  flex: 1 1 0;
   min-width: 0;
   margin: 0;
+  overflow: hidden;
   color: var(--ink-2);
   font-size: 12.5px;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .selector {
@@ -214,6 +218,7 @@
 
 /* Wrap lines: a toggle at the header's end; pressed reads as the quiet focus tint. */
 .wrap {
+  flex: none;
   margin-left: auto;
   padding: 3px 10px;
   border: 1px solid var(--rule);

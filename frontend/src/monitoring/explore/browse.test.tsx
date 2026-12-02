@@ -619,3 +619,32 @@ describe("Browse metrics and log streams", () => {
     expect(within(box).getAllByRole("option").length).toBeLessThan(60);
   });
 });
+
+describe("A list that couldn't be read says nothing about its contents", () => {
+  beforeEach(() => fakeBox());
+  const GONE = "Can't reach kind-gone, so s1 name can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
+
+  it("an unreachable source's list says nothing about its contents", async () => {
+    prom(catalogOf("p1", source("s1", { built_at: BUILT, state: "error", message: GONE })));
+    await openExplore();
+    expect(await screen.findByText(GONE, { exact: false })).toBeTruthy();
+    expect(screen.queryByText("This source lists no metrics yet.")).toBeNull();
+    expect(screen.queryByText("Nothing matches that.")).toBeNull();
+  });
+
+  it("a group with one failed Loki doesn't say no streams beside the failure", async () => {
+    // Two Lokis: the one shown failed, the other answered with nothing.
+    installFakeMonitoringApi({
+      projects: [{ ...seedProject("p1", "prod-east"), links: [linkTo("l1", "loki"), linkTo("l2", "loki")] }],
+      catalogs: {
+        p1: catalogOf("p1",
+          source("l1", { source_type: "loki", built_at: BUILT, state: "error", message: "The source answered HTTP 500.", stream_window_seconds: null }),
+          source("l2", { source_type: "loki", built_at: BUILT, stream_window_seconds: 604800 })),
+      },
+    }, async () => json([]));
+    await openExplore({ page: "explore", project: "p1", source: "l1" });
+    expect(await screen.findByText(/The source answered HTTP 500\./)).toBeTruthy();
+    expect(screen.queryByText(/No log streams in the last/)).toBeNull();
+    expect(screen.queryByText("This source lists no log streams yet.")).toBeNull();
+  });
+});

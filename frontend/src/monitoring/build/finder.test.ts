@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FINDER_MAX_RESULTS, buildFinderIndex, findPanels } from "./finder";
-import { CAT, KIND, bigCatalog, catalog, counter, gauge } from "./testCatalogs";
+import { CAT, KIND, bigCatalog, catalog, counter, gauge, streamOf } from "./testCatalogs";
+import { ERROR_LEVELS, ERROR_TEXT, SKIP_LOKI_QUERY_LOGS } from "./writeQuery";
 
 describe("findPanels", () => {
   it("errors by route finds the 5xx rate by route first", () => {
@@ -53,6 +54,22 @@ describe("findPanels", () => {
     const c = catalog([], [{ name: "app", values: ['a"b'], sourceId: "loki", projectIds: [] }]);
     const top = findPanels(buildFinderIndex(c), "logs app").find((x) => x.title.startsWith("Logs from"))!;
     expect(top.expr).toBe('{app="a\\"b"}');
+  });
+
+  it("search's level volume uses the level field", () => {
+    const streams = [streamOf("app", ["api"]), streamOf("level", ["error"])];
+    const find = (c: ReturnType<typeof catalog>, text: string, title: string) =>
+      findPanels(buildFinderIndex(c), text, 20).find((x) => x.title === title)!;
+    const read = { ...catalog([], streams), levelField: "detected_level" };
+    expect(find(read, "api volume", "Log volume of app=api").expr)
+      .toBe('sum by (detected_level) (count_over_time({app="api"}[$__interval]))');
+    expect(find(read, "api errors", "Error lines from app=api").expr)
+      .toBe(`{app="api"} | detected_level=~"${ERROR_LEVELS}"`);
+    // A `level` stream label isn't a level field: no split, and the level words are searched.
+    const unread = catalog([], streams);
+    expect(find(unread, "api volume", "Log volume of app=api").expr).toBe('sum(count_over_time({app="api"}[$__interval]))');
+    expect(find(unread, "api errors", "Error lines from app=api").expr)
+      .toBe(`{app="api"} ${SKIP_LOKI_QUERY_LOGS} ${ERROR_TEXT}`);
   });
 
   it("reads gauges as plain values", () => {

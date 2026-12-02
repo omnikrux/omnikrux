@@ -38,7 +38,7 @@ const TYPES: readonly [PanelType, string][] = [
 
 export function ChartTab({ panel, update, onRunNow }: { panel: PanelSpec; update: PanelUpdate; onRunNow?(): void }) {
   const radios = useRef<Partial<Record<PanelType, HTMLButtonElement | null>>>({});
-  const pick = (type: PanelType) => update((p) => changeType(p, type));
+  const pick = (type: PanelType) => update((p) => changeType(p, type), "type");
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = TYPES.findIndex(([t]) => t === panel.type);
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
@@ -48,7 +48,9 @@ export function ChartTab({ panel, update, onRunNow }: { panel: PanelSpec; update
     pick(type);
     radios.current[type]?.focus();
   };
-  const set = (patch: Record<string, unknown>) => update((p) => ({ ...p, options: { ...p.options, ...patch } } as PanelSpec));
+  // Typing in one field (Lines, Columns: `field`) joins one step; a choice or a check is a step of its own.
+  const set = (patch: Record<string, unknown>, field?: string) =>
+    update((p) => ({ ...p, options: { ...p.options, ...patch } } as PanelSpec), field ? `chart:${field}` : "once");
 
   return (
     <div className={s.rows}>
@@ -74,13 +76,19 @@ export function ChartTab({ panel, update, onRunNow }: { panel: PanelSpec; update
         <SelectRow label="Direction" value={panel.options.orientation} onChange={(orientation) => set({ orientation })}
           choices={[["horizontal", "Horizontal"], ["vertical", "Vertical"]] as const} />
       )}
-      {panel.type === "table" && <Columns columns={panel.options.columns} onChange={(columns) => set({ columns })} />}
+      {panel.type === "table" && (
+        <>
+          <Columns columns={panel.options.columns} onChange={(columns) => set({ columns }, "columns")} />
+          {/* A table saved before this option has none: its column shows, so the box is ticked. */}
+          <CheckRow label="Show the value column" checked={panel.options.valueColumn !== false} onChange={(valueColumn) => set({ valueColumn })} />
+        </>
+      )}
       {panel.type === "logs" && (
         <>
           {panel.queries.some((q) => q.source.type !== "loki") && <p className={s.warning} role="note">{LOGS_NEED_LOKI}</p>}
           {/* Lines is part of the request: it runs with the queries, after the typing stops or on Ctrl+Enter. */}
           <NumberRow label="Lines" value={panel.options.limit} whole={[1, 1000]} onRunNow={onRunNow}
-            onValue={(limit) => { if (limit !== null) set({ limit }); }} />
+            onValue={(limit) => { if (limit !== null) set({ limit }, "limit"); }} />
           <CheckRow label="Wrap long lines" checked={panel.options.wrap} onChange={(wrap) => set({ wrap })} />
           <SelectRow label="Order" value={panel.options.order} onChange={(order) => set({ order })}
             choices={[["newest", "Newest first"], ["oldest", "Oldest first"]] as const} />

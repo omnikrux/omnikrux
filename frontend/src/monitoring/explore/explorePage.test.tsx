@@ -537,7 +537,7 @@ describe("Explore", () => {
     expect(screen.queryByText(/^chart /)).toBeNull();
   });
 
-  it("a LogQL query held under a Prometheus source lists no lines either", async () => {
+  it("after switching to Prometheus the Log lines box runs the text it shows", async () => {
     const api = installFakeMonitoringApi({
       projects: [{ ...seedProject("p1", "Shop"), links: [linkTo("s1"), linkTo("l1", "loki")] }],
       queryAnswers: new Proxy({} as Record<string, FakeQueryAnswer>, { get: () => one }),
@@ -546,12 +546,67 @@ describe("Explore", () => {
     await waitFor(() => expect(batches(api).length).toBeGreaterThan(0));
     fireEvent.change(screen.getByRole("combobox", { name: "Source" }), { target: { value: "s1" } });
     expect(await screen.findByText(/^This query is LogQL, and s1 name reads PromQL/)).toBeTruthy();
-    const before = batches(api).length;
-    // Even a Logs query typed while the main one is held waits with it.
+    // The main query waits; the Log lines box is LogQL of its own, so it runs what it shows.
     fireEvent.change(screen.getByRole("textbox", { name: "Logs query" }), { target: { value: '{app="y"}' } });
+    await waitFor(() => expect(batches(api).some((b) => b.queries.some((q) => q.query === '{app="y"}' && (q as { source_id?: string }).source_id === "l1"))).toBe(true));
+    expect(batches(api).some((b) => b.queries.some((q) => q.query === '{app="x"}' && (q as { source_id?: string }).source_id === "s1"))).toBe(false);
+    expect(await screen.findByText((_, el) => el?.tagName === "P" && el.textContent === 'Logs from {app="y"} · l1 name')).toBeTruthy();
+    expect(screen.queryByText("Write a LogQL selector to see matching log lines here.")).toBeNull();
+  });
+
+  it("Enter runs the query and Shift+Enter starts a new line", async () => {
+    const api = installFakeMonitoringApi({
+      projects: [{ ...seedProject("p1", "Shop"), links: [linkTo("s1"), linkTo("l1", "loki")] }],
+      queryAnswers: new Proxy({} as Record<string, FakeQueryAnswer>, { get: () => one }),
+    }, async () => json([]));
+    const user = userEvent.setup();
+    for (const [source, expr] of [["l1", '{app="x"}'], ["s1", "up"]] as const) {
+      cleanup();
+      await openExplore({ page: "explore", project: "p1", source, expr });
+      await waitFor(() => expect(batches(api).some((b) => b.queries.some((q) => q.query === expr))).toBe(true));
+      await pause(450);
+      await user.click(query());
+      // Shift+Enter writes a new line and runs nothing.
+      const before = batches(api).length;
+      await user.keyboard("{Shift>}{Enter}{/Shift}");
+      expect(query().value).toBe(`${expr}\n`);
+      expect(document.activeElement).toBe(query());
+      expect(document.activeElement).not.toBe(document.body);
+      fireEvent.change(query(), { target: { value: expr } });
+      await pause(450);
+      const settled = batches(api).length;
+      expect(settled).toBeGreaterThanOrEqual(before);
+      // Enter runs it now, without a new line, and the keyboard stays in the field.
+      await user.keyboard("{Enter}");
+      expect(query().value).toBe(expr);
+      await waitFor(() => expect(batches(api).length).toBeGreaterThan(settled));
+      expect(batches(api).at(-1)?.queries[0]).toMatchObject({ query: expr, source_id: source });
+      expect(document.activeElement).toBe(query());
+      expect(document.activeElement).not.toBe(document.body);
+    }
+    expect(query().getAttribute("aria-description")).toBe("PromQL. Runs as you type; Enter runs it now, Shift+Enter starts a new line.");
+  });
+
+  it("Enter while composing doesn't run", async () => {
+    const api = installFakeMonitoringApi({
+      projects: [{ ...seedProject("p1", "Shop"), links: [linkTo("l1", "loki")] }],
+      queryAnswers: new Proxy({} as Record<string, FakeQueryAnswer>, { get: () => one }),
+    }, async () => json([]));
+    await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{app="x"}' });
+    await waitFor(() => expect(batches(api).length).toBeGreaterThan(0));
+    await pause(450);
+    query().focus();
+    const before = batches(api).length;
+    // The IME still composes: its Enter picks the text, it runs nothing and the field keeps it.
+    expect(fireEvent.keyDown(query(), { key: "Enter", isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(query(), { key: "Enter", shiftKey: true })).toBe(true);
     await pause(450);
     expect(batches(api)).toHaveLength(before);
-    expect(screen.queryByText(/Logs from/)).toBeNull();
+    expect(document.activeElement).toBe(query());
+    // A plain Enter is the run, and its default (a new line) is kept back.
+    expect(fireEvent.keyDown(query(), { key: "Enter" })).toBe(false);
+    await waitFor(() => expect(batches(api).length).toBeGreaterThan(before));
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it("a trail chip whose source is no longer linked is held, not run", async () => {
@@ -765,5 +820,23 @@ describe("Explore", () => {
     expect(await screen.findByText("Shop has no sources yet. Add one on the project page.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open Shop" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeTruthy();
+  });
+});
+
+describe("Explore at narrow widths", () => {
+  it("at narrow widths the hint points to the Metrics button", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q.includes("max-width: 959px"), media: q, addEventListener: () => {}, removeEventListener: () => {},
+      addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false,
+    }));
+    installFakeMonitoringApi({ projects: [{ ...seedProject("p1", "Shop"), links: [linkTo("s1"), linkTo("l1", "loki")] }] }, async () => json([]));
+    await openExplore({ page: "explore", project: "p1" });
+    expect(await screen.findByRole("button", { name: "Metrics" })).toBeTruthy();
+    await waitFor(() => expect(meta().textContent).toBe("Pick a metric under Metrics, or type a query."));
+    cleanup();
+    await openExplore({ page: "explore", project: "p1", source: "l1" });
+    expect(await screen.findByRole("button", { name: "Log streams" })).toBeTruthy();
+    await waitFor(() => expect(meta().textContent).toBe("Pick a log stream under Log streams, or type a LogQL query."));
+    expect(document.activeElement).not.toBe(document.body);
   });
 });

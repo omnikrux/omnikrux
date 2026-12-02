@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { panel, spec } from "../../test/dashboardSeeds";
 import type { NewPanel } from "../layout";
-import { dashboardJson, newPanel, type DashboardSpec } from "../schema";
+import { dashboardJson, newPanel, type DashboardSpec, type PanelSpec } from "../schema";
 import { canUndo, changedPanelIds, editorReducer, hasUnsavedWork, isDirty, isDraftEdit, UNDO_LIMIT, VIEW, type EditingState, type EditorAction, type EditorState } from "./editorState";
 
 const doc = (): DashboardSpec => spec("API latency", [
@@ -299,6 +299,50 @@ describe("undo", () => {
     expect(s2.draft.panels[0].title).toBe("Errors");
     const s3 = edit(run(s2, { type: "undo" }));
     expect(ids(s3)).toEqual(["p-1", "p-2"]);
+  });
+
+  it("a type change after a query edit is its own undo step", () => {
+    const s0 = start();
+    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query:A:expr", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
+    const t: EditorAction = { type: "updatePanel", id: "p-1", step: "type", update: (p) => ({ ...p, title: "Typed" }) };
+    const s1 = edit(run(s0, q("up|"), q("up|="), t));
+    expect(s1.past).toHaveLength(2);
+    expect(s1.pastKey).toBeNull();
+    // Nothing joins a type change, not even another one.
+    expect(edit(run(s1, { ...t, update: (p: PanelSpec) => ({ ...p, title: "Typed again" }) })).past).toHaveLength(3);
+    expect(edit(run(s1, q("up|=x"))).past).toHaveLength(3);
+    const s2 = edit(run(s1, { type: "undo" }));
+    expect(s2.draft.panels[0].title).toBe("Requests");
+    expect(s2.draft.panels[0].queries[0].expr).toBe("up|=");
+  });
+
+  it("typing in the query and then the title of the same panel are two steps", () => {
+    const s0 = start();
+    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query:A:expr", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
+    const o = (title: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "options:title", update: (p) => ({ ...p, title }) });
+    const s1 = edit(run(s0, q("a"), q("ab"), o("T"), o("Ti")));
+    expect(s1.past).toHaveLength(2);
+    expect(s1.pastKey).toBe("updatePanel:p-1:options:title");
+  });
+
+  it("a discrete step never joins typing or another discrete step", () => {
+    const s0 = start();
+    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query:A:expr", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
+    const d = (title: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "once", update: (p) => ({ ...p, title }) });
+    const s1 = edit(run(s0, q("a"), q("ab"), d("One"), d("Two"), q("abc")));
+    expect(s1.past).toHaveLength(4);
+    expect(s1.pastKey).toBe("updatePanel:p-1:query:A:expr");
+    // No step at all keeps the plain key.
+    const plain = edit(run(s0, { type: "updatePanel", id: "p-1", update: (p) => ({ ...p, title: "x" }) }));
+    expect(plain.pastKey).toBe("updatePanel:p-1");
+  });
+
+  it("consecutive query typing is still one step", () => {
+    const s0 = start();
+    const q = (expr: string): EditorAction => ({ type: "updatePanel", id: "p-1", step: "query:A:expr", update: (p) => ({ ...p, queries: p.queries.map((x) => ({ ...x, expr })) }) });
+    const s1 = edit(run(s0, q("a"), q("ab"), q("abc")));
+    expect(s1.past).toHaveLength(1);
+    expect(s1.pastKey).toBe("updatePanel:p-1:query:A:expr");
   });
 
   it("undo stops at the start of the session", () => {

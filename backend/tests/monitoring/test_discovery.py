@@ -345,6 +345,16 @@ async def test_setup_on_an_unreachable_cluster_says_so_plainly(
     assert str(port) not in body["message"]
 
 
+def test_cluster_words_say_what_to_do_when_the_cluster_is_gone():
+    gone = "If it's gone for good, remove it in Settings."
+    assert messages.CLUSTER_UNREACHABLE.format(cluster="kind-gone") == (
+        "OmniKrux can't reach kind-gone. Check that the cluster is running, then try again. " + gone
+    )
+    assert messages.SOURCE_CLUSTER_DOWN.format(cluster="kind-gone", name="Prom") == (
+        "Can't reach kind-gone, so Prom can't be read. Check that the cluster is running. " + gone
+    )
+
+
 def test_cluster_words_name_a_cluster_that_cant_be_reached():
     refused = ConnectionRefusedError(111, "refused")
     assert messages.cluster_words(refused, "Dev", "list") == messages.CLUSTER_UNREACHABLE.format(

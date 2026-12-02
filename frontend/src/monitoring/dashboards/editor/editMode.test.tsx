@@ -6,6 +6,7 @@ import { linkedProject, panel, seedDashboard, spec } from "../../test/dashboardS
 import { renderMonitoringApp, tabsWith } from "../../test/renderMonitoringApp";
 import type { DashboardSpec } from "../schema";
 import { editSessions } from "./useDashboardEditor";
+import { writeDraft } from "../drafts/draftStore";
 
 // The chart chunk as a stub.
 vi.mock("../../charts", async () => {
@@ -570,6 +571,160 @@ describe("Edit mode", () => {
     expect(document.activeElement).toBe(undo);
   });
 
+  it("Undo after a query edit and a chart switch restores the chart only", async () => {
+    const logs = spec("API latency", [
+      panel("p-1", "Requests", '{namespace="shop"}', { x: 0, y: 0, w: 8, h: 8 }, "logs"),
+      panel("p-2", "Errors", "errors", { x: 12, y: 0, w: 12, h: 8 }),
+    ]);
+    const api = installFakeMonitoringApi({
+      projects: [linkedProject("p1", "Shop", "s1")],
+      dashboards: { d1: seedDashboard("d1", SHOP, logs) },
+      queryAnswers: { up: ok, errors: ok },
+    }, async () => json([]));
+    const { user } = await editing(api);
+    await user.keyboard("{Enter}");
+    const side = () => screen.getByRole("complementary", { name: "Panel settings" });
+    const text = () => (screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value;
+    await user.click(within(side()).getByRole("tab", { name: "Query" }));
+    const query = await screen.findByRole("textbox", { name: "Query A" });
+    await user.click(query);
+    await user.type(query, ' |= "warn"');
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(text()).toBe('{namespace="shop"} |= "warn"');
+    await user.click(within(side()).getByRole("tab", { name: "Chart" }));
+    await user.click(within(side()).getByRole("radio", { name: "Time series" }));
+    expect(within(side()).getByRole("radio", { name: "Time series" }).getAttribute("aria-checked")).toBe("true");
+    notBody();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(within(side()).getByRole("radio", { name: "Logs" }).getAttribute("aria-checked")).toBe("true");
+    await user.click(within(side()).getByRole("tab", { name: "Query" }));
+    expect(text()).toBe('{namespace="shop"} |= "warn"');
+    notBody();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(text()).toBe('{namespace="shop"}');
+    notBody();
+  });
+
+  it("one Undo undoes one user step: add and remove a query, a chart option, an alert", async () => {
+    const { user } = await editing();
+    await user.keyboard("{Enter}");
+    const side = () => screen.getByRole("complementary", { name: "Panel settings" });
+    const tab = (name: string) => user.click(within(side()).getByRole("tab", { name }));
+    const text = () => (screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value;
+    const undo = () => user.click(screen.getByRole("button", { name: "Undo" }));
+    await tab("Query");
+    const query = await screen.findByRole("textbox", { name: "Query A" });
+    await user.click(query);
+    await user.type(query, " > 0");
+    // Add query is a step of its own, never joined to the typing before it.
+    await user.click(within(side()).getByRole("button", { name: "+ Add query" }));
+    expect(screen.getByRole("textbox", { name: "Query B" })).toBeTruthy();
+    // Remove query too, and not joined to the add.
+    await user.click(within(side()).getByRole("button", { name: "Remove query B" }));
+    expect(screen.queryByRole("textbox", { name: "Query B" })).toBeNull();
+    await undo();
+    expect(screen.getByRole("textbox", { name: "Query B" })).toBeTruthy();
+    await undo();
+    expect(screen.queryByRole("textbox", { name: "Query B" })).toBeNull();
+    expect(text()).toBe("up > 0");
+    notBody();
+    // A chart option: one Undo puts back the option only.
+    await tab("Chart");
+    await user.selectOptions(within(side()).getByRole("combobox", { name: "Style" }), "area");
+    await user.selectOptions(within(side()).getByRole("combobox", { name: "Style" }), "bars");
+    await undo();
+    expect((within(side()).getByRole("combobox", { name: "Style" }) as HTMLSelectElement).value).toBe("area");
+    await undo();
+    expect((within(side()).getByRole("combobox", { name: "Style" }) as HTMLSelectElement).value).toBe("lines");
+    await tab("Query");
+    expect(text()).toBe("up > 0");
+    notBody();
+    // An alert: add and remove are one step each.
+    await tab("Alert");
+    await user.click(within(side()).getByRole("button", { name: "Add an alert" }));
+    await user.click(within(side()).getByRole("button", { name: "Remove alert" }));
+    await undo();
+    expect(within(side()).getByRole("button", { name: "Remove alert" })).toBeTruthy();
+    await undo();
+    expect(within(side()).getByRole("button", { name: "Add an alert" })).toBeTruthy();
+    await tab("Query");
+    expect(text()).toBe("up > 0");
+    notBody();
+  });
+
+  it("a pick is its own Undo step, in the Alert tab and the Query tab", async () => {
+    const { user } = await editing();
+    await user.keyboard("{Enter}");
+    const side = () => screen.getByRole("complementary", { name: "Panel settings" });
+    const tab = (name: string) => user.click(within(side()).getByRole("tab", { name }));
+    const undo = () => user.click(screen.getByRole("button", { name: "Undo" }));
+    const text = () => (screen.getByRole("textbox", { name: "Query A" }) as HTMLTextAreaElement).value;
+    const other = (el: HTMLSelectElement) => [...el.options].map((o) => o.value).find((v) => v !== el.value)!;
+    // Hide after typing a query is a step of its own.
+    await tab("Query");
+    const query = await screen.findByRole("textbox", { name: "Query A" });
+    await user.click(query);
+    await user.type(query, " > 0");
+    await user.click(within(side()).getByRole("checkbox", { name: "Hide query A" }));
+    expect((within(side()).getByRole("checkbox", { name: "Hide query A" }) as HTMLInputElement).checked).toBe(true);
+    await undo();
+    expect((within(side()).getByRole("checkbox", { name: "Hide query A" }) as HTMLInputElement).checked).toBe(false);
+    expect(text()).toBe("up > 0");
+    // Alert: pick, type, Undo undoes only the typing; two picks are two Undos.
+    await tab("Alert");
+    await user.click(within(side()).getByRole("button", { name: "Add an alert" }));
+    const forSel = () => within(side()).getByRole("combobox", { name: "For how long" }) as HTMLSelectElement;
+    const series = () => within(side()).getByRole("combobox", { name: "Which series" }) as HTMLSelectElement;
+    const thr = () => within(side()).getByRole("textbox", { name: "Threshold" }) as HTMLInputElement;
+    const forBefore = forSel().value;
+    const seriesBefore = series().value;
+    await user.selectOptions(forSel(), other(forSel()));
+    const forAfter = forSel().value;
+    await user.clear(thr());
+    await user.type(thr(), "7");
+    expect(thr().value).toBe("7");
+    await undo();
+    expect(forSel().value).toBe(forAfter);
+    expect(thr().value).not.toBe("7");
+    await user.selectOptions(series(), other(series()));
+    await undo();
+    expect(series().value).toBe(seriesBefore);
+    expect(forSel().value).toBe(forAfter);
+    await undo();
+    expect(forSel().value).toBe(forBefore);
+    notBody();
+  });
+
+  it("typing in two fields of one tab is one Undo step per field", async () => {
+    const { user } = await editing();
+    await user.keyboard("{Enter}");
+    const side = () => screen.getByRole("complementary", { name: "Panel settings" });
+    const tab = (name: string) => user.click(within(side()).getByRole("tab", { name }));
+    const undo = () => user.click(screen.getByRole("button", { name: "Undo" }));
+    const box = (name: string) => within(side()).getByRole("textbox", { name }) as HTMLInputElement;
+    // Options: a title, then a Max; one Undo takes back only the Max.
+    await tab("Options");
+    await user.type(box("Title"), " now");
+    await user.type(box("Max"), "90");
+    await undo();
+    expect(box("Max").value).toBe("");
+    expect(box("Title").value).toBe("Requests now");
+    await undo();
+    expect(box("Title").value).toBe("Requests");
+    notBody();
+    // Query: a query, then its legend; one Undo takes back only the legend.
+    await tab("Query");
+    await user.click(box("Query A"));
+    await user.type(box("Query A"), " > 0");
+    await user.type(box("Query A legend"), "{{job}}");
+    await undo();
+    expect(box("Query A legend").value).toBe("");
+    expect(box("Query A").value).toBe("up > 0");
+    await undo();
+    expect(box("Query A").value).toBe("up");
+    notBody();
+  });
+
   it("a removed panel says so on screen with Undo", async () => {
     const { user } = await editing();
     await user.keyboard("{Control>}{Delete}{/Control}");
@@ -625,6 +780,156 @@ describe("Edit mode", () => {
     const query = await screen.findByRole("textbox", { name: "Query A" });
     expect(fireEvent.keyDown(query, { key: "z", ctrlKey: true })).toBe(true);
     expect(within(panels()).getAllByRole("region")).toHaveLength(1);
+    notBody();
+  });
+});
+
+describe("The ready-made update", () => {
+  const OFFER = "This is a copy of the ready-made view API latency, which has changed since. Nothing here changes until you update.";
+  const DONE = "Updated to the newer version of API latency. Check the panels, then save, or undo.";
+  const DIGEST = "c".repeat(64);
+  const newer = (): DashboardSpec => spec("API latency", [
+    panel("p-1", "Requests now", "up", { x: 0, y: 0, w: 8, h: 8 }),
+    panel("p-2", "Errors", "errors", { x: 12, y: 0, w: 12, h: 8 }),
+    panel("p-3", "Latency", "up", { x: 0, y: 8, w: 12, h: 8 }),
+  ]);
+  const copied = () => {
+    const api = shop();
+    const d = api.state.dashboards.d1;
+    d.out = { ...d.out, ready_copy_of: "API latency" };
+    api.state.readyUpdates.d1 = { key: "cluster", title: "API latency", digest: DIGEST, document: newer(), panels: { "p-1": "p-1", "p-2": "p-2", "p-3": "p-3" } };
+    return api;
+  };
+  const tiles = () => within(panels()).getAllByRole("region").map((t) => t.getAttribute("aria-label")?.split(",")[0]);
+
+  it("the update is one undoable draft edit", async () => {
+    const user = userEvent.setup();
+    const api = copied();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    // Edit mode, with the view's panels in the draft and nothing saved yet.
+    expect(await screen.findByRole("button", { name: "Save dashboard" })).toBeTruthy();
+    expect(tiles()).toEqual(["Requests now", "Errors", "Latency"]);
+    expect(puts(api)).toHaveLength(0);
+    const done = await screen.findByText(DONE);
+    const note = done.closest('[role="status"]') as HTMLElement;
+    await waitFor(() => expect(document.activeElement).toBe(note));
+    notBody();
+    // One step: Undo puts the copy back as it was, and the note offers the update again.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(tiles()).toEqual(["Requests", "Errors"]);
+    expect(await screen.findByText(OFFER)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo" }).getAttribute("aria-disabled")).toBe("true");
+    notBody();
+    // Again, then Save: the save says which version of the view it took.
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    await screen.findByText(DONE);
+    expect(tiles()).toEqual(["Requests now", "Errors", "Latency"]);
+    await user.click(screen.getByRole("button", { name: "Save dashboard" }));
+    await waitFor(() => expect(puts(api)).toHaveLength(1));
+    expect(puts(api)[0].body).toMatchObject({
+      base_version: 1, ready_digest: DIGEST, ready_panels: { "p-1": "p-1", "p-2": "p-2", "p-3": "p-3" },
+    });
+    expect((puts(api)[0].body as { spec: DashboardSpec }).spec.panels.map((p) => p.title)).toEqual(["Requests now", "Errors", "Latency"]);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit" })));
+    // Saved: the view's version is the copy's now, so the note is gone.
+    await waitFor(() => expect(screen.queryByText(OFFER)).toBeNull());
+    expect(screen.queryByText(DONE)).toBeNull();
+    notBody();
+  });
+
+  it("Discard leaves the copy as it was and offers the update again", async () => {
+    const user = userEvent.setup();
+    const api = copied();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    await screen.findByText(DONE);
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByRole("alertdialog", { name: 'Discard your changes to "API latency"?' });
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save dashboard" })).toBeNull());
+    expect(Array.from(document.querySelectorAll("[data-panel-id]")).map((el) => el.getAttribute("data-panel-id"))).toEqual(["p-1", "p-2"]);
+    expect(await screen.findByText(OFFER)).toBeTruthy();
+    expect(puts(api)).toHaveLength(0);
+    notBody();
+  });
+
+  it("the update's save keeps its digest after more edits than Undo keeps", async () => {
+    const user = userEvent.setup();
+    const api = copied();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    await screen.findByText(DONE);
+    // Sixty moves, each its own step: the update's step is no longer among Undo's fifty.
+    const moved = tile("Requests now");
+    moved.focus();
+    for (let i = 0; i < 60; i += 1) fireEvent.keyDown(moved, { key: i % 2 === 0 ? "ArrowRight" : "ArrowLeft", shiftKey: true });
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByText(DONE)).toBeTruthy();
+    expect(screen.queryByText(OFFER)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save dashboard" }));
+    await waitFor(() => expect(puts(api)).toHaveLength(1));
+    expect(puts(api)[0].body).toMatchObject({ ready_digest: DIGEST, ready_panels: { "p-1": "p-1", "p-2": "p-2", "p-3": "p-3" } });
+    notBody();
+  });
+
+  it("a save without the update sends no digest", async () => {
+    const { user, api } = await editing(copied());
+    await screen.findByText(OFFER);
+    await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(puts(api)).toHaveLength(1));
+    expect(puts(api)[0].body).not.toHaveProperty("ready_digest");
+    notBody();
+  });
+
+  it("a new panel never takes an id the saved copy or its view's panel map holds", async () => {
+    const { user, api } = await editing(copied());
+    await screen.findByText(OFFER);
+    // Errors (p-2) goes; the map also holds p-3 (the view's Latency, not in the copy yet).
+    tile("Errors").focus();
+    await user.keyboard("{Control>}{Delete}{/Control}");
+    await user.keyboard("a");
+    await screen.findByRole("combobox", { name: "What do you want to see" });
+    await user.keyboard("{Control>}{End}{/Control}{Enter}");
+    await screen.findByRole("textbox", { name: "Query A" });
+    expect(tile("New panel").getAttribute("data-tile-id")).toBe("p-4");
+    notBody();
+    await user.keyboard("{Escape}");
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(puts(api)).toHaveLength(1));
+    expect((puts(api)[0].body as { spec: DashboardSpec }).spec.panels.map((p) => p.id)).toEqual(["p-1", "p-4"]);
+    notBody();
+  });
+
+  it("while the JSON doesn't apply the update is refused and says why", async () => {
+    const user = userEvent.setup();
+    const api = copied();
+    writeDraft({ v: 1, dashboardId: "d1", baseVersion: 1, savedAt: Date.now(), draft: doc(), jsonText: "{ nope", writer: "" });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(await screen.findByRole("button", { name: "Restore draft" }));
+    await screen.findByRole("button", { name: "Save dashboard" });
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    const note = screen.getByText(OFFER).closest('[role="status"]') as HTMLElement;
+    expect(within(note).getByText("Fix the JSON first, or discard it.")).toBeTruthy();
+    expect(screen.queryByText(DONE)).toBeNull();
+    expect(tiles()).toEqual(["Requests", "Errors"]);
+    expect(puts(api)).toHaveLength(0);
+    notBody();
+  });
+
+  it("with unsaved changes the update waits for a save or a discard", async () => {
+    const { user, api } = await editing(copied());
+    await screen.findByText(OFFER);
+    await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    expect(await screen.findByText("Save or discard your changes first: the update starts from the saved dashboard.")).toBeTruthy();
+    expect(tiles()).toEqual(["Requests", "Errors"]);
+    expect(puts(api)).toHaveLength(0);
     notBody();
   });
 });

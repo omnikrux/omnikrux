@@ -896,7 +896,7 @@ it("the removal review names Monitoring projects and sources that use the cluste
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: `Remove ${fileCluster.name}` }));
   const dialog = within(await screen.findByRole("alertdialog"));
-  expect(await dialog.findByText("Monitoring uses this cluster: 1 project (Shop) and 2 sources (Metrics, Logs). They stay, but their data can't be read any more. Adding the cluster again doesn't reconnect them: their sources need setting up again and linking to this project.")).toBeTruthy();
+  expect(await dialog.findByText("Monitoring uses this cluster: 1 project (Shop) and 2 sources (Metrics, Logs). They stay, but their data can't be read any more. Adding the cluster again doesn't reconnect them: their sources need setting up again and linking to Shop again.")).toBeTruthy();
 });
 
 it("the removal review asks only for the sources again when no project uses the cluster", async () => {

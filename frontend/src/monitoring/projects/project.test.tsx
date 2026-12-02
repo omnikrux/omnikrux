@@ -273,6 +273,36 @@ describe("Project page", () => {
     expect(within(solo).queryByText(/^Reads /)).toBeNull();
   });
 
+  it("the Logs overview card names its Loki", async () => {
+    const server = source("s2", "Prometheus server");
+    const loki = source("s3", "Cluster logs", { type: "loki" });
+    const view = (key: "cluster" | "logs", title: string, sourceName: string | null) => ({
+      key, id: `ready:p1:${key}`, title, description: `${title} things.`,
+      missing: [], notes: [], checked: true, check_message: null, source_name: sourceName,
+    });
+    installFakeMonitoringApi({
+      sources: [server, loki],
+      projects: [project("p1", "Dev", [link(server), link(loki)]), project("p2", "Logs only", [link(loki)])],
+      readyMade: {
+        p1: [view("cluster", "Cluster health", "Prometheus server"), view("logs", "Logs overview", "Cluster logs")],
+        p2: [{ ...view("logs", "Logs overview", "Cluster logs"), id: "ready:p2:logs" }],
+      },
+    }, fallback);
+    open("p1");
+    const ready = await screen.findByRole("list", { name: "Ready-made views" });
+    const [cluster, logs] = within(ready).getAllByRole("listitem");
+    // A Prometheus and a Loki: two sources, so every card says which one it reads.
+    expect(within(cluster).getByText("Reads Prometheus server.")).toBeTruthy();
+    expect(within(logs).getByText("Logs overview things.").nextElementSibling?.textContent).toBe("Reads Cluster logs.");
+    cleanup();
+
+    // One source: nothing to tell apart.
+    open("p2");
+    const solo = await screen.findByRole("list", { name: "Ready-made views" });
+    expect(within(solo).getByText("Logs overview")).toBeTruthy();
+    expect(within(solo).queryByText(/^Reads /)).toBeNull();
+  });
+
   it("a view that can't be checked because of another Prometheus names that source", async () => {
     const locked = source("s1", "Locked");
     const prom = source("s2", "Prom");
@@ -1076,7 +1106,7 @@ describe("Project page, one cluster banner", () => {
   it("a project with an unreachable cluster says it once", async () => {
     const prom = source("s1", "Prom in dev", { reach: "cluster", url: null, cluster_id: "c1", cluster_name: "dev", namespace: "monitoring", service: "prom", port: "9090" });
     const loki = source("s2", "Loki in dev", { type: "loki", reach: "cluster", url: null, cluster_id: "c1", cluster_name: "dev", namespace: "monitoring", service: "loki", port: "3100" });
-    const refused = "Can't reach dev, so it can't be read. Check that the cluster is running.";
+    const refused = "Can't reach dev, so it can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
     const bad = () => ({ state: "down" as const, message: refused, version: null, checked_at: new Date().toISOString() });
     const READY = { key: "cluster" as const, id: "ready:p1:cluster", title: "Cluster health", description: "Nodes and pods.", missing: [], notes: [], checked: false, check_message: refused };
     installFakeMonitoringApi({
@@ -1095,8 +1125,8 @@ describe("Project page, one cluster banner", () => {
   it("a view whose Loki labels couldn't be read says Can't be checked now under the banner, once", async () => {
     const loki = source("s2", "Loki in dev", { type: "loki", reach: "cluster", url: null, cluster_id: "c1", cluster_name: "dev", namespace: "monitoring", service: "loki", port: "3100" });
     const prom = source("s1", "Prom in dev", { reach: "cluster", url: null, cluster_id: "c1", cluster_name: "dev", namespace: "monitoring", service: "prom", port: "9090" });
-    const down = "Can't reach dev, so Loki in dev can't be read. Check that the cluster is running.";
-    const promDown = "Can't reach dev, so Prom in dev can't be read. Check that the cluster is running.";
+    const down = "Can't reach dev, so Loki in dev can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
+    const promDown = "Can't reach dev, so Prom in dev can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
     const unread = `OmniKrux couldn't read this Loki's labels (${down}), so its log panels assume namespace and pod labels and may stay empty.`;
     const bad = (message: string) => ({ state: "down" as const, message, version: null, checked_at: new Date().toISOString() });
     const PODS = { key: "pods" as const, id: "ready:p1:pods", title: "Pod health", description: "Pods.", missing: [], notes: [unread], checked: false, check_message: promDown, source_name: "Prom in dev" };
@@ -1161,7 +1191,7 @@ describe("Project page, the cluster banner needs the cluster's own words", () =>
       sources: [a, b],
       projects: [project("p1", "Dev", [link(a, "", { source_cluster_id: "c1" }), link(b, "", { source_cluster_id: "c1" })], { kind: "kubernetes", cluster_id: "c1", cluster_name: "dev", cluster_provider: "kind" })],
       health: {
-        s1: { state: "down", message: "Can't reach dev, so Prom in dev can't be read. Check that the cluster is running.", version: null, checked_at: new Date().toISOString() },
+        s1: { state: "down", message: "Can't reach dev, so Prom in dev can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.", version: null, checked_at: new Date().toISOString() },
         s2: { state: "up", message: null, version: null, checked_at: new Date().toISOString() },
       },
     }, clusters);

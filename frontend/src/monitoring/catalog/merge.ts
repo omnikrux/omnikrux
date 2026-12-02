@@ -39,6 +39,11 @@ export type OwnerCatalog = {
   notesBy: { prometheus: string[]; loki: string[] };
   /** The smallest window (seconds) the Loki sources read their streams over; `null` without a Loki. */
   streamWindowSeconds: number | null;
+  /**
+   * The field the log lines carry their level in: the first Loki (in link order) that read one; a
+   * group's is its first project with a Loki. `null`: the level words of the lines are searched.
+   */
+  levelField: string | null;
   /** Each source's build state, by source id (a project owner's; a name is judged missing only from an `ok` one). */
   sourceStates?: Record<string, CatalogState>;
 };
@@ -81,11 +86,18 @@ export function ownerCatalog(parts: CatalogPart[], ownerKind: OwnerKind): OwnerC
   let hasLoki = false;
   let streamWindowSeconds: number | null = null;
   let builtAt: number | null = null;
+  let levelField: string | null = null;
+  let levelDecided = false;
   const sourceStates: Record<string, CatalogState> = {};
 
   for (const part of parts) {
     const where = group ? `${part.project.name}: ` : "";
     if (part.error !== null) problems.push(`${where}${part.error}`);
+    const lokis = (part.catalog?.sources ?? []).filter((src) => src.source_type === "loki");
+    if (!levelDecided && lokis.length > 0) {
+      levelDecided = true;
+      levelField = lokis.find((src) => src.level_field != null)?.level_field ?? null;
+    }
     for (const src of part.catalog?.sources ?? []) {
       sourceStates[src.source_id] = src.state;
       if (src.source_type === "prometheus") hasPrometheus = true;
@@ -131,7 +143,7 @@ export function ownerCatalog(parts: CatalogPart[], ownerKind: OwnerKind): OwnerC
     streams: [...streams.entries()]
       .sort(([a], [b]) => byText(a, b))
       .map(([name, s]) => ({ name, values: sorted(s.values), sourceId: s.sourceId, projectIds: s.projectIds })),
-    hasPrometheus, hasLoki, builtAt, problems, notes, notesBy, streamWindowSeconds, sourceStates,
+    hasPrometheus, hasLoki, builtAt, problems, notes, notesBy, streamWindowSeconds, levelField, sourceStates,
   };
 }
 

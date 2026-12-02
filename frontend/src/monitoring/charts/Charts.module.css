@@ -652,7 +652,7 @@
   min-width: 0;
 }
 
-/* Explore's level column: a narrow slot holding a 6 px dot in the line's tone. */
+/* The level column: a narrow slot holding a 6 px dot in the line's tone. */
 .logLevel {
   display: inline-flex;
   flex: none;
@@ -820,6 +820,23 @@
 
 .miniLogTime {
   color: var(--ink-3);
+}
+
+/* A narrow panel: time, dot and stream on the first line, the text wrapped full width under them. */
+.logLine[data-narrow="true"] {
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 0;
+  padding-block: 2px;
+  white-space: normal;
+}
+
+.logLine[data-narrow="true"] .logText {
+  flex: 1 0 100%;
+  overflow: visible;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 /* A line's stream, when the lines come from more than one. */

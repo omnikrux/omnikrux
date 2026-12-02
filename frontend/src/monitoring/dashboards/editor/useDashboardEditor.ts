@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { AlertChangeOut } from "../../alerts/api";
 import { useToolReviews } from "../../alerts/reviews/useToolReviews";
-import { dashboardKey, DashboardRequestError, saveDashboard, useDashboardMutation, type DashboardOut } from "../api";
+import { dashboardKey, DashboardRequestError, saveDashboard, useDashboardMutation, type DashboardOut, type ReadyUpdateSave } from "../api";
 import { removeDraft, type StoredDraft } from "../drafts/draftStore";
 import { useDraft } from "../drafts/useDraft";
 import type { DashboardSpec, OwnerKind } from "../schema";
@@ -64,6 +64,8 @@ export interface DashboardEditorOptions {
    * ended, Save dashboard while it goes on. Read when the reviews are queued (after the save's render).
    */
   reviewFocus?(editing: boolean): HTMLElement | null;
+  /** What a save of `draft` carries about a ready-made update it holds (read when the save is sent); null: nothing. */
+  readyFor?(state: EditingState): ReadyUpdateSave | null;
 }
 
 export function useDashboardEditor(dashboardId: string, tabId: string, options: DashboardEditorOptions = {}): DashboardEditor {
@@ -71,6 +73,8 @@ export function useDashboardEditor(dashboardId: string, tabId: string, options: 
   const reviews = useToolReviews();
   const reviewFocus = useRef(options.reviewFocus);
   reviewFocus.current = options.reviewFocus;
+  const readyFor = useRef(options.readyFor);
+  readyFor.current = options.readyFor;
   /** A save's alert changes, queued once the page shows what the save did (edit mode ended). */
   const [toReview, setToReview] = useState<{ changes: AlertChangeOut[] } | null>(null);
   // The latest state, read synchronously: save() right after a dispatch sends what it made.
@@ -84,7 +88,8 @@ export function useDashboardEditor(dashboardId: string, tabId: string, options: 
   /** Save was pressed while an alert threshold wasn't a number: how many times (0: not refused). */
   const [alertRefusals, setAlertRefusals] = useState(0);
   const [lastSaved, setLastSaved] = useState<DashboardOut | null>(null);
-  const mutation = useDashboardMutation((v: { id: string; baseVersion: number; spec: DashboardSpec }) => saveDashboard(v.id, v.baseVersion, v.spec));
+  const mutation = useDashboardMutation((v: { id: string; baseVersion: number; spec: DashboardSpec; ready: ReadyUpdateSave | null }) =>
+    saveDashboard(v.id, v.baseVersion, v.spec, "editor", v.ready));
   const busy = useRef(false);
   const live = useCallback((): EditingState | null => {
     const s = sessionFor(tabId, dashboardId);
@@ -147,7 +152,8 @@ export function useDashboardEditor(dashboardId: string, tabId: string, options: 
     setJsonRefused(false);
     setAlertRefusals(0);
     try {
-      const out: DashboardOut = await mutation.mutateAsync({ id: s.dashboardId, baseVersion, spec: s.draft });
+      const ready = readyFor.current?.(s) ?? null;
+      const out: DashboardOut = await mutation.mutateAsync({ id: s.dashboardId, baseVersion, spec: s.draft, ready });
       client.setQueryData(dashboardKey(out.id), out);
       setLastSaved(out);
       if (out.alert_changes.length > 0) setToReview({ changes: out.alert_changes });

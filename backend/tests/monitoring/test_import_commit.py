@@ -1087,3 +1087,45 @@ async def test_a_saved_connection_with_another_sign_in_is_not_reused(
     again = await committed(http, input, [chosen(p)[0] | {"title": "Again"}], target=to)
     assert again["grafana_id"] == first["grafana_id"]
     assert len((await http.get(f"{API}/grafana")).json()) == 2
+
+
+async def test_import_into_a_project_fills_the_prometheus_with_the_metrics(
+    monitoring_app, fake_prometheus
+):
+    from tests.monitoring.fakes import serve_fake_prometheus
+
+    http, _ = monitoring_app
+    async with serve_fake_prometheus() as second:
+        for fake in (fake_prometheus, second):
+            fake.label_values_from_series = True
+        fake_prometheus.series = [{"__name__": "container_cpu_usage_seconds_total"}]
+        second.series = [{"__name__": "node_cpu_seconds_total"}]
+        ids = []
+        for name, fake in (("Operator", fake_prometheus), ("Plain", second)):
+            body = {"type": "prometheus", "reach": "url", "url": fake.url, "name": name}
+            made = await http.post(f"{API}/sources", json=body)
+            assert made.status_code == 201, made.text
+            ids.append(made.json()["id"])
+        project = await http.post(
+            f"{API}/setup",
+            json={
+                "name": "Dev",
+                "kind": "custom",
+                "sources": [{"source_id": s, "filter": ""} for s in ids],
+            },
+        )
+        assert project.status_code == 201, project.text
+        pid = project.json()["id"]
+        doc = board("Nodes", None)
+        doc["panels"][0]["queries"][0]["expr"] = 'rate(node_cpu_seconds_total{mode="idle"}[5m])'
+        doc["panels"].append(
+            board("Requests", None)["panels"][0]
+            | {"id": "p-2", "layout": {"x": 12, "y": 0, "w": 12, "h": 6}}
+        )
+        bare = text_input(json.dumps(doc), None, "paste")
+        to = target("project", pid)
+        p = await preview(http, bare, to)
+        [made] = (await committed(http, bare, chosen(p), target=to))["dashboards"]
+        spec = (await http.get(f"{DASHBOARDS}/{made['id']}")).json()["spec"]
+        # The node query reads the Prometheus a read proved holds it; the other keeps the default.
+        assert [s["id"] for s in sources_of(spec)] == [ids[1], None]

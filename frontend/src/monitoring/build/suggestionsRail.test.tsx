@@ -100,14 +100,14 @@ describe("Suggestions rail", () => {
   it("a new empty dashboard opens with the suggestions rail", async () => {
     await loaded();
     expect(await within(rail()).findByRole("heading", { name: HEADING })).toBeTruthy();
-    expect(cards()).toHaveLength(7);
+    expect(cards()).toHaveLength(8);
     // The dashed board says what to do, with Add panel inside it.
     expect(screen.getByText("Your new dashboard")).toBeTruthy();
     expect(screen.getByText("Click a suggestion on the left; it flies into place.")).toBeTruthy();
     expect(addTile()).toBeTruthy();
     // Every card previews live, in one batch with each project.
     await waitFor(() => expect(within(rail()).queryAllByText("Loading…")).toHaveLength(0));
-    expect(within(rail()).getAllByText(/^(mini chart|Nothing to show in this time range\.)$/)).toHaveLength(7);
+    expect(within(rail()).getAllByText(/^(mini chart|Nothing to show in this time range\.)$/)).toHaveLength(8);
   });
 
   it("previews run as one batch with project ids", async () => {
@@ -193,7 +193,7 @@ describe("Suggestions rail", () => {
     const { user } = await loaded();
     const all = cards();
     for (let i = 0; i < all.length; i++) await user.click(all[i]);
-    expect(draft().draft.panels).toHaveLength(7);
+    expect(draft().draft.panels).toHaveLength(8);
     expect(document.activeElement).toBe(hide());
     notBody();
   });
@@ -408,7 +408,8 @@ describe("One suggestion source for the column and Add panel", () => {
     gauge("up", ["job"]),
   ].flat();
   const otel = [streamOf("k8s_namespace_name", ["shop"]), streamOf("k8s_pod_name", ["api-1"]), streamOf("level", ["error", "info"])];
-  const ALL = ["Request rate", "Error rate", "p95 latency", "Pod restarts", "CPU by pod", "Memory by pod", "Log volume by level", "Error log lines"];
+  // Five Prometheus suggestions, then the three log ones (no level field was read: volume by the stream label).
+  const ALL = ["Request rate", "Error rate", "p95 latency", "Pod restarts", "CPU by pod", "Recent log lines", "Error log lines", "Log volume by k8s_namespace_name"];
 
   function fullShop() {
     const api = shop([], shopCatalog("p1", every, otel));

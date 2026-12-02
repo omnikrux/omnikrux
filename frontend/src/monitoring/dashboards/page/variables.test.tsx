@@ -165,8 +165,11 @@ describe("Dashboard variables", () => {
       : pass()));
     renderMonitoringApp({ tabs: tabsWith(view) });
     const restarts = within(await screen.findByRole("region", { name: "Restarts" }));
-    expect(await restarts.findByText("Query error")).toBeTruthy();
-    expect(restarts.getByText("$namespace couldn't load its values. Its menu above says why.")).toBeTruthy();
+    // Its source didn't answer, so the panel counts as unreachable: it is the only panel, so the
+    // banner says why once and the panel keeps its own words in its title (T3 fix round 1).
+    const line = await restarts.findByRole("heading", { name: "Source unreachable" });
+    expect((line.closest("[data-compact]") as HTMLElement).getAttribute("title")).toBe("$namespace couldn't load its values. Its menu above says why.");
+    expect(screen.getByText("No source of this dashboard answers, so its panels can't be read.")).toBeTruthy();
     expect(restarts.queryByText("No data in this time range.")).toBeNull();
     // Nothing ran with an empty value: no panel query, and Pod (which needs it) wasn't read.
     await new Promise((r) => setTimeout(r, 30));

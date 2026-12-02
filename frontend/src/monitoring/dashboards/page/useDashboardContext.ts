@@ -12,7 +12,7 @@ import type { GroupOut, ProjectOut } from "../../api/types";
 import type { MonitoringView } from "../../shell/tabState";
 import { labelValues, type LabelValuesOut, type LabelValuesParams } from "../api";
 import { interpolate, VariableError, type ResolvedVars, type VarValue } from "../interpolate";
-import type { DashboardOwner, RangePin } from "../runPanel";
+import { sourceDidntAnswer, type DashboardOwner, type RangePin } from "../runPanel";
 import { variablesUsed, type DashboardSpec, type OwnerKind, type PanelSpec, type RefreshSpec, type SourceRef, type TimeSpec, type VariableSpec } from "../schema";
 import { REFRESH_LABELS, refreshMs as refreshMsOf, resolveTime, stepFor } from "../time";
 
@@ -50,6 +50,21 @@ export interface PanelStatus {
   /** When the data shown was read; null while waiting or after a failure. */
   updatedAt: number | null;
   loading: boolean;
+  /**
+   * How its last run ended, for the "no source answers" banner: `unreachable` (every part's tool
+   * didn't answer), `answered` (anything else a run can end with), or null when it didn't run
+   * (waiting, blocked, no query, nothing read yet).
+   */
+  answer: "unreachable" | "answered" | null;
+  /** The first reason of an unreachable answer, in the server's words. */
+  problem: string | null;
+  /**
+   * Still waiting for its first answer (on its variables, or its first run on the way): until it
+   * answers, no one can say every source is down.
+   */
+  pending: boolean;
+  /** Its place in reading order (top to bottom, then left to right): the first panel's words lead. */
+  order: number;
 }
 
 export interface StatusSummary {
@@ -59,26 +74,48 @@ export interface StatusSummary {
   updating: boolean;
 }
 
+/**
+ * At least one panel ran, every panel that ran answered unreachable and none still waits for its
+ * first answer (a healthy source is often the slower one): the page says it once
+ * (`problem`: the first such panel's words, "" when it gave none) and stops refreshing. Null otherwise.
+ */
+export type SourcesDown = { problem: string } | null;
+
 /** Panels report here; only the Updated line listens, so a report never re-renders the grid. */
 export interface PanelStatusStore {
   report(panelId: string, status: PanelStatus | null): void;
   subscribe(listener: () => void): () => void;
   snapshot(): StatusSummary;
+  /** Whether no source answers (same object while that doesn't change). */
+  sourcesDown(): SourcesDown;
 }
 
 function createStatusStore(): PanelStatusStore {
   const panels = new Map<string, PanelStatus>();
   const listeners = new Set<() => void>();
   let summary: StatusSummary = { updatedAt: null, updating: false };
+  let down: SourcesDown = null;
   const recompute = () => {
     let updatedAt: number | null = null;
     let updating = false;
+    let ran = 0;
+    let unreachable = true;
+    let first: PanelStatus | null = null;
+    let pending = false;
     for (const p of panels.values()) {
       if (p.loading) updating = true;
+      if (p.pending) pending = true;
       if (p.updatedAt !== null) updatedAt = updatedAt === null ? p.updatedAt : Math.min(updatedAt, p.updatedAt);
+      if (!p.answer) continue;
+      ran += 1;
+      if (p.answer !== "unreachable") unreachable = false;
+      else if (first === null || p.order < first.order) first = p;
     }
-    if (updatedAt === summary.updatedAt && updating === summary.updating) return;
-    summary = { updatedAt, updating };
+    const nextDown: SourcesDown = ran > 0 && unreachable && !pending && first ? { problem: first.problem ?? "" } : null;
+    const downChanged = (nextDown === null) !== (down === null) || (nextDown !== null && down !== null && nextDown.problem !== down.problem);
+    if (downChanged) down = nextDown;
+    if (updatedAt === summary.updatedAt && updating === summary.updating && !downChanged) return;
+    if (updatedAt !== summary.updatedAt || updating !== summary.updating) summary = { updatedAt, updating };
     listeners.forEach((l) => l());
   };
   return {
@@ -92,11 +129,17 @@ function createStatusStore(): PanelStatusStore {
       return () => { listeners.delete(listener); };
     },
     snapshot: () => summary,
+    sourcesDown: () => down,
   };
 }
 
 export function usePanelStatus(store: PanelStatusStore): StatusSummary {
   return useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+}
+
+/** Whether no source of the dashboard answers; re-renders only when that changes. */
+export function useSourcesDown(store: PanelStatusStore): SourcesDown {
+  return useSyncExternalStore(store.subscribe, store.sourcesDown, store.sourcesDown);
 }
 
 // --- Helpers ----------------------------------------------------------------------------------
@@ -158,6 +201,13 @@ export interface DashboardContext {
   fixedRange: boolean;
   /** Counts refreshes (Refresh now and ticks): a panel whose window didn't move reads it again. */
   refreshSeq: number;
+  /**
+   * No source of the dashboard answers (`SourcesDown`): said once by the page. Auto-refresh waits
+   * meanwhile; Try again, a new time range or variable value, or any panel answering ends it.
+   */
+  sourcesDown: SourcesDown;
+  /** Auto-refresh is on but waits while no source answers. */
+  paused: boolean;
   refreshNow(): void;
   /** Reads a variable's values again after a failure. */
   retryVariable(name: string): void;
@@ -168,6 +218,11 @@ export interface DashboardContext {
    * chosen, so its query would run with an empty value and a failure would read as "No data".
    */
   blocked(panel: PanelSpec): string | null;
+  /**
+   * When `blocked` is because that variable's source didn't answer: the read's own words (the
+   * panel then counts as unreachable for the "no source answers" banner); else null.
+   */
+  blockedDown(panel: PanelSpec): string | null;
   /** The owner (its project, or its group and the projects) couldn't be read. */
   ownerFailure: OwnerFailure | null;
   status: PanelStatusStore;
@@ -251,8 +306,12 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
   const refreshMs = fixedRange ? null : refreshMsOf(refresh);
   const lastTick = useRef(clock.now);
   lastTick.current = clock.now;
+  // While no source answers, ticks would only ask the same tools again: they wait.
+  const status = useMemo(createStatusStore, []);
+  const sourcesDown = useSourcesDown(status);
+  const paused = refreshMs !== null && sourcesDown !== null;
   useEffect(() => {
-    if (refreshMs === null) return;
+    if (refreshMs === null || paused) return;
     // Ticks are skipped while the page is hidden: nobody sees them, and the tools aren't asked.
     const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") tick(); }, refreshMs);
     // Back to a hidden or unfocused page: catch up at once when a tick is due. Panel queries never
@@ -267,20 +326,26 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [refreshMs, tick]);
+  }, [refreshMs, paused, tick]);
 
   // Variables, in order: each one's `match` is substituted with the ones before it, and it waits
   // only for those its `match` uses (which wait in turn for theirs). Values come from each
   // selected project and are unioned.
   const lastValues = useRef(new Map<string, { key: string; values: string[] }>());
+  // The last failed read of each variable: it stands while the same question is asked over a new
+  // window (Try again, a new time range), so a source that is still down doesn't read as loading.
+  const lastFailure = useRef(new Map<string, { key: string; error: string; down: string | null }>());
   const builtins = { stepSeconds: stepFor(valuesRange.end - valuesRange.start, 24), rangeSeconds: valuesRange.end - valuesRange.start };
   const requests: LabelValuesParams[] = [];
   const paramsByVariable = new Map<string, LabelValuesParams[]>();
   const states: VariableState[] = [];
   const resolved: ResolvedVars = {};
   const pending = new Set<string>();
-  /** Variables that couldn't load their values and have nothing chosen: nothing may run with them. */
-  const unusable = new Set<string>();
+  /**
+   * Variables that couldn't load their values and have nothing chosen: nothing may run with them.
+   * The value: the read's words when its source didn't answer, else null.
+   */
+  const unusable = new Map<string, string | null>();
   for (const v of spec.variables) {
     let selected = startingSelection(v, view.vars?.[v.name]);
     let values: string[] = [];
@@ -288,12 +353,15 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
     let error: string | null = null;
     let errorKind: VariableErrorKind | null = null;
     let fix: ProjectRef | null = null;
+    let down: string | null = null;
     const failedEarlier = variablesUsed(v.match).find((name) => unusable.has(name));
     if (owner === null || variablesUsed(v.match).some((name) => pending.has(name))) loading = true;
     else if (failedEarlier !== undefined) {
       // Its selector needs an earlier variable that has no value: reading with "" would answer wrong.
       error = `It needs $${failedEarlier}, which couldn't load its values.`;
       errorKind = "variable";
+      // Its source didn't answer for the earlier one: the same holds here.
+      down = unusable.get(failedEarlier) ?? null;
     } else {
       let match: string | null = null;
       try {
@@ -327,13 +395,21 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
         if (failed) {
           error = failure(failed.error, "try again");
           errorKind = "fetch";
+          down = sourceDidntAnswer((failed.error as { code?: unknown } | null)?.code) ? error : null;
+          lastFailure.current.set(v.name, { key: asked, error, down });
         } else if (read.every((r) => r?.status === "success" && r.data)) {
           values = [...new Set(read.flatMap((r) => r?.data?.values ?? []))].sort();
           lastValues.current.set(v.name, { key: asked, values });
+          lastFailure.current.delete(v.name);
         } else {
           const kept = lastValues.current.get(v.name);
+          const keptFailure = lastFailure.current.get(v.name);
           if (kept?.key === asked) values = kept.values;
-          else loading = true;
+          else if (keptFailure?.key === asked) {
+            error = keptFailure.error;
+            errorKind = "fetch";
+            down = keptFailure.down;
+          } else loading = true;
         }
       }
     }
@@ -343,7 +419,7 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
     const missing = loaded && selected !== "all" ? selected.filter((x) => !values.includes(x)) : [];
     resolved[v.name] = { multi: v.multi, value: selected };
     if (loading) pending.add(v.name);
-    if (error !== null && selected !== "all" && selected.length === 0) unusable.add(v.name);
+    if (error !== null && selected !== "all" && selected.length === 0) unusable.set(v.name, down);
     states.push({ spec: v, values, loading, error, errorKind, fix, selected, missing });
   }
 
@@ -371,22 +447,24 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
     (panel: PanelSpec) => owner === null || panelVariables(panel).some((name) => loadingNames.has(name)),
     [owner, loadingNames],
   );
-  const unusableKey = [...unusable].join("|");
+  const unusableKey = JSON.stringify([...unusable]);
+  const unusableNow = useMemo(() => new Map<string, string | null>(JSON.parse(unusableKey)), [unusableKey]);
   const blocked = useCallback((panel: PanelSpec): string | null => {
-    const names = new Set(unusableKey === "" ? [] : unusableKey.split("|"));
-    const name = panelVariables(panel).find((n) => names.has(n));
+    const name = panelVariables(panel).find((n) => unusableNow.has(n));
     return name === undefined ? null : variableFailed(name);
-  }, [unusableKey]);
+  }, [unusableNow]);
+  const blockedDown = useCallback((panel: PanelSpec): string | null => {
+    const name = panelVariables(panel).find((n) => unusableNow.has(n));
+    return name === undefined ? null : (unusableNow.get(name) ?? null);
+  }, [unusableNow]);
   const paramsRef = useRef(paramsByVariable);
   paramsRef.current = paramsByVariable;
   const retryVariable = useCallback((name: string) => {
     for (const p of paramsRef.current.get(name) ?? []) void client.refetchQueries({ queryKey: labelValuesKey(p), exact: true });
   }, [client]);
 
-  const status = useMemo(createStatusStore, []);
-
   return {
     owner, ownerName, vars, variables, projects, range, time, now: clock.now, refresh, refreshMs, fixedRange,
-    refreshSeq: clock.seq, refreshNow, retryVariable, waiting, blocked, ownerFailure, status,
+    refreshSeq: clock.seq, sourcesDown, paused, refreshNow, retryVariable, waiting, blocked, blockedDown, ownerFailure, status,
   };
 }

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ChartView from "./index";
 import { dataOf, fakeBox, logLine, panelOf, RANGE } from "./panelFixtures";
 import { logTime } from "./LogsChart";
+import { ERROR_LEVELS, ERROR_TEXT, SKIP_LOKI_QUERY_LOGS, WARN_TEXT } from "../build/writeQuery";
 
 beforeEach(() => fakeBox(300));
 afterEach(() => {
@@ -18,7 +19,8 @@ describe("logs panel", () => {
     const items = screen.getAllByRole("listitem");
     expect(items[0].textContent).toContain("second");
     expect(items[1].textContent).toContain("first");
-    expect(items[0].querySelector("time")!.textContent).toMatch(/^\d\d:\d\d:\d\d\.\d{3}$/);
+    // These lines are from 2023: not today, so the date comes first.
+    expect(items[0].querySelector("time")!.textContent).toMatch(/^\d{1,2} [A-Z][a-z]{2} \d\d:\d\d:\d\d\.\d{3}$/);
     expect(items[0].hasAttribute("aria-expanded")).toBe(false);
     fireEvent.keyDown(items[0], { key: "Enter" });
     expect(screen.getByText("cart")).toBeTruthy();
@@ -41,7 +43,7 @@ describe("logs panel", () => {
 
   it("formats the time in local time to the millisecond", () => {
     const ms = new Date(2024, 0, 2, 3, 4, 5, 67).getTime();
-    expect(logTime(`${ms}000000`)).toBe("03:04:05.067");
+    expect(logTime(`${ms}000000`, new Date(2024, 0, 2, 23, 0).getTime())).toBe("03:04:05.067");
   });
 
   it("moves focus with the arrow keys and keeps the focused line mounted", () => {
@@ -185,5 +187,66 @@ describe("logs panel", () => {
   it("one stream shows no tags", () => {
     draw([logLine(1, "a", { labels: { k8s_pod_name: "api-7d9f" } }), logLine(2, "b", { labels: { k8s_pod_name: "api-7d9f" } })]);
     expect(screen.queryByText("api-7d9f")).toBeNull();
+  });
+
+  it("dashboard log lines show a level dot", () => {
+    draw([
+      logLine(1, "boom", { labels: { app: "api", detected_level: "error" } }),
+      logLine(2, "level=warn msg=slow"),
+      logLine(3, "GET /items 200"),
+    ]);
+    const tones = screen.getAllByRole("listitem").map((i) => i.querySelector("[data-tone]")?.getAttribute("data-tone"));
+    expect(tones).toEqual(["info", "warn", "error"]);
+  });
+
+  it("a line from another day shows its date", () => {
+    const now = new Date(2026, 10, 26, 9, 30).getTime();
+    const at = (d: Date) => `${d.getTime()}000000`;
+    expect(logTime(at(new Date(2026, 10, 24, 12, 4, 48, 882)), now)).toBe("24 Nov 12:04:48.882");
+    expect(logTime(at(new Date(2026, 10, 26, 0, 0, 1, 5)), now)).toBe("00:00:01.005");
+    expect(logTime(at(new Date(2026, 0, 3, 7, 8, 9, 10)), now)).toBe("3 Jan 07:08:09.010");
+    expect(logTime(at(new Date(2025, 10, 26, 9, 0)), now)).toBe("26 Nov 09:00:00.000");
+  });
+
+  it("a narrow panel stacks time over the text", () => {
+    vi.restoreAllMocks();
+    fakeBox(300, 400);
+    draw([logLine(1, "first", { labels: { k8s_pod_name: "a" } }), logLine(2, "second", { labels: { k8s_pod_name: "b" } })], { wrap: false });
+    const items = screen.getAllByRole("listitem");
+    expect(items.every((i) => i.getAttribute("data-narrow") === "true")).toBe(true);
+    // Measured like wrapped lines: no fixed row height.
+    expect(items.every((i) => i.style.height === "")).toBe(true);
+    cleanup();
+    vi.restoreAllMocks();
+    fakeBox(300, 800);
+    draw([logLine(1, "first")], { wrap: false });
+    expect(screen.getByRole("listitem").hasAttribute("data-narrow")).toBe(false);
+  });
+
+  it("the level text filter skips Loki's query logs", () => {
+    expect(SKIP_LOKI_QUERY_LOGS).toBe('!~ "query_hash=|query_type=|caller=roundtrip.go|get or create table"');
+    expect(ERROR_LEVELS).toBe("(?i)(error|err|fatal|critical|crit)");
+    expect(ERROR_TEXT).toBe('|~ `(?i)\\b(level|lvl|severity)"?\\s*[=:]\\s*"?(error|err|fatal|critical|crit)\\b`');
+    expect(WARN_TEXT).toBe('|~ `(?i)\\b(level|lvl|severity)"?\\s*[=:]\\s*"?(warn|warning)\\b`');
+    // The RegExp equivalents of the LogQL line filters (Go's `(?i)` is JavaScript's `i` flag).
+    const skip = new RegExp(SKIP_LOKI_QUERY_LOGS.slice(4, -1));
+    const re = (filter: string) => new RegExp(filter.slice(4, -1).replace("(?i)", ""), "i");
+    const errors = (line: string) => !skip.test(line) && re(ERROR_TEXT).test(line);
+    const warnings = (line: string) => !skip.test(line) && re(WARN_TEXT).test(line);
+    expect(errors("level=error msg=boom")).toBe(true);
+    expect(errors('{"level": "error", "msg": "boom"}')).toBe(true);
+    expect(errors("severity: CRITICAL disk full")).toBe(true);
+    expect(errors('level=info caller=engine.go msg="executing query" query="{level=\\"error\\"}" query_hash=123')).toBe(false);
+    expect(errors('level=info msg="error budget at 3%"')).toBe(false);
+    expect(errors("level=errors")).toBe(false);
+    expect(warnings("level=warn msg=slow")).toBe(true);
+    expect(warnings('level=info query_type=filter msg="level=warn"')).toBe(false);
+    // An app line that only mentions a query stays.
+    expect(skip.test('level=info msg="served" query="/items?page=2"')).toBe(false);
+    // Loki's own lines about the label reads it serves carry neither query_hash= nor query_type=.
+    const labels = 'level=info ts=2026-11-30T09:12:01.123Z caller=roundtrip.go:415 org_id=fake msg="executing query" type=labels label=k8s_namespace_name length=1h0m0s query={level="error"}';
+    expect(skip.test(labels)).toBe(true);
+    expect(errors(labels)).toBe(false);
+    expect(skip.test('level=info msg="executing query" db=orders')).toBe(false);
   });
 });

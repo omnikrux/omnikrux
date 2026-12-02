@@ -7,7 +7,11 @@
 // A link to a panel (`panel`) scrolls to it and flashes it; `editAlert` opens edit mode on that
 // panel's Alert tab. A panel's alert badge and its Alert tab open the rule on the Alerts page.
 // In edit mode the title is a field (Rename… opens edit mode there) and the workspace tab follows
-// it; Undo and Ctrl+Z (outside text fields) step back through the session's changes.
+// it; Undo and Ctrl+Z (outside text fields) step back through the session's changes. A saved copy
+// of a ready-made view whose view changed since offers the newer version (`ReadyUpdateNote`): one
+// draft edit, which Undo or Discard takes back, and whose save tells the server which version it took.
+// When every panel that ran answered unreachable, one banner says so above the panels (which then
+// name only their state) and auto-refresh waits until Try again, a new range or value, or an answer.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
@@ -21,7 +25,7 @@ import { focusMainFrom } from "../../focus";
 import type { MonitoringPageProps } from "../../MonitoringApp";
 import { Gone, keyboardIsFree } from "../../pages/Gone";
 import { MONITORING_HOME, type MonitoringView } from "../../shell/tabState";
-import { refreshAfterDashboardChange, useDashboard, useReadyMade, type DashboardOut, type DashboardRequestError } from "../api";
+import { refreshAfterDashboardChange, useDashboard, useReadyMade, useReadyUpdate, type DashboardOut, type DashboardRequestError, type ReadyUpdateSave } from "../api";
 import { focusHeadingOnArrival, forgetArrival, openMade, peekArrival, useCopyToEdit } from "../create/arrival";
 import { CopyDashboardDialog } from "../create/CopyDashboardDialog";
 import { DeleteDashboardDialog } from "../create/DeleteDashboardDialog";
@@ -32,7 +36,8 @@ import { VariablesDialog } from "../editor/VariablesDialog";
 import { DashboardGrid, type GridControls } from "../grid/DashboardGrid";
 import { usePrefersReducedMotion } from "../motion";
 import { DiscardDialog, EditControls, EditingPill, EditNotice, RemovedNote } from "../editor/EditBar";
-import { canUndo, changedPanelIds, hasUnsavedWork, isDraftEdit, JSON_FIRST, type EditorAction, type EditorState } from "../editor/editorState";
+import { canUndo, changedPanelIds, hasUnsavedWork, isDraftEdit, JSON_FIRST, reservedIds, type EditingState, type EditorAction, type EditorState } from "../editor/editorState";
+import { sameJson } from "../sameJson";
 import { SaveConflict } from "../editor/SaveConflict";
 import { editSessions, JSON_SAVE_REFUSED, useDashboardEditor } from "../editor/useDashboardEditor";
 import { DraftBanner, DraftsOffNotice, EditedElsewhere } from "../drafts/DraftBanner";
@@ -47,6 +52,7 @@ import { UPDATE_REFUSED, UpdateFromSourceDialog, updatedWords } from "../../tran
 import e from "../editor/EditBar.module.css";
 import { DashboardHeader, type DashboardTab, type MenuAction } from "./DashboardHeader";
 import { pageLetter } from "./keys";
+import { laterDigest, READY_REMOVED, ReadyUpdateNote, rememberLater, SAVE_FIRST } from "./ReadyUpdateNote";
 import { RefreshControl } from "./RefreshControl";
 import { TimeRangePicker } from "./TimeRangePicker";
 import { PROJECTS_VAR, useDashboardContext, usePanelStatus, type DashboardViewState, type PanelStatusStore } from "./useDashboardContext";
@@ -65,10 +71,14 @@ function UpdatedLine({ status }: { status: PanelStatusStore }) {
   return <p className={s.updated} data-updating={updating || undefined}>{text}</p>;
 }
 
-/** Under a ready-made view's header: where it comes from, and what its project's Prometheus lacks. */
-function ReadyNote({ dashboard }: { dashboard: DashboardOut }) {
+/**
+ * Under a ready-made view's header: where it comes from, and what its project's Prometheus lacks.
+ * `quiet`: no source answers, and the banner says so once; the notes (read from the same gone
+ * tools, often in the same words) wait until a source answers again.
+ */
+function ReadyNote({ dashboard, quiet }: { dashboard: DashboardOut; quiet: boolean }) {
   const ready = useReadyMade(dashboard.owner_id);
-  const notes = ready.data?.find((r) => r.id === dashboard.id)?.notes ?? [];
+  const notes = quiet ? [] : (ready.data?.find((r) => r.id === dashboard.id)?.notes ?? []);
   const tool = dashboard.id.endsWith(":logs") ? "Loki" : "Prometheus";
   return (
     <div className={s.readyNote}>
@@ -101,6 +111,30 @@ function RereadNotice({ failed, buttonRef }: { failed: RereadFailure; buttonRef:
   );
 }
 
+/** Said once when no source of the dashboard answers (D-d); each panel then names only its state. */
+export const SOURCES_DOWN = "No source of this dashboard answers, so its panels can't be read.";
+
+/**
+ * Above the panels while every panel that ran answered unreachable: why (the first panel's words),
+ * and Try again, which runs every panel and keeps the keyboard. Auto-refresh waits meanwhile.
+ */
+function SourcesDownBanner({ problem, onRetry, buttonRef }: { problem: string; onRetry(): void; buttonRef: RefObject<HTMLButtonElement | null> }) {
+  return (
+    <div className={s.sourcesDown} role="alert" data-sources-down="">
+      <div className={s.sourcesDownText}>
+        <p className={s.sourcesDownLine}>{SOURCES_DOWN}</p>
+        {problem && <p className={s.sourcesDownReason}>{problem}</p>}
+      </div>
+      <button ref={buttonRef} type="button" className={s.retry} onClick={onRetry}>Try again</button>
+    </div>
+  );
+}
+
+/** The ready-made update this session applied (see `readyApplied`). */
+type ReadyApplied = { before: DashboardSpec; save: ReadyUpdateSave; kept: boolean };
+/** Whether the applied update is still in the draft `st`. */
+const inDraft = (st: EditingState, applied: ReadyApplied) => applied.kept || st.past.includes(applied.before);
+
 /** Under the title field when it can't stay as typed. */
 const TITLE_BLANK ="Give the dashboard a title.";
 /** How long the note about a removed panel stays (the next edit takes it away sooner). */
@@ -116,9 +150,21 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const ready = dashboard.ready_made;
   const editButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
+  /**
+   * The ready-made update this session applied: the draft it replaced, and what its save sends.
+   * It stands while that draft is still among undo's steps, and for good (`kept`) once later steps
+   * pushed it out of them (Undo can't reach it any more). Undo past it, or Discard, takes it back.
+   */
+  const [readyApplied, setReadyApplied] = useState<ReadyApplied | null>(null);
+  const readyAppliedRef = useRef(readyApplied);
+  readyAppliedRef.current = readyApplied;
   // A save's cluster reviews open over the saved dashboard; the keyboard comes back to Edit after.
   const editor = useDashboardEditor(dashboard.id, tabId, {
     reviewFocus: (stillEditing) => (stillEditing ? saveButton.current : editButton.current),
+    readyFor: (st) => {
+      const applied = readyAppliedRef.current;
+      return applied !== null && inDraft(st, applied) ? applied.save : null;
+    },
   });
   const editing = editor.state.mode === "edit" ? editor.state : null;
   // In edit mode the page shows the draft; the saved document otherwise.
@@ -501,6 +547,75 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     (page.current?.querySelector<HTMLElement>("[data-add-tile]") ?? saveButton.current)?.focus();
   }, [isEditing]);
 
+  // A saved copy of a ready-made view: its newer version, asked for only for such a copy (the route
+  // reads the project's tools), per saved version (a save asks again and shows nothing older meanwhile).
+  const readyUpdate = useReadyUpdate(dashboard.id, dashboard.version, !ready && !!dashboard.ready_copy_of);
+  const newer = readyUpdate.data ?? null;
+  /** The view version this viewer said "Not now" to (remembered in this browser when it can be). */
+  const [later, setLater] = useState(() => laterDigest(dashboard.id));
+  const updateApplied = editing !== null && readyApplied !== null && inDraft(editing, readyApplied);
+  useEffect(() => { if (!editing && readyApplied) setReadyApplied(null); }, [editing, readyApplied]);
+  // The update's step left undo's steps: Undo went past it (the draft is what it replaced), or the
+  // step limit pushed it out, and then it stays in the draft until Discard.
+  useLayoutEffect(() => {
+    if (!editing || !readyApplied || readyApplied.kept || editing.past.includes(readyApplied.before)) return;
+    setReadyApplied(sameJson(editing.draft, readyApplied.before) ? null : { ...readyApplied, kept: true });
+  }, [editing, readyApplied]);
+  const [updateRefused, setUpdateRefused] = useState<string | null>(null);
+  const draftWork = editing !== null && hasUnsavedWork(editing);
+  useEffect(() => { if (!draftWork) setUpdateRefused(null); }, [draftWork]);
+  const readyNote = useRef<HTMLDivElement>(null);
+  const [toReadyNote, setToReadyNote] = useState(0);
+  // After the update the note says what to do next and takes the keyboard (after edit mode's own landing).
+  useLayoutEffect(() => { if (toReadyNote > 0) readyNote.current?.focus(); }, [toReadyNote]);
+  /**
+   * Update to the newer version: edit mode if needed, then one draft edit with the merged document.
+   * Refused while the JSON text doesn't apply, or the draft differs from the saved dashboard (the
+   * update was merged into the saved one: applying it would drop those changes).
+   */
+  const updateToNewer = () => {
+    if (!newer) return;
+    const st = flushJson.current?.() ?? editor.state;
+    if (st.mode === "edit" && st.jsonText !== null) return setUpdateRefused(JSON_FIRST);
+    if (st.mode === "edit" && !sameJson(st.draft, dashboard.spec)) return setUpdateRefused(SAVE_FIRST);
+    if (st.mode !== "edit" && (askForDraft() || !startEditing(null))) return;
+    let before = null as DashboardSpec | null;
+    let clean = true;
+    const next = editor.dispatch({
+      type: "setDashboard",
+      update: (d) => {
+        before = d;
+        clean = sameJson(d, dashboard.spec);
+        return clean ? newer.document : d;
+      },
+    });
+    if (!clean) return setUpdateRefused(SAVE_FIRST);
+    if (next.mode !== "edit" || before === null || next.draft === before) return;
+    setUpdateRefused(null);
+    setReadyApplied({ before, save: { digest: newer.digest, panels: newer.panels }, kept: false });
+    setToReadyNote((n) => n + 1);
+  };
+  /** Not now: hidden for this version of the view; the keyboard goes to the title. */
+  const notNow = () => {
+    if (!newer) return;
+    rememberLater(dashboard.id, newer.digest);
+    setLater(newer.digest);
+    title.current?.focus({ preventScroll: true });
+  };
+  // While no source answers the offer waits (the update's check couldn't read the tools either);
+  // an update already in the draft still says what to do next (G17).
+  const readyNoteShown = newer !== null && (updateApplied || (later !== newer.digest && ctx.sourcesDown === null));
+  // The view's panel map names ids that stand for its panels here: no new panel takes one.
+  const editingNow = editing !== null;
+  useEffect(() => {
+    if (!editingNow || !newer) return;
+    const ids = [...Object.keys(newer.panels), ...Object.values(newer.panels)].filter((id) => id !== READY_REMOVED);
+    editor.dispatch({ type: "reserve", ids });
+    // The dispatch is stable for this dashboard and tab.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingNow, newer]);
+  const reserved = editing ? reservedIds(editing) : [];
+
   // A save says so for a few seconds.
   const [saved, setSaved] = useState<string | null>(null);
   const lastSaved = editor.lastSaved;
@@ -605,6 +720,24 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     if (wasFailed.current !== failed && focusLost()) title.current?.focus({ preventScroll: true });
     wasFailed.current = failed;
   }, [failed]);
+  // No source answered and then one did: the banner's Try again went with it, and the keyboard
+  // goes to the title rather than <body>. The other way round (the last source stopped answering
+  // while the keyboard was on a panel's own Try again, which went with its box): the banner's.
+  const downRetry = useRef<HTMLButtonElement>(null);
+  const down = ctx.sourcesDown !== null;
+  const wasDown = useRef(down);
+  useLayoutEffect(() => {
+    if (wasDown.current && !down && focusLost()) title.current?.focus({ preventScroll: true });
+    if (!wasDown.current && down && focusLost()) (downRetry.current ?? title.current)?.focus({ preventScroll: true });
+    wasDown.current = down;
+  }, [down]);
+  // The ready-made update's offer went while the keyboard was in it (no source answers now, so it
+  // waits): the keyboard goes to the banner's Try again, else the title, never <body>.
+  const wasNoteShown = useRef(readyNoteShown);
+  useLayoutEffect(() => {
+    if (wasNoteShown.current && !readyNoteShown && focusLost()) (downRetry.current ?? title.current)?.focus({ preventScroll: true });
+    wasNoteShown.current = readyNoteShown;
+  }, [readyNoteShown]);
   // The same for the dashboard's own re-read: its Try again went with the notice.
   const rereadRetry = useRef<HTMLButtonElement>(null);
   const rereadFailed = reread !== null;
@@ -744,7 +877,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     { label: "Rename…", onSelect: rename },
     copyAction,
     exportAction,
-    ...(ownerName ? [{ label: `Import into ${ownerName}…`, onSelect: () => openInNewTab({ page: "import", target: { kind: dashboard.owner_kind, id: dashboard.owner_id } }) }] : []),
+    ...(ownerName ? [{ label: `Import a dashboard into ${ownerName}…`, onSelect: () => openInNewTab({ page: "import", target: { kind: dashboard.owner_kind, id: dashboard.owner_id } }) }] : []),
     ...(origin ? [{ label: "Update from source…", onSelect: askUpdate }] : []),
     { label: "Delete dashboard…", danger: true, onSelect: () => setAsking("delete") },
   ];
@@ -777,7 +910,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         ownerName={dashboard.owner_name || ctx.ownerName} onOwner={openOwner} readyMade={ready}
         tabs={tabs} tab={tab} tabIds={tabIds} onTab={selectTab} tabRefs={tabRefs}
         timeControl={<TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton} />}
-        refreshControl={<RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} onRefresh={refreshNow} buttonRef={refreshButton}
+        refreshControl={<RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
           onChange={(r: RefreshSpec) => replace({ refresh: r })} />}
         editRef={editButton} onEdit={copyToEdit.busy ? undefined : edit} moreRef={moreButton} actions={actions}
         badge={editing ? <EditingPill /> : undefined}
@@ -793,6 +926,11 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
               variables={{ onOpen: openVariables, buttonRef: variablesButton }} />
           : undefined} />
       {reread && <RereadNotice failed={reread} buttonRef={rereadRetry} />}
+      {ctx.sourcesDown && <SourcesDownBanner problem={ctx.sourcesDown.problem} onRetry={ctx.refreshNow} buttonRef={downRetry} />}
+      {readyNoteShown && newer && (
+        <ReadyUpdateNote title={newer.title} applied={updateApplied} refused={updateRefused}
+          onUpdate={updateToNewer} onLater={notNow} noteRef={readyNote} />
+      )}
       {editing && !editor.draftsWork && <DraftsOffNotice />}
       {!editing && elsewhere && <EditedElsewhere buttonRef={goElsewhere} onGo={goToEditingTab} />}
       <p className={s.arrived} role="status">{editing ? arrivedWords : ""}</p>
@@ -826,7 +964,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       )}
       {searching && editing && (
         <AddPanelSearch suggestions={suggestions} owner={ctx.owner} ownerName={ctx.ownerName || dashboard.owner_name} ownerKind={dashboard.owner_kind}
-          vars={ctx.vars} range={ctx.range} draft={editing.draft} refused={refused}
+          vars={ctx.vars} range={ctx.range} draft={editing.draft} reserved={reserved} refused={refused}
           onAdd={addFromSearch} onEmpty={emptyFromSearch} onClose={() => setSearching(false)} restoreFocusTo={searchOpener} />
       )}
       {askVariables && editing && (
@@ -839,7 +977,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       )}
       <UpdatedLine status={ctx.status} />
       {!ready && <OriginLine dashboardId={dashboard.id} />}
-      {ready && <ReadyNote dashboard={dashboard} />}
+      {ready && <ReadyNote dashboard={dashboard} quiet={ctx.sourcesDown !== null} />}
       <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} className={s.content}>
         {tab === "dashboard" && ctx.ownerFailure && (
           <div className={s.ownerFailure} role="alert">
@@ -863,12 +1001,12 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
               onOpenProject={(p, e) => openPage({ page: "project", id: p.id }, e)} />
             <RailLayout rail={editing && railShown ? (
               <SuggestionsRail suggestions={suggestions} ownerName={ctx.ownerName || dashboard.owner_name}
-                ownerKind={dashboard.owner_kind} draft={editing.draft}
+                ownerKind={dashboard.owner_kind} draft={editing.draft} reserved={reserved}
                 onAdd={addFromRail} onClose={hideSuggestions} onEscape={toAddPanel}
                 focusRequest={railFocus} onFocused={() => setRailFocus(null)} />
             ) : null}>
             <DashboardGrid dashboardId={dashboard.id} panels={spec.panels} owner={ctx.owner} ownerName={ctx.ownerName}
-              vars={ctx.vars} range={ctx.range} waiting={ctx.waiting} blocked={ctx.blocked} refreshSeq={ctx.refreshSeq} status={ctx.status}
+              vars={ctx.vars} range={ctx.range} waiting={ctx.waiting} blocked={ctx.blocked} blockedDown={ctx.blockedDown} refreshSeq={ctx.refreshSeq} status={ctx.status}
               editor={editing ? {
                 state: editing, dispatch: editor.dispatch, ownerKind: dashboard.owner_kind, onLeave: () => saveButton.current?.focus(),
                 saveProblems, openRule, onRemoved,

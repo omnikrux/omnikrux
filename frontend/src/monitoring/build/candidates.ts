@@ -14,6 +14,8 @@ export type Candidate = {
   unit: Unit;
   legend: string;
   options?: Record<string, unknown>;
+  /** The added panel's description: what it leaves out, when it leaves lines out. */
+  description?: string;
 };
 
 /** The keys of the candidates the panels already hold (same type, same query). */
@@ -36,6 +38,7 @@ export function candidatePanel(c: Candidate, id: string, ownerKind: OwnerKind): 
   return {
     ...rest,
     title: c.title,
+    ...(c.description ? { description: c.description } : {}),
     queries: [
       {
         ref: "A",

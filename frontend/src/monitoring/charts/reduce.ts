@@ -38,17 +38,28 @@ export interface TableData {
 }
 
 export const PROJECT_COLUMN = "Project";
+/** A one-query table's value column when its legend doesn't name it (and what a saved sort on it says). */
+export const VALUE_COLUMN = "Value";
 
-/** The shown queries' refs and the names of their value columns. */
+/**
+ * The shown queries' refs and the names of their value columns: none when the panel hides its
+ * value column (`valueColumn` false), else a query's legend, or its ref. One query's column is
+ * `Value` unless its legend is plain words (a `{{label}}` template names series, not a column).
+ */
 export function valueColumns(panel: TablePanel): { refs: string[]; names: string[] } {
   const queries = panel.queries.filter((q) => !q.hidden);
-  if (queries.length <= 1) return { refs: [queries[0]?.ref ?? "A"], names: ["Value"] };
-  return { refs: queries.map((q) => q.ref), names: queries.map((q) => q.legend.trim() || q.ref) };
+  const refs = queries.length <= 1 ? [queries[0]?.ref ?? "A"] : queries.map((q) => q.ref);
+  if (panel.options.valueColumn === false) return { refs, names: [] };
+  if (queries.length <= 1) {
+    const legend = queries[0]?.legend.trim() ?? "";
+    return { refs, names: [legend !== "" && !legend.includes("{{") ? legend : VALUE_COLUMN] };
+  }
+  return { refs, names: queries.map((q) => q.legend.trim() || q.ref) };
 }
 
 /**
- * One row per label set (and project), one value column per shown query. A query's column is
- * named by its legend or its ref (`Value` when there is only one), and holds the series' last value.
+ * One row per label set (and project), one value column per shown query (none when the panel
+ * hides it). A query's column holds the series' last value.
  */
 export function tableRows(series: ChartSeries[], panel: TablePanel): TableData {
   const group = series.some((s) => s.projectName !== null);
@@ -79,11 +90,11 @@ export function tableRows(series: ChartSeries[], panel: TablePanel): TableData {
       const cells: (string | number | null)[] = [];
       if (group) cells.push(s.projectName ?? "");
       for (const l of shown) cells.push(s.labels[l] ?? "");
-      for (let i = 0; i < refs.length; i++) cells.push(null);
+      for (let i = 0; i < names.length; i++) cells.push(null);
       row = { key, cells };
       rows.set(key, row);
     }
-    row.cells[(group ? 1 : 0) + shown.length + slot] = reduceSeries(s.points, "last");
+    if (names.length > 0) row.cells[(group ? 1 : 0) + shown.length + slot] = reduceSeries(s.points, "last");
   }
   return { columns: [...(group ? [PROJECT_COLUMN] : []), ...shown, ...names], rows: [...rows.values()] };
 }
