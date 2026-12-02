@@ -46,7 +46,7 @@ async def test_apps_register_and_their_paths_go_through_the_hub(tmp_path, fake_a
             ("kubernetes", "running"),
             ("monitoring", "running"),
         ]
-        assert body["available"] == []
+        assert body["available"] == [{"id": "calendar", "title": "Calendar"}]
 
         status, clusters = await get(f"{s.public}/api/clusters")
         assert status == 200 and len(clusters) == 1
@@ -77,7 +77,10 @@ async def test_only_kubernetes_lists_monitoring_as_available(tmp_path):
     async with split(tmp_path, apps=("kubernetes",)) as s:
         status, body = await get(f"{s.public}/api/hub/apps")
         assert [a["id"] for a in body["apps"]] == ["kubernetes"]
-        assert body["available"] == [{"id": "monitoring", "title": "Monitoring"}]
+        assert body["available"] == [
+            {"id": "monitoring", "title": "Monitoring"},
+            {"id": "calendar", "title": "Calendar"},
+        ]
         status, answer = await get(f"{s.public}/apps/monitoring/entry.js")
         assert status == 404 and answer["detail"]["code"] == "app_not_installed"
 
@@ -116,7 +119,10 @@ async def test_an_app_that_stops_answering_reads_503_and_can_be_removed(tmp_path
             ("app_remove", "monitoring")
         ]
         _, body = await get(f"{s.public}/api/hub/apps")
-        assert body["available"] == [{"id": "monitoring", "title": "Monitoring"}]
+        assert body["available"] == [
+            {"id": "monitoring", "title": "Monitoring"},
+            {"id": "calendar", "title": "Calendar"},
+        ]
 
         # The next heartbeat brings it back without restarting the hub.
         beat = heartbeat("monitoring", s.apps["monitoring"], prefixes=["/api/monitoring"])
