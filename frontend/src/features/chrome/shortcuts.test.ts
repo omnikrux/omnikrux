@@ -111,7 +111,7 @@ describe("shortcut registry", () => {
   });
 
   it("the apps label lists Monitoring", () => {
-    expect(SHORTCUTS.find((s) => s.id === "apps")?.label).toBe("Switch app (Kubernetes 1, Monitoring 2, Audit 8, Settings 9)");
+    expect(SHORTCUTS.find((s) => s.id === "apps")?.label).toBe("Switch app (Kubernetes 1, Monitoring 2, Calendar 4, Audit 8, Settings 9)");
   });
 
   it("help shows the Monitoring group only in Monitoring", () => {
