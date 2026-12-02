@@ -1448,7 +1448,10 @@ def _added_query(panel: dict, rule: RuleRecord) -> dict | None:
         return None
     for query in queries:
         if isinstance(query, dict) and query.get("ref") == added.get("ref"):
-            same = (query.get("source"), query.get("expr")) == (added.get("source"), added.get("expr"))
+            same = (query.get("source"), query.get("expr")) == (
+                added.get("source"),
+                added.get("expr"),
+            )
             return query if same else None
     return None
 
