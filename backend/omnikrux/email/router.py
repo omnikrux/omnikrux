@@ -14,7 +14,15 @@ from sqlalchemy import delete, func, select
 from omnikrux.audit.store import AuditUnavailable, actor_of
 from omnikrux.email import audit, compose, mail, templates
 from omnikrux.email.accounts import AccountProblem
-from omnikrux.email.models import FolderRow, HeaderRow, SignatureRow, TemplateRow, utc
+from omnikrux.email.jobs import TimeInPast
+from omnikrux.email.models import (
+    FolderRow,
+    HeaderRow,
+    JobRow,
+    SignatureRow,
+    TemplateRow,
+    utc,
+)
 from omnikrux.email.providers import Folder, ProviderError, Query
 from omnikrux.email.search import parse_query
 from omnikrux.email.send import NoRecipient, send_draft
@@ -578,4 +586,111 @@ async def remove_template(template_id: int, request: Request) -> Response:
         await session.execute(delete(TemplateRow).where(TemplateRow.id == template_id))
 
     await change_template(request, "template_remove", row.name, drop)
+    return Response(status_code=204)
+
+
+class SnoozeIn(BaseModel):
+    account_id: str
+    message_ids: list[str]
+    until: datetime
+    tz: str
+
+
+class ScheduleIn(BaseModel):
+    account_id: str
+    draft_id: str
+    due_at: datetime
+    tz: str
+
+
+def in_past() -> HTTPException:
+    return fail(422, "time_in_past", "Pick a time in the future.")
+
+
+@router.post("/snooze")
+async def snooze(body: SnoozeIn, request: Request) -> dict:
+    await address_of(request, body.account_id)
+    try:
+        count = await request.app.state.jobs.snooze(
+            body.account_id, body.message_ids, body.until, body.tz
+        )
+    except TimeInPast:
+        raise in_past() from None
+    return {"snoozed": count}
+
+
+@router.delete("/snooze/{job_id}", status_code=204)
+async def unsnooze(job_id: int, request: Request) -> Response:
+    await request.app.state.jobs.unsnooze(job_id)
+    return Response(status_code=204)
+
+
+@router.post("/scheduled")
+async def schedule(body: ScheduleIn, request: Request) -> dict:
+    await address_of(request, body.account_id)
+    try:
+        job_id = await request.app.state.jobs.schedule(
+            body.account_id, body.draft_id, body.due_at, body.tz
+        )
+    except TimeInPast:
+        raise in_past() from None
+    return {"id": job_id}
+
+
+@router.get("/scheduled")
+async def scheduled(request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        rows = (
+            await session.scalars(
+                select(JobRow)
+                .where(
+                    JobRow.kind == "send_later", JobRow.state.in_(("pending", "running", "missed"))
+                )
+                .order_by(JobRow.due_at)
+            )
+        ).all()
+        subjects = {}
+        for row in rows:
+            found = await session.scalars(
+                select(HeaderRow.subject).where(
+                    HeaderRow.account_id == row.account_id, HeaderRow.message_id == row.message_id
+                )
+            )
+            subjects[row.id] = found.first() or ""
+    return {
+        "jobs": [
+            {
+                "id": r.id,
+                "account_id": r.account_id,
+                "draft_id": r.message_id,
+                "due_at": iso(r.due_at.replace(tzinfo=UTC)),
+                "tz": r.tz,
+                "state": "missed" if r.state == "missed" else "pending",
+                "subject": subjects[r.id],
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.post("/scheduled/{job_id}/send-now", status_code=204)
+async def send_now(job_id: int, request: Request) -> Response:
+    try:
+        await request.app.state.jobs.send_now(job_id)
+    except NoRecipient:
+        raise fail(422, "no_recipient", "Add at least one recipient before sending.") from None
+    except AuditUnavailable:
+        raise fail(
+            503,
+            "audit_unavailable",
+            "Not sent: OmniKrux could not write the audit record. Your draft is kept.",
+        ) from None
+    except MailSendError as error:
+        raise fail(413 if error.code == "too_large" else 502, error.code, error.message) from None
+    return Response(status_code=204)
+
+
+@router.delete("/scheduled/{job_id}", status_code=204)
+async def discard(job_id: int, request: Request) -> Response:
+    await request.app.state.jobs.discard(job_id)
     return Response(status_code=204)

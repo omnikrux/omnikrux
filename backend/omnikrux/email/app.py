@@ -76,6 +76,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from omnikrux.email.accounts import HubAccounts
+        from omnikrux.email.jobs import Jobs
         from omnikrux.email.sync import Sync
 
         engine = make_engine(settings.db_url)
@@ -89,13 +90,30 @@ def create_app(
         app.state.endpoints = endpoints
         app.state.now = now
         app.state.sync = Sync(app.state.sessionmaker, app.state.accounts, endpoints, now=now)
-        app.state.forgetters = [app.state.sync.forget]
         app.state.background = set()
+        app.state.jobs = Jobs(app.state)
+
+        async def forget_jobs(account_id: str) -> None:
+            count = await app.state.jobs.forget(account_id)
+            if count:
+                plural = "s" if count != 1 else ""
+                task = asyncio.create_task(
+                    app.state.accounts.notify(
+                        f"Removed with the account: {count} scheduled mail{plural}", link=None
+                    )
+                )
+                app.state.background.add(task)
+                task.add_done_callback(app.state.background.discard)
+
+        # the jobs are counted before the sync forgets (and deletes) them
+        app.state.forgetters = [forget_jobs, app.state.sync.forget]
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 await app.state.sync.start()
+                await app.state.jobs.start()
                 yield
         finally:
+            await app.state.jobs.close()
             await app.state.sync.close()
             for task in list(app.state.background):
                 task.cancel()
