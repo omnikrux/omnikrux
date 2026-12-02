@@ -1,0 +1,146 @@
+"""Sending one mail through a lent account: Graph, Gmail, SMTP."""
+
+import base64
+import json
+import smtplib
+from email.message import EmailMessage
+from email.utils import make_msgid
+
+import httpx
+import pytest
+
+from omnikrux.mailsend import MailEndpoints, MailSendError, SentMail, refused, send_mail
+from tests.monitoring.fake_receivers import serve_fake_smtp
+
+ENDPOINTS = MailEndpoints(graph="https://graph.test/v1.0", gmail="https://gmail.test/gmail/v1")
+
+
+def _message() -> EmailMessage:
+    message = EmailMessage()
+    message["From"] = "ana@example.com"
+    message["To"] = "bob@example.com"
+    message["Subject"] = "Hello"
+    message["Message-ID"] = make_msgid(domain="example.com")
+    message.set_content("Hi Bob")
+    return message
+
+
+def _oauth(provider: str) -> dict:
+    return {
+        "kind": "oauth",
+        "provider": provider,
+        "access_token": "at-1",
+        "expires_at": "2026-12-02T14:32:10Z",
+        "address": "ana@example.com",
+    }
+
+
+def _client(answer) -> tuple[httpx.AsyncClient, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return answer(request)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handle)), seen
+
+
+async def test_microsoft_graph():
+    http, seen = _client(lambda request: httpx.Response(202))
+    message = _message()
+    sent = await send_mail(_oauth("microsoft"), message, http=http, endpoints=ENDPOINTS)
+    assert sent == SentMail(None)
+    (request,) = seen
+    assert str(request.url) == "https://graph.test/v1.0/me/sendMail"
+    assert request.headers["content-type"] == "text/plain"
+    assert request.headers["authorization"] == "Bearer at-1"
+    mime = base64.b64decode(request.content)
+    assert message["Message-ID"].encode() in mime and b"Hi Bob" in mime
+
+
+async def test_gmail():
+    http, seen = _client(lambda request: httpx.Response(200, json={"id": "18c1", "threadId": "t"}))
+    sent = await send_mail(_oauth("google"), _message(), http=http, endpoints=ENDPOINTS)
+    assert sent == SentMail("18c1")
+    (request,) = seen
+    assert str(request.url) == "https://gmail.test/gmail/v1/users/me/messages/send"
+    raw = json.loads(request.content)["raw"]
+    assert b"Subject: Hello" in base64.urlsafe_b64decode(raw)
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [(401, "auth_failed"), (403, "auth_failed"), (413, "too_large"), (503, "unreachable")],
+)
+async def test_api_errors(status, code):
+    http, _ = _client(lambda request: httpx.Response(status))
+    with pytest.raises(MailSendError) as caught:
+        await send_mail(_oauth("microsoft"), _message(), http=http, endpoints=ENDPOINTS)
+    assert caught.value.code == code
+
+
+async def test_api_rejection_scrubbed():
+    body = {"error": {"code": "ErrorInvalidRecipients", "message": "Bad recipient bob@x.com."}}
+    http, _ = _client(lambda request: httpx.Response(400, json=body))
+    with pytest.raises(MailSendError) as caught:
+        await send_mail(_oauth("microsoft"), _message(), http=http, endpoints=ENDPOINTS)
+    assert caught.value.code == "rejected"
+    assert "bob@x.com" not in caught.value.message
+    assert caught.value.message == "Microsoft refused the mail (400: Bad recipient (address))."
+
+
+def _password(port: int) -> dict:
+    return {
+        "kind": "password",
+        "provider": "imap",
+        "address": "ana@example.com",
+        "username": "user",
+        "password": "password",
+        "imap": {"host": "127.0.0.1", "port": 1, "security": "none"},
+        "smtp": {"host": "127.0.0.1", "port": port, "security": "none"},
+    }
+
+
+async def test_smtp_sends_with_login():
+    async with serve_fake_smtp() as smtp:
+        smtp.require_auth = True
+        message = _message()
+        sent = await send_mail(_password(smtp.port), message)
+    assert sent.provider_id == message["Message-ID"]
+    (mail,) = smtp.messages
+    assert mail.recipients == ["bob@example.com"]
+    assert message["Message-ID"].encode() in mail.data
+
+
+async def test_smtp_wrong_password():
+    async with serve_fake_smtp() as smtp:
+        smtp.reject_auth = True
+        with pytest.raises(MailSendError) as caught:
+            await send_mail(_password(smtp.port), _message())
+    assert caught.value.code == "auth_failed"
+    assert caught.value.message == "The mail server refused the user name or password."
+
+
+async def test_smtp_rejection_scrubbed():
+    async with serve_fake_smtp() as smtp:
+        smtp.reject_rcpt = "unknown"
+        message = _message()
+        message.replace_header("To", "bob@x.com")
+        with pytest.raises(MailSendError) as caught:
+            await send_mail(_password(smtp.port), message)
+    assert caught.value.code == "rejected"
+    assert "bob@x.com" not in caught.value.message
+    assert caught.value.message.startswith("The mail server refused the mail: 550 5.1.1")
+
+
+def test_smtp_too_large():
+    assert refused(552, b"5.3.4 Message size exceeds fixed limit").code == "too_large"
+    error = smtplib.SMTPDataError(552, b"too big")
+    assert refused(error.smtp_code, error.smtp_error).code == "too_large"
+
+
+async def test_smtp_unreachable():
+    with pytest.raises(MailSendError) as caught:
+        await send_mail(_password(1), _message())
+    assert caught.value.code == "unreachable"
+    assert caught.value.message == "Couldn't reach the mail server at 127.0.0.1:1."
