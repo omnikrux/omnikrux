@@ -28,6 +28,9 @@ from omnikrux.monitoring.alerts.silences import delete_silences, matchers_text, 
 from omnikrux.monitoring.alerts.store import AlertStore
 from omnikrux.monitoring.dashboards.store import DashboardStore
 from omnikrux.monitoring.models import (
+    AlertRuleRow,
+    AlertTargetRow,
+    DashboardRow,
     GroupMemberRecord,
     GroupRecord,
     ProjectRecord,
@@ -56,6 +59,7 @@ from omnikrux.monitoring.projects.types import (
     ToolsStayRef,
     UnknownGroup,
     UnknownProject,
+    UseRef,
     review_token,
 )
 from omnikrux.monitoring.sources.store import NewSource, SourceStore
@@ -111,9 +115,15 @@ def _sealed[R: (ProjectDeleteReview, SourceDeleteReview, GroupDeleteReview)](rev
     return replace(review, token=review_token(fields))
 
 
-async def _name_free(session: AsyncSession, record, kind: str, name: str) -> None:
-    if await session.scalar(select(record.id).where(record.name == name)) is not None:
-        raise NameTaken(kind, name)
+async def _name_free(
+    session: AsyncSession, record, kind: str, name: str, but: str | None = None
+) -> None:
+    """NameTaken when another project (or group) has this name, whatever its case."""
+    # SQLite's lower() folds ASCII only, so the names are compared here (a few dozen rows).
+    rows = await session.execute(select(record.id, record.name))
+    taken = next((n for i, n in rows if n.casefold() == name.casefold() and i != but), None)
+    if taken is not None:
+        raise NameTaken(kind, taken)
 
 
 async def _flush(session: AsyncSession, kind: str, name: str) -> None:
@@ -121,6 +131,82 @@ async def _flush(session: AsyncSession, kind: str, name: str) -> None:
         await session.flush()
     except IntegrityError:
         raise NameTaken(kind, name) from None
+
+
+async def _reading(
+    session: AsyncSession, source_id: str, project_ids: list[str]
+) -> tuple[tuple[UseRef, ...], tuple[UseRef, ...]]:
+    """The dashboards and alert rules that stop getting data when the source goes. A dashboard
+    query names the source, or names none and reads its project's source of that type: then it
+    stops only where this is the project's one source of that type (a group dashboard: for any
+    member project). A rule's target falls back to another source of the type the same way
+    (`AlertSync.source_for`), so only targets in such projects are counted."""
+    source_type = await session.scalar(
+        select(SourceRecord.type).where(SourceRecord.id == source_id)
+    )
+    of_type: dict[str, int] = defaultdict(int)
+    for (project_id,) in await session.execute(
+        select(ProjectSourceRecord.project_id)
+        .join(SourceRecord, SourceRecord.id == ProjectSourceRecord.source_id)
+        .where(ProjectSourceRecord.project_id.in_(project_ids), SourceRecord.type == source_type)
+    ):
+        of_type[project_id] += 1
+    alone = {p for p in project_ids if of_type[p] == 1}
+    groups = set(
+        await session.scalars(
+            select(GroupMemberRecord.group_id).where(GroupMemberRecord.project_id.in_(list(alone)))
+        )
+    )
+    owners = {
+        **dict((await session.execute(select(ProjectRecord.id, ProjectRecord.name))).all()),
+        **dict((await session.execute(select(GroupRecord.id, GroupRecord.name))).all()),
+    }
+
+    def reads(row: DashboardRow) -> bool:
+        doc = json.loads(row.spec)
+        found = [v.get("source") for v in doc.get("variables", [])] + [
+            q.get("source") for p in doc.get("panels", []) for q in p.get("queries", [])
+        ]
+        by_type = (row.owner_kind == "project" and row.owner_id in alone) or (
+            row.owner_kind == "group" and row.owner_id in groups
+        )
+        return any(
+            isinstance(src, dict)
+            and (
+                src.get("id") == source_id
+                or (src.get("id") is None and src.get("type") == source_type and by_type)
+            )
+            for src in found
+        )
+
+    dashboards = [
+        UseRef(row.id, row.title, owners.get(row.owner_id, ""))
+        for row in await session.scalars(
+            select(DashboardRow).where(
+                ((DashboardRow.owner_kind == "project") & DashboardRow.owner_id.in_(project_ids))
+                | ((DashboardRow.owner_kind == "group") & DashboardRow.owner_id.in_(list(groups)))
+            )
+        )
+        if reads(row)
+    ]
+    rules = [
+        UseRef(id, name, owners.get(scope_id, ""))
+        for id, name, scope_id in (
+            await session.execute(
+                select(AlertRuleRow.id, AlertRuleRow.name, AlertRuleRow.scope_id)
+                .join(AlertTargetRow, AlertTargetRow.rule_id == AlertRuleRow.id)
+                .where(
+                    AlertTargetRow.source_id == source_id,
+                    # A project with another source of the type: its targets move there.
+                    AlertTargetRow.project_id.in_(list(alone)),
+                    AlertRuleRow.deleted_at.is_(None),
+                )
+                .distinct()
+            )
+        ).all()
+    ]
+    key = lambda r: (r.name.casefold(), r.owner.casefold(), r.id)
+    return tuple(sorted(dashboards, key=key)), tuple(sorted(rules, key=key))
 
 
 async def _project_row(session: AsyncSession, id: str) -> ProjectRecord:
@@ -228,6 +314,8 @@ class ProjectStore:
             updated_at=moment,
         )
         async with writing(self._sessionmaker, session) as s:
+            # The name check compares case, which the unique index can't: nothing writes in between.
+            await lock_first(s)
             await _name_free(s, ProjectRecord, "project", name)
             s.add(row)
             await _flush(s, "project", name)
@@ -239,7 +327,7 @@ class ProjectStore:
             await lock_first(session)
             row = await _project_row(session, id)
             if row.name != name:
-                await _name_free(session, ProjectRecord, "project", name)
+                await _name_free(session, ProjectRecord, "project", name, but=id)
                 row.name = name
                 row.updated_at = now()
                 await _flush(session, "project", name)
@@ -488,7 +576,17 @@ class ProjectStore:
         self, session: AsyncSession, source_id: str, name: str
     ) -> SourceDeleteReview:
         projects = await self._using(session, source_id)
-        return _sealed(SourceDeleteReview(source_id, name, tuple(projects), token=""))
+        dashboards, rules = await _reading(session, source_id, [p.id for p in projects])
+        return _sealed(
+            SourceDeleteReview(
+                source_id,
+                name,
+                tuple(projects),
+                token="",
+                dashboards=dashboards,
+                alert_rules=rules,
+            )
+        )
 
     async def delete_source(
         self, source_id: str, token: str, sources: SourceStore
@@ -586,7 +684,7 @@ class GroupStore:
             if name is not None:
                 name = clean_name(name)
                 if name != row.name:
-                    await _name_free(session, GroupRecord, "group", name)
+                    await _name_free(session, GroupRecord, "group", name, but=id)
                     row.name = name
             if project_ids is not None:
                 members = await _known_projects(session, project_ids)

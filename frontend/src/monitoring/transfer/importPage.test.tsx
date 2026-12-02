@@ -120,13 +120,13 @@ describe("the Import page", () => {
     expect(within(review).getByText("1 alert")).toBeTruthy();
     const skipped = within(review).getByRole("button", { name: "Skipped (3)" });
     expect(skipped.getAttribute("aria-expanded")).toBe("false");
-    expect(within(review).queryByText("Its unit")).toBeNull();
+    expect(within(review).queryByText("Its unit.")).toBeNull();
     await user.click(skipped);
     expect(skipped.getAttribute("aria-expanded")).toBe("true");
     expect(within(review).getByText('Panel "CPU"')).toBeTruthy();
     expect(within(review).getByText("The dashboard")).toBeTruthy();
-    const unit = within(review).getByText("Its unit").closest("li")!;
-    expect(unit.textContent).toBe("Its unit — Grafana's unit percentunit has no match; it shows plain numbers.");
+    const unit = within(review).getByText("Its unit.").closest("li")!;
+    expect(unit.textContent).toBe("Its unit. Grafana's unit percentunit has no match; it shows plain numbers.");
     // Leaving the only dashboard out: nothing to import.
     await user.click(within(review).getByRole("checkbox", { name: "Import Node overview" }));
     expect(within(review).getByText("0 of 1 dashboards chosen · everything converts")).toBeTruthy();
@@ -579,11 +579,11 @@ describe("the Import page", () => {
     const review = await pasteAndCheck(user);
     await user.click(within(review).getByRole("button", { name: "Skipped (5)" }));
     const lines = within(review).getAllByRole("listitem").map((li) => li.textContent);
-    expect(lines).toContain("When there's no data: it shows no data — OmniKrux shows a rule that has no data as can't check.");
-    expect(lines).toContain("When the query fails: it keeps its last state — OmniKrux shows a rule that can't be checked as can't check.");
-    expect(lines).toContain("When there's no data: it alerts — x");
-    expect(lines).toContain("When the query fails: it counts as OK — y");
-    expect(lines).toContain("When there's no data: Mystery — z");
+    expect(lines).toContain("When there's no data: it shows no data. OmniKrux shows a rule that has no data as can't check.");
+    expect(lines).toContain("When the query fails: it keeps its last state. OmniKrux shows a rule that can't be checked as can't check.");
+    expect(lines).toContain("When there's no data: it alerts. x");
+    expect(lines).toContain("When the query fails: it counts as OK. y");
+    expect(lines).toContain("When there's no data: Mystery. z");
     expect(within(review).queryByText(/No data state|Error state/)).toBeNull();
   });
 

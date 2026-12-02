@@ -144,10 +144,20 @@ export interface AlertingOut {
   reason: string | null;
 }
 
+/** A dashboard or alert rule a review names, with the project or group that owns it. */
+export interface UseRefOut {
+  id: string;
+  name: string;
+  owner: string;
+}
+
 export interface SourceDeleteReviewOut {
   source_id: string;
   name: string;
   projects: ProjectRefOut[];
+  /** What stops getting data: dashboards that read it, and alert rules that check it (left out: none). */
+  dashboards?: UseRefOut[];
+  alert_rules?: UseRefOut[];
   token: string;
 }
 
@@ -270,6 +280,15 @@ export interface TreeOut {
   source_count: number;
 }
 
+/** A rule a delete review names. Two of the same name also carry what tells them apart. */
+export interface ReviewRuleOut {
+  id: string;
+  name: string;
+  /** The dashboard a panel rule belongs to. */
+  dashboard?: string | null;
+  created_at?: string | null;
+}
+
 export interface ProjectDeleteReviewOut {
   project_id: string;
   name: string;
@@ -281,9 +300,9 @@ export interface ProjectDeleteReviewOut {
   dashboards: DashboardRefOut[];
   token: string;
   /** Rules that go with the project; left out of the answer when none (read with `ruleRefs`). */
-  alert_rules?: { id: string; name: string }[];
+  alert_rules?: ReviewRuleOut[];
   /** Rules still applied in a cluster, removed first; left out when none. */
-  cluster_rules?: { id: string; name: string }[];
+  cluster_rules?: ReviewRuleOut[];
   /** The monitoring tools OmniKrux installed in the project's cluster: they stay. Left out when none. */
   tools_stay?: { cluster_id: string; cluster_name: string; namespace: string };
   /** Its OmniKrux silences (an equality matcher on its name): they go with it. Left out when none. */
@@ -304,8 +323,8 @@ export interface GroupDeleteReviewOut {
   name: string;
   dashboards: DashboardRefOut[];
   token: string;
-  alert_rules?: { id: string; name: string }[];
-  cluster_rules?: { id: string; name: string }[];
+  alert_rules?: ReviewRuleOut[];
+  cluster_rules?: ReviewRuleOut[];
 }
 
 /** Exactly one of `source_id` (a saved source) and `source` (a new one). */

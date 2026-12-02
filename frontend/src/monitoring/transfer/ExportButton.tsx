@@ -13,10 +13,12 @@ export const NO_SECRETS_IN_EXPORTS = "Passwords and tokens are never in exports.
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** What an export says once its file is saved. */
-export function exportedWords(kind: ExportKind, name: string, out: Pick<ExportOut, "dashboards" | "sources">): string {
-  if (kind === "dashboard") return `Exported "${name}". ${NO_SECRETS_IN_EXPORTS}`;
-  if (kind === "group") return `Exported ${name}: ${count(out.dashboards, "dashboard", "dashboards")}.`;
-  return `Exported ${name}: ${count(out.dashboards, "dashboard", "dashboards")} and ${count(out.sources, "source", "sources")}. ${NO_SECRETS_IN_EXPORTS}`;
+export function exportedWords(kind: ExportKind, name: string, out: Pick<ExportOut, "dashboards" | "sources" | "alerts">): string {
+  const alerts = out.alerts > 0 ? count(out.alerts, "alert rule", "alert rules") : null;
+  if (kind === "dashboard") return `Exported "${name}"${alerts ? ` with ${alerts}` : ""}. ${NO_SECRETS_IN_EXPORTS}`;
+  const parts = [count(out.dashboards, "dashboard", "dashboards"), ...(kind === "group" ? [] : [count(out.sources, "source", "sources")]), ...(alerts ? [alerts] : [])];
+  const listed = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return `Exported ${name}: ${listed}.${kind === "group" ? "" : ` ${NO_SECRETS_IN_EXPORTS}`}`;
 }
 
 export type ExportResult = { ok: true; text: string } | { ok: false; text: string };

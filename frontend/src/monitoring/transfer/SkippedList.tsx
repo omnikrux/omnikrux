@@ -21,6 +21,9 @@ export function plainWhat(what: string): string {
   return `${m[1] === "No data" ? "When there's no data" : "When the query fails"}: ${words}`;
 }
 
+/** What was skipped, as a sentence of its own before the reason. */
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
 export function SkippedList({ items }: { items: SkippedOut[] }) {
   const groups: { where: string; items: SkippedOut[] }[] = [];
   for (const item of items) {
@@ -35,7 +38,7 @@ export function SkippedList({ items }: { items: SkippedOut[] }) {
           <p className={s.skippedWhere}>{g.where}</p>
           <ul className={s.skippedItems}>
             {g.items.map((item, i) => (
-              <li key={i}><b>{plainWhat(item.what)}</b> — {item.reason}</li>
+              <li key={i}><b>{sentence(plainWhat(item.what))}</b> {item.reason}</li>
             ))}
           </ul>
         </div>

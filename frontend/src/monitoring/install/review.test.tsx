@@ -632,7 +632,8 @@ describe("install review queue", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(results()).toBe("cancelled"));
-    expect(status().textContent).toBe("Nothing was uninstalled from prod-east.");
+    // A cancel changed nothing, so nothing is said.
+    expect(status().textContent).toBe("");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Uninstall tools" }));
   });
 
@@ -665,10 +666,7 @@ describe("install review queue", () => {
     expect(document.activeElement).toBe(within(second).getByRole("button", { name: "Cancel" }));
     await user.click(within(second).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(order).toEqual(["install:cancelled", "uninstall:cancelled"]));
-    expect([...status().querySelectorAll("li")].map((li) => li.textContent)).toEqual([
-      "Nothing was installed in kind-install.",
-      "Nothing was uninstalled from kind-install.",
-    ]);
+    expect(status().querySelectorAll("li")).toHaveLength(0);
     expect(document.activeElement).not.toBe(document.body);
   });
 

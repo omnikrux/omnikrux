@@ -1,7 +1,19 @@
 import type { RefObject } from "react";
 import { DeleteReviewDialog } from "../DeleteReviewDialog";
 import { OwnerRuleLines, waitsForClusterRules } from "../alerts/reviews/OwnerRuleLines";
-import type { ProjectDeleteReviewOut } from "../api/types";
+import type { ProjectDeleteReviewOut, ReviewRuleOut } from "../api/types";
+
+/**
+ * Two rules of the same name, told apart: the server sends the dashboard and the creation time of
+ * those only, and they join the name (`Targets down (on Live check, added 2 Dec, 14:05)`).
+ */
+export function toldApart(rules: ReviewRuleOut[] | undefined): ReviewRuleOut[] | undefined {
+  return rules?.map((r) => {
+    const added = r.created_at ? new Date(r.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : null;
+    const parts = [...(r.dashboard ? [`on ${r.dashboard}`] : []), ...(added ? [`added ${added}`] : [])];
+    return parts.length > 0 ? { ...r, name: `${r.name} (${parts.join(", ")})` } : r;
+  });
+}
 
 /** Asks before a project is deleted: everything it owns, what stays, then Delete project (focused) or Cancel. */
 export function ProjectDeleteReview({ review, busy, error, clusterName, restoreFocusTo, onCancel, onConfirm, onOpenRule, onReviewed }: {
@@ -45,7 +57,7 @@ export function ProjectDeleteReview({ review, busy, error, clusterName, restoreF
     <DeleteReviewDialog title={`Delete project ${review.name}?`} action="Delete project" busy={busy} blocked={waitsForClusterRules(review)} error={error}
       restoreFocusTo={restoreFocusTo} onCancel={onCancel} onConfirm={onConfirm}>
       {first.map((line) => <p key={line}>{line}</p>)}
-      <OwnerRuleLines alertRules={review.alert_rules} clusterRules={review.cluster_rules} owner={{ kind: "project", id: review.project_id }}
+      <OwnerRuleLines alertRules={toldApart(review.alert_rules)} clusterRules={toldApart(review.cluster_rules)} owner={{ kind: "project", id: review.project_id }}
         clusterOf={() => clusterName} fallbackCluster={clusterName ?? "its cluster"} onOpenRule={onOpenRule} onReviewed={onReviewed} />
       {lines.map((line) => <p key={line}>{line}</p>)}
       {review.tools_stay && (

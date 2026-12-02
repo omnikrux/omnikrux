@@ -7,8 +7,9 @@ import type { HealthOut, SourceDeleteReviewOut, SourceOut } from "../api/types";
 import { ageNote, stateOf } from "../home/ProjectCard";
 import { GrafanaConnections } from "../transfer/GrafanaConnections";
 import type { MonitoringPageProps } from "../MonitoringApp";
+import type { MonitoringView } from "../shell/tabState";
 import { SourceDeleteReview } from "./SourceDeleteReview";
-import { SourceForm, savedAfterFailedTest } from "./SourceForm";
+import { CA_UNUSED, SourceForm, savedAfterFailedTest } from "./SourceForm";
 import { sourceTypeLabel, stateWords, whereLabel } from "./sourceLabels";
 import s from "./SourcesPage.module.css";
 
@@ -171,11 +172,11 @@ export default function SourcesPage({ nav, openInNewTab, tabId }: MonitoringPage
                 </div>
                 <SourceFacts source={x} health={health[x.id] ?? UNKNOWN} reading={reading} />
                 <div className={s.buttons}>
-                  <button type="button" className={s.quiet} aria-label={`Test ${x.name}`} disabled={test === "busy"} onClick={() => void runTest(x)}>
+                  <button type="button" className={s.quiet} aria-label={`Test ${x.name}`} disabled={test === "busy"} onClick={() => { setSaved(null); void runTest(x); }}>
                     {test === "busy" ? "Testing…" : "Test"}
                   </button>
                   <button type="button" className={s.quiet} aria-label={`Edit ${x.name}`} onClick={(e) => openForm({ kind: "edit", id: x.id }, e.currentTarget)}>Edit</button>
-                  <button type="button" className={s.quiet} aria-label={`Delete ${x.name}`} onClick={(e) => void del.ask(x, e.currentTarget)}>Delete</button>
+                  <button type="button" className={s.quiet} aria-label={`Delete ${x.name}`} onClick={(e) => { setSaved(null); void del.ask(x, e.currentTarget); }}>Delete</button>
                 </div>
                 {test && test !== "busy" && <p className={test.ok ? s.ok : s.bad} role="status">{test.text}</p>}
               </li>
@@ -194,7 +195,7 @@ export default function SourcesPage({ nav, openInNewTab, tabId }: MonitoringPage
   );
 }
 
-/** A source's state and who uses it: the middle of a list row, and the top of the source's own page. */
+/** A source's state and who uses it: the middle of a list row. */
 function SourceFacts({ source: x, health: h, reading }: { source: SourceOut; health: HealthOut; reading: boolean }) {
   const state = reading ? "unknown" : stateOf(h);
   const age = state === "unknown" ? null : ageNote(h.checked_at, Date.now());
@@ -209,15 +210,39 @@ function SourceFacts({ source: x, health: h, reading }: { source: SourceOut; hea
   );
 }
 
-/** One source's page: its facts with Test and Delete…, then its form, as opened from a tab or a link. */
-export function SourcePage({ view, nav, tabId }: MonitoringPageProps) {
+/** What a stored secret reads as: never its value. */
+const setWords = (has: boolean) => (has ? "set" : "not set");
+
+/** How a source signs in, in words: the type, the names it sends, and whether each secret is set. */
+function signInWords(x: SourceOut): string {
+  if (x.reach === "cluster") return "Through the cluster's own connection";
+  const a = x.auth;
+  switch (a.type) {
+    case "none": return "None";
+    case "basic": return `Basic, as ${a.username ?? "no user"}, password ${setWords(a.has_password)}`;
+    case "bearer": return `Bearer token, ${setWords(a.has_token)}`;
+    case "api_key": return `API key in the ${a.header_name ?? "unnamed"} header, ${setWords(a.has_api_key)}`;
+    case "mtls": return `Client certificate ${setWords(a.has_client_cert)}, key ${setWords(a.has_client_key)}`;
+  }
+}
+
+/** One source's page: what it is and how it is reached, read first; Edit opens its form in place. */
+export function SourcePage({ view, nav, tabId, openInNewTab }: MonitoringPageProps) {
   const sources = useSources();
   const healthQuery = useSourceHealth();
   const { tests, run } = useSourceTests();
   const id = view.page === "source" ? view.id : "";
   const source = sources.data?.find((x) => x.id === id);
-  const back = () => nav.navigate({ page: "sources" }, "push");
+  const editButton = useRef<HTMLButtonElement>(null);
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
   const del = useSourceDelete(sources.data, () => nav.navigate({ page: "sources" }, "replace"));
+  // Leaving the form puts the keyboard back on Edit, once the read view has drawn again.
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (!editing && wasEditing.current) editButton.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
   if (!source && sources.isError && !sources.data) {
     return (
       <section className={s.page}>
@@ -228,24 +253,95 @@ export function SourcePage({ view, nav, tabId }: MonitoringPageProps) {
       </section>
     );
   }
-  if (!source) return <section className={s.page}><p className={s.note} role="status">Loading source…</p></section>;
+  if (!source) return <section className={s.page} aria-busy="true"><p className={s.note} role="status">Loading source…</p></section>;
   const test = tests[source.id];
   const reading = healthQuery.data === undefined && !healthQuery.isError;
+  const health = healthQuery.data?.[source.id] ?? UNKNOWN;
+  const state = reading ? "unknown" : stateOf(health);
+  const age = state === "unknown" ? null : ageNote(health.checked_at, Date.now());
+  const open = (target: MonitoringView, e: { ctrlKey: boolean; metaKey: boolean }) =>
+    e.ctrlKey || e.metaKey ? openInNewTab(target) : nav.navigate(target, "push");
+  const act = () => setSaved(null);
+  const byAddress = source.reach === "url";
+  const caUnused = byAddress && source.has_ca && /^http:/i.test(source.url ?? "");
   return (
     <section className={s.page} aria-labelledby="monitoring-source-title">
-      <h1 id="monitoring-source-title" className={s.title}>{source.name}</h1>
-      <div className={s.factsRow}>
-        <SourceFacts source={source} health={healthQuery.data?.[source.id] ?? UNKNOWN} reading={reading} />
-        <div className={s.buttons}>
-          <button type="button" className={s.quiet} aria-label={`Test ${source.name}`} disabled={test === "busy"} onClick={() => void run(source)}>
-            {test === "busy" ? "Testing…" : "Test"}
-          </button>
-          <button type="button" className={s.quiet} aria-label={`Delete ${source.name}`} onClick={(e) => void del.ask(source, e.currentTarget)}>Delete…</button>
-        </div>
+      <header className={s.sourceHead}>
+        <h1 id="monitoring-source-title" tabIndex={-1} className={s.title}>{source.name}</h1>
+        <p className={s.sub}>
+          {`${sourceTypeLabel(source.type)}, ${byAddress ? "reached by its address" : `reached inside ${source.cluster_name ?? "a cluster OmniKrux no longer knows"}`}`}
+        </p>
+        {source.installed_by_omnikrux && (
+          <span className={s.ours}>
+            <span className={s.chip}>Installed by OmniKrux</span>
+            {source.cluster_id && (
+              <button type="button" className={s.link} onClick={(e) => open({ page: "tools", clusterId: source.cluster_id as string }, e)}>Monitoring tools</button>
+            )}
+          </span>
+        )}
+      </header>
+
+      <div className={s.stateRow}>
+        <span className={s.health} data-state={state}>
+          <i className={s.pip} aria-hidden="true" />{reading ? "Checking…" : stateWords(health, source.type)}{age ? ` · ${age}` : ""}
+          {state === "up" && health.version ? ` · version ${health.version}` : ""}
+        </span>
+        {!editing && (
+          <div className={s.buttons}>
+            <button ref={editButton} type="button" className={s.secondary} onClick={() => { act(); setEditing(true); }}>Edit</button>
+            <button type="button" className={s.secondary} aria-label={`Test connection to ${source.name}`} disabled={test === "busy"}
+              onClick={() => { act(); void run(source); }}>
+              {test === "busy" ? "Testing…" : "Test connection"}
+            </button>
+          </div>
+        )}
       </div>
+      {state === "down" && health.message && <p className={s.bad}>{health.message}</p>}
       {test && test !== "busy" && <p className={test.ok ? s.ok : s.bad} role="status">{test.text}</p>}
+      {saved && <p className={s.note} role="status">{saved}</p>}
       {del.pageError && <p className={s.note} role="alert">{del.pageError}</p>}
-      <SourceForm key={source.id} mode="save" tabId={tabId} page="source" pageId={source.id} initial={source} onSaved={back} onCancel={back} />
+
+      {editing ? (
+        <SourceForm key={source.id} mode="save" closeOnEscape tabId={tabId} page="source" pageId={source.id} initial={source}
+          onSaved={(done, info) => { setSaved(info?.failedTest ? savedAfterFailedTest(done.name) : `Saved ${done.name}.`); setEditing(false); }}
+          onCancel={() => setEditing(false)} />
+      ) : (
+        <dl className={s.facts}>
+          {byAddress ? (
+            <><dt>Address</dt><dd className={s.mono}>{source.url}</dd></>
+          ) : (
+            <>
+              <dt>Cluster</dt><dd>{source.cluster_name ?? "No longer connected"}</dd>
+              <dt>Service</dt><dd className={s.mono}>{`${source.namespace ?? ""}/${source.service ?? ""}:${source.port ?? ""} over ${source.scheme}`}</dd>
+            </>
+          )}
+          {source.path_prefix && <><dt>Path prefix</dt><dd className={s.mono}>{source.path_prefix}</dd></>}
+          <dt>Sign-in</dt><dd>{signInWords(source)}</dd>
+          {byAddress && (
+            <>
+              <dt>Custom headers</dt>
+              <dd>{source.headers.length === 0 ? "None" : source.headers.map((h) => `${h.name} (value ${setWords(h.has_value)})`).join(", ")}</dd>
+              <dt>CA certificate</dt>
+              <dd>{source.has_ca ? (caUnused ? `Set, but ${CA_UNUSED.charAt(0).toLowerCase()}${CA_UNUSED.slice(1)}` : "Set") : "Not set: the usual trusted authorities are used"}</dd>
+            </>
+          )}
+        </dl>
+      )}
+
+      <section aria-labelledby="monitoring-source-used" className={s.usedSection}>
+        <h2 id="monitoring-source-used" className={s.heading}>Used by</h2>
+        {source.used_by.length === 0 ? <p className={s.muted}>No project uses it yet.</p> : (
+          <ul className={s.useChips}>
+            {source.used_by.map((p) => (
+              <li key={p.id}><button type="button" className={s.useChip} onClick={(e) => open({ page: "project", id: p.id }, e)}>{p.name}</button></li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <footer className={s.foot}>
+        <button type="button" className={s.dangerQuiet} onClick={(e) => { act(); void del.ask(source, e.currentTarget); }}>Delete source…</button>
+      </footer>
       {del.review && (
         <SourceDeleteReview review={del.review.data} busy={del.busy !== null} error={del.error} restoreFocusTo={del.opener}
           onCancel={del.cancel} onConfirm={() => void del.confirm()} />

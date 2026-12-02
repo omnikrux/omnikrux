@@ -23,8 +23,10 @@ _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 _MAX_SECONDS = 10**9
 _DEFAULT_TITLE = "Imported alert"
 _NOT_EXPRESSIBLE = "OmniKrux alerts check above or below a value."
-_NO_DATA = "OmniKrux shows a rule that has no data as can't check; it doesn't alert or stay quiet."
-_ON_ERROR = "OmniKrux shows a rule that can't be checked as can't check; it doesn't alert."
+_NO_DATA = (
+    'In OmniKrux a rule without data reads "Can\'t check": it neither alerts nor counts as OK.'
+)
+_ON_ERROR = "In OmniKrux a rule whose query fails reads \"Can't check\": it doesn't alert."
 _QUERY_MISSING = "Its query isn't one of the panel's queries."
 _NOT_A_THRESHOLD = "It doesn't check a value above or below a threshold."
 

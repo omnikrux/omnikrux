@@ -577,7 +577,7 @@ async def test_a_refused_rename_names_the_project_being_renamed(monitoring_app):
 async def test_cluster_uses_lists_projects_and_sources(monitoring_app, kube_cluster):
     http, _ = monitoring_app
     empty = await http.get(f"{API}/clusters/{kube_cluster}/uses")
-    assert empty.json() == {"projects": [], "sources": []}
+    assert empty.json() == {"projects": [], "sources": [], "grafana": [], "install_namespace": None}
     await set_up(http, "Zed", kind="kubernetes", cluster_id=kube_cluster)
     await set_up(http, "Apps", kind="kubernetes", cluster_id=kube_cluster)
     await set_up(http, "Elsewhere")
@@ -597,9 +597,14 @@ async def test_cluster_uses_lists_projects_and_sources(monitoring_app, kube_clus
         assert made.status_code == 201, made.text
     await add_source(http, "Outside")
     uses = await http.get(f"{API}/clusters/{kube_cluster}/uses")
-    assert uses.json() == {"projects": ["Apps", "Zed"], "sources": ["Inside a", "Inside b"]}
+    assert uses.json() == {
+        "projects": ["Apps", "Zed"],
+        "sources": ["Inside a", "Inside b"],
+        "grafana": [],
+        "install_namespace": None,
+    }
     other = await http.get(f"{API}/clusters/nope/uses")
-    assert other.json() == {"projects": [], "sources": []}
+    assert other.json() == {"projects": [], "sources": [], "grafana": [], "install_namespace": None}
 
 
 async def test_cluster_uses_lists_projects_that_link_its_sources(monitoring_app, kube_cluster):
@@ -628,7 +633,52 @@ async def test_cluster_uses_lists_projects_that_link_its_sources(monitoring_app,
     outside = await add_source(http, "Outside")
     await set_up(http, "Elsewhere", sources=[{"source_id": outside["id"]}])
     uses = await http.get(f"{API}/clusters/{kube_cluster}/uses")
-    assert uses.json() == {"projects": ["Dev", "second walkthrough"], "sources": ["Inside"]}
+    assert uses.json() == {
+        "projects": ["Dev", "second walkthrough"],
+        "sources": ["Inside"],
+        "grafana": [],
+        "install_namespace": None,
+    }
+
+
+async def test_cluster_uses_lists_grafana_inside_and_the_install(monitoring_app, kube_cluster):
+    http, app = monitoring_app
+    inside = {"cluster_id": kube_cluster, "namespace": "monitoring", "service": "g", "port": "80"}
+    for body in (
+        {"reach": "cluster", "name": "Inside"} | inside,
+        {"reach": "url", "name": "Outside", "url": "http://grafana.example"},
+    ):
+        made = await http.post(f"{API}/grafana", json=body)
+        assert made.status_code == 201, made.text
+
+    class Installed:
+        namespace = "tools"
+
+    async def get(cluster_id, **_):
+        return Installed() if cluster_id == kube_cluster else None
+
+    app.state.monitoring.installs.get = get
+    uses = (await http.get(f"{API}/clusters/{kube_cluster}/uses")).json()
+    assert (uses["grafana"], uses["install_namespace"]) == (["Inside"], "tools")
+
+
+async def test_names_are_unique_whatever_their_case(monitoring_app):
+    http, _ = monitoring_app
+    await set_up(http, "M6 walkthrough dev")
+    for name in ("m6 WALKTHROUGH dev", "  M6 Walkthrough Dev  "):
+        taken = await http.post(
+            f"{API}/setup", json={"name": name, "kind": "custom", "cluster_id": None, "sources": []}
+        )
+        assert taken.status_code == 409
+        assert taken.json()["detail"] == (
+            'A project named "M6 walkthrough dev" already exists. Pick another name.'
+        )
+    other = await set_up(http, "Other")
+    renamed = await http.patch(f"{API}/projects/{other['id']}", json={"name": "m6 walkthrough DEV"})
+    assert renamed.status_code == 409
+    # A project may change the case of its own name.
+    own = await http.patch(f"{API}/projects/{other['id']}", json={"name": "OTHER"})
+    assert own.status_code == 200 and own.json()["name"] == "OTHER"
 
 
 async def test_cluster_uses_refuses_cross_origin(monitoring_app, kube_cluster):

@@ -219,7 +219,7 @@ describe("Update from source", () => {
     expect((await within(box).findByTestId("diff-after")).textContent).toContain("Requests per second");
     expect(within(box).getByTestId("diff-before").textContent).not.toContain("Requests per second");
     expect(within(box).getByRole("heading", { name: "Skipped (1)" })).toBeTruthy();
-    expect(within(box).getByText("Its links")).toBeTruthy();
+    expect(within(box).getByText("Its links.")).toBeTruthy();
     expect(within(box).getByRole("button", { name: "Cancel" })).toBeTruthy();
 
     await user.keyboard("{Control>}{Enter}{/Control}");

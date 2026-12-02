@@ -14,6 +14,7 @@ import { projectDot, stateOf } from "../home/ProjectCard";
 import type { MonitoringPageProps } from "../MonitoringApp";
 import { MONITORING_HOME, type MonitoringView } from "../shell/tabState";
 import { ExportButton, ImportButton } from "../transfer/ExportButton";
+import { toldApart } from "../projects/ProjectDeleteReview";
 import { ProjectPicker } from "./GroupForm";
 import s from "./GroupPage.module.css";
 
@@ -214,7 +215,7 @@ export default function GroupPage({ view, tabId, nav, openInNewTab }: Monitoring
           onCancel={() => { if (!busy) { setReview(null); setError(null); } }} onConfirm={() => void confirmDelete()}>
           <p>{group.project_ids.length === 0 ? "It has no projects." : "Its projects stay as they are."}</p>
           {review.dashboards.length > 0 && <p>Its dashboards go with it: {review.dashboards.map((d) => d.title).join(", ")}.</p>}
-          <OwnerRuleLines alertRules={review.alert_rules} clusterRules={review.cluster_rules} owner={{ kind: "group", id: group.id }}
+          <OwnerRuleLines alertRules={toldApart(review.alert_rules)} clusterRules={toldApart(review.cluster_rules)} owner={{ kind: "group", id: group.id }}
             clusterOf={(pid) => byId.get(pid)?.cluster_name ?? null} fallbackCluster="a cluster"
             onOpenRule={(rule) => nav.navigate({ page: "alerts", rule }, "replace")} onReviewed={rereadReview} />
         </DeleteReviewDialog>

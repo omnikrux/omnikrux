@@ -13,7 +13,14 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from omnikrux.monitoring.models import ProjectSourceRecord, SourceRecord, now, utc, writing
+from omnikrux.monitoring.models import (
+    ProjectSourceRecord,
+    SourceRecord,
+    lock_first,
+    now,
+    utc,
+    writing,
+)
 from omnikrux.monitoring.sources.types import (
     AUTH_SECRET,
     MAX_NAME,
@@ -159,8 +166,10 @@ class SourceStore:
 
     async def list(self) -> list[SourceConfig]:
         async with self._sessionmaker() as session:
-            rows = await session.scalars(select(SourceRecord).order_by(SourceRecord.name))
-            return [self._config(row) for row in rows]
+            rows = await session.scalars(select(SourceRecord))
+            return sorted(
+                (self._config(row) for row in rows), key=lambda s: (s.name.casefold(), s.id)
+            )
 
     async def get(self, id: str) -> SourceConfig:
         async with self._sessionmaker() as session:
@@ -192,14 +201,15 @@ class SourceStore:
         not one of `also_taken` (names chosen for sources not saved yet)."""
         base = clean_name(base)
         async with self._sessionmaker() as session:
-            taken = set(await session.scalars(select(SourceRecord.name))) | set(also_taken)
-        if base not in taken:
+            names = list(await session.scalars(select(SourceRecord.name))) + list(also_taken)
+        taken = {n.casefold() for n in names}
+        if base.casefold() not in taken:
             return base
         n = 2
         while True:
             suffix = f" ({n})"
             name = base[: MAX_NAME - len(suffix)].rstrip() + suffix
-            if name not in taken:
+            if name.casefold() not in taken:
                 return name
             n += 1
 
@@ -242,6 +252,8 @@ class SourceStore:
             updated_at=moment,
         )
         async with writing(self._sessionmaker, session) as s:
+            # The name check compares case, which the unique index can't: nothing writes in between.
+            await lock_first(s)
             await _name_free(s, name)
             s.add(row)
             await _flush(s, name)
@@ -249,12 +261,13 @@ class SourceStore:
 
     async def update(self, id: str, change: SourceChange) -> SourceConfig:
         async with self._sessionmaker.begin() as session:
+            await lock_first(session)  # the name check compares case: nothing writes in between
             row = await _row(session, id)
             old = self._config(row)
             if change.name is not None:
                 name = clean_name(change.name)
                 if name != row.name:
-                    await _name_free(session, name)
+                    await _name_free(session, name, but=id)
                 row.name = name
             if change.url is not None and row.reach == "url":
                 row.url = change.url or None
@@ -353,9 +366,13 @@ async def _row(session: AsyncSession, id: str) -> SourceRecord:
     return row
 
 
-async def _name_free(session: AsyncSession, name: str) -> None:
-    if await session.scalar(select(SourceRecord.id).where(SourceRecord.name == name)) is not None:
-        raise NameTaken(KIND, name)
+async def _name_free(session: AsyncSession, name: str, but: str | None = None) -> None:
+    """NameTaken when another source has this name, whatever its case."""
+    # SQLite's lower() folds ASCII only, so the names are compared here (a few dozen rows).
+    rows = await session.execute(select(SourceRecord.id, SourceRecord.name))
+    taken = next((n for i, n in rows if n.casefold() == name.casefold() and i != but), None)
+    if taken is not None:
+        raise NameTaken(KIND, taken)
 
 
 async def _flush(session: AsyncSession, name: str) -> None:

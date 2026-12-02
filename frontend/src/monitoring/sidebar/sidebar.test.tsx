@@ -412,7 +412,7 @@ describe("Monitoring sidebar", () => {
     expect(document.activeElement).toBe(find());
   });
 
-  it("a find result's project name is never cut: the kind gives way first, then the name wraps", () => {
+  it("a find result's kind and project name are never cut: the name wraps", () => {
     const css = readFileSync(resolve(process.cwd(), "src/monitoring/sidebar/Sidebar.module.css"), "utf8");
     const rule = (name: string) => new RegExp(`\\.${name} \\{([^}]*)\\}`).exec(css)?.[1] ?? "";
     const owner = rule("hitOwner");
@@ -422,9 +422,9 @@ describe("Monitoring sidebar", () => {
     expect(owner).not.toMatch(/overflow: hidden/);
     expect(owner).toMatch(/white-space: normal/);
     expect(owner).toMatch(/overflow-wrap: anywhere/);
-    // The kind shortens first.
-    expect(rule("hitKind")).toMatch(/text-overflow: ellipsis/);
-    expect(Number(/flex: 0 (\d+)/.exec(rule("hitKind"))?.[1])).toBeGreaterThan(Number(/flex: 0 (\d+)/.exec(owner)?.[1] ?? 0));
+    // The kind ("Ready-made view") never shrinks.
+    expect(rule("hitKind")).toMatch(/flex: none/);
+    expect(rule("hitKind")).not.toMatch(/text-overflow/);
   });
 
   it("treeRows lays out the sections", () => {

@@ -13,6 +13,7 @@ The rules a request must follow answer 422 with plain words from the handlers (p
 checks the shape)."""
 
 import logging
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -20,6 +21,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 
 from omnikrux.clusters.registry import ClusterInfo, ClusterRegistry
 from omnikrux.monitoring.alerts.store import RuleRef, TargetRecord
@@ -29,6 +31,7 @@ from omnikrux.monitoring.audit import begin_change, finish_change
 from omnikrux.monitoring.dashboards.ready_made import TITLES, project_ready_keys, ready_id
 from omnikrux.monitoring.dashboards.schema import OwnerKind
 from omnikrux.monitoring.dashboards.store import DashboardRef
+from omnikrux.monitoring.models import AlertRuleRow, DashboardRow, utc
 from omnikrux.monitoring.projects.store import SetupLink
 from omnikrux.monitoring.projects.types import (
     REVIEW_CHANGED,
@@ -49,6 +52,7 @@ from omnikrux.monitoring.sources.api import NOT_LINKED, SOURCE_GONE
 from omnikrux.monitoring.sources.rules import (
     ONE_SOURCE,
     SourceIn,
+    check_certificates,
     checked_name,
     config_from_in,
     details_of,
@@ -175,8 +179,12 @@ class DashboardRefOut(BaseModel):
 
 
 class RuleRefOut(BaseModel):
+    """`dashboard` and `created_at` tell two rules of the same name apart: only those have them."""
+
     id: str
     name: str
+    dashboard: str | None = None  # the title of the dashboard a panel rule belongs to
+    created_at: datetime | None = None
 
 
 class ToolsStayRefOut(BaseModel):
@@ -414,7 +422,9 @@ def _color(project: Project, clusters: dict[str, ClusterInfo]) -> TreeColor:
     return "custom"
 
 
-def _review_out(review: ProjectDeleteReview) -> ProjectDeleteReviewOut:
+async def _review_out(
+    services: MonitoringServices, review: ProjectDeleteReview
+) -> ProjectDeleteReviewOut:
     return ProjectDeleteReviewOut(
         project_id=review.project_id,
         name=review.name,
@@ -427,8 +437,8 @@ def _review_out(review: ProjectDeleteReview) -> ProjectDeleteReviewOut:
         groups_left=[GroupRefOut(id=g.id, name=g.name) for g in review.groups_left],
         dashboards=_dashboard_outs(review.dashboards),
         token=review.token,
-        alert_rules=_rule_outs(review.alert_rules),
-        cluster_rules=_rule_outs(review.cluster_rules),
+        alert_rules=await _rule_outs(services, review.alert_rules),
+        cluster_rules=await _rule_outs(services, review.cluster_rules),
         tools_stay=(
             ToolsStayRefOut(
                 cluster_id=review.tools_stay.cluster_id,
@@ -446,18 +456,38 @@ def _dashboard_outs(refs: Iterable[DashboardRef]) -> list[DashboardRefOut]:
     return [DashboardRefOut(id=d.id, title=d.title, versions=d.versions) for d in refs]
 
 
-def _rule_outs(refs: Iterable[RuleRef]) -> list[RuleRefOut]:
-    return [RuleRefOut(id=r.id, name=r.name) for r in refs]
+async def _rule_outs(services: MonitoringServices, refs: Iterable[RuleRef]) -> list[RuleRefOut]:
+    """The rules, with what tells apart two of the same name (only those get it)."""
+    refs = list(refs)
+    counts = Counter(r.name.casefold() for r in refs)
+    twins = [r.id for r in refs if counts[r.name.casefold()] > 1]
+    found: dict[str, tuple[datetime, str | None]] = {}
+    if twins:
+        async with services.sessionmaker() as session:
+            rows = await session.execute(
+                select(AlertRuleRow.id, AlertRuleRow.created_at, DashboardRow.title)
+                .outerjoin(DashboardRow, DashboardRow.id == AlertRuleRow.dashboard_id)
+                .where(AlertRuleRow.id.in_(twins))
+            )
+            found = {id: (utc(created), title) for id, created, title in rows}
+    return [
+        RuleRefOut(id=r.id, name=r.name, dashboard=found[r.id][1], created_at=found[r.id][0])
+        if r.id in found
+        else RuleRefOut(id=r.id, name=r.name)
+        for r in refs
+    ]
 
 
-def _group_review_out(review: GroupDeleteReview) -> GroupDeleteReviewOut:
+async def _group_review_out(
+    services: MonitoringServices, review: GroupDeleteReview
+) -> GroupDeleteReviewOut:
     return GroupDeleteReviewOut(
         group_id=review.group_id,
         name=review.name,
         dashboards=_dashboard_outs(review.dashboards),
         token=review.token,
-        alert_rules=_rule_outs(review.alert_rules),
-        cluster_rules=_rule_outs(review.cluster_rules),
+        alert_rules=await _rule_outs(services, review.alert_rules),
+        cluster_rules=await _rule_outs(services, review.cluster_rules),
     )
 
 
@@ -733,7 +763,7 @@ async def project_delete_review(id: str, request: Request) -> ProjectDeleteRevie
         )
     except UnknownProject:
         raise _gone(PROJECT_GONE) from None
-    return _review_out(review)
+    return await _review_out(services, review)
 
 
 @router.delete("/projects/{id}", status_code=204)
@@ -912,7 +942,7 @@ async def group_delete_review(id: str, request: Request) -> GroupDeleteReviewOut
         review = await services.groups.delete_review(id, services.dashboards, services.alerts)
     except UnknownGroup:
         raise _gone(GROUP_GONE) from None
-    return _group_review_out(review)
+    return await _group_review_out(services, review)
 
 
 @router.delete("/groups/{id}", status_code=204)
@@ -1012,6 +1042,7 @@ async def set_up_project(body: SetupIn, request: Request) -> ProjectOut:
             links.append(SetupLink(matchers, entry.origin, source_id=saved.id))
         elif entry.source is not None:
             config = await config_from_in(entry.source, registry)
+            check_certificates(config)
             if entry.source.name is None:
                 unique = await services.sources.unique_name(
                     config.name, also_taken=[n for n, _ in created]

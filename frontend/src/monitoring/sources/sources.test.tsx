@@ -5,7 +5,8 @@ import type { SourceOut } from "../api/types";
 import { installFakeMonitoringApi } from "../test/fakeMonitoringApi";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { SourceForm } from "./SourceForm";
+import { CA_UNUSED, SourceForm } from "./SourceForm";
+import { SourceDeleteReview } from "./SourceDeleteReview";
 import { renderMonitoringApp, seedProject, tabsWith } from "../test/renderMonitoringApp";
 import { isQueryable, sortLinks, sourceTypeLabel, stateWords, whereLabel } from "./sourceLabels";
 import { intercept } from "../test/dashboardSeeds";
@@ -101,8 +102,77 @@ describe("Sources page", () => {
     await user.type(screen.getByLabelText("Address"), "http://prom.example:9090");
     await user.selectOptions(screen.getByLabelText("Authentication"), "bearer");
     await user.click(screen.getByRole("button", { name: "Save source" }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Enter the token/);
+    const token = screen.getByLabelText("Token");
+    await waitFor(() => expect(document.activeElement).toBe(token));
+    expect(token.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(token.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/Enter the token/);
     expect(api.requests.some((r) => r.method === "POST")).toBe(false);
+  });
+
+  it("an address error is said under the address, takes the keyboard, and goes once it is fixed", async () => {
+    const user = userEvent.setup();
+    const api = installFakeMonitoringApi({}, fallback);
+    open();
+    await user.click(await screen.findByRole("button", { name: "Add a source" }));
+    const address = screen.getByLabelText("Address");
+    await user.type(address, "prom.example");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+    await waitFor(() => expect(document.activeElement).toBe(address));
+    expect(address.getAttribute("aria-invalid")).toBe("true");
+    const words = document.getElementById(address.getAttribute("aria-describedby") ?? "");
+    expect(words?.textContent).toBe("Use an http or https address with a host, like http://prometheus.example:9090.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.clear(address);
+    await user.type(address, "http://prom.example:9090");
+    expect(address.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText(/Use an http or https address/)).toBeNull();
+    expect(api.requests.some((r) => r.method === "POST")).toBe(false);
+  });
+
+  it("a name taken in another case is said under the name", async () => {
+    const user = userEvent.setup();
+    installFakeMonitoringApi({ sources: [source("s1", "M9 A loki")] }, fallback);
+    open();
+    await user.click(await screen.findByRole("button", { name: "Add a source" }));
+    await user.type(screen.getByLabelText("Address"), "http://loki.example:3100");
+    const name = screen.getByLabelText("Name");
+    await user.type(name, "m9 a LOKI");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(name.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/already exists/);
+  });
+
+  it("a CA certificate on an http address says it isn't used", async () => {
+    const user = userEvent.setup();
+    installFakeMonitoringApi({}, fallback);
+    open();
+    await user.click(await screen.findByRole("button", { name: "Add a source" }));
+    await user.type(screen.getByLabelText("Address"), "http://prom.example:9090");
+    await user.type(screen.getByLabelText(/CA certificate/), "pem");
+    expect(screen.getByText(CA_UNUSED)).toBeTruthy();
+    const address = screen.getByLabelText("Address");
+    await user.clear(address);
+    await user.type(address, "https://prom.example:9090");
+    expect(screen.queryByText(CA_UNUSED)).toBeNull();
+  });
+
+  it("the Saved line goes on the next action", async () => {
+    const user = userEvent.setup();
+    const api = installFakeMonitoringApi({ sources: [source("s2", "Other")] }, fallback);
+    open();
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/monitoring/sources/test" ? Promise.resolve(json({ ok: false, version: null, message: "connection refused" })) : real(url, init));
+    await user.click(await screen.findByRole("button", { name: "Add a source" }));
+    await user.type(screen.getByLabelText("Address"), "http://prom.example:9090");
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    await screen.findByText("connection refused");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+    await waitFor(() => expect(api.state.sources).toHaveLength(2));
+    expect(await screen.findByText(/^Saved .*didn't answer the last test/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Delete Other" }));
+    expect(screen.queryByText(/^Saved /)).toBeNull();
   });
 
   it("stored secrets show the keep hint and PATCH omits them", async () => {
@@ -294,14 +364,48 @@ describe("fix round", () => {
   });
 });
 
-describe("Source page focus", () => {
-  it("Back to Sources keeps the keyboard on the workspace", async () => {
+describe("Source page", () => {
+  it("opens as a read view; Edit opens the form, Escape and Cancel come back to it", async () => {
     const user = userEvent.setup();
-    installFakeMonitoringApi({ sources: [source("s1", "Prom")] }, fallback);
+    const api = installFakeMonitoringApi({ sources: [source("s1", "Prom", {
+      auth: { ...bearer(), has_token: true }, headers: [{ name: "X-Scope-OrgID", has_value: true }],
+    })] }, fallback);
     renderMonitoringApp({ tabs: tabsWith({ page: "source", id: "s1" }) });
-    await user.click(await screen.findByRole("button", { name: "Cancel" }));
-    expect(await screen.findByRole("heading", { name: "Sources" })).toBeTruthy();
-    expect(document.activeElement?.tagName).toBe("MAIN");
+    expect(await screen.findByRole("heading", { level: 1, name: "Prom" })).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    const facts = document.querySelector("dl")!;
+    expect(within(facts).getByText("http://prom.example:9090")).toBeTruthy();
+    expect(within(facts).getByText("Bearer token, set")).toBeTruthy();
+    expect(within(facts).getByText("X-Scope-OrgID (value set)")).toBeTruthy();
+    expect(facts.textContent).not.toContain(TOKEN);
+    // Typing on the page changes nothing.
+    await user.keyboard("abc");
+    expect(api.requests.some((r) => r.method === "PATCH")).toBe(false);
+
+    const edit = screen.getByRole("button", { name: "Edit" });
+    await user.click(edit);
+    expect(screen.getByRole("form", { name: "Edit Prom" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("form")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit" })));
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Prom" })).toBeTruthy();
+  });
+
+  it("the delete review names the dashboards and rules that stop getting data", () => {
+    const ref = { current: null };
+    render(<SourceDeleteReview review={{
+      source_id: "s1", name: "Loki", projects: [{ id: "p1", name: "Dev" }], token: "t",
+      dashboards: [{ id: "d1", name: "Logs", owner: "Dev" }], alert_rules: [{ id: "r1", name: "Errors", owner: "Ops" }],
+    }} busy={false} error={null} restoreFocusTo={ref} onCancel={() => {}} onConfirm={() => {}} />);
+    expect(screen.getByText("Dashboards that stop getting data from it: Logs (Dev).")).toBeTruthy();
+    expect(screen.getByText("Alert rules that can't check it any more: Errors (Ops).")).toBeTruthy();
+    cleanup();
+    render(<SourceDeleteReview review={{ source_id: "s1", name: "Loki", projects: [], token: "t" }}
+      busy={false} error={null} restoreFocusTo={ref} onCancel={() => {}} onConfirm={() => {}} />);
+    expect(screen.queryByText(/stop getting data|can't check/)).toBeNull();
   });
 });
 
@@ -450,6 +554,7 @@ describe("leaving a source form with changes", () => {
     const { navigate, current } = renderMonitoringApp({ tabs: tabsWith({ page: "source", id: "s1" }) });
     const off = () => expect(document.activeElement).not.toBe(document.body);
     await screen.findByRole("heading", { name: "Prom" });
+    await user.click(screen.getByRole("button", { name: "Edit" }));
     await user.type(screen.getByLabelText("Address"), "/x");
     off();
     // The same source again (a link to it) keeps the form: nothing asked, nothing lost.
@@ -576,10 +681,10 @@ describe("Source form, states and words", () => {
     renderMonitoringApp({ tabs: tabsWith({ page: "source", id: "s1" }) });
     expect(await screen.findByRole("heading", { level: 1, name: "Prom" })).toBeTruthy();
     expect(await screen.findByText("Answers, but not as Prometheus")).toBeTruthy();
-    expect(screen.getByText("Used by Dev")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Test Prom" }));
+    expect(screen.getByRole("button", { name: "Dev" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Test connection to Prom" }));
     expect(await screen.findByText(/Connected · version fake/)).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Delete Prom" }));
+    await user.click(screen.getByRole("button", { name: "Delete source…" }));
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     expect(document.activeElement).not.toBe(document.body);
   });
@@ -595,8 +700,9 @@ describe("Source form, fix round 1", () => {
     try {
       open();
       await user.click(await screen.findByRole("button", { name: "Add a source" }));
-      await user.click(screen.getByRole("button", { name: "Save source" }));
-      await screen.findByRole("alert");
+      await user.type(screen.getByLabelText("Address"), "http://prom.example:9090");
+      await user.click(screen.getByRole("button", { name: "Test connection" }));
+      await screen.findByText("Connected · version fake");
       expect(scrolled.at(-1)?.contains(screen.getByRole("button", { name: "Test connection" }))).toBe(true);
       expect(scrolled.at(-1)?.tagName).toBe("DIV");
     } finally {

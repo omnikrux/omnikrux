@@ -138,7 +138,7 @@ describe("Setup step 3: import from Grafana", () => {
     const skipped = within(copy).getByRole("button", { name: "Skipped (3)" });
     await user.click(skipped);
     expect(skipped.getAttribute("aria-expanded")).toBe("true");
-    expect(within(copy).getByText("Annotations")).toBeTruthy();
+    expect(within(copy).getByText("Annotations.")).toBeTruthy();
     expect(screen.getByText("1 source in use · 3 dashboards to copy")).toBeTruthy();
     expect(button("Continue")).toBeTruthy();
   });

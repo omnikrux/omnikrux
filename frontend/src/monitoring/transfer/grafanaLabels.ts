@@ -34,6 +34,9 @@ export const BASIC_NEEDS = "Basic sign-in needs a user name and a password.";
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export const dashboardsWord = (n: number) => plural(n, "dashboard", "dashboards");
+/** `2 dashboards`, or `2 dashboards and 1 alert rule` when the import also makes rules. */
+export const dashboardsAndRules = (dashboards: number, rules: number) =>
+  rules > 0 ? `${dashboardsWord(dashboards)} and ${plural(rules, "alert rule", "alert rules")}` : dashboardsWord(dashboards);
 
 /** Where a Grafana is reached: its address, or `<cluster> · <namespace>/<service>:<port>`. */
 export function grafanaWhere(g: GrafanaOut | GrafanaIn, clusterName?: string): string {

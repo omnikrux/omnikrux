@@ -537,7 +537,7 @@ describe("Setup installs what's missing", () => {
     expect(Object.keys(localStorage).filter((k) => k.startsWith(SETUP_DRAFT_PREFIX))).toEqual([]);
   });
 
-  it("a cancelled install review leaves the project and says nothing was installed", async () => {
+  it("a cancelled install review leaves the project and adds no status line", async () => {
     const user = userEvent.setup();
     install({ discovery: { c1: PROM_AND_LOKI_MISSING }, install: { tools: TOOLS, plans: [installPlan()], status: { c1: status({ cluster_name: CLUSTER }) } } });
     startFromCluster();
@@ -548,7 +548,8 @@ describe("Setup installs what's missing", () => {
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(await screen.findByText(`Nothing was installed in ${CLUSTER}.`)).toBeTruthy();
+    // A cancel changed nothing, so no status line says so.
+    expect(screen.queryByText(`Nothing was installed in ${CLUSTER}.`)).toBeNull();
     const heading = screen.getByRole("heading", { level: 1, name: CLUSTER });
     await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(document.activeElement).not.toBe(document.body);
