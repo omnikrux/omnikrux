@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://omnikrux.com"><b>omnikrux.com</b></a>
   &nbsp;·&nbsp; <a href="#quick-start">Quick start</a>
-  &nbsp;·&nbsp; <a href="docs/guide/README.md">Documentation</a>
+  &nbsp;·&nbsp; <a href="https://omnikrux.com/docs/">Documentation</a>
   &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -57,22 +57,22 @@ Your clusters appear on Home. The `omnikrux-data` volume keeps your clusters, se
 ## Good to know
 
 - **Port 8080 taken?** Use another host port, for example `-p 127.0.0.1:8090:8080`.
-- **On Linux** the container cannot read a private `~/.kube/config`, and kind clusters need the host network. [Getting started](docs/guide/user/getting-started.md#linux-specifics) has the commands.
-- **Port-forwards** need a port range published as well. See [Port-forwards](docs/guide/user/kubernetes.md#port-forwards).
-- **Cloud logins** are mounted read-only, or entered in Settings and stored encrypted. See [Cloud accounts](docs/guide/user/cloud.md).
+- **On Linux** the container cannot read a private `~/.kube/config`, and kind clusters need the host network. [Getting started](https://omnikrux.com/docs/user/getting-started#linux-specifics) has the commands.
+- **Port-forwards** need a port range published as well. See [Port-forwards](https://omnikrux.com/docs/user/kubernetes#port-forwards).
+- **Cloud logins** are mounted read-only, or entered in Settings and stored encrypted. See [Cloud accounts](https://omnikrux.com/docs/user/cloud).
 - **Secrets** stay masked until you reveal a single key, and each reveal is written to Audit.
 
 ## Documentation
 
 | Guide | Read it to |
 | --- | --- |
-| [Getting started](docs/guide/user/getting-started.md) | Run OmniKrux, connect your clusters and look around. |
-| [Kubernetes](docs/guide/user/kubernetes.md) | Browse, troubleshoot and change things safely. |
-| [Monitoring](docs/guide/user/monitoring.md) | Set up projects and sources, build dashboards, explore, alert, import from Grafana. |
-| [Cloud accounts](docs/guide/user/cloud.md) | Connect Azure, AWS, Google Cloud or Oracle Cloud. |
-| [Audit and Settings](docs/guide/user/audit-and-settings.md) | Read the audit log and manage clusters, accounts and preferences. |
+| [Getting started](https://omnikrux.com/docs/user/getting-started) | Run OmniKrux, connect your clusters and look around. |
+| [Kubernetes](https://omnikrux.com/docs/user/kubernetes) | Browse, troubleshoot and change things safely. |
+| [Monitoring](https://omnikrux.com/docs/user/monitoring/) | Set up projects and sources, build dashboards, explore, alert, import from Grafana. |
+| [Cloud accounts](https://omnikrux.com/docs/user/cloud) | Connect Azure, AWS, Google Cloud or Oracle Cloud. |
+| [Audit and Settings](https://omnikrux.com/docs/user/audit-and-settings) | Read the audit log and manage clusters, accounts and preferences. |
 
-Working on the code? Start with [developer setup](docs/guide/developer/setup.md), then [testing](docs/guide/developer/testing.md) and [architecture](docs/guide/developer/architecture.md). All guides are listed in [docs/guide](docs/guide/README.md).
+Working on the code? Start with [developer setup](https://omnikrux.com/docs/developer/setup), then [testing](https://omnikrux.com/docs/developer/testing) and [architecture](https://omnikrux.com/docs/developer/architecture). All guides are listed in [omnikrux.com/docs](https://omnikrux.com/docs/).
 
 ## Built with
 
