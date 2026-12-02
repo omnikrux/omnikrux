@@ -4,23 +4,31 @@ from fastapi import HTTPException, Request
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of
 
+__all__ = ["AuditUnavailable", "begin", "finish", "finish_state", "record"]
+
+
+async def record(
+    state, actor: str, action: Action, kind: str, name: str | None, details: dict | None
+) -> int:
+    """The `started` record's id. Raises `AuditUnavailable` when the hub cannot write it, and
+    then the change must not happen. `details` name the account and give counts, never
+    subjects, bodies or attachment names."""
+    return await state.audit.begin_app(
+        AppAuditEntry(
+            actor=actor, app="email", action=action, kind=kind, name=name, details=details
+        )
+    )
+
+
+async def finish_state(state, record_id: int, ok: bool, message: str | None = None) -> None:
+    await state.audit.finish(record_id, "succeeded" if ok else "failed", message)
+
 
 async def begin(
-    request: Request, action: Action, kind: str, name: str | None, details: dict
+    request: Request, action: Action, kind: str, name: str | None, details: dict | None
 ) -> int:
-    """The `started` record's id; 503 (nothing changes) when the hub cannot write it. `details`
-    name the account and give counts, never subjects, bodies or attachment names."""
     try:
-        return await request.app.state.audit.begin_app(
-            AppAuditEntry(
-                actor=actor_of(request),
-                app="email",
-                action=action,
-                kind=kind,
-                name=name,
-                details=details,
-            )
-        )
+        return await record(request.app.state, actor_of(request), action, kind, name, details)
     except AuditUnavailable:
         raise HTTPException(
             503,
@@ -32,4 +40,4 @@ async def begin(
 
 
 async def finish(request: Request, record_id: int, ok: bool, message: str | None = None) -> None:
-    await request.app.state.audit.finish(record_id, "succeeded" if ok else "failed", message)
+    await finish_state(request.app.state, record_id, ok, message)

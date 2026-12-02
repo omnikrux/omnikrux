@@ -22,7 +22,7 @@ class Endpoints:
     def mail(self):
         from omnikrux.mailsend import MailEndpoints  # X8's library
 
-        return MailEndpoints(graph=self.graph, gmail=self.gmail)
+        return MailEndpoints(graph=self.graph, gmail=self.gmail.rstrip("/") + "/gmail/v1")
 
 
 DEFAULT_ENDPOINTS = Endpoints()

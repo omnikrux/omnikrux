@@ -3,19 +3,22 @@
 import asyncio
 from collections import defaultdict
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, select
 
-from omnikrux.email import audit, mail
+from omnikrux.audit.store import AuditUnavailable, actor_of
+from omnikrux.email import audit, compose, mail, templates
 from omnikrux.email.accounts import AccountProblem
-from omnikrux.email.models import FolderRow, HeaderRow, utc
+from omnikrux.email.models import FolderRow, HeaderRow, SignatureRow, TemplateRow, utc
 from omnikrux.email.providers import Folder, ProviderError, Query
 from omnikrux.email.search import parse_query
+from omnikrux.email.send import NoRecipient, send_draft
+from omnikrux.mailsend import MailSendError
 
 router = APIRouter(prefix="/api/email")
 PAGE = 50
@@ -32,6 +35,13 @@ async def hub_accounts(request: Request) -> list[dict]:
         return await request.app.state.accounts.list()
     except AccountProblem as error:
         raise fail(502, error.code, error.message) from None
+
+
+async def address_of(request: Request, account_id: str) -> str:
+    for account in await hub_accounts(request):
+        if account["id"] == account_id:
+            return account["address"]
+    raise fail(404, "account_not_found", "This account is no longer in OmniKrux.")
 
 
 def hidden(account: dict, status) -> bool:
@@ -361,11 +371,7 @@ async def actions(body: ActionIn, request: Request) -> dict:
     ids = list(dict.fromkeys(body.message_ids))
     if not ids:
         return {"done": 0}
-    address = next(
-        (a["address"] for a in await hub_accounts(request) if a["id"] == body.account_id), None
-    )
-    if address is None:
-        raise fail(404, "account_not_found", "This account is no longer in OmniKrux.")
+    address = await address_of(request, body.account_id)
     target = None
     if body.action in ("archive", "trash", "move"):
         async with state.sessionmaker() as session:
@@ -414,3 +420,162 @@ async def actions(body: ActionIn, request: Request) -> dict:
         await audit.finish(request, record, True)
     await mail.update_cache(state.sessionmaker, body.account_id, ids, **FLAGS.get(body.action, {}))
     return {"done": len(ids)}
+
+
+@router.post("/drafts")
+async def save_draft(
+    request: Request,
+    account_id: Annotated[str, Form()],
+    mode: Annotated[compose.Mode, Form()] = "new",
+    reply_to: Annotated[str | None, Form()] = None,
+    to: Annotated[str, Form()] = "",
+    cc: Annotated[str, Form()] = "",
+    bcc: Annotated[str, Form()] = "",
+    subject: Annotated[str, Form()] = "",
+    body: Annotated[str, Form()] = "",
+    draft_id: Annotated[str | None, Form()] = None,
+    files: Annotated[list[UploadFile] | None, File()] = None,
+) -> dict:
+    """Saves the draft on the provider, replacing `draft_id` when given.
+    shortcut: the client sends its attachments again with every save; upgrade when large drafts
+    make autosave slow."""
+    state = request.app.state
+    address = await address_of(request, account_id)
+    uploads = [
+        compose.Upload(f.filename or "", f.content_type or "", await f.read()) for f in files or []
+    ]
+    if sum(len(u.data) for u in uploads) > compose.LIMIT:
+        raise fail(413, "too_large", "Attachments are larger than 25 MB.")
+    async with state.sessionmaker() as session:
+        signature = await session.get(SignatureRow, account_id)
+
+    async def save(provider) -> str:
+        original = mail.parse(await provider.raw(reply_to)) if reply_to and mode != "new" else None
+        message = compose.build_message(
+            compose.DraftIn(to, cc, bcc, subject, body),
+            from_addr=address,
+            signature=signature.text if signature and signature.text else None,
+            original=original,
+            mode=mode,
+            uploads=uploads,
+            now=state.now(),
+        )
+        return await provider.save_draft(message, draft_id)
+
+    try:
+        saved = await state.sync.use(account_id, save)
+    except compose.BadAddress as error:
+        raise fail(422, "invalid_address", f"{error} is not a mail address.") from None
+    return {"account_id": account_id, "draft_id": saved, "saved_at": iso(state.now())}
+
+
+@router.delete("/drafts/{account_id}/{draft_id:path}", status_code=204)
+async def delete_draft(account_id: str, draft_id: str, request: Request) -> Response:
+    await request.app.state.sync.use(account_id, lambda p: p.delete_draft(draft_id))
+    return Response(status_code=204)
+
+
+class SendIn(BaseModel):
+    account_id: str
+    draft_id: str
+
+
+@router.post("/send", status_code=204)
+async def send(body: SendIn, request: Request) -> Response:
+    try:
+        await send_draft(request.app.state, body.account_id, body.draft_id, actor=actor_of(request))
+    except NoRecipient:
+        raise fail(422, "no_recipient", "Add at least one recipient before sending.") from None
+    except AuditUnavailable:
+        raise fail(
+            503,
+            "audit_unavailable",
+            "Not sent: OmniKrux could not write the audit record. Your draft is kept.",
+        ) from None
+    except MailSendError as error:
+        raise fail(413 if error.code == "too_large" else 502, error.code, error.message) from None
+    return Response(status_code=204)
+
+
+class SignatureIn(BaseModel):
+    text: str = Field(max_length=2000)
+
+
+@router.get("/signatures/{account_id}")
+async def get_signature(account_id: str, request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        row = await session.get(SignatureRow, account_id)
+    return {"text": row.text if row else ""}
+
+
+@router.put("/signatures/{account_id}")
+async def put_signature(account_id: str, body: SignatureIn, request: Request) -> dict:
+    await address_of(request, account_id)
+    async with request.app.state.sessionmaker() as session, session.begin():
+        row = await session.get(SignatureRow, account_id)
+        if row is None:
+            session.add(SignatureRow(account_id=account_id, text=body.text))
+        else:
+            row.text = body.text
+    return {"text": body.text}
+
+
+SHORTCUT_TAKEN = ("shortcut_taken", "Another template already uses that shortcut.")
+
+
+@router.get("/templates")
+async def get_templates(request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        return {"templates": await templates.list_templates(session)}
+
+
+async def change_template(request: Request, action: str, name: str, work) -> dict | None:
+    """Audit first, then the change, then close the record; `work(session)` makes the change."""
+    record = await audit.begin(request, action, "template", name, None)
+    try:
+        async with request.app.state.sessionmaker() as session, session.begin():
+            result = await work(session)
+    except templates.ShortcutTaken:
+        await audit.finish(request, record, False, SHORTCUT_TAKEN[1])
+        raise fail(409, *SHORTCUT_TAKEN) from None
+    await audit.finish(request, record, True)
+    return result
+
+
+@router.post("/templates", status_code=201)
+async def add_template(body: templates.TemplateIn, request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        if await templates.taken(session, body.shortcut):
+            raise fail(409, *SHORTCUT_TAKEN)
+    return await change_template(
+        request, "template_add", body.name, lambda s: templates.save(s, body)
+    )
+
+
+@router.put("/templates/{template_id}")
+async def change_template_route(
+    template_id: int, body: templates.TemplateIn, request: Request
+) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        row = await session.get(TemplateRow, template_id)
+        if row is None:
+            raise fail(404, "not_found", "That template is gone.")
+        if await templates.taken(session, body.shortcut, template_id):
+            raise fail(409, *SHORTCUT_TAKEN)
+    return await change_template(
+        request, "template_change", body.name, lambda s: templates.save(s, body, template_id)
+    )
+
+
+@router.delete("/templates/{template_id}", status_code=204)
+async def remove_template(template_id: int, request: Request) -> Response:
+    async with request.app.state.sessionmaker() as session:
+        row = await session.get(TemplateRow, template_id)
+    if row is None:
+        raise fail(404, "not_found", "That template is gone.")
+
+    async def drop(session):
+        await session.execute(delete(TemplateRow).where(TemplateRow.id == template_id))
+
+    await change_template(request, "template_remove", row.name, drop)
+    return Response(status_code=204)

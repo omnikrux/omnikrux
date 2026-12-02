@@ -19,6 +19,7 @@ dependencies = [
     "requests>=2.32",
     "nh3>=0.3.8",
     "icalendar>=7.3.0",
+    "python-multipart>=0.0.20",
 ]
 
 [dependency-groups]

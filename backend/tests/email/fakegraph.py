@@ -45,6 +45,7 @@ class FakeGraph:
         self.event_answers: list[tuple[str, str, dict]] = []
         self.fail_with: int | None = None
         self.delay: float = 0.0
+        self.send_fails: int | None = None
 
     def add(self, folder="inbox", **fields) -> str:
         mid = fields.pop("id", f"m{next(self.ids)}")
@@ -231,6 +232,8 @@ class FakeGraph:
         return web.Response(status=204)
 
     async def send_mail(self, request):
+        if self.send_fails:
+            return web.json_response({"error": {"message": "no"}}, status=self.send_fails)
         self.sent.append(base64.b64decode(await request.read()))
         return web.Response(status=202)
 
