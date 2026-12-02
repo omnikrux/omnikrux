@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import aiohttp
+import httpx
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -25,9 +26,14 @@ from omnikrux.clusters.registry import ClusterRegistry
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import HUB_CHAIN, init_db, make_engine, make_sessionmaker
 from omnikrux.hub import INTERNAL_PORT
+from omnikrux.hub.accounts.routes import internal as accounts_internal
+from omnikrux.hub.accounts.routes import router as accounts_router
+from omnikrux.hub.accounts.service import AccountService
+from omnikrux.hub.accounts.store import AccountStore
 from omnikrux.hub.api import router as hub_router
 from omnikrux.hub.apps import AppDirectory, RemoteApps
 from omnikrux.hub.internal import router as internal_router
+from omnikrux.hub.notify.notices import Notices
 from omnikrux.hub.proxy import CONNECT_SECONDS
 from omnikrux.hub.proxy import router as proxy_router
 from omnikrux.hub.startup import import_kubeconfig_files, mark_interrupted
@@ -57,7 +63,13 @@ class PublicTrustedHost(TrustedHostMiddleware):
         await super().__call__(scope, receive, send)
 
 
-def create_app(settings: Settings | None = None, *, internal_port: int = INTERNAL_PORT) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    internal_port: int = INTERNAL_PORT,
+    outside_http: httpx.AsyncClient | None = None,
+) -> FastAPI:
+    """`outside_http` is the client for providers and channels (tests pass a faked transport)."""
     if settings is None:
         settings = load_settings(join_key=True)
     assert settings.join_key, "the hub needs the join key"
@@ -93,6 +105,8 @@ def create_app(settings: Settings | None = None, *, internal_port: int = INTERNA
         discovery = CloudDiscovery(
             store, adapters, registry, apps, broker, interval=settings.cloud_discovery_seconds
         )
+        outside = outside_http or httpx.AsyncClient(timeout=15, follow_redirects=False)
+        notices = Notices(sessionmaker)
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
         app.state.engine = engine
         app.state.sessionmaker = sessionmaker
@@ -102,6 +116,10 @@ def create_app(settings: Settings | None = None, *, internal_port: int = INTERNA
         app.state.audit = audit
         app.state.directory = directory
         app.state.apps = apps
+        app.state.notices = notices
+        app.state.accounts = AccountService(
+            AccountStore(sessionmaker, box), outside, directory, notices
+        )
         # No pool cap: every open stream holds a connection, and the all-in-one had no limit.
         app.state.proxy_http = aiohttp.ClientSession(
             cookie_jar=aiohttp.DummyCookieJar(),
@@ -121,6 +139,8 @@ def create_app(settings: Settings | None = None, *, internal_port: int = INTERNA
             await broker.close()
             await bridge.close()
             await http.close()
+            if outside_http is None:
+                await outside.aclose()
             await engine.dispose()
 
     app = FastAPI(title="OmniKrux hub", lifespan=lifespan)
@@ -137,7 +157,9 @@ def create_app(settings: Settings | None = None, *, internal_port: int = INTERNA
     # the hub's container name, so the trusted-host check doesn't apply there).
     app.add_middleware(InternalGate, key=settings.join_key, internal_port=internal_port)
     app.include_router(internal_router)
+    app.include_router(accounts_internal)
     app.include_router(hub_router)
+    app.include_router(accounts_router)
     app.include_router(clusters_router)
     app.include_router(cloud_router)
     app.include_router(audit_router)

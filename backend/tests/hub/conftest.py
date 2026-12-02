@@ -1,6 +1,13 @@
 """A hub on a TestClient: the public port at http://testserver, the internal one at
-`INTERNAL` (pass `internal=True` paths through `hub.internal`)."""
+`INTERNAL` (pass `internal=True` paths through `hub.internal`). Its calls to the outside
+(providers, channels) go to `hub.outside`, a fake that answers only what a test routes."""
 
+import base64
+import json
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -10,9 +17,32 @@ from omnikrux.joinkey import HEADER
 
 KEY = "k" * 40
 INTERNAL = "http://hub:8081"
+MS_TOKEN = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
+
+
+class FakeOutside:
+    def __init__(self) -> None:
+        self.calls: list[httpx.Request] = []
+        self.routes: list[tuple[str, str, Callable[[httpx.Request], httpx.Response]]] = []
+
+    def on(self, method: str, url: str, answer: Callable[[httpx.Request], httpx.Response]):
+        self.routes.insert(0, (method, url, answer))  # the newest route wins
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(request)
+        for method, url, answer in self.routes:
+            if request.method == method and str(request.url).startswith(url):
+                return answer(request)
+        raise httpx.ConnectError(f"no fake answers {request.method} {request.url}")
+
+    def to(self, url: str) -> list[httpx.Request]:
+        return [call for call in self.calls if str(call.url).startswith(url)]
 
 
 class HubClient(TestClient):
+    outside: FakeOutside
+
     def internal(self, method: str, path: str, *, key: str | None = KEY, **options):
         headers = {HEADER: key} if key else {}
         return self.request(method, INTERNAL + path, headers=headers, **options)
@@ -21,9 +51,55 @@ class HubClient(TestClient):
         """Run a coroutine in the hub's own event loop (its stores live there)."""
         return self.portal.call(lambda: coroutine)
 
+    def register(self, app_id: str, needs: list[str] | None = None) -> None:
+        extra = {"needs": needs} if needs is not None else {}
+        answer = self.internal("POST", "/internal/apps/heartbeat", json=beat(app_id, **extra))
+        assert answer.status_code == 200, answer.text
+
+
+def beat(app_id: str, **extra) -> dict:
+    return {
+        "id": app_id,
+        "title": app_id.title(),
+        "version": "0.1.0",
+        "needs_hub": "0.2.0",
+        "base_url": "http://127.0.0.1:8085",
+        "prefixes": [f"/api/{app_id}"],
+        "ui_entry": f"/apps/{app_id}/entry.js",
+        "started_at": datetime(2026, 12, 2, tzinfo=UTC).isoformat(),
+        **extra,
+    }
+
+
+def id_token(claims: dict) -> str:
+    part = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    return f"e30.{part}.sig"
+
+
+def token_answer(
+    email: str = "ana@example.com",
+    refresh: str | None = "rt-1",
+    access: str = "at-1",
+    scope: str | None = None,
+    expires_in: int = 3600,
+) -> httpx.Response:
+    body = {
+        "access_token": access,
+        "expires_in": expires_in,
+        "id_token": id_token({"email": email}),
+    }
+    if refresh:
+        body["refresh_token"] = refresh
+    if scope is not None:
+        body["scope"] = scope
+    return httpx.Response(200, json=body)
+
 
 @pytest.fixture
 def hub(tmp_path):
     settings = Settings(data_dir=tmp_path, kubeconfig="", in_container=False, join_key=KEY)
-    with HubClient(create_app(settings, internal_port=8081)) as client:
-        yield client
+    outside = FakeOutside()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(outside.handle))
+    with HubClient(create_app(settings, internal_port=8081, outside_http=client)) as test_client:
+        test_client.outside = outside
+        yield test_client

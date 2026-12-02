@@ -1,8 +1,7 @@
 """The hub's public address, and the needs an app sends in its heartbeat."""
 
-from datetime import UTC, datetime
-
 from omnikrux.audit.models import AuditRecord
+from tests.hub.conftest import beat
 
 
 def test_address_defaults_to_request_origin(hub):
@@ -26,12 +25,19 @@ def test_address_saved_and_validated(hub):
         "code": "needs_https",
         "message": "Use https:// for any address other than localhost.",
     }
-    for bad in ("ftp://x", "https://x.example.com/path", "https://x.example.com?q=1",
-                "https://ana:pw@x.example.com"):
+    for bad in (
+        "ftp://x",
+        "https://x.example.com/path",
+        "https://x.example.com?q=1",
+        "https://ana:pw@x.example.com",
+    ):
         answer = hub.put("/api/hub/address", json={"address": bad})
         assert answer.status_code == 422, bad
         assert answer.json()["detail"]["code"] == "bad_address"
-    assert hub.put("/api/hub/address", json={"address": "http://omnikrux.localhost:8080"}).status_code == 200
+    assert (
+        hub.put("/api/hub/address", json={"address": "http://omnikrux.localhost:8080"}).status_code
+        == 200
+    )
     cleared = hub.put("/api/hub/address", json={"address": None})
     assert cleared.json()["address"] is None
     assert cleared.json()["effective"] == "http://testserver"
@@ -63,26 +69,12 @@ def test_internal_public_address(hub):
     assert hub.internal("GET", "/internal/public-address", key=None).status_code == 401
 
 
-def _beat(app_id: str, **extra) -> dict:
-    return {
-        "id": app_id,
-        "title": app_id.title(),
-        "version": "0.1.0",
-        "needs_hub": "0.2.0",
-        "base_url": "http://127.0.0.1:8085",
-        "prefixes": [f"/api/{app_id}"],
-        "ui_entry": f"/apps/{app_id}/entry.js",
-        "started_at": datetime(2026, 12, 2, tzinfo=UTC).isoformat(),
-        **extra,
-    }
-
-
 def test_heartbeat_keeps_needs(hub):
-    assert hub.internal("POST", "/internal/apps/heartbeat", json=_beat("calendar", needs=["calendar"])).status_code == 200
-    assert hub.internal("POST", "/internal/apps/heartbeat", json=_beat("old")).status_code == 200
+    hub.register("calendar", ["calendar"])
+    hub.register("old")
     directory = hub.app.state.directory
     assert directory.get("calendar").needs == ("calendar",)
     assert directory.get("old").needs == ()
     assert hub.get("/api/hub/apps").json()["hub"]["version"] == "0.2.0"
-    bad = hub.internal("POST", "/internal/apps/heartbeat", json=_beat("x", needs=["mail.delete"]))
+    bad = hub.internal("POST", "/internal/apps/heartbeat", json=beat("x", needs=["mail.delete"]))
     assert bad.status_code == 422

@@ -1,0 +1,132 @@
+"""Checking a password account before it is stored: the hub signs in once and signs out."""
+
+import asyncio
+import imaplib
+import smtplib
+import ssl
+
+import httpx
+
+CHECK_SECONDS = 10
+MICROSOFT_DOMAINS = ("outlook.com", "office365.com", "hotmail.com", "live.com")
+_PROPFIND = (
+    '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><current-user-principal/></prop></propfind>'
+)
+
+
+class CheckFailed(Exception):
+    """`code` is `auth_failed`, `unreachable`, `tls_failed` or `bad_server`."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+AUTH_FAILED = "The server refused the user name or password."
+
+
+def is_microsoft(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    return any(host == domain or host.endswith("." + domain) for domain in MICROSOFT_DOMAINS)
+
+
+def _connection_failed(exc: BaseException, host: str, port: int) -> CheckFailed:
+    if isinstance(exc, ssl.SSLError):  # before OSError: it is one
+        return CheckFailed(
+            "tls_failed",
+            f"Couldn't make a secure connection to {host}:{port}. Check the security setting.",
+        )
+    return CheckFailed("unreachable", f"Couldn't reach {host}:{port}.")
+
+
+def _imap(server: dict, username: str, password: str) -> None:
+    host, port, security = server["host"], server["port"], server["security"]
+    context = ssl.create_default_context()
+    try:
+        if security == "tls":
+            conn = imaplib.IMAP4_SSL(host, port, ssl_context=context, timeout=CHECK_SECONDS)
+        else:
+            conn = imaplib.IMAP4(host, port, timeout=CHECK_SECONDS)
+            if security == "starttls":
+                conn.starttls(ssl_context=context)
+        try:
+            conn.login(username, password)
+        except imaplib.IMAP4.error:
+            raise CheckFailed("auth_failed", AUTH_FAILED) from None
+        finally:
+            try:
+                conn.logout()
+            except (OSError, imaplib.IMAP4.error):
+                pass
+    except CheckFailed:
+        raise
+    except (OSError, imaplib.IMAP4.error) as exc:
+        raise _connection_failed(exc, host, port) from None
+
+
+def _smtp(server: dict, username: str, password: str) -> None:
+    host, port, security = server["host"], server["port"], server["security"]
+    context = ssl.create_default_context()
+    try:
+        if security == "tls":
+            conn = smtplib.SMTP_SSL(host, port, timeout=CHECK_SECONDS, context=context)
+        else:
+            conn = smtplib.SMTP(host, port, timeout=CHECK_SECONDS)
+            if security == "starttls":
+                conn.starttls(context=context)
+        try:
+            conn.login(username, password)
+        except smtplib.SMTPAuthenticationError:
+            raise CheckFailed("auth_failed", AUTH_FAILED) from None
+        except smtplib.SMTPNotSupportedError:
+            raise CheckFailed(
+                "auth_failed",
+                f"{host}:{port} doesn't accept a sign-in on this connection. "
+                "Check the security setting.",
+            ) from None
+        finally:
+            try:
+                conn.quit()
+            except (OSError, smtplib.SMTPException):
+                pass
+    except CheckFailed:
+        raise
+    except (OSError, smtplib.SMTPException) as exc:
+        raise _connection_failed(exc, host, port) from None
+
+
+async def check_imap(server: dict, username: str, password: str) -> None:
+    await asyncio.to_thread(_imap, server, username, password)
+
+
+async def check_smtp(server: dict, username: str, password: str) -> None:
+    await asyncio.to_thread(_smtp, server, username, password)
+
+
+async def check_caldav(http: httpx.AsyncClient, url: str, username: str, password: str) -> None:
+    host = httpx.URL(url).host
+    try:
+        answer = await http.request(
+            "PROPFIND",
+            url,
+            auth=(username, password),
+            headers={"Depth": "0", "Content-Type": "application/xml; charset=utf-8"},
+            content=_PROPFIND,
+            timeout=CHECK_SECONDS,
+            follow_redirects=True,
+        )
+    except httpx.ConnectError as exc:
+        if "SSL" in str(exc) or "CERTIFICATE" in str(exc).upper():
+            raise CheckFailed(
+                "tls_failed", f"Couldn't make a secure connection to {host}."
+            ) from None
+        raise CheckFailed("unreachable", f"Couldn't reach {host}.") from None
+    except httpx.HTTPError:
+        raise CheckFailed("unreachable", f"Couldn't reach {host}.") from None
+    if answer.status_code in (401, 403):
+        raise CheckFailed("auth_failed", AUTH_FAILED)
+    if answer.status_code not in (200, 207):
+        raise CheckFailed(
+            "bad_server",
+            f"{host} doesn't answer as a CalDAV server ({answer.status_code}). Check the address.",
+        )
