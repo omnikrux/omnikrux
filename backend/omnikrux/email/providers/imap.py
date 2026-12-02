@@ -1,0 +1,436 @@
+"""IMAP accounts: headers by UID, flags, move, search and IDLE over `imapclient.ImapConnection`."""
+
+import asyncio
+import email
+import email.policy
+import re
+from collections import defaultdict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from email.message import EmailMessage
+from email.utils import make_msgid, parseaddr, parsedate_to_datetime
+from typing import Literal as Lit
+
+from omnikrux.email.providers import Changes, Endpoints, Folder, Header, ProviderError, Query
+from omnikrux.email.providers.imapclient import (
+    AuthError,
+    ImapConnection,
+    ImapError,
+    Literal,
+    quote,
+    uid_set,
+)
+
+FIRST_SYNC = 500
+CHUNK = 100
+FIELDS = "FROM TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO"
+FETCH = f"(UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({FIELDS})])"
+SPECIAL = {
+    "\\sent": "sent",
+    "\\drafts": "drafts",
+    "\\trash": "trash",
+    "\\archive": "archive",
+    "\\all": "archive",
+    "\\junk": "junk",
+}
+NAMES = {
+    "sent": "sent",
+    "sent items": "sent",
+    "sent mail": "sent",
+    "drafts": "drafts",
+    "trash": "trash",
+    "deleted": "trash",
+    "deleted items": "trash",
+    "archive": "archive",
+    "archives": "archive",
+    "junk": "junk",
+    "spam": "junk",
+    "snoozed": "snoozed",
+}
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def split_id(message_id: str) -> tuple[str, int]:
+    folder, _, uid = message_id.rpartition("|")
+    return folder, int(uid)
+
+
+def by_folder(ids: list[str]) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = defaultdict(list)
+    for message_id in ids:
+        folder, uid = split_id(message_id)
+        out[folder].append(uid)
+    return out
+
+
+def leaves(structure: list):
+    """(type, subtype, disposition) of every non-multipart part of a BODYSTRUCTURE."""
+    if structure and isinstance(structure[0], list):
+        for part in structure:
+            if isinstance(part, list):
+                yield from leaves(part)
+        return
+    disposition = ""
+    for item in structure[7:]:
+        is_disposition = isinstance(item, list) and item and isinstance(item[0], str)
+        if is_disposition and item[0].upper() in ("ATTACHMENT", "INLINE"):
+            disposition = item[0].upper()
+    yield str(structure[0]).lower(), str(structure[1]).lower(), disposition
+
+
+def expand(spec: str) -> list[int]:
+    out: list[int] = []
+    for piece in spec.split(","):
+        low, _, high = piece.partition(":")
+        out.extend(range(int(low), int(high or low) + 1))
+    return out
+
+
+def decoded(value) -> str:
+    try:
+        return str(value) if value is not None else ""
+    except Exception:  # noqa: BLE001  # an unknown charset in a header must not stop the sync
+        return ""
+
+
+def first_id(text) -> str | None:
+    found = re.search(r"<[^<>\s]+>", decoded(text))
+    return found.group(0) if found else None
+
+
+def moment(message, internal: str | None) -> datetime:
+    try:
+        when = message["Date"].datetime
+    except Exception:  # noqa: BLE001
+        when = None
+    if when is None and internal:
+        try:
+            when = parsedate_to_datetime(internal)
+        except (TypeError, ValueError):
+            when = None
+    when = when or datetime.now(UTC)
+    return (when.replace(tzinfo=UTC) if when.tzinfo is None else when).astimezone(UTC)
+
+
+def header_from(folder: str, item: dict) -> Header:
+    uid = int(item["UID"])
+    raw = next((v for k, v in item.items() if k.startswith("BODY[HEADER")), b"") or b""
+    message = email.message_from_bytes(raw, policy=email.policy.default)
+    name, address = parseaddr(decoded(message["From"]))
+    flags = {f.lower() for f in (item.get("FLAGS") or [])}
+    kinds = list(leaves(item["BODYSTRUCTURE"])) if item.get("BODYSTRUCTURE") else []
+    invite = any(t == "text" and s == "calendar" for t, s, _ in kinds)
+    attached = any(
+        (d == "ATTACHMENT" or t == "application") and s != "calendar" for t, s, d in kinds
+    )
+    refs = first_id(message["References"]) or first_id(message["In-Reply-To"])
+    thread = refs or first_id(message["Message-ID"]) or f"uid-{uid}"
+    recipients = decoded(message["To"]) + "," + decoded(message["Cc"])
+    return Header(
+        message_id=f"{folder}|{uid}",
+        thread_id=thread,
+        from_name=name or address,
+        from_addr=address,
+        to_count=len([a for a in recipients.split(",") if "@" in a]),
+        subject=decoded(message["Subject"]),
+        sent_at=moment(message, item.get("INTERNALDATE")),
+        unread="\\seen" not in flags,
+        flagged="\\flagged" in flags,
+        has_attachment=attached,
+        invite=invite,
+    )
+
+
+def fetch_items(responses) -> list[dict]:
+    out = []
+    for response in responses:
+        if response.kind == "FETCH" and response.items:
+            flat = response.items[0]
+            out.append({str(k).upper(): v for k, v in zip(flat[::2], flat[1::2], strict=False)})
+    return out
+
+
+class ImapProvider:
+    supports_delete_forever = True
+
+    def __init__(self, creds: dict, endpoints: Endpoints, session) -> None:
+        self._creds = creds
+        self._conn: ImapConnection | None = None
+        self._lock = asyncio.Lock()
+        self._folders: list[Folder] | None = None
+
+    @property
+    def supports_idle(self) -> bool:
+        return self._conn is not None and "IDLE" in self._conn.caps
+
+    async def _new(self) -> ImapConnection:
+        setup = self._creds["imap"]
+        conn = ImapConnection(setup["host"], int(setup["port"]), setup["security"])
+        try:
+            await conn.open(self._creds["username"], self._creds["password"])
+        except BaseException:
+            await conn.close()
+            raise
+        return conn
+
+    async def _reset(self) -> None:
+        conn, self._conn = self._conn, None
+        if conn:
+            await conn.close()
+
+    @asynccontextmanager
+    async def _locked(self):
+        async with self._lock:
+            try:
+                if self._conn is None:
+                    self._conn = await self._new()
+                yield self._conn
+            except AuthError:
+                await self._reset()
+                raise ProviderError("auth_failed") from None
+            except ImapError as error:
+                if error.status == "BYE":
+                    await self._reset()
+                    raise ProviderError("unreachable") from None
+                raise ProviderError("rejected") from None
+
+    async def _select(self, conn: ImapConnection, name: str) -> tuple[int, int]:
+        answers, _ = await conn.run("SELECT", quote(name))
+        text = " ".join(a.text for a in answers if a.kind == "OK")
+        validity = re.search(r"UIDVALIDITY (\d+)", text)
+        uidnext = re.search(r"UIDNEXT (\d+)", text)
+        if not (validity and uidnext):
+            raise ProviderError("rejected")
+        return int(validity.group(1)), int(uidnext.group(1))
+
+    async def _search(self, conn: ImapConnection, *criteria) -> list[int]:
+        answers, _ = await conn.run("UID", "SEARCH", *criteria)
+        return sorted(int(n) for a in answers if a.kind == "SEARCH" for n in a.items)
+
+    async def _headers(self, conn: ImapConnection, folder: str, uids: list[int]) -> list[Header]:
+        out: list[Header] = []
+        for start in range(0, len(uids), CHUNK):
+            answers, _ = await conn.run("UID", "FETCH", uid_set(uids[start : start + CHUNK]), FETCH)
+            out.extend(header_from(folder, item) for item in fetch_items(answers) if "UID" in item)
+        return out
+
+    async def folders(self) -> list[Folder]:
+        async with self._locked() as conn:
+            answers, _ = await conn.run("LIST", '""', '"*"')
+        out = []
+        for answer in answers:
+            if answer.kind != "LIST" or len(answer.items) < 3:
+                continue
+            attrs, delimiter, raw_name = answer.items[:3]
+            attrs = {str(a).lower() for a in attrs or []}
+            if attrs & {"\\noselect", "\\nonexistent"}:
+                continue
+            name = raw_name.decode() if isinstance(raw_name, bytes) else str(raw_name)
+            # shortcut: names stay as the server sends them (modified UTF-7), decode when needed
+            parent, _, leaf = name.rpartition(delimiter) if delimiter else ("", "", name)
+            role = next((SPECIAL[a] for a in attrs if a in SPECIAL), None)
+            if name.upper() == "INBOX":
+                role = "inbox"
+            role = role or NAMES.get(leaf.lower(), "other")
+            out.append(Folder(name, leaf, role, parent or None))
+        self._folders = out
+        return out
+
+    async def _role(self, role: str) -> Folder:
+        found = next((f for f in self._folders or await self.folders() if f.role == role), None)
+        if found is None:
+            raise ProviderError("rejected", f"This account has no {role} folder.")
+        return found
+
+    async def changes(
+        self,
+        folder: Folder,
+        cursor: str | None,
+        known: dict[str, tuple[bool, bool]] | None = None,
+    ) -> Changes:
+        async with self._locked() as conn:
+            validity, uidnext = await self._select(conn, folder.folder_id)
+            now = f"{validity}:{uidnext}"
+            if cursor is None or int(cursor.split(":")[0]) != validity:
+                uids = (await self._search(conn, "ALL"))[-FIRST_SYNC:]
+                headers = await self._headers(conn, folder.folder_id, uids)
+                return Changes(headers, [], now, reset=cursor is not None)
+            old_next = int(cursor.split(":")[1])
+            fresh = [u for u in await self._search(conn, "UID", f"{old_next}:*") if u >= old_next]
+            upserts = await self._headers(conn, folder.folder_id, fresh)
+            removed: list[str] = []
+            if known:
+                ids = {split_id(m)[1]: m for m in known}
+                answers, _ = await conn.run("UID", "FETCH", uid_set(sorted(ids)), "(UID FLAGS)")
+                seen: dict[int, tuple[bool, bool]] = {}
+                for item in fetch_items(answers):
+                    flags = {f.lower() for f in item.get("FLAGS") or []}
+                    seen[int(item["UID"])] = ("\\seen" not in flags, "\\flagged" in flags)
+                removed = [m for u, m in ids.items() if u not in seen]
+                changed = [u for u, state in seen.items() if known[ids[u]] != state]
+                upserts += await self._headers(conn, folder.folder_id, changed)
+            return Changes(upserts, removed, now)
+
+    async def older(self, folder: Folder, before: datetime, limit: int = 200) -> list[Header]:
+        day = f"{before.day}-{MONTHS[before.month - 1]}-{before.year}"
+        async with self._locked() as conn:
+            await self._select(conn, folder.folder_id)
+            uids = (await self._search(conn, "BEFORE", day))[-limit:]
+            headers = await self._headers(conn, folder.folder_id, uids)
+        return sorted((h for h in headers if h.sent_at < before), key=lambda h: h.sent_at)
+
+    async def raw(self, message_id: str) -> bytes:
+        folder, uid = split_id(message_id)
+        async with self._locked() as conn:
+            await self._select(conn, folder)
+            answers, _ = await conn.run("UID", "FETCH", str(uid), "(BODY.PEEK[])")
+        for item in fetch_items(answers):
+            body = next((v for k, v in item.items() if k.startswith("BODY[")), None)
+            if isinstance(body, bytes):
+                return body
+        raise ProviderError("not_found")
+
+    async def search(self, query: Query, limit: int = 100) -> list[Header]:
+        criteria: list = []
+        for word, value in (
+            ("FROM", query.from_),
+            ("TO", query.to),
+            ("SUBJECT", query.subject),
+            ("TEXT", query.text),
+        ):
+            if value:
+                criteria += [word, quote(value)]
+        if query.flagged:
+            criteria.append("FLAGGED")
+        if any(isinstance(c, Literal) for c in criteria):
+            criteria = ["CHARSET", "UTF-8", *criteria]
+        found: list[Header] = []
+        scope = [f for f in await self.folders() if f.role in ("inbox", "sent", "archive")]
+        async with self._locked() as conn:
+            for folder in scope:
+                await self._select(conn, folder.folder_id)
+                uids = (await self._search(conn, *(criteria or ["ALL"])))[-limit:]
+                found += await self._headers(conn, folder.folder_id, uids)
+        if query.has_attachment:
+            found = [h for h in found if h.has_attachment]
+        return sorted(found, key=lambda h: h.sent_at, reverse=True)[:limit]
+
+    async def set_flags(
+        self, ids: list[str], *, unread: bool | None = None, flagged: bool | None = None
+    ) -> None:
+        changes = []
+        if unread is not None:
+            changes.append(("\\Seen", not unread))
+        if flagged is not None:
+            changes.append(("\\Flagged", flagged))
+        async with self._locked() as conn:
+            for folder, uids in by_folder(ids).items():
+                await self._select(conn, folder)
+                for flag, on in changes:
+                    sign = "+" if on else "-"
+                    await conn.run(
+                        "UID", "STORE", uid_set(uids), f"{sign}FLAGS.SILENT", f"({flag})"
+                    )
+
+    async def _expunge(self, conn: ImapConnection, uids: list[int]) -> None:
+        if "UIDPLUS" in conn.caps:
+            await conn.run("UID", "EXPUNGE", uid_set(uids))
+        else:
+            # shortcut: also removes messages another client marked deleted, upgrade on request
+            await conn.run("EXPUNGE")
+
+    async def move(self, ids: list[str], to: Folder) -> list[str]:
+        new: dict[tuple[str, int], int] = {}
+        async with self._locked() as conn:
+            if "MOVE" not in conn.caps and "UIDPLUS" not in conn.caps:
+                raise ProviderError("rejected", "This server cannot move messages safely.")
+            for folder, uids in by_folder(ids).items():
+                await self._select(conn, folder)
+                target = quote(to.folder_id)
+                if "MOVE" in conn.caps:
+                    answers, note = await conn.run("UID", "MOVE", uid_set(uids), target)
+                    text = note + " ".join(a.text for a in answers)
+                else:
+                    _, text = await conn.run("UID", "COPY", uid_set(uids), target)
+                    await conn.run("UID", "STORE", uid_set(uids), "+FLAGS.SILENT", "(\\Deleted)")
+                    await self._expunge(conn, uids)
+                found = re.search(r"COPYUID \d+ ([\d:,]+) ([\d:,]+)", text)
+                if found:
+                    new.update(
+                        {
+                            (folder, s): d
+                            for s, d in zip(
+                                expand(found.group(1)), expand(found.group(2)), strict=False
+                            )
+                        }
+                    )
+        return [f"{to.folder_id}|{new[(f, u)]}" for f, u in map(split_id, ids) if (f, u) in new]
+
+    async def delete_forever(self, ids: list[str]) -> None:
+        async with self._locked() as conn:
+            for folder, uids in by_folder(ids).items():
+                await self._select(conn, folder)
+                await conn.run("UID", "STORE", uid_set(uids), "+FLAGS.SILENT", "(\\Deleted)")
+                await self._expunge(conn, uids)
+
+    async def ensure_folder(self, role: Lit["snoozed"]) -> Folder:
+        found = next((f for f in await self.folders() if f.role == role), None)
+        if found:
+            return found
+        async with self._locked() as conn:
+            await conn.run("CREATE", quote("Snoozed"))
+        return Folder("Snoozed", "Snoozed", "snoozed")
+
+    async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str:
+        drafts = await self._role("drafts")
+        if not message["Message-ID"]:
+            message["Message-ID"] = make_msgid()
+        data = message.as_bytes(policy=email.policy.SMTP)
+        async with self._locked() as conn:
+            _, note = await conn.run(
+                "APPEND", quote(drafts.folder_id), "(\\Draft \\Seen)", Literal(data)
+            )
+            found = re.search(r"APPENDUID \d+ (\d+)", note)
+            if found:
+                uid = int(found.group(1))
+            else:
+                await self._select(conn, drafts.folder_id)
+                wanted = quote(message["Message-ID"])
+                matches = await self._search(conn, "HEADER", "Message-ID", wanted)
+                if not matches:
+                    raise ProviderError("rejected")
+                uid = matches[-1]
+        if replace_id:
+            await self.delete_forever([replace_id])
+        return f"{drafts.folder_id}|{uid}"
+
+    async def draft(self, draft_id: str) -> bytes:
+        return await self.raw(draft_id)
+
+    async def delete_draft(self, draft_id: str) -> None:
+        await self.delete_forever([draft_id])
+
+    async def rsvp(self, message_id: str, uid: str, answer: Lit["accept", "tentative", "decline"]):
+        raise ProviderError("rejected", "Answering invites is not available for this account.")
+
+    async def idle(self, folder: Folder) -> AsyncIterator[None]:
+        try:
+            conn = await self._new()
+        except AuthError:
+            raise ProviderError("auth_failed") from None
+        except ImapError:
+            raise ProviderError("unreachable") from None
+        try:
+            await self._select(conn, folder.folder_id)
+            while True:
+                if await conn.idle():
+                    yield
+        except ImapError:
+            raise ProviderError("unreachable") from None
+        finally:
+            await conn.close()
+
+    async def close(self) -> None:
+        async with self._lock:
+            await self._reset()

@@ -36,7 +36,7 @@ MAX_PAGES = 5
 
 def header_of(item: dict) -> Header:
     sender = (item.get("from") or {}).get("emailAddress") or {}
-    sent = datetime.fromisoformat(item["receivedDateTime"].replace("Z", "+00:00"))
+    sent = datetime.fromisoformat(item["receivedDateTime"])
     return Header(
         message_id=item["id"],
         thread_id=item.get("conversationId") or item["id"],
@@ -141,7 +141,11 @@ class GraphProvider:
             if query.to:
                 parts.append(f"to:{query.to}")
             if query.subject:
-                parts.append(f'subject:"{query.subject}"' if " " in query.subject else f"subject:{query.subject}")
+                parts.append(
+                    f'subject:"{query.subject}"'
+                    if " " in query.subject
+                    else f"subject:{query.subject}"
+                )
             if query.has_attachment:
                 parts.append("hasAttachments:true")
             if query.text:

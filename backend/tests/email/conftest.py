@@ -48,14 +48,16 @@ def start_email(tmp_path, fake_hub, clock):
             hub_url=fake_hub.url,
         )
         app = create_app(settings, endpoints=endpoints, now=now)
-        async with app.router.lifespan_context(app):
-            async with httpx.AsyncClient(
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://testserver",
                 headers={"x-omnikrux-join-key": KEY},
-            ) as client:
-                client.email = app
-                yield client
+            ) as client,
+        ):
+            client.email = app
+            yield client
 
     return start
 

@@ -3,7 +3,6 @@
 import base64
 import itertools
 from contextlib import asynccontextmanager
-from email import message_from_bytes, policy
 
 from aiohttp import web
 
@@ -36,9 +35,19 @@ class FakeGmail:
         self.history_id = 100
         self.expired_before = 0  # history ids below this answer 404
         self.drafts: dict[str, bytes] = {}
-        self.events: dict[str, dict] = {"ev-1": {"id": "ev-1", "iCalUID": "uid-1", "attendees": [
-            {"email": "ops@northwind.example.com", "self": True, "responseStatus": "needsAction"}
-        ]}}
+        self.events: dict[str, dict] = {
+            "ev-1": {
+                "id": "ev-1",
+                "iCalUID": "uid-1",
+                "attendees": [
+                    {
+                        "email": "ops@northwind.example.com",
+                        "self": True,
+                        "responseStatus": "needsAction",
+                    }
+                ],
+            }
+        }
         self.patches: list[dict] = []
         self.ids = itertools.count(1)
         self.fail_with: int | None = None
@@ -123,7 +132,9 @@ class FakeGmail:
         rows = [m for m in self.messages.values() if all(w in m["labelIds"] for w in wanted)]
         rows.sort(key=lambda m: m["internalDate"], reverse=True)
         limit = int(request.query.get("maxResults", "100"))
-        return web.json_response({"messages": [{"id": m["id"], "threadId": m["threadId"]} for m in rows[:limit]]})
+        return web.json_response(
+            {"messages": [{"id": m["id"], "threadId": m["threadId"]} for m in rows[:limit]]}
+        )
 
     async def get_message(self, request):
         message = self.messages.get(request.match_info["mid"])
@@ -176,9 +187,9 @@ class FakeGmail:
         for hid, record in self.history:
             if hid <= start:
                 continue
-            if label and "labelsRemoved" in record:
-                if label not in record["labelsRemoved"][0]["labelIds"]:
-                    continue
+            removed = record.get("labelsRemoved")
+            if label and removed and label not in removed[0]["labelIds"]:
+                continue
             out.append({"id": str(hid), **record})
         return web.json_response({"history": out, "historyId": str(self.history_id)})
 
@@ -190,7 +201,9 @@ class FakeGmail:
 
     async def put_draft(self, request):
         body = await request.json()
-        self.drafts[request.match_info["did"]] = base64.urlsafe_b64decode(body["message"]["raw"] + "==")
+        self.drafts[request.match_info["did"]] = base64.urlsafe_b64decode(
+            body["message"]["raw"] + "=="
+        )
         return web.json_response({"id": request.match_info["did"]})
 
     async def get_draft(self, request):
@@ -206,10 +219,14 @@ class FakeGmail:
 
     async def find_event(self, request):
         uid = request.query["iCalUID"]
-        return web.json_response({"items": [e for e in self.events.values() if e["iCalUID"] == uid]})
+        return web.json_response(
+            {"items": [e for e in self.events.values() if e["iCalUID"] == uid]}
+        )
 
     async def patch_event(self, request):
         body = await request.json()
-        self.patches.append({"query": dict(request.query), "body": body, "id": request.match_info["eid"]})
+        self.patches.append(
+            {"query": dict(request.query), "body": body, "id": request.match_info["eid"]}
+        )
         self.events[request.match_info["eid"]]["attendees"] = body["attendees"]
         return web.json_response({})

@@ -171,7 +171,9 @@ class GmailProvider:
         if query.to:
             parts.append(f"to:{query.to}")
         if query.subject:
-            parts.append(f'subject:"{query.subject}"' if " " in query.subject else f"subject:{query.subject}")
+            parts.append(
+                f'subject:"{query.subject}"' if " " in query.subject else f"subject:{query.subject}"
+            )
         if query.has_attachment:
             parts.append("has:attachment")
         if query.flagged:

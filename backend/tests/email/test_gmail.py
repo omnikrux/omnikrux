@@ -11,13 +11,12 @@ from tests.email.fakehub import oauth_creds
 
 @pytest.fixture
 async def gmail():
-    async with FakeGmail().serving() as fake:
-        async with aiohttp.ClientSession() as session:
-            endpoints = Endpoints(gmail=fake.url, gcal=fake.url + "/calendar/v3")
-            creds = oauth_creds("google", "ops@northwind.example.com")
-            fake.provider = GmailProvider(creds, endpoints, session, calendar_token="cal-google")
-            fake.folders = {f.folder_id: f for f in await fake.provider.folders()}
-            yield fake
+    async with FakeGmail().serving() as fake, aiohttp.ClientSession() as session:
+        endpoints = Endpoints(gmail=fake.url, gcal=fake.url + "/calendar/v3")
+        creds = oauth_creds("google", "ops@northwind.example.com")
+        fake.provider = GmailProvider(creds, endpoints, session, calendar_token="cal-google")
+        fake.folders = {f.folder_id: f for f in await fake.provider.folders()}
+        yield fake
 
 
 async def test_labels_split_system_and_user(gmail):
@@ -49,10 +48,12 @@ async def test_never_fetches_full_for_headers(gmail):
 
 
 async def test_search_q(gmail):
-    await gmail.provider.search(
-        Query(from_="a@x", to="b@y", subject="quote", has_attachment=True)
-    )
-    sent = [unquote_plus(p) for _, p in gmail.requests if p.startswith(f"{'/gmail/v1/users/me'}/messages?")]
+    await gmail.provider.search(Query(from_="a@x", to="b@y", subject="quote", has_attachment=True))
+    sent = [
+        unquote_plus(p)
+        for _, p in gmail.requests
+        if p.startswith(f"{'/gmail/v1/users/me'}/messages?")
+    ]
     assert "q=from:a@x to:b@y subject:quote has:attachment" in sent[0]
 
 

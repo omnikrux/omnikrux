@@ -1,12 +1,11 @@
 """The hub's accounts and the credentials it lends for them, kept in memory only."""
 
+import asyncio
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Literal, TypedDict
 from urllib.parse import quote
-
-import asyncio
 
 from omnikrux.appkit import HubAnswered, HubClient, HubUnreachable
 

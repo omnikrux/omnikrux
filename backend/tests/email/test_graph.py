@@ -1,9 +1,9 @@
-import aiohttp
-import pytest
-from datetime import UTC, datetime
 from urllib.parse import unquote_plus as unquote
 
-from omnikrux.email.providers import DEFAULT_ENDPOINTS, Endpoints, ProviderError, Query
+import aiohttp
+import pytest
+
+from omnikrux.email.providers import Endpoints, ProviderError, Query
 from omnikrux.email.providers.graph import GraphProvider
 from tests.email.fakegraph import FakeGraph
 from tests.email.fakehub import oauth_creds
@@ -11,12 +11,11 @@ from tests.email.fakehub import oauth_creds
 
 @pytest.fixture
 async def graph():
-    async with FakeGraph().serving() as fake:
-        async with aiohttp.ClientSession() as session:
-            endpoints = Endpoints(graph=fake.url)
-            creds = oauth_creds("microsoft", "ops@northwind.example.com")
-            fake.provider = GraphProvider(creds, endpoints, session)
-            yield fake
+    async with FakeGraph().serving() as fake, aiohttp.ClientSession() as session:
+        endpoints = Endpoints(graph=fake.url)
+        creds = oauth_creds("microsoft", "ops@northwind.example.com")
+        fake.provider = GraphProvider(creds, endpoints, session)
+        yield fake
 
 
 async def test_folders_roles(graph):
@@ -41,7 +40,9 @@ async def test_changes_first_then_delta(graph):
 
 
 async def test_header_fields(graph):
-    graph.add("inbox", conversationId="conv-9", **{"@odata.type": "#microsoft.graph.eventMessageRequest"})
+    graph.add(
+        "inbox", conversationId="conv-9", **{"@odata.type": "#microsoft.graph.eventMessageRequest"}
+    )
     inbox = next(f for f in await graph.provider.folders() if f.role == "inbox")
     header = (await graph.provider.changes(inbox, None)).upserts[0]
     assert header.thread_id == "conv-9" and header.invite is True
@@ -58,7 +59,7 @@ async def test_raw_uses_value(graph):
 async def test_search_kql(graph):
     graph.add("inbox")
     await graph.provider.search(Query(text="renewal", from_="a@x", has_attachment=True))
-    sent = [unquote(p) for _, p in graph.requests if p.startswith("/me/messages?")][0]
+    sent = next(unquote(p) for _, p in graph.requests if p.startswith("/me/messages?"))
     assert '$search="from:a@x hasAttachments:true renewal"' in sent
 
 

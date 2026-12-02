@@ -158,15 +158,6 @@ wheels = [
 ]
 
 [[package]]
-name = "aioimaplib"
-version = "2.0.3"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d1/8e/8bb051d41c1b285cfb389c5728ba22e572db47952d6b19c2eee42d5780b2/aioimaplib-2.0.3.tar.gz", hash = "sha256:0a7c3e558af754a7ca8b5927be07c4ab6a0b7cd963174ca4290f6b0d51d4616b", size = 35840, upload-time = "2026-10-13T05:18:11.019Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/34/34/cfe20c82f447cf6224decb165ad9887e6c079cd1e21fffa2f9da41191b18/aioimaplib-2.0.3-py3-none-any.whl", hash = "sha256:799273d22cd1b57d8d2fba18376dc4a861ca5b90c548ffb53a003f2506ff64bc", size = 35246, upload-time = "2026-10-13T05:18:12.256Z" },
-]
-
-[[package]]
 name = "aiosignal"
 version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1256,7 +1247,6 @@ name = "omnikrux"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "aioimaplib" },
     { name = "aiosqlite" },
     { name = "alembic" },
     { name = "botocore" },
@@ -1283,7 +1273,6 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aioimaplib", specifier = ">=2.0.3" },
     { name = "aiosqlite", specifier = ">=0.20" },
     { name = "alembic", specifier = ">=1.13" },
     { name = "botocore", specifier = ">=1.35" },
