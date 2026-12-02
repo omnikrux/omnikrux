@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { PanelDataResult, PanelRun } from "../runPanel";
 import type { PanelSpec } from "../schema";
 import { usePanelEmptyState } from "../emptyReason";
-import { LOG_QUERY_IN_CHART, logQueryInChart } from "../logQueries";
+import { LOG_QUERY_IN_CHART, LOGS_NEED_LOKI, logQueryInChart, metricQueryInLogs } from "../logQueries";
 import { PANEL_COPY, PanelFailure, PanelNote, PanelWait } from "./PanelState";
 
 const ChartView = lazy(() => import("../../charts"));
@@ -66,6 +66,7 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate, comp
   // Before any return (hooks keep their order): why an empty answer was empty, once it is known.
   // A log query in a chart panel answers lines (so it is rarely empty): its note wins over any reason.
   const logsInChart = logQueryInChart(panel);
+  const metricsInLogs = metricQueryInLogs(panel);
   // The same words the panel's settings show (one rule: the window hint, then a proved reason).
   const empty = !waiting && data?.state === "empty";
   const settled = !waiting && !result.fetching;
@@ -73,7 +74,7 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate, comp
   // While the check of why is on its way the generic words wait a little, so they never flash
   // before the reason. An empty answer from the cache whose read is on its way again counts too:
   // the check is asked once that read settles. Nothing animates, so reduced motion changes nothing.
-  const holding = useHeldWords(empty && !logsInChart, (pending || !settled) && reason === null, reason !== null);
+  const holding = useHeldWords(empty && !logsInChart && !metricsInLogs, (pending || !settled) && reason === null, reason !== null);
   // Waiting on variables, nothing read yet, or the last thing kept is from before this panel had a run.
   if (waiting || data === null || (data.state === "noQuery" && run.requests.length > 0)) {
     return <PanelNote text={PANEL_COPY.loading} busy />;
@@ -81,6 +82,10 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate, comp
   // Whatever it answered, a chart cannot draw lines. A failure still says what failed.
   if (logsInChart && data.state !== "unreachable" && data.state !== "error" && data.state !== "noQuery") {
     return <PanelNote text={LOG_QUERY_IN_CHART} />;
+  }
+  // The other way round: a logs panel can only list lines, and a metric query answers none.
+  if (metricsInLogs && data.state !== "unreachable" && data.state !== "error" && data.state !== "noQuery") {
+    return <PanelNote text={LOGS_NEED_LOKI} />;
   }
   switch (data.state) {
     case "noQuery":

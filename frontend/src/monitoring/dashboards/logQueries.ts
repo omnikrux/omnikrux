@@ -3,6 +3,7 @@ import { isLogQuery } from "../alerts/limits";
 import type { PanelSpec, QuerySpec } from "./schema";
 
 export const LOG_QUERY_IN_CHART = "This is a log query: it lists lines, and a chart can't draw lines.";
+export const LOGS_NEED_LOKI = "A logs panel needs a Loki query. Pick a Loki source in Query.";
 export const SWITCH_TO_LOGS = "Switch to a logs panel";
 
 /** A Loki query that is a log selector (a LogQL metric query like `count_over_time(...)` is not). */
@@ -11,6 +12,10 @@ export const isLokiLogQuery = (q: QuerySpec): boolean => q.source.type === "loki
 /** A chart panel (any type but logs) with a visible Loki log query. */
 export const logQueryInChart = (panel: PanelSpec): boolean =>
   panel.type !== "logs" && panel.queries.some((q) => !q.hidden && isLokiLogQuery(q));
+
+/** A logs panel with a query that isn't Loki's (a PromQL query answers numbers, not lines). */
+export const metricQueryInLogs = (panel: PanelSpec): boolean =>
+  panel.type === "logs" && panel.queries.some((q) => q.source.type !== "loki");
 
 /** What switching to a logs panel removes (it keeps only the log query), said before the switch;
  * null when the panel has no other query. */

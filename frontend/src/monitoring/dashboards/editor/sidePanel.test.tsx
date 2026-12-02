@@ -277,6 +277,8 @@ describe("The panel side panel", () => {
     await user.click(tabNamed("Chart"));
     await user.click(within(settings()).getByRole("radio", { name: "Logs" }));
     expect(within(settings()).getByText("A logs panel needs a Loki query. Pick a Loki source in Query.")).toBeTruthy();
+    // The panel itself says it too, never a blank tile (R36).
+    expect(await within(tile("Requests")).findByText("A logs panel needs a Loki query. Pick a Loki source in Query.")).toBeTruthy();
     expect(within(settings()).getByRole("textbox", { name: "Lines" })).toBeTruthy();
     expect(within(settings()).getByRole("checkbox", { name: "Wrap long lines" })).toBeTruthy();
     expect(within(settings()).getByRole("combobox", { name: "Order" })).toBeTruthy();
