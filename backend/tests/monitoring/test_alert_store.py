@@ -696,7 +696,7 @@ async def test_migration_0009_up_and_down(tmp_path):
         return names, indexes, columns
 
     engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/m.db")
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.begin() as conn:
         names, indexes, columns = await conn.run_sync(schema)
         assert TABLES <= names
@@ -729,7 +729,7 @@ async def test_migration_0009_up_and_down(tmp_path):
         assert not TABLES & names
         assert "installed_by_omnikrux" not in columns
         assert "monitoring_dashboards" in names
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.connect() as conn:
         names, _, columns = await conn.run_sync(schema)
     await engine.dispose()

@@ -13,8 +13,8 @@ from omnikrux.cloud.messages import CHECK_FAILED, CHECK_TIMED_OUT
 from omnikrux.cloud.store import CloudAccount, CloudAccountStore
 from omnikrux.cloud.tokens import TokenBroker
 from omnikrux.cloud.types import AccountConfig, CloudProvider
+from omnikrux.clusters.apps import ClusterApps
 from omnikrux.clusters.registry import ClusterRegistry
-from omnikrux.watch.hub import WatchHub
 
 log = logging.getLogger(__name__)
 MAX_CONCURRENT_ACCOUNTS = 4
@@ -27,7 +27,7 @@ class CloudDiscovery:
         store: CloudAccountStore,
         adapters: dict[CloudProvider, ProviderAdapter],
         registry: ClusterRegistry,
-        hub: WatchHub,
+        hub: ClusterApps,
         broker: TokenBroker,
         *,
         interval: float,

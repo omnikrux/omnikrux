@@ -161,6 +161,15 @@ def kubeconfig_user(kubeconfig: dict) -> dict:
     return (users[0].get("user") or {}) if users else {}
 
 
+def without_login(kubeconfig: dict) -> tuple[dict, dict]:
+    """A copy without the user's own login (a bearer token replaces it), and its user entry."""
+    kubeconfig = deepcopy(kubeconfig)
+    user = kubeconfig_user(kubeconfig)  # read first: an emptied entry reads as a new dict
+    for key in ("exec", "token", "tokenFile", "auth-provider", "username", "password"):
+        user.pop(key, None)
+    return kubeconfig, user
+
+
 async def build_configuration(
     kubeconfig: dict, *, token: TokenSource | None = None
 ) -> client.Configuration:
@@ -177,10 +186,7 @@ async def build_configuration(
 
     configuration = type.__call__(client.Configuration)  # not the process-wide default
     if token is not None:
-        kubeconfig = deepcopy(kubeconfig)
-        user = kubeconfig_user(kubeconfig)
-        for key in ("exec", "token", "tokenFile", "auth-provider", "username", "password"):
-            user.pop(key, None)
+        kubeconfig, user = without_login(kubeconfig)
         try:
             await refresh(configuration)
         except UnsupportedPluginOutput as credentials:

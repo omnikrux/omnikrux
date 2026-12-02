@@ -1,0 +1,357 @@
+"""What every app process shares: talking to the hub, its clusters and audit through the hub,
+the heartbeat, the join key gate and the app's own UI files.
+
+An app never keeps a cluster's credentials anywhere but in memory: the hub lends them
+(`HubClusters`), and they are fetched again before they expire."""
+
+import asyncio
+import logging
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import aiohttp
+from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse
+
+from omnikrux.audit.store import AppAuditEntry, AuditEntry, AuditUnavailable, Outcome
+from omnikrux.clusters.registry import SOURCE_CLOUD, ClusterInfo, info_from_json
+from omnikrux.config import Settings
+from omnikrux.joinkey import HEADER, JoinKeyGuard
+from omnikrux.kube.tokens import (
+    BearerToken,
+    CachedToken,
+    CloudClusterUnavailable,
+    CloudTokenSource,
+    ClusterUnavailable,
+    TokenSource,
+)
+from omnikrux.validation import validation_error
+from omnikrux.web_security import CrossOriginWriteGuard
+
+log = logging.getLogger(__name__)
+
+HEARTBEAT_SECONDS = 10
+HUB_CALL_SECONDS = 10
+KUBECONFIG_SECONDS = 30  # a kubeconfig the hub lent is used this long before asking again
+HUB_DOWN = "OmniKrux's hub can't be reached, so this cluster's connection isn't available."
+
+
+class HubUnreachable(Exception):
+    pass
+
+
+class HubAnswered(Exception):
+    def __init__(self, status: int, detail: Any) -> None:
+        super().__init__(f"HTTP {status}")
+        self.status = status
+        self.detail = detail
+
+
+class HubClient:
+    """Calls to the hub's internal port, with the join key."""
+
+    def __init__(self, url: str, join_key: str) -> None:
+        self._url = url.rstrip("/")
+        self._join_key = join_key
+        self._http: aiohttp.ClientSession | None = None
+
+    async def call(self, method: str, path: str, body: Any = None) -> Any:
+        if self._http is None:
+            self._http = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
+        try:
+            async with self._http.request(
+                method,
+                self._url + path,
+                json=body,
+                headers={HEADER: self._join_key},
+                timeout=aiohttp.ClientTimeout(total=HUB_CALL_SECONDS),
+                allow_redirects=False,
+            ) as response:
+                if response.status >= 400:
+                    try:
+                        detail = (await response.json()).get("detail")
+                    except (aiohttp.ContentTypeError, ValueError):
+                        detail = None
+                    raise HubAnswered(response.status, detail)
+                return await response.json()
+        except (aiohttp.ClientConnectionError, TimeoutError) as exc:
+            raise HubUnreachable(type(exc).__name__) from None
+
+    async def close(self) -> None:
+        if self._http is not None:
+            await self._http.close()
+
+
+@dataclass
+class Lent:
+    kubeconfig: dict = field(repr=False)
+    token: BearerToken | None
+    cloud: bool
+
+
+class HubClusters:
+    """The hub's clusters, as the registry's readers expect them (`get`, `list`, `is_cloud`,
+    `get_kubeconfig`), and `tokens_for` for `ClusterConnections`."""
+
+    def __init__(self, hub: HubClient, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._hub = hub
+        self._clock = clock
+        self._lent: dict[str, tuple[Lent, float]] = {}
+        self._tokens: dict[str, TokenSource] = {}
+
+    async def list(self) -> list[ClusterInfo]:
+        try:
+            return [
+                info_from_json(item) for item in await self._hub.call("GET", "/internal/clusters")
+            ]
+        except HubUnreachable:
+            raise ClusterUnavailable(HUB_DOWN) from None
+
+    async def get(self, cluster_id: str) -> ClusterInfo:
+        try:
+            return info_from_json(
+                await self._hub.call("GET", f"/internal/clusters/{_seg(cluster_id)}")
+            )
+        except HubAnswered as exc:
+            if exc.status == 404:
+                raise KeyError(cluster_id) from None
+            raise
+        except HubUnreachable:
+            raise ClusterUnavailable(HUB_DOWN) from None
+
+    async def is_cloud(self, cluster_id: str) -> bool:
+        try:
+            return (await self.get(cluster_id)).source == SOURCE_CLOUD
+        except KeyError:
+            return False
+
+    async def lend(self, cluster_id: str, reject: str | None = None) -> Lent:
+        try:
+            body = await self._hub.call(
+                "POST", f"/internal/clusters/{_seg(cluster_id)}/credentials", {"reject": reject}
+            )
+        except HubUnreachable:
+            raise ClusterUnavailable(HUB_DOWN) from None
+        except HubAnswered as exc:
+            if exc.status == 404:
+                raise KeyError(cluster_id) from None
+            detail = exc.detail if isinstance(exc.detail, dict) else {}
+            if exc.status == 409 and detail.get("code") == "cluster_unavailable":
+                kind = CloudClusterUnavailable if detail.get("cloud") else ClusterUnavailable
+                raise kind(str(detail.get("message"))) from None
+            raise
+        expires = body.get("expires_at")
+        token = (
+            BearerToken(body["token"], datetime.fromisoformat(expires) if expires else None)
+            if body.get("token")
+            else None
+        )
+        lent = Lent(body["kubeconfig"], token, bool(body.get("cloud")))
+        self._lent[cluster_id] = (lent, self._clock())
+        return lent
+
+    async def _current(self, cluster_id: str) -> Lent:
+        cached = self._lent.get(cluster_id)
+        if cached is not None and self._clock() - cached[1] < KUBECONFIG_SECONDS:
+            return cached[0]
+        return await self.lend(cluster_id)
+
+    async def get_kubeconfig(self, cluster_id: str) -> dict:
+        return (await self._current(cluster_id)).kubeconfig
+
+    async def tokens_for(self, cluster_id: str) -> TokenSource | None:
+        lent = await self._current(cluster_id)
+        if lent.token is None:
+            return None
+        source = self._tokens.get(cluster_id)
+        if source is None:
+            token = _LentToken(self, cluster_id)
+            source = self._tokens[cluster_id] = CloudTokenSource(token) if lent.cloud else token
+        return source
+
+    def forget(self, cluster_id: str) -> None:
+        self._lent.pop(cluster_id, None)
+        self._tokens.pop(cluster_id, None)
+
+    def clear(self) -> None:
+        """Clusters changed at the hub: ask again before using any kubeconfig."""
+        self._lent.clear()
+
+
+class _LentToken:
+    """A token the hub lends, cached until it is due for a refresh (`CachedToken`'s rule)."""
+
+    def __init__(self, clusters: HubClusters, cluster_id: str) -> None:
+        self._clusters = clusters
+        self._cluster_id = cluster_id
+        self._rejected: str | None = None
+        self._cached = CachedToken(self._fetch)
+
+    async def _fetch(self) -> BearerToken:
+        rejected, self._rejected = self._rejected, None
+        lent = await self._clusters.lend(self._cluster_id, rejected)
+        if lent.token is None:
+            raise ClusterUnavailable("The cluster's login changed. Try again.")
+        return lent.token
+
+    async def __call__(self) -> BearerToken:
+        return await self._cached()
+
+    def reject(self, value: str) -> None:
+        self._rejected = value  # the hub drops it too, so its next token is a new one
+        self._cached.reject(value)
+
+
+def _seg(value: str) -> str:
+    return quote(value, safe="")
+
+
+class RemoteAudit:
+    """`AuditLog`'s writing half, through the hub: "no audit, no change" still holds, so a hub
+    that can't be reached refuses the change (`AuditUnavailable`)."""
+
+    def __init__(self, hub: HubClient, app_id: str) -> None:
+        self._hub = hub
+        self._app_id = app_id
+
+    async def _begin(self, body: dict) -> int:
+        try:
+            return int((await self._hub.call("POST", "/internal/audit", body))["id"])
+        except HubUnreachable:
+            reason = "the hub can't be reached"
+        except HubAnswered as exc:
+            detail = exc.detail if isinstance(exc.detail, dict) else {}
+            reason = str(detail.get("reason") or f"the hub answered HTTP {exc.status}")
+        log.warning("Could not write the audit record for %s (%s)", body.get("action"), reason)
+        raise AuditUnavailable(reason)
+
+    async def begin(self, entry: AuditEntry) -> int:
+        return await self._begin({"by": self._app_id, "scope": "cluster", **asdict(entry)})
+
+    async def begin_app(self, entry: AppAuditEntry) -> int:
+        return await self._begin({"by": self._app_id, "scope": "app", **asdict(entry)})
+
+    async def finish(self, record_id: int, outcome: Outcome, message: str | None = None) -> bool:
+        try:
+            answer = await self._hub.call(
+                "POST",
+                f"/internal/audit/{record_id}/finish",
+                {"outcome": outcome, "message": message},
+            )
+            return bool(answer["finished"])
+        except Exception as exc:  # noqa: BLE001 (the change already happened; say so in the log)
+            log.warning(
+                "Could not finish audit record %s as %s (%s)",
+                record_id,
+                outcome,
+                type(exc).__name__,
+            )
+            return False
+
+    async def finish_open(self, **fields: Any) -> bool:
+        try:
+            return bool(
+                (await self._hub.call("POST", "/internal/audit/finish-open", fields))["found"]
+            )
+        except Exception as exc:  # noqa: BLE001 (logged; the caller's work is already done)
+            log.warning(
+                "Could not find the open %s audit record (%s)",
+                fields.get("action"),
+                type(exc).__name__,
+            )
+            return False
+
+
+@dataclass
+class AppIdentity:
+    id: str
+    title: str
+    version: str
+    needs_hub: str
+    prefixes: list[str]
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    @property
+    def ui_entry(self) -> str:
+        return f"/apps/{self.id}/entry.js"
+
+
+@asynccontextmanager
+async def heartbeat(hub: HubClient, me: AppIdentity, base_url: str) -> AsyncIterator[None]:
+    """Tell the hub this app is here, now and every 10 s, for as long as it runs."""
+    body = {
+        "id": me.id,
+        "title": me.title,
+        "version": me.version,
+        "needs_hub": me.needs_hub,
+        "base_url": base_url,
+        "prefixes": me.prefixes,
+        "ui_entry": me.ui_entry,
+        "started_at": me.started_at.isoformat(),
+    }
+
+    async def beat() -> None:
+        reached: bool | None = None
+        while True:
+            try:
+                answer = await hub.call("POST", "/internal/apps/heartbeat", body)
+            except Exception as exc:  # noqa: BLE001 (said once per change; it keeps trying)
+                if reached is not False:
+                    log.warning("Can't register with the hub yet (%s); trying every 10 s", exc)
+                reached = False
+            else:
+                if reached is not True:
+                    log.info("Registered with the hub (%s)", answer.get("state"))
+                reached = True
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+
+    task = asyncio.create_task(beat())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+def secure_app(app: FastAPI, settings: Settings) -> None:
+    """The gates every app has: the join key (only the hub calls an app) and same-origin writes
+    (the hub passes on the browser's Origin and Host)."""
+    assert settings.join_key, "an app needs the join key"
+    app.add_exception_handler(RequestValidationError, validation_error)
+    app.add_middleware(CrossOriginWriteGuard)
+    app.add_middleware(JoinKeyGuard, key=settings.join_key)
+
+    @app.get("/api/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+
+IMMUTABLE = "public, max-age=31536000, immutable"
+
+
+def mount_ui(app: FastAPI, app_id: str, ui_dir: Path | None) -> None:
+    """The app's own UI files at /apps/<id>/: hashed files cached for good, entry.js never."""
+    if ui_dir is None or not ui_dir.is_dir():
+        return
+    root = ui_dir.resolve()
+
+    @app.get(f"/apps/{app_id}/{{path:path}}", include_in_schema=False)
+    async def ui(path: str) -> FileResponse:
+        candidate = (root / path).resolve()
+        if not path or not candidate.is_relative_to(root) or not candidate.is_file():
+            raise HTTPException(status_code=404, detail="Not Found")
+        cache = "no-cache" if path == "entry.js" else IMMUTABLE
+        return FileResponse(candidate, headers={"Cache-Control": cache})
+
+
+def own_url(settings: Settings, port: int) -> str:
+    """How the hub reaches this app (`OMNIKRUX_APP_URL`, default this host on `port`)."""
+    return (settings.app_url or f"http://127.0.0.1:{port}").rstrip("/")

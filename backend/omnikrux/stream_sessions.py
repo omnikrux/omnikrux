@@ -11,8 +11,8 @@ from typing import Any, NamedTuple
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.clusters.registry import ClusterRegistry
-from omnikrux.exec.debug import finish_even_if_cancelled
 
 log = logging.getLogger(__name__)
 CLOSE_SECONDS = 5

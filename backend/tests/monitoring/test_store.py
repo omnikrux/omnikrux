@@ -370,7 +370,7 @@ async def test_migration_0007_upgrade_and_downgrade(tmp_path):
         "monitoring_group_members",
     }
     engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/m.db")
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.begin() as conn:
         names = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
         assert tables <= names
@@ -388,7 +388,7 @@ async def test_migration_0007_upgrade_and_downgrade(tmp_path):
         await conn.run_sync(migrate, "downgrade", "0006")
         names = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
         assert not tables & names
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     await engine.dispose()
 
 

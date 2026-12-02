@@ -1,0 +1,86 @@
+"""The hub and its apps as separate servers on loopback ports, in the test's event loop."""
+
+import asyncio
+import json
+import socket
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass, field
+
+import uvicorn
+from fastapi import FastAPI
+
+from omnikrux.config import Settings
+from omnikrux.hub.main import create_app as create_hub
+from omnikrux.kubernetes.main import create_app as create_kubernetes
+from omnikrux.monitoring.app import create_app as create_monitoring
+
+KEY = "k" * 40
+
+
+def bind() -> socket.socket:
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    return sock
+
+
+@asynccontextmanager
+async def serving(app: FastAPI, sockets: list[socket.socket]):
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
+    task = asyncio.create_task(server.serve(sockets=sockets))
+    while not server.started:
+        if task.done():
+            task.result()
+        await asyncio.sleep(0.02)
+    try:
+        yield server
+    finally:
+        server.should_exit = True
+        await task
+
+
+@dataclass
+class Split:
+    hub: FastAPI
+    public: str
+    internal: str
+    apps: dict[str, str] = field(default_factory=dict)
+    servers: dict[str, uvicorn.Server] = field(default_factory=dict)
+
+
+@asynccontextmanager
+async def split(tmp_path, kubeconfig: dict | None = None, apps=("kubernetes", "monitoring")):
+    async with AsyncExitStack() as stack:
+        config = ""
+        if kubeconfig is not None:
+            path = tmp_path / "kubeconfig"
+            path.write_text(json.dumps(kubeconfig))
+            config = str(path)
+        public, internal = bind(), bind()
+        hub_url = f"http://127.0.0.1:{internal.getsockname()[1]}"
+        hub_settings = Settings(
+            data_dir=tmp_path / "hub", kubeconfig=config, in_container=False, join_key=KEY
+        )
+        hub = create_hub(hub_settings, internal_port=internal.getsockname()[1])
+        await stack.enter_async_context(serving(hub, [public, internal]))
+        out = Split(hub, f"http://127.0.0.1:{public.getsockname()[1]}", hub_url)
+        makers = {"kubernetes": create_kubernetes, "monitoring": create_monitoring}
+        for app_id in apps:
+            sock = bind()
+            port = sock.getsockname()[1]
+            settings = Settings(
+                data_dir=tmp_path / app_id,
+                kubeconfig="",
+                in_container=False,
+                join_key=KEY,
+                hub_url=hub_url,
+                app_url=f"http://127.0.0.1:{port}",
+                alert_engine=False,
+            )
+            app = makers[app_id](settings, port=port)
+            out.servers[app_id] = await stack.enter_async_context(serving(app, [sock]))
+            out.apps[app_id] = f"http://127.0.0.1:{port}"
+        for _ in range(200):  # each app's first heartbeat
+            if all(hub.state.directory.get(a) is not None for a in apps):
+                break
+            await asyncio.sleep(0.02)
+        yield out

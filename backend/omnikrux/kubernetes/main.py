@@ -1,0 +1,238 @@
+"""The Kubernetes app on its own: watches, resources, logs, exec, actions, metrics and
+port-forwards. Clusters, credentials and audit come from the hub (`omnikrux.appkit`); it keeps
+no database."""
+
+import asyncio
+import logging
+import os
+import secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+
+from fastapi import APIRouter, FastAPI, Request
+from pydantic import BaseModel, Field
+
+from omnikrux.actions.jobs import JobRunner
+from omnikrux.actions.pipeline import PlanStore
+from omnikrux.actions.pipeline import router as actions_router
+from omnikrux.appkit import (
+    AppIdentity,
+    HubClient,
+    HubClusters,
+    RemoteAudit,
+    heartbeat,
+    mount_ui,
+    own_url,
+    secure_app,
+)
+from omnikrux.config import Settings, load_settings
+from omnikrux.exec.api import router as exec_router
+from omnikrux.kube.client import CloudApiClient
+from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
+from omnikrux.kube.source import KubeResourceSource
+from omnikrux.kubernetes import KUBERNETES_VERSION
+from omnikrux.logs.api import router as logs_router
+from omnikrux.metrics.api import router as metrics_router
+from omnikrux.metrics.cache import MetricsCache
+from omnikrux.portforward.api import router as portforward_router
+from omnikrux.portforward.manager import PortForwardManager
+from omnikrux.resources.api import router as resources_router
+from omnikrux.resources.catalog import KindCatalog
+from omnikrux.resources.kinds_api import router as kinds_router
+from omnikrux.stream_sessions import StreamSessions
+from omnikrux.watch.api import router as watch_router
+from omnikrux.watch.hub import WatchHub
+
+log = logging.getLogger(__name__)
+
+PORT = 8082
+NEEDS_HUB = "0.1.0"
+PREFIXES = [
+    "/api/watch",
+    "/api/resources",
+    "/api/kinds",
+    "/api/logs",
+    "/api/exec",
+    "/api/actions",
+    "/api/metrics",
+    "/api/port-forwards",
+]
+HOLD_SECONDS = 60  # a removal the hub never finishes lets go of its hold after this long
+REMOVING_WAIT_SECONDS = 38  # under the hub's 40 s call limit
+
+internal = APIRouter(prefix="/internal")
+
+
+class StatusIn(BaseModel):
+    ids: list[str] = Field(max_length=1000)
+
+
+class RemovingIn(BaseModel):
+    cluster_id: str | None = None
+    account_id: str | None = None
+
+
+class RemovedIn(BaseModel):
+    hold: str
+
+
+@internal.post("/clusters/status")
+async def statuses(body: StatusIn, request: Request) -> dict[str, list]:
+    hub, catalog = request.app.state.hub, request.app.state.catalog
+    return {cid: [*hub.status(cid), catalog.cached_version(cid)] for cid in body.ids}
+
+
+@internal.post("/clusters/{cluster_id}/retry")
+async def retry(cluster_id: str, request: Request) -> dict:
+    await request.app.state.hub.retry(cluster_id)
+    return {}
+
+
+@internal.post("/clusters/{cluster_id}/forget")
+async def forget(cluster_id: str, request: Request) -> dict:
+    request.app.state.registry.forget(cluster_id)
+    await request.app.state.hub.forget(cluster_id)
+    return {}
+
+
+@internal.post("/clusters/changed")
+async def changed(request: Request) -> dict:
+    request.app.state.registry.clear()
+    await request.app.state.hub.clusters_changed()
+    return {}
+
+
+@internal.get("/clusters/{cluster_id}/uses")
+async def uses(cluster_id: str) -> dict:
+    # Watches, streams and forwards end with the cluster; nothing kept on it to warn about.
+    return {"items": []}
+
+
+@internal.post("/streams/removing")
+async def removing(body: RemovingIn, request: Request) -> dict:
+    """Stop the sessions that clean up after themselves (node shells) while the cluster and its
+    credentials are still there, and keep new ones from starting until `removed`."""
+    if (body.cluster_id is None) == (body.account_id is None):
+        return {"hold": None}
+    holds: dict[str, asyncio.Event] = request.app.state.holds
+    streams: StreamSessions = request.app.state.streams
+    hold = secrets.token_urlsafe(16)
+    entered, done = asyncio.Event(), holds.setdefault(hold, asyncio.Event())
+
+    async def hold_open() -> None:
+        try:
+            async with streams.removing(cluster_id=body.cluster_id, account_id=body.account_id):
+                entered.set()
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(done.wait(), HOLD_SECONDS)
+        finally:
+            holds.pop(hold, None)
+
+    task = asyncio.create_task(hold_open())
+    request.app.state.hold_tasks.add(task)
+    task.add_done_callback(request.app.state.hold_tasks.discard)
+    with suppress(TimeoutError):
+        await asyncio.wait_for(entered.wait(), REMOVING_WAIT_SECONDS)
+    return {"hold": hold}
+
+
+@internal.post("/streams/removed")
+async def removed(body: RemovedIn, request: Request) -> dict:
+    if (event := request.app.state.holds.get(body.hold)) is not None:
+        event.set()
+    return {}
+
+
+def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI:
+    if settings is None:
+        settings = load_settings(join_key=True)
+    try:
+        forward_ports = settings.forward_ports
+        forward_bind = settings.forward_bind
+    except ValueError as exc:
+        raise SystemExit(f"OmniKrux can't start: {exc}") from None
+    me = AppIdentity("kubernetes", "Kubernetes", KUBERNETES_VERSION, NEEDS_HUB, PREFIXES)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        hub_client = HubClient(settings.hub_url, settings.join_key or "")
+        clusters = HubClusters(hub_client)
+        connections = ClusterConnections(clusters, tokens_for=clusters.tokens_for)
+        catalog = KindCatalog(connections, clusters, is_cloud=clusters.is_cloud)
+
+        async def source_for(cluster_id: str, kind_key: str) -> KubeResourceSource:
+            spec = await catalog.spec(cluster_id, kind_key)
+            cloud = await clusters.is_cloud(cluster_id)
+            try:
+                api = await connections.open_api(cluster_id)
+            except Exception as exc:
+                if not cloud:
+                    raise
+                raise cloud_kube_error("open the cluster connection", exc=exc) from None
+            return KubeResourceSource(api, spec, cloud=cloud or isinstance(api, CloudApiClient))
+
+        audit = RemoteAudit(hub_client, "kubernetes")
+        forwards = PortForwardManager(
+            connections, clusters, audit, ports=forward_ports, bind=forward_bind
+        )
+        streams = StreamSessions(clusters)
+        jobs = JobRunner(audit)
+
+        async def on_forget(cluster_id: str) -> None:
+            catalog.forget(cluster_id)
+            connections.forget(cluster_id)
+            clusters.forget(cluster_id)
+            await asyncio.gather(
+                forwards.stop_cluster(cluster_id),
+                streams.stop_cluster(cluster_id),
+                jobs.stop_cluster(cluster_id),
+            )
+
+        hub = WatchHub(clusters, source_for, on_forget=on_forget)
+        app.state.registry = clusters
+        app.state.connections = connections
+        app.state.catalog = catalog
+        app.state.hub = hub
+        app.state.audit = audit
+        metrics = app.state.metrics = MetricsCache(connections)
+        app.state.plans = PlanStore()
+        app.state.jobs = jobs
+        app.state.forwards = forwards
+        app.state.streams = streams
+        app.state.holds = {}
+        app.state.hold_tasks = set()
+        try:
+            async with heartbeat(hub_client, me, own_url(settings, port)):
+                yield
+        finally:
+            for event in list(app.state.holds.values()):
+                event.set()
+            await jobs.close()  # first: a stopped drain still writes its audit record
+            await forwards.close()
+            await streams.close()
+            await hub.close()
+            await metrics.close()
+            await catalog.close()
+            await hub_client.close()
+
+    app = FastAPI(title="OmniKrux Kubernetes", lifespan=lifespan)
+    app.state.settings = settings
+    secure_app(app, settings)
+    app.include_router(internal)
+    app.include_router(watch_router)
+    app.include_router(resources_router)
+    app.include_router(kinds_router)
+    app.include_router(logs_router)
+    app.include_router(exec_router)
+    app.include_router(actions_router)
+    app.include_router(metrics_router)
+    app.include_router(portforward_router)
+    mount_ui(app, me.id, settings.static_dir)
+    return app
+
+
+def main() -> None:
+    from omnikrux.serve import serve
+
+    port = int(os.environ.get("OMNIKRUX_PORT", PORT))
+    serve(create_app(port=port), [port])

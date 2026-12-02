@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import field_validator
+from pydantic import ValidationError, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from omnikrux.cloud.dirs import CloudDirs
@@ -77,6 +77,12 @@ class Settings(BaseSettings):
     helm_binary: Path | None = None
     # OMNIKRUX_CHARTS_DIR: the folder holding the pinned chart archives (the image sets it).
     charts_dir: Path | None = None
+    # OMNIKRUX_JOIN_KEY: the shared key the hub and its apps use on their internal routes.
+    join_key: str | None = None
+    # OMNIKRUX_HUB_URL (apps): where an app reaches the hub's internal port.
+    hub_url: str = "http://127.0.0.1:8081"
+    # OMNIKRUX_APP_URL (apps): where the hub reaches this app.
+    app_url: str | None = None
 
     @field_validator("allowed_hosts", mode="before")
     @classmethod
@@ -146,3 +152,28 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+MIN_JOIN_KEY = 32
+
+
+def load_settings(*, join_key: bool = False) -> Settings:
+    """The settings a process starts with; a bad value stops it with a plain sentence.
+    `join_key`: this process is the hub or an app, which can't start without the join key."""
+    try:
+        settings = get_settings()
+    except ValidationError as exc:
+        fields = {error["loc"] for error in exc.errors(include_input=False, include_context=False)}
+        if ("cloud_discovery_seconds",) in fields:
+            raise SystemExit(
+                "OmniKrux can't start: OMNIKRUX_CLOUD_DISCOVERY_SECONDS must be a whole "
+                "number of at least 60."
+            ) from None
+        raise
+    if join_key and len(settings.join_key or "") < MIN_JOIN_KEY:
+        raise SystemExit(
+            f"OmniKrux can't start: OMNIKRUX_JOIN_KEY must be set to at least {MIN_JOIN_KEY} "
+            "characters, the same for the hub and every app (make one with "
+            "`openssl rand -hex 32`)."
+        )
+    return settings

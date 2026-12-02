@@ -48,7 +48,7 @@ from omnikrux.actions.pipeline import (
     is_conflict,
     make_plan,
 )
-from omnikrux.exec.debug import finish_even_if_cancelled
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.kube.http import call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
 from omnikrux.monitoring.alerts.rule_expr import (

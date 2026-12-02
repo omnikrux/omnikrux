@@ -30,3 +30,5 @@ class AuditRecord(Base):
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
     diff: Mapped[str | None] = mapped_column(Text, nullable=True)
     details: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON
+    # The app process that will finish a `started` record (None: the hub or the one process).
+    opened_by: Mapped[str | None] = mapped_column(String, nullable=True)

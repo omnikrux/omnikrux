@@ -16,7 +16,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel
 
-from omnikrux.exec.debug import finish_even_if_cancelled
+from omnikrux.asyncutil import finish_even_if_cancelled
 
 log = logging.getLogger(__name__)
 

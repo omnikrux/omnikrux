@@ -8,6 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import AuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.cloud import messages
 from omnikrux.cloud.endpoints import InvalidClusterEndpoint
@@ -30,7 +31,6 @@ from omnikrux.cloud.types import (
 from omnikrux.clusters.api import ClusterOut, NodePoolOut, cluster_out
 from omnikrux.clusters.models import Environment, Provider
 from omnikrux.clusters.registry import DiscoveryChanged
-from omnikrux.exec.debug import finish_even_if_cancelled
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
@@ -429,7 +429,7 @@ async def remove_account(account_id: str, request: Request) -> None:
         raise HTTPException(status_code=503, detail=no_audit_message(exc)) from None
 
     async def remove() -> None:
-        async with state.streams.removing(account_id=account_id):
+        async with state.apps.removing(account_id=account_id):
             try:
                 removed = await cloud.store.delete(account_id)
             except KeyError:
@@ -444,7 +444,7 @@ async def remove_account(account_id: str, request: Request) -> None:
             cloud.broker.forget_account(account_id)
             await audit.finish(record, "succeeded")
             for cluster_id in removed:
-                await state.hub.forget(cluster_id)
+                await state.apps.forget(cluster_id)
 
     await finish_even_if_cancelled(remove())
 
@@ -552,7 +552,7 @@ async def _add_cluster(discovery_id: str, request: Request) -> ClusterOut | Fail
         message = messages.CLUSTER_ADD_FAILED
     else:
         await audit.finish(record, "succeeded")
-        return cluster_out(info, request, account_name=account.name)
+        return cluster_out(info, account_name=account.name)
     await audit.finish(record, "failed", message)
     return FailedOut(id=discovery_id, message=message)
 
@@ -567,7 +567,7 @@ async def add_discovered(body: IdsIn, request: Request) -> AddOut:
         else:
             added.append(result)
     if added:
-        await request.app.state.hub.clusters_changed()
+        await request.app.state.apps.clusters_changed()
     return AddOut(added=added, failed=failed)
 
 

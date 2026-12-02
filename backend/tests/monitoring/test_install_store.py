@@ -231,7 +231,7 @@ async def test_migration_0010_up_and_down(tmp_path):
         return set(inspect(conn).get_table_names())
 
     engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/m.db")
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.begin() as conn:
         assert "monitoring_installs" in await conn.run_sync(tables)
         uniques = await conn.run_sync(
@@ -241,7 +241,7 @@ async def test_migration_0010_up_and_down(tmp_path):
         await conn.run_sync(migrate, "downgrade", "0009")
         names = await conn.run_sync(tables)
         assert "monitoring_installs" not in names and "monitoring_alert_rules" in names
-    await init_db(engine)
+    await init_db(engine, (MIGRATIONS_DIR,))
     async with engine.connect() as conn:
         assert "monitoring_installs" in await conn.run_sync(tables)
     await engine.dispose()

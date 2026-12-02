@@ -23,7 +23,7 @@ def test_unreadable_kubeconfig_warns_and_startup_continues(tmp_path, monkeypatch
 
     monkeypatch.setattr(Path, "read_text", deny)
     app = create_app(Settings(data_dir=tmp_path, kubeconfig=str(path)))
-    with caplog.at_level(logging.WARNING, logger="omnikrux.main"), TestClient(app) as client:
+    with caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"), TestClient(app) as client:
         assert client.get("/api/health").json() == {"status": "ok"}
         assert client.get("/api/clusters").json() == []
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
@@ -60,7 +60,7 @@ def test_unexpected_error_in_one_file_skips_only_that_file(tmp_path, monkeypatch
     monkeypatch.setattr(ClusterRegistry, "upsert_contexts", flaky)
     settings = Settings(data_dir=tmp_path, kubeconfig=os.pathsep.join([str(bad), str(good)]))
     with (
-        caplog.at_level(logging.WARNING, logger="omnikrux.main"),
+        caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"),
         TestClient(create_app(settings)) as client,
     ):
         assert [c["name"] for c in client.get("/api/clusters").json()] == ["kind-omnikrux-dev"]
@@ -128,7 +128,7 @@ def test_first_file_wins_for_a_context_defined_twice(tmp_path, caplog):
     for _ in range(2):  # the ignored copy still counts as seen: a restart keeps the cluster
         caplog.clear()
         with (
-            caplog.at_level(logging.WARNING, logger="omnikrux.main"),
+            caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"),
             TestClient(create_app(settings)) as client,
         ):
             servers = {c["name"]: c["server"] for c in client.get("/api/clusters").json()}
@@ -142,9 +142,9 @@ def test_file_with_no_usable_context_skips_reconcile(tmp_path, caplog):
     doc = yaml.safe_load(first.read_text(encoding="utf-8"))
     doc["contexts"][0]["context"] = "not a mapping"
     first.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    with caplog.at_level(logging.WARNING, logger="omnikrux.main"):
+    with caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"):
         assert _names(settings) == ["kind-a", "kind-b"]
-    assert any(str(first) in r.getMessage() for r in caplog.records if r.name == "omnikrux.main")
+    assert any(str(first) in r.getMessage() for r in caplog.records if r.name == "omnikrux.hub.startup")
 
 
 def test_malformed_context_is_removed_while_the_rest_of_its_file_imports(tmp_path):
@@ -174,7 +174,7 @@ def test_reconcile_error_does_not_stop_startup(tmp_path, monkeypatch, caplog):
 
     monkeypatch.setattr(ClusterRegistry, "reconcile_files", broken)
     with (
-        caplog.at_level(logging.WARNING, logger="omnikrux.main"),
+        caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"),
         TestClient(create_app(settings)) as client,
     ):
         assert client.get("/api/health").json() == {"status": "ok"}

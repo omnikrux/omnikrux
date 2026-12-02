@@ -246,7 +246,7 @@ def test_invalid_yaml_file_at_startup_logs_no_contents(tmp_path, caplog):
     ):
         pass
     assert SECRET not in caplog.text
-    [warning] = [r.getMessage() for r in caplog.records if r.name == "omnikrux.main"]
+    [warning] = [r.getMessage() for r in caplog.records if r.name == "omnikrux.hub.startup"]
     assert str(bad) in warning and "ScannerError" in warning and "line 6, column 30" in warning
 
 

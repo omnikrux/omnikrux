@@ -1,0 +1,193 @@
+"""The hub with its apps in separate servers: registration, forwarding, states, the internal
+port's key, credentials lent, uses and audit through the hub."""
+
+from datetime import timedelta
+
+import aiohttp
+import pytest
+
+from omnikrux.appkit import HubClient, RemoteAudit
+from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
+from omnikrux.joinkey import HEADER
+from tests.fakekube import kubeconfig_for
+from tests.hub.split import KEY, split
+
+
+async def get(url: str, **kwargs) -> tuple[int, object]:
+    async with aiohttp.ClientSession() as http, http.get(url, **kwargs) as r:
+        return r.status, await r.json(content_type=None)
+
+
+async def call(method: str, url: str, **kwargs) -> tuple[int, object]:
+    async with aiohttp.ClientSession() as http, http.request(method, url, **kwargs) as r:
+        return r.status, await r.json(content_type=None)
+
+
+def heartbeat(app_id: str, base_url: str, **changes) -> dict:
+    return {
+        "id": app_id,
+        "title": app_id.title(),
+        "version": "0.1.0",
+        "needs_hub": "0.1.0",
+        "base_url": base_url,
+        "prefixes": [f"/api/{app_id}"],
+        "ui_entry": f"/apps/{app_id}/entry.js",
+        "started_at": "2026-12-01T10:00:00+00:00",
+        **changes,
+    }
+
+
+async def test_apps_register_and_their_paths_go_through_the_hub(tmp_path, fake_api):
+    async with split(tmp_path, kubeconfig_for(fake_api)) as s:
+        status, body = await get(f"{s.public}/api/hub/apps")
+        assert status == 200
+        assert body["hub"] == {"version": "0.1.0"}
+        assert [(a["id"], a["state"]) for a in body["apps"]] == [
+            ("kubernetes", "running"),
+            ("monitoring", "running"),
+        ]
+        assert body["available"] == []
+
+        status, clusters = await get(f"{s.public}/api/clusters")
+        assert status == 200 and len(clusters) == 1
+        cluster_id = clusters[0]["id"]
+        # Kubernetes reads the pod through the cluster credentials the hub lends.
+        status, pod = await get(
+            f"{s.public}/api/pods/default/web-1/yaml", params={"cluster": cluster_id}
+        )
+        assert status in (200, 404), pod
+        assert (await get(f"{s.public}/api/monitoring/sources"))[0] == 200
+        assert (await get(f"{s.public}/api/port-forwards"))[0] == 200
+
+        # A socket goes through too: the watch answers with its first snapshot.
+        origin = s.public
+        async with (
+            aiohttp.ClientSession() as http,
+            http.ws_connect(f"{s.public}/api/watch?kind=pods", headers={"Origin": origin}) as ws,
+        ):
+            message = await ws.receive_json(timeout=10)
+            assert isinstance(message, dict)
+
+        # Same-origin checks still hold behind the hub.
+        status, _ = await call(
+            "DELETE", f"{s.public}/api/port-forwards/x", headers={"Origin": "https://evil.example"}
+        )
+        assert status == 403
+
+
+async def test_only_kubernetes_lists_monitoring_as_available(tmp_path):
+    async with split(tmp_path, apps=("kubernetes",)) as s:
+        status, body = await get(f"{s.public}/api/hub/apps")
+        assert [a["id"] for a in body["apps"]] == ["kubernetes"]
+        assert body["available"] == [{"id": "monitoring", "title": "Monitoring"}]
+        status, answer = await get(f"{s.public}/apps/monitoring/entry.js")
+        assert status == 404 and answer["detail"]["code"] == "app_not_installed"
+
+
+async def test_an_app_that_stops_answering_reads_503_and_can_be_removed(tmp_path):
+    async with split(tmp_path) as s:
+        directory = s.hub.state.directory
+        directory.get("monitoring").last_answer_at -= timedelta(seconds=31)
+        status, body = await get(f"{s.public}/api/hub/apps")
+        states = {a["id"]: a["state"] for a in body["apps"]}
+        assert states == {"kubernetes": "running", "monitoring": "not_responding"}
+        status, body = await get(f"{s.public}/api/monitoring/sources")
+        assert status == 503
+        assert body["detail"] == {
+            "code": "app_not_responding",
+            "message": "Monitoring is not responding.",
+        }
+        assert (await get(f"{s.public}/api/port-forwards"))[0] == 200  # Kubernetes unaffected
+
+        status, body = await call("DELETE", f"{s.public}/api/hub/apps/kubernetes")
+        assert status == 409
+        status, _ = await call("DELETE", f"{s.public}/api/hub/apps/monitoring")
+        assert status in (200, 204)
+        _, audit = await get(f"{s.public}/api/audit")
+        assert [(r["action"], r["name"]) for r in audit["records"]][:1] == [
+            ("app_remove", "monitoring")
+        ]
+        _, body = await get(f"{s.public}/api/hub/apps")
+        assert body["available"] == [{"id": "monitoring", "title": "Monitoring"}]
+
+        # The next heartbeat brings it back without restarting the hub.
+        beat = heartbeat("monitoring", s.apps["monitoring"], prefixes=["/api/monitoring"])
+        status, body = await call(
+            "POST", f"{s.internal}/internal/apps/heartbeat", json=beat, headers={HEADER: KEY}
+        )
+        assert status == 200 and body["state"] == "running"
+        assert (await get(f"{s.public}/api/monitoring/sources"))[0] == 200
+
+
+async def test_an_app_that_needs_a_newer_hub_gets_no_traffic(tmp_path):
+    async with split(tmp_path, apps=()) as s:
+        beat = heartbeat("monitoring", "http://127.0.0.1:9", needs_hub="9.0.0")
+        status, body = await call(
+            "POST", f"{s.internal}/internal/apps/heartbeat", json=beat, headers={HEADER: KEY}
+        )
+        assert status == 200 and body["state"] == "needs_newer_hub"
+        status, body = await get(f"{s.public}/api/monitoring/sources")
+        assert status == 503 and body["detail"]["code"] == "app_needs_newer_hub"
+
+
+async def test_internal_routes_need_the_join_key(tmp_path):
+    async with split(tmp_path, apps=("kubernetes",)) as s:
+        beat = heartbeat("kubernetes", s.apps["kubernetes"])
+        assert (await call("POST", f"{s.internal}/internal/apps/heartbeat", json=beat))[0] == 401
+        wrong = {HEADER: "x" * 40}
+        assert (await call("GET", f"{s.internal}/internal/clusters", headers=wrong))[0] == 401
+        assert (await call("GET", f"{s.public}/internal/clusters", headers={HEADER: KEY}))[0] == 404
+        # The internal port serves nothing else, even with the key.
+        assert (await get(f"{s.internal}/api/clusters", headers={HEADER: KEY}))[0] == 404
+        # An app answers only the hub.
+        assert (await get(f"{s.apps['kubernetes']}/api/port-forwards"))[0] == 401
+        assert (await get(f"{s.apps['kubernetes']}/api/health"))[0] == 200
+
+
+async def test_credentials_are_lent_to_apps(tmp_path, fake_api):
+    async with split(tmp_path, kubeconfig_for(fake_api), apps=()) as s:
+        _, clusters = await get(f"{s.public}/api/clusters")
+        url = f"{s.internal}/internal/clusters/{clusters[0]['id']}/credentials"
+        status, body = await call("POST", url, json={"reject": None}, headers={HEADER: KEY})
+        assert status == 200
+        assert body["kubeconfig"]["clusters"][0]["cluster"]["server"] == fake_api.url
+        assert body["cloud"] is False
+        status, _ = await call(
+            "POST",
+            f"{s.internal}/internal/clusters/nope/credentials",
+            json={"reject": None},
+            headers={HEADER: KEY},
+        )
+        assert status == 404
+
+
+async def test_cluster_uses_names_apps_that_did_not_answer(tmp_path, fake_api):
+    async with split(tmp_path, kubeconfig_for(fake_api)) as s:
+        _, clusters = await get(f"{s.public}/api/clusters")
+        cluster_id = clusters[0]["id"]
+        status, body = await get(f"{s.public}/api/clusters/{cluster_id}/uses")
+        assert status == 200 and body == {"uses": [], "unanswered": []}
+        s.hub.state.directory.get("monitoring").base_url = "http://127.0.0.1:9"
+        status, body = await get(f"{s.public}/api/clusters/{cluster_id}/uses")
+        assert body == {"uses": [], "unanswered": ["monitoring"]}
+        assert (await get(f"{s.public}/api/clusters/nope/uses"))[0] == 404
+
+
+async def test_audit_goes_through_the_hub_and_refuses_without_it(tmp_path):
+    async with split(tmp_path, apps=()) as s:
+        hub = HubClient(s.internal, KEY)
+        audit = RemoteAudit(hub, "monitoring")
+        entry = AppAuditEntry(
+            actor="local", app="monitoring", action="create", kind="Source", name="prom"
+        )
+        record = await audit.begin_app(entry)
+        assert await audit.finish(record, "succeeded")
+        _, body = await get(f"{s.public}/api/audit")
+        assert [(r["kind"], r["name"], r["outcome"]) for r in body["records"]] == [
+            ("Source", "prom", "succeeded")
+        ]
+        await hub.close()
+    gone = HubClient("http://127.0.0.1:9", KEY)
+    with pytest.raises(AuditUnavailable):
+        await RemoteAudit(gone, "monitoring").begin_app(entry)
+    await gone.close()
