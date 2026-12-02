@@ -84,6 +84,21 @@ export function storedTime(text: string): string | null {
   return local === null ? null : new Date(local * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+/**
+ * Why a typed From or To can't be read, said about what was typed (the formats hint stays above
+ * the fields, so this never repeats it); null when it can be read.
+ */
+export function timeProblem(text: string, field: "From" | "To"): string | null {
+  const t = text.trim();
+  if (storedTime(t) !== null) return null;
+  if (t === "") return `Type a ${field} time.`;
+  const quoted = `"${t.length > 40 ? `${t.slice(0, 40)}…` : t}"`;
+  if (/^now/i.test(t)) return `${quoted} isn't a time OmniKrux reads: after now, write a minus, a number and a unit (s, m, h, d or w), like now-6h.`;
+  if (LOCAL_TIME.test(t)) return `${quoted} isn't a real time: check the day, month, hour and minute.`;
+  if (/^[0-9]{4}-/.test(t)) return `${quoted} isn't a time OmniKrux reads: write the date, a space and the hour, like 2026-11-25 10:00.`;
+  return `${quoted} isn't a time OmniKrux reads.`;
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (n: number) => String(n).padStart(2, "0");
 const WORDS: Record<string, [string, string]> = { s: ["second", "seconds"], m: ["minute", "minutes"], h: ["hour", "hours"], d: ["day", "days"], w: ["week", "weeks"] };

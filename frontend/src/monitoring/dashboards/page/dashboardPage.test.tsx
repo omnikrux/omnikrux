@@ -264,8 +264,10 @@ describe("Dashboard page", () => {
     await user.clear(from);
     await user.type(from, "yesterday");
     await user.click(screen.getByRole("button", { name: "Apply" }));
-    // The formats, said up front, are said again as the problem.
-    expect(screen.getAllByText("Use now, now-6h, now-7d, or a local time like 2026-11-25 10:00.")).toHaveLength(2);
+    // The problem says what is wrong; the formats, said up front, are said once (R42).
+    expect(screen.getAllByText("Use now, now-6h, now-7d, or a local time like 2026-11-25 10:00.")).toHaveLength(1);
+    expect(screen.getByText(`"yesterday" isn't a time OmniKrux reads.`)).toBeTruthy();
+    expect(from.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByRole("menu", { name: "Time range" })).toBeTruthy();
     await user.clear(from);
     await user.type(from, "now-2h");
