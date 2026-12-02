@@ -58,6 +58,7 @@ class Changes:
     removed: list[str]
     cursor: str
     more: bool = False
+    reset: bool = False  # the cursor was no good, so these upserts are the whole folder again
 
 
 @dataclass

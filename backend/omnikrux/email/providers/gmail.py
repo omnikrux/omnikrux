@@ -1,0 +1,280 @@
+"""Gmail through the Gmail API. Folders are labels; "All mail" is a folder with no label."""
+
+import asyncio
+import base64
+from datetime import UTC, datetime
+from email.message import EmailMessage
+from email.utils import getaddresses, parseaddr
+from typing import Literal
+
+import aiohttp
+
+from omnikrux.email.providers import (
+    Changes,
+    Endpoints,
+    Folder,
+    Header,
+    ProviderError,
+    Query,
+    api,
+)
+
+SYSTEM_ROLES = {
+    "INBOX": "inbox",
+    "SENT": "sent",
+    "DRAFT": "drafts",
+    "TRASH": "trash",
+    "SPAM": "junk",
+}
+ALL_MAIL = "ALL"
+SNOOZED = "Snoozed"
+HEADERS = ["From", "To", "Cc", "Subject", "Date", "Content-Type"]
+FIRST_PAGE = 100
+CONCURRENCY = 10
+ANSWERS = {"accept": "accepted", "tentative": "tentative", "decline": "declined"}
+
+
+class GmailProvider:
+    supports_idle = False
+    supports_delete_forever = False  # the gmail.modify scope cannot delete for good
+
+    def __init__(
+        self,
+        creds: dict,
+        endpoints: Endpoints,
+        session: aiohttp.ClientSession,
+        *,
+        calendar_token: str | None = None,
+    ) -> None:
+        self._token = creds["access_token"]
+        self._address = creds.get("address", "")
+        self._base = endpoints.gmail.rstrip("/") + "/gmail/v1/users/me"
+        self._gcal = endpoints.gcal.rstrip("/")
+        self._session = session
+        self._calendar_token = calendar_token
+        self._names: dict[str, str] = {}
+        self._snoozed: Folder | None = None
+        self._gate = asyncio.Semaphore(CONCURRENCY)
+
+    async def _call(self, method: str, path: str, **kw):
+        return await api(self._session, method, self._base + path, self._token, **kw)
+
+    async def folders(self) -> list[Folder]:
+        out = [Folder(ALL_MAIL, "All mail", "archive", None)]
+        for item in (await self._call("GET", "/labels"))["labels"]:
+            if item["id"] in SYSTEM_ROLES:
+                out.append(Folder(item["id"], item["name"].title(), SYSTEM_ROLES[item["id"]]))
+            elif item.get("type") == "user":
+                self._names[item["id"]] = item["name"]
+                role = "snoozed" if item["name"] == SNOOZED else "label"
+                out.append(Folder(item["id"], item["name"], role))
+        return out
+
+    async def _header(self, message_id: str) -> Header | None:
+        async with self._gate:
+            try:
+                item = await self._call(
+                    "GET",
+                    f"/messages/{message_id}",
+                    params=[("format", "metadata"), *(("metadataHeaders", h) for h in HEADERS)],
+                )
+            except ProviderError as exc:
+                if exc.code == "not_found":
+                    return None
+                raise
+        headers = {h["name"].lower(): h["value"] for h in item["payload"]["headers"]}
+        name, address = parseaddr(headers.get("from", ""))
+        recipients = getaddresses([headers.get("to", ""), headers.get("cc", "")])
+        label_ids = item.get("labelIds", [])
+        return Header(
+            message_id=item["id"],
+            thread_id=item["threadId"],
+            from_name=name or address,
+            from_addr=address,
+            to_count=len([r for r in recipients if r[1]]),
+            subject=headers.get("subject", ""),
+            sent_at=datetime.fromtimestamp(int(item["internalDate"]) / 1000, UTC),
+            unread="UNREAD" in label_ids,
+            flagged="STARRED" in label_ids,
+            # shortcut: multipart/mixed stands for "has an attachment"; fetch the MIME
+            # structure per row when users miss exceptions
+            has_attachment="multipart/mixed" in headers.get("content-type", "").lower(),
+            invite=False,  # shortcut: no invite badge on Gmail rows, fetch the MIME structure for rows when users miss it
+            labels=[self._names[i] for i in label_ids if i in self._names],
+        )
+
+    async def _headers(self, ids: list[str]) -> list[Header]:
+        found = await asyncio.gather(*(self._header(i) for i in ids))
+        return [h for h in found if h is not None]
+
+    async def _list(self, folder: Folder | None, limit: int, q: str = "") -> list[str]:
+        params: list[tuple[str, str]] = [("maxResults", str(limit))]
+        if folder is not None and folder.folder_id != ALL_MAIL:
+            params.append(("labelIds", folder.folder_id))
+        if q:
+            params.append(("q", q))
+        page = await self._call("GET", "/messages", params=params)
+        return [m["id"] for m in page.get("messages", [])]
+
+    async def changes(self, folder: Folder, cursor: str | None) -> Changes:
+        if cursor:
+            try:
+                return await self._history(folder, cursor)
+            except ProviderError as exc:
+                if exc.code != "not_found":  # 404: the history id is too old, start over
+                    raise
+        start = (await self._call("GET", "/profile"))["historyId"]  # before listing: no gap
+        headers = await self._headers(await self._list(folder, FIRST_PAGE))
+        return Changes(headers, [], str(start), reset=bool(cursor))
+
+    async def _history(self, folder: Folder, cursor: str) -> Changes:
+        params = [("startHistoryId", cursor)]
+        if folder.folder_id != ALL_MAIL:
+            params.append(("labelId", folder.folder_id))
+        changed: set[str] = set()
+        gone: set[str] = set()
+        newest = cursor
+        while True:
+            page = await self._call("GET", "/history", params=params)
+            newest = str(page.get("historyId", newest))
+            for record in page.get("history", []):
+                for key in ("messagesAdded", "labelsAdded"):
+                    for entry in record.get(key, []):
+                        changed.add(entry["message"]["id"])
+                for entry in record.get("messagesDeleted", []):
+                    gone.add(entry["message"]["id"])
+                for entry in record.get("labelsRemoved", []):
+                    if folder.folder_id in entry.get("labelIds", []):
+                        gone.add(entry["message"]["id"])
+                    else:
+                        changed.add(entry["message"]["id"])
+            token = page.get("nextPageToken")
+            if not token:
+                break
+            params = [p for p in params if p[0] != "pageToken"] + [("pageToken", token)]
+        upserts = await self._headers(sorted(changed - gone))
+        missing = {i for i in changed - gone} - {h.message_id for h in upserts}
+        return Changes(upserts, sorted(gone | missing), newest)
+
+    async def older(self, folder: Folder, before: datetime, limit: int = 200) -> list[Header]:
+        q = f"before:{int(before.timestamp())}"
+        return await self._headers(await self._list(folder, limit, q))
+
+    async def raw(self, message_id: str) -> bytes:
+        item = await self._call("GET", f"/messages/{message_id}", params={"format": "raw"})
+        return base64.urlsafe_b64decode(item["raw"] + "=" * (-len(item["raw"]) % 4))
+
+    async def search(self, query: Query, limit: int = 100) -> list[Header]:
+        parts = []
+        if query.from_:
+            parts.append(f"from:{query.from_}")
+        if query.to:
+            parts.append(f"to:{query.to}")
+        if query.subject:
+            parts.append(f'subject:"{query.subject}"' if " " in query.subject else f"subject:{query.subject}")
+        if query.has_attachment:
+            parts.append("has:attachment")
+        if query.flagged:
+            parts.append("is:starred")
+        if query.text:
+            parts.append(query.text)
+        return await self._headers(await self._list(None, limit, " ".join(parts)))
+
+    async def _modify(self, message_id: str, add: list[str], remove: list[str]) -> None:
+        await self._call(
+            "POST",
+            f"/messages/{message_id}/modify",
+            json={"addLabelIds": add, "removeLabelIds": remove},
+        )
+
+    async def set_flags(
+        self, ids: list[str], *, unread: bool | None = None, flagged: bool | None = None
+    ) -> None:
+        add, remove = [], []
+        for label, on in (("UNREAD", unread), ("STARRED", flagged)):
+            if on is not None:
+                (add if on else remove).append(label)
+        for message_id in ids:
+            await self._modify(message_id, add, remove)
+
+    async def move(self, ids: list[str], to: Folder) -> list[str]:
+        for message_id in ids:
+            if to.role == "trash":
+                await self._call("POST", f"/messages/{message_id}/trash")
+            elif to.role == "inbox":  # back from Snoozed
+                gone = [self._snoozed.folder_id] if self._snoozed else []
+                await self._modify(message_id, ["INBOX", "UNREAD"], gone)
+            elif to.folder_id == ALL_MAIL:  # archive
+                await self._modify(message_id, [], ["INBOX"])
+            else:
+                await self._modify(message_id, [to.folder_id], ["INBOX"])
+        return list(ids)
+
+    async def delete_forever(self, ids: list[str]) -> None:
+        raise ProviderError("rejected", "Gmail mail can only be moved to Trash from here.")
+
+    async def ensure_folder(self, role: Literal["snoozed"]) -> Folder:
+        if self._snoozed is None:
+            for folder in await self.folders():
+                if folder.role == "snoozed":
+                    self._snoozed = folder
+                    break
+            else:
+                item = await self._call("POST", "/labels", json={"name": SNOOZED})
+                self._snoozed = Folder(item["id"], SNOOZED, "snoozed")
+        return self._snoozed
+
+    async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str:
+        raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
+        body = {"message": {"raw": raw}}
+        if replace_id:
+            item = await self._call("PUT", f"/drafts/{replace_id}", json=body)
+        else:
+            item = await self._call("POST", "/drafts", json=body)
+        return item["id"]
+
+    async def draft(self, draft_id: str) -> bytes:
+        item = await self._call("GET", f"/drafts/{draft_id}", params={"format": "raw"})
+        raw = item["message"]["raw"]
+        return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+
+    async def delete_draft(self, draft_id: str) -> None:
+        try:
+            await self._call("DELETE", f"/drafts/{draft_id}")
+        except ProviderError as exc:
+            if exc.code != "not_found":
+                raise
+
+    async def rsvp(
+        self, message_id: str, uid: str, answer: Literal["accept", "tentative", "decline"]
+    ) -> None:
+        if not self._calendar_token:
+            raise ProviderError("auth_failed", "This account has not let Email use its calendar.")
+        found = await api(
+            self._session,
+            "GET",
+            f"{self._gcal}/calendars/primary/events",
+            self._calendar_token,
+            params={"iCalUID": uid},
+        )
+        if not found.get("items"):
+            raise ProviderError("not_found", "This invitation is not in your calendar yet.")
+        event = found["items"][0]
+        attendees = event.get("attendees", [])
+        for guest in attendees:
+            if guest.get("self") or guest.get("email", "").lower() == self._address.lower():
+                guest["responseStatus"] = ANSWERS[answer]
+        await api(
+            self._session,
+            "PATCH",
+            f"{self._gcal}/calendars/primary/events/{event['id']}",
+            self._calendar_token,
+            params={"sendUpdates": "all"},
+            json={"attendees": attendees},
+        )
+
+    def idle(self, folder: Folder):
+        raise NotImplementedError
+
+    async def close(self) -> None:
+        return None
