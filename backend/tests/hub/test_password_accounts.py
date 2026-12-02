@@ -195,3 +195,20 @@ def test_imap_needs_both_servers(hub):
     del body["smtp"]
     answer = hub.post("/api/hub/accounts/password", json=body)
     assert answer.json()["detail"]["code"] == "bad_server"
+
+
+def test_caldav_url_checked(hub):
+    body = {"provider": "caldav", "address": "ana@example.com", "username": "ana", "password": "p"}
+    inline = hub.post(
+        "/api/hub/accounts/password",
+        json=body | {"caldav": {"url": "https://ana:secret@dav.example.com/"}},
+    )
+    assert inline.json()["detail"]["code"] == "bad_server"
+    assert "secret" not in inline.text
+    url = "https://dav.example.com/moved/"
+    hub.outside.on(
+        "PROPFIND", url, lambda r: httpx.Response(301, headers={"location": "http://10.0.0.1/"})
+    )
+    moved = hub.post("/api/hub/accounts/password", json=body | {"caldav": {"url": url}})
+    assert moved.json()["detail"]["code"] == "bad_server"
+    assert [str(c.url) for c in hub.outside.calls] == [url]  # the redirect was not followed

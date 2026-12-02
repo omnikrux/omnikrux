@@ -37,6 +37,8 @@ it("saves the address and shows a refusal in words", async () => {
   await user.click(screen.getByRole("button", { name: "Save address" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Use https://");
   expect(JSON.parse(String(calls(f, "PUT /address")[0][1]!.body))).toEqual({ address: "http://example.org" });
+  await user.type(screen.getByRole("textbox", { name: /Public address/ }), "x");
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("without a Google client, Sign in with Google opens the guide and says so", async () => {
@@ -174,4 +176,17 @@ it("reconnecting a password account opens the form prefilled with an empty passw
   const form = within(await screen.findByRole("dialog", { name: "IMAP and SMTP" }));
   expect((form.getByLabelText("IMAP server") as HTMLInputElement).value).toBe("mail.example.org");
   expect((form.getByLabelText("App password") as HTMLInputElement).value).toBe("");
+});
+
+it("a drawer takes focus on open, Escape closes it and focus returns to the button", async () => {
+  fakeHub(list([], []));
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  const add = await screen.findByRole("button", { name: "Add an account" });
+  await user.click(add);
+  const dialog = screen.getByRole("dialog", { name: "Connect an account" });
+  expect(document.activeElement).toBe(dialog);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(add);
 });

@@ -1,6 +1,7 @@
 """Accounts in the browser (Settings) and on the internal port (lending to apps)."""
 
 import asyncio
+import contextlib
 import logging
 from typing import Annotated, Any, Literal
 
@@ -28,7 +29,7 @@ from omnikrux.hub.accounts.providers import (
 from omnikrux.hub.accounts.service import AccountService, LendError
 from omnikrux.hub.accounts.store import Account
 from omnikrux.hub.address import is_local, public_address, remember_origin
-from omnikrux.hub.api import audited
+from omnikrux.hub.api import audited, audited_change
 
 log = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(remember_origin)])
@@ -88,7 +89,9 @@ class ClientIn(BaseModel):
 async def set_oauth_client(
     provider: OAuthProvider, body: ClientIn, request: Request
 ) -> dict[str, Any]:
-    await _service(request).store.set_client(provider, body.client_id, body.client_secret)
+    details = {"provider": provider, "secret_changed": body.client_secret is not None}
+    async with audited_change(request, "oauth_client_change", "Setting", TITLES[provider], details):
+        await _service(request).store.set_client(provider, body.client_id, body.client_secret)
     return next(c for c in await oauth_clients(request) if c["provider"] == provider)
 
 
@@ -172,6 +175,11 @@ async def oauth_callback(
     if address is None:
         return _back(error="no_address")
     needs = needs_granted(provider, tokens.scopes) if tokens.scopes is not None else pending.needs
+    if pending.account_id:
+        target = await service.store.get(pending.account_id)
+        if target is not None and target.address.lower() != address.lower():
+            log.info("%s sign-in again came back as another mailbox", TITLES[provider])
+            return _back(error="wrong_account")
     existing = await service.store.find(provider, address)
     if existing is None and not tokens.refresh_token:
         log.info("%s gave no refresh token for a new account", TITLES[provider])
@@ -187,13 +195,15 @@ async def oauth_callback(
     except HTTPException:
         return _back(error="audit_unavailable")
     try:
-        account = await service.store.upsert_oauth(provider, address, list(needs), tokens)
+        # Under the account's lock: a refresh running now would save its old grant over this one.
+        async with service.lock(existing.id) if existing else contextlib.nullcontext():
+            account = await service.store.upsert_oauth(provider, address, list(needs), tokens)
+            service.remember(account.id, tokens)
     except Exception as exc:
         await request.app.state.audit.finish(
             record, "failed", f"Couldn't save the account ({type(exc).__name__})."
         )
         raise
-    service.remember(account.id, tokens)
     await request.app.state.audit.finish(record, "succeeded")
     return _back(connected=account.id)
 
@@ -233,6 +243,8 @@ def _caldav_url(url: str) -> str:
         parts = None
     if parts is None or parts.scheme not in ("http", "https") or not parts.host:
         raise fail(422, "bad_server", "That is not a web address.")
+    if parts.userinfo:
+        raise fail(422, "bad_server", "Put the user name and password in their own fields.")
     if parts.scheme == "http" and not is_local(parts.host):
         raise fail(422, "bad_server", "Use https:// for any address other than localhost.")
     return str(parts)
@@ -311,11 +323,10 @@ async def rename_account(account_id: str, body: NameIn, request: Request) -> dic
     name = body.name.strip()
     if not name:
         raise fail(422, "bad_name", "Give the account a name.")
-    record = await audited(
+    async with audited_change(
         request, "account_rename", "Account", account.address, {"from": account.name, "to": name}
-    )
-    renamed = await _service(request).store.rename(account.id, name)
-    await request.app.state.audit.finish(record, "succeeded")
+    ):
+        renamed = await _service(request).store.rename(account.id, name)
     return _service(request).out(renamed)
 
 

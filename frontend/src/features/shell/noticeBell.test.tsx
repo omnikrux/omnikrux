@@ -120,3 +120,18 @@ it("an unreachable hub says so with the last good time, never an empty list", as
   expect(screen.queryByText("No notices.")).toBeNull();
   expect(screen.queryByText("Task 1")).toBeNull();
 });
+
+it("focus moves into the popover, Escape closes it back to the bell, and Tab out closes it", async () => {
+  fakeHub({ "GET /notices": () => ({ notices: [notice(1)] }) });
+  stubBrowser("default");
+  render(<><NoticeBell /><button type="button">After</button></>);
+  const bell = await screen.findByRole("button", { name: "Notices, 1 unread" });
+  await userEvent.click(bell);
+  expect(document.activeElement).toBe(screen.getByRole("dialog", { name: "Notices" }));
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(bell);
+  await userEvent.click(bell);
+  screen.getByRole("button", { name: "After" }).focus();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});

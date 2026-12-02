@@ -29,6 +29,7 @@ const ERRORS: Record<string, string> = {
   sign_in_failed: "Sign-in did not finish. Nothing was connected.",
   provider_unreachable: "The provider did not answer. Nothing was connected. Try again in a minute.",
   no_address: "The provider did not share an email address. Nothing was connected.",
+  wrong_account: "You signed in as a different mailbox. Sign in again with the account on the card.",
   audit_unavailable: "The audit log is not available, so nothing was connected. Try again.",
 };
 export const returnError = (code: string) => ERRORS[code] ?? "Sign-in did not finish. Nothing was connected.";
@@ -112,6 +113,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
   const [outcome, setOutcome] = useState<{ forgotten_by: AppRef[]; unanswered: AppRef[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(ret?.error ? returnError(ret.error) : null);
   const refresh = () => client.invalidateQueries({ queryKey: ["hub", "accounts"] });
+  const show = (p: Panel) => { setProblem(null); setPanel(p); };
   const clientFor = (p: Provider): OauthClient | undefined => oauth.data?.find(o => o.provider === p);
 
   async function signIn(provider: Provider, accountId?: string) {
@@ -140,7 +142,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     <div className={s.head}>
       <div><h2 id={`${hid}-h`}>Mail and calendar accounts</h2>
         <p className={settings.lede}>Each account is connected once. The apps listed on it share it.</p></div>
-      <button type="button" className={s.primary} onClick={() => setPanel({ kind: "picker" })}>Add an account</button>
+      <button type="button" className={s.primary} onClick={() => show({ kind: "picker" })}>Add an account</button>
     </div>
     {problem && <p className={s.err} role="alert">{problem}</p>}
     {ret?.connected && !problem && <p className={s.sm} role="status">Account connected.</p>}
@@ -155,7 +157,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     {list && list.length > 0 && <ul className={s.cards} aria-label="Mail and calendar accounts">
       {list.map(a => <Card key={a.id} account={a} now={now} focus={ret?.connected === a.id}
         onSignIn={() => a.provider === "microsoft" || a.provider === "google" ? void signIn(a.provider, a.id) : void reconnect(a)}
-        onEdit={() => setPanel({ kind: "password", mode: a.provider === "caldav" ? "caldav" : "imap", prefill: a })}
+        onEdit={() => show({ kind: "password", mode: a.provider === "caldav" ? "caldav" : "imap", prefill: a })}
         onRemove={() => setRemoving(a)} onRenamed={() => void refresh()} />)}
     </ul>}
 
@@ -164,9 +166,9 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
         {([["microsoft", "Sign in with Microsoft", "Microsoft 365 or Outlook.com. Email and Calendar."], ["google", "Sign in with Google", "Gmail or Workspace. Email and Calendar."]] as const).map(([p, t, d]) =>
           <button key={p} type="button" className={s.tile} onClick={() => void signIn(p)}>
             <span className={s.avatar} aria-hidden="true">{KIND[p].letter}</span><span><b>{t}</b><small>{d}{clientFor(p) && !isSet(clientFor(p)!) ? " Setup needed." : ""}</small></span></button>)}
-        <button type="button" className={s.tile} onClick={() => setPanel({ kind: "password", mode: "imap" })}>
+        <button type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "imap" })}>
           <span className={s.avatar} aria-hidden="true">@</span><span><b>IMAP and SMTP</b><small>Email only. Uses an app password.</small></span></button>
-        <button type="button" className={s.tile} onClick={() => setPanel({ kind: "password", mode: "caldav" })}>
+        <button type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "caldav" })}>
           <span className={s.avatar} aria-hidden="true">C</span><span><b>CalDAV</b><small>Calendar only. Nextcloud, Fastmail and others.</small></span></button>
       </div>
     </Drawer>}

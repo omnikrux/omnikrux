@@ -63,3 +63,23 @@ it("remove asks first with focus on Cancel", async () => {
   await userEvent.click(dialog.getByRole("button", { name: "Remove channel" }));
   await waitFor(() => expect(calls(f, "DELETE /channels/ch_slack")).toHaveLength(1));
 });
+
+it("ntfy starts with the default server, not required, and switching kind clears an old error", async () => {
+  fakeHub({
+    "GET /channels": { channels: base, default_id: "ch_omnikrux" },
+    "POST /channels": refusal(422, "bad_webhook_url", "Use a Slack webhook address."),
+  });
+  wrap();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Add a channel" }));
+  const form = within(await screen.findByRole("dialog", { name: "Add a channel" }));
+  await user.type(form.getByLabelText("Name"), "#ops");
+  await user.type(form.getByLabelText("Slack webhook URL"), "https://example.org/x");
+  await user.click(form.getByRole("button", { name: "Add channel" }));
+  await form.findByRole("alert");
+  await user.selectOptions(form.getByLabelText("Kind"), "ntfy");
+  expect(form.queryByRole("alert")).toBeNull();
+  const server = form.getByLabelText("ntfy server") as HTMLInputElement;
+  expect(server.value).toBe("https://ntfy.sh");
+  expect(server.required).toBe(false);
+});

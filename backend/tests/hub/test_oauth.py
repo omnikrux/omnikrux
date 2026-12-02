@@ -203,3 +203,33 @@ def test_client_secret_never_returned(hub):
             return (await session.execute(select(OAuthClientRecord))).scalars().one()
 
     assert b"s3cr3t-value" not in hub.run(raw()).client_secret_enc
+
+
+def test_microsoft_full_scope_uris(hub):
+    _clients(hub)
+    scope = "openid https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/user.read"
+    _connect(hub, scope=scope)
+    (row,) = _rows(hub)
+    assert row.needs == ["mail.send"]
+
+
+def test_reconnect_other_mailbox_refused(hub):
+    _clients(hub)
+    _connect(hub, email="ana@example.com")
+    (row,) = _rows(hub)
+    hub.outside.on("POST", MS_TOKEN, lambda request: token_answer(email="bob@example.com"))
+    url = hub.post(f"/api/hub/accounts/{row.id}/reconnect").json()["authorize_url"]
+    state = parse_qs(urlsplit(url).query)["state"][0]
+    answer = _callback(hub, state=state, code="the-code")
+    assert answer.headers["location"].endswith("?error=wrong_account")
+    assert [r.address for r in _rows(hub)] == ["ana@example.com"]
+
+
+def test_client_change_audited(hub):
+    _clients(hub)
+    hub.put("/api/hub/oauth-clients/microsoft", json={"client_id": "cid2"})
+    records = [
+        r for r in hub.get("/api/audit").json()["records"] if r["action"] == "oauth_client_change"
+    ]
+    assert [r["details"]["secret_changed"] for r in records] == [False, True]
+    assert '"cs"' not in str(records) and "cid" not in str(records)

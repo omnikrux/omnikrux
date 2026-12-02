@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from omnikrux.audit.store import actor_of
 from omnikrux.hub.accounts.routes import fail
 from omnikrux.hub.address import public_address, remember_origin
-from omnikrux.hub.api import audited
+from omnikrux.hub.api import audited_change
 from omnikrux.hub.notify.channels import (
     BUILTIN,
     Channel,
@@ -98,9 +98,8 @@ async def add_channel(body: ChannelIn, request: Request) -> dict[str, Any]:
     name, settings, secret = await _valid(
         request, body.kind, body.name, body.settings, body.secrets
     )
-    record = await audited(request, "channel_add", "Channel", name, {"kind": body.kind})
-    channel = await _store(request).add(body.kind, name, settings, secret)
-    await request.app.state.audit.finish(record, "succeeded")
+    async with audited_change(request, "channel_add", "Channel", name, {"kind": body.kind}):
+        channel = await _store(request).add(body.kind, name, settings, secret)
     return channel.out()
 
 
@@ -117,9 +116,8 @@ async def change_channel(channel_id: str, body: ChannelPatch, request: Request) 
         body.secrets,
         stored,
     )
-    record = await audited(request, "channel_change", "Channel", name, {"kind": channel.kind})
-    changed = await _store(request).change(channel_id, name, settings, secret)
-    await request.app.state.audit.finish(record, "succeeded")
+    async with audited_change(request, "channel_change", "Channel", name, {"kind": channel.kind}):
+        changed = await _store(request).change(channel_id, name, settings, secret)
     return changed.out()
 
 
@@ -128,22 +126,18 @@ async def remove_channel(channel_id: str, request: Request) -> Response:
     channel, _ = await _channel(request, channel_id)
     if channel.kind == "omnikrux":
         raise fail(409, "builtin_channel", "The OmniKrux channel can't be changed or removed.")
-    record = await audited(
-        request, "channel_remove", "Channel", channel.name, {"kind": channel.kind}
-    )
-    await _store(request).remove(channel_id)
-    await request.app.state.audit.finish(record, "succeeded")
+    details = {"kind": channel.kind}
+    async with audited_change(request, "channel_remove", "Channel", channel.name, details):
+        await _store(request).remove(channel_id)
     return Response(status_code=204)
 
 
 @router.post("/api/hub/channels/{channel_id}/default")
 async def set_default(channel_id: str, request: Request) -> dict[str, str]:
     channel, _ = await _channel(request, channel_id)
-    record = await audited(
-        request, "channel_default", "Channel", channel.name, {"kind": channel.kind}
-    )
-    await _store(request).set_default(channel_id)
-    await request.app.state.audit.finish(record, "succeeded")
+    details = {"kind": channel.kind}
+    async with audited_change(request, "channel_default", "Channel", channel.name, details):
+        await _store(request).set_default(channel_id)
     return {"default_id": channel_id}
 
 
@@ -163,7 +157,7 @@ async def test_channel(channel_id: str, request: Request) -> dict[str, Any]:
     notifier = _notifier(request)
     await notifier.notices.add("hub", TEST_TITLE, None, None, "info")
     reason = await notifier.send(channel, secret, _test_out(), actor_of(request))
-    sent = await notifier.channels.record(channel_id, reason is None, reason)
+    sent, _ = await notifier.channels.record(channel_id, reason is None, reason)
     return {"ok": reason is None, "message": reason, "sent_at": sent.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 

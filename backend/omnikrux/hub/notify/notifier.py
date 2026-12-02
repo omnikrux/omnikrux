@@ -104,9 +104,11 @@ class Notifier:
             }
         channel, secret = found
         reason = await self.send(channel, secret, out, actor)
+        failing_before = False
         if channel.id != BUILTIN:
-            await self.channels.record(channel.id, reason is None, reason)
-        if reason is not None:
+            _, before = await self.channels.record(channel.id, reason is None, reason)
+            failing_before = before is False
+        if reason is not None and not failing_before:  # one warning until it works again
             await self.notices.add(
                 "hub",
                 f"{KIND_TITLES[channel.kind]} channel {channel.name} could not deliver: {reason}",

@@ -63,6 +63,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["channel_default", "Set the default notification channel"],
   ["notify_send", "Sent a notification"],
   ["address_change", "Changed the public address"],
+  ["oauth_client_change", "Changed a sign-in app registration"],
 ];
 
 const BY_ACTION = new Map(ACTION_LABELS);

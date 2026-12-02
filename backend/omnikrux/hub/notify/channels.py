@@ -227,13 +227,16 @@ class ChannelStore:
             )
             await session.commit()
 
-    async def record(self, channel_id: str, ok: bool, message: str | None) -> datetime:
+    async def record(
+        self, channel_id: str, ok: bool, message: str | None
+    ) -> tuple[datetime, bool | None]:
+        """When it was sent, and whether the send before it worked (None: never sent)."""
         sent = datetime.now(UTC)
         async with self._sessionmaker() as session:
-            await session.execute(
-                update(ChannelRecord)
-                .where(ChannelRecord.id == channel_id)
-                .values(last_ok=ok, last_message=message, last_sent_at=sent)
-            )
+            row = await session.get(ChannelRecord, channel_id)
+            if row is None:
+                return sent, None
+            before = row.last_ok
+            row.last_ok, row.last_message, row.last_sent_at = ok, message, sent
             await session.commit()
-        return sent
+        return sent, before

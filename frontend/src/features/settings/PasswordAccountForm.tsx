@@ -54,7 +54,7 @@ export function PasswordAccountForm({ mode, prefill, onDone }: { mode: "imap" | 
     } catch (err) { setError(words(err)); } finally { setBusy(false); }
   }
 
-  return <form className={s.form} onSubmit={submit}>
+  return <form className={s.form} onSubmit={submit} onChange={() => setError(null)}>
     {error && <p className={s.err} role="alert">{error}</p>}
     <label className={s.field}>Email address<input type="email" required value={address} onChange={e => setAddress(e.target.value)} autoComplete="off" /></label>
     <label className={s.field}>Account name (optional)<input value={name} maxLength={60} onChange={e => setName(e.target.value)} /></label>

@@ -107,6 +107,10 @@ class AccountService:
     def remember(self, account_id: str, tokens: TokenSet) -> None:
         self._tokens[account_id] = tokens
 
+    def lock(self, account_id: str) -> asyncio.Lock:
+        """Held while an account's tokens change (a refresh, or a sign-in again)."""
+        return self._locks.setdefault(account_id, asyncio.Lock())
+
     def drop(self, account_id: str) -> None:
         self._tokens.pop(account_id, None)
         self._locks.pop(account_id, None)
@@ -115,6 +119,14 @@ class AccountService:
         account = await self.store.get(account_id)
         if account is None:
             raise LendError(404, "account_not_found", "This account isn't connected any more.")
+        app = self.directory.get(app_id)
+        declared = {"mail.send"} if app_id == HUB[0] else set(app.needs) if app else set()
+        if need not in declared:
+            raise LendError(
+                403,
+                "need_not_declared",
+                f"{self.title(app_id)} didn't say it needs to {VERBS[need]} accounts.",
+            )
         if need not in account.needs:
             raise LendError(
                 403,
@@ -146,8 +158,7 @@ class AccountService:
     async def _token(self, account: Account) -> TokenSet:
         # One refresh at a time per account: Microsoft rotates the refresh token, and two
         # parallel refreshes would race to save it.
-        lock = self._locks.setdefault(account.id, asyncio.Lock())
-        async with lock:
+        async with self.lock(account.id):
             cached = self._tokens.get(account.id)
             if cached and cached.expires_at - datetime.now(UTC) > LEND_MARGIN:
                 return cached

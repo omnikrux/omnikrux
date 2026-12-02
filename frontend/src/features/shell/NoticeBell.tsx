@@ -16,19 +16,21 @@ export function NoticeBell() {
   const [open, setOpen] = useState(false);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "default" : Notification.permission);
   const root = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
+    panel.current?.focus();
     const away = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
     document.addEventListener("mousedown", away);
     return () => document.removeEventListener("mousedown", away);
   }, [open]);
 
-  return <div className={s.bell} ref={root} onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); (root.current?.firstElementChild as HTMLElement | null)?.focus(); } }}>
+  return <div className={s.bell} ref={root} onBlur={e => { if (open && e.relatedTarget && !root.current?.contains(e.relatedTarget as Node)) setOpen(false); }} onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); (root.current?.firstElementChild as HTMLElement | null)?.focus(); } }}>
     <button type="button" className={s.bellBtn} aria-expanded={open} aria-haspopup="dialog" aria-label={failed ? "Notices, could not load" : unread ? `Notices, ${unread} unread` : "Notices"} onClick={() => setOpen(o => !o)}>
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 17h12l-1.5-2v-4.5a4.5 4.5 0 0 0-9 0V15zM10 20h4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
       {failed ? <span className={s.badge} aria-hidden="true">!</span> : unread > 0 && <span className={s.badge} aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
     </button>
-    {open && <div className={s.panel} role="dialog" aria-label="Notices">
+    {open && <div className={s.panel} ref={panel} tabIndex={-1} role="dialog" aria-label="Notices">
       <h2>Notices {unread > 0 && !failed && <button type="button" className={s.btn} onClick={() => void markAllRead()}>Mark all read</button>}</h2>
       {failed && <p className={s.err} role="alert">Could not load notices. {loadedAt ? `Last loaded at ${hhmm(loadedAt)}.` : "Nothing has loaded yet."}</p>}
       {!failed && notices.length === 0 && <p className={s.sm}>No notices.</p>}

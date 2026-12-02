@@ -4,11 +4,17 @@ import asyncio
 from urllib.parse import parse_qs
 
 import httpx
+import pytest
 
 from omnikrux.hub.accounts.oauth import TokenSet
 from tests.hub.conftest import GOOGLE_TOKEN, MS_TOKEN, token_answer
 
 ALL = ["mail.read", "mail.send", "calendar"]
+
+
+@pytest.fixture(autouse=True)
+def _email_app(hub):
+    hub.register("email", ALL)
 
 
 def _oauth_account(hub, provider="microsoft", needs=ALL, refresh="rt-1") -> str:
@@ -56,6 +62,7 @@ def test_short_lived_token_refreshed(hub):
 
 def test_concurrent_lend_refreshes_once(hub):
     account = _oauth_account(hub)
+    hub.register("calendar", ["calendar"])
     hub.outside.on(
         "POST", MS_TOKEN, lambda request: token_answer(access="at-2", refresh="rt-rotated")
     )
@@ -204,3 +211,13 @@ def test_lending_needs_the_join_key(hub):
     )
     assert public.status_code in (401, 404)
     assert _lend(hub, "acc_000000000000").json()["detail"]["code"] == "account_not_found"
+
+
+def test_need_not_declared(hub):
+    account = _oauth_account(hub)
+    hub.register("monitoring", [])
+    for app, need in (("monitoring", "mail.read"), ("stranger", "mail.read"), ("hub", "mail.read")):
+        answer = _lend(hub, account, app=app, need=need)
+        assert answer.status_code == 403, (app, answer.text)
+        assert answer.json()["detail"]["code"] == "need_not_declared"
+    assert hub.outside.calls == []  # refused before any token is fetched

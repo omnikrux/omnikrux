@@ -113,7 +113,7 @@ async def check_caldav(http: httpx.AsyncClient, url: str, username: str, passwor
             headers={"Depth": "0", "Content-Type": "application/xml; charset=utf-8"},
             content=_PROPFIND,
             timeout=CHECK_SECONDS,
-            follow_redirects=True,
+            follow_redirects=False,  # a redirect could lead past the https rule
         )
     except httpx.ConnectError as exc:
         if "SSL" in str(exc) or "CERTIFICATE" in str(exc).upper():
@@ -125,6 +125,10 @@ async def check_caldav(http: httpx.AsyncClient, url: str, username: str, passwor
         raise CheckFailed("unreachable", f"Couldn't reach {host}.") from None
     if answer.status_code in (401, 403):
         raise CheckFailed("auth_failed", AUTH_FAILED)
+    if answer.is_redirect:
+        raise CheckFailed(
+            "bad_server", f"{host} sends this address elsewhere. Use the address it points to."
+        )
     if answer.status_code not in (200, 207):
         raise CheckFailed(
             "bad_server",

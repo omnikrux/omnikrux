@@ -33,7 +33,7 @@ export function AddressSection() {
     <p className={settings.lede}>The address sign-in providers send people back to. Leave it empty to use the address this browser used.</p>
     {q.isPending && <p className={s.sm}>Loading the address…</p>}
     {q.isError && <p className={s.err} role="alert">{words(q.error)} <button type="button" className={s.btn} onClick={() => void q.refetch()}>Retry address</button></p>}
-    {q.data && <form onSubmit={save} className={s.inline}>
+    {q.data && <form onSubmit={save} onChange={() => setError(null)} className={s.inline}>
       <label className={s.field}>Public address
         <input className={s.mono} value={value} placeholder={q.data.effective} onChange={e => { setValue(e.target.value); setSaved(false); }} spellCheck={false} />
         <small>In use now: <span className={s.mono}>{q.data.effective}</span></small>

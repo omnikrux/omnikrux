@@ -41,9 +41,14 @@ def scopes_for(provider: str, needs: Iterable[str]) -> list[str]:
 
 
 def needs_granted(provider: str, scopes: Iterable[str]) -> list[str]:
-    """The needs a token's granted scopes cover (Microsoft answers scopes in any case)."""
-    have = {scope.lower() for scope in scopes}
-    return [need for need, scope in SCOPES[provider].items() if scope.lower() in have]
+    """The needs a token's granted scopes cover. Microsoft answers scopes in any case and may
+    answer them as full resource URIs (https://graph.microsoft.com/Mail.Send)."""
+
+    def last(scope: str) -> str:
+        return scope.lower().rsplit("/", 1)[-1]
+
+    have = {last(scope) for scope in scopes}
+    return [need for need, scope in SCOPES[provider].items() if last(scope) in have]
 
 
 @dataclass(frozen=True)

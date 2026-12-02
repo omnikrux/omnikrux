@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -112,6 +113,20 @@ async def cluster_uses(cluster_id: str, request: Request) -> dict[str, Any]:
         ],
         "unanswered": [app.id for app, items in zip(apps, answers, strict=True) if items is None],
     }
+
+
+@asynccontextmanager
+async def audited_change(request: Request, action: str, kind: str, name: str | None, details=None):
+    """An audited write: 503 before it when the log can't be written; the record ends failed
+    when the write raises, succeeded otherwise."""
+    audit: AuditLog = request.app.state.audit
+    record = await audited(request, action, kind, name, details)
+    try:
+        yield record
+    except Exception as exc:
+        await audit.finish(record, "failed", f"Couldn't save it ({type(exc).__name__}).")
+        raise
+    await audit.finish(record, "succeeded")
 
 
 async def audited(request: Request, action: str, kind: str, name: str | None, details=None):

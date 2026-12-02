@@ -230,3 +230,17 @@ def test_notices_paging(hub):
             return (await session.execute(select(func.count(NoticeRecord.id)))).scalar()
 
     assert hub.run(count()) == 500  # the 501st pushed the oldest out
+
+
+def test_one_warning_until_it_works(hub):
+    cid = _channel(hub, kind="slack", name="Ops", secrets={"webhook_url": SLACK})
+    hub.outside.on("POST", SLACK, lambda r: httpx.Response(500))
+    _notify(hub, channels=[cid])
+    _notify(hub, channels=[cid])
+    warnings = [n for n in _bell(hub) if n["level"] == "warning"]
+    assert len(warnings) == 1
+    hub.outside.on("POST", SLACK, _ok)
+    _notify(hub, channels=[cid])
+    hub.outside.on("POST", SLACK, lambda r: httpx.Response(500))
+    _notify(hub, channels=[cid])
+    assert len([n for n in _bell(hub) if n["level"] == "warning"]) == 2
