@@ -147,5 +147,7 @@ def shifted_series(
     "all events": the master moves by the same time of day, never to another day."""
     if day_of(data.start) != day_of(occurrence_start):
         raise ProviderError("series_move", SERIES_MOVE)
+    if isinstance(data.start, datetime) != isinstance(master_start, datetime):
+        raise ProviderError("series_move", SERIES_MOVE)
     start = master_start + (data.start - occurrence_start)
     return start, start + (data.end - data.start)

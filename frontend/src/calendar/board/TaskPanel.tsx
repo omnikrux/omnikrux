@@ -3,6 +3,7 @@ import { failure } from "../../api/http";
 import { createTask, removeTask, setReminder, updateTask } from "../api/client";
 import type { ChannelsOut, ChecklistOut, Column, ReminderIn, TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import { fromZoned } from "../time";
 import ReminderPicker, { defaultReminder, reminderIn as asIn } from "./ReminderPicker";
 import { COLUMNS } from "./Board";
 
@@ -32,6 +33,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
   const [steps, setSteps] = useState(task?.steps ?? []);
   const initial = task ? asIn(task.reminder) : defaultReminder(channels);
   const [reminder, setReminderValue] = useState<ReminderIn | null>(initial);
+  const [touched, setTouched] = useState(false);
   // Counting back from a due date needs a due date; without one only a fixed time or no reminder makes sense.
   const shown = reminder && reminder.when !== "at" && !due ? null : reminder;
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +51,10 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
       const saved = id ? await updateTask(id, body) : await createTask(body);
       setId(saved.id);
       // The task is saved before its reminder, so a refused reminder never loses the task.
-      if (!sameReminder(shown, id ? asIn(task?.reminder ?? null) : null)) await setReminder("task", saved.id, shown);
+      // An untouched default for a task due very soon would already be in the past: leave it out rather than refuse the save.
+      const [y, m, d] = (due || "2000-01-01").split("-").map(Number);
+      const stale = !touched && !task && shown?.when === "day_before" && fromZoned(y, m, d - 1, 9, 0, zone) <= new Date();
+      if (!stale && !sameReminder(shown, id ? asIn(task?.reminder ?? null) : null)) await setReminder("task", saved.id, shown);
       onChanged();
       onClose();
     } catch (err) { setError(failure(err)); onChanged(); } finally { setBusy(false); }
@@ -81,7 +86,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
           <input id="tk-label" list="tk-labels" value={label} onChange={e => setLabel(e.target.value)} />
           <datalist id="tk-labels">{labels.map(l => <option key={l} value={l} />)}</datalist>
         </div>
-        <ReminderPicker value={shown} channels={channels} anchor="task" hasDate={due !== ""} zone={zone} onChange={setReminderValue} onOpenChannels={() => onOpenSettings("channels")} />
+        <ReminderPicker value={shown} channels={channels} anchor="task" hasDate={due !== ""} zone={zone} onChange={v => { setTouched(true); setReminderValue(v); }} onOpenChannels={() => onOpenSettings("channels")} />
         {last && last.state === "sent" && last.sent_at && <p className={styles.hint} style={{ margin: 0 }}>Sent {stamp(last.sent_at, zone)}{last.late ? " (late)" : ""}</p>}
         {last && last.state === "failed" && <p className={styles.err}>{last.message ?? "The reminder could not be sent."}</p>}
         <div className={styles.field}><label htmlFor="tk-notes">Notes</label><textarea id="tk-notes" value={notes} onChange={e => setNotes(e.target.value)} /></div>

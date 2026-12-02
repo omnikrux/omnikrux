@@ -187,6 +187,8 @@ async def put_reminder(body: PutIn, request: Request, session: Session) -> dict 
     state = request.app.state
     target = await resolve(state, session, body.target_kind, body.target_key)
     existing = await reminder_of(session, body.target_kind, body.target_key)
+    if existing is not None and existing.state == "sending":
+        raise fail(409, "sending", "This reminder is being sent right now. Try again in a moment.")
     new = body.reminder
     if new is not None:
         if new.when != "at" and target.anchor is None and target.anchor_day is None:
@@ -207,7 +209,11 @@ async def put_reminder(body: PutIn, request: Request, session: Session) -> dict 
         row = existing or Reminder(
             id=new_id("r"), target_kind=body.target_kind, target_key=body.target_key
         )
-        row.when_kind, row.time_of_day, row.at = new.when, new.time, new.at
+        row.when_kind, row.time_of_day, row.at = (
+            new.when,
+            new.time,
+            as_utc(new.at) if new.at else None,
+        )
         row.channels, row.fire_at, row.state = new.channels, when, "pending"
         row.late, row.message, row.sent_at, row.seen = False, None, None, False
         session.add(row)
@@ -386,8 +392,12 @@ class Scheduler:
         }
         try:
             answer = await state.hub.call("POST", "/internal/notify", body)
-        except HubUnreachable:
-            r.state = "pending"
+        except HubUnreachable as exc:
+            # Only a refused connection is certain not to have reached the hub; anything else may have been sent.
+            if str(exc) == "ClientConnectorError":
+                r.state = "pending"
+            else:
+                r.state, r.message = "failed", STOPPED
         except HubAnswered as exc:
             if exc.status >= 500:
                 r.state = "pending"

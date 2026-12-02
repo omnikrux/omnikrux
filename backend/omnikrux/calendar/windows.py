@@ -107,8 +107,9 @@ async def list_windows(
     last: Annotated[date, Query(alias="to")],
 ) -> list[dict]:
     """Windows touching the days `from` to `to` (inclusive, UTC days for maintenance)."""
-    start = datetime.combine(first, time.min, UTC)
-    end = datetime.combine(last + timedelta(days=1), time.min, UTC)
+    # A day further each side: the browser's days are local, these are UTC days.
+    start = datetime.combine(first - timedelta(days=1), time.min, UTC)
+    end = datetime.combine(last + timedelta(days=2), time.min, UTC)
     rows = (
         await session.scalars(
             select(Window).where(

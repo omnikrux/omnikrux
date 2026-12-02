@@ -261,6 +261,9 @@ async def _change(request: Request, account_id: str, calendar_id: str, action, d
     except ProviderError as exc:
         await finish_change(request, record, False, exc.message)
         raise refused(exc) from None
+    except Exception:
+        await finish_change(request, record, False, "The change failed.")
+        raise
     await finish_change(request, record, True)
     return result
 
