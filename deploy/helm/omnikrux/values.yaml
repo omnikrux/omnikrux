@@ -1,0 +1,34 @@
+# The hub is always installed. Each app is optional: turn it on or off here and
+# `helm upgrade`; the other pods are not touched.
+
+# Shared key the hub and the apps use between themselves. Empty: the chart makes one on
+# first install and keeps it on upgrades. Or name your own Secret (key: join-key).
+joinKey: ""
+existingJoinKeySecret: ""
+
+hub:
+  image: {repository: omnikrux-hub, tag: dev, pullPolicy: IfNotPresent}
+  service: {type: ClusterIP, port: 8080}
+  persistence: {size: 1Gi, storageClass: ""}
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+kubernetes:
+  enabled: true
+  image: {repository: omnikrux-kubernetes, tag: dev, pullPolicy: IfNotPresent}
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+monitoring:
+  enabled: true
+  image: {repository: omnikrux-monitoring, tag: dev, pullPolicy: IfNotPresent}
+  persistence: {size: 1Gi, storageClass: ""}
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 768Mi}
+
+# Allowed Host header values, comma separated, when you reach the hub by a name other than
+# localhost (for example through an Ingress you add yourself). Empty: the hub's defaults.
+allowedHosts: ""
