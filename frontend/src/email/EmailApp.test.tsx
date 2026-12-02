@@ -1,0 +1,139 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import EmailApp from "./EmailApp";
+import { account, conversation, installFakeEmailApi, message } from "./test/fakeEmailApi";
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+
+function show(onOpenSettings = vi.fn()) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><EmailApp onOpenSettings={onOpenSettings} /></QueryClientProvider>);
+  return onOpenSettings;
+}
+const ok = { phase: "done" as const, stale: false, problem: null };
+
+describe("EmailApp", () => {
+  it("lists the inbox grouped by day and says how fresh each account is", async () => {
+    installFakeEmailApi({ accounts: [account({ status: { ...ok, updated_at: ago(40) } })] });
+    show();
+    expect(await screen.findByText("Subject 1")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Today" })).toBeTruthy();
+    expect(screen.getByText(/Updated 4\d s ago/)).toBeTruthy();
+    expect(screen.getByText("Select a conversation to read it here.")).toBeTruthy();
+  });
+
+  it("warns when an account has been silent for 3 minutes, and Try now refreshes it", async () => {
+    const fake = installFakeEmailApi({ accounts: [account({ status: { phase: "done", updated_at: ago(181), stale: true, problem: { code: "provider_unreachable", message: "The mail server could not be reached." } } })] });
+    show();
+    expect(await screen.findByText("No update from ops@northwind.example.com for 3 minutes: The mail server could not be reached.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try now" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && c.path === "/accounts/acc_1/refresh")).toBe(true));
+  });
+
+  it("an expired account sends the user to Settings", async () => {
+    installFakeEmailApi({ accounts: [account({ provider: "google", state: "sign_in_expired", status: { phase: "done", updated_at: ago(600), stale: false, problem: null } })] });
+    const settings = show();
+    expect(await screen.findByText("Sign-in expired for ops@northwind.example.com")).toBeTruthy();
+    expect(screen.getByText(/Mail from this Google account is paused\. Last sync: \d\d:\d\d\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in again in Settings" }));
+    expect(settings).toHaveBeenCalledWith("mail-accounts");
+    expect(screen.getByText("Expired")).toBeTruthy();
+  });
+
+  it("while accounts sync it says which are done, syncing or waiting", async () => {
+    installFakeEmailApi({
+      conversations: [],
+      accounts: [account({ status: { ...ok, phase: "syncing", updated_at: null } }), account({ id: "acc_2", address: "b@x.test", status: { ...ok, phase: "waiting", updated_at: null } })],
+    });
+    show();
+    expect(await screen.findByText("Fetching mail from 2 accounts")).toBeTruthy();
+    expect(screen.getByText(/ops@northwind.example.com: syncing/)).toBeTruthy();
+    expect(screen.getByText(/b@x.test: waiting/)).toBeTruthy();
+  });
+
+  it("no accounts says so", async () => {
+    installFakeEmailApi({ accounts: [], conversations: [] });
+    show();
+    expect(await screen.findByText("No mail accounts yet")).toBeTruthy();
+    expect(screen.getByText("Connect an account in Settings to read your mail here.")).toBeTruthy();
+  });
+
+  it("an empty Snoozed folder explains itself", async () => {
+    installFakeEmailApi({ conversations: [] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Snoozed" }));
+    expect(await screen.findByText("Nothing is snoozed")).toBeTruthy();
+    expect(screen.getByText("Snooze a conversation and it waits here until it comes back to the top of your inbox.")).toBeTruthy();
+  });
+
+  it("search shows chips and the match count", async () => {
+    installFakeEmailApi();
+    show();
+    await screen.findByText("Subject 1");
+    fireEvent.change(screen.getByLabelText("Search mail"), { target: { value: "from:sender has:attachment" } });
+    fireEvent.submit(screen.getByRole("search"));
+    expect(await screen.findByText("2 conversations match")).toBeTruthy();
+    expect(screen.getByText("from: sender")).toBeTruthy();
+    expect(screen.getByText("has: attachment")).toBeTruthy();
+    expect(screen.getByText("Account: all")).toBeTruthy();
+  });
+
+  it("the invite card answers and shows the answer, with no mention of a calendar", async () => {
+    const fake = installFakeEmailApi({
+      messages: [message("m1", { invite: { uid: "u", title: "Weekly review", start: "2026-12-10T09:00:00Z", end: "2026-12-10T09:30:00Z", tz: "UTC", location: "Room 4", organizer_name: "Dana", organizer_addr: "d@x.test", guests: 3, answer: null } })],
+    });
+    const { container } = { container: document.body };
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    const card = await screen.findByLabelText("Invitation");
+    expect(within(card).getByText("Where")).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Accept" }));
+    expect(await within(card).findByText(/You: Accepted/)).toBeTruthy();
+    expect(fake.calls.find((c) => c.path.startsWith("/invites/"))!.body).toEqual({ answer: "accept" });
+    expect(card.textContent).not.toMatch(/calendar/i);
+    expect(container.textContent).not.toMatch(/Calendar/);
+    expect(within(card).getByRole("button", { name: "Change answer" })).toBeTruthy();
+  });
+
+  it("Delete moves to Trash and says so; a refusal shows the server's words and keeps the row", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    await screen.findByLabelText("Conversation");
+    fake.failNext = { status: 503, code: "audit_unavailable", message: "Not done: the audit record could not be written." };
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Not done: the audit record could not be written.")).toBeTruthy();
+    expect(screen.getAllByText("Subject 1").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Moved to Trash")).toBeTruthy();
+    expect(fake.calls.filter((c) => c.path === "/messages/actions").at(-1)!.body).toMatchObject({ action: "trash", message_ids: ["m1"] });
+  });
+
+  it("a message in Gmail's Trash has no Delete", async () => {
+    installFakeEmailApi({ accounts: [account({ provider: "google", folders: [{ folder_id: "TRASH", name: "Trash", role: "trash", parent: null, unread: 0 }, { folder_id: "INBOX", name: "Inbox", role: "inbox", parent: null, unread: 0 }] })] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Trash" }));
+    fireEvent.click(await screen.findByText("Subject 1"));
+    await screen.findByLabelText("Conversation");
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+
+  it("the Scheduled view shows a missed send with Send now and Discard", async () => {
+    installFakeEmailApi({ jobs: [{ id: 7, account_id: "acc_1", draft_id: "d1", due_at: "2026-12-10T09:00:00Z", tz: "UTC", state: "missed", subject: "Quarterly numbers" }] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
+    expect(await screen.findByText("Not sent: it was due at 09:00")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send now" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+  });
+
+  it("/ focuses the search box", async () => {
+    installFakeEmailApi();
+    show();
+    await screen.findByText("Subject 1");
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(document.activeElement).toBe(screen.getByLabelText("Search mail"));
+  });
+});

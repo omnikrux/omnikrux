@@ -9,7 +9,7 @@ import { defineConfig, normalizePath, type Plugin, type PluginOption } from "vit
  * app, each with its own entry.js. The apps load React and every module the hub already holds from the
  * hub, through the import map in dist/hub/index.html, so nothing exists twice (see shared.json).
  */
-export const APP_IDS = ["kubernetes", "monitoring"];
+export const APP_IDS = ["kubernetes", "monitoring", "email"];
 const CACHE = "node_modules/.cache/omnikrux";
 const toPath = (id: string) => "/" + relative(process.cwd(), id).replaceAll("\\", "/");
 const sharedFile = resolve(CACHE, "shared.json");

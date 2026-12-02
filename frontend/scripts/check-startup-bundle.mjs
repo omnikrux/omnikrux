@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 // Three builds: dist/hub (the shell), dist/kubernetes, dist/monitoring. The graphs are kept out of dist
 // (everything in dist is served). Run from the frontend folder after `node scripts/build.mjs`.
 const BUDGET = 540000;
-const APPS = ["kubernetes", "monitoring"];
+const APPS = ["kubernetes", "monitoring", "email"];
 const START_APP = "kubernetes";
 const graphs = {};
 for (const build of ["hub", ...APPS]) {
@@ -89,7 +89,7 @@ for (const path of deferredModules) {
 // Each app's screens ship with the app: the hub holds only Monitoring's tab state, never an app entry.
 const EAGER_MONITORING = "/src/monitoring/shell/tabState.ts";
 const inHub = [...graphs.hub.values()].flatMap(chunk => chunk.modules);
-const strayInHub = inHub.filter(id => (id.includes("/src/monitoring/") && !id.endsWith(EAGER_MONITORING))
+const strayInHub = inHub.filter(id => id.includes("/src/email/") || (id.includes("/src/monitoring/") && !id.endsWith(EAGER_MONITORING))
   || id.includes("/src/features/kubernetes/KubernetesTab"));
 if (strayInHub.length) errors.push("app modules in the hub: " + strayInHub.join(", "));
 

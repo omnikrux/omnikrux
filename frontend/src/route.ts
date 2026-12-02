@@ -11,6 +11,7 @@ export function parseHash(hash: string): HashTarget {
   if (hash === "#/settings") return { app: "settings" };
   if (hash === "#/kubernetes") return { app: "kubernetes" };
   if (hash === "#/monitoring") return { app: "monitoring" };
+  if (/^#\/email(\/[a-z]+)?$/.test(hash)) return { app: "email" };
   const tab = /^#\/(kubernetes|monitoring)\/([^/]+)$/.exec(hash);
   if (tab) { try { return { app: tab[1] as "kubernetes" | "monitoring", tab: decodeURIComponent(tab[2]) }; } catch { return null; } }
   const kind = /^#kind=(.+)$/.exec(hash);
