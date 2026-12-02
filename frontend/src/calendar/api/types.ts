@@ -29,10 +29,10 @@ export interface TaskOut {
 export interface TaskIn { title: string; column: Column; due_date: string | null; label: string | null; notes: string; steps: Step[] }
 export interface TasksOut { tasks: TaskOut[]; labels: string[] }
 
-export interface FreezeOut { id: string; kind: "freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string; exceptions: string }
+export interface FreezeOut { id: string; kind: "freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string | null; exceptions: string | null }
 export interface MaintenanceOut {
   id: string; kind: "maintenance"; title: string; notes: string; starts_at: string; ends_at: string; change_ref: string | null;
-  systems: string | null; linked_task_id: string | null;
+  systems: { name: string; impact: string }[]; linked_task_id: string | null;
 }
 export type WindowOut = FreezeOut | MaintenanceOut;
 export interface RotaWeekOut { week_start: string; name: string }
@@ -50,4 +50,10 @@ export interface Schedule { every: "week" | "month" | "quarter"; day: number; du
 export interface ChecklistIn { title: string; label: string | null; steps: { text: string; done: boolean }[]; schedule: Schedule; during_freeze: boolean }
 export interface ChecklistOut extends ChecklistIn {
   id: string; next: string; last: { occurrence: string; state: string; task_id: string | null } | null;
+}
+
+export interface WindowIn {
+  kind: "maintenance" | "freeze"; title: string; starts_at?: string; ends_at?: string; start_date?: string; end_date?: string;
+  change_ref?: string | null; systems?: { name: string; impact: string }[]; applies_to?: string | null; exceptions?: string | null;
+  linked_task_id?: string | null; notes: string;
 }

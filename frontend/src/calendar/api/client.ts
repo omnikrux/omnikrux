@@ -1,6 +1,6 @@
 import { deleteEmpty, getJson, postEmpty, postJson, putJson } from "../../api/http";
 import type {
-  ChecklistOut,
+  ChecklistIn, ChecklistOut, WindowIn,
   ChannelsOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotaWeekOut, Scope, StatusOut, TaskIn, TaskOut, TasksOut, Column, WindowOut,
 } from "./types";
 
@@ -41,3 +41,12 @@ export const listChecklists = () => getJson<ChecklistOut[]>(`${BASE}/checklists`
 
 export const getReminder = (target_kind: "task" | "event" | "window", target_key: string) =>
   getJson<ReminderOut | null>(`${BASE}/reminders?target_kind=${target_kind}&target_key=${enc(target_key)}`);
+
+export const createChecklist = (body: ChecklistIn) => postJson<ChecklistOut>(`${BASE}/checklists`, body);
+export const updateChecklist = (id: string, body: ChecklistIn) => putJson<ChecklistOut>(`${BASE}/checklists/${enc(id)}`, body);
+export const removeChecklist = (id: string) => deleteEmpty(`${BASE}/checklists/${enc(id)}`);
+export const createWindow = (body: WindowIn) => postJson<WindowOut>(`${BASE}/windows`, body);
+export const updateWindow = (id: string, body: WindowIn) => putJson<WindowOut>(`${BASE}/windows/${enc(id)}`, body);
+export const removeWindow = (id: string) => deleteEmpty(`${BASE}/windows/${enc(id)}`);
+export const setOncall = (week: string, name: string) => putJson<RotaWeekOut>(`${BASE}/oncall/${week}`, { name });
+export const removeOncall = (week: string) => deleteEmpty(`${BASE}/oncall/${week}`);

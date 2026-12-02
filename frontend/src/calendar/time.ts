@@ -107,3 +107,10 @@ export function onCallAt(weeks: RotaWeek[], at: Date, zone: string): { name: str
   }
   return null;
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Fri 1 Jan 2027" for an ISO date. */
+export function longDay(day: string): string {
+  const d = utcDate(day);
+  return `${WEEKDAYS[(d.getUTCDay() + 6) % 7]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}

@@ -4,9 +4,12 @@ import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
 import { dismissDropped, reminderSeen } from "./api/client";
 import { browserZone, useChannels, useChecklists, useEvents, useOncall, useStatus, useTasks, useWindows, useZone } from "./api/hooks";
-import type { CalendarOut, Column, EventOut, TaskOut } from "./api/types";
+import type { CalendarOut, Column, EventOut, TaskOut, WindowOut } from "./api/types";
 import Board from "./board/Board";
 import TaskPanel from "./board/TaskPanel";
+import Checklists from "./recurring/Checklists";
+import RotaAndWindows from "./rota/RotaAndWindows";
+import WindowPanel from "./rota/WindowPanel";
 import styles from "./Calendar.module.css";
 import EventPanel from "./events/EventPanel";
 import DayNotes from "./notes/DayNotes";
@@ -87,6 +90,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const [hidden, setHidden] = useState(() => new Set(stored<string[]>("omnikrux.calendar.hidden", [])));
   const [kept, setKept] = useState<Kept>(() => stored("omnikrux.calendar.kept", { tasks: true, windows: true, oncall: true }));
   const [panel, setPanel] = useState<{ event: EventOut | null } | null>(null);
+  const [winPanel, setWinPanel] = useState<{ window: WindowOut | null; kind: "maintenance" | "freeze" } | null>(null);
   const [taskPanel, setTaskPanel] = useState<{ task: TaskOut | null; column: Column } | null>(null);
 
   const { days, month } = rangeOf(view, anchor);
@@ -94,6 +98,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const events = useEvents(startOf(first, zone), startOf(addDays(last, 1), zone));
   const tasks = useTasks();
   const windows = useWindows(first, last);
+  const allWindows = useWindows(addDays(today, -30), addDays(today, 365));
   const oncall = useOncall();
   const status = useStatus();
   const channels = useChannels();
@@ -106,11 +111,13 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       const link = parseCalendarHash(window.location.hash);
       const found = link?.kind === "task" ? tasks.data?.tasks.find(t => t.id === link.id) : undefined;
       if (found) setTaskPanel({ task: found, column: found.column });
+      const win = link?.kind === "window" ? allWindows.data?.find(w => w.id === link.id) : undefined;
+      if (win) setWinPanel({ window: win, kind: win.kind });
     };
     open();
     window.addEventListener("hashchange", open);
     return () => window.removeEventListener("hashchange", open);
-  }, [tasks.data]);
+  }, [tasks.data, allWindows.data]);
 
   const refresh = () => client.invalidateQueries({ queryKey: ["calendar"] });
   const calendars = events.data?.calendars ?? [];
@@ -123,7 +130,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
   const data: ViewData = {
     zone, now, today, events: visible, colours, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.data ?? [], show: kept,
-    onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onPickDay: day => { setAnchor(day); setView("day"); },
+    onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); },
   };
   const settings = () => onOpenSettings("mail-accounts");
 
@@ -198,6 +205,16 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
             <Board tasks={data.tasks} today={today} onOpen={t => setTaskPanel({ task: t, column: t.column })} onNew={column => setTaskPanel({ task: null, column: column ?? "todo" })} onMoved={() => void refresh()} />
           )}
         </div>
+      )}
+      {tab === "Recurring checklists" && <div className={styles.main}><Checklists checklists={checklists.data ?? []} onChanged={() => void refresh()} /></div>}
+      {tab === "On-call and windows" && (
+        <div className={styles.main}>
+          <RotaAndWindows rota={data.rota} windows={allWindows.data ?? []} today={today} now={now} onWindow={w => setWinPanel({ window: w, kind: w.kind })} onNewWindow={kind => setWinPanel({ window: null, kind })} onChanged={() => void refresh()} />
+        </div>
+      )}
+      {winPanel && (
+        <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} kind={winPanel.kind} day={today} zone={zone} rota={data.rota} tasks={data.tasks} channels={channels.data}
+          onOpenChannels={() => onOpenSettings("channels")} onClose={() => { if (parseCalendarHash(window.location.hash)) window.history.replaceState(null, "", "#/calendar"); setWinPanel(null); }} onChanged={() => void refresh()} />
       )}
       {taskPanel && (
         <TaskPanel key={taskPanel.task?.id ?? `new-${taskPanel.column}`} task={taskPanel.task} column={taskPanel.column} labels={tasks.data?.labels ?? []} channels={channels.data}
