@@ -184,7 +184,7 @@ describe("suggestPanels", () => {
     });
     // The panel it adds says which lines it leaves out, in the ready-made view's words.
     expect(SKIPPED_DESCRIPTION).toBe(
-      "The newest lines, without lines that contain query_hash=, query_type= or get or create table (Loki's own query logs).",
+      "The newest lines, without lines that contain query_hash=, query_type=, caller=roundtrip.go or get or create table (Loki's own query logs).",
     );
     expect(candidatePanel(logs[0], "p-1", "project")).toMatchObject({ description: SKIPPED_DESCRIPTION, options: { limit: 200 } });
     expect(candidatePanel(logs[1], "p-1", "project").description).toBe("");

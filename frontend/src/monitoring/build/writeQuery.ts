@@ -16,10 +16,14 @@ export const STREAM_LABELS = ["k8s_namespace_name", "namespace", "service_name",
 export const LEVEL_LABELS = ["level", "detected_level", "severity", "lvl"];
 
 // The log line filters the backend's ready-made views use (dashboards/ready_made.py), word for word.
-/** Loki logs a line about each query it runs, which can hold the query's own text: left out. */
-export const SKIP_LOKI_QUERY_LOGS = '!~ "query_hash=|query_type=|get or create table"';
+/**
+ * Loki logs a line about each query it runs, which can hold the query's own text: left out. A
+ * label read's line (`msg="executing query" type=labels`) has neither query_hash= nor query_type=;
+ * it comes from Loki's query frontend, `caller=roundtrip.go`.
+ */
+export const SKIP_LOKI_QUERY_LOGS = '!~ "query_hash=|query_type=|caller=roundtrip.go|get or create table"';
 export const SKIPPED_DESCRIPTION =
-  "The newest lines, without lines that contain query_hash=, query_type= or get or create table (Loki's own query logs).";
+  "The newest lines, without lines that contain query_hash=, query_type=, caller=roundtrip.go or get or create table (Loki's own query logs).";
 /** The error values of a level field, matched after a `|` (never in a stream selector). */
 export const ERROR_LEVELS = "(?i)(error|err|fatal|critical|crit)";
 /** Without a level field: the level words in the line (`level=error`, `"level": "error"`). */

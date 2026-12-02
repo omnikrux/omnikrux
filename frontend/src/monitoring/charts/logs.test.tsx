@@ -224,7 +224,7 @@ describe("logs panel", () => {
   });
 
   it("the level text filter skips Loki's query logs", () => {
-    expect(SKIP_LOKI_QUERY_LOGS).toBe('!~ "query_hash=|query_type=|get or create table"');
+    expect(SKIP_LOKI_QUERY_LOGS).toBe('!~ "query_hash=|query_type=|caller=roundtrip.go|get or create table"');
     expect(ERROR_LEVELS).toBe("(?i)(error|err|fatal|critical|crit)");
     expect(ERROR_TEXT).toBe('|~ `(?i)\\b(level|lvl|severity)"?\\s*[=:]\\s*"?(error|err|fatal|critical|crit)\\b`');
     expect(WARN_TEXT).toBe('|~ `(?i)\\b(level|lvl|severity)"?\\s*[=:]\\s*"?(warn|warning)\\b`');
@@ -243,5 +243,10 @@ describe("logs panel", () => {
     expect(warnings('level=info query_type=filter msg="level=warn"')).toBe(false);
     // An app line that only mentions a query stays.
     expect(skip.test('level=info msg="served" query="/items?page=2"')).toBe(false);
+    // Loki's own lines about the label reads it serves carry neither query_hash= nor query_type=.
+    const labels = 'level=info ts=2026-11-30T09:12:01.123Z caller=roundtrip.go:415 org_id=fake msg="executing query" type=labels label=k8s_namespace_name length=1h0m0s query={level="error"}';
+    expect(skip.test(labels)).toBe(true);
+    expect(errors(labels)).toBe(false);
+    expect(skip.test('level=info msg="executing query" db=orders')).toBe(false);
   });
 });

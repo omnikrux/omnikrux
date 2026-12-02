@@ -71,10 +71,14 @@ function UpdatedLine({ status }: { status: PanelStatusStore }) {
   return <p className={s.updated} data-updating={updating || undefined}>{text}</p>;
 }
 
-/** Under a ready-made view's header: where it comes from, and what its project's Prometheus lacks. */
-function ReadyNote({ dashboard }: { dashboard: DashboardOut }) {
+/**
+ * Under a ready-made view's header: where it comes from, and what its project's Prometheus lacks.
+ * `quiet`: no source answers, and the banner says so once; the notes (read from the same gone
+ * tools, often in the same words) wait until a source answers again.
+ */
+function ReadyNote({ dashboard, quiet }: { dashboard: DashboardOut; quiet: boolean }) {
   const ready = useReadyMade(dashboard.owner_id);
-  const notes = ready.data?.find((r) => r.id === dashboard.id)?.notes ?? [];
+  const notes = quiet ? [] : (ready.data?.find((r) => r.id === dashboard.id)?.notes ?? []);
   const tool = dashboard.id.endsWith(":logs") ? "Loki" : "Prometheus";
   return (
     <div className={s.readyNote}>
@@ -973,7 +977,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       )}
       <UpdatedLine status={ctx.status} />
       {!ready && <OriginLine dashboardId={dashboard.id} />}
-      {ready && <ReadyNote dashboard={dashboard} />}
+      {ready && <ReadyNote dashboard={dashboard} quiet={ctx.sourcesDown !== null} />}
       <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} className={s.content}>
         {tab === "dashboard" && ctx.ownerFailure && (
           <div className={s.ownerFailure} role="alert">

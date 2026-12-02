@@ -68,10 +68,12 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate, comp
   const logsInChart = logQueryInChart(panel);
   // The same words the panel's settings show (one rule: the window hint, then a proved reason).
   const empty = !waiting && data?.state === "empty";
-  const { words: reason, pending } = usePanelEmptyState(panel, run, empty, !waiting && !result.fetching, result.stale);
+  const settled = !waiting && !result.fetching;
+  const { words: reason, pending } = usePanelEmptyState(panel, run, empty, settled, result.stale);
   // While the check of why is on its way the generic words wait a little, so they never flash
-  // before the reason. Nothing animates, so reduced motion changes nothing here.
-  const holding = useHeldWords(empty && !logsInChart, pending && reason === null, reason !== null);
+  // before the reason. An empty answer from the cache whose read is on its way again counts too:
+  // the check is asked once that read settles. Nothing animates, so reduced motion changes nothing.
+  const holding = useHeldWords(empty && !logsInChart, (pending || !settled) && reason === null, reason !== null);
   // Waiting on variables, nothing read yet, or the last thing kept is from before this panel had a run.
   if (waiting || data === null || (data.state === "noQuery" && run.requests.length > 0)) {
     return <PanelNote text={PANEL_COPY.loading} busy />;

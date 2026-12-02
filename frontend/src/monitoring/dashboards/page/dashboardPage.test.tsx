@@ -1060,6 +1060,28 @@ describe("A dashboard whose sources are gone", () => {
     expect(document.querySelector("[data-compact]")).toBeNull();
   });
 
+  it("a ready-made view's notes wait while the banner says no source answers", async () => {
+    const id = "ready:p1:pods";
+    const UNREAD = `OmniKrux couldn't read this Loki's labels (${GONE}), so its log panels assume namespace and pod labels and may stay empty.`;
+    const ready: ReadyMadeOut = {
+      key: "pods", id, title: "Pod health", description: "Pods", missing: [], checked: false, check_message: null, source_name: null, notes: [UNREAD],
+    };
+    installFakeMonitoringApi({
+      projects: [linkedProject("p1", "Shop", "s1")],
+      dashboards: { [id]: seedDashboard(id, SHOP, spec("Pod health", [panel("p-1", "CPU", "cpu"), panel("p-2", "Memory", "memory", { x: 12 })]), true) },
+      readyMade: { p1: [ready] },
+      queryAnswers: { cpu: down, memory: down },
+    }, fallback);
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id }) });
+    await screen.findByText(BANNER);
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    // One banner: the note that would repeat its words waits; where the view comes from stays.
+    expect(screen.getByText("Ready-made views are generated from what Shop's Prometheus has. Copy one to change it.")).toBeTruthy();
+    expect(screen.queryByText(UNREAD)).toBeNull();
+    expect(screen.getAllByText(new RegExp(GONE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toHaveLength(1);
+    notBody();
+  });
+
   it("the banner never shows while a healthy panel waits for its first answer", async () => {
     gone({ cpu: down, memory: ok });
     // The healthy panel's answer is held; the gone source refuses at once.

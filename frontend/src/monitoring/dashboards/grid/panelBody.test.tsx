@@ -366,6 +366,36 @@ describe("An empty panel's words on a refresh, fix round 1", () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it("a reopened dashboard whose empty answer is cached never shows the generic words before the reason", async () => {
+    shop({ whyEmpty: { reason: "nothing_matched", message: NOTHING } });
+    const app = renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await waitFor(() => expect(frame("p-1")).not.toBeNull());
+    expect(await within(frame("p-1")).findByText(NOTHING)).toBeTruthy();
+    app.navigate({ page: "home" }, "push");
+    await waitFor(() => expect(document.querySelector('[data-panel-id="p-1"]')).toBeNull());
+    // Back again: the empty answer is in the cache, and its refetch is held.
+    const held = gate();
+    intercept((url, pass) => (url.endsWith("/query/batch") ? held.opened.then(pass) : null));
+    let generic = false;
+    const seen = new MutationObserver(() => {
+      const el = document.querySelector<HTMLElement>('[data-panel-id="p-1"]');
+      if (el && within(el).queryByText(GENERIC)) generic = true;
+    });
+    seen.observe(document.body, { childList: true, subtree: true, characterData: true });
+    try {
+      app.navigate({ page: "dashboard", id: "d1" }, "push");
+      await waitFor(() => expect(document.querySelector('[data-panel-id="p-1"]')).not.toBeNull());
+      await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+      expect(says(GENERIC)).toBe(false);
+      act(() => held.open());
+      expect(await within(frame("p-1")).findByText(NOTHING)).toBeTruthy();
+      expect(generic).toBe(false);
+    } finally {
+      seen.disconnect();
+    }
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it("a reason about one window holds its place on a refresh, never the generic words between", async () => {
     shop({ whyEmpty: { reason: "nothing_matched", message: NOTHING } });
     await open();

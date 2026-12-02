@@ -102,7 +102,7 @@ export function hitSubtitle(hit: SearchEntry): string {
 /**
  * A result's second line in its two parts: what it is, and the project or group it belongs to (a
  * dashboard's owner; null for anything else, whose line is all `kind`). Find shortens `kind` first
- * and keeps `owner` whole up to 60 % of the row.
+ * and keeps `owner` whole (it wraps when the row is too narrow).
  */
 export function hitLine(hit: SearchEntry): { kind: string; owner: string | null } {
   if (hit.kind === "dashboard" && hit.owner !== undefined) {

@@ -164,10 +164,11 @@
   white-space: nowrap;
 }
 
-/* `{kind} · {owner}`: the owner keeps its whole name up to 60 % of the row; the kind shortens
-   first. */
+/* `{kind} · {owner}`: the owner keeps its whole name. The kind shortens first (it gives way a
+   thousand times faster), down to its first letters; a name still too long for the row wraps. */
 .hitSub {
   display: flex;
+  align-items: baseline;
   min-width: 0;
   color: var(--ink-3);
   font-size: 11.5px;
@@ -175,8 +176,8 @@
 }
 
 .hitKind {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 0 1000 auto;
+  min-width: 3ch;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -187,10 +188,10 @@
 }
 
 .hitOwner {
-  flex: 0 0 auto;
-  max-width: 60%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--ink-2);
 }
 

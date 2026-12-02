@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { GroupOut } from "../api/types";
@@ -408,6 +410,21 @@ describe("Monitoring sidebar", () => {
       .toEqual({ kind: "Dashboard", owner: "Shop" });
     expect(hitLine({ kind: "page", id: "home", name: "Home", subtitle: "Page", view: { page: "home" } })).toEqual({ kind: "Page", owner: null });
     expect(document.activeElement).toBe(find());
+  });
+
+  it("a find result's project name is never cut: the kind gives way first, then the name wraps", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/monitoring/sidebar/Sidebar.module.css"), "utf8");
+    const rule = (name: string) => new RegExp(`\\.${name} \\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+    const owner = rule("hitOwner");
+    // At any width (1600, 700 and 375 px alike) the owner keeps every letter: no cap, no ellipsis.
+    expect(owner).not.toMatch(/max-width/);
+    expect(owner).not.toMatch(/text-overflow/);
+    expect(owner).not.toMatch(/overflow: hidden/);
+    expect(owner).toMatch(/white-space: normal/);
+    expect(owner).toMatch(/overflow-wrap: anywhere/);
+    // The kind shortens first.
+    expect(rule("hitKind")).toMatch(/text-overflow: ellipsis/);
+    expect(Number(/flex: 0 (\d+)/.exec(rule("hitKind"))?.[1])).toBeGreaterThan(Number(/flex: 0 (\d+)/.exec(owner)?.[1] ?? 0));
   });
 
   it("treeRows lays out the sections", () => {

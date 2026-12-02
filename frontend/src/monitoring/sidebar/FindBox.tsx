@@ -18,9 +18,9 @@ interface Props {
 }
 
 /**
- * A result's second line: `{kind} · {owner}`. The owner keeps its whole name (up to 60 % of the
- * row) and the kind shortens first, so four "Logs overview" results still tell their projects
- * apart; the full line is in `title`.
+ * A result's second line: `{kind} · {owner}`. The owner keeps its whole name (it wraps when the
+ * row is too narrow) and the kind shortens first, so four "Logs overview" results still tell their
+ * projects apart; the full line is in `title`.
  */
 function HitLine({ hit }: { hit: SearchEntry }) {
   const { kind, owner } = hitLine(hit);
