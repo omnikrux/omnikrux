@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { failure } from "../../api/http";
 import { useClusters } from "../../api/useClusters";
 import { useMonitoringTree, useProjects, useSourceHealth, useSources } from "../api/hooks";
@@ -119,6 +119,10 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings }: Mo
 
   const open = (view: MonitoringView, newTab: boolean) => (newTab ? openInNewTab(view) : nav.navigate(view, "push"));
   const setup = (clusterId?: string) => nav.navigate(clusterId ? { page: "setup", clusterId } : { page: "setup" }, "push");
+  // Reached by Back (there is somewhere forward to go): the search leaves the keyboard alone, so the
+  // next Alt+Right still goes forward.
+  const back = nav.canForward;
+  const mayFocus = useCallback(() => !back && keyboardIsFree(), [back]);
 
   const failed = (projects.isError && !projects.data) || (tree.isError && !tree.data);
   if (failed) {
@@ -144,7 +148,7 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings }: Mo
     );
   }
   if (projects.data.length === 0) {
-    return <FirstUse clusters={clusters} mayFocus={keyboardIsFree} onSetup={setup} onOpenSettings={onOpenSettings} />;
+    return <FirstUse clusters={clusters} mayFocus={mayFocus} onSetup={setup} onOpenSettings={onOpenSettings} />;
   }
 
   const projectById = new Map(projects.data.map((p) => [p.id, p]));
@@ -168,7 +172,7 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings }: Mo
   return (
     <section className={s.home} aria-labelledby="monitoring-home-title">
       <h1 id="monitoring-home-title" className={s.title}>Monitoring</h1>
-      <HomeSearch index={index} mayFocus={keyboardIsFree} onOpen={open} />
+      <HomeSearch index={index} mayFocus={mayFocus} onOpen={open} />
       <FiringSection projects={projects.data} onOpen={open} />
       {healthQuery.isError && !healthQuery.data && <p className={s.note} role="status">Source health couldn't be read, so it shows as not checked.</p>}
 
