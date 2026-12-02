@@ -33,7 +33,11 @@ from omnikrux.hub.accounts.store import AccountStore
 from omnikrux.hub.api import router as hub_router
 from omnikrux.hub.apps import AppDirectory, RemoteApps
 from omnikrux.hub.internal import router as internal_router
+from omnikrux.hub.notify.channels import ChannelStore
 from omnikrux.hub.notify.notices import Notices
+from omnikrux.hub.notify.notifier import Notifier
+from omnikrux.hub.notify.routes import internal as notify_internal
+from omnikrux.hub.notify.routes import router as notify_router
 from omnikrux.hub.proxy import CONNECT_SECONDS
 from omnikrux.hub.proxy import router as proxy_router
 from omnikrux.hub.startup import import_kubeconfig_files, mark_interrupted
@@ -120,6 +124,9 @@ def create_app(
         app.state.accounts = AccountService(
             AccountStore(sessionmaker, box), outside, directory, notices
         )
+        app.state.notifier = Notifier(
+            ChannelStore(sessionmaker, box), notices, app.state.accounts, audit, outside
+        )
         # No pool cap: every open stream holds a connection, and the all-in-one had no limit.
         app.state.proxy_http = aiohttp.ClientSession(
             cookie_jar=aiohttp.DummyCookieJar(),
@@ -158,8 +165,10 @@ def create_app(
     app.add_middleware(InternalGate, key=settings.join_key, internal_port=internal_port)
     app.include_router(internal_router)
     app.include_router(accounts_internal)
+    app.include_router(notify_internal)
     app.include_router(hub_router)
     app.include_router(accounts_router)
+    app.include_router(notify_router)
     app.include_router(clusters_router)
     app.include_router(cloud_router)
     app.include_router(audit_router)

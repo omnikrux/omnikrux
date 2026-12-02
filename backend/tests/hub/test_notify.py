@@ -1,0 +1,232 @@
+"""Delivery for apps (contract section 3): the bell always, the channels in parallel, once."""
+
+import asyncio
+import json
+from datetime import UTC, datetime
+
+import httpx
+
+from omnikrux.hub.notify import senders
+from tests.monitoring.fake_receivers import serve_fake_smtp
+
+SLACK = "https://hooks.slack.com/services/T000/B000/secret"
+TEAMS = "https://example.webhook.office.com/webhookb2/secret"
+HOOK = "https://hooks.example.com/omnikrux"
+WHEN = "2026-12-03T22:00:00Z"
+
+
+def _ok(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, text="ok")
+
+
+def _channel(hub, **body) -> str:
+    answer = hub.post("/api/hub/channels", json=body)
+    assert answer.status_code == 201, answer.text
+    return answer.json()["id"]
+
+
+def _notify(hub, **body):
+    payload = {"app": "calendar", "title": "Dentist", "when": WHEN, "link": "/#/calendar/42"}
+    answer = hub.internal("POST", "/internal/notify", json=payload | body)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def _bell(hub) -> list[dict]:
+    return hub.get("/api/hub/notices").json()["notices"]
+
+
+def test_default_goes_to_bell(hub):
+    result = _notify(hub)
+    assert result["results"] == [
+        {"channel_id": "ch_omnikrux", "kind": "omnikrux", "ok": True, "message": None}
+    ]
+    (notice,) = _bell(hub)
+    assert notice["id"] == result["notice_id"]
+    assert (notice["app"], notice["title"], notice["when"], notice["link"]) == (
+        "calendar",
+        "Dentist",
+        WHEN,
+        "/#/calendar/42",
+    )
+    assert notice["read"] is False
+    assert hub.outside.calls == []
+
+
+def test_payload_per_kind(hub):
+    hub.put("/api/hub/address", json={"address": "https://omni.example.com"})
+    ids = [
+        _channel(hub, kind="slack", name="S", secrets={"webhook_url": SLACK}),
+        _channel(hub, kind="teams", name="T", secrets={"webhook_url": TEAMS}),
+        _channel(hub, kind="webhook", name="W", secrets={"url": HOOK, "bearer_token": "tok"}),
+        _channel(hub, kind="ntfy", name="N", settings={"topic": "omni"}, secrets={"token": "nt"}),
+    ]
+    for url in (SLACK, TEAMS, HOOK, "https://ntfy.sh/omni"):
+        hub.outside.on("POST", url, _ok)
+    result = _notify(hub, channels=ids, level="warning")
+    assert [r["ok"] for r in result["results"]] == [True] * 4
+    link = "https://omni.example.com/#/calendar/42"
+
+    (slack,) = hub.outside.to(SLACK)
+    body = json.loads(slack.content)
+    assert body["text"] == "Dentist, Thu 3 Dec, 22:00 UTC"
+    assert body["blocks"][1]["elements"][0]["url"] == link
+
+    (teams,) = hub.outside.to(TEAMS)
+    card = json.loads(teams.content)["attachments"][0]["content"]
+    assert card["type"] == "AdaptiveCard" and card["actions"][0]["url"] == link
+
+    (hook,) = hub.outside.to(HOOK)
+    assert hook.headers["authorization"] == "Bearer tok"
+    sent = json.loads(hook.content)
+    assert {k: sent[k] for k in ("app", "title", "when", "link", "level", "late")} == {
+        "app": "calendar",
+        "title": "Dentist",
+        "when": WHEN,
+        "link": link,
+        "level": "warning",
+        "late": False,
+    }
+
+    (ntfy,) = hub.outside.to("https://ntfy.sh/omni")
+    assert ntfy.headers["title"] == "Dentist" and ntfy.headers["click"] == link
+    assert ntfy.headers["priority"] == "high" and ntfy.headers["authorization"] == "Bearer nt"
+    assert ntfy.content == b"Thu 3 Dec, 22:00 UTC"
+
+    sends = [r for r in hub.get("/api/audit").json()["records"] if r["action"] == "notify_send"]
+    assert len(sends) == 4 and {r["actor"] for r in sends} == {"calendar"}
+    assert "secret" not in json.dumps(sends)
+
+
+def test_non_ascii_ntfy_title(hub):
+    nid = _channel(hub, kind="ntfy", name="N", settings={"topic": "omni"})
+    hub.outside.on("POST", "https://ntfy.sh/omni", _ok)
+    _notify(hub, channels=[nid], title="Întâlnire")
+    (ntfy,) = hub.outside.to("https://ntfy.sh/omni")
+    assert ntfy.headers["title"].startswith("=?utf-8?")
+
+
+def test_failed_delivery_visible(hub):
+    cid = _channel(hub, kind="slack", name="Ops", secrets={"webhook_url": SLACK})
+    hub.outside.on("POST", SLACK, lambda r: httpx.Response(500, text=SLACK))
+    (result,) = _notify(hub, channels=[cid])["results"]
+    assert result == {
+        "channel_id": cid,
+        "kind": "slack",
+        "ok": False,
+        "message": "The receiver answered 500.",
+    }
+    warning, _ = _bell(hub)
+    assert warning["level"] == "warning" and warning["link"] == "/#/settings/channels"
+    assert warning["title"] == "Slack channel Ops could not deliver: The receiver answered 500."
+    (channel,) = [c for c in hub.get("/api/hub/channels").json()["channels"] if c["id"] == cid]
+    assert channel["last_ok"] is False and channel["last_sent_at"]
+    assert "hooks.slack.com" not in json.dumps([_bell(hub), hub.get("/api/audit").json()])
+
+
+def test_slow_channel_times_out(hub, monkeypatch):
+    monkeypatch.setattr(senders, "SEND_SECONDS", 0.2)
+    slow = _channel(hub, kind="webhook", name="Slow", secrets={"url": HOOK})
+    quick = _channel(hub, kind="slack", name="Quick", secrets={"webhook_url": SLACK})
+
+    async def stall(request):
+        await asyncio.sleep(5)
+        return httpx.Response(200)
+
+    hub.outside.on("POST", HOOK, stall)
+    hub.outside.on("POST", SLACK, _ok)
+    results = _notify(hub, channels=[slow, quick, slow])["results"]  # named twice: sent once
+    assert [(r["channel_id"], r["ok"], r["message"]) for r in results] == [
+        (slow, False, "Timed out"),
+        (quick, True, None),
+    ]
+
+
+def test_late_and_removed(hub):
+    result = _notify(hub, late=True, channels=["ch_gone00000000"])
+    assert result["results"] == [
+        {
+            "channel_id": "ch_gone00000000",
+            "kind": None,
+            "ok": False,
+            "message": "Channel was removed",
+        }
+    ]
+    assert _bell(hub)[0]["title"] == "Dentist (late)"
+
+
+def test_notify_checked(hub):
+    for bad in ({"link": "https://evil.example.com"}, {"title": ""}, {"level": "loud"}):
+        payload = {"app": "calendar", "title": "x"} | bad
+        assert hub.internal("POST", "/internal/notify", json=payload).status_code == 422
+    assert hub.internal(
+        "POST", "/internal/notify", json={"app": "calendar", "title": "x"}, key=None
+    ).status_code in (401, 403)
+
+
+def test_internal_channels(hub):
+    cid = _channel(hub, kind="slack", name="Ops", secrets={"webhook_url": SLACK})
+    hub.post(f"/api/hub/channels/{cid}/default")
+    answer = hub.internal("GET", "/internal/channels").json()
+    assert answer["default_id"] == cid
+    assert {"id": cid, "kind": "slack", "name": "Ops", "is_default": True} in answer["channels"]
+    assert "secret" not in json.dumps(answer)
+
+
+def test_email_channel(hub):
+    store = hub.app.state.accounts.store
+
+    with hub.portal.wrap_async_context_manager(serve_fake_smtp()) as smtp:
+        server = {
+            "username": "user",
+            "imap": {"host": "127.0.0.1", "port": 1, "security": "none"},
+            "smtp": {"host": "127.0.0.1", "port": smtp.port, "security": "none"},
+        }
+        account = hub.run(
+            store.upsert_password(
+                "imap", "ana@example.com", ["mail.send"], "password", server, None
+            )
+        )
+        cid = _channel(
+            hub,
+            kind="email",
+            name="Me",
+            settings={"account_id": account.id, "to": "me@example.com"},
+        )
+        test = hub.post(f"/api/hub/channels/{cid}/test").json()
+        assert test["ok"] is True, test
+        (mail,) = smtp.messages
+        assert mail.recipients == ["me@example.com"]
+        assert b"Subject: Test notification from OmniKrux" in mail.data
+    assert _bell(hub)[0]["title"] == "Test notification from OmniKrux"
+
+
+def test_when_text():
+    out = senders.Outgoing(
+        "x", "t", datetime(2026, 12, 3, 9, 5, tzinfo=UTC), None, "info", False, datetime.now(UTC)
+    )
+    assert out.when_text == "Thu 3 Dec, 09:05 UTC"
+
+
+def test_notices_paging(hub):
+    notices = hub.app.state.notices
+    for n in range(501):
+        hub.run(notices.add("calendar", f"n{n}", None, None, "info"))
+    page = _bell(hub)
+    assert len(page) == 100 and page[0]["title"] == "n500"
+    newest = page[0]["id"]
+    assert hub.get(f"/api/hub/notices?after={newest - 3}").json()["notices"][-1]["id"] == newest - 2
+    assert hub.post(f"/api/hub/notices/{newest}/read").status_code == 204
+    assert _bell(hub)[0]["read"] is True and _bell(hub)[1]["read"] is False
+    assert hub.post("/api/hub/notices/read-all").status_code == 204
+    assert not any(n["read"] is False for n in _bell(hub))
+
+    async def count():
+        from sqlalchemy import func, select
+
+        from omnikrux.hub.models import NoticeRecord
+
+        async with hub.app.state.sessionmaker() as session:
+            return (await session.execute(select(func.count(NoticeRecord.id)))).scalar()
+
+    assert hub.run(count()) == 500  # the 501st pushed the oldest out
