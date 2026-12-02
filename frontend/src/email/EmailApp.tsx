@@ -140,6 +140,7 @@ export default function EmailApp({ onOpenSettings }: EmailAppProps) {
       <div className={s.empty} role="status"><h2>Fetching mail from {working.length} {working.length === 1 ? "account" : "accounts"}</h2>
         <ul className={s.plain_list}>{working.map((a) => <li key={a.id}>{a.address}: {a.status.phase === "done" ? "done" : a.status.phase}</li>)}</ul></div>
     );
+    if (accountsQ.isError) return <p className={s.error} role="alert">{accountsQ.error.message}</p>;
     if (list.isError) return <p className={s.error} role="alert">{list.error.message}</p>;
     if (list.isPending) return <p className={s.empty} role="status">Loading…</p>;
     if (view.kind === "snoozed" && !searching) return (

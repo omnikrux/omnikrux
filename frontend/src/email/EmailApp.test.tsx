@@ -24,6 +24,12 @@ describe("EmailApp", () => {
     expect(screen.getByText("Select a conversation to read it here.")).toBeTruthy();
   });
 
+  it("says so when the accounts cannot be loaded, instead of loading forever", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: { code: "hub_unreachable", message: "The hub could not be reached." } }), { status: 502, headers: { "content-type": "application/json" } })));
+    show();
+    expect((await screen.findByRole("alert")).textContent).toBe("The hub could not be reached.");
+  });
+
   it("warns when an account has been silent for 3 minutes, and Try now refreshes it", async () => {
     const fake = installFakeEmailApi({ accounts: [account({ status: { phase: "done", updated_at: ago(181), stale: true, problem: { code: "provider_unreachable", message: "The mail server could not be reached." } } })] });
     show();
