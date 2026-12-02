@@ -338,6 +338,7 @@ it("a reconnect keeps an opened queue Pod selected like any other selection", as
   fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
   podLink().focus(); await userEvent.keyboard("{Enter}");
   await screen.findByRole("tab", { name: /Describe/ });
+  await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
   const ws = FakeWebSocket.last;
   act(() => ws.emit({ type: "cluster_status", cluster_id: "c1", state: "syncing", message: "Watch restarted" }));
   await nextFrame();
@@ -356,6 +357,7 @@ it("a reconnect that loses the opened queue Pod says it is gone", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
   podLink().focus(); await userEvent.keyboard("{Enter}");
   await screen.findByRole("tab", { name: /Describe/ });
+  await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
   const ws = FakeWebSocket.last;
   act(() => {
     ws.emit({ type: "cluster_status", cluster_id: "c1", state: "syncing", message: null });
@@ -462,9 +464,11 @@ it("removing the opening Pod's last cluster keeps focus in its pane", async () =
   expect(document.activeElement).toBe(pane);
 });
 async function landingSnapshot(rows = [failingPod]) {
+  await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
   act(() => { FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows }); FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "ready", message: null }); });
 }
 async function ready(rows = [pod]) {
+  await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
   const ws = FakeWebSocket.last;
   act(() => {
     ws.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows });

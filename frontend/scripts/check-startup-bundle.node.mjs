@@ -6,80 +6,90 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-test("checks emitted bytes and HTML modulepreloads against reachable chunks", t => {
-  const dir = mkdtempSync(join(tmpdir(), "omnikrux-startup-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const dist = join(dir, "dist");
-  const meta = join(dir, "node_modules/.cache/omnikrux");
-  mkdirSync(dist, { recursive: true });
-  mkdirSync(meta, { recursive: true });
-  const chunk = (file, entry = false) => ({ file, entry, imports: [], bytes: 1, gzipBytes: 1, modules: [] });
-  const feature = chunk("features.js");
-  feature.modules = [
-    "audit/AuditView", "settings/SettingsView", "settings/AccountsSection", "settings/ClustersSection",
-    "settings/ConnectAccountDialog", "settings/ImportKubeconfig", "territories/TerritoryTable", "inspector/Inspector",
-  ].map(name => "/features/" + name + ".tsx").concat("/node_modules/@xterm/xterm/x", "/node_modules/@codemirror/view/x", "/monitoring/MonitoringApp.tsx");
-  const entry = chunk("entry.js", true);
-  const chunks = [entry, chunk("preload.js"), feature];
-  const saveGraph = () => writeFileSync(join(meta, "startup-graph.json"), JSON.stringify({ chunks }));
-  saveGraph();
-  for (const { file } of chunks) writeFileSync(join(dist, file), " ");
-  const html = href => writeFileSync(join(dist, "index.html"),
-    '<script type="module" src="/entry.js"></script><link rel="modulepreload" href="' + href + '">');
-  html("/preload.js");
-  const checker = fileURLToPath(new URL("./check-startup-bundle.mjs", import.meta.url));
-  const run = () => execFileSync(process.execPath, [checker], { cwd: dir, encoding: "utf8", stdio: "pipe" });
-  assert.match(run(), /Initial JavaScript \(raw\/gzip\) 2 42/);
-  writeFileSync(join(dist, "preload.js"), Buffer.alloc(512180));
-  assert.throws(run, /512180/);
-  writeFileSync(join(dist, "preload.js"), " ");
-  html("/unknown.js");
-  assert.throws(run, /unknown.js/);
-  html("/preload.js");
-  entry.imports = ["missing.js"];
-  saveGraph();
-  assert.throws(run, /missing.js/);
-  entry.imports = [];
-  saveGraph();
-  // Build-only metadata must never be served with the app.
-  mkdirSync(join(dist, ".vite"));
-  writeFileSync(join(dist, ".vite/startup-graph.json"), "{}");
-  assert.throws(run, /served/);
-  rmSync(join(dist, ".vite"), { recursive: true });
-  run();
-  rmSync(join(dist, "entry.js"));
-  assert.throws(run, /ENOENT.*entry.js/);
-});
+const checker = fileURLToPath(new URL("./check-startup-bundle.mjs", import.meta.url));
+const DEFERRED = [
+  "audit/AuditView", "settings/SettingsView", "settings/AccountsSection", "settings/ClustersSection",
+  "settings/ConnectAccountDialog", "settings/ImportKubeconfig", "territories/TerritoryTable", "inspector/Inspector",
+].map(name => "/src/features/" + name + ".tsx").concat("/node_modules/@xterm/xterm/x", "/node_modules/@codemirror/view/x");
 
-// A snapshot graph: the deferred modules live in a lazy chunk; `eager` lands in the entry chunk.
-function snapshotRun(t, eager) {
+/**
+ * A fake build: the hub (entry + one shared module + React + a lazy chunk), the Kubernetes bundle
+ * (its entry imports the shared module and React through the import map) and the Monitoring bundle.
+ */
+function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "omnikrux-startup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const deferred = [
-    "audit/AuditView", "settings/SettingsView", "settings/AccountsSection", "settings/ClustersSection",
-    "settings/ConnectAccountDialog", "settings/ImportKubeconfig", "territories/TerritoryTable", "inspector/Inspector",
-  ].map(name => "/src/features/" + name + ".tsx").concat(
-    "/node_modules/@xterm/xterm/x", "/node_modules/@codemirror/view/x", "/src/monitoring/MonitoringApp.tsx");
-  const chunks = [
-    { file: "entry.js", entry: true, imports: [], bytes: 1, gzipBytes: 1, modules: ["/src/main.tsx", ...eager] },
-    { file: "lazy.js", entry: false, imports: [], bytes: 1, gzipBytes: 1, modules: deferred },
-  ];
-  const graph = join(dir, "graph.json");
-  writeFileSync(graph, JSON.stringify({ chunks }));
-  const checker = fileURLToPath(new URL("./check-startup-bundle.mjs", import.meta.url));
-  return () => execFileSync(process.execPath, [checker, "--snapshot", graph], { cwd: dir, encoding: "utf8", stdio: "pipe" });
+  mkdirSync(join(dir, "node_modules/.cache/omnikrux"), { recursive: true });
+  for (const build of ["hub", "kubernetes", "monitoring"]) mkdirSync(join(dir, "dist", build, "assets"), { recursive: true });
+  const chunk = (file, over = {}) => ({ file, entry: false, imports: [], modules: [], ...over });
+  const graphs = {
+    hub: [
+      chunk("assets/index.js", { entry: true, modules: ["/src/main.tsx"] }),
+      chunk("assets/shared-x.js", { modules: ["/src/features/shared/x.ts"] }),
+      chunk("assets/shared-react.js"),
+      chunk("assets/lazy.js", { modules: DEFERRED }),
+    ],
+    kubernetes: [chunk("entry.js", { entry: true, imports: ["@hub/x", "react"], modules: ["/src/apps/kubernetes/entry.tsx"] })],
+    monitoring: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/monitoring/entry.tsx", "/src/monitoring/MonitoringApp.tsx"] })],
+  };
+  const state = { graphs, preload: "/assets/shared-x.js" };
+  const write = () => {
+    for (const [build, chunks] of Object.entries(graphs)) {
+      writeFileSync(join(dir, "node_modules/.cache/omnikrux", `startup-graph-${build}.json`), JSON.stringify({ chunks }));
+    }
+    writeFileSync(join(dir, "dist/hub/index.html"),
+      '<script type="importmap">{"imports":{"@hub/x":"/assets/shared-x.js","react":"/assets/shared-react.js"}}</script>'
+      + '<script type="module" src="/assets/index.js"></script><link rel="modulepreload" href="' + state.preload + '">');
+  };
+  write();
+  for (const [build, chunks] of Object.entries(graphs)) for (const { file } of chunks) writeFileSync(join(dir, "dist", build, file), " ");
+  const run = () => { write(); return execFileSync(process.execPath, [checker], { cwd: dir, encoding: "utf8", stdio: "pipe" }); };
+  return { dir, state, graphs, run, size: (build, file, bytes) => writeFileSync(join(dir, "dist", build, file), Buffer.alloc(bytes)) };
 }
+const fails = (run, pattern) => assert.throws(run, error => { assert.match(String(error.stderr ?? error.message), pattern); return true; });
 
-test("a monitoring module in the initial graph fails the check", t => {
-  const run = snapshotRun(t, ["/src/monitoring/sidebar/Sidebar.tsx", "/src/monitoring/shell/tabState.ts"]);
-  assert.throws(run, error => {
-    assert.match(String(error.stderr ?? error.message), /\/src\/monitoring\/sidebar\/Sidebar\.tsx/);
-    assert.doesNotMatch(String(error.stderr ?? error.message), /tabState/);
-    return true;
-  });
+test("measures the hub's initial files plus the Kubernetes entry and what it imports through the import map", t => {
+  const { run, size } = fixture(t);
+  // index, shared-x (preloaded and imported), shared-react (only through the Kubernetes entry), kubernetes/entry.js: 4 files of 1 byte.
+  assert.match(run(), /Initial JavaScript \(raw\/gzip\) 4 84/);
+  size("kubernetes", "entry.js", 512180);
+  fails(run, /512180/);
 });
 
-test("tabState may be eager", t => {
-  const run = snapshotRun(t, ["/src/monitoring/shell/tabState.ts"]);
-  assert.match(run(), /Initial JavaScript \(raw\/gzip\) 1 1/);
+test("a preload or import the build did not emit fails the check", t => {
+  const { run, state, graphs } = fixture(t);
+  state.preload = "/assets/unknown.js";
+  fails(run, /unknown.js/);
+  state.preload = "/assets/shared-x.js";
+  graphs.kubernetes[0].imports.push("@hub/not-in-the-import-map");
+  fails(run, /not-in-the-import-map/);
+});
+
+test("build metadata inside a served folder fails the check", t => {
+  const { run, dir } = fixture(t);
+  mkdirSync(join(dir, "dist/monitoring/.vite"));
+  fails(run, /served/);
+});
+
+test("a screen that must stay lazy in the initial load fails the check", t => {
+  const { run, graphs } = fixture(t);
+  graphs.hub[0].modules.push("/src/features/settings/SettingsView.tsx");
+  fails(run, /SettingsView/);
+});
+
+test("the hub holds no app screens, except Monitoring's tab state", t => {
+  const { run, graphs } = fixture(t);
+  graphs.hub[1].modules.push("/src/monitoring/shell/tabState.ts");
+  run();
+  graphs.hub[1].modules.push("/src/monitoring/sidebar/Sidebar.tsx");
+  fails(run, /\/src\/monitoring\/sidebar\/Sidebar\.tsx/);
+});
+
+test("a source module built into two bundles fails; a stateless package may repeat", t => {
+  const { run, graphs } = fixture(t);
+  graphs.kubernetes[0].modules.push("/node_modules/@tanstack/react-virtual/dist/esm/index.js");
+  graphs.monitoring[0].modules.push("/node_modules/@tanstack/react-virtual/dist/esm/index.js");
+  run();
+  graphs.kubernetes[0].modules.push("/src/features/shared/x.ts");
+  fails(run, /\/src\/features\/shared\/x\.ts in hub and kubernetes/);
 });
