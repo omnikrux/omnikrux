@@ -50,20 +50,30 @@ export function parseWorkspace(raw: string | null): {workspace:Workspace;problem
 }
 export function serializeWorkspace(ws: Workspace): string { return JSON.stringify(parseWorkspace(JSON.stringify(ws)).workspace); }
 export function storageProblem(err: unknown): string { if (record(err) || err instanceof Error || err instanceof DOMException) { if (err.name==="QuotaExceededError") return "storage is full"; if (err.name==="SecurityError") return "this browser blocks site storage"; if (typeof err.message==="string") return err.message; } return String(err); }
-export function useWorkspace(storage?: Storage | null): {ws:Workspace;dispatch:(a:WorkspaceAction)=>void;loadProblem:string|null;saveProblem:string|null;dismissLoadProblem:()=>void} {
+/**
+ * Each browser tab keeps its own workspace: it is read from and saved to `tab` (sessionStorage,
+ * which survives a reload of that browser tab only). `shared` (localStorage) holds the copy a new
+ * browser tab starts from: the workspace of the browser tab saved or focused last. A workspace saved
+ * before this split is in `shared` under the same key, so the first load after an upgrade keeps it.
+ */
+export function useWorkspace(tab?: Storage | null, shared?: Storage | null): {ws:Workspace;dispatch:(a:WorkspaceAction)=>void;loadProblem:string|null;saveProblem:string|null;dismissLoadProblem:()=>void} {
   const [initial] = useState(() => {
-    const failed = (message: string) => ({workspace:defaultWorkspace(),problem:{text:message,reset:true},store:null,accessProblem:message});
-    let store: Storage | null;
-    try { store=storage===undefined ? window.localStorage : storage; } catch { return failed("this browser blocks site storage"); }
-    try { return {...parseWorkspace(store?.getItem(STORAGE_KEY) ?? null),store,accessProblem:null}; } catch (error) { return failed(storageProblem(error)); }
+    const failed = (message: string) => ({workspace:defaultWorkspace(),problem:{text:message,reset:true},stores:[] as Storage[],accessProblem:message});
+    let stores: (Storage | null)[];
+    try { stores=tab===undefined ? [window.sessionStorage, window.localStorage] : [tab, shared ?? null]; } catch { return failed("this browser blocks site storage"); }
+    try { return {...parseWorkspace(stores[0]?.getItem(STORAGE_KEY) ?? stores[1]?.getItem(STORAGE_KEY) ?? null),stores:stores.filter((x): x is Storage => x !== null),accessProblem:null}; } catch (error) { return failed(storageProblem(error)); }
   });
   const [ws,reduceDispatch] = useReducer(workspaceReducer,initial.workspace);
   const dispatch = useCallback((action: WorkspaceAction) => reduceDispatch(prepareWorkspaceAction(action)), []);
   const [loadProblem,setLoadProblem]=useState<string|null>(()=>initial.problem ? initial.problem.reset ? `Your saved tabs couldn't be read (${initial.problem.text}), so OmniKrux started with a fresh Home tab.` : `${initial.problem.text}; the rest are back.` : null);
   const [saveProblem,setSaveProblem]=useState<string|null>(null);
   const latest=useRef(ws); const pending=useRef(false); const timer=useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flush=useCallback(() => { if (!pending.current) return; pending.current=false; if (timer.current!==null) {clearTimeout(timer.current); timer.current=null;} try { if (initial.accessProblem !== null) { setSaveProblem(initial.accessProblem); return; } initial.store?.setItem(STORAGE_KEY,serializeWorkspace(latest.current)); setSaveProblem(null); } catch (error) { setSaveProblem(storageProblem(error)); } },[initial.store,initial.accessProblem]);
+  /** Saves to this browser tab's store and the shared copy, or (`sharedOnly`) refreshes the shared copy. */
+  const write=useCallback((sharedOnly: boolean) => { try { if (initial.accessProblem !== null) { setSaveProblem(initial.accessProblem); return; } const raw=serializeWorkspace(latest.current); for (const store of sharedOnly ? initial.stores.slice(1) : initial.stores) store.setItem(STORAGE_KEY,raw); setSaveProblem(null); } catch (error) { setSaveProblem(storageProblem(error)); } },[initial.stores,initial.accessProblem]);
+  const flush=useCallback(() => { if (!pending.current) return; pending.current=false; if (timer.current!==null) {clearTimeout(timer.current); timer.current=null;} write(false); },[write]);
   useEffect(()=>{ if (latest.current===ws) return; latest.current=ws; pending.current=true; if (timer.current!==null) clearTimeout(timer.current); timer.current=setTimeout(flush,SAVE_DEBOUNCE_MS); },[ws,flush]);
-  useEffect(()=>{ window.addEventListener("pagehide",flush); return ()=>{window.removeEventListener("pagehide",flush); flush();}; },[flush]);
+  // A browser tab coming to the front becomes the one a new browser tab copies.
+  const share=useCallback(() => { if (pending.current) flush(); else if (initial.stores.length > 1) write(true); },[flush,write,initial.stores]);
+  useEffect(()=>{ window.addEventListener("pagehide",flush); window.addEventListener("focus",share); return ()=>{window.removeEventListener("pagehide",flush); window.removeEventListener("focus",share); flush();}; },[flush,share]);
   return {ws,dispatch,loadProblem,saveProblem,dismissLoadProblem:()=>setLoadProblem(null)};
 }

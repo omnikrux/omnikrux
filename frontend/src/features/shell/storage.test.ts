@@ -174,3 +174,41 @@ it("monitoring tabs round-trip through storage", () => {
   expect(parsed.problem).toEqual({ text: "1 saved tab couldn't be read and was left out", reset: false });
   expect(parsed.workspace.monitoring.tabs.map((t) => t.id)).toEqual(["m1", "m2"]);
 });
+
+describe("a workspace per browser tab", () => {
+  const memory = (): Storage => { const m = new Map<string, string>(); return {getItem:(k)=>m.get(k) ?? null,setItem:(k,v)=>{m.set(k,v);},removeItem:(k)=>{m.delete(k);},clear:()=>m.clear(),key:()=>null,get length() { return m.size; }}; };
+  it("each browser tab reloads its own tabs; a new one copies the browser tab used last", () => {
+    vi.useFakeTimers();
+    const shared = memory(); const tabA = memory(); const tabB = memory();
+    const a = renderHook(()=>useWorkspace(tabA, shared)); const b = renderHook(()=>useWorkspace(tabB, shared));
+    act(()=>a.result.current.dispatch({type:"newTab"})); act(()=>vi.advanceTimersByTime(300));
+    act(()=>b.result.current.dispatch({type:"switchApp",app:"audit"})); act(()=>vi.advanceTimersByTime(300));
+    a.unmount(); b.unmount();
+    // Reloads: each browser tab reads its own copy, whatever the other saved after it.
+    const a2 = renderHook(()=>useWorkspace(tabA, shared)); const b2 = renderHook(()=>useWorkspace(tabB, shared));
+    expect(a2.result.current.ws.kubernetes.tabs).toHaveLength(2);
+    expect(a2.result.current.ws.app).toBe("kubernetes");
+    expect(b2.result.current.ws.app).toBe("audit");
+    expect(b2.result.current.ws.kubernetes.tabs).toHaveLength(1);
+    // A brand-new browser tab starts from the one saved last (B), then A comes to the front.
+    const c = renderHook(()=>useWorkspace(memory(), shared));
+    expect(c.result.current.ws.app).toBe("audit");
+    c.unmount(); b2.unmount();
+    // One window in the test: only A is left to hear the focus.
+    act(()=>window.dispatchEvent(new Event("focus")));
+    const fresh = renderHook(()=>useWorkspace(memory(), shared));
+    expect([fresh.result.current.ws.app, fresh.result.current.ws.kubernetes.tabs.length]).toEqual(["kubernetes", 2]);
+    fresh.unmount(); a2.unmount();
+  });
+  it("a workspace saved before the split is picked up once by the browser tab", () => {
+    vi.useFakeTimers();
+    const ws = defaultWorkspace(); ws.app = "monitoring";
+    window.localStorage.setItem("omnikrux.workspace", JSON.stringify(ws));
+    const hook = renderHook(()=>useWorkspace());
+    expect(hook.result.current.ws.app).toBe("monitoring");
+    act(()=>hook.result.current.dispatch({type:"switchApp",app:"audit"})); act(()=>vi.advanceTimersByTime(300));
+    expect(parseWorkspace(window.sessionStorage.getItem("omnikrux.workspace")).workspace.app).toBe("audit");
+    expect(parseWorkspace(window.localStorage.getItem("omnikrux.workspace")).workspace.app).toBe("audit");
+    hook.unmount();
+  });
+});
