@@ -34,7 +34,7 @@ import { buildSearchIndex } from "./search/search";
 import { pruneSetupDrafts, removeSetupDraft, setupDraftChosen } from "./setup/setupDraftStore";
 import { MonitoringTabs } from "./shell/MonitoringTabs";
 import {
-  equalMonitoringView, itemKey, MONITORING_HOME, monitoringTabLabel, setMonitoringLeaveCheck, setMonitoringSwitchCheck, type MonitoringTabAction,
+  equalMonitoringView, MONITORING_HOME, monitoringTabLabel, setMonitoringLeaveCheck, setMonitoringSwitchCheck, type MonitoringTabAction,
   type MonitoringView,
 } from "./shell/tabState";
 import { DOT, Sidebar } from "./sidebar/Sidebar";
@@ -132,6 +132,11 @@ function recordOpened(view: MonitoringView) {
  */
 function samePageAndItem(a: MonitoringView, b: MonitoringView): boolean {
   return a.page === b.page && (a.page === "explore" || a.page === "alerts" || ("id" in a && "id" in b && a.id === b.id));
+}
+
+/** The key a project, group, source or dashboard view's last known name is kept under; null for other pages. */
+function itemKey(view: MonitoringView): string | null {
+  return view.page === "project" || view.page === "group" || view.page === "source" || view.page === "dashboard" ? `${view.page}:${view.id}` : null;
 }
 
 /** Whether a dashboard is listed in the tree, under its project (saved or ready-made) or its group. */
@@ -255,9 +260,10 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
       of: (v: MonitoringView): string | undefined => v.page === "project" ? projects.get(v.id)?.name : v.page === "group" ? groups.get(v.id)
         : v.page === "source" ? sourceNames.get(v.id) : v.page === "dashboard" ? dashboards.get(v.id) : undefined,
       label: (v: MonitoringView) => monitoringTabLabel(v, {
-        project: (id) => projects.get(id)?.name, group: (id) => groups.get(id), source: (id) => sourceNames.get(id),
-        dashboard: (id) => dashboards.get(id), cluster: (id) => (Object.hasOwn(clusterNames, id) ? clusterNames[id] : undefined),
-        known: knownName,
+        // An item no longer listed keeps its last known name.
+        project: (id) => projects.get(id)?.name ?? known?.[`project:${id}`], group: (id) => groups.get(id) ?? known?.[`group:${id}`],
+        source: (id) => sourceNames.get(id) ?? known?.[`source:${id}`], dashboard: (id) => dashboards.get(id) ?? known?.[`dashboard:${id}`],
+        cluster: (id) => (Object.hasOwn(clusterNames, id) ? clusterNames[id] : undefined),
       }),
       color: (v: MonitoringView) => {
         const p = v.page === "project" ? projects.get(v.id) : undefined;

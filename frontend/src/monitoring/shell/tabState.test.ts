@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  defaultMonitoringTabs, equalMonitoringView, itemKey, MONITORING_HOME, monitoringLeaveHeld, monitoringTabLabel, monitoringTabsReducer, parseMonitoringTabs,
+  defaultMonitoringTabs, equalMonitoringView, MONITORING_HOME, monitoringLeaveHeld, monitoringTabLabel, monitoringTabsReducer, parseMonitoringTabs,
   sameMonitoringView, setMonitoringLeaveCheck, type MonitoringView,
 } from "./tabState";
 
@@ -349,11 +349,14 @@ it("the tabs keep the names of what they show, without a navigation, and read th
   expect(named.tabs).toBe(start.tabs);
   expect(named.names).toEqual({ "group:g1": "Payments" });
   expect(monitoringTabsReducer(named, { type: "name", key: "group:g1", name: "Payments" })).toBe(named);
-  // A name no tab shows any more is dropped when read back.
-  const saved = JSON.parse(JSON.stringify({ ...named, names: { ...named.names, "project:old": "Old" } }));
-  expect(parseMonitoringTabs(saved).tabs.names).toEqual({ "group:g1": "Payments" });
-  expect(monitoringTabLabel({ page: "group", id: "g1" }, { known: (v) => named.names?.[itemKey(v)!] })).toBe("Payments");
-  expect(itemKey({ page: "home" })).toBeNull();
+  // Read back: names that aren't short text are dropped, and only the latest 100 are kept.
+  const many = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`project:p${i}`, `P${i}`]));
+  const saved = JSON.parse(JSON.stringify({ ...named, names: { ...named.names, bad: 7, ...many } }));
+  const read = parseMonitoringTabs(saved).tabs.names!;
+  expect(Object.keys(read)).toHaveLength(100);
+  expect(read["project:p119"]).toBe("P119");
+  expect(read.bad).toBeUndefined();
+  expect(parseMonitoringTabs(JSON.parse(JSON.stringify(named))).tabs.names).toEqual({ "group:g1": "Payments" });
   // Closing a tab keeps the names.
   expect(monitoringTabsReducer(named, { type: "closeTab", id: "a", replacementId: "b", closedAt: 1 }).names).toEqual(named.names);
 });
