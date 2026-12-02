@@ -47,7 +47,10 @@ async def test_apps_register_and_their_paths_go_through_the_hub(tmp_path, fake_a
             ("kubernetes", "running"),
             ("monitoring", "running"),
         ]
-        assert body["available"] == [{"id": "email", "title": "Email"}, {"id": "calendar", "title": "Calendar"}]
+        assert body["available"] == [
+            {"id": "email", "title": "Email"},
+            {"id": "calendar", "title": "Calendar"},
+        ]
 
         status, clusters = await get(f"{s.public}/api/clusters")
         assert status == 200 and len(clusters) == 1

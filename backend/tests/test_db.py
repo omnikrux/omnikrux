@@ -42,9 +42,10 @@ async def test_migration_matches_orm_model(tmp_settings):
     from alembic.migration import MigrationContext
 
     from omnikrux.audit import models as audit_models  # noqa: F401
+    from omnikrux.calendar import models as calendar_models  # noqa: F401
     from omnikrux.cloud import models as cloud_models  # noqa: F401
     from omnikrux.clusters import models  # noqa: F401
-    from omnikrux.db import EMAIL_CHAIN, HUB_CHAIN, MONITORING_CHAIN, Base
+    from omnikrux.db import CALENDAR_CHAIN, EMAIL_CHAIN, HUB_CHAIN, MONITORING_CHAIN, Base
     from omnikrux.email import models as email_models  # noqa: F401
     from omnikrux.hub import models as hub_models  # noqa: F401
     from omnikrux.monitoring import models as monitoring_models  # noqa: F401
@@ -53,7 +54,7 @@ async def test_migration_matches_orm_model(tmp_settings):
         return not (type_ == "table" and name.startswith("alembic_version"))
 
     engine = make_engine(tmp_settings.db_url)
-    await init_db(engine, (HUB_CHAIN, MONITORING_CHAIN, EMAIL_CHAIN))
+    await init_db(engine, (HUB_CHAIN, MONITORING_CHAIN, EMAIL_CHAIN, CALENDAR_CHAIN))
     async with engine.connect() as conn:
         diff = await conn.run_sync(
             lambda c: compare_metadata(
