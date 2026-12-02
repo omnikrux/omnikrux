@@ -114,6 +114,26 @@ export interface TimeSeriesFrame {
 const TOP = 8;
 const RIGHT = 14;
 const BOTTOM = 22;
+/** The least room between two x labels, in px. */
+const LABEL_GAP = 8;
+
+/**
+ * The x labels that fit, left to right: a label that would touch the one before it is left out
+ * (on a narrow panel the edge labels, pinned to the plot's sides, can land close to their
+ * neighbours), so labels never run together.
+ */
+export function fitLabels<T extends { x: number; width: number; align: CanvasTextAlign }>(labels: readonly T[]): T[] {
+  const kept: T[] = [];
+  let right = -Infinity;
+  for (const l of labels) {
+    const left = l.align === "left" ? l.x : l.align === "right" ? l.x - l.width : l.x - l.width / 2;
+    if (left < right + LABEL_GAP) continue;
+    kept.push(l);
+    right = left + l.width;
+  }
+  return kept;
+}
+
 /** A plot shorter than this (with room for its labels) draws none: they would cover the lines. */
 export const SHORT_PLOT = 48;
 /** The margin round a plot with no labels, so a line at the edge isn't cut in half. */
@@ -421,10 +441,15 @@ export function drawTimeSeries(
   ctx.textBaseline = "top";
   ctx.fillStyle = colorOf("--ink-3");
   const gap = frame.xTicks.length > 1 ? frame.xTicks[1] - frame.xTicks[0] : 60;
-  for (const t of frame.xTicks) {
+  const xLabels = frame.xTicks.map((t) => {
     const x = plot.x + ((t - range.start) / span) * plot.w;
-    ctx.textAlign = x < plot.x + 18 ? "left" : x > plot.x + plot.w - 18 ? "right" : "center";
-    ctx.fillText(formatTimeTick(t, span, gap), x, plot.y + plot.h + 7);
+    const align: CanvasTextAlign = x < plot.x + 18 ? "left" : x > plot.x + plot.w - 18 ? "right" : "center";
+    const text = formatTimeTick(t, span, gap);
+    return { x, align, text, width: text.length * CHAR_W };
+  });
+  for (const l of fitLabels(xLabels)) {
+    ctx.textAlign = l.align;
+    ctx.fillText(l.text, l.x, plot.y + plot.h + 7);
   }
 
   ctx.save();
