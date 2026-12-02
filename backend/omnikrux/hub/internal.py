@@ -17,6 +17,7 @@ from omnikrux.audit.store import (
 )
 from omnikrux.clusters.registry import info_json
 from omnikrux.hub import HUB_VERSION
+from omnikrux.hub.address import public_address
 from omnikrux.hub.apps import AppDirectory, Heartbeat, HeartbeatRefused
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable
@@ -37,6 +38,11 @@ async def heartbeat(beat: Heartbeat, request: Request) -> dict[str, str]:
         log.warning("Refused %s's heartbeat: %s", beat.id, exc.message)
         raise HTTPException(status_code=409, detail=exc.message) from None
     return {"hub_version": HUB_VERSION, "state": app.state(directory.now())}
+
+
+@router.get("/public-address")
+async def internal_public_address(request: Request) -> dict[str, str]:
+    return {"address": await public_address(request.app.state)}
 
 
 @router.get("/clusters")

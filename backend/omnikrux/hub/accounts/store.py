@@ -1,0 +1,222 @@
+"""Accounts and the OAuth app registrations in the hub's database. Secrets (refresh tokens,
+passwords, client secrets) are encrypted with the hub's `SecretBox` and never leave this module
+except through `secret` and `client`."""
+
+import json
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from omnikrux.hub.accounts.oauth import TokenSet
+from omnikrux.hub.accounts.providers import ordered
+from omnikrux.hub.models import AccountRecord, OAuthClientRecord
+from omnikrux.security.secrets import SecretBox
+
+State = str  # "connected" | "sign_in_expired" | "unreachable"
+
+
+@dataclass
+class Account:
+    """The public columns only: no secret."""
+
+    id: str
+    provider: str
+    address: str
+    name: str
+    state: State
+    needs: list[str]
+    used_by: list[str]
+    server: dict | None
+    last_used_at: datetime | None
+    last_error: str | None
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    return value if value is None or value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _account(row: AccountRecord) -> Account:
+    return Account(
+        id=row.id,
+        provider=row.provider,
+        address=row.address,
+        name=row.name,
+        state=row.state,
+        needs=list(row.needs),
+        used_by=list(row.used_by),
+        server=row.server,
+        last_used_at=_aware(row.last_used_at),
+        last_error=row.last_error,
+    )
+
+
+class AccountStore:
+    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], box: SecretBox) -> None:
+        self._sessionmaker = sessionmaker
+        self._box = box
+
+    def _seal(self, data: dict) -> bytes:
+        return self._box.encrypt(json.dumps(data).encode())
+
+    # --- app registrations ------------------------------------------------------------------
+
+    async def client(self, provider: str) -> tuple[str, str | None] | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(OAuthClientRecord, provider)
+        if row is None:
+            return None
+        secret = (
+            self._box.decrypt(row.client_secret_enc).decode() if row.client_secret_enc else None
+        )
+        return row.client_id, secret
+
+    async def clients(self) -> dict[str, tuple[str, bool]]:
+        async with self._sessionmaker() as session:
+            rows = (await session.execute(select(OAuthClientRecord))).scalars().all()
+        return {row.provider: (row.client_id, row.client_secret_enc is not None) for row in rows}
+
+    async def set_client(self, provider: str, client_id: str, secret: str | None) -> None:
+        async with self._sessionmaker() as session:
+            row = await session.get(OAuthClientRecord, provider)
+            if row is None:
+                row = OAuthClientRecord(provider=provider, client_id=client_id)
+                session.add(row)
+            row.client_id = client_id
+            if secret is not None:
+                row.client_secret_enc = self._box.encrypt(secret.encode())
+            await session.commit()
+
+    # --- accounts ---------------------------------------------------------------------------
+
+    async def _row(self, session: AsyncSession, provider: str, address: str):
+        query = select(AccountRecord).where(
+            AccountRecord.provider == provider,
+            func.lower(AccountRecord.address) == address.lower(),
+        )
+        return (await session.execute(query)).scalar_one_or_none()
+
+    async def find(self, provider: str, address: str) -> Account | None:
+        async with self._sessionmaker() as session:
+            row = await self._row(session, provider, address)
+        return _account(row) if row else None
+
+    async def _upsert(
+        self,
+        provider: str,
+        address: str,
+        needs: list[str],
+        secret: dict,
+        *,
+        name: str | None = None,
+        server: dict | None = None,
+        merge_secret: bool = False,
+    ) -> Account:
+        """The same provider and address is one account: it is updated, never duplicated."""
+        async with self._sessionmaker() as session:
+            row = await self._row(session, provider, address)
+            if row is None:
+                row = AccountRecord(
+                    id=f"acc_{secrets.token_hex(6)}",
+                    provider=provider,
+                    address=address,
+                    name=name or address,
+                    used_by=[],
+                    needs=[],
+                    created_at=datetime.now(UTC),
+                )
+                session.add(row)
+            elif merge_secret:
+                secret = json.loads(self._box.decrypt(row.secret_enc)) | secret
+            row.needs = ordered([*row.needs, *needs])
+            row.secret_enc = self._seal(secret)
+            row.state, row.last_error = "connected", None
+            if name:
+                row.name = name
+            if server is not None:
+                row.server = server
+            await session.commit()
+            return _account(row)
+
+    async def upsert_oauth(
+        self, provider: str, address: str, needs: list[str], tokens: TokenSet
+    ) -> Account:
+        """A new account needs a refresh token; an existing one keeps its own when the provider
+        sends none."""
+        secret = {"refresh_token": tokens.refresh_token} if tokens.refresh_token else {}
+        return await self._upsert(provider, address, needs, secret, merge_secret=True)
+
+    async def upsert_password(
+        self,
+        provider: str,
+        address: str,
+        needs: list[str],
+        password: str,
+        server: dict,
+        name: str | None,
+    ) -> Account:
+        return await self._upsert(
+            provider, address, needs, {"password": password}, name=name, server=server
+        )
+
+    async def get(self, account_id: str) -> Account | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(AccountRecord, account_id)
+        return _account(row) if row else None
+
+    async def list(self) -> list[Account]:
+        async with self._sessionmaker() as session:
+            query = select(AccountRecord).order_by(AccountRecord.created_at)
+            return [_account(row) for row in (await session.execute(query)).scalars()]
+
+    async def secret(self, account_id: str) -> dict:
+        async with self._sessionmaker() as session:
+            row = await session.get(AccountRecord, account_id)
+        if row is None:
+            raise KeyError(account_id)
+        return json.loads(self._box.decrypt(row.secret_enc))
+
+    async def set_state(self, account_id: str, state: State, error: str | None = None) -> State:
+        """Returns the state before."""
+        async with self._sessionmaker() as session:
+            row = await session.get(AccountRecord, account_id)
+            if row is None:
+                raise KeyError(account_id)
+            before = row.state
+            row.state, row.last_error = state, error
+            await session.commit()
+        return before
+
+    async def save_refresh_token(self, account_id: str, token: str) -> None:
+        async with self._sessionmaker() as session:
+            row = await session.get(AccountRecord, account_id)
+            if row is not None:
+                row.secret_enc = self._seal(
+                    json.loads(self._box.decrypt(row.secret_enc)) | {"refresh_token": token}
+                )
+                await session.commit()
+
+    async def rename(self, account_id: str, name: str) -> Account:
+        async with self._sessionmaker() as session:
+            row = await session.get(AccountRecord, account_id)
+            if row is None:
+                raise KeyError(account_id)
+            row.name = name
+            await session.commit()
+            return _account(row)
+
+    async def mark_used(self, account_id: str, app: str) -> None:
+        async with self._sessionmaker() as session:
+            row = await session.get(AccountRecord, account_id)
+            if row is not None:
+                row.last_used_at = datetime.now(UTC)
+                if app not in row.used_by:
+                    row.used_by = [*row.used_by, app]
+                await session.commit()
+
+    async def remove(self, account_id: str) -> None:
+        async with self._sessionmaker() as session:
+            await session.execute(delete(AccountRecord).where(AccountRecord.id == account_id))
+            await session.commit()

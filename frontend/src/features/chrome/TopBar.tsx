@@ -37,6 +37,7 @@ function Logo() {
 export function TopBar({
   clusters,
   forwards,
+  bell,
   onAudit,
   auditOpen = false,
   onPalette, appName, nav,
@@ -47,6 +48,8 @@ export function TopBar({
   nav?: { back:()=>void; forward:()=>void; canBack:boolean; canForward:boolean };
   /** The port-forwards control, drawn while any forward exists. */
   forwards?: ReactNode;
+  /** The notices bell. */
+  bell?: ReactNode;
   /** Opens the audit log view; without it there is no button. */
   onAudit?: () => void;
   auditOpen?: boolean;
@@ -89,6 +92,7 @@ export function TopBar({
         </div>
       )}
       <div className={s.tools}>
+        {bell}
         {forwards}
         {onAudit && (
           <button type="button" className={s.audit} aria-pressed={auditOpen} onClick={onAudit}>

@@ -70,8 +70,7 @@ def create_app(
 ) -> FastAPI:
     if settings is None:
         settings = load_settings(join_key=True)
-    me = AppIdentity("email", "Email", EMAIL_VERSION, NEEDS_HUB, PREFIXES)
-    # shortcut: AppIdentity has no `needs` field until X8 lands; then pass needs=NEEDS above.
+    me = AppIdentity("email", "Email", EMAIL_VERSION, NEEDS_HUB, PREFIXES, needs=NEEDS)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

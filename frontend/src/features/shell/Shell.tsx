@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentType } from "react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentProps, type ComponentType } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { clusterLifecycle } from "../../api/clusterLifecycle";
 import { useClusters } from "../../api/useClusters";
@@ -15,6 +15,7 @@ import { Dock, type DockHandle } from "../dock/Dock";
 import { useDock } from "../dock/useDock";
 import type { KubernetesTabProps } from "../kubernetes/KubernetesTab";
 import { CommandPalette, usePaletteKeys, type PaletteMode } from "../palette/CommandPalette";
+import { parseHash } from "../../route";
 import { ForwardsMenu } from "../portforward/ForwardsMenu";
 import { forgetClusterForwards, usePortForwards } from "../portforward/usePortForwards";
 import { StorageSaveNotices } from "../settings/StorageSaveNotices";
@@ -34,6 +35,8 @@ import { APP_UNRESPONSIVE } from "../../api/http";
 import { monitoringLeaveHeld, type MonitoringTabAction } from "../../monitoring/shell/tabState";
 import s from "./Shell.module.css";
 import dockStyles from "../dock/Dock.module.css";
+
+type SettingsTarget = { section: NonNullable<ComponentProps<typeof SettingsView>["section"]>; mailReturn?: { connected?: string; error?: string } };
 
 interface PaneProps extends Omit<KubernetesTabProps, "nav" | "paneActive"> {
   Entry: ComponentType<KubernetesTabProps>;
@@ -75,6 +78,8 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
   );
 }
 
+// The bell loads after the first paint, so the startup bundle does not carry it.
+const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
 const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: m.AuditView })));
 const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ default: m.SettingsView })));
 /** Monitoring's empty-dock words (a literal here: no Monitoring module joins the initial graph). */
@@ -98,7 +103,12 @@ export function Shell() {
   const kindsError = kinds === undefined && kindsQuery.isError ? failure(kindsQuery.error, "retry") : null;
   const dock = useDock(clusters);
   const zone = useKeyboardZone();
-  const [settingsSection, setSettingsSection] = useState<"pinned-kinds" | undefined>(undefined);
+  // A provider's sign-in lands on #/settings/<section>?connected= or ?error=; read once, before the hash is rewritten.
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | undefined>(() => {
+    const t = parseHash(location.hash);
+    return t && "app" in t && t.section ? { section: t.section, mailReturn: { connected: t.query?.connected, error: t.query?.error } } : undefined;
+  });
+  const settingsSection = settingsTarget?.section;
   const [scope, setScope] = useState<{ id: string; value: ScopeCluster[] } | null>(null);
   const [target, setTarget] = useState<{ id: string; value: PaletteTarget } | null>(null);
   const [palette, setPalette] = useState<PaletteMode | null>(null);
@@ -168,7 +178,7 @@ export function Shell() {
     return () => cancelAnimationFrame(frame);
   }, []);
   const switchApp = useCallback((app: AppId) => {
-    setSettingsSection(undefined);
+    setSettingsTarget(undefined);
     dispatch({ type: "switchApp", app });
     focusView();
   }, [dispatch, focusView]);
@@ -190,12 +200,16 @@ export function Shell() {
     dispatch({ type: "monitoring", action });
     return false;
   }, [dispatch]);
-  const openSettings = useCallback(() => switchApp("settings"), [switchApp]);
+  // `section` is optional; anything else (a click event handed straight in) is ignored.
+  const openSettings = useCallback((section?: "mail-accounts" | "channels") => {
+    switchApp("settings");
+    if (section === "mail-accounts" || section === "channels") setSettingsTarget({ section });
+  }, [switchApp]);
   const openKubernetes = useCallback(() => switchApp("kubernetes"), [switchApp]);
   const monitoringProps: MonitoringAppProps = {
     tabs: ws.monitoring, nav: monitoringNav, dispatchTabs: dispatchMonitoring, onOpenSettings: openSettings, onOpenKubernetes: openKubernetes,
   };
-  const editPinned = useCallback(() => { switchApp("settings"); setSettingsSection("pinned-kinds"); }, [switchApp]);
+  const editPinned = useCallback(() => { switchApp("settings"); setSettingsTarget({ section: "pinned-kinds" }); }, [switchApp]);
   const openView = useCallback((view: KubeView, split?: boolean) => {
     dispatch({ type: "newTab", view, split });
     focusView();
@@ -299,7 +313,7 @@ export function Shell() {
         <Rail app={current} apps={hubApps} onSelect={switchApp} />
         <div className={s.content}>
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
-            nav={kube ? nav : monitoring ? monitoringNav : undefined} forwards={<ForwardsMenu openRequest={forwardsAsk} />}
+            nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} />}
             onPalette={monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} />
           {!monitoring && !email && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
@@ -334,7 +348,7 @@ export function Shell() {
               </ViewBoundary>
             ) : (
               <ViewBoundary key="settings" label="settings">
-                <SettingsView kinds={kinds} saveProblem={saveProblem} section={settingsSection} />
+                <SettingsView kinds={kinds} saveProblem={saveProblem} section={settingsSection} mailReturn={settingsTarget?.mailReturn} />
               </ViewBoundary>
             )}
           </main>

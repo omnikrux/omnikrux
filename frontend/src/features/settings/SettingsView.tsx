@@ -7,12 +7,17 @@ import { AppsSection } from "./AppsSection";
 import { AccountsSection } from "./AccountsSection";
 import { ClustersSection } from "./ClustersSection";
 import { EncryptionSection } from "./EncryptionSection";
+import { AddressSection } from "./AddressSection";
+import { MailAccountsSection } from "./MailAccountsSection";
+import { ChannelsSection } from "./ChannelsSection";
 import s from "./SettingsView.module.css";
 
-export function SettingsView({ kinds, saveProblem = null, section }: {
+export function SettingsView({ kinds, saveProblem = null, section, mailReturn }: {
   kinds: readonly KindInfo[] | undefined;
   saveProblem?: string | null;
-  section?: "pinned-kinds" | "this-browser";
+  section?: "pinned-kinds" | "this-browser" | "address" | "mail-accounts" | "channels";
+  /** What the provider's sign-in sent back in the address: `connected` (an account id) or `error` (a code). */
+  mailReturn?: { connected?: string; error?: string };
 }) {
   const root = useRef<HTMLDivElement>(null);
   const pinned = usePinnedKinds();
@@ -21,6 +26,9 @@ export function SettingsView({ kinds, saveProblem = null, section }: {
     <h1>Settings</h1>
     <AppsSection />
     <AccountsSection />
+    <AddressSection />
+    <MailAccountsSection ret={mailReturn} />
+    <ChannelsSection />
     <ClustersSection />
     <EncryptionSection />
     <PinnedKindsSection kinds={kinds}/>
