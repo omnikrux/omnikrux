@@ -348,9 +348,13 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   // One suggestion source for the column and Add panel: read and previewed only while editing with
   // either open (never for a dashboard that is only viewed).
   const railOpen = editing !== null && editing.suggestions === "open";
-  const railShown = railOpen && tab === "dashboard" && !ctx.ownerFailure && !searching;
+  // A panel's settings take the rail's place (they would cover the panel being edited); closing
+  // them brings the rail back.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const railWanted = railOpen && tab === "dashboard" && !ctx.ownerFailure && !searching;
+  const railShown = railWanted && !settingsOpen;
   const suggestions = useSuggestions({
-    owner: editing !== null && (railShown || searching) ? ctx.owner : null,
+    owner: editing !== null && (railWanted || searching) ? ctx.owner : null,
     ownerName: ctx.ownerName || dashboard.owner_name, vars: ctx.vars, range: ctx.range,
   });
   // The Suggestions button and `s` show the column and send the keyboard to its first unused card.
@@ -361,6 +365,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const railAsks = useRef(0);
   const showSuggestions = (from: Element | null) => {
     if (editor.state.mode !== "edit") return;
+    if (settingsOpen) grid.current?.closeSettings();
     if (editor.state.suggestions !== "open") editor.dispatch({ type: "suggestions", open: true });
     // Off the Dashboard tab the column opens there, without taking the keyboard later.
     if (tab === "dashboard" && !ctx.ownerFailure) setRailFocus({ seq: (railAsks.current += 1), from });
@@ -1018,7 +1023,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
               } : undefined}
               onAddPanel={editing ? openSearch : undefined} controls={grid}
               board={editing !== null && editing.suggestions === "open" && editing.draft.panels.length === 0}
-              openRule={openRule} spotlight={spotlight} />
+              openRule={openRule} spotlight={spotlight} onSettings={setSettingsOpen} />
             </RailLayout>
           </>
         )}

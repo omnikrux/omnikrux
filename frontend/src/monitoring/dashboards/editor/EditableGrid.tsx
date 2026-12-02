@@ -74,6 +74,8 @@ export interface GridEditing {
    * field with a problem, else Threshold (an alert's Edit on its panel, a refused save).
    */
   openPanel(id: string, tab: SideTab): void;
+  /** Closes the selected panel's settings (the keyboard goes to its tile). */
+  closeSettings(): void;
 }
 
 export interface GridOptions {
@@ -547,5 +549,6 @@ export function useEditableGrid(
     announce,
     focusPanel,
     openPanel,
+    closeSettings,
   };
 }

@@ -539,6 +539,30 @@ describe("One suggestion source for the column and Add panel", () => {
     expect(document.activeElement).toBe(toggle());
   });
 
+  it("a panel's settings hide the rail and closing them brings it back (R8)", async () => {
+    const { user } = await loaded();
+    await user.click(cards()[0]);
+    const id = draft().draft.panels[0].id;
+    const tile = document.querySelector<HTMLElement>(`[data-tile-id="${id}"]`)!;
+    tile.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("complementary", { name: /settings/i })).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: "Suggestions" })).toBeNull();
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: /settings/i })).toBeNull());
+    expect(rail()).toBeTruthy();
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    notBody();
+    // The Suggestions button, pressed while settings are open, closes them and shows the rail.
+    tile.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("complementary", { name: /settings/i });
+    await user.click(toggle());
+    expect(rail()).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: /settings/i })).toBeNull();
+  });
+
   it("the Suggestions button shows suggestions on a dashboard with panels", async () => {
     const { user, api } = await editing(shop([panel("p-1", "Requests", "up", { x: 0, y: 0, w: 12, h: 8 })]));
     expect(screen.queryByRole("complementary", { name: "Suggestions" })).toBeNull();
