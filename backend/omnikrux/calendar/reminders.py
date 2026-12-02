@@ -249,8 +249,8 @@ async def on_task_changed(state, session: AsyncSession, task: Task) -> None:
                 r.fire_at = moved
 
 
-async def recompute_pending(state, session: AsyncSession) -> None:
-    """A zone change moves what "09:00" means: recompute pending task and window reminders."""
+async def recompute(state, session: AsyncSession) -> None:
+    """Pending task and window reminders from their targets' dates (no commit)."""
     zone = await get_zone(session)
     rows = (
         await session.scalars(
@@ -266,6 +266,11 @@ async def recompute_pending(state, session: AsyncSession) -> None:
             r.fire_at = when_of(r, await resolve(state, session, r.target_kind, r.target_key), zone)
         except Exception:  # noqa: BLE001 - the target is gone; leave the reminder as it was
             log.info("Could not recompute reminder %s", r.id)
+
+
+async def recompute_pending(state, session: AsyncSession) -> None:
+    """A zone change moves what "09:00" means."""
+    await recompute(state, session)
     await session.commit()
 
 
@@ -305,6 +310,12 @@ class Scheduler:
     async def tick(self) -> None:
         state = self._state
         moment = state.clock()
+        from omnikrux.calendar import checklists  # imports this module for fire_at
+
+        try:
+            await checklists.run_due(state, moment)
+        except Exception:
+            log.exception("Recurring checklists failed")
         async with state.sessionmaker() as session:
             due = (
                 await session.scalars(
