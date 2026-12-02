@@ -83,7 +83,9 @@ class GraphProvider:
                 found[item["id"]] = Folder(item["id"], item["displayName"], role, None)
         return list(found.values())
 
-    async def changes(self, folder: Folder, cursor: str | None) -> Changes:
+    async def changes(
+        self, folder: Folder, cursor: str | None, known: dict | None = None
+    ) -> Changes:
         upserts: dict[str, Header] = {}
         removed: set[str] = set()
         if cursor:

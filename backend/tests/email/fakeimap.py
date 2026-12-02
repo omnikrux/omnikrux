@@ -161,7 +161,8 @@ class FakeImap:
 
     async def _client(self, reader, writer) -> None:
         if self.hang:
-            await asyncio.sleep(60)
+            await reader.read()  # accept and never answer, until the client gives up
+            writer.close()
             return
         writer.write(b"* OK ready\r\n")
         selected = None

@@ -1,5 +1,6 @@
 """A stand-in for Microsoft Graph's mail API: folders, messages, delta, send, events."""
 
+import asyncio
 import base64
 import itertools
 from datetime import UTC, datetime
@@ -83,6 +84,8 @@ class FakeGraph:
         async def guard(request: web.Request, handler):
             self.requests.append((request.method, request.path_qs))
             self.bodies.append((request.path, await request.read()))
+            if self.delay:
+                await asyncio.sleep(self.delay)
             if request.headers.get("Authorization") != f"Bearer {self.token}":
                 return web.json_response({"error": "nope"}, status=401)
             if self.fail_with:

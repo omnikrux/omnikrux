@@ -422,6 +422,8 @@ class ImapProvider:
         except ImapError:
             raise ProviderError("unreachable") from None
         try:
+            if "IDLE" not in conn.caps:
+                return
             await self._select(conn, folder.folder_id)
             while True:
                 if await conn.idle():

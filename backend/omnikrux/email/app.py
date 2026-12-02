@@ -61,6 +61,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from omnikrux.email.accounts import HubAccounts
+        from omnikrux.email.sync import Sync
 
         engine = make_engine(settings.db_url)
         await init_db(engine, (EMAIL_CHAIN,))
@@ -72,12 +73,15 @@ def create_app(
         app.state.accounts = HubAccounts(hub_client, now=now)
         app.state.endpoints = endpoints
         app.state.now = now
-        app.state.forgetters = []
+        app.state.sync = Sync(app.state.sessionmaker, app.state.accounts, endpoints, now=now)
+        app.state.forgetters = [app.state.sync.forget]
         app.state.background = set()
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
+                await app.state.sync.start()
                 yield
         finally:
+            await app.state.sync.close()
             for task in list(app.state.background):
                 task.cancel()
             await asyncio.gather(*app.state.background, return_exceptions=True)

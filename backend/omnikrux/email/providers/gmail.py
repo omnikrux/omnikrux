@@ -116,7 +116,9 @@ class GmailProvider:
         page = await self._call("GET", "/messages", params=params)
         return [m["id"] for m in page.get("messages", [])]
 
-    async def changes(self, folder: Folder, cursor: str | None) -> Changes:
+    async def changes(
+        self, folder: Folder, cursor: str | None, known: dict | None = None
+    ) -> Changes:
         if cursor:
             try:
                 return await self._history(folder, cursor)
