@@ -4,7 +4,7 @@ import { bothRunning, hubFixture } from "./hubApps";
 // Tests of the real hook use vi.importActual.
 vi.mock("../features/shell/hubApps", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../features/shell/hubApps")>()),
-  useHubApps: () => ({ data: hubFixture.current, isError: false, refetch: async () => ({}) }),
+  useHubApps: () => ({ data: hubFixture.current, isError: false, dataUpdatedAt: 0, refetch: async () => ({}) }),
 }));
 beforeEach(async () => {
   hubFixture.current = bothRunning();

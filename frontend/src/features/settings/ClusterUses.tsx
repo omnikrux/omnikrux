@@ -19,6 +19,7 @@ export function ClusterUses({ clusterId }: { clusterId: string }) {
   const hub = useHubApps();
   const answer = useQuery({
     queryKey: ["cluster-uses", clusterId],
+    gcTime: 0,
     queryFn: () => getJson<Uses>(`/api/clusters/${encodeURIComponent(clusterId)}/uses`),
     retry: false,
   });

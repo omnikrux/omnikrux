@@ -28,7 +28,7 @@ const modules = [...count].filter(([id, n]) => n > 1 && !id.startsWith("/src/app
 // An ES package is shared by the names the app code imports, so the hub does not carry the whole library.
 const sources = readdirSync("src", { recursive: true, encoding: "utf8" })
   .filter(file => /\.tsx?$/.test(file) && !/\.test\.|^test[\/]/.test(file)).map(file => readFileSync(`src/${file}`, "utf8"));
-const importedFrom = name => [...new Set(sources.flatMap(code => [...code.matchAll(new RegExp(`import\s*\{([^}]*)\}\s*from\s*"${name}"`, "g"))]
+const importedFrom = name => [...new Set(sources.flatMap(code => [...code.matchAll(new RegExp(String.raw`import\s*\{([^}]*)\}\s*from\s*"${name}"`, "g"))]
   .flatMap(([, list]) => list.split(",").map(item => item.trim()).filter(item => item && !item.startsWith("type "))
     .map(item => item.split(/\s+as\s+/)[0]))))].sort();
 const packages = {};

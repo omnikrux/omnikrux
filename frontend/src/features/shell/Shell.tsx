@@ -116,19 +116,19 @@ export function Shell() {
   const current: AppId = ws.app === "audit" || ws.app === "settings" || !hubApps || appById(ws.app) ? ws.app : fallback ?? "settings";
   const kube = current === "kubernetes";
   const monitoring = current === "monitoring";
-  const [forcedDown, setForcedDown] = useState<ReadonlySet<string>>(new Set());
+  const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, number>>(new Map());
   // A forwarded call answered "app not responding": show that app's page now, before the list catches up.
   useEffect(() => {
     const onDown = (e: Event) => {
       const title = (e as CustomEvent<string>).detail;
       const id = hubApps?.find(a => a.title === title)?.id;
-      if (id) setForcedDown(old => new Set(old).add(id));
+      if (id) setForcedDown(old => new Map(old).set(id, Date.now()));
     };
     window.addEventListener(APP_UNRESPONSIVE, onDown);
     return () => window.removeEventListener(APP_UNRESPONSIVE, onDown);
   }, [hubApps]);
   const retryApp = useCallback((id: string) => {
-    setForcedDown(old => { const next = new Set(old); next.delete(id); return next; });
+    setForcedDown(old => { const next = new Map(old); next.delete(id); return next; });
     void hub.refetch();
   }, [hub]);
   // Outside Kubernetes no view holds a watch. Dock sessions and forwards still learn of a removed
@@ -310,7 +310,7 @@ export function Shell() {
                 hub.isError ? <AppStop title="The hub is not answering" text="OmniKrux could not read its list of apps. Check that the hub is running, then try again." onRetry={() => void hub.refetch()} />
                   : <p className={dockStyles.hint} role="status">Loading the apps…</p>
               ) : (
-                <AppHost app={appById(current)!} hubVersion={hub.data!.hub.version} down={forcedDown.has(current)}
+                <AppHost app={appById(current)!} hubVersion={hub.data!.hub.version} down={(forcedDown.get(current) ?? 0) > hub.dataUpdatedAt || (forcedDown.has(current) && appById(current)!.state !== "running")}
                   onRetry={() => retryApp(current)} onSettings={openSettings}
                   render={(Entry) => kube ? (
                     <>

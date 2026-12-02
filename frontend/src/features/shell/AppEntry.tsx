@@ -18,7 +18,7 @@ function load(app: HubApp): Entry {
   const key = keyOf(app);
   let component = loads.get(key);
   if (!component) {
-    component = lazy(() => (sources[app.id] ? sources[app.id]() : import(/* @vite-ignore */ key) as Promise<{ default: Entry }>));
+    component = lazy(() => (sources[app.id] ? sources[app.id]() : app.ui_entry.startsWith(`/apps/${app.id}/`) ? import(/* @vite-ignore */ key) as Promise<{ default: Entry }> : Promise.reject(new Error("The hub gave an entry outside the app's own folder."))));
     loads.set(key, component);
   }
   return component;
