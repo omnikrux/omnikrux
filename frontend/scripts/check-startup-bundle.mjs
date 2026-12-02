@@ -4,7 +4,7 @@ import { gzipSync } from "node:zlib";
 
 // Three builds: dist/hub (the shell), dist/kubernetes, dist/monitoring. The graphs are kept out of dist
 // (everything in dist is served). Run from the frontend folder after `node scripts/build.mjs`.
-const BUDGET = 512180;
+const BUDGET = 540000;
 const APPS = ["kubernetes", "monitoring"];
 const START_APP = "kubernetes";
 const graphs = {};

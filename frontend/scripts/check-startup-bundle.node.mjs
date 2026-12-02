@@ -52,8 +52,8 @@ test("measures the hub's initial files plus the Kubernetes entry and what it imp
   const { run, size } = fixture(t);
   // index, shared-x (preloaded and imported), shared-react (only through the Kubernetes entry), kubernetes/entry.js: 4 files of 1 byte.
   assert.match(run(), /Initial JavaScript \(raw\/gzip\) 4 84/);
-  size("kubernetes", "entry.js", 512180);
-  fails(run, /512180/);
+  size("kubernetes", "entry.js", 540000);
+  fails(run, /540000/);
 });
 
 test("a preload or import the build did not emit fails the check", t => {
