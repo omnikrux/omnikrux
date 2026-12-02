@@ -139,7 +139,8 @@ async def _reading(
     """The dashboards and alert rules that stop getting data when the source goes. A dashboard
     query names the source, or names none and reads its project's source of that type: then it
     stops only where this is the project's one source of that type (a group dashboard: for any
-    member project)."""
+    member project). A rule's target falls back to another source of the type the same way
+    (`AlertSync.source_for`), so only targets in such projects are counted."""
     source_type = await session.scalar(
         select(SourceRecord.type).where(SourceRecord.id == source_id)
     )
@@ -194,7 +195,12 @@ async def _reading(
             await session.execute(
                 select(AlertRuleRow.id, AlertRuleRow.name, AlertRuleRow.scope_id)
                 .join(AlertTargetRow, AlertTargetRow.rule_id == AlertRuleRow.id)
-                .where(AlertTargetRow.source_id == source_id, AlertRuleRow.deleted_at.is_(None))
+                .where(
+                    AlertTargetRow.source_id == source_id,
+                    # A project with another source of the type: its targets move there.
+                    AlertTargetRow.project_id.in_(list(alone)),
+                    AlertRuleRow.deleted_at.is_(None),
+                )
                 .distinct()
             )
         ).all()
@@ -308,6 +314,8 @@ class ProjectStore:
             updated_at=moment,
         )
         async with writing(self._sessionmaker, session) as s:
+            # The name check compares case, which the unique index can't: nothing writes in between.
+            await lock_first(s)
             await _name_free(s, ProjectRecord, "project", name)
             s.add(row)
             await _flush(s, "project", name)

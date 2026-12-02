@@ -13,7 +13,14 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from omnikrux.monitoring.models import ProjectSourceRecord, SourceRecord, now, utc, writing
+from omnikrux.monitoring.models import (
+    ProjectSourceRecord,
+    SourceRecord,
+    lock_first,
+    now,
+    utc,
+    writing,
+)
 from omnikrux.monitoring.sources.types import (
     AUTH_SECRET,
     MAX_NAME,
@@ -245,6 +252,8 @@ class SourceStore:
             updated_at=moment,
         )
         async with writing(self._sessionmaker, session) as s:
+            # The name check compares case, which the unique index can't: nothing writes in between.
+            await lock_first(s)
             await _name_free(s, name)
             s.add(row)
             await _flush(s, name)
@@ -252,6 +261,7 @@ class SourceStore:
 
     async def update(self, id: str, change: SourceChange) -> SourceConfig:
         async with self._sessionmaker.begin() as session:
+            await lock_first(session)  # the name check compares case: nothing writes in between
             row = await _row(session, id)
             old = self._config(row)
             if change.name is not None:

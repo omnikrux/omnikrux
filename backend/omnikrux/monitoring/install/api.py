@@ -9,6 +9,7 @@ from dataclasses import asdict, replace
 from datetime import datetime
 from typing import Annotated, Literal
 
+import aiohttp
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -66,7 +67,11 @@ async def make_plan(state, **kwargs) -> PlanOut:
     try:
         return await _make_plan(state, **kwargs)
     except HTTPException as exc:
-        if not isinstance(exc.__cause__, OSError):  # aiohttp's connection errors are OSErrors
+        cause = exc.__cause__
+        # Only a connection that failed or timed out: a certificate or a missing login plugin
+        # keeps the pipeline's own words.
+        refused = isinstance(cause, aiohttp.ClientConnectorError | ConnectionError | TimeoutError)
+        if exc.status_code != 502 or not refused or isinstance(cause, aiohttp.ClientSSLError):
             raise
         try:
             name = (await state.registry.get(kwargs["target"].cluster_id)).name

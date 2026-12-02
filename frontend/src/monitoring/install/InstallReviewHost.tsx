@@ -405,7 +405,8 @@ export function InstallReviewHost({ children, place }: {
   // With no review open, the lines go by themselves (not while the keyboard is on the status):
   // successes soon, a line that says what is left after longer. Successes also go when the
   // workspace shows another page.
-  const settled = hasLines && open === null && queue.current.length === 0;
+  // A job still followed keeps its line ("Installing…, follow it on Monitoring tools") until it ends.
+  const settled = hasLines && open === null && queue.current.length === 0 && watched.length === 0;
   const onlyOk = settled && lines.every((l) => l.tone === "ok");
   useEffect(() => {
     if (!settled) return;
@@ -422,7 +423,7 @@ export function InstallReviewHost({ children, place }: {
     const kept = page.style.paddingBottom;
     page.style.paddingBottom = `${region.current.offsetHeight + lift + 40}px`;
     return () => { page.style.paddingBottom = kept; };
-  }, [hasLines, lines, lift]);
+  }, [hasLines, lines, lift, place]);
   const seenPlace = useRef(place);
   useEffect(() => {
     if (seenPlace.current === place) return;
