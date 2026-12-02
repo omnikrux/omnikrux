@@ -65,7 +65,7 @@ describe("Monitoring app shell", () => {
   it("an item deleted while its tab is open is named by the tab and its Gone page", async () => {
     const api = installFakeMonitoringApi({ projects: [seedProject("p1", "Payments")] });
     const { client, current } = renderMonitoringApp({ tabs: tabsWith({ page: "project", id: "p1" }) });
-    await waitFor(() => expect(current().tabs[0].view).toMatchObject({ page: "project", id: "p1", name: "Payments" }));
+    await waitFor(() => expect(current().names).toEqual({ "project:p1": "Payments" }));
     api.state.projects = [];
     await act(() => client.invalidateQueries());
     expect(await screen.findByText('Project "Payments" no longer exists.')).toBeTruthy();

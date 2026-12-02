@@ -7,11 +7,11 @@ export type MonitoringView =
   | ExploreView
   | AlertsView
   | { page: "sources" }
-  | { page: "source"; id: string; name?: string }
+  | { page: "source"; id: string }
   | { page: "setup"; clusterId?: string }
   | { page: "tools"; clusterId: string }
-  | { page: "project"; id: string; name?: string }
-  | { page: "group"; id: string; name?: string }
+  | { page: "project"; id: string }
+  | { page: "group"; id: string }
   | { page: "newGroup" }
   | { page: "import"; target?: { kind: "project" | "group"; id: string } }
   | DashboardView;
@@ -23,8 +23,6 @@ export type MonitoringView =
 export interface DashboardView {
   page: "dashboard";
   id: string;
-  /** Its last known title (as for a project, group or source's `name`): what a Gone page names. */
-  name?: string;
   tab?: "dashboard" | "json" | "versions";
   vars?: Record<string, string[] | "all">;
   time?: { from: string; to: string };
@@ -63,8 +61,8 @@ export type MonitoringTabAction =
   | { type: "nextTab" | "previousTab" }
   | { type: "navigate"; id: string; view: MonitoringView; mode: "push" | "replace" }
   | { type: "scroll"; id: string; top: number }
-  /** Keeps the name of the item a tab shows, for when it is gone: not a navigation. */
-  | { type: "name"; id: string; name: string };
+  /** Keeps the name of an item a tab shows (`itemKey`), for when it is gone: not a navigation. */
+  | { type: "name"; key: string; name: string };
 
 /** Reducer actions carry generated data (ids, `closedAt`), made at the dispatch boundary. */
 export type PreparedMonitoringTabAction =
@@ -168,6 +166,9 @@ export function monitoringTabsReducer(tabs: AppTabs<MonitoringView>, action: Pre
     const id = tabs.tabs[(activeIndex + (action.type === "nextTab" ? 1 : -1) + n) % n].id;
     return id === tabs.active ? tabs : { ...tabs, active: id };
   }
+  if (action.type === "name") {
+    return tabs.names?.[action.key] === action.name ? tabs : { ...tabs, names: { ...tabs.names, [action.key]: action.name } };
+  }
   if (!("id" in action)) return tabs;
   const index = tabs.tabs.findIndex((t) => t.id === action.id);
   if (index < 0) return tabs;
@@ -178,15 +179,13 @@ export function monitoringTabsReducer(tabs: AppTabs<MonitoringView>, action: Pre
     if (!list.length) list.push(newTab(action.replacementId));
     const active = tabs.active === tab.id ? list[Math.min(index, list.length - 1)].id : tabs.active;
     const closed = tab.view.page === "home" ? tabs.closed : [{ tab, closedAt: action.closedAt }, ...tabs.closed].slice(0, MAX_CLOSED);
-    return { tabs: list, active, closed };
+    return { ...tabs, tabs: list, active, closed };
   }
   let next: Tab<MonitoringView>;
   if (action.type === "scroll") {
     if (tab.scrollTop === action.top) return tabs;
     next = { ...tab, scrollTop: action.top };
-  } else if (action.type === "name") {
-    if (!("id" in tab.view) || tab.view.name === action.name) return tabs;
-    next = { ...tab, view: { ...tab.view, name: action.name } };
+
   } else if (action.type === "navigate") {
     // A push to the same place is a no-op; a replace lands whenever the view state differs.
     if (action.mode === "push" ? sameMonitoringView(tab.view, action.view) : equalMonitoringView(tab.view, action.view)) return tabs;
@@ -231,7 +230,6 @@ function parseDashboard(x: Record<string, unknown>): DashboardView | null {
   if (record(x.time) && shortText(x.time.from, 40) && shortText(x.time.to, 40)) view.time = { from: x.time.from, to: x.time.to };
   if (x.refresh === null || shortText(x.refresh, 10)) view.refresh = x.refresh;
   if (validId(x.panel)) view.panel = x.panel;
-  if (shortText(x.name, MAX_NAME)) view.name = x.name;
   if (x.editAlert === true) view.editAlert = true;
   return view;
 }
@@ -272,7 +270,7 @@ function parseView(x: unknown): MonitoringView | null {
     case "home": case "sources": case "newGroup":
       return { page: x.page };
     case "source": case "project": case "group":
-      return validId(x.id) ? { page: x.page, id: x.id, ...(shortText(x.name, MAX_NAME) ? { name: x.name } : {}) } : null;
+      return validId(x.id) ? { page: x.page, id: x.id } : null;
     case "import": {
       const t = x.target;
       return record(t) && (t.kind === "project" || t.kind === "group") && validId(t.id)
@@ -325,7 +323,12 @@ export function parseMonitoringTabs(x: unknown): { tabs: AppTabs<MonitoringView>
     }
   }
   const active = typeof x.active === "string" && tabs.some((t) => t.id === x.active) ? x.active : tabs[0].id;
-  return { tabs: { tabs, active, closed }, dropped };
+  // Only the names of items some tab (or its history) still shows are kept.
+  const used = new Set([...tabs, ...closed.map((c) => c.tab)].flatMap((t) => [t.view, ...t.back, ...t.forward].map(itemKey)));
+  const names = record(x.names)
+    ? Object.fromEntries(Object.entries(x.names).filter(([k, v]) => used.has(k) && shortText(v, MAX_NAME)) as [string, string][])
+    : {};
+  return { tabs: { tabs, active, closed, ...(Object.keys(names).length ? { names } : {}) }, dropped };
 }
 
 export interface MonitoringNames {
@@ -334,6 +337,13 @@ export interface MonitoringNames {
   source?(id: string): string | undefined;
   dashboard?(id: string): string | undefined;
   cluster?(id: string): string | undefined;
+  /** The last known name of an item no longer listed (the tabs' `names`). */
+  known?(view: MonitoringView): string | undefined;
+}
+
+/** The key a project, group, source or dashboard view's name is kept under; null for other pages. */
+export function itemKey(view: MonitoringView): string | null {
+  return view.page === "project" || view.page === "group" || view.page === "source" || view.page === "dashboard" ? `${view.page}:${view.id}` : null;
 }
 
 export function monitoringTabLabel(view: MonitoringView, names: MonitoringNames): string {
@@ -342,13 +352,13 @@ export function monitoringTabLabel(view: MonitoringView, names: MonitoringNames)
     case "explore": return "Explore";
     case "alerts": return "Alerts";
     case "sources": return "Sources";
-    case "project": return names.project?.(view.id) ?? view.name ?? "Project";
-    case "group": return names.group?.(view.id) ?? view.name ?? "Group";
-    case "source": return names.source?.(view.id) ?? view.name ?? "Source";
+    case "project": return names.project?.(view.id) ?? names.known?.(view) ?? "Project";
+    case "group": return names.group?.(view.id) ?? names.known?.(view) ?? "Group";
+    case "source": return names.source?.(view.id) ?? names.known?.(view) ?? "Source";
     case "setup": return "New project";
     case "tools": { const name = names.cluster?.(view.clusterId); return name ? `Tools · ${name}` : "Monitoring tools"; }
     case "newGroup": return "New group";
     case "import": return "Import";
-    case "dashboard": return names.dashboard?.(view.id) ?? view.name ?? "Dashboard";
+    case "dashboard": return names.dashboard?.(view.id) ?? names.known?.(view) ?? "Dashboard";
   }
 }

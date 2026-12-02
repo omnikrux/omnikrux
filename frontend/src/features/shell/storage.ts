@@ -68,8 +68,20 @@ export function useWorkspace(tab?: Storage | null, shared?: Storage | null): {ws
   const [loadProblem,setLoadProblem]=useState<string|null>(()=>initial.problem ? initial.problem.reset ? `Your saved tabs couldn't be read (${initial.problem.text}), so OmniKrux started with a fresh Home tab.` : `${initial.problem.text}; the rest are back.` : null);
   const [saveProblem,setSaveProblem]=useState<string|null>(null);
   const latest=useRef(ws); const pending=useRef(false); const timer=useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** Saves to this browser tab's store and the shared copy, or (`sharedOnly`) refreshes the shared copy. */
-  const write=useCallback((sharedOnly: boolean) => { try { if (initial.accessProblem !== null) { setSaveProblem(initial.accessProblem); return; } const raw=serializeWorkspace(latest.current); for (const store of sharedOnly ? initial.stores.slice(1) : initial.stores) store.setItem(STORAGE_KEY,raw); setSaveProblem(null); } catch (error) { setSaveProblem(storageProblem(error)); } },[initial.stores,initial.accessProblem]);
+  /**
+   * Saves to this browser tab's store and the shared copy, or (`sharedOnly`) refreshes the shared
+   * copy. A browser tab in the background (a save it had pending, its close) keeps to its own store:
+   * it never replaces the copy of the one in use.
+   */
+  const write=useCallback((sharedOnly: boolean) => {
+    try {
+      if (initial.accessProblem !== null) { setSaveProblem(initial.accessProblem); return; }
+      const raw=serializeWorkspace(latest.current);
+      const stores=sharedOnly ? initial.stores.slice(1) : document.visibilityState === "hidden" ? initial.stores.slice(0,1) : initial.stores;
+      for (const store of stores) store.setItem(STORAGE_KEY,raw);
+      setSaveProblem(null);
+    } catch (error) { setSaveProblem(storageProblem(error)); }
+  },[initial.stores,initial.accessProblem]);
   const flush=useCallback(() => { if (!pending.current) return; pending.current=false; if (timer.current!==null) {clearTimeout(timer.current); timer.current=null;} write(false); },[write]);
   useEffect(()=>{ if (latest.current===ws) return; latest.current=ws; pending.current=true; if (timer.current!==null) clearTimeout(timer.current); timer.current=setTimeout(flush,SAVE_DEBOUNCE_MS); },[ws,flush]);
   // A browser tab coming to the front becomes the one a new browser tab copies.

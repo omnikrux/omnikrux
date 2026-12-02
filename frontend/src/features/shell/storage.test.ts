@@ -200,6 +200,18 @@ describe("a workspace per browser tab", () => {
     expect([fresh.result.current.ws.app, fresh.result.current.ws.kubernetes.tabs.length]).toEqual(["kubernetes", 2]);
     fresh.unmount(); a2.unmount();
   });
+  it("a browser tab in the background saves only its own copy", () => {
+    vi.useFakeTimers();
+    const shared = memory(); const own = memory();
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      const hook = renderHook(()=>useWorkspace(own, shared));
+      act(()=>hook.result.current.dispatch({type:"switchApp",app:"audit"})); act(()=>vi.advanceTimersByTime(300));
+      expect(parseWorkspace(own.getItem("omnikrux.workspace")).workspace.app).toBe("audit");
+      expect(shared.getItem("omnikrux.workspace")).toBeNull();
+      hook.unmount();
+    } finally { hidden.mockRestore(); }
+  });
   it("a workspace saved before the split is picked up once by the browser tab", () => {
     vi.useFakeTimers();
     const ws = defaultWorkspace(); ws.app = "monitoring";

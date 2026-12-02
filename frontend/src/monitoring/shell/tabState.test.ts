@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  defaultMonitoringTabs, equalMonitoringView, MONITORING_HOME, monitoringLeaveHeld, monitoringTabLabel, monitoringTabsReducer, parseMonitoringTabs,
+  defaultMonitoringTabs, equalMonitoringView, itemKey, MONITORING_HOME, monitoringLeaveHeld, monitoringTabLabel, monitoringTabsReducer, parseMonitoringTabs,
   sameMonitoringView, setMonitoringLeaveCheck, type MonitoringView,
 } from "./tabState";
 
@@ -343,14 +343,17 @@ describe("monitoring tab state", () => {
   });
 });
 
-it("a tab keeps the name of what it shows, without a navigation, and reads it back", () => {
+it("the tabs keep the names of what they show, without a navigation, and read them back", () => {
   const start = parseMonitoringTabs({ tabs: [{ id: "a", view: { page: "group", id: "g1" }, back: [{ page: "home" }], forward: [] }], active: "a" }).tabs;
-  const named = monitoringTabsReducer(start, { type: "name", id: "a", name: "Payments" });
-  expect(named.tabs[0]).toMatchObject({ view: { page: "group", id: "g1", name: "Payments" }, back: [{ page: "home" }], forward: [] });
-  expect(monitoringTabsReducer(named, { type: "name", id: "a", name: "Payments" })).toBe(named);
-  expect(parseMonitoringTabs(JSON.parse(JSON.stringify(named))).tabs.tabs[0].view).toEqual({ page: "group", id: "g1", name: "Payments" });
-  expect(monitoringTabLabel(named.tabs[0].view, {})).toBe("Payments");
-  // A page without an item has nothing to name.
-  const home = parseMonitoringTabs({ tabs: [{ id: "h", view: { page: "home" } }], active: "h" }).tabs;
-  expect(monitoringTabsReducer(home, { type: "name", id: "h", name: "x" })).toBe(home);
+  const named = monitoringTabsReducer(start, { type: "name", key: "group:g1", name: "Payments" });
+  expect(named.tabs).toBe(start.tabs);
+  expect(named.names).toEqual({ "group:g1": "Payments" });
+  expect(monitoringTabsReducer(named, { type: "name", key: "group:g1", name: "Payments" })).toBe(named);
+  // A name no tab shows any more is dropped when read back.
+  const saved = JSON.parse(JSON.stringify({ ...named, names: { ...named.names, "project:old": "Old" } }));
+  expect(parseMonitoringTabs(saved).tabs.names).toEqual({ "group:g1": "Payments" });
+  expect(monitoringTabLabel({ page: "group", id: "g1" }, { known: (v) => named.names?.[itemKey(v)!] })).toBe("Payments");
+  expect(itemKey({ page: "home" })).toBeNull();
+  // Closing a tab keeps the names.
+  expect(monitoringTabsReducer(named, { type: "closeTab", id: "a", replacementId: "b", closedAt: 1 }).names).toEqual(named.names);
 });

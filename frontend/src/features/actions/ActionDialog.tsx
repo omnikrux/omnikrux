@@ -62,7 +62,6 @@ export function ActionDialog({
   const id = useId();
   const actions = useActions();
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const applyRef = useRef<HTMLButtonElement>(null);
   const typedRef = useRef<HTMLInputElement>(null);
   // Read once, on open: a review planned again keeps the focus where it is.
   const [focus] = useState(() => reviewFocus(plan));
@@ -208,7 +207,6 @@ export function ActionDialog({
             Cancel
           </button>
           <button
-            ref={applyRef}
             type="button"
             className={`${s.btn} ${DESTRUCTIVE.has(plan.action) ? s.danger : s.go}`}
             onClick={() => void apply()}
