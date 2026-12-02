@@ -28,7 +28,7 @@ type Field = "url" | "name" | "username" | "password" | "token" | "headerName" |
 interface Problem { field: Field | null; text: string; header?: number }
 
 /** Said under the CA field when the address is http: the certificate only counts over https. */
-export const CA_UNUSED = "Not used: the address is http, and a CA certificate only counts over https.";
+export const CA_UNUSED = "Not used while the address is http: a CA certificate only counts over https.";
 
 /** Where the server's words about a source belong (its rules in `sources/rules.py` and `transport.py`). */
 function fieldOf(err: unknown, authType: AuthType): Field | null {
