@@ -52,6 +52,18 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 16%, transparent);
 }
 
+.input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+/* The words under the field that is wrong, tied to it by aria-describedby. */
+.fieldError {
+  margin: 0;
+  color: var(--bad);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
 .pem {
   resize: vertical;
   font-family: "Geist Mono", ui-monospace, monospace;
@@ -87,6 +99,11 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
+}
+
+/* Under its row, across the whole row. */
+.headerError {
+  grid-column: 1 / -1;
 }
 
 .error,

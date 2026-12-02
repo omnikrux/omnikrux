@@ -7,6 +7,8 @@ import { linkedProject, panel, seedDashboard, spec } from "../test/dashboardSeed
 import { renderMonitoringApp, tabsWith } from "../test/renderMonitoringApp";
 import { editSessions } from "../dashboards/editor/useDashboardEditor";
 import type { ExportOut } from "./api";
+import { exportedWords } from "./ExportButton";
+import { dashboardsAndRules } from "./grafanaLabels";
 
 // The browser's download, as a spy: the file the export would save.
 const saveJsonFile = vi.hoisted(() => vi.fn());
@@ -46,6 +48,18 @@ async function openMenu(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "More actions" }));
   return screen.getByRole("menu", { name: "More actions" });
 }
+
+describe("export and import words count alert rules", () => {
+  it("names the alert rules the server counted, and leaves them out when there are none", () => {
+    const tail = "Passwords and tokens are never in exports.";
+    expect(exportedWords("project", "Shop", { dashboards: 1, sources: 4, alerts: 1 })).toBe(`Exported Shop: 1 dashboard, 4 sources and 1 alert rule. ${tail}`);
+    expect(exportedWords("project", "Shop", { dashboards: 3, sources: 2, alerts: 0 })).toBe(`Exported Shop: 3 dashboards and 2 sources. ${tail}`);
+    expect(exportedWords("group", "Both", { dashboards: 2, sources: 0, alerts: 2 })).toBe("Exported Both: 2 dashboards and 2 alert rules.");
+    expect(exportedWords("dashboard", "API", { dashboards: 1, sources: 0, alerts: 1 })).toBe(`Exported "API" with 1 alert rule. ${tail}`);
+    expect(dashboardsAndRules(1, 1)).toBe("1 dashboard and 1 alert rule");
+    expect(dashboardsAndRules(2, 0)).toBe("2 dashboards");
+  });
+});
 
 describe("Export", () => {
   it("exporting a dashboard saves the file and says secrets aren't in it", async () => {

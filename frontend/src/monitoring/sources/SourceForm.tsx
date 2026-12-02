@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { failure } from "../../api/http";
+import { failure, HttpError } from "../../api/http";
 import { createSource, testNewSource, testSource, updateSource } from "../api/client";
 import { invalidateMonitoring } from "../api/hooks";
 import { markAlertForm } from "../alerts/rules/formSessions";
@@ -16,11 +16,41 @@ const KEEP = "Saved. Leave empty to keep it.";
 /** Said after a source was saved although its last test failed. */
 export const savedAfterFailedTest = (name: string) =>
   `Saved ${name}. It didn't answer the last test, so its panels say so until it does.`;
-const AUTH_LABELS: Record<AuthType, string> = {
+export const AUTH_LABELS: Record<AuthType, string> = {
   none: "None", basic: "Basic", bearer: "Bearer token", api_key: "API key header", mtls: "Client certificate (mTLS)",
 };
 
 interface HeaderRow { key: number; name: string; value: string; saved: boolean }
+
+/** The fields an error can be said under. */
+type Field = "url" | "name" | "username" | "password" | "token" | "headerName" | "apiKey" | "certPem" | "keyPem" | "headers" | "ca";
+/** What is wrong, said under `field` (at the foot of the form when null); `header`: the row it is about. */
+interface Problem { field: Field | null; text: string; header?: number }
+
+/** Said under the CA field when the address is http: the certificate only counts over https. */
+export const CA_UNUSED = "Not used: the address is http, and a CA certificate only counts over https.";
+
+/** Where the server's words about a source belong (its rules in `sources/rules.py` and `transport.py`). */
+function fieldOf(err: unknown, authType: AuthType): Field | null {
+  const text = err instanceof Error ? err.message : "";
+  if ((err instanceof HttpError && err.status === 409) || text.startsWith("Names are")) return "name";
+  if (text.startsWith("The CA certificate")) return "ca";
+  if (text.startsWith("The client certificate")) return "certPem";
+  if (/address|\bURL\b/.test(text)) return "url";
+  if (/^A header (name|value)/.test(text)) return authType === "api_key" ? "headerName" : "headers";
+  if (/custom header|the \S+ header/.test(text)) return "headers";
+  return null;
+}
+
+/** The address as the server reads it (`validate_url`), or the words for what is wrong. */
+function addressProblem(url: string, example: string): string | null {
+  if (url === "") return `Enter the address of the source, for example ${example}.`;
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return `Use an http or https address with a host, like ${example}.`; }
+  if (/\s/.test(url) || !/^https?:$/.test(parsed.protocol) || parsed.hostname === "") return `Use an http or https address with a host, like ${example}.`;
+  if (url.includes("@") || url.includes("?") || url.includes("#")) return "The address can't contain a user name, password, query or fragment. Put credentials under Authentication.";
+  return null;
+}
 
 interface CommonProps {
   initial?: SourceOut;
@@ -46,26 +76,26 @@ export type SourceFormProps = CommonProps & (
 
 type Secrets = { password: string; token: string; apiKey: string; certPem: string; keyPem: string };
 
-/** The auth part of a request, or the words for what is missing. Stored secrets are never sent back. */
-function buildAuth(type: AuthType, username: string, headerName: string, v: Secrets, stored: SourceOut["auth"] | undefined): AuthIn | string {
+/** The auth part of a request, or what is missing. Stored secrets are never sent back. */
+function buildAuth(type: AuthType, username: string, headerName: string, v: Secrets, stored: SourceOut["auth"] | undefined): AuthIn | Problem {
   const same = stored !== undefined && stored.type === type;
-  const need = (value: string, has: boolean | undefined, what: string): string | null =>
-    value.trim() !== "" || (same && has) ? null : `Enter the ${what}. A source can't be saved with an empty one.`;
+  const need = (value: string, has: boolean | undefined, what: string, field: Field): Problem | null =>
+    value.trim() !== "" || (same && has) ? null : { field, text: `Enter the ${what}. A source can't be saved with an empty one.` };
   const auth: AuthIn = { type };
-  let problem: string | null = null;
+  let problem: Problem | null = null;
   if (type === "basic") {
-    problem = username.trim() === "" ? "Enter the user name for basic sign-in." : need(v.password, stored?.has_password, "password");
+    problem = username.trim() === "" ? { field: "username", text: "Enter the user name for basic sign-in." } : need(v.password, stored?.has_password, "password", "password");
     auth.username = username.trim();
     if (v.password !== "") auth.password = v.password;
   } else if (type === "bearer") {
-    problem = need(v.token, stored?.has_token, "token");
+    problem = need(v.token, stored?.has_token, "token", "token");
     if (v.token !== "") auth.token = v.token;
   } else if (type === "api_key") {
-    problem = headerName.trim() === "" ? "Enter the header name the key is sent in." : need(v.apiKey, stored?.has_api_key, "key");
+    problem = headerName.trim() === "" ? { field: "headerName", text: "Enter the header name the key is sent in." } : need(v.apiKey, stored?.has_api_key, "key", "apiKey");
     auth.header_name = headerName.trim();
     if (v.apiKey !== "") auth.api_key = v.apiKey;
   } else if (type === "mtls") {
-    problem = need(v.certPem, stored?.has_client_cert, "client certificate") ?? need(v.keyPem, stored?.has_client_key, "client key");
+    problem = need(v.certPem, stored?.has_client_cert, "client certificate", "certPem") ?? need(v.keyPem, stored?.has_client_key, "client key", "keyPem");
     if (v.certPem !== "") auth.client_cert_pem = v.certPem;
     if (v.keyPem !== "") auth.client_key_pem = v.keyPem;
   }
@@ -76,20 +106,23 @@ function hostOf(url: string): string {
   try { return new URL(url.trim()).hostname; } catch { return ""; }
 }
 
-function Secret({ label, value, onChange, saved, multiline = false }: {
+function Secret({ label, value, onChange, saved, multiline = false, error, fieldRef }: {
   label: string; value: string; onChange(v: string): void; saved: boolean; multiline?: boolean;
+  error: string | null; fieldRef(el: HTMLElement | null): void;
 }) {
   const id = useId();
-  const hint = saved ? `${id}-h` : undefined;
+  const described = [saved ? `${id}-h` : "", error ? `${id}-e` : ""].filter(Boolean).join(" ") || undefined;
+  const common = {
+    id, autoComplete: "off", spellCheck: false, "aria-describedby": described, "aria-invalid": error ? true : undefined, value,
+  } as const;
   return (
     <div className={s.field}>
       <label htmlFor={id}>{label}</label>
       {multiline
-        ? <textarea id={id} className={`${s.input} ${s.pem}`} rows={4} autoComplete="off" spellCheck={false}
-            aria-describedby={hint} value={value} onChange={(e) => onChange(e.target.value)} />
-        : <input id={id} className={s.input} type="password" autoComplete="off" spellCheck={false}
-            aria-describedby={hint} value={value} onChange={(e) => onChange(e.target.value)} />}
+        ? <textarea {...common} ref={fieldRef} className={`${s.input} ${s.pem}`} rows={4} onChange={(e) => onChange(e.target.value)} />
+        : <input {...common} ref={fieldRef} className={s.input} type="password" onChange={(e) => onChange(e.target.value)} />}
       {saved && <span id={`${id}-h`} className={s.hint}>{KEEP}</span>}
+      {error && <p id={`${id}-e`} className={s.fieldError}>{error}</p>}
     </div>
   );
 }
@@ -118,7 +151,7 @@ export function SourceForm(props: SourceFormProps) {
   const [removeCa, setRemoveCa] = useState(false);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const actions = useRef<HTMLDivElement>(null);
 
@@ -136,7 +169,27 @@ export function SourceForm(props: SourceFormProps) {
   useEffect(() => { setResult(null); }, [reached]);
   // An error or a test answer is brought into view above any sticky footer (its scroll margin).
   // The buttons are what must stay visible; the message above them comes along.
-  useEffect(() => { if (error || result) actions.current?.scrollIntoView?.({ block: "nearest" }); }, [error, result]);
+  useEffect(() => { if ((problem && problem.field === null) || result) actions.current?.scrollIntoView?.({ block: "nearest" }); }, [problem, result]);
+  // The keyboard goes to the field that is wrong (its words are tied to it).
+  const fieldEls = useRef(new Map<string, HTMLElement>());
+  const fieldRef = (key: string) => (el: HTMLElement | null) => { if (el) fieldEls.current.set(key, el); else fieldEls.current.delete(key); };
+  useEffect(() => {
+    if (!problem || problem.field === null) return;
+    let key: string | undefined = problem.field;
+    if (problem.field === "headers") {
+      // The row it is about (the first one when the server didn't say): its name when that is empty, else its value.
+      const row = headers.find((h) => h.key === problem.header) ?? headers[0];
+      key = row ? `header-${row.key}-${row.name.trim() === "" ? "name" : "value"}` : undefined;
+    }
+    if (key !== undefined) fieldEls.current.get(key)?.focus();
+    // Only a new problem moves the keyboard, not later edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [problem]);
+  /** The words under `field`, while it is the one that is wrong. */
+  const err = (field: Field, header?: number) =>
+    problem && problem.field === field && (header === undefined || problem.header === undefined || problem.header === header) ? problem.text : null;
+  /** A field that changes is being fixed: its words go. */
+  const fix = (field: Field) => setProblem((now) => (now?.field === field ? null : now));
   // Saved or cancelled: the form is done and holds the tab no more, whatever it still shows.
   const [done, setDone] = useState(false);
   const formId = useId();
@@ -153,23 +206,26 @@ export function SourceForm(props: SourceFormProps) {
     if (tabId !== undefined) markAlertForm(tabId, formId, null);
   };
 
-  const setSecret = (k: keyof Secrets) => (v: string) => setSecrets((cur) => ({ ...cur, [k]: v }));
+  const setSecret = (k: keyof Secrets) => (v: string) => { fix(k as Field); setSecrets((cur) => ({ ...cur, [k]: v })); };
   const sameType = stored?.type === authType;
   const autoName = `${autoTypeName(type)} · ${hostOf(url) || "address"}`;
+  // A CA (typed, or saved and kept) does nothing for an http address.
+  const caUnused = /^http:/i.test(url.trim()) && (ca.trim() !== "" || (!!initial?.has_ca && !removeCa));
 
-  /** The source as entered, or the words for what is missing. */
-  function build(): { body: SourceIn; patch: SourcePatch } | string {
-    if (!byCluster && url.trim() === "") return "Enter the address of the source, for example http://prometheus.example:9090.";
+  /** The source as entered, or what is wrong. */
+  function build(): { body: SourceIn; patch: SourcePatch } | Problem {
+    const badAddress = byCluster ? null : addressProblem(url.trim(), ADDRESS_EXAMPLE[type]);
+    if (badAddress) return { field: "url", text: badAddress };
     let auth: AuthIn | undefined;
     let hdrs: HeaderIn[] | undefined;
     if (!byCluster) {
       const a = buildAuth(authType, username, headerName, secrets, stored);
-      if (typeof a === "string") return a;
+      if ("text" in a) return a;
       auth = a;
       const named = headers.filter((h) => h.name.trim() !== "" || h.value !== "");
       for (const h of named) {
-        if (h.name.trim() === "") return "Give every custom header a name, or remove the row.";
-        if (h.value === "" && !h.saved) return `Enter a value for the ${h.name.trim()} header, or remove the row.`;
+        if (h.name.trim() === "") return { field: "headers", header: h.key, text: "Give every custom header a name, or remove the row." };
+        if (h.value === "" && !h.saved) return { field: "headers", header: h.key, text: `Enter a value for the ${h.name.trim()} header, or remove the row.` };
       }
       hdrs = named.map((h) => (h.value === "" ? { name: h.name.trim() } : { name: h.name.trim(), value: h.value }));
     }
@@ -191,9 +247,9 @@ export function SourceForm(props: SourceFormProps) {
     e.preventDefault();
     // One save at a time, until the caller has finished with it: a second press would add the source twice.
     if (busyRef.current) return;
-    setError(null);
+    setProblem(null);
     const built = build();
-    if (typeof built === "string") return setError(built);
+    if ("text" in built) return setProblem(built);
     if (props.mode === "collect") {
       release();
       return props.onCollect?.(built.body);
@@ -210,8 +266,8 @@ export function SourceForm(props: SourceFormProps) {
       await invalidateMonitoring(client);
       release();
       await props.onSaved?.(saved, { failedTest: result !== null && !result.ok });
-    } catch (err) {
-      setError(failure(err));
+    } catch (caught) {
+      setProblem({ field: fieldOf(caught, authType), text: failure(caught) });
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -220,18 +276,18 @@ export function SourceForm(props: SourceFormProps) {
 
   async function test() {
     if (busyRef.current || testing) return;
-    setError(null);
+    setProblem(null);
     setResult(null);
     const built = build();
-    if (typeof built === "string") return setError(built);
+    if ("text" in built) return setProblem(built);
     setTesting(true);
     try {
       const out: TestOut = initial ? await testSource(initial.id) : await testNewSource(built.body);
       setResult(out.ok
         ? { ok: true, text: `Connected · version ${out.version ?? "unknown"}` }
         : { ok: false, text: out.message ?? "The source didn't answer. Check the address and sign-in, then test again." });
-    } catch (err) {
-      setResult({ ok: false, text: failure(err, "test again") });
+    } catch (caught) {
+      setResult({ ok: false, text: failure(caught, "test again") });
     } finally {
       setTesting(false);
     }
@@ -239,7 +295,7 @@ export function SourceForm(props: SourceFormProps) {
 
   const addHeader = () => setHeaders((cur) =>
     (cur.length >= MAX_HEADERS ? cur : [...cur, { key: ++keyCounter.current, name: "", value: "", saved: false }]));
-  const editHeader = (key: number, patch: Partial<HeaderRow>) => setHeaders((cur) => cur.map((h) => (h.key === key ? { ...h, ...patch } : h)));
+  const editHeader = (key: number, patch: Partial<HeaderRow>) => { fix("headers"); setHeaders((cur) => cur.map((h) => (h.key === key ? { ...h, ...patch } : h))); };
 
   return (
     <form className={s.form} onSubmit={save} noValidate onKeyDown={closeOnEscape ? escapeCloses(() => { release(); onCancel(); }, busy) : undefined} aria-label={initial ? `Edit ${initial.name}` : "Add a source by hand"}>
@@ -264,15 +320,19 @@ export function SourceForm(props: SourceFormProps) {
       ) : (
         <div className={s.field}>
           <label htmlFor={`${ids}-url`}>Address</label>
-          <input id={`${ids}-url`} ref={address} className={s.input} type="text" inputMode="url" autoComplete="off" spellCheck={false}
-            placeholder={ADDRESS_EXAMPLE[type]} value={url} onChange={(e) => setUrl(e.target.value)} />
+          <input id={`${ids}-url`} ref={(el) => { address.current = el; fieldRef("url")(el); }} className={s.input} type="text" inputMode="url" autoComplete="off" spellCheck={false}
+            aria-invalid={err("url") ? true : undefined} aria-describedby={err("url") ? `${ids}-url-e` : undefined}
+            placeholder={ADDRESS_EXAMPLE[type]} value={url} onChange={(e) => { fix("url"); setUrl(e.target.value); }} />
+          {err("url") && <p id={`${ids}-url-e`} className={s.fieldError}>{err("url")}</p>}
         </div>
       )}
       <div className={s.field}>
         <label htmlFor={`${ids}-name`}>Name</label>
-        <input id={`${ids}-name`} ref={nameInput} className={s.input} type="text" autoComplete="off" placeholder={initial ? initial.name : autoName}
-          value={name} onChange={(e) => setName(e.target.value)} />
+        <input id={`${ids}-name`} ref={(el) => { nameInput.current = el; fieldRef("name")(el); }} className={s.input} type="text" autoComplete="off" placeholder={initial ? initial.name : autoName}
+          aria-invalid={err("name") ? true : undefined} aria-describedby={err("name") ? `${ids}-name-e` : undefined}
+          value={name} onChange={(e) => { fix("name"); setName(e.target.value); }} />
         {initial && name.trim() === "" && <span className={s.hint}>Leave empty to keep the name.</span>}
+        {err("name") && <p id={`${ids}-name-e`} className={s.fieldError}>{err("name")}</p>}
       </div>
 
       {!byCluster && (
@@ -281,7 +341,7 @@ export function SourceForm(props: SourceFormProps) {
             <legend>Sign-in</legend>
             <div className={s.field}>
               <label htmlFor={`${ids}-auth`}>Authentication</label>
-              <select id={`${ids}-auth`} className={s.input} value={authType} onChange={(e) => setAuthType(e.target.value as AuthType)}>
+              <select id={`${ids}-auth`} className={s.input} value={authType} onChange={(e) => { setProblem(null); setAuthType(e.target.value as AuthType); }}>
                 {(Object.keys(AUTH_LABELS) as AuthType[]).map((k) => <option key={k} value={k}>{AUTH_LABELS[k]}</option>)}
               </select>
             </div>
@@ -289,42 +349,53 @@ export function SourceForm(props: SourceFormProps) {
               <>
                 <div className={s.field}>
                   <label htmlFor={`${ids}-user`}>User name</label>
-                  <input id={`${ids}-user`} className={s.input} type="text" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
+                  <input id={`${ids}-user`} ref={fieldRef("username")} className={s.input} type="text" autoComplete="off" value={username}
+                    aria-invalid={err("username") ? true : undefined} aria-describedby={err("username") ? `${ids}-user-e` : undefined}
+                    onChange={(e) => { fix("username"); setUsername(e.target.value); }} />
+                  {err("username") && <p id={`${ids}-user-e`} className={s.fieldError}>{err("username")}</p>}
                 </div>
-                <Secret label="Password" value={secrets.password} onChange={setSecret("password")} saved={sameType && !!stored?.has_password} />
+                <Secret label="Password" value={secrets.password} onChange={setSecret("password")} saved={sameType && !!stored?.has_password} error={err("password")} fieldRef={fieldRef("password")} />
               </>
             )}
-            {authType === "bearer" && <Secret label="Token" value={secrets.token} onChange={setSecret("token")} saved={sameType && !!stored?.has_token} />}
+            {authType === "bearer" && <Secret label="Token" value={secrets.token} onChange={setSecret("token")} saved={sameType && !!stored?.has_token} error={err("token")} fieldRef={fieldRef("token")} />}
             {authType === "api_key" && (
               <>
                 <div className={s.field}>
                   <label htmlFor={`${ids}-hname`}>Header name</label>
-                  <input id={`${ids}-hname`} className={s.input} type="text" autoComplete="off" spellCheck={false} placeholder="X-API-Key"
-                    value={headerName} onChange={(e) => setHeaderName(e.target.value)} />
+                  <input id={`${ids}-hname`} ref={fieldRef("headerName")} className={s.input} type="text" autoComplete="off" spellCheck={false} placeholder="X-API-Key"
+                    aria-invalid={err("headerName") ? true : undefined} aria-describedby={err("headerName") ? `${ids}-hname-e` : undefined}
+                    value={headerName} onChange={(e) => { fix("headerName"); setHeaderName(e.target.value); }} />
+                  {err("headerName") && <p id={`${ids}-hname-e`} className={s.fieldError}>{err("headerName")}</p>}
                 </div>
-                <Secret label="Key" value={secrets.apiKey} onChange={setSecret("apiKey")} saved={sameType && !!stored?.has_api_key} />
+                <Secret label="Key" value={secrets.apiKey} onChange={setSecret("apiKey")} saved={sameType && !!stored?.has_api_key} error={err("apiKey")} fieldRef={fieldRef("apiKey")} />
               </>
             )}
             {authType === "mtls" && (
               <>
-                <Secret label="Client certificate (PEM)" multiline value={secrets.certPem} onChange={setSecret("certPem")} saved={sameType && !!stored?.has_client_cert} />
-                <Secret label="Client key (PEM)" multiline value={secrets.keyPem} onChange={setSecret("keyPem")} saved={sameType && !!stored?.has_client_key} />
+                <Secret label="Client certificate (PEM)" multiline value={secrets.certPem} onChange={setSecret("certPem")} saved={sameType && !!stored?.has_client_cert} error={err("certPem")} fieldRef={fieldRef("certPem")} />
+                <Secret label="Client key (PEM)" multiline value={secrets.keyPem} onChange={setSecret("keyPem")} saved={sameType && !!stored?.has_client_key} error={err("keyPem")} fieldRef={fieldRef("keyPem")} />
               </>
             )}
           </fieldset>
 
           <fieldset className={s.group}>
             <legend>Custom headers</legend>
-            {headers.map((h, i) => (
-              <div key={h.key} className={s.headerRow}>
-                <input className={s.input} type="text" aria-label={`Header ${i + 1} name`} autoComplete="off" spellCheck={false} placeholder="Name"
-                  value={h.name} onChange={(e) => editHeader(h.key, { name: e.target.value })} />
-                <input className={s.input} type="password" aria-label={`Header ${i + 1} value`} autoComplete="off" spellCheck={false}
-                  placeholder={h.saved ? "Saved. Leave empty to keep it." : "Value"} value={h.value} onChange={(e) => editHeader(h.key, { value: e.target.value })} />
-                <button type="button" className={s.quiet} onClick={() => setHeaders((cur) => cur.filter((x) => x.key !== h.key))}
-                  aria-label={`Remove header ${i + 1}`}>Remove</button>
-              </div>
-            ))}
+            {headers.map((h, i) => {
+              const wrong = err("headers", h.key);
+              return (
+                <div key={h.key} className={s.headerRow}>
+                  <input ref={fieldRef(`header-${h.key}-name`)} className={s.input} type="text" aria-label={`Header ${i + 1} name`} autoComplete="off" spellCheck={false} placeholder="Name"
+                    aria-invalid={wrong ? true : undefined} aria-describedby={wrong ? `${ids}-h${h.key}-e` : undefined}
+                    value={h.name} onChange={(e) => editHeader(h.key, { name: e.target.value })} />
+                  <input ref={fieldRef(`header-${h.key}-value`)} className={s.input} type="password" aria-label={`Header ${i + 1} value`} autoComplete="off" spellCheck={false}
+                    aria-invalid={wrong ? true : undefined} aria-describedby={wrong ? `${ids}-h${h.key}-e` : undefined}
+                    placeholder={h.saved ? "Saved. Leave empty to keep it." : "Value"} value={h.value} onChange={(e) => editHeader(h.key, { value: e.target.value })} />
+                  <button type="button" className={s.quiet} onClick={() => { fix("headers"); setHeaders((cur) => cur.filter((x) => x.key !== h.key)); }}
+                    aria-label={`Remove header ${i + 1}`}>Remove</button>
+                  {wrong && <p id={`${ids}-h${h.key}-e`} className={`${s.fieldError} ${s.headerError}`}>{wrong}</p>}
+                </div>
+              );
+            })}
             <div>
               <button type="button" className={s.quiet} onClick={addHeader} aria-disabled={headers.length >= MAX_HEADERS || undefined}>Add header</button>
               {headers.length >= MAX_HEADERS && <span className={s.hint}> The most is {MAX_HEADERS} headers.</span>}
@@ -335,9 +406,13 @@ export function SourceForm(props: SourceFormProps) {
 
       {!byCluster && <div className={s.field}>
         <label htmlFor={`${ids}-ca`}>CA certificate (PEM, optional)</label>
-        <textarea id={`${ids}-ca`} className={`${s.input} ${s.pem}`} rows={3} autoComplete="off" spellCheck={false} value={ca} disabled={removeCa}
-          aria-describedby={initial?.has_ca ? `${ids}-cah` : undefined} onChange={(e) => setCa(e.target.value)} />
+        <textarea id={`${ids}-ca`} ref={fieldRef("ca")} className={`${s.input} ${s.pem}`} rows={3} autoComplete="off" spellCheck={false} value={ca} disabled={removeCa}
+          aria-invalid={err("ca") ? true : undefined}
+          aria-describedby={[initial?.has_ca ? `${ids}-cah` : "", caUnused ? `${ids}-cau` : "", err("ca") ? `${ids}-ca-e` : ""].filter(Boolean).join(" ") || undefined}
+          onChange={(e) => { fix("ca"); setCa(e.target.value); }} />
         {initial?.has_ca && <span id={`${ids}-cah`} className={s.hint}>{removeCa ? "The saved certificate is removed when you save." : KEEP}</span>}
+        {caUnused && <span id={`${ids}-cau`} className={s.hint}>{CA_UNUSED}</span>}
+        {err("ca") && <p id={`${ids}-ca-e`} className={s.fieldError}>{err("ca")}</p>}
         {initial?.has_ca && (
           <label className={s.check}>
             <input type="checkbox" checked={removeCa} onChange={(e) => setRemoveCa(e.target.checked)} /> Remove saved CA
@@ -345,7 +420,7 @@ export function SourceForm(props: SourceFormProps) {
         )}
       </div>}
 
-      {error && <p className={s.error} role="alert">{error}</p>}
+      {problem && problem.field === null && <p className={s.error} role="alert">{problem.text}</p>}
       {result && <p className={result.ok ? s.ok : s.error} role="status">{result.text}</p>}
       <div ref={actions} className={s.actions}>
         {/* aria-disabled, not disabled: a pressed button keeps the keyboard while it waits. */}

@@ -466,6 +466,20 @@ describe("Project delete review", () => {
     expect(within(dialog).getByRole("button", { name: "Delete project" }).getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("project delete tells two rules of the same name apart", async () => {
+    const user = userEvent.setup();
+    const api = withEverything();
+    api.state.ownerRules.p1 = { alert_rules: [
+      { id: "r1", name: "Targets down", dashboard: "Live check", created_at: "2026-12-02T10:00:00Z" },
+      { id: "r2", name: "Targets down", dashboard: null, created_at: "2026-12-02T11:00:00Z" },
+    ] };
+    open("p1");
+    await user.click(await screen.findByRole("button", { name: "Delete project…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const line = within(dialog).getByText(/^Alert rules that go with it:/).textContent ?? "";
+    expect(line).toMatch(/Targets down \(on Live check, added [^)]+\), Targets down \(added [^)]+\)\.$/);
+  });
+
   it("project delete lists its silences", async () => {
     const user = userEvent.setup();
     const api = withEverything();
