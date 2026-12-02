@@ -212,7 +212,7 @@ class FakeGraph:
     async def create_draft(self, request):
         raw = base64.b64decode(await request.read())
         parsed = message_from_bytes(raw, policy=policy.default)
-        mid = self.add("drafts", subject=parsed["Subject"] or "", _raw=raw)
+        mid = self.add("drafts", subject=parsed["Subject"] or "", _raw=raw, isDraft=True)
         return web.json_response({"id": mid}, status=201)
 
     async def move(self, request):

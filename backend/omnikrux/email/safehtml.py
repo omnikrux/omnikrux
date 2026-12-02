@@ -24,7 +24,7 @@ ATTRIBUTES = {
 }
 DROP_WITH_CONTENT = {"script", "style", "iframe", "object", "embed", "noscript", "title", "head"}
 LINKS = ("http://", "https://", "mailto:")
-BAD_CSS = re.compile(r"url\s*\(|expression|@import|javascript|behaviou?r|\|/\*", re.IGNORECASE)
+BAD_CSS = re.compile(r"url\s*\(|expression|@import|javascript|behaviou?r|\\|/\*", re.IGNORECASE)
 
 
 @dataclass

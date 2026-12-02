@@ -4,6 +4,7 @@ import logging
 from email.utils import getaddresses
 
 from omnikrux.email import audit
+from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.mail import parse
 from omnikrux.email.providers import ProviderError
 from omnikrux.mailsend import MailSendError, send_mail
@@ -51,6 +52,6 @@ async def send_draft(state, account_id: str, draft_id: str, *, actor: str) -> No
     await audit.finish_state(state, record, True)
     try:
         await state.sync.use(account_id, lambda p: p.delete_draft(draft_id))
-    except ProviderError:
+    except (ProviderError, AccountProblem):
         log.warning("The mail went out but its draft could not be removed")
     # shortcut: SMTP sends are not copied to the account's Sent folder; upgrade with an IMAP APPEND.

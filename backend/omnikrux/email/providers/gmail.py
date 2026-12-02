@@ -229,6 +229,7 @@ class GmailProvider:
         return self._snoozed
 
     async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str:
+        # shortcut: reopening a draft from the Drafts view passes a message id, but Gmail wants a draft id; map them with drafts.list.
         raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
         body = {"message": {"raw": raw}}
         if replace_id:

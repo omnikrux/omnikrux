@@ -401,15 +401,16 @@ async def actions(body: ActionIn, request: Request) -> dict:
                 else "That folder is not in this account.",
             )
     record: int | None = None
+    kind = "trash" if target is not None and target.role == "trash" else body.action
 
     async def work(provider) -> None:
         nonlocal record
         if body.action == "delete" and not provider.supports_delete_forever:
             raise fail(409, "delete_not_supported", "This account can only move mail to Trash.")
-        if body.action in ("trash", "delete") and record is None:
+        if kind in ("trash", "delete") and record is None:
             record = await audit.begin(
                 request,
-                "mail_trash" if body.action == "trash" else "mail_delete",
+                "mail_trash" if kind == "trash" else "mail_delete",
                 "mail",
                 None,
                 {"account": address, "messages": len(ids)},
@@ -477,6 +478,10 @@ async def save_draft(
         saved = await state.sync.use(account_id, save)
     except compose.BadAddress as error:
         raise fail(422, "invalid_address", f"{error} is not a mail address.") from None
+    except ValueError:  # a line break in the subject or a bad content type
+        raise fail(
+            422, "invalid_header", "The subject or an attachment name is not valid."
+        ) from None
     return {"account_id": account_id, "draft_id": saved, "saved_at": iso(state.now())}
 
 

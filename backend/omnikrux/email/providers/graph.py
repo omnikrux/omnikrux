@@ -191,22 +191,30 @@ class GraphProvider:
                 self._snoozed = Folder(item["id"], SNOOZED, "snoozed", None)
         return self._snoozed
 
+    async def _own_draft(self, message_id: str) -> None:
+        # a draft id is only ever a draft, never received mail
+        item = await self._call("GET", f"/me/messages/{message_id}", params={"$select": "isDraft"})
+        if not item.get("isDraft"):
+            raise ProviderError("not_found", "That draft does not exist.")
+
     async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str:
-        if replace_id:
-            await self.delete_draft(replace_id)
         item = await self._call(
             "POST",
             "/me/messages",
             data=base64.b64encode(message.as_bytes()),
             headers={"Content-Type": "text/plain"},
         )
+        if replace_id:  # the old copy goes only once the new one exists
+            await self.delete_draft(replace_id)
         return item["id"]
 
     async def draft(self, draft_id: str) -> bytes:
+        await self._own_draft(draft_id)
         return await self.raw(draft_id)
 
     async def delete_draft(self, draft_id: str) -> None:
         try:
+            await self._own_draft(draft_id)
             await self._call("DELETE", f"/me/messages/{draft_id}")
         except ProviderError as exc:
             if exc.code != "not_found":

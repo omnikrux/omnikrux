@@ -103,7 +103,8 @@ def recipients(draft: DraftIn, from_addr: str, original, mode: Mode) -> tuple[li
     to = addresses(str(reply_to or ""))
     if mode == "reply_all":
         others = addresses(f"{original['To'] or ''}, {original['Cc'] or ''}")
-        cc = [a for a in others if from_addr.lower() not in a.lower() and a not in to]
+        mine = from_addr.lower()
+        cc = [a for a in others if getaddresses([a])[0][1].lower() != mine and a not in to]
     return to, cc
 
 

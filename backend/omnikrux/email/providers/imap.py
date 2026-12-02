@@ -365,7 +365,10 @@ class ImapProvider:
                             )
                         }
                     )
-        return [f"{to.folder_id}|{new[(f, u)]}" for f, u in map(split_id, ids) if (f, u) in new]
+        moved = [f"{to.folder_id}|{new[(f, u)]}" for f, u in map(split_id, ids) if (f, u) in new]
+        if ids and not moved:  # without COPYUID the new place is unknown and jobs could not find it
+            raise ProviderError("rejected", "This server did not say where the mail went.")
+        return moved
 
     async def delete_forever(self, ids: list[str]) -> None:
         async with self._locked() as conn:
@@ -405,10 +408,17 @@ class ImapProvider:
             await self.delete_forever([replace_id])
         return f"{drafts.folder_id}|{uid}"
 
+    async def _own_draft(self, draft_id: str) -> None:
+        # a draft id is only ever a message in the Drafts folder, never any other mail
+        if split_id(draft_id)[0] != (await self._role("drafts")).folder_id:
+            raise ProviderError("not_found", "That draft does not exist.")
+
     async def draft(self, draft_id: str) -> bytes:
+        await self._own_draft(draft_id)
         return await self.raw(draft_id)
 
     async def delete_draft(self, draft_id: str) -> None:
+        await self._own_draft(draft_id)
         await self.delete_forever([draft_id])
 
     async def rsvp(self, message_id: str, uid: str, answer: Lit["accept", "tentative", "decline"]):

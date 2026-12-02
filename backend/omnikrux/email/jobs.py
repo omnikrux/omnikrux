@@ -143,6 +143,9 @@ class Jobs:
         job = await self._claim(job_id, ("pending",))
         if job is None:
             return
+        if job.kind != "snooze":
+            await self._set(job_id, "pending")
+            return
         try:
             await self._bring_back(job)
         except BaseException:
@@ -185,6 +188,9 @@ class Jobs:
     async def send_now(self, job_id: int) -> None:
         job = await self._claim(job_id)
         if job is None:
+            return
+        if job.kind != "send_later":
+            await self._set(job_id, "missed" if job.state == "missed" else "pending")
             return
         try:
             await send_draft(self.state, job.account_id, job.message_id, actor=LOCAL_ACTOR)

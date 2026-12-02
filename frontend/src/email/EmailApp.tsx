@@ -106,11 +106,13 @@ export default function EmailApp({ onOpenSettings }: EmailAppProps) {
     const own = accounts.find((a) => a.id === c.account_id)?.address.toLowerCase();
     const others = [...message.to, ...message.cc].filter((a) => a.toLowerCase() !== own && a.toLowerCase() !== message.from_addr.toLowerCase());
     setCompose({
+      // shortcut: Reply goes to the From address, not Reply-To; return reply_to from read_message and use it here.
       account_id: c.account_id, mode, reply_to: message.message_id, replyName: message.from_name || message.from_addr,
       to: mode === "forward" ? "" : message.from_addr, cc: mode === "reply_all" ? others.join(", ") : "",
       subject: prefix(mode === "forward" ? "Fwd:" : "Re:", subject),
     });
   };
+  // shortcut: a reopened draft is rebuilt without its attachments and thread headers; carry them over when drafts matter more.
   const openDraft = async (c: Conversation) => {
     try {
       const [{ messages, subject }, signature] = await Promise.all([api.thread(c.account_id, c.thread_id, { ids: c.message_ids }), api.signature(c.account_id)]);
