@@ -8,7 +8,7 @@ Anyone can open an issue or send a pull request from their own fork. Only the ma
 
 1. **Start with an issue** for anything bigger than a small fix, so we can agree on the approach before you write code.
 2. **Fork the repository** and create a branch for your change.
-3. **Make the change** with tests. [Developer setup](docs/guide/developer/setup.md) gets you running, and [testing](docs/guide/developer/testing.md) lists the checks a change must pass.
+3. **Make the change** with tests. [Developer setup](https://omnikrux.com/docs/developer/setup) gets you running, and [testing](https://omnikrux.com/docs/developer/testing) lists the checks a change must pass.
 4. **Open a pull request** that says what changed and why, and links the issue.
 5. **Sign the Contributor License Agreement** when the bot asks on your first pull request (see below).
 6. A maintainer reviews it. Expect questions; small, focused pull requests are reviewed fastest.
@@ -24,8 +24,8 @@ Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 ## Guidelines
 
 - Keep a pull request to one change. Refactors go in their own pull request.
-- Follow the style of the code around you; the [architecture guide](docs/guide/developer/architecture.md) explains how the parts fit together.
-- Every change that alters what people see needs tests, and user-facing changes need the matching [guide](docs/guide/README.md) updated.
+- Follow the style of the code around you; the [architecture guide](https://omnikrux.com/docs/developer/architecture) explains how the parts fit together.
+- Every change that alters what people see needs tests, and user-facing changes need the matching [guide](https://omnikrux.com/docs/) updated.
 - Write user-facing text in plain words. The product name is OmniKrux in text and `omnikrux` in code.
 - Never commit credentials, kubeconfigs, real cluster names or personal data, also not in tests.
 

@@ -7,7 +7,7 @@ contact_links:
     url: https://github.com/omnikrux/omnikrux/security/advisories/new
     about: Please report security problems privately, never in a public issue.
   - name: Documentation
-    url: https://github.com/omnikrux/omnikrux/tree/main/docs/guide
+    url: https://omnikrux.com/docs/
     about: Guides for running and using OmniKrux.
   - name: omnikrux.com
     url: https://omnikrux.com

@@ -24,7 +24,7 @@ pytestmark = pytest.mark.kind
 API = "/api/monitoring"
 NOT_INSTALLED = (
     "Prometheus and Loki aren't installed in the monitoring namespace "
-    "(see docs/guide/developer/monitoring.md)."
+    "(see https://omnikrux.com/docs/developer/monitoring/running-the-tests)."
 )
 LIVE_CHECK_LINES = 3
 
@@ -465,7 +465,7 @@ def lines_missing(found: bool, what: str) -> None:
     if not found:
         pytest.fail(
             f"{what}: the pushed log lines are missing or older than the last hour. Push them "
-            "again (see 'Pushing the log lines' in docs/guide/developer/monitoring.md)."
+            "again (see 'Pushing the log lines' in https://omnikrux.com/docs/developer/monitoring/running-the-tests)."
         )
 
 
@@ -574,14 +574,14 @@ def test_catalog_follows_a_filter_on_the_cluster(client, cluster, tools):
 
 # --- Alerts: the Prometheus Operator, Alertmanager, the Loki ruler and OmniKrux's own engine ---
 #
-# These need the tools of `docs/guide/developer/monitoring.md` ("Alerts on a kind cluster"):
+# These need the tools of `https://omnikrux.com/docs/developer/monitoring/alerts#alerts-on-a-kind-cluster` ("Alerts on a kind cluster"):
 # kube-prometheus-stack (release `kps`, Alertmanager routing `team="omnikrux-live"` to
 # http://host.docker.internal:9911/alertmanager) and, for the Loki test, a Loki ruler with a
 # writable rule store.
 
 NO_ALERT_TOOLS = (
     "The Prometheus Operator and Alertmanager aren't installed in the monitoring namespace "
-    "(see docs/guide/developer/monitoring.md)."
+    "(see https://omnikrux.com/docs/developer/monitoring/running-the-tests)."
 )
 NO_RULER = "The Loki ruler isn't turned on in the monitoring namespace."
 ALERTS = f"{API}/alerts"
@@ -1041,11 +1041,9 @@ def test_loki_ruler_on_kind(alert_client, alert_cluster, alert_tools):
 #
 # The Grafana is an Argo CD app. Its folder, the dashboard `omnikrux-live` and the rule on its stat
 # panel are provisioned through its Helm values, so they come back after every restart. It is read
-# anonymously through the cluster (no token anywhere): see docs/guide/developer/monitoring.md.
+# anonymously through the cluster (no token anywhere): see https://omnikrux.com/docs/developer/monitoring/running-the-tests.
 
-NO_GRAFANA = (
-    "Grafana isn't installed in the monitoring namespace (see docs/guide/developer/monitoring.md)."
-)
+NO_GRAFANA = "Grafana isn't installed in the monitoring namespace (see https://omnikrux.com/docs/developer/monitoring/running-the-tests)."
 LIVE_UID = "omnikrux-live"
 LIVE_TITLE = "OmniKrux live check"
 

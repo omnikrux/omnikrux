@@ -44,9 +44,7 @@ CONTEXT = f"kind-{CLUSTER_NAME}"
 HELM_SETTING = os.environ.get("OMNIKRUX_HELM_BINARY")
 CHARTS_SETTING = os.environ.get("OMNIKRUX_CHARTS_DIR")
 
-NOT_RUNNING = (
-    f"The kind cluster {CLUSTER_NAME} isn't running (see docs/guide/developer/testing.md)."
-)
+NOT_RUNNING = f"The kind cluster {CLUSTER_NAME} isn't running (see https://omnikrux.com/docs/developer/testing)."
 NO_TOOLS = (
     "The pinned Helm and charts aren't available (run scripts/dev-monitoring-tools.sh and set "
     "OMNIKRUX_HELM_BINARY and OMNIKRUX_CHARTS_DIR)."

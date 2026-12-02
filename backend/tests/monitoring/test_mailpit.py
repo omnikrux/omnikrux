@@ -1,7 +1,7 @@
 """Mail through the real SMTP path to a Mailpit on this machine (skipped when there is none).
 
 Run Mailpit with `docker run -d --name omnikrux-mailpit -p 127.0.0.1:1025:1025 -p
-127.0.0.1:8025:8025 axllent/mailpit` (see docs/guide/developer/monitoring.md). The test empties
+127.0.0.1:8025:8025 axllent/mailpit` (see https://omnikrux.com/docs/developer/monitoring/running-the-tests). The test empties
 that Mailpit's inbox first and leaves its own message there."""
 
 import socket
@@ -13,7 +13,7 @@ pytestmark = pytest.mark.mailpit
 
 SMTP = ("127.0.0.1", 1025)
 MESSAGES = "http://127.0.0.1:8025/api/v1/messages"
-NOT_RUNNING = "Mailpit isn't running on 127.0.0.1:1025 (see docs/guide/developer/monitoring.md)."
+NOT_RUNNING = "Mailpit isn't running on 127.0.0.1:1025 (see https://omnikrux.com/docs/developer/monitoring/running-the-tests)."
 BASE = "/api/monitoring/alerts/contact-points"
 
 
