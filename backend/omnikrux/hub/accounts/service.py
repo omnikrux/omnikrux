@@ -145,13 +145,16 @@ class AccountService:
             }
         else:
             server = account.server or {}
+            secret = await self.store.secret(account.id)
             answer = {
                 "kind": "password",
                 "provider": account.provider,
                 "address": account.address,
                 "username": server.get("username", account.address),
-                "password": (await self.store.secret(account.id))["password"],
+                "password": secret["password"],
             } | {key: server[key] for key in ("imap", "smtp", "caldav") if key in server}
+            if "cert_sha256" in secret:
+                answer["cert_sha256"] = secret["cert_sha256"]
         await self.store.mark_used(account.id, app_id)
         return answer
 

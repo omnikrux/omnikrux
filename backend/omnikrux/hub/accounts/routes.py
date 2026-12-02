@@ -10,11 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
+from omnikrux import tlspin
 from omnikrux.hub.accounts.checks import (
     CheckFailed,
     check_caldav,
     check_imap,
     check_smtp,
+    fetch_fingerprint,
     is_microsoft,
 )
 from omnikrux.hub.accounts.oauth import OAuthError, address_of, exchange
@@ -230,6 +232,25 @@ class PasswordIn(BaseModel):
     imap: ServerIn | None = None
     smtp: ServerIn | None = None
     caldav: CalDavIn | None = None
+    # The SHA-256 of the one certificate to trust (Proton Mail Bridge); none means normal checks.
+    cert_sha256: str | None = Field(default=None, max_length=100)
+
+
+class FingerprintIn(BaseModel):
+    protocol: Literal["imap", "smtp"]
+    server: ServerIn
+
+
+@router.post("/api/hub/accounts/cert-fingerprint")
+async def cert_fingerprint(body: FingerprintIn) -> dict[str, str]:
+    """What certificate a mail server presents, for the user to confirm. Sends no credentials."""
+    if body.server.security == "none":
+        raise fail(422, "bad_server", "A connection without encryption has no certificate.")
+    try:
+        found = await fetch_fingerprint(body.protocol, body.server.model_dump())
+    except CheckFailed as exc:
+        raise fail(422, exc.code, exc.message) from None
+    return {"sha256": found}
 
 
 def _password_form() -> HTTPException:
@@ -254,6 +275,9 @@ def _caldav_url(url: str) -> str:
 async def add_password_account(body: PasswordIn, request: Request) -> dict[str, Any]:
     service = _service(request)
     server: dict[str, Any] = {"username": body.username}
+    pin = tlspin.normalize(body.cert_sha256) if body.cert_sha256 else None
+    if body.cert_sha256 and (pin is None or body.provider != "imap"):
+        raise fail(422, "bad_fingerprint", "That is not a certificate fingerprint.")
     try:
         if body.provider == "imap":
             if body.imap is None or body.smtp is None:
@@ -263,8 +287,14 @@ async def add_password_account(body: PasswordIn, request: Request) -> dict[str, 
                     422, "use_microsoft_sign_in", "Microsoft accounts sign in with Microsoft."
                 )
             server |= {"imap": body.imap.model_dump(), "smtp": body.smtp.model_dump()}
-            await check_imap(server["imap"], body.username, body.password)
-            await check_smtp(server["smtp"], body.username, body.password)
+            if pin is not None:
+                if "none" in (body.imap.security, body.smtp.security):
+                    raise fail(
+                        422, "bad_server", "A pinned certificate needs an encrypted connection."
+                    )
+                server["pinned"] = True
+            await check_imap(server["imap"], body.username, body.password, pin)
+            await check_smtp(server["smtp"], body.username, body.password, pin)
         else:
             if body.caldav is None:
                 raise fail(422, "bad_server", "Fill in the CalDAV address.")
@@ -294,6 +324,7 @@ async def add_password_account(body: PasswordIn, request: Request) -> dict[str, 
             body.password,
             server,
             (body.name or "").strip() or None,
+            pin,
         )
     except Exception as exc:
         await request.app.state.audit.finish(
