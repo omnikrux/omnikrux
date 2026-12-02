@@ -457,7 +457,7 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
         onChange={(details) => { clearError("name", "message", "contact_point_ids", "channel"); edit({ details }); }}
         onAddContactPoint={onOpenContactPoints ? () => requestClose(onOpenContactPoints) : undefined}
         errors={{ name: err("name"), message: err("message"), contact_point_ids: err("contact_point_ids"), channel: err("channel") }}
-        refs={{ name: nameRef, message: messageRef, notify: notifyRef, channel: channelRef }} installed={installed} />
+        refs={{ name: nameRef, message: messageRef, notify: notifyRef, channel: channelRef }} installed={installed} of={draft.cond.of} />
 
       <WhereItRuns engine={draft.details.engine} capabilities={capabilities.data ?? []} waiting={capsWaiting}
         onChange={(engine) => edit({ details: { ...draft.details, engine } })} />
