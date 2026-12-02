@@ -277,6 +277,7 @@ class AppIdentity:
     needs_hub: str
     prefixes: list[str]
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    needs: list[str] = field(default_factory=list)
 
     @property
     def ui_entry(self) -> str:
@@ -295,6 +296,7 @@ async def heartbeat(hub: HubClient, me: AppIdentity, base_url: str) -> AsyncIter
         "prefixes": me.prefixes,
         "ui_entry": me.ui_entry,
         "started_at": me.started_at.isoformat(),
+        "needs": me.needs,
     }
 
     async def beat() -> None:
