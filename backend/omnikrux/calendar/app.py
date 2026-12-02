@@ -19,6 +19,7 @@ from omnikrux.appkit import (
     own_url,
     secure_app,
 )
+from omnikrux.calendar import notes
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.events import EventsService
 from omnikrux.calendar.providers import Endpoints
@@ -42,6 +43,9 @@ async def forget(account_id: str, request: Request) -> Response:
     state = request.app.state
     state.accounts.forget(account_id)
     state.events.forget(account_id)
+    async with state.sessionmaker() as session:
+        await notes.forget(session, account_id)
+        await session.commit()
     return Response(status_code=204)
 
 

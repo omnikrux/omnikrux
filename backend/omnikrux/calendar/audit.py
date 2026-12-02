@@ -2,9 +2,11 @@
 before the change is made ("no audit, no change") and finished once it is known how it ended.
 `details` never hold notes, descriptions or steps."""
 
+from collections.abc import Awaitable, Callable
 from typing import Literal
 
 from fastapi import Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.audit.store import (
     Action,
@@ -57,3 +59,26 @@ async def finish_change(
 ) -> None:
     """Record how the change ended. Never raises (the audit client logs its own failures)."""
     await request.app.state.audit.finish(record_id, "succeeded" if ok else "failed", message)
+
+
+async def run_audited[T](
+    request: Request,
+    session: AsyncSession,
+    action: Action,
+    kind: CalendarKind,
+    name: str,
+    details: dict | None,
+    work: Callable[[], Awaitable[T]],
+) -> T:
+    """Audit "started", make the change and commit it, then finish the record. Nothing changes
+    when the hub can't write the record."""
+    record = await begin_change(request, action, kind, name, details)
+    try:
+        result = await work()
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        await finish_change(request, record, False, "The change could not be saved.")
+        raise
+    await finish_change(request, record, True)
+    return result
