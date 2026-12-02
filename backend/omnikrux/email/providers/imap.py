@@ -166,7 +166,9 @@ class ImapProvider:
 
     async def _new(self) -> ImapConnection:
         setup = self._creds["imap"]
-        conn = ImapConnection(setup["host"], int(setup["port"]), setup["security"])
+        conn = ImapConnection(
+            setup["host"], int(setup["port"]), setup["security"], self._creds.get("cert_sha256")
+        )
         try:
             await conn.open(self._creds["username"], self._creds["password"])
         except BaseException:
