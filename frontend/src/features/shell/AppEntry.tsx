@@ -54,6 +54,6 @@ export function AppEntry({ app, onRetry, render }: { app: HubApp; onRetry(): voi
 export function AppSettingsEntry({ app, render }: { app: HubApp; render: (Settings: Entry) => ReactNode }) {
   const [attempt, setAttempt] = useState(0);
   return <LoadBoundary key={`${keyOf(app)}-${attempt}`} app={app} what="settings" onRetry={() => setAttempt(n => n + 1)}>
-    <Suspense fallback={<p className={d.hint} role="status">{`Loading ${app.title} settings…`}</p>}>{render(load(app, "settings"))}</Suspense>
+    <Suspense fallback={<p className={d.hint} role="status">{`Loading ${app.title} settingsâ€¦`}</p>}>{render(load(app, "settings"))}</Suspense>
   </LoadBoundary>;
 }

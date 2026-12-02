@@ -84,7 +84,7 @@ it("edit pinned kinds opens settings at the section and changes the live row", a
     fireEvent.click(screen.getByRole("menuitem",{name:"Edit pinned kinds…"}));
     expect(await screen.findByRole("heading",{name:"Settings",level:1})).toBeTruthy();
     expect(scroll).toHaveBeenCalled();
-    expect(location.hash).toBe("#/settings");
+    expect(location.hash).toBe("#/settings/kubernetes");
     removePinned("Services");
     fireEvent.click(screen.getByRole("button",{name:"Kubernetes"}));
     expect(screen.queryByRole("tab",{name:"Services"})).toBeNull();
