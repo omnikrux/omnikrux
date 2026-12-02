@@ -1,3 +1,4 @@
+import { bothRunning } from "../../test/hubApps";
 import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -111,7 +112,7 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();setMonitoringLeaveCheck(null);});
 function renderShell(){return render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Shell/></QueryClientProvider>);}
 it("lists the built apps and marks the current app", () => {
-  render(<Rail app="kubernetes" onSelect={() => {}} />);
+  render(<Rail app="kubernetes" apps={bothRunning().apps} onSelect={() => {}} />);
   const nav = screen.getByRole("navigation", { name: "Apps" });
   expect(nav.querySelectorAll("button")).toHaveLength(4);
   expect(screen.getByRole("button", { name: "Kubernetes" }).getAttribute("aria-current")).toBe("page");

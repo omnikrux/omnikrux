@@ -826,7 +826,8 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
     const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init?.method ?? "GET").toUpperCase();
     const prefix = "/api/monitoring/";
-    if (!raw.startsWith(prefix)) {
+    // The install jobs live under /api/monitoring/actions/: the test supplies them through the fallback.
+    if (!raw.startsWith(prefix) || raw.startsWith(`${prefix}actions/`)) {
       if (fallback) return fallback(raw, init);
       if (raw === "/api/clusters") return json([]);
       return refuse("Not found", 404);

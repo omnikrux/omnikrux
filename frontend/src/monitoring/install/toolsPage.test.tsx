@@ -59,7 +59,7 @@ function pipeline(jobAnswer: Job = job()) {
   return (url: string, init?: RequestInit) => {
     const method = (init?.method ?? "GET").toUpperCase();
     if (url === "/api/clusters") return json([]);
-    if (method === "GET" && url.startsWith("/api/actions/jobs/")) return json(jobAnswer);
+    if (method === "GET" && url.startsWith("/api/monitoring/actions/jobs/")) return json(jobAnswer);
     if (method === "DELETE" && url.startsWith("/api/actions/")) return Promise.resolve(new Response(null, { status: 204 }));
     return json({ detail: "Not found" }, 404);
   };

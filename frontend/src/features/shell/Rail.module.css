@@ -7,3 +7,4 @@
 .bottom { margin-top:auto; }
 .tip { display:none; position:absolute; z-index:5; left:68px; top:50%; transform:translateY(-50%); background:var(--surf-2); border:1px solid var(--rule); border-radius:7px; padding:8px; color:var(--ink); white-space:nowrap; font-size:12px; }
 .item:hover .tip,.item:focus-visible .tip { display:block; }
+.dot { position:absolute; top:13px; right:15px; width:8px; height:8px; border-radius:50%; background:var(--warn); box-shadow:0 0 0 2px #100e18; }

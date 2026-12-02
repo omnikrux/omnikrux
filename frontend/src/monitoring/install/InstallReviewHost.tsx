@@ -87,7 +87,7 @@ function JobWatch({ jobId, onEnd }: { jobId: string; onEnd(jobId: string, tone: 
     let timer = 0;
     const tick = async () => {
       try {
-        const job = await getJson<Job>(`/api/actions/jobs/${encodeURIComponent(jobId)}`);
+        const job = await getJson<Job>(`/api/monitoring/actions/jobs/${encodeURIComponent(jobId)}`);
         if (stopped) return;
         if (job.state !== "running") {
           latest.current(jobId, job.state === "succeeded" ? "ok" : job.state === "cancelled" ? "wait" : "failed", job.message);

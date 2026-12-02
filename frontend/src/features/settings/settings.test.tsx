@@ -883,55 +883,54 @@ it("evicts the removed cluster from the shared cache before the next registry re
   await act(async () => registryRefresh?.(json([])));
 });
 
-it("the removal review names Monitoring projects and sources that use the cluster", async () => {
+it("the removal review lists what each app keeps on the cluster", async () => {
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path === "/api/cloud/logins") return json(logins);
     if (path === "/api/cloud/accounts" || path === "/api/cloud/discovered") return json([]);
     if (path === "/api/clusters") return json([fileCluster]);
     if (path === "/api/settings") return json(envSettings);
-    if (path === `/api/monitoring/clusters/${fileCluster.id}/uses` && !init.method) return json({ projects: ["Shop"], sources: ["Metrics", "Logs"] });
+    if (path === `/api/clusters/${fileCluster.id}/uses` && !init.method) return json({ uses: [{ app: "monitoring", title: "Monitoring", items: [{ kind: "project", name: "Shop", detail: "2 sources" }] }], unanswered: [] });
     throw new Error(`Unexpected request to ${path}`);
   }));
   show();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: `Remove ${fileCluster.name}` }));
   const dialog = within(await screen.findByRole("alertdialog"));
-  expect(await dialog.findByText("Monitoring uses this cluster: 1 project (Shop) and 2 sources (Metrics, Logs). They stay, but their data can't be read any more. Adding the cluster again doesn't reconnect them: their sources need setting up again and linking to Shop again.")).toBeTruthy();
+  expect(await dialog.findByText("Monitoring uses this cluster:")).toBeTruthy();
+  expect(dialog.getByText("project Shop: 2 sources")).toBeTruthy();
 });
 
-it("the removal review asks only for the sources again when no project uses the cluster", async () => {
+it("the removal review says which apps could not be checked", async () => {
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path === "/api/cloud/logins") return json(logins);
     if (path === "/api/cloud/accounts" || path === "/api/cloud/discovered") return json([]);
     if (path === "/api/clusters") return json([fileCluster]);
     if (path === "/api/settings") return json(envSettings);
-    if (path === `/api/monitoring/clusters/${fileCluster.id}/uses` && !init.method) return json({ projects: [], sources: ["Logs"] });
+    if (path === `/api/clusters/${fileCluster.id}/uses` && !init.method) return json({ uses: [], unanswered: ["monitoring"] });
     throw new Error(`Unexpected request to ${path}`);
   }));
   show();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: `Remove ${fileCluster.name}` }));
   const dialog = within(await screen.findByRole("alertdialog"));
-  expect(await dialog.findByText("Monitoring uses this cluster: 1 source (Logs). It stays, but its data can't be read any more. Adding the cluster again doesn't reconnect it: it needs setting up again.")).toBeTruthy();
+  expect(await dialog.findByText("Could not check Monitoring, so it may use this cluster too.")).toBeTruthy();
 });
 
-it("the removal review is unchanged when Monitoring doesn't use the cluster", async () => {
-  const uses = vi.fn(() => json({ projects: [], sources: [] }));
+it("the removal review is unchanged when no app uses the cluster", async () => {
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path === "/api/cloud/logins") return json(logins);
     if (path === "/api/cloud/accounts" || path === "/api/cloud/discovered") return json([]);
     if (path === "/api/clusters") return json([fileCluster]);
     if (path === "/api/settings") return json(envSettings);
-    if (path.startsWith("/api/monitoring/clusters/") && !init.method) return uses();
+    if (path === `/api/clusters/${fileCluster.id}/uses` && !init.method) return json({ uses: [], unanswered: [] });
     throw new Error(`Unexpected request to ${path}`);
   }));
   show();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: `Remove ${fileCluster.name}` }));
   const dialog = within(await screen.findByRole("alertdialog"));
-  await waitFor(() => expect(uses).toHaveBeenCalled());
-  expect(dialog.queryByText(/Monitoring uses this cluster/)).toBeNull();
   expect(dialog.getByText(/This doesn't change the cluster/)).toBeTruthy();
+  await waitFor(() => expect(dialog.queryByText(/uses this cluster|Could not check/)).toBeNull());
 });
 
 it("import kubeconfig shows the server's conflict message", async () => {

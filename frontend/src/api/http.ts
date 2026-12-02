@@ -38,11 +38,18 @@ function validationWords(detail: unknown): string | undefined {
   return `The console's server refused the request: ${text}${sentence(text) ? "" : "."}`;
 }
 
+/** Fired when the hub says the app behind a call is not responding; the shell then shows that app's page. */
+export const APP_UNRESPONSIVE = "omnikrux:app-unresponsive";
+
 async function fail(res: Response): Promise<never> {
   let detail: string | undefined;
   try {
     const body = await res.json();
-    if (body && typeof body.detail === "string") detail = body.detail;
+    if (res.status === 503 && body?.detail?.code === "app_not_responding" && typeof body.detail.message === "string") {
+      detail = body.detail.message;
+      // "Monitoring is not responding." names the app by its title.
+      window.dispatchEvent(new CustomEvent(APP_UNRESPONSIVE, { detail: detail!.replace(/ is not responding\.?$/, "") }));
+    } else if (body && typeof body.detail === "string") detail = body.detail;
     else if (body) detail = validationWords(body.detail);
   } catch {
     // body was not JSON
