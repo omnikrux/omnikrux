@@ -9,12 +9,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hasUnsavedWork, type EditingState, type EditorState } from "../editor/editorState";
+import type { ReadyUpdateSave } from "../api";
 import { draftKey, draftsWork, readDraft, removeDraft, writeDraft, type StoredDraft } from "./draftStore";
 
 export const DRAFT_DELAY_MS = 500;
 
+/** By session `writer`: the ready-made view's update its draft holds (the page keeps it current). */
+export const readyInDraft = new Map<string, ReadyUpdateSave>();
+
 export function toStoredDraft(s: EditingState, savedAt = Date.now()): StoredDraft {
-  return { v: 1, dashboardId: s.dashboardId, baseVersion: s.baseVersion, savedAt, draft: s.draft, jsonText: s.jsonText, writer: s.writer };
+  const ready = readyInDraft.get(s.writer);
+  return { v: 1, dashboardId: s.dashboardId, baseVersion: s.baseVersion, savedAt, draft: s.draft, jsonText: s.jsonText, writer: s.writer, ...(ready ? { ready } : {}) };
 }
 
 // --- reload with storage blocked ------------------------------------------------------------

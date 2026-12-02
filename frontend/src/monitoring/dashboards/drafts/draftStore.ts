@@ -2,6 +2,7 @@
 // Storage can be blocked, full or tampered with, so every access is caught, and an entry that
 // can't be read is removed rather than offered.
 
+import type { ReadyUpdateSave } from "../api";
 import { PANEL_TYPES, type DashboardSpec } from "../schema";
 
 export const DRAFT_PREFIX = "omnikrux.monitoring.draft.";
@@ -18,6 +19,8 @@ export interface StoredDraft {
   jsonText: string | null;
   /** The edit session that wrote it; "" (an entry without one) is nobody's. */
   writer: string;
+  /** The ready-made view's update the draft already holds (Update to the newer version); absent: none. */
+  ready?: ReadyUpdateSave;
 }
 
 const MAX_TEXT = 4_000_000;
@@ -95,7 +98,15 @@ function parse(raw: string, dashboardId: string): StoredDraft | null {
   if (!(x.jsonText === null || (typeof x.jsonText === "string" && x.jsonText.length <= MAX_TEXT))) return null;
   if (!looksLikeDocument(x.draft)) return null;
   const writer = typeof x.writer === "string" && x.writer.length <= MAX_WRITER ? x.writer : "";
-  return { v: 1, dashboardId, baseVersion: x.baseVersion, savedAt: x.savedAt, draft: x.draft, jsonText: x.jsonText, writer };
+  const ready = readyOf(x.ready);
+  return { v: 1, dashboardId, baseVersion: x.baseVersion, savedAt: x.savedAt, draft: x.draft, jsonText: x.jsonText, writer, ...(ready ? { ready } : {}) };
+}
+
+/** A stored update that doesn't read as one is dropped: the draft is still offered, the note offers the update. */
+function readyOf(x: unknown): ReadyUpdateSave | null {
+  if (!record(x) || typeof x.digest !== "string" || x.digest.length > MAX_WRITER || !record(x.panels)) return null;
+  const panels = x.panels;
+  return Object.values(panels).every((v) => typeof v === "string") ? { digest: x.digest, panels: panels as Record<string, string> } : null;
 }
 
 /** The draft kept for a dashboard; an entry that can't be read is removed and gives null. */

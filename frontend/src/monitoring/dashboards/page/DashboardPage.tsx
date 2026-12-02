@@ -43,7 +43,7 @@ import { sameJson } from "../sameJson";
 import { SaveConflict } from "../editor/SaveConflict";
 import { editSessions, JSON_SAVE_REFUSED, useDashboardEditor } from "../editor/useDashboardEditor";
 import { DraftBanner, DraftsOffNotice, EditedElsewhere } from "../drafts/DraftBanner";
-import { forgetSession, useDraftOffer } from "../drafts/useDraft";
+import { forgetSession, readyInDraft, useDraftOffer } from "../drafts/useDraft";
 import { readDraft, removeDraft, type StoredDraft } from "../drafts/draftStore";
 import { JsonTab, ReadyMadeJson } from "../json/JsonTab";
 import { VersionsTab } from "../versions/VersionsTab";
@@ -222,6 +222,9 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     const d = readDraft(dashboard.id) ?? offered;
     if (d) editor.restore(d, dashboard.spec, dashboard.owner_kind);
     else editor.dispatch({ type: "start", dashboardId: dashboard.id, version: dashboard.version, spec: dashboard.spec });
+    // A draft that already holds the ready-made view's update says so, rather than offering it again.
+    const held = d?.ready;
+    if (held && (!newer || held.digest === newer.digest)) setReadyApplied({ before: dashboard.spec, save: held, kept: true });
     offer.dismiss();
     return true;
   };
@@ -565,6 +568,15 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const [later, setLater] = useState(() => laterDigest(dashboard.id));
   const updateApplied = editing !== null && readyApplied !== null && inDraft(editing, readyApplied);
   useEffect(() => { if (!editing && readyApplied) setReadyApplied(null); }, [editing, readyApplied]);
+  // The stored draft remembers the update it holds, so restoring it later doesn't offer it again.
+  const draftWriter = editing?.writer ?? null;
+  const heldUpdate = updateApplied && readyApplied ? readyApplied.save : null;
+  useEffect(() => {
+    if (draftWriter === null) return;
+    if (heldUpdate) readyInDraft.set(draftWriter, heldUpdate);
+    else readyInDraft.delete(draftWriter);
+    // Kept past unmount: the draft may be written as the page goes (each session has its own writer).
+  }, [draftWriter, heldUpdate]);
   // The update's step left undo's steps: Undo went past it (the draft is what it replaced), or the
   // step limit pushed it out, and then it stays in the draft until Discard.
   useLayoutEffect(() => {

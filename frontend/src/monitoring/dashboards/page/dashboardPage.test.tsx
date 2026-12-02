@@ -961,6 +961,29 @@ describe("A copy of a ready-made view", () => {
     notBody();
   });
 
+  it("a restored draft that already holds the update doesn't offer it again (R41)", async () => {
+    const user = userEvent.setup();
+    const api = seed(newer("a".repeat(64)));
+    const first = renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await screen.findByText(OFFER);
+    await user.click(screen.getByRole("button", { name: "Update to the newer version" }));
+    expect(await screen.findByText("Updated to the newer version of Cluster health. Check the panels, then save, or undo.")).toBeTruthy();
+    window.dispatchEvent(new Event("pagehide"));
+    const stored = () => JSON.parse(localStorage.getItem("omnikrux.monitoring.draft.d1") ?? "null");
+    await waitFor(() => expect(stored()?.ready?.digest).toBe("a".repeat(64)));
+    // A reload: the page and its memory go, the draft stays.
+    first.unmount();
+    editSessions.clear();
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    const banner = await screen.findByRole("region", { name: "Unsaved draft" });
+    await user.click(within(banner).getByRole("button", { name: "Restore draft" }));
+    expect(await screen.findByText("Updated to the newer version of Cluster health. Check the panels, then save, or undo.")).toBeTruthy();
+    expect(screen.queryByText(OFFER)).toBeNull();
+    // Its save still records the update, so the note doesn't come back after.
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() => expect(api.requests.some((r) => r.method === "PUT" && (r.body as { ready_digest?: string }).ready_digest === "a".repeat(64))).toBe(true));
+  });
+
   it("Not now hides the note for this version", async () => {
     const user = userEvent.setup();
     const api = seed(newer("a".repeat(64)));
