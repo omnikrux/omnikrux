@@ -221,8 +221,8 @@ describe("Edit mode", () => {
 
     await user.click(screen.getByRole("button", { name: "Review differences" }));
     const dialog = screen.getByRole("dialog", { name: "Saved version 2 and your draft" });
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Save over it" }));
-    expect(within(dialog).getByRole("button", { name: "Keep editing" })).toBeTruthy();
+    // The keyboard starts on Keep editing: Enter there never overwrites the other save (R14).
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep editing" }));
     expect(within(dialog).getByText("Saved version 2")).toBeTruthy();
     expect(within(dialog).getByText("Your draft")).toBeTruthy();
     expect((await within(dialog).findByTestId("diff-before")).textContent).toContain("Errors (theirs)");

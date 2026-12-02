@@ -52,14 +52,15 @@ function ReviewDialog({ version, saved, draft, saving, error, restoreFocusTo, on
   onSaveOver(version: number, base: DashboardSpec): void;
 }) {
   const id = useId();
-  const go = useRef<HTMLButtonElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
   const theirs = saved && saved.version >= version ? saved : null;
   const n = theirs?.version ?? version;
-  // Back from a save that didn't go through: the keyboard returns to the action.
-  useEffect(() => { if (!saving) go.current?.focus(); }, [saving]);
+  // The keyboard starts on Keep editing, never on Save over it (an Enter must not overwrite the
+  // other save), and returns there from a save that didn't go through. Ctrl+Enter still saves over.
+  useEffect(() => { if (!saving) keep.current?.focus(); }, [saving]);
   const confirm = () => { if (theirs && !saving) onSaveOver(theirs.version, theirs.spec); };
   return (
-    <DialogShell provider="monitoring" role="dialog" busy={saving} onCancel={onKeep} onConfirm={confirm} first={go}
+    <DialogShell provider="monitoring" role="dialog" busy={saving} onCancel={onKeep} onConfirm={confirm} first={keep}
       restoreFocusTo={restoreFocusTo} labelledBy={`${id}-t`} className={s.review}>
       <h2 id={`${id}-t`} className={s.dialogTitle}>Saved version {n} and your draft</h2>
       {theirs
@@ -67,8 +68,8 @@ function ReviewDialog({ version, saved, draft, saving, error, restoreFocusTo, on
         : <p className={s.reviewNote} role="status">Loading the saved version…</p>}
       {error && <p className={s.dialogError} role="alert">{failure(error, "save again")}</p>}
       <div className={s.dialogActions}>
-        <button type="button" className={s.secondary} aria-disabled={saving || undefined} onClick={() => { if (!saving) onKeep(); }}>Keep editing</button>
-        <button ref={go} type="button" className={s.primary} aria-disabled={!theirs || saving || undefined} onClick={confirm}>Save over it</button>
+        <button ref={keep} type="button" className={s.secondary} aria-disabled={saving || undefined} onClick={() => { if (!saving) onKeep(); }}>Keep editing</button>
+        <button type="button" className={s.primary} aria-disabled={!theirs || saving || undefined} onClick={confirm}>Save over it</button>
       </div>
     </DialogShell>
   );
