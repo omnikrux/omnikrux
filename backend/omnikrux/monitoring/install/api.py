@@ -12,7 +12,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from omnikrux.actions.pipeline import PlanOut, Target, make_plan
+from omnikrux.actions.pipeline import PlanOut, Target
+from omnikrux.actions.pipeline import make_plan as _make_plan
 from omnikrux.audit.store import actor_of
 from omnikrux.monitoring.install import messages
 from omnikrux.monitoring.install.action import KIND_KEY, InstallAction, ordered
@@ -57,6 +58,24 @@ from omnikrux.monitoring.sources.discovery import CLUSTER_GONE
 from omnikrux.resources.kinds import object_name_problem
 
 router = APIRouter(prefix="/install")
+
+
+async def make_plan(state, **kwargs) -> PlanOut:
+    """The pipeline's plan, with a cluster it can't reach said in plain words: the pipeline's
+    own answer then carries the connection error's text ("[Errno 111] Connect call failed")."""
+    try:
+        return await _make_plan(state, **kwargs)
+    except HTTPException as exc:
+        if not isinstance(exc.__cause__, OSError):  # aiohttp's connection errors are OSErrors
+            raise
+        try:
+            name = (await state.registry.get(kwargs["target"].cluster_id)).name
+        except KeyError:
+            raise HTTPException(status_code=404, detail=CLUSTER_GONE) from None
+        raise HTTPException(
+            status_code=502, detail=messages.PLAN_UNREACHABLE.format(cluster=name)
+        ) from None
+
 
 _DEFAULTS = InstallSettings()
 # Long enough for any value a field takes; anything longer is a malformed request.

@@ -20,6 +20,8 @@ from omnikrux.monitoring.sources.store import NewSource
 from omnikrux.monitoring.sources.transport import (
     _DNS_LABEL,
     _PORT,
+    SourceUnreachable,
+    build_ssl_context,
     validate_header,
     validate_path_prefix,
     validate_url,
@@ -61,6 +63,14 @@ AUTH_NEEDS = {
     "mtls": "Client certificate authentication needs a certificate and its private key.",
 }
 ONE_SOURCE = "Give a saved source or a new one, but not both."
+CA_UNREADABLE = (
+    "The CA certificate can't be read. Paste the whole certificate in PEM form, "
+    "from its BEGIN CERTIFICATE line to its END CERTIFICATE line."
+)
+CLIENT_UNREADABLE = (
+    "The client certificate or its key can't be read, or they don't belong together. "
+    "Paste both in PEM form, each with its BEGIN and END lines."
+)
 
 
 # --- Shapes ------------------------------------------------------------------------------------
@@ -218,6 +228,21 @@ def checked_headers(
         if value is not None:
             values[header.name] = value
     return tuple(names), values
+
+
+def check_certificates(config: SourceConfig, *, ca: bool = True, client: bool = True) -> None:
+    """422 when the CA or the client certificate can't be read: the same reading a test does,
+    so a source is never saved with one that every request would fail on."""
+    if ca and config.ca_pem:
+        try:
+            build_ssl_context(replace(config, auth_type="none"))
+        except SourceUnreachable:
+            raise refuse(CA_UNREADABLE) from None
+    if client and config.auth_type == "mtls":
+        try:
+            build_ssl_context(replace(config, ca_pem=None))
+        except SourceUnreachable:
+            raise refuse(CLIENT_UNREADABLE) from None
 
 
 def auth_secrets(auth: AuthIn) -> SourceSecrets:

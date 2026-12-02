@@ -42,6 +42,7 @@ from omnikrux.monitoring.sources.rules import (
     SourceIn,
     auth_secrets,
     check_auth,
+    check_certificates,
     checked_headers,
     checked_name,
     checked_path_prefix,
@@ -238,10 +239,18 @@ class SuggestOut(BaseModel):
     reason: str | None
 
 
+class UseOut(BaseModel):
+    id: str
+    name: str
+    owner: str
+
+
 class SourceDeleteReviewOut(BaseModel):
     source_id: str
     name: str
     projects: list[ProjectRefOut]
+    dashboards: list[UseOut]
+    alert_rules: list[UseOut]
     token: str
 
 
@@ -345,6 +354,7 @@ async def list_sources(request: Request) -> list[SourceOut]:
 async def add_source(body: SourceIn, request: Request) -> SourceOut:
     services, registry = _services(request), _registry(request)
     config = await config_from_in(body, registry)
+    check_certificates(config)
     if body.name is None:
         config = replace(config, name=await services.sources.unique_name(config.name))
     record = await begin_change(
@@ -389,6 +399,7 @@ async def change_source(id: str, body: SourcePatch, request: Request) -> SourceO
     ):
         raise refuse(FIXED_KIND)
     change = await _change(registry, old, body)
+    _check_changed_certificates(old, body, change)
     name = change.name or old.name
     details = await source_details(
         registry,
@@ -499,6 +510,24 @@ async def _change(registry: ClusterRegistry, old: SourceConfig, body: SourcePatc
     )
 
 
+def _check_changed_certificates(old: SourceConfig, body: SourcePatch, change: SourceChange) -> None:
+    """The certificates a PATCH gives (only those: a stored one is not checked again)."""
+    if body.ca_pem:
+        check_certificates(replace(old, ca_pem=body.ca_pem), client=False)
+    if body.auth is not None and body.auth.type == "mtls":
+        kept = old.secrets.client_key_pem if old.auth_type == "mtls" else None
+        key = change.secrets.client_key_pem or kept
+        check_certificates(
+            replace(
+                old,
+                auth_type="mtls",
+                client_cert_pem=change.client_cert_pem,
+                secrets=replace(old.secrets, client_key_pem=key),
+            ),
+            ca=False,
+        )
+
+
 @router.post("/{id}/test")
 async def test_source(id: str, request: Request) -> TestOut:
     """Test a stored source; the result is kept as its last check and refreshes the cache."""
@@ -515,6 +544,8 @@ async def source_delete_review(id: str, request: Request) -> SourceDeleteReviewO
         source_id=review.source_id,
         name=review.name,
         projects=[ProjectRefOut(id=p.id, name=p.name) for p in review.projects],
+        dashboards=[UseOut(id=d.id, name=d.name, owner=d.owner) for d in review.dashboards],
+        alert_rules=[UseOut(id=r.id, name=r.name, owner=r.owner) for r in review.alert_rules],
         token=review.token,
     )
 

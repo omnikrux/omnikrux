@@ -164,11 +164,24 @@ class GroupDeleteReview:
 
 
 @dataclass(frozen=True)
+class UseRef:
+    """A dashboard or alert rule a review names, with the project or group that owns it."""
+
+    id: str
+    name: str
+    owner: str
+
+
+@dataclass(frozen=True)
 class SourceDeleteReview:
     source_id: str
     name: str
     projects: tuple[ProjectRef, ...]
     token: str
+    # What stops getting data: dashboards with a query or variable that reads the source, and
+    # alert rules with a target on it.
+    dashboards: tuple[UseRef, ...] = ()
+    alert_rules: tuple[UseRef, ...] = ()
 
 
 def review_token(review_without_token: dict) -> str:
