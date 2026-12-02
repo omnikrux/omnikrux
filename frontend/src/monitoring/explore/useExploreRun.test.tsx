@@ -67,6 +67,33 @@ describe("useExploreRun", () => {
     expect(runBatch).toHaveBeenCalledTimes(1);
   });
 
+  it("a query that runs only on request never runs as typed, and runs on request", async () => {
+    runBatch.mockResolvedValue([ok(1)]);
+    const broad = '{__name__=~"a|b.*"}';
+    const { result, rerender } = renderHook(({ expr }) => useExploreRun({ ...input(expr), manual: true }), { initialProps: { expr: "" } });
+    rerender({ expr: broad });
+    await flush(1000);
+    expect(runBatch).not.toHaveBeenCalled();
+    expect(result.current.state.status).toBe("idle");
+    await act(async () => { result.current.run(true); });
+    expect(runBatch).toHaveBeenCalledTimes(1);
+    expect(runBatch.mock.calls[0][0][0].query).toBe(broad);
+    expect(result.current.state.status).toBe("done");
+    // A text that can't run still says so without a request.
+    rerender({ expr: '{__name__=~"a' });
+    await flush(1000);
+    expect(runBatch).toHaveBeenCalledTimes(1);
+    expect(result.current.state.status).toBe("invalid");
+  });
+
+  it("a tool that fell over on the query is a query too big, not an unreachable source", async () => {
+    const words = "prom stopped answering during this query (HTTP 503). The query was likely too big for it.";
+    runBatch.mockResolvedValue([{ ok: false, response: null, error: { code: "too_large", message: words, status: 502 } }]);
+    const { result } = renderHook(() => useExploreRun(input("up")));
+    await act(async () => { result.current.run(true); });
+    expect(result.current.state).toMatchObject({ status: "failed", failure: "big", message: words });
+  });
+
   it("Ctrl+Enter runs at once", async () => {
     runBatch.mockResolvedValue([ok(1)]);
     const { result, rerender } = renderHook(({ expr }) => useExploreRun(input(expr)), { initialProps: { expr: "" } });

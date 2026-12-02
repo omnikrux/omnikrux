@@ -35,6 +35,7 @@ import { keyboardIsFree } from "../pages/Gone";
 import { equalMonitoringView, type ExploreView, type MonitoringView } from "../shell/tabState";
 import { DEFAULT_EXPLORE_TIME, defaultExploreProject, defaultExploreSource, exploreTime } from "./exploreDefaults";
 import { AddToDashboard, type Added } from "./AddToDashboardDialog";
+import { BROAD_QUERY, broadSelector } from "./broadQuery";
 import { BrowseList } from "./BrowseList";
 import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder } from "./builderState";
 import { LabelChips } from "./LabelChips";
@@ -149,8 +150,11 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   );
   const panelId = `explore:${tabId}`;
   // A log query has no chart: only its lines run (below), and this run stays idle.
+  // A PromQL selector without a metric name may read every series the tool has: it runs only on request.
+  const broad = language === "PromQL" && kind === "metrics" && !holding && broadSelector(expr);
   const { run, state } = useExploreRun({
     project: projectOut, source, expr, range, kind, panelId, timeText: timeLabel(time), enabled: kind !== "logs" && !holding,
+    manual: broad,
   });
   const runNow = useCallback(() => { setTick((n) => n + 1); run(true); }, [run]);
 
@@ -745,6 +749,11 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 onSplit={(label, keyed) => applyBuilder({ type: "split", label }, keyed)}
                 onOnly={(label, value, keyed) => applyBuilder({ type: "only", label, value }, keyed)} />
             )}
+            {/* Always there (empty while the query names its metric), so the warning is read when it comes. */}
+            <div className={broad ? s.held : undefined} data-explore-broad="">
+              <p className={s.heldText} role="status">{broad ? BROAD_QUERY : ""}</p>
+              {broad && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
+            </div>
             <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
             {/* The live region is always there (empty while nothing is held), so the note is read when it comes. */}
             <div className={heldNote ? s.held : undefined} data-explore-held="">

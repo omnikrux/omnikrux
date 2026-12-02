@@ -33,7 +33,7 @@ export const NO_LOG_QUERY = "Pick a log stream on the left, or type a LogQL quer
 /** At narrow widths the list is behind its button (Metrics or Log streams): the hint names it. */
 export const NO_QUERY_NARROW = "Pick a metric under Metrics, or type a query.";
 export const NO_LOG_QUERY_NARROW = "Pick a log stream under Log streams, or type a LogQL query.";
-export const FAILED_TITLE = { unreachable: "Source unreachable", error: "Query error" } as const;
+export const FAILED_TITLE = { unreachable: "Source unreachable", error: "Query error", big: "Query too big" } as const;
 
 interface QueryBarProps {
   expr: string;
@@ -154,8 +154,9 @@ export function MetaLine({ state, expr, lines, missing, language, narrow = false
       body = `✗ ${lines.message ?? ""}`;
     }
   } else if (state.shown === "idle") {
-    // Nothing ran, or an emptied field ended its run: the hint. Before the first end, the field says.
-    body = (state.expr ?? expr).trim() === "" ? NO_QUERY_HINT : null;
+    // Nothing ran, or an emptied field ended its run: the hint, only while the field is empty too
+    // (a query typed or picked since is on its way, never "pick a metric").
+    body = (state.expr ?? "").trim() === "" && expr.trim() === "" ? NO_QUERY_HINT : null;
   } else if (state.shown === "done" && state.data) {
     // A chart counts its series (a log query's line is `linesBody`).
     // An empty answer is not a success: no check, no green.
