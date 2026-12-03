@@ -495,11 +495,18 @@ async def download(
 ) -> StreamingResponse:
     """The container's whole log as raw text (no timestamps), not followed."""
     connections: ClusterConnections = request.app.state.connections
+    sessions: StreamSessions = request.app.state.streams
+    try:
+        session = await sessions.register(cluster_id)  # a removed cluster ends the download
+    except StreamStopped as exc:
+        raise HTTPException(status_code=503, detail=exc.message) from exc
     try:
         api = await connections.open_api(cluster_id)
     except KeyError as exc:
+        sessions.release(session)
         raise HTTPException(status_code=404, detail="Unknown cluster") from exc
     except Exception as exc:  # e.g. a missing exec plugin, said in words
+        sessions.release(session)
         detail = kube_error_message(exc, f"read logs for pod {namespace}/{name}")
         raise HTTPException(status_code=502, detail=detail) from exc
     try:
@@ -513,6 +520,7 @@ async def download(
             container = names[0]
         resp = await open_log(api, namespace, name, container, previous=previous)
     except BaseException as exc:
+        sessions.release(session)
         await api.close()
         if isinstance(exc, KUBE_ERRORS):
             code = exc.status if isinstance(exc, ApiException) else None
@@ -522,10 +530,14 @@ async def download(
         raise
 
     async def body():
-        async for chunk in resp.content.iter_any():
-            yield chunk
+        try:
+            while chunk := await session.run(resp.content.readany()):
+                yield chunk
+        except StreamStopped:
+            return  # the cluster was removed or the console is stopping
 
     async def release() -> None:
+        sessions.release(session)
         resp.close()
         await api.close()
 

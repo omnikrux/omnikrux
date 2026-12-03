@@ -359,6 +359,15 @@ async def test_download_errors_are_plain(http, fake_api):
     assert r.status_code == 404 and r.json()["detail"] == "Unknown cluster"
 
 
+async def test_download_is_refused_while_its_cluster_is_being_removed(http, app, fake_api):
+    client, cluster_id = http
+    fake_api.pods[("demo", "crasher")] = pod()
+    async with app[0].state.streams.removing(cluster_id=cluster_id):
+        r = await client.get(f"/api/clusters/{cluster_id}/pods/demo/crasher/logs/download")
+    assert r.status_code == 503 and "removed" in r.json()["detail"]
+    assert not app[0].state.streams._sessions
+
+
 async def test_selector_caps_at_20_running_newest_first(app, fake_api):
     app_, cluster_id = app
     assert MAX_SELECTOR_PODS == 20

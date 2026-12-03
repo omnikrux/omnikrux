@@ -29,6 +29,7 @@ class Message(dict):
             self._text = json.dumps(self)
         return self._text
 
+
 # How often to ask again whether a cluster that doesn't serve the kind serves it now.
 ABSENT_RECHECK_SECONDS = 300
 
@@ -163,7 +164,9 @@ class WatchCache:
                             rv,
                             exc,
                         )
-                        await self._wait_backoff(self._backoff[min(max(restarts, 1), len(self._backoff)) - 1])
+                        await self._wait_backoff(
+                            self._backoff[min(max(restarts, 1), len(self._backoff)) - 1]
+                        )
             except Exception as exc:
                 await self._discard_source()
                 if self._stable:

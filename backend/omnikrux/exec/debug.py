@@ -3,7 +3,7 @@ when the pod's own containers can't be used, or when the node itself is the thin
 
 Both wait (polling the pod) until the new container is running, so the browser can open the
 shell straight away. A node-shell pod that never starts is deleted again; one that does is
-deleted when its shell session ends (see `exec.api`), and stops by itself after an hour."""
+deleted when its shell session ends (see `exec.api`), and stops by itself after 15 minutes."""
 
 import asyncio
 import logging
@@ -32,7 +32,7 @@ POLL_SECONDS = 0.5  # between reads of the pod while it starts
 NODE_SHELL_NAMESPACE = "default"
 NODE_SHELL_CONTAINER = "shell"
 NODE_SHELL_LABEL = "omnikrux.dev/node-shell"
-NODE_SHELL_DEADLINE = 3600  # seconds: the pod stops by itself even if nobody deletes it
+NODE_SHELL_DEADLINE = 900  # seconds: the pod stops by itself even if nobody deletes it
 # Into the host's mount, UTS, IPC, network and PID namespaces, through PID 1 (hostPID).
 NSENTER = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sh"]
 STRATEGIC_MERGE = "application/strategic-merge-patch+json"

@@ -169,7 +169,9 @@ async def test_watch_resumes_from_latest_resource_version():
     await cache.stop()
 
 
-async def test_generic_error_message_and_backoff_resets_after_a_watch_delivers_an_event(monkeypatch):
+async def test_generic_error_message_and_backoff_resets_after_a_watch_delivers_an_event(
+    monkeypatch,
+):
     monkeypatch.setattr("omnikrux.watch.cache.WATCH_RESTARTS", 0)  # a failed watch relists
     # backoff (0, 60): the first wait is 0s; a second wait of 60s would stall the test,
     # so reaching "ready" twice proves the step counter reset once the watch delivered an event.

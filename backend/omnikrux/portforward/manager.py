@@ -30,9 +30,9 @@ from omnikrux.audit.store import (
 )
 from omnikrux.clusters.registry import ClusterInfo
 from omnikrux.kube.connections import ClusterConnections, kube_error_message
-from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.kube.http import KUBE_ERRORS, read_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT, pod_missing_message, read_pod
+from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.portforward.channel import ForwardError, PortForwardChannel
 from omnikrux.resources.kinds import object_name_problem
 
@@ -480,7 +480,9 @@ class PortForwardManager:
             writer.close()
             return
         if len(forward.tasks) >= MAX_CONNECTIONS:
-            log.warning("port-forward %s: over %d connections, closing one", forward.id, MAX_CONNECTIONS)
+            log.warning(
+                "port-forward %s: over %d connections, closing one", forward.id, MAX_CONNECTIONS
+            )
             writer.close()
             return
         task = asyncio.current_task()

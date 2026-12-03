@@ -165,7 +165,7 @@ async def test_close_gives_up_on_a_stuck_stream_and_aborts_the_transport(monkeyp
             aborted.append(True)
 
     class Ws:
-        class _writer:  # noqa: N801
+        class _writer:
             transport = Transport()
 
     async def never():
