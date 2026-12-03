@@ -94,7 +94,20 @@ def _mapped(exc: Exception) -> ProviderError:
     return ProviderError("unreachable", "Could not reach the CalDAV server.")
 
 
-def _event_of(url: str, comp: icalendar.Event) -> Event:
+def _status_of(comp: icalendar.Event, me: str | None) -> str | None:
+    if str(comp.get("STATUS", "")).upper() == "CANCELLED":
+        return "cancelled"
+    if not me:
+        return None
+    attendees = comp.get("ATTENDEE") or []
+    for who in attendees if isinstance(attendees, list) else [attendees]:
+        mine = str(who).lower().removeprefix("mailto:") == me
+        if mine and str(who.params.get("PARTSTAT", "")).upper() == "DECLINED":
+            return "declined"
+    return None
+
+
+def _event_of(url: str, comp: icalendar.Event, me: str | None = None) -> Event:
     start_raw, end_raw = comp.decoded("DTSTART"), None
     all_day = not isinstance(start_raw, datetime)
     if "DTEND" in comp:
@@ -114,6 +127,7 @@ def _event_of(url: str, comp: icalendar.Event) -> Event:
         all_day=all_day,
         description=description or None,
         etag=None,
+        status=_status_of(comp, me),
     )
 
 
@@ -198,12 +212,16 @@ class CalDavCalendar:
         return await self._run(work)
 
     async def events(self, calendar_id: str, start: datetime, end: datetime) -> list[Event]:
+        # shortcut: "declined" is matched on the sign-in name when it is an address; a server whose
+        # user name is not the address never marks declines, upgrade if users report it.
+        me = str((await self._accounts.creds(self._account_id)).get("username") or "").lower()
+
         def work(client: DAVClient) -> list[Event]:
             found = client.calendar(url=calendar_id).search(
                 start=start, end=end, event=True, expand=True
             )
             out = [
-                _event_of(str(obj.url), comp)
+                _event_of(str(obj.url), comp, me)
                 for obj in found
                 for comp in obj.icalendar_instance.walk("VEVENT")
             ]

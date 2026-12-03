@@ -48,6 +48,13 @@ def _parse_edge(edge: dict) -> tuple[datetime | date, bool]:
     return datetime.fromisoformat(edge["dateTime"]).astimezone(UTC), False
 
 
+def _status(raw: dict) -> str | None:
+    if raw.get("status") == "cancelled":
+        return "cancelled"
+    mine = next((a for a in raw.get("attendees") or [] if a.get("self")), None)
+    return "declined" if mine and mine.get("responseStatus") == "declined" else None
+
+
 def parse_event(raw: dict) -> Event:
     start, all_day = _parse_edge(raw["start"])
     end, _ = _parse_edge(raw["end"])
@@ -60,6 +67,7 @@ def parse_event(raw: dict) -> Event:
         all_day=all_day,
         description=raw.get("description"),
         etag=raw.get("etag"),
+        status=_status(raw),
     )
 
 

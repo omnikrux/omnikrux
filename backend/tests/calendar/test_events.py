@@ -220,3 +220,30 @@ async def test_forget_drops_last_good(cal_two):
     cal_two.graph.down = True
     body = (await cal_two.client.get(RANGE)).json()
     assert not [e for e in body["events"] if e["key"].startswith("acc_m")]
+
+
+async def test_edit_with_stale_seen_is_a_conflict_and_changes_nothing(cal_two):
+    body = edit("Moved")
+    body["seen"] = {"start": "2026-12-02T08:00:00Z", "end": "2026-12-02T08:30:00Z"}
+    answer = await cal_two.client.put("/api/calendar/events", json=body)
+    assert answer.status_code == 409
+    assert cal_two.google.events["standup_20261202T093000Z"]["summary"] == "Standup"
+
+
+async def test_edit_with_current_seen_goes_through(cal_two):
+    body = edit("Moved")
+    body["seen"] = {"start": "2026-12-02T09:30:00Z", "end": "2026-12-02T10:00:00Z"}
+    answer = await cal_two.client.put("/api/calendar/events", json=body)
+    assert answer.status_code == 200
+    assert cal_two.google.events["standup_20261202T093000Z"]["summary"] == "Moved"
+
+
+async def test_declined_events_carry_a_status(cal_two):
+    cal_two.google.events["standup_20261202T093000Z"]["attendees"] = [
+        {"self": True, "responseStatus": "declined"}
+    ]
+    cal_two.graph.events["m1"]["responseStatus"] = {"response": "declined"}
+    body = (await cal_two.client.get(RANGE)).json()
+    by_title = {e["title"]: e["status"] for e in body["events"]}
+    assert by_title["Standup"] == "declined"
+    assert by_title["Dentist"] == "declined"

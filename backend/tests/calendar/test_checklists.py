@@ -28,6 +28,45 @@ def test_quarterly():
     assert next_due(s, date(2026, 12, 2)) == date(2027, 1, 1)
 
 
+def test_daily():
+    s = {"every": "day", "day": 0, "due_after_days": 0}
+    assert latest_due(s, date(2026, 12, 2)) == date(2026, 12, 2)
+    assert next_due(s, date(2026, 12, 2)) == date(2026, 12, 3)
+
+
+def custom(unit, n=1, weekdays=None, start=date(2026, 12, 1)):
+    return {
+        "every": "custom",
+        "every_unit": unit,
+        "every_n": n,
+        "weekdays": weekdays,
+        "start_on": start,
+        "day": 0,
+        "due_after_days": 0,
+    }
+
+
+def test_custom_every_n_days_weeks_months():
+    s = custom("day", 3)
+    assert latest_due(s, date(2026, 12, 8)) == date(2026, 12, 7)
+    assert next_due(s, date(2026, 12, 8)) == date(2026, 12, 10)
+    s = custom("week", 2)
+    assert latest_due(s, date(2026, 12, 20)) == date(2026, 12, 15)
+    assert next_due(s, date(2026, 12, 20)) == date(2026, 12, 29)
+    s = custom("month", 2, start=date(2026, 1, 31))
+    assert latest_due(s, date(2026, 3, 30)) == date(2026, 1, 31)
+    assert latest_due(s, date(2026, 3, 31)) == date(2026, 3, 31)
+    assert next_due(s, date(2026, 3, 31)) == date(2026, 5, 31)
+
+
+def test_custom_weekdays():
+    s = custom("weekdays", weekdays=[0, 3])  # Monday and Thursday
+    assert latest_due(s, date(2026, 12, 2)) == date(2026, 11, 30)
+    assert next_due(s, date(2026, 12, 2)) == date(2026, 12, 3)
+    assert next_due(s, date(2026, 12, 3)) == date(2026, 12, 7)
+    assert latest_due(s, date(2026, 12, 7)) == date(2026, 12, 7)
+
+
 def test_titles():
     assert (
         task_title("Monthly patching", "month", date(2026, 12, 1)) == "Monthly patching: December"
@@ -163,3 +202,20 @@ async def test_delete_keeps_the_tasks_already_made(cal):
     await tick(cal)
     assert (await cal.client.delete(f"/api/calendar/checklists/{made['id']}")).status_code == 204
     assert len(await tasks(cal)) == 1
+
+
+async def test_custom_schedule_is_checked_and_saved(cal):
+    body = {
+        "title": "Rounds",
+        "steps": [],
+        "schedule": {"every": "custom", "every_unit": "weekdays"},
+    }
+    bad = await cal.client.post("/api/calendar/checklists", json=body)
+    assert bad.status_code == 422 and bad.json()["detail"]["code"] == "bad_cycle"
+    body["schedule"]["weekdays"] = [4, 0]
+    made = (await cal.client.post("/api/calendar/checklists", json=body)).json()
+    assert made["schedule"]["weekdays"] == [0, 4] and made["next"] == "2026-12-04"
+    daily = await cal.client.post(
+        "/api/calendar/checklists", json={**body, "schedule": {"every": "day"}}
+    )
+    assert daily.status_code == 200 and daily.json()["next"] == "2026-12-03"

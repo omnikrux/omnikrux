@@ -61,6 +61,13 @@ def parse_event(raw: dict) -> Event:
         all_day=all_day,
         description=text or None,
         etag=raw.get("@odata.etag"),
+        status=(
+            "cancelled"
+            if raw.get("isCancelled")
+            else "declined"
+            if (raw.get("responseStatus") or {}).get("response") == "declined"
+            else None
+        ),
     )
 
 

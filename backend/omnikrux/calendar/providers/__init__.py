@@ -50,6 +50,7 @@ class Event:
     all_day: bool
     description: str | None
     etag: str | None = None
+    status: Literal["declined", "cancelled"] | None = None  # None: shown normally
 
 
 class ProviderError(Exception):

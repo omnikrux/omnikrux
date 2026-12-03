@@ -80,6 +80,13 @@ class Checklist(Base):
     due_after_days: Mapped[int] = mapped_column(Integer, default=0)
     during_freeze: Mapped[bool] = mapped_column(Boolean, default=False)
     start_on: Mapped[date] = mapped_column(Date)
+    every_n: Mapped[int] = mapped_column(Integer, default=1)  # custom cycle: every N units
+    every_unit: Mapped[str | None] = mapped_column(
+        String, nullable=True
+    )  # day, week, month, weekdays
+    weekdays: Mapped[list | None] = mapped_column(
+        JSON, nullable=True
+    )  # custom weekdays, 0 = Monday
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
@@ -108,10 +115,15 @@ class Window(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
 
 
-class OnCall(Base):
-    __tablename__ = "calendar_oncall"
-    week_start: Mapped[date] = mapped_column(Date, primary_key=True)
+class Shift(Base):
+    """One on-call stretch: any start, any length. Where shifts overlap, the one added last wins."""
+
+    __tablename__ = "calendar_shifts"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str] = mapped_column(String)
+    starts_at: Mapped[datetime] = mapped_column(DateTime)
+    ends_at: Mapped[datetime] = mapped_column(DateTime)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class Dropped(Base):
