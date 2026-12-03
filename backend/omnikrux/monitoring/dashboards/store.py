@@ -47,6 +47,9 @@ VERSION_CONFLICT = (
 )
 
 
+KEPT_VERSIONS = 100  # newest versions kept per dashboard, and the first
+
+
 class UnknownDashboard(KeyError):
     pass
 
@@ -506,6 +509,14 @@ class DashboardStore:
             )
         )
         await session.flush()
+        # The first version stays (`ready_update` reads it); the oldest of the rest go.
+        await session.execute(
+            delete(DashboardVersionRow).where(
+                DashboardVersionRow.dashboard_id == id,
+                DashboardVersionRow.version > 1,
+                DashboardVersionRow.version <= version - KEPT_VERSIONS,
+            )
+        )
         await self._ready_follows(session, id, spec, restored=origin == "restored")
         return DashboardRecord(
             id=id,
