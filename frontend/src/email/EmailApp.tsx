@@ -170,6 +170,9 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const fetching = working.filter((a) => !a.status.updated_at && !a.status.problem);
   const loading = fetching.length > 0 && rows.length === 0 && fetching.some((a) => a.status.phase !== "done");
 
+  const listTitle = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.name ?? "Folder" : view.kind === "inbox" ? (view.account ? "Inbox" : "All inboxes") : view.kind === "drafts" ? "Drafts" : view.kind === "flagged" ? "Flagged" : view.kind === "snoozed" ? "Snoozed" : "Scheduled";
+  const unreadTotal = accounts.filter((a) => !view.account || a.id === view.account).reduce((n, a) => n + (a.folders.find((f) => f.role === "inbox")?.unread ?? 0), 0);
+
   const empty = () => {
     if (accountsQ.isSuccess && accounts.length === 0) return (
       <div className={s.empty}><h2>No mail accounts yet</h2><p>Connect an account in Settings to read your mail here.</p>
@@ -214,8 +217,11 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
           </div>
         ) : (
           <>
-            <div className={s.bar}>
+            <div className={s.listTitle}>
               <button type="button" className={`${s.ghost} ${s.drawerBtn}`} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>Folders</button>
+              <h2>{listTitle}</h2>{unreadTotal > 0 && <small>{unreadTotal} unread</small>}
+            </div>
+            <div className={s.bar}>
               <div role="tablist" aria-label="Filter" className={s.tabs}>
                 {(["all", "unread", "flagged"] as const).filter((t) => view.kind !== "flagged" || t === "all").map((t) => {
                   const n = t === "unread" ? accounts.reduce((c, a) => c + (a.folders.find((f) => f.role === "inbox")?.unread ?? 0), 0) : 0;
@@ -237,7 +243,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             {!searching && typed === "" && <p className={s.hint}>Try from:, to:, subject:, has:attachment</p>}
             {failedSearch.map((p) => <p key={p.account_id} className={s.error} role="alert">{p.message}</p>)}
             {rows.length === 0 ? empty() : (
-              <ConversationList toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
+              <ConversationList accounts={accounts} toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
                 onSelect={(c) => (view.kind === "drafts" ? void openDraft(c) : setSelected(c))}
                 onMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined} />
             )}
@@ -247,11 +253,12 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       <ListResizer list={middle} width={listWidth} onWidth={setListWidth} />
       <section className={s.right} aria-label="Reading pane">
         {current && selectedAccount ? (
-          <ReadingPane key={keyOf(current)} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : undefined} onBack={() => setSelected(null)}
+          <ReadingPane key={keyOf(current)} accounts={accounts} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : undefined} onBack={() => setSelected(null)}
             onAct={(a, d, f) => void act(current, a, d, f)} onSnooze={() => setSnoozing(current)} onError={(t) => say(t, true)}
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
         ) : <p className={s.empty}>Select a conversation to read it here.</p>}
       </section>
+      <button type="button" className={`${s.primary} ${s.fab}`} onClick={newMail} disabled={accounts.length === 0}>Write</button>
       {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
       {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
         onClose={() => { setCompose(null); refreshAll(); }} onDone={(t) => { setCompose(null); say(t); refreshAll(); }}

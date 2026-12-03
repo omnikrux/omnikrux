@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Conversation, type MailAccount, type MailAction, type MailMessage } from "./api";
+import { accountColour } from "./FolderPane";
 import { InviteCard } from "./InviteCard";
 import { MessageBody } from "./MessageBody";
 import { whenText } from "./when";
@@ -9,8 +10,8 @@ import s from "./EmailApp.module.css";
 export type ReplyMode = "reply" | "reply_all" | "forward";
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
-export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, onAct, onSnooze, onReply, onError }: {
-  conversation: Conversation; account: MailAccount; inTrash: boolean; inFolder?: string; onBack(): void;
+export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, onAct, onSnooze, onReply, onError, accounts }: {
+  accounts: MailAccount[]; conversation: Conversation; account: MailAccount; inTrash: boolean; inFolder?: string; onBack(): void;
   onAct(action: MailAction, done: string, folder?: string): void; onSnooze(): void;
   onReply(mode: ReplyMode, message: MailMessage, subject: string): void; onError(text: string): void;
 }) {
@@ -45,6 +46,10 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
     <article className={s.reading} aria-label="Conversation">
       <div className={s.toolbar} role="toolbar" aria-label="Actions">
         <button type="button" className={`${s.ghost} ${s.back}`} onClick={onBack}>Back</button>
+        <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply", last, subject)}>Reply</button>
+        <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply_all", last, subject)}>Reply all</button>
+        <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("forward", last, subject)}>Forward</button>
+        <span style={{ flex: 1 }} />
         <button type="button" className={s.ghost} onClick={() => onAct("archive", "Archived")}>Archive</button>
         {!(inTrash && account.provider === "google") && <button type="button" className={s.ghost} onClick={del}>Delete</button>}
         <select aria-label="Move" value="" onChange={(e) => { if (e.target.value) onAct("move", "Moved", e.target.value); }}>
@@ -55,8 +60,9 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
         <button type="button" className={s.ghost} onClick={onSnooze}>Snooze</button>
         <button type="button" className={s.ghost} onClick={() => onAct("unread", "Marked unread")}>Mark unread</button>
       </div>
-      {readOnly && <p className={s.answered}><span className={s.badge}>Read only</span> {why}</p>}
+      {readOnly && <p className={s.answered}><span className={s.badge} data-tone="neutral">Read only</span> {why}</p>}
       <h2 className={s.threadTitle}>{subject || "(no subject)"}</h2>
+      <p className={`${s.meta} ${accountColour(accounts, conversation.account_id)}`}><i className={s.dot} aria-hidden="true" />{account.address}, {messages.length} {messages.length === 1 ? "message" : "messages"}</p>
       {messages.map((m) => (
         <section key={m.message_id} className={s.message} aria-label={`Message from ${m.from_name || m.from_addr}`}>
           <header className={s.messageHead}>
@@ -75,11 +81,6 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
           )}
         </section>
       ))}
-      <div className={s.row}>
-        <button type="button" className={s.primary} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply", last, subject)}>Reply</button>
-        <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply_all", last, subject)}>Reply all</button>
-        <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("forward", last, subject)}>Forward</button>
-      </div>
     </article>
   );
 }
