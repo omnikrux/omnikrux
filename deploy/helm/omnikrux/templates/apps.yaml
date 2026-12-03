@@ -16,6 +16,7 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: omnikrux, app.kubernetes.io/instance: {{ $.Release.Name }}, omnikrux/component: {{ $id }}}
     spec:
+      automountServiceAccountToken: false  # an app reaches clusters through the hub's lending only
       {{- include "omnikrux.podSecurity" $ | nindent 6 }}
       containers:
         - name: {{ $id }}
@@ -23,7 +24,7 @@ spec:
           imagePullPolicy: {{ $app.image.pullPolicy }}
           {{- include "omnikrux.containerSecurity" $ | nindent 10 }}
           env:
-            {{- include "omnikrux.joinKeyEnv" $ | nindent 12 }}
+            {{- include "omnikrux.appJoinKey" (dict "root" $ "id" $id) | nindent 12 }}
             - {name: OMNIKRUX_HUB_URL, value: "http://{{ include "omnikrux.name" $ }}-hub-internal:8081"}
             - {name: OMNIKRUX_APP_URL, value: "http://{{ $name }}:{{ $port }}"}
           ports: [{name: http, containerPort: {{ $port }}}]

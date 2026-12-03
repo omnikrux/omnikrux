@@ -127,12 +127,12 @@ class AppDirectory:
         sessionmaker: async_sessionmaker[AsyncSession],
         audit: AuditLog,
         *,
-        join_key: str,
+        join_keys: dict[str, str],
         clock: Any = utcnow,
     ) -> None:
         self._sessionmaker = sessionmaker
         self._audit = audit
-        self._join_key = join_key
+        self._join_keys = join_keys
         self._clock = clock
         self._apps: dict[str, RegisteredApp] = {}
         self._lock = asyncio.Lock()
@@ -251,8 +251,12 @@ class AppDirectory:
         if self._http is not None:
             await self._http.close()
 
-    def headers(self) -> dict[str, str]:
-        return {HEADER: self._join_key}
+    def join_key(self, app_id: str) -> str:
+        """The key the hub shows `app_id`: that app's own (empty, so refused, for an unknown app)."""
+        return self._join_keys.get(app_id, "")
+
+    def headers(self, app_id: str) -> dict[str, str]:
+        return {HEADER: self.join_key(app_id)}
 
     def reachable(self) -> list[RegisteredApp]:
         """The apps the hub may call: every app but those that need a newer hub."""
@@ -273,7 +277,7 @@ class AppDirectory:
             method,
             app.base_url + path,
             json=body,
-            headers=self.headers(),
+            headers=self.headers(app.id),
             timeout=aiohttp.ClientTimeout(total=timeout),
             allow_redirects=False,
         ) as response:
@@ -290,7 +294,7 @@ class AppDirectory:
             method,
             app.base_url + path,
             json=body,
-            headers=self.headers(),
+            headers=self.headers(app.id),
             timeout=aiohttp.ClientTimeout(total=timeout),
             allow_redirects=False,
         ) as response:

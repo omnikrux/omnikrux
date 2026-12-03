@@ -28,6 +28,7 @@ def _lend(hub, account_id, app="email", need="mail.read", **options):
     return hub.internal(
         "POST",
         f"/internal/accounts/{account_id}/credentials",
+        app=app,
         json={"app": app, "need": need},
         **options,
     )
@@ -143,7 +144,9 @@ def test_accounts_for_lists_missing(hub):
     caldav = hub.post(
         "/api/hub/accounts/password", json=body | {"caldav": {"url": "https://dav.example.com/"}}
     ).json()["id"]
-    for_calendar = hub.internal("GET", "/internal/accounts?app=calendar").json()["accounts"]
+    for_calendar = hub.internal("GET", "/internal/accounts?app=calendar", app="calendar").json()[
+        "accounts"
+    ]
     assert {a["id"]: a["missing"] for a in for_calendar} == {google: ["calendar"], caldav: []}
     assert for_calendar[0] == {
         "id": google,
@@ -157,7 +160,7 @@ def test_accounts_for_lists_missing(hub):
     for_email = hub.internal("GET", "/internal/accounts?app=email").json()["accounts"]
     assert [a["id"] for a in for_email] == [google]
     assert for_email[0]["missing"] == ["mail.read"]
-    assert hub.internal("GET", "/internal/accounts?app=unknown").json() == {"accounts": []}
+    assert hub.internal("GET", "/internal/accounts?app=unknown").status_code == 403
     browser = hub.get("/api/hub/accounts").json()["accounts"][0]
     assert browser["missing"] == [
         {"id": "email", "title": "Email", "needs": ["mail.read"]},
@@ -216,8 +219,14 @@ def test_lending_needs_the_join_key(hub):
 def test_need_not_declared(hub):
     account = _oauth_account(hub)
     hub.register("monitoring", [])
-    for app, need in (("monitoring", "mail.read"), ("stranger", "mail.read"), ("hub", "mail.read")):
-        answer = _lend(hub, account, app=app, need=need)
-        assert answer.status_code == 403, (app, answer.text)
-        assert answer.json()["detail"]["code"] == "need_not_declared"
+    answer = _lend(hub, account, app="monitoring", need="mail.read")
+    assert answer.status_code == 403 and answer.json()["detail"]["code"] == "need_not_declared"
+    for named in ("stranger", "hub"):  # a body naming another app: the key decides
+        answer = hub.internal(
+            "POST",
+            f"/internal/accounts/{account}/credentials",
+            app="monitoring",
+            json={"app": named, "need": "mail.read"},
+        )
+        assert answer.status_code == 403 and answer.json()["detail"]["code"] == "not_your_app"
     assert hub.outside.calls == []  # refused before any token is fetched

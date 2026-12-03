@@ -12,6 +12,7 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: omnikrux, app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: hub}
     spec:
+      automountServiceAccountToken: false  # OmniKrux never talks to its own cluster's API
       {{- include "omnikrux.podSecurity" . | nindent 6 }}
       containers:
         - name: hub
@@ -19,7 +20,7 @@ spec:
           imagePullPolicy: {{ .Values.hub.image.pullPolicy }}
           {{- include "omnikrux.containerSecurity" . | nindent 10 }}
           env:
-            {{- include "omnikrux.joinKeyEnv" . | nindent 12 }}
+            {{- include "omnikrux.hubJoinKeys" . | nindent 12 }}
             {{- if .Values.allowedHosts }}
             - {name: OMNIKRUX_ALLOWED_HOSTS, value: {{ .Values.allowedHosts | quote }}}
             {{- end }}

@@ -14,6 +14,9 @@ from omnikrux.cloud.endpoints import CloudEndpoints
 # Host headers the console answers to (DNS-rebinding guard). "*.localhost" allows any subdomain.
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]", "*.localhost")
 
+# The apps that join the hub, each with its own join key (OMNIKRUX_JOIN_KEY_<APP>).
+JOIN_KEY_APPS = ("kubernetes", "monitoring", "email", "calendar")
+
 _PORT_RANGE = re.compile(r"^\s*(\d{1,5})\s*(?:-\s*(\d{1,5})\s*)?$")
 
 
@@ -77,12 +80,23 @@ class Settings(BaseSettings):
     helm_binary: Path | None = None
     # OMNIKRUX_CHARTS_DIR: the folder holding the pinned chart archives (the image sets it).
     charts_dir: Path | None = None
-    # OMNIKRUX_JOIN_KEY: the shared key the hub and its apps use on their internal routes.
+    # OMNIKRUX_JOIN_KEY (apps): this app's own key for the hub's internal routes.
     join_key: str | None = None
+    # OMNIKRUX_JOIN_KEY_<APP> (hub): each app's key; the key tells the hub which app is calling.
+    join_key_kubernetes: str | None = None
+    join_key_monitoring: str | None = None
+    join_key_email: str | None = None
+    join_key_calendar: str | None = None
     # OMNIKRUX_HUB_URL (apps): where an app reaches the hub's internal port.
     hub_url: str = "http://127.0.0.1:8081"
     # OMNIKRUX_APP_URL (apps): where the hub reaches this app.
     app_url: str | None = None
+
+    @property
+    def app_join_keys(self) -> dict[str, str]:
+        """Each app's join key (hub), the ones that are set."""
+        keys = {app: getattr(self, f"join_key_{app}") for app in JOIN_KEY_APPS}
+        return {app: key for app, key in keys.items() if key}
 
     @field_validator("allowed_hosts", mode="before")
     @classmethod
@@ -155,11 +169,32 @@ def get_settings() -> Settings:
 
 
 MIN_JOIN_KEY = 32
+MAKE_KEY = "make each with `openssl rand -hex 32`"
+
+
+def join_key_problem(settings: Settings) -> str | None:
+    """Why the hub can't start with these join keys, in plain words; None when they are fine."""
+    keys = settings.app_join_keys
+    names = ", ".join(f"OMNIKRUX_JOIN_KEY_{app.upper()}" for app in JOIN_KEY_APPS)
+    if not keys and settings.join_key:
+        return (
+            "each app now has its own join key. Set "
+            f"{names} for the hub, and give each app its own one as OMNIKRUX_JOIN_KEY "
+            f"({MAKE_KEY}). The single shared OMNIKRUX_JOIN_KEY is no longer used by the hub."
+        )
+    short = [app for app in JOIN_KEY_APPS if len(keys.get(app, "")) < MIN_JOIN_KEY]
+    if short:
+        missing = ", ".join(f"OMNIKRUX_JOIN_KEY_{app.upper()}" for app in short)
+        return f"{missing} must be set to at least {MIN_JOIN_KEY} characters ({MAKE_KEY})."
+    if len(set(keys.values())) < len(keys):
+        return f"every app needs a different join key: {names} must not repeat."
+    return None
 
 
 def load_settings(*, join_key: bool = False) -> Settings:
     """The settings a process starts with; a bad value stops it with a plain sentence.
-    `join_key`: this process is the hub or an app, which can't start without the join key."""
+    `join_key`: this process is an app, which can't start without its join key (the hub checks
+    its keys with `join_key_problem`)."""
     try:
         settings = get_settings()
     except ValidationError as exc:
@@ -173,7 +208,7 @@ def load_settings(*, join_key: bool = False) -> Settings:
     if join_key and len(settings.join_key or "") < MIN_JOIN_KEY:
         raise SystemExit(
             f"OmniKrux can't start: OMNIKRUX_JOIN_KEY must be set to at least {MIN_JOIN_KEY} "
-            "characters, the same for the hub and every app (make one with "
-            "`openssl rand -hex 32`)."
+            "characters, this app's own key, the same the hub has as "
+            f"OMNIKRUX_JOIN_KEY_<APP> ({MAKE_KEY})."
         )
     return settings

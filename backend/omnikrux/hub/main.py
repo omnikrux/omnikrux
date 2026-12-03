@@ -23,7 +23,7 @@ from omnikrux.cloud.store import CloudAccountStore
 from omnikrux.cloud.tokens import CloudServices, TokenBroker
 from omnikrux.clusters.api import router as clusters_router
 from omnikrux.clusters.registry import ClusterRegistry
-from omnikrux.config import Settings, load_settings
+from omnikrux.config import Settings, join_key_problem, load_settings
 from omnikrux.db import HUB_CHAIN, init_db, make_engine, make_sessionmaker
 from omnikrux.hub import INTERNAL_PORT
 from omnikrux.hub.accounts.routes import internal as accounts_internal
@@ -75,8 +75,9 @@ def create_app(
 ) -> FastAPI:
     """`outside_http` is the client for providers and channels (tests pass a faked transport)."""
     if settings is None:
-        settings = load_settings(join_key=True)
-    assert settings.join_key, "the hub needs the join key"
+        settings = load_settings()
+    if problem := join_key_problem(settings):
+        raise SystemExit(f"OmniKrux can't start: {problem}")
     try:
         endpoints = settings.endpoints
         if settings.cloud_discovery_seconds < 60:
@@ -103,7 +104,7 @@ def create_app(
             registry, tokens_for=broker.tokens_for, exec_resolver=bridge.resolve
         )
         audit = AuditLog(sessionmaker, registry)
-        directory = AppDirectory(sessionmaker, audit, join_key=settings.join_key)
+        directory = AppDirectory(sessionmaker, audit, join_keys=settings.app_join_keys)
         await directory.load()
         apps = RemoteApps(directory)
         discovery = CloudDiscovery(
@@ -162,7 +163,7 @@ def create_app(
     )
     # Outermost: the internal port answers only /internal/* with the join key (apps reach it by
     # the hub's container name, so the trusted-host check doesn't apply there).
-    app.add_middleware(InternalGate, key=settings.join_key, internal_port=internal_port)
+    app.add_middleware(InternalGate, keys=settings.app_join_keys, internal_port=internal_port)
     app.add_middleware(SecurityHeaders)  # on every answer, refusals included
     app.include_router(internal_router)
     app.include_router(accounts_internal)

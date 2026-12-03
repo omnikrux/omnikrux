@@ -14,6 +14,9 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 CHART = REPO / "deploy" / "helm" / "omnikrux"
 IMAGES = ("hub", "kubernetes", "monitoring", "email", "calendar")
+APPS = IMAGES[1:]
+# Each app's own join key (OMNIKRUX_JOIN_KEY_<APP>), for rendering.
+KEYS = {f"OMNIKRUX_JOIN_KEY_{app.upper()}": app[0] * 40 for app in APPS}
 
 
 def stage(name: str) -> str:
@@ -76,29 +79,80 @@ def check_rendered_chart(docs: list[dict]) -> None:
         assert "emptyDir" in volumes[mounts["/tmp"]]
 
 
-@pytest.mark.helm
-def test_helm_chart_hardens_every_container():
+def check_keys_and_policies(docs: list[dict]) -> None:
+    """SA-3, SA-5, SA-23: no service account token, one join key per app, and NetworkPolicies
+    that keep the hub's web port closed and the apps reachable from the hub only."""
+    secret_keys = {f"join-key-{app}" for app in APPS}
+    for doc in docs:
+        if doc and doc.get("kind") == "Deployment":
+            pod = doc["spec"]["template"]["spec"]
+            assert pod["automountServiceAccountToken"] is False, doc["metadata"]["name"]
+            [container] = pod["containers"]
+            env = {
+                e["name"]: e["valueFrom"]["secretKeyRef"]["key"]
+                for e in container["env"]
+                if "valueFrom" in e
+            }
+            if container["name"] == "hub":
+                assert env == {
+                    f"OMNIKRUX_JOIN_KEY_{app.upper()}": f"join-key-{app}" for app in APPS
+                }
+            else:
+                assert env == {"OMNIKRUX_JOIN_KEY": f"join-key-{container['name']}"}
+    [secret] = [d for d in docs if d and d["kind"] == "Secret"]
+    assert secret_keys <= set(secret["data"]) and len({secret["data"][k] for k in secret_keys}) == 4
+    policies = {
+        d["metadata"]["name"]: d["spec"] for d in docs if d and d["kind"] == "NetworkPolicy"
+    }
+    hub, apps = policies["x-omnikrux-hub"], policies["x-omnikrux-apps"]
+    assert hub["podSelector"]["matchLabels"]["omnikrux/component"] == "hub"
+    [rule] = hub["ingress"]  # the internal port, from the apps only: 8080 is open to no one
+    assert rule["ports"] == [{"port": 8081}] and rule["from"][0]["podSelector"]
+    [rule] = apps["ingress"]
+    assert rule["from"] == [
+        {
+            "podSelector": {
+                "matchLabels": {"app.kubernetes.io/instance": "x", "omnikrux/component": "hub"}
+            }
+        }
+    ]
+
+
+def helm_template(*sets: str) -> subprocess.CompletedProcess:
     tools = REPO / ".tools"
     helm = next((p for p in (tools / "helm", tools / "helm.exe") if p.is_file()), None)
     if helm is None:
         pytest.skip("needs Helm in .tools/ (scripts/dev-monitoring-tools.sh)")
-    done = subprocess.run(
-        [str(helm), "template", "x", str(CHART), "--set", "email.enabled=true"]
-        + ["--set", "calendar.enabled=true", "--set", "joinKey=k"],
+    args = [arg for value in sets for arg in ("--set", value)]
+    return subprocess.run(
+        [str(helm), "template", "x", str(CHART), *args],
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
     )
+
+
+@pytest.mark.helm
+def test_helm_chart_hardens_every_container():
+    done = helm_template("email.enabled=true", "calendar.enabled=true", "joinKey=" + "k" * 40)
     assert done.returncode == 0, done.stderr
-    check_rendered_chart(list(yaml.safe_load_all(done.stdout)))
+    docs = list(yaml.safe_load_all(done.stdout))
+    check_rendered_chart(docs)
+    check_keys_and_policies(docs)
+
+
+@pytest.mark.helm
+def test_helm_refuses_a_short_join_key():
+    done = helm_template("joinKey=short")
+    assert done.returncode != 0 and "at least 32 characters" in done.stderr
 
 
 @pytest.mark.compose
 def test_compose_hardens_every_service():
     if shutil.which("docker") is None:
         pytest.skip("Docker isn't installed")
-    env = {**os.environ, "OMNIKRUX_JOIN_KEY": "k"}
+    env = {**os.environ, **KEYS}
     try:
         done = subprocess.run(
             ["docker", "compose", "-f", str(REPO / "docker-compose.yml")]
@@ -122,3 +176,17 @@ def test_compose_hardens_every_service():
         assert service["cap_drop"] == ["ALL"], name
         assert "no-new-privileges:true" in service["security_opt"], name
         assert "/tmp" in service["tmpfs"], name
+    # SA-5: each app gets only its own key; the hub gets every key.
+    for app in APPS:
+        assert services[app]["environment"]["OMNIKRUX_JOIN_KEY"] == app[0] * 40, app
+        assert not any(
+            name.startswith("OMNIKRUX_JOIN_KEY_") for name in services[app]["environment"]
+        )
+    assert {k: services["hub"]["environment"][k] for k in KEYS} == KEYS
+    # SA-12: only the hub shares a network with Kubernetes (its port-forwards listen there).
+    networks = {name: set(service.get("networks", {})) for name, service in services.items()}
+    assert not networks["kubernetes"] & (networks["email"] | networks["calendar"])
+    for app in APPS:
+        assert networks[app] <= networks["hub"], app
+        others = set(APPS) - {app}
+        assert all(not networks[app] & networks[other] for other in others), app

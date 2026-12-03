@@ -28,7 +28,7 @@ async def directory(tmp_path):
     engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/hub.db")
     await init_db(engine, (HUB_CHAIN,))
     sessionmaker = make_sessionmaker(engine)
-    directory = AppDirectory(sessionmaker, AuditLog(sessionmaker, None), join_key="k" * 40)  # type: ignore[arg-type]
+    directory = AppDirectory(sessionmaker, AuditLog(sessionmaker, None), join_keys={})  # type: ignore[arg-type]
     yield directory
     await directory.close()
     await engine.dispose()
@@ -74,7 +74,7 @@ async def test_longest_prefix_owns_the_path_and_registrations_persist(directory,
     assert directory.owner("/api/clusters/c1/retry") is None
     assert directory.owner("/api/clusters//pods/default/web/yaml") is None
     assert directory.owner("/api/clusters/c1") is None
-    fresh = AppDirectory(directory._sessionmaker, directory._audit, join_key="k" * 40)
+    fresh = AppDirectory(directory._sessionmaker, directory._audit, join_keys={})
     await fresh.load()
     assert [a.id for a in fresh.apps()] == ["kubernetes", "monitoring"]
     assert fresh.owner("/api/clusters/c1/pods/default/web/yaml").id == "kubernetes"

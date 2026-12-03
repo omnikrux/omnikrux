@@ -11,7 +11,7 @@ from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
 from omnikrux.hub import HUB_VERSION
 from omnikrux.joinkey import HEADER
 from tests.fakekube import kubeconfig_for
-from tests.hub.split import KEY, split
+from tests.hub.split import KEY, KEYS, split
 
 
 async def get(url: str, **kwargs) -> tuple[int, object]:
@@ -133,7 +133,10 @@ async def test_an_app_that_stops_answering_reads_503_and_can_be_removed(tmp_path
         # The next heartbeat brings it back without restarting the hub.
         beat = heartbeat("monitoring", s.apps["monitoring"], prefixes=["/api/monitoring"])
         status, body = await call(
-            "POST", f"{s.internal}/internal/apps/heartbeat", json=beat, headers={HEADER: KEY}
+            "POST",
+            f"{s.internal}/internal/apps/heartbeat",
+            json=beat,
+            headers={HEADER: KEYS["monitoring"]},
         )
         assert status == 200 and body["state"] == "running"
         assert (await get(f"{s.public}/api/monitoring/sources"))[0] == 200
@@ -143,7 +146,10 @@ async def test_an_app_that_needs_a_newer_hub_gets_no_traffic(tmp_path):
     async with split(tmp_path, apps=()) as s:
         beat = heartbeat("monitoring", "http://127.0.0.1:9", needs_hub="9.0.0")
         status, body = await call(
-            "POST", f"{s.internal}/internal/apps/heartbeat", json=beat, headers={HEADER: KEY}
+            "POST",
+            f"{s.internal}/internal/apps/heartbeat",
+            json=beat,
+            headers={HEADER: KEYS["monitoring"]},
         )
         assert status == 200 and body["state"] == "needs_newer_hub"
         status, body = await get(f"{s.public}/api/monitoring/sources")
@@ -195,7 +201,7 @@ async def test_cluster_uses_names_apps_that_did_not_answer(tmp_path, fake_api):
 
 async def test_audit_goes_through_the_hub_and_refuses_without_it(tmp_path):
     async with split(tmp_path, apps=()) as s:
-        hub = HubClient(s.internal, KEY)
+        hub = HubClient(s.internal, KEYS["monitoring"])
         audit = RemoteAudit(hub, "monitoring")
         entry = AppAuditEntry(
             actor="local", app="monitoring", action="create", kind="Source", name="prom"

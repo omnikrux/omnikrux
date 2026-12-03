@@ -4,11 +4,21 @@ app.kubernetes.io/name: omnikrux
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- define "omnikrux.secretName" -}}{{ .Values.existingJoinKeySecret | default (printf "%s-join-key" (include "omnikrux.name" .)) }}{{- end -}}
-{{/* Pod environment every container shares. */}}
-{{- define "omnikrux.joinKeyEnv" -}}
+{{/* The apps that join the hub, each with its own join key. */}}
+{{- define "omnikrux.appIds" -}}kubernetes monitoring email calendar{{- end -}}
+{{/* The hub's environment: every app's join key (the key tells the hub which app calls). */}}
+{{- define "omnikrux.hubJoinKeys" -}}
+{{- range $id := splitList " " (include "omnikrux.appIds" .) }}
+- name: OMNIKRUX_JOIN_KEY_{{ upper $id }}
+  valueFrom:
+    secretKeyRef: {name: {{ include "omnikrux.secretName" $ }}, key: join-key-{{ $id }}}
+{{- end }}
+{{- end -}}
+{{/* An app's environment: its own join key only. Call with (dict "root" $ "id" $id). */}}
+{{- define "omnikrux.appJoinKey" -}}
 - name: OMNIKRUX_JOIN_KEY
   valueFrom:
-    secretKeyRef: {name: {{ include "omnikrux.secretName" . }}, key: join-key}
+    secretKeyRef: {name: {{ include "omnikrux.secretName" .root }}, key: join-key-{{ .id }}}
 {{- end -}}
 {{- define "omnikrux.podSecurity" -}}
 securityContext:

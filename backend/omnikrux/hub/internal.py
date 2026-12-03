@@ -23,6 +23,7 @@ from omnikrux.clusters.registry import info_json
 from omnikrux.hub import HUB_VERSION
 from omnikrux.hub.address import public_address
 from omnikrux.hub.apps import AppDirectory, Heartbeat, HeartbeatRefused
+from omnikrux.joinkey import caller
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable
 
@@ -31,11 +32,20 @@ router = APIRouter(prefix="/internal", include_in_schema=False)
 
 AppId = str  # checked by pattern where it is taken
 _APP_ID = r"^[a-z][a-z0-9-]{0,31}$"
+# The apps that read clusters; the others never get a cluster's credentials.
+CLUSTER_APPS = ("kubernetes", "monitoring")
+
+
+def not_yours(message: str) -> HTTPException:
+    return HTTPException(status_code=403, detail={"code": "not_your_app", "message": message})
 
 
 @router.post("/apps/heartbeat")
 async def heartbeat(beat: Heartbeat, request: Request) -> dict[str, str]:
     directory: AppDirectory = request.app.state.directory
+    if beat.id != caller(request):
+        log.warning("Refused a heartbeat for %s sent with %s's join key", beat.id, caller(request))
+        raise HTTPException(status_code=409, detail="This join key belongs to another app.")
     try:
         app = await directory.heartbeat(beat)
     except HeartbeatRefused as exc:
@@ -70,6 +80,8 @@ class CredentialsIn(BaseModel):
 async def credentials(cluster_id: str, body: CredentialsIn, request: Request) -> dict[str, Any]:
     """The cluster's kubeconfig and, when it signs in through a cloud or a login command, a
     fresh bearer token in place of that login. The app keeps it in memory only."""
+    if caller(request) not in CLUSTER_APPS:
+        raise not_yours("This app doesn't read clusters.")
     connections: ClusterConnections = request.app.state.connections
     cloud = await request.app.state.registry.is_cloud(cluster_id)
     try:
@@ -101,7 +113,7 @@ def _unavailable(message: str, cloud: bool) -> HTTPException:
 
 
 class AuditIn(BaseModel):
-    by: str = Field(pattern=_APP_ID)  # the app that will finish the record
+    by: str = Field(pattern=_APP_ID)  # the app that will finish the record: the caller
     scope: Literal["cluster", "app"]
     actor: str = Field(max_length=200)
     action: Action
@@ -119,6 +131,8 @@ class AuditIn(BaseModel):
 @router.post("/audit")
 async def audit_begin(body: AuditIn, request: Request) -> dict[str, int]:
     audit: AuditLog = request.app.state.audit
+    if body.by != caller(request) or body.app not in (None, caller(request)):
+        raise not_yours("An app writes audit records only as itself.")
     try:
         if body.scope == "cluster":
             if body.cluster_id is None:

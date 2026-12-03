@@ -143,6 +143,7 @@ def fake_apps(hub, delays: dict[str, float]):
             hub.internal(
                 "POST",
                 "/internal/apps/heartbeat",
+                app=app_id,
                 json=beat(app_id, base_url=base, needs=["calendar"]),
             )
         yield heard

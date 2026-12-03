@@ -35,6 +35,7 @@ from omnikrux.hub.accounts.service import AccountService, LendError
 from omnikrux.hub.accounts.store import Account
 from omnikrux.hub.address import is_local, public_address, remember_origin
 from omnikrux.hub.api import audited, audited_change
+from omnikrux.joinkey import caller
 
 log = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(remember_origin)])
@@ -649,21 +650,29 @@ async def remove_account(account_id: str, request: Request) -> dict[str, Any]:
 # --- lending (internal port) ---------------------------------------------------------------
 
 
+def _as_caller(request: Request, app: str | None) -> str:
+    """The calling app, from its join key; naming another app is refused."""
+    if app is not None and app != caller(request):
+        raise fail(403, "not_your_app", "An app borrows accounts only for itself.")
+    return caller(request)
+
+
 @internal.get("/accounts")
 async def internal_accounts(
-    request: Request, app: Annotated[str, Query(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
+    request: Request, app: Annotated[str | None, Query(pattern=r"^[a-z][a-z0-9-]{0,31}$")] = None
 ) -> dict[str, Any]:
-    return {"accounts": await _service(request).accounts_for(app)}
+    return {"accounts": await _service(request).accounts_for(_as_caller(request, app))}
 
 
 class LendIn(BaseModel):
-    app: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")
+    app: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,31}$")  # the caller's own
     need: Need
 
 
 @internal.post("/accounts/{account_id}/credentials")
 async def lend(account_id: str, body: LendIn, request: Request) -> dict[str, Any]:
+    app = _as_caller(request, body.app)
     try:
-        return await _service(request).lend(account_id, body.app, body.need)
+        return await _service(request).lend(account_id, app, body.need)
     except LendError as exc:
         raise fail(exc.status, exc.code, exc.message) from None
