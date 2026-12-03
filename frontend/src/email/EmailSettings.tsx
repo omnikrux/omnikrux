@@ -13,13 +13,14 @@ function SignatureEditor({ account }: { account: MailAccount }) {
     return <p className={s.dim}>Loading…</p>;
   }
   return (
-    <label className={s.field}>Signature for {account.address}
-      <textarea value={text} maxLength={2000} onChange={(e) => { setText(e.target.value); setNote(""); }} />
+    <div className={s.field}>
+      <label htmlFor={`sig-${account.id}`}>Signature for {account.address}</label>
+      <textarea id={`sig-${account.id}`} value={text} maxLength={2000} onChange={(e) => { setText(e.target.value); setNote(""); }} />
       <span className={s.row}>
-        <button type="button" className={s.ghost} onClick={() => api.setSignature(account.id, text).then(() => setNote("Saved"), (e) => setNote(words(e)))}>Save signature</button>
+        <button type="button" className={s.ghost} aria-label={`Save signature for ${account.address}`} onClick={() => api.setSignature(account.id, text).then(() => setNote("Saved"), (e) => setNote(words(e)))}>Save signature</button>
         <span className={s.dim} role="status">{note}</span>
       </span>
-    </label>
+    </div>
   );
 }
 
@@ -27,7 +28,7 @@ function SignatureEditor({ account }: { account: MailAccount }) {
 export function EmailSettings() {
   const client = useQueryClient();
   const templatesQ = useQuery({ queryKey: ["email", "templates"], queryFn: () => api.templates(), retry: false });
-  const accountsQ = useQuery({ queryKey: ["email", "accounts"], queryFn: () => api.accounts(), retry: false });
+  const accountsQ = useQuery({ queryKey: ["email", "accounts"], queryFn: () => api.accounts(), retry: false, staleTime: 0, refetchOnMount: "always" });
   const templates: Template[] = templatesQ.data?.templates ?? [];
   const accounts: MailAccount[] = accountsQ.data?.accounts ?? [];
   const onChanged = () => void client.invalidateQueries({ queryKey: ["email", "templates"] });
@@ -47,11 +48,12 @@ export function EmailSettings() {
   };
   const remove = async (t: Template) => {
     if (!window.confirm(`Remove the template ${t.name}?`)) return;
-    try { await api.removeTemplate(t.id); onChanged(); } catch (e) { setError(words(e)); }
+    try { await api.removeTemplate(t.id); if (editing?.id === t.id) edit(null); onChanged(); } catch (e) { setError(words(e)); }
   };
   return (
     <div className={s.settingsTab}>
       <h3 className={s.section}>Reply templates</h3>
+      {templates.length === 0 && templatesQ.isSuccess && <p className={s.dim}>No templates yet. Add one below and insert it from the writing box.</p>}
       <ul className={s.plain_list}>
         {templates.map((t) => (
           <li key={t.id} className={s.row}>
@@ -62,9 +64,9 @@ export function EmailSettings() {
         ))}
       </ul>
       <div className={s.form}>
-        <label className={s.field}>Template name<input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} data-first /></label>
-        <label className={s.field}>Shortcut<input value={shortcut} maxLength={21} onChange={(e) => setShortcut(e.target.value)} /></label>
-        <label className={s.field}>Text<textarea value={body} maxLength={5000} onChange={(e) => setBody(e.target.value)} /></label>
+        <label className={s.field}>Template name<input aria-label="Template name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} data-first /></label>
+        <label className={s.field}>Shortcut<input aria-label="Shortcut" value={shortcut} maxLength={21} onChange={(e) => setShortcut(e.target.value)} /></label>
+        <label className={s.field}>Text<textarea aria-label="Template text" value={body} maxLength={5000} onChange={(e) => setBody(e.target.value)} /></label>
         <div className={s.row}>
           <button type="button" className={s.primary} disabled={!name.trim()} onClick={() => void save()}>{editing ? "Save template" : "Add template"}</button>
           {editing && <button type="button" className={s.ghost} onClick={() => edit(null)}>Cancel edit</button>}
@@ -72,6 +74,7 @@ export function EmailSettings() {
       </div>
       {error && <p className={s.error} role="alert">{error}</p>}
       <h3 className={s.section}>Signatures</h3>
+      {accounts.length === 0 && accountsQ.isSuccess && <p className={s.dim}>Signatures belong to an account. Connect one first, then write its signature here.</p>}
       {accounts.map((a) => <SignatureEditor key={a.id} account={a} />)}
     </div>
   );

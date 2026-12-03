@@ -111,3 +111,21 @@ async def test_a_read_only_account_cannot_answer_an_invite(graph_app, fake_hub):
     fake_hub.accounts[0]["missing"] = ["mail.send"]
     got = await graph_app.post("/api/email/invites/acc_1/x", json={"answer": "accept"})
     assert got.status_code == 403 and "read only" in got.json()["detail"]["message"]
+
+
+def _item(uid: int, headers: str) -> dict:
+    return {"UID": str(uid), "FLAGS": [], "BODY[HEADER]": headers.encode(), "BODYSTRUCTURE": None}
+
+
+def test_root_and_reply_share_a_thread_and_a_header_names_its_recipient():
+    from omnikrux.email.providers.imap import header_from
+
+    root = header_from(
+        "INBOX",
+        _item(1, "From: A <a@x>\r\nTo: Dana <d@x>, e@x\r\nMessage-ID: <t1@x>\r\nSubject: s\r\n"),
+    )
+    reply = header_from(
+        "Sent", _item(2, "From: D <d@x>\r\nTo: a@x\r\nReferences: <t1@x>\r\nSubject: Re: s\r\n")
+    )
+    assert root.thread_id == reply.thread_id == "<t1@x>"
+    assert (root.to_name, reply.to_name) == ("Dana", "a@x")

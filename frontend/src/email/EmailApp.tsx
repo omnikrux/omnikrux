@@ -12,7 +12,8 @@ import { useNow } from "../hooks/useNow";
 import s from "./EmailApp.module.css";
 
 export interface EmailAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void; onOpenAppSettings?(): void }
-type Toast = { text: string; bad?: boolean };
+type Toast = { text: string; bad?: boolean; undo?: () => void };
+const UNDO_MS = 5000;
 type Tab = "all" | "unread" | "flagged";
 
 const initialView = (): View => {
@@ -39,7 +40,12 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const [compose, setCompose] = useState<ComposeInit | null>(null);
   const [snoozing, setSnoozing] = useState<Conversation | null>(null);
   const [drawer, setDrawer] = useState(false);
+  const opened = useRef(Date.now());  // a folder just opened may still be syncing for a few seconds
+  useEffect(() => { opened.current = Date.now(); }, [view]);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [hidden, setHidden] = useState<string[]>([]);
+  // Archive and Move are held for a few seconds so Undo needs no new ids from the provider
+  const pending = useRef<{ key: string; timer: number; run: () => Promise<void> } | null>(null);
   const box = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -59,7 +65,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   }, []);
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 4000);
+    const id = window.setTimeout(() => setToast(null), toast.undo ? UNDO_MS : 4000);
     return () => window.clearTimeout(id);
   }, [toast]);
 
@@ -79,18 +85,40 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       const kind = view.kind === "folder" ? "inbox" : view.kind;
       return { problems: [], ...(await api.conversations({ view: kind as "inbox", account: view.account, folder: view.folder, filter: tab, before: pageParam })) };
     },
-    refetchInterval: 15000,
+    refetchInterval: (q) => (view.kind === "folder" && q.state.data?.pages.every((p) => p.conversations.length === 0) ? 3000 : 15000),
     retry: false,
   });
   const scheduled = useQuery({ queryKey: ["email", "scheduled"], queryFn: () => api.scheduled(), enabled: view.kind === "scheduled", retry: false });
-  const rows = list.data?.pages.flatMap((p) => p.conversations) ?? [];
+  const rows = (list.data?.pages.flatMap((p) => p.conversations) ?? []).filter((c) => !hidden.includes(keyOf(c)));
   const failedSearch = list.data?.pages.flatMap((p) => p.problems ?? []) ?? [];
 
   const refreshAll = () => { void client.invalidateQueries({ queryKey: ["email"] }); };
   const say = (text: string, bad = false) => setToast({ text, bad });
   const change = (v: View) => { setDrawer(false); setView(v); setSelected(null); setSearch(""); setTyped(""); setTab("all"); };
 
+  const flush = async () => {
+    const p = pending.current; if (!p) return;
+    pending.current = null; window.clearTimeout(p.timer); await p.run();
+  };
+  useEffect(() => () => { void flush(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (c: Conversation, action: MailAction, done: string, folder?: string): Promise<void> => {
+    await flush();
+    if (action === "archive" || action === "move") {
+      const key = keyOf(c);
+      const run = async () => {
+        try { await api.act(c.account_id, c.message_ids, action, folder); }
+        catch (e) { say(problem(e), true); }
+        setHidden((h) => h.filter((k) => k !== key)); refreshAll();
+      };
+      setHidden((h) => [...h, key]); setSelected(null);
+      pending.current = { key, run, timer: window.setTimeout(() => { void flush(); }, UNDO_MS) };
+      setToast({ text: done, undo: () => {
+        const p = pending.current; if (!p) return;
+        pending.current = null; window.clearTimeout(p.timer);
+        setHidden((h) => h.filter((k) => k !== key)); setToast(null);
+      } });
+      return;
+    }
     try {
       await api.act(c.account_id, c.message_ids, action, folder);
       say(done);
@@ -153,6 +181,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       <div className={s.empty}><h2>Nothing is snoozed</h2><p>Snooze a conversation and it waits here until it comes back to the top of your inbox.</p></div>
     );
     const name = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.name ?? "this folder" : view.kind === "inbox" ? "your inbox" : view.kind === "drafts" ? "Drafts" : view.kind === "flagged" ? "Flagged" : view.kind;
+    if (!searching && view.kind === "folder" && now.getTime() - opened.current < 8000) return <div className={s.empty} role="status"><p>Syncing {name}…</p></div>;
     return <div className={s.empty}><p>{searching ? "No conversation matches." : `No mail in ${name}`}</p></div>;
   };
 
@@ -203,7 +232,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             {!searching && typed === "" && <p className={s.hint}>Try from:, to:, subject:, has:attachment</p>}
             {failedSearch.map((p) => <p key={p.account_id} className={s.error} role="alert">{p.message}</p>)}
             {rows.length === 0 ? empty() : (
-              <ConversationList rows={rows} now={now} selected={selected ? keyOf(selected) : null}
+              <ConversationList toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
                 onSelect={(c) => (view.kind === "drafts" ? void openDraft(c) : setSelected(c))}
                 onMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined} />
             )}
@@ -217,7 +246,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
         ) : <p className={s.empty}>Select a conversation to read it here.</p>}
       </section>
-      {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"}>{toast.text}</div>}
+      {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
       {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
         onClose={() => { setCompose(null); refreshAll(); }} onDone={(t) => { setCompose(null); say(t); refreshAll(); }} />}
       {snoozing && <WhenPicker kind="snooze" onCancel={() => setSnoozing(null)} onPick={async (at) => {

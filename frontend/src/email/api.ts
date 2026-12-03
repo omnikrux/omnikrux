@@ -6,7 +6,7 @@ export interface MailAccount {
   needs: string[]; missing: string[]; folders: MailFolder[]; status: AccountStatus;
 }
 export interface Conversation {
-  account_id: string; thread_id: string; message_ids: string[]; from_name: string; from_addr: string; subject: string;
+  account_id: string; thread_id: string; message_ids: string[]; from_name: string; from_addr: string; to_name?: string; wake_at?: string | null; subject: string;
   sent_at: string; count: number; unread: boolean; flagged: boolean; has_attachment: boolean; invite: boolean;
   labels: string[]; back_from_snooze: boolean; back_at: string | null;
 }

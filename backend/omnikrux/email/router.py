@@ -158,6 +158,7 @@ def group(rows) -> list[dict]:
                 "message_ids": [r.message_id for r in members],
                 "from_name": last.from_name,
                 "from_addr": last.from_addr,
+                "to_name": last.to_name,
                 "subject": last.subject,
                 "sent_at": utc(last.sent_at),
                 "count": len(members),
@@ -215,10 +216,26 @@ async def conversations(
     ):
         visible, rows = await visible_rows(request, view, account, folder, filter)
         page, more = page_of(group(rows), before)
-    return {
-        "conversations": [present(c) for c in page],
-        "next": iso(page[-1]["sent_at"]) if more and page else None,
-    }
+    shown = [present(c) for c in page]
+    if view == "snoozed":
+        await add_wake_times(state, shown)
+    return {"conversations": shown, "next": iso(page[-1]["sent_at"]) if more and page else None}
+
+
+async def add_wake_times(state, shown: list[dict]) -> None:
+    """A snoozed conversation says when it comes back."""
+    async with state.sessionmaker() as session:
+        jobs = (
+            await session.scalars(
+                select(JobRow).where(JobRow.kind == "snooze", JobRow.state == "pending")
+            )
+        ).all()
+    wake = {(j.account_id, j.message_id): iso(j.due_at.replace(tzinfo=UTC)) for j in jobs}
+    for c in shown:
+        found = [
+            wake[(c["account_id"], m)] for m in c["message_ids"] if (c["account_id"], m) in wake
+        ]
+        c["wake_at"] = min(found) if found else None
 
 
 async def older(request, visible: set[str], view: str, folder_id, before: datetime) -> bool:

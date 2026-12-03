@@ -191,4 +191,15 @@ describe("EmailApp", () => {
     expect(screen.getByRole("button", { name: "Reply" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getAllByText("Read only").length).toBeGreaterThan(0);
   });
+
+  it("Archive hides the row at once and Undo keeps it, sending nothing", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    fireEvent.click(await within(screen.getByLabelText("Reading pane")).findByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(screen.queryByText("Subject 1")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Subject 1")).toBeTruthy();
+    expect(fake.calls.some((c) => c.path === "/messages/actions")).toBe(false);
+  });
 });

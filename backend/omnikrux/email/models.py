@@ -44,6 +44,7 @@ class HeaderRow(Base):
     invite: Mapped[bool] = mapped_column(Boolean)
     labels: Mapped[list] = mapped_column(JSON)
     back_at: Mapped[datetime | None] = mapped_column(DateTime)
+    to_name: Mapped[str] = mapped_column(String, default="", server_default="")
 
 
 class SyncRow(Base):

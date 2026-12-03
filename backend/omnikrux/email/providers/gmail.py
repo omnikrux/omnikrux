@@ -92,6 +92,7 @@ class GmailProvider:
             from_name=name or address,
             from_addr=address,
             to_count=len([r for r in recipients if r[1]]),
+            to_name=next((n or a for n, a in recipients if a), ""),
             subject=headers.get("subject", ""),
             sent_at=datetime.fromtimestamp(int(item["internalDate"]) / 1000, UTC),
             unread="UNREAD" in label_ids,

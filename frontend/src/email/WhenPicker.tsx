@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Dialog } from "./Dialog";
-import { fromInputs, whenOptions, whenText, type WhenKind } from "./when";
+import { fromInputs, localZone, whenOptions, whenText, type WhenKind } from "./when";
 import s from "./EmailApp.module.css";
 
 const HINT = {
@@ -44,6 +44,7 @@ export function WhenPicker({ kind, address, onPick, onCancel, now = new Date() }
         <label className={s.field}>Pick a date<input type="date" value={date} onChange={(e) => { setDate(e.target.value); setError(null); }} /></label>
         <label className={s.field}>Time<input type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
       </div>
+      <p className={s.hint}>Times are in your time zone, {localZone()}.</p>
       {error && <p className={s.error} role="alert">{error}</p>}
       <div className={s.actions}>
         <button type="button" className={s.ghost} onClick={onCancel}>Cancel</button>

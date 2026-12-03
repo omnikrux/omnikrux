@@ -27,7 +27,7 @@ describe("MessageBody", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show images" }));
     expect(show).toHaveBeenCalledWith("m1");
     rerender(<MessageBody message={message()} imagesShown onShowImages={show} />);
-    expect(screen.getByTitle("Message from Dana").getAttribute("srcdoc")).toContain(" https:");
+    expect(screen.getByTitle("Message from Dana").getAttribute("srcdoc")).toContain(" https: http:");
     expect(screen.queryByText(/blocked/)).toBeNull();
   });
   it("shows plain text in a pre", () => {

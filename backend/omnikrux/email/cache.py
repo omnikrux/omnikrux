@@ -60,6 +60,7 @@ async def put_headers(
             "has_attachment": header.has_attachment,
             "invite": header.invite,
             "labels": header.labels,
+            "to_name": header.to_name,
         }
         row = await session.get(HeaderRow, (account_id, folder_id, header.message_id))
         if row is None:
