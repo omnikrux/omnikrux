@@ -89,3 +89,66 @@ def test_hub_with_the_old_single_key_stops_with_upgrade_steps(tmp_path):
 def test_hub_refuses_missing_short_or_shared_keys(tmp_path, keys):
     with pytest.raises(SystemExit, match="can't start"):
         create_app(settings(tmp_path, **keys))
+
+
+def _open_record(hub, app: str, **extra) -> int:
+    entry = {"scope": "app", "actor": "a", "action": "delete", "kind": "message", "app": app}
+    answer = hub.internal("POST", "/internal/audit", app=app, json=entry | {"by": app} | extra)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["id"]
+
+
+def test_only_the_opener_finishes_an_audit_record(hub):
+    record = _open_record(hub, "email")
+    done = {"outcome": "succeeded", "message": None}
+    other = hub.internal("POST", f"/internal/audit/{record}/finish", app="calendar", json=done)
+    assert other.status_code == 403 and other.json()["detail"]["code"] == "not_your_app"
+    own = hub.internal("POST", f"/internal/audit/{record}/finish", app="email", json=done)
+    assert own.status_code == 200 and own.json() == {"finished": True}
+
+
+def test_finish_open_reaches_only_the_callers_own_records(hub):
+    entry = {
+        "by": "kubernetes",
+        "scope": "cluster",
+        "actor": "a",
+        "action": "node_shell",
+        "kind": "pods",
+        "name": "shell-1",
+        "cluster_id": "c1",
+        "namespace": "kube-system",
+    }
+    assert hub.internal("POST", "/internal/audit", app="kubernetes", json=entry).status_code == 200
+    where = {"action": "node_shell", "cluster_id": "c1", "namespace": "kube-system"}
+    finish = where | {"name": "shell-1", "outcome": "ended", "message": None}
+    for app in ("monitoring", "email"):
+        answer = hub.internal("POST", "/internal/audit/finish-open", app=app, json=finish)
+        assert answer.status_code == 200 and answer.json() == {"found": False}, app
+    answer = hub.internal("POST", "/internal/audit/finish-open", app="kubernetes", json=finish)
+    assert answer.json() == {"found": True}
+
+
+def test_only_cluster_apps_write_cluster_audit_records(hub):
+    entry = {
+        "scope": "cluster",
+        "actor": "a",
+        "action": "scale",
+        "kind": "pods",
+        "cluster_id": "c1",
+    }
+    for app in ("email", "calendar"):
+        answer = hub.internal("POST", "/internal/audit", app=app, json=entry | {"by": app})
+        assert answer.status_code == 403, app
+    for app in ("kubernetes", "monitoring"):
+        answer = hub.internal("POST", "/internal/audit", app=app, json=entry | {"by": app})
+        assert answer.status_code == 200, app
+
+
+def test_notify_comes_from_the_caller(hub):
+    note = {"title": "Dentist", "link": "/#/calendar/42"}
+    forged = hub.internal("POST", "/internal/notify", app="email", json=note | {"app": "calendar"})
+    assert forged.status_code == 403 and forged.json()["detail"]["code"] == "not_your_app"
+    answer = hub.internal("POST", "/internal/notify", app="email", json=note)
+    assert answer.status_code == 200, answer.text
+    [notice] = hub.get("/api/hub/notices").json()["notices"]
+    assert notice["app"] == "email"

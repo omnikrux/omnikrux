@@ -343,6 +343,13 @@ class AuditLog:
             return False
         return True
 
+    async def opener(self, record_id: int) -> str | None:
+        """The app process that opened the record (None: the hub's own, or no such record)."""
+        async with self._sessionmaker() as session:
+            return await session.scalar(
+                select(AuditRecord.opened_by).where(AuditRecord.id == record_id)
+            )
+
     async def finish_open(
         self,
         *,
@@ -352,9 +359,12 @@ class AuditLog:
         name: str,
         outcome: Outcome,
         message: str | None = None,
+        opened_by: str | None = ANY_APP,
     ) -> bool:
         """Finish the newest `started` record of `action` on that object; False if there is
-        none (or it couldn't be read, which is logged). Never raises."""
+        none (or it couldn't be read, which is logged). `opened_by`: only that app's records.
+        Never raises."""
+        mine = [] if opened_by == ANY_APP else [AuditRecord.opened_by == opened_by]
         try:
             async with self._sessionmaker() as session:
                 record_id = await session.scalar(
@@ -365,6 +375,7 @@ class AuditLog:
                         AuditRecord.cluster_id == cluster_id,
                         AuditRecord.namespace == namespace,
                         AuditRecord.name == name,
+                        *mine,
                     )
                     .order_by(AuditRecord.id.desc())
                     .limit(1)

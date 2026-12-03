@@ -133,6 +133,8 @@ async def audit_begin(body: AuditIn, request: Request) -> dict[str, int]:
     audit: AuditLog = request.app.state.audit
     if body.by != caller(request) or body.app not in (None, caller(request)):
         raise not_yours("An app writes audit records only as itself.")
+    if body.scope == "cluster" and body.by not in CLUSTER_APPS:
+        raise not_yours("Only the apps that read clusters write cluster audit records.")
     try:
         if body.scope == "cluster":
             if body.cluster_id is None:
@@ -182,6 +184,13 @@ class FinishIn(BaseModel):
 @router.post("/audit/{record_id}/finish")
 async def audit_finish(record_id: int, body: FinishIn, request: Request) -> dict[str, bool]:
     audit: AuditLog = request.app.state.audit
+    try:
+        opener = await audit.opener(record_id)
+    except Exception as exc:  # noqa: BLE001 (the app logs a failed finish; never a 500 here)
+        log.warning("Could not read audit record %s (%s)", record_id, type(exc).__name__)
+        return {"finished": False}
+    if opener != caller(request):
+        raise not_yours("An app finishes only the audit records it opened.")
     return {"finished": await audit.finish(record_id, body.outcome, body.message)}
 
 
@@ -197,7 +206,7 @@ class FinishOpenIn(BaseModel):
 @router.post("/audit/finish-open")
 async def audit_finish_open(body: FinishOpenIn, request: Request) -> dict[str, bool]:
     audit: AuditLog = request.app.state.audit
-    return {"found": await audit.finish_open(**body.model_dump())}
+    return {"found": await audit.finish_open(**body.model_dump(), opened_by=caller(request))}
 
 
 RELAY_SECONDS = 8  # under the callers' own 10 s, so the hub's clean 503 arrives first
