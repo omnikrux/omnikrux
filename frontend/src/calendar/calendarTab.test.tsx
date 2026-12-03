@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserZone } from "./api/hooks";
@@ -171,6 +171,28 @@ describe("Calendar defaults, filters and moving", () => {
     chip.focus();
     await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
     expect(calls.some(c => c.method === "PUT")).toBe(false);
+  });
+
+  it("lands a drag on the time under the pointer when the grid scrolls during it", async () => {
+    serve({ events: { calendars: [cal()], events: [ev()] }, tasks: { tasks: [], labels: [] } });
+    show();
+    const chip = await screen.findByRole("button", { name: /Standup/ });
+    const lane = chip.parentElement!;
+    const scroller = lane.parentElement!.parentElement!.parentElement!;
+    let top = 416;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => top, set: v => { top = v; } });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 100, height: 0, top: 0, left: 0, right: 100, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerDown(lane, { button: 0, clientX: 50, clientY: 200, pointerId: 1 });
+    fireEvent.pointerMove(lane, { clientX: 50, clientY: 226, pointerId: 1 }); // half an hour down
+    top += 52; // the wheel scrolls the grid an hour while the pointer stays still
+    fireEvent.scroll(scroller);
+    fireEvent.pointerUp(lane, { clientX: 50, clientY: 226, pointerId: 1 });
+    await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
+    const sent = calls.find(c => c.method === "PUT")!.body as { event: { start: string; end: string } };
+    const e = ev();
+    expect(new Date(sent.event.start).getTime() - new Date(e.start).getTime()).toBe(90 * 60_000);
+    expect(new Date(sent.event.end).getTime() - new Date(e.end).getTime()).toBe(90 * 60_000);
+    vi.restoreAllMocks();
   });
 
   it("moves at once, then puts the event back and says why when the calendar refuses", async () => {
