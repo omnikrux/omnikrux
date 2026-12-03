@@ -72,4 +72,13 @@ describe("percent bars", () => {
     expect(Number(a.getAttribute("width"))).toBeCloseTo(100);
     expect(Number(b.getAttribute("width"))).toBeCloseTo(50);
   });
+
+  it("shows the 50 biggest bars of a huge panel and counts the rest", () => {
+    const many = Array.from({ length: 5000 }, (_, i) => series(`s${i}`, [i]));
+    render(<ChartView panel={panelOf("bar")} data={dataOf(many)} range={RANGE} animate={false} changeId={0} />);
+    expect(document.querySelectorAll("li[data-tone]")).toHaveLength(50);
+    expect(screen.getByText("s4999")).toBeTruthy();
+    expect(screen.queryByText("s0")).toBeNull();
+    expect(screen.getByText("and 4950 more")).toBeTruthy();
+  });
 });

@@ -21,6 +21,37 @@ import { useSourcesDown, type PanelStatusStore } from "../page/useDashboardConte
 import { PanelBody } from "./PanelBody";
 import s from "./DashboardGrid.module.css";
 
+// One observer for every panel: a panel reads its data only once it has been within about a screen
+// of the viewport, and keeps reading after (so scrolling away doesn't empty it). Without
+// IntersectionObserver (old browsers, tests) every panel is near.
+const nearWatchers = new Map<Element, () => void>();
+let nearObserver: IntersectionObserver | null = null;
+function watchNear(el: Element, onNear: () => void): () => void {
+  nearObserver ??= new IntersectionObserver(
+    (entries) => {
+      for (const en of entries) {
+        if (!en.isIntersecting) continue;
+        nearWatchers.get(en.target)?.();
+        nearWatchers.delete(en.target);
+        nearObserver?.unobserve(en.target);
+      }
+    },
+    { rootMargin: "100% 0px" },
+  );
+  nearWatchers.set(el, onNear);
+  nearObserver.observe(el);
+  return () => { nearWatchers.delete(el); nearObserver?.unobserve(el); };
+}
+function useNearViewport(ref: { current: Element | null }): boolean {
+  const [near, setNear] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const el = ref.current;
+    if (near || !el) return;
+    return watchNear(el, () => setNear(true));
+  }, [near, ref]);
+  return near;
+}
+
 interface Props {
   dashboardId: string;
   panel: PanelSpec;
@@ -180,7 +211,8 @@ export const PanelFrame = memo(function PanelFrame({
     [runPanel, owner, vars, runRange, ownerName],
   );
   const run = useStableRun(built);
-  const ran = usePanelData(dashboardId, runPanel, run, null, owner !== null && !waiting && blocked === null, changeId, runRange.pin);
+  const near = useNearViewport(frame);
+  const ran = usePanelData(dashboardId, runPanel, run, null, near && owner !== null && !waiting && blocked === null, changeId, runRange.pin);
   const result = useMemo<PanelDataResult>(
     () => (blocked === null || waiting ? ran : { ...ran, data: blockedData(blocked, blockedDown !== null), fetching: false, stale: false, updatedAt: null, failedAt: null }),
     [ran, blocked, blockedDown, waiting],
@@ -193,8 +225,8 @@ export const PanelFrame = memo(function PanelFrame({
   useEffect(() => {
     const before = seen.current;
     seen.current = { seq: refreshSeq, key };
-    if (refreshSeq !== before.seq && key === before.key && !waiting && blocked === null) result.refetch();
-  }, [refreshSeq, key, waiting, blocked, result]);
+    if (refreshSeq !== before.seq && key === before.key && near && !waiting && blocked === null) result.refetch();
+  }, [refreshSeq, key, near, waiting, blocked, result]);
 
   const loading = waiting || result.fetching;
   const updatedAt = waiting ? null : result.updatedAt;

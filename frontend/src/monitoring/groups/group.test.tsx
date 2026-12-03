@@ -294,4 +294,36 @@ describe("Groups, states and words", () => {
     expect(dev.getAttribute("aria-describedby")).toBeTruthy();
     expect(document.getElementById(dev.getAttribute("aria-describedby") as string)?.textContent).toBe("A source of this project is down.");
   });
+
+  it("a group chip never shows an old reading as current", async () => {
+    const linked = { ...seedProject("p1", "Dev"), links: [{ source_id: "s1", source_name: "Prom", source_type: "prometheus" as const, filter: "", filter_origin: "none" as const, created_by_project: false }] };
+    const prom = { id: "s1", name: "Prom", type: "prometheus" as const, reach: "url" as const, url: "http://x", cluster_id: null, cluster_name: null, namespace: null, service: null, port: null, scheme: "http" as const, path_prefix: "",
+      auth: { type: "none" as const, username: null, header_name: null, has_password: false, has_token: false, has_api_key: false, has_client_key: false, has_client_cert: false },
+      headers: [], has_ca: false, created_by_project_id: null, used_by: [], health: { state: "unknown" as const, message: null, version: null, checked_at: null }, created_at: T, updated_at: T };
+    const api = installFakeMonitoringApi({
+      sources: [prom],
+      projects: [linked],
+      groups: [group("g1", "Prod", ["p1"])],
+      health: { s1: { state: "up", message: null, version: null, checked_at: new Date(Date.now() - 10 * 60_000).toISOString() } },
+    }, fallback);
+    renderMonitoringApp({ tabs: tabsWith({ page: "group", id: "g1" }) });
+    const list = await screen.findByRole("list", { name: "Projects in this group" });
+    const dev = await within(list).findByRole("button", { name: /Dev/ });
+    // Unknown also before the reading arrives: wait for it, then let the page draw it.
+    await waitFor(() => expect(api.requests.some((r) => r.url.includes("health"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(dev.getAttribute("data-health")).toBe("unknown");
+  });
+});
+
+describe("Group delete, audit fixes", () => {
+  it("deleting a group from its own tab leaves one Home tab", async () => {
+    const user = userEvent.setup();
+    const api = installFakeMonitoringApi({ projects: projects(), groups: [group("g1", "Prod", ["p1", "p2"])] }, fallback);
+    const { current } = renderMonitoringApp({ tabs: tabsWith({ page: "group", id: "g1" }, { page: "home" }) });
+    await user.click(await screen.findByRole("button", { name: "Delete group…" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete group" }));
+    await waitFor(() => expect(current().tabs.map((t) => t.view.page)).toEqual(["home"]));
+    expect(api.state.groups).toHaveLength(0);
+  });
 });

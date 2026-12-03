@@ -2,6 +2,9 @@ import { keepPreviousData, queryOptions, useQuery, type UseQueryResult } from "@
 import { getJson } from "../../api/http";
 import type { PodDescribe, PodYaml } from "../../api/types";
 
+/** Events are objects of their own and do not bump the pod's version: ask again while the tab is visible. */
+export const EVENTS_REFRESH_MS = 20_000;
+
 export function podPath(clusterId: string, ns: string, name: string): string {
   return `/api/clusters/${encodeURIComponent(clusterId)}/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`;
 }
@@ -39,6 +42,7 @@ export function useDescribe(
 ): UseQueryResult<PodDescribe> {
   return useQuery({
     ...describeQuery(clusterId, ns, name, resourceVersion, expectedUid),
+    refetchInterval: EVENTS_REFRESH_MS,
     placeholderData: (previousData, previousQuery) => {
       const [, previousCluster, previousNs, previousName, , previousUid] = previousQuery?.queryKey ?? [];
       if (expectedUid === undefined && previousUid === undefined) return previousData;

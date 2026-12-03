@@ -102,6 +102,10 @@ export function ForwardsMenu({ openRequest = 0 }: { openRequest?: number } = {})
     <div
       ref={root}
       className={s.menu}
+      onBlur={(e) => {
+        // Tabbing out closes it; a click on something unfocusable is the mousedown handler's.
+        if (open && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Escape" && open) {
           e.stopPropagation();

@@ -214,11 +214,38 @@ async def test_capability_cache_remembers_only_what_it_read(monitoring_app, fake
         assert exc.message == "It took too long." and exc.status == 504
     else:
         raise AssertionError("a failed read must raise")
+    assert connector.calls == 3
     connector.fail = False
+    # A failure is kept for 30 seconds only: asked again within them, the tool isn't probed.
+    clock[0] += 29
+    try:
+        await cache.get(source)
+    except CapabilityUnknown:
+        pass
+    else:
+        raise AssertionError("a recent failure is answered again")
+    assert connector.calls == 3
+    clock[0] += 2
     await cache.get(source)
-    assert connector.calls == 4  # the failure wasn't remembered
+    assert connector.calls == 4  # after that it is read again, and the success is kept
+    await cache.get(source)
+    assert connector.calls == 4
     await cache.get(source, refresh=True)
     assert connector.calls == 5
+
+
+async def test_capability_cache_stays_small(monitoring_app, fake_prometheus):
+    _, app = monitoring_app
+    sources = app.state.monitoring.sources
+    connector = _Counting()
+    registry = ConnectorRegistry()
+    registry.register(connector)
+    clock = [100.0]
+    cache = CapabilityCache(registry, _Transports(), None, None, ttl=300.0, clock=lambda: clock[0])
+    for n in range(5):  # sources that are read once and then deleted never come back
+        await cache.get(await sources.create(new_source(url=fake_prometheus.url, name=f"S{n}")))
+        clock[0] += 301
+    assert len(cache._entries) == 1
 
 
 def test_startup_reconciles_every_rule(tmp_path):
@@ -338,7 +365,8 @@ async def test_an_unreachable_cluster_never_moves_a_rule(
                 assert exc.message == f"Couldn't check {cluster.name}. Try again."
             else:
                 raise AssertionError("an unanswered probe must raise")
-        assert _operator_asks(fake_api) == 2 + 1  # nothing unknown was remembered
+        # the second ask came from the 30 second memory of the failure, never a "no"
+        assert _operator_asks(fake_api) == 1 + 1
 
         await services.alert_sync.reconcile_rule(rule.id, changed=True)
         [kept] = await services.alerts.targets(rule_id=rule.id)

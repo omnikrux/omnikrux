@@ -51,6 +51,11 @@ def base_row(obj: dict, cluster_id: str, kind: str) -> ResourceRow:
     )
 
 
+def _finished_clean(cs: dict) -> bool:
+    terminated = (cs.get("state") or {}).get("terminated")
+    return terminated is not None and terminated.get("exitCode", 0) == 0
+
+
 def pod_status(pod: dict) -> tuple[str, StatusClass]:
     if (pod.get("metadata") or {}).get("deletionTimestamp"):
         return "Terminating", "warn"
@@ -73,9 +78,11 @@ def pod_status(pod: dict) -> tuple[str, StatusClass]:
 
     phase = status.get("phase")
     if phase != "Succeeded":
+        # Like kubectl: a container that finished cleanly says nothing while another still runs.
+        running = any("running" in (cs.get("state") or {}) for cs in containers)
         for cs in containers:
             reason = ((cs.get("state") or {}).get("terminated") or {}).get("reason")
-            if reason:
+            if reason and not (running and reason == "Completed"):
                 return reason, "bad"
 
     if phase == "Succeeded":
@@ -85,7 +92,8 @@ def pod_status(pod: dict) -> tuple[str, StatusClass]:
     if phase == "Pending":
         return status.get("reason") or "Pending", "warn"
     if phase == "Running":
-        if all(cs.get("ready") for cs in containers):
+        # a container that finished cleanly beside a running one is not "not ready"
+        if all(cs.get("ready") or (running and _finished_clean(cs)) for cs in containers):
             return "Running", "ok"
         return "Not ready", "warn"
     return "Unknown", "warn"

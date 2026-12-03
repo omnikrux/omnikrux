@@ -260,7 +260,7 @@ export default function ToolsPage({ view, nav, openInNewTab }: MonitoringPagePro
   const failedAt = problem !== null ? (status ? readAt(status.checked_at) : (query.errorUpdatedAt ? readAt(new Date(query.errorUpdatedAt).toISOString()) : null)) : null;
   const when = status && !problem ? readAt(status.checked_at) : null;
   return (
-    <section className={s.page} aria-labelledby={`${id}-h`} aria-busy={query.isFetching || undefined}>
+    <section className={s.page} aria-labelledby={`${id}-h`} aria-busy={query.isPending || undefined}>
       <header className={s.head}>
         <h1 id={`${id}-h`} ref={heading} tabIndex={-1} className={s.title}>Monitoring tools in {clusterName}</h1>
         {problem !== null && failedAt && (

@@ -108,6 +108,9 @@ type Drag = {
   panels: PanelSpec[];
   colPitch: number;
   to: Layout;
+  /** The grid cell `placed` was computed for: while it holds, the placement is reused. */
+  cell?: string;
+  placed?: { panels: PanelSpec[]; target: Layout };
   onEscape: (e: globalThis.KeyboardEvent) => void;
 };
 type Preview = { id: string; kind: "move" | "resize"; panels: PanelSpec[]; target: Layout; offset: { x: number; y: number } | null };
@@ -468,12 +471,17 @@ export function useEditableGrid(
       const dy = e.clientY - d.startY;
       const cols = Math.round(dx / d.colPitch);
       const rows = Math.round(dy / ROW_PITCH);
-      d.to = d.kind === "move"
-        ? { ...d.start, x: d.start.x + cols, y: d.start.y + rows }
-        : { ...d.start, w: d.start.w + cols, h: d.start.h + rows };
-      const placed = placePanel(d.panels, d.id, d.to);
-      const target = placed.find((p) => p.id === d.id)?.layout ?? d.start;
-      setPreview({ id: d.id, kind: d.kind, panels: placed, target, offset: d.kind === "move" ? { x: dx, y: dy } : null });
+      const cell = `${cols},${rows}`;
+      // Still in the same cell: the placement stands; only a move's pixel offset follows the pointer.
+      if (d.cell !== cell || !d.placed) {
+        d.to = d.kind === "move"
+          ? { ...d.start, x: d.start.x + cols, y: d.start.y + rows }
+          : { ...d.start, w: d.start.w + cols, h: d.start.h + rows };
+        const panels = placePanel(d.panels, d.id, d.to);
+        d.cell = cell;
+        d.placed = { panels, target: panels.find((p) => p.id === d.id)?.layout ?? d.start };
+      } else if (d.kind === "resize") return;
+      setPreview({ id: d.id, kind: d.kind, panels: d.placed.panels, target: d.placed.target, offset: d.kind === "move" ? { x: dx, y: dy } : null });
     },
     up(e, apply) {
       const d = drag.current?.pointer === e.pointerId ? drag.current : null;

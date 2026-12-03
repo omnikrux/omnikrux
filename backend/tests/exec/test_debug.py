@@ -188,7 +188,7 @@ async def test_node_shell_pod_spec_exact(api, fake_api):
                 "hostPID": True,
                 "hostNetwork": True,
                 "restartPolicy": "Never",
-                "activeDeadlineSeconds": 3600,
+                "activeDeadlineSeconds": 900,
                 "tolerations": [{"operator": "Exists"}],
                 "containers": [
                     {
@@ -212,7 +212,9 @@ async def test_node_shell_pod_has_active_deadline(api, fake_api):
     _, name, _ = await create_node_shell_pod(api, "worker", image="busybox:1.36")
 
     [created] = fake_api.created
-    assert created["spec"]["activeDeadlineSeconds"] == 3600  # gone after an hour, whatever happens
+    assert (
+        created["spec"]["activeDeadlineSeconds"] == 900
+    )  # gone after 15 minutes, whatever happens
     assert created["spec"]["restartPolicy"] == "Never"
     assert ("default", name) in fake_api.pods
 
@@ -655,3 +657,37 @@ async def test_same_origin_or_no_origin_node_shell_proceeds(http, fake_api, orig
 
     assert r.status_code == 200
     assert len(fake_api.created) == 1
+
+
+# --- the sweep of forgotten node shells -----------------------------------------------------
+
+
+async def test_sweep_deletes_old_idle_node_shell_pods_only(fake_api, app):
+    from datetime import UTC, datetime, timedelta
+
+    from omnikrux.exec.sweep import LIVE, NodeShellSweeper
+
+    app_, cluster_id = app
+
+    def shell(name: str, minutes: int, labels=NODE_SHELL_LABELS) -> None:
+        made = pod(name, containers=("shell",), labels=labels)
+        stamp = datetime.now(UTC) - timedelta(minutes=minutes)
+        made["metadata"]["creationTimestamp"] = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+        fake_api.pods[("default", name)] = made
+
+    shell("old-idle", 20)
+    shell("old-live", 20)
+    shell("fresh", 1)
+    shell("old-not-ours", 20, labels={})
+    gone: list[str] = []
+
+    async def delete(connections, cluster, namespace, name):
+        gone.append(name)
+
+    LIVE.add((cluster_id, "default", "old-live"))
+    try:
+        sweeper = NodeShellSweeper(app_.state.connections, app_.state.registry, delete)
+        assert await sweeper.sweep() == 1
+    finally:
+        LIVE.discard((cluster_id, "default", "old-live"))
+    assert gone == ["old-idle"]

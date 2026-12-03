@@ -1,4 +1,5 @@
 import type { EventInfo } from "../../api/types";
+import { useNow } from "../../hooks/useNow";
 import { formatAge } from "../territories/model";
 import { ResizableInspectorTable } from "./ResizableInspectorTable";
 import s from "./EventsTable.module.css";
@@ -14,11 +15,11 @@ const COLUMNS = [
  * When listing failed, `error` says why; an empty list would claim there were none.
  */
 export function EventsTable({ events, error, view }: { events: EventInfo[]; error: string | null; view?: string }) {
+  const now = useNow(60_000);
   if (error !== null) {
     return <p className={s.error} role="note">{error}</p>;
   }
   if (events.length === 0) return <p className={s.none}>No events</p>;
-  const now = new Date();
   return (
     <ResizableInspectorTable tableKey="inspector:events" columns={COLUMNS} className={s.ev} view={view}>
       <tbody>
@@ -27,7 +28,7 @@ export function EventsTable({ events, error, view }: { events: EventInfo[]; erro
           return (
             <tr key={`${e.type}\u0000${e.reason}\u0000${e.message}\u0000${i}`} className={warning ? s.wa : s.no}>
               <td className={s.ty}>
-                <i aria-label={warning ? "Warning" : e.type} title={e.type} />
+                <i role="img" aria-label={warning ? "Warning" : e.type} title={e.type} />
               </td>
               <td>
                 <div className={s.rs} title={e.reason || undefined}>

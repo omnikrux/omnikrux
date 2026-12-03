@@ -138,12 +138,6 @@ export interface FieldCatalogOut {
   truncated: boolean;
 }
 
-export interface AlertingOut {
-  omnikrux_engine: boolean;
-  tool_engine: "prometheus_rule" | "loki_ruler" | null;
-  reason: string | null;
-}
-
 /** A dashboard or alert rule a review names, with the project or group that owns it. */
 export interface UseRefOut {
   id: string;
@@ -287,6 +281,12 @@ export interface ReviewRuleOut {
   /** The dashboard a panel rule belongs to. */
   dashboard?: string | null;
   created_at?: string | null;
+}
+
+/** What stops getting data if a source is unlinked from a project. It doesn't block the unlink. */
+export interface UnlinkReviewOut {
+  dashboards: UseRefOut[];
+  alert_rules: UseRefOut[];
 }
 
 export interface ProjectDeleteReviewOut {

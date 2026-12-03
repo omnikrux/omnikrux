@@ -15,14 +15,14 @@ export function JsonDiff({ before, after, beforeLabel, afterLabel }: { before: s
     let mounted: { destroy(): void } | null = null;
     let gone = false;
     setState("loading");
-    loadCodeMirror().then(
-      (cm) => {
+    // A throw while building the view fails the same way as a failed import.
+    loadCodeMirror()
+      .then((cm) => {
         if (gone || !host.current) return;
         mounted = cm.mergeView(host.current, before, after);
         setState("ready");
-      },
-      () => { if (!gone) setState("failed"); },
-    );
+      })
+      .catch(() => { if (!gone) setState("failed"); });
     return () => {
       gone = true;
       mounted?.destroy();

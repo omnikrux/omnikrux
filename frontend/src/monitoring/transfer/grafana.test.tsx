@@ -209,6 +209,21 @@ describe("Grafana connections on the Sources page", () => {
     expect(within(dialog).queryByText(/^Connected/)).toBeNull();
   });
 
+  it("a row's test answer is cleared once the connection is saved", async () => {
+    const user = userEvent.setup();
+    installFakeMonitoringApi({
+      transfer: { grafana: [grafana("g1", "Main")], grafanaTests: { g1: { ok: true, version: "13.3.0", message: null, dashboards: 1 } } },
+    }, fallback);
+    open();
+    await user.click(await screen.findByRole("button", { name: "Test Main" }));
+    expect(await screen.findByText("Connected · Grafana 13.3.0 · 1 dashboard")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Edit Main" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Save connection" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Connected · Grafana 13.3.0 · 1 dashboard")).toBeNull();
+  });
+
   it("an edit whose connection went away closes and says why", async () => {
     const user = userEvent.setup();
     const api = installFakeMonitoringApi({ transfer: { grafana: [grafana("g1", "Main")] } }, fallback);

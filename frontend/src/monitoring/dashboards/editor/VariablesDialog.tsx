@@ -8,7 +8,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { DialogShell } from "../../../features/dock/ConfirmDialog";
 import type { DashboardOwner } from "../runPanel";
-import { MAX_VARIABLES, parseDashboardJson, type DashboardSpec, type OwnerKind, type VariableSpec } from "../schema";
+import { MAX_VARIABLES, parseDashboardJson, variablesUsed, type DashboardSpec, type OwnerKind, type VariableSpec } from "../schema";
 import { sourceChoices } from "./QueryTab";
 import s from "./VariablesDialog.module.css";
 
@@ -77,12 +77,16 @@ function sameSource(a: VariableSpec["source"], b: VariableSpec["source"]) {
 }
 
 /** The rows as variables: a blank label reads as the name; a variable keeps its starting value while its settings allow it, else (and when new) it starts at All or empty. */
-function toVariables(rows: Row[]): VariableSpec[] {
+function toVariables(rows: Row[], panels: DashboardSpec["panels"]): VariableSpec[] {
+  // An alert query needs its variables' starting values, so those are kept even when the read changes.
+  const alerted = new Set(panels.filter((p) => p.alert !== null).flatMap((p) => p.queries.flatMap((q) => variablesUsed(q.expr))));
   return rows.map((r) => {
     const w = r.was;
     // The starting value stays while the settings still allow it; a new variable, or one that no
     // longer allows it, starts at All (if it offers it) or empty.
-    const keep = w !== null && !(w.default === "all" && !r.includeAll) && !(w.default !== "all" && w.default.length > 1 && !r.multi);
+    // A changed label name, source or match reads other values, so the old starting value goes (unless an alert needs it).
+    const sameRead = w !== null && (alerted.has(w.name) || (w.labelName === r.labelName && w.match === r.match && sameSource(w.source, r.source)));
+    const keep = w !== null && sameRead && !(w.default === "all" && !r.includeAll) && !(w.default !== "all" && w.default.length > 1 && !r.multi);
     return {
       name: r.name, label: r.label.trim() === "" ? r.name : r.label, type: "labelValues", source: r.source,
       labelName: r.labelName, match: r.match, multi: r.multi, includeAll: r.includeAll,
@@ -119,7 +123,7 @@ export function VariablesDialog({ draft, ownerKind, owner, onApply, onCancel, re
   const first = useRef<HTMLButtonElement>(null);
   const problemsRef = useRef<HTMLDivElement>(null);
 
-  const variables = useMemo(() => toVariables(rows), [rows]);
+  const variables = useMemo(() => toVariables(rows, draft.panels), [rows, draft.panels]);
   const problems = useMemo(() => variableProblems(draft, variables, ownerKind), [draft, variables, ownerKind]);
   const shown = (index: number, field: string) => {
     const key = `${index}.${field}`;

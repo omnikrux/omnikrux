@@ -177,6 +177,21 @@ describe("Variables dialog", () => {
     notBody();
   });
 
+  it("changing the label name drops the old starting value, and an unchanged one keeps it", async () => {
+    const user = userEvent.setup();
+    const applied: { default: unknown }[][] = [];
+    const draft = spec("Pods", [], [variable("namespace", "Namespace", { default: ["kube-system"], multi: true })]);
+    render(<VariablesDialog draft={draft} ownerKind="project" owner={null} restoreFocusTo={createRef()}
+      onApply={(v) => { applied.push(v); return null; }} onCancel={() => {}} />);
+    await user.click(within(dialog()).getByRole("button", { name: "Apply" }));
+    expect(applied.at(-1)![0].default).toEqual(["kube-system"]);
+    const label = within(row(1)).getByLabelText("Label name");
+    await user.clear(label);
+    await user.type(label, "pod");
+    await user.click(within(dialog()).getByRole("button", { name: "Apply" }));
+    expect(applied.at(-1)![0].default).not.toEqual(["kube-system"]);
+  });
+
   it("a group dashboard offers only the default source", () => {
     render(<VariablesDialog draft={spec("Fleet", [], [variable("namespace", "Namespace")])} ownerKind="group" owner={null}
       restoreFocusTo={createRef()} onApply={() => null} onCancel={() => {}} />);

@@ -160,6 +160,9 @@ function noLink(project: ProjectOut, source: SourceRef, ownerKind: OwnerKind): s
   return `${project.name} has no ${SOURCE_WORDS[source.type]} source.`;
 }
 
+/** How often auto-refresh also reads variable values again. */
+const VALUES_EVERY_MS = 5 * 60_000;
+
 /** The selection a variable starts from: the view's, else the document's default; kept within what the variable allows. */
 function startingSelection(v: VariableSpec, fromView: VarValue | undefined): VarValue {
   const raw = fromView ?? v.default;
@@ -273,7 +276,7 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
   const time = view.time ?? spec.time;
   const timeKey = `${time.from}\n${time.to}`;
   // `valuesNow`: the window variables read their values over. It moves with the time range and
-  // Refresh now, not with auto-refresh ticks, so a tick doesn't re-read every variable.
+  // Refresh now, and on auto-refresh only every few minutes, so a tick doesn't re-read every variable.
   const [clock, setClock] = useState(() => { const now = Date.now(); return { key: timeKey, now, valuesNow: now, seq: 0 }; });
   if (clock.key !== timeKey) {
     const now = Math.max(Date.now(), clock.now + 1);
@@ -296,9 +299,12 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
   const refreshNow = useCallback(() => {
     setClock((c) => { const now = Math.max(Date.now(), c.now + 1); return { key: c.key, now, valuesNow: now, seq: c.seq + 1 }; });
   }, []);
-  /** An auto-refresh tick: a new window for every panel. */
+  /** An auto-refresh tick: a new window for every panel; variable values follow on a slower cadence. */
   const tick = useCallback(() => {
-    setClock((c) => ({ ...c, now: Math.max(Date.now(), c.now + 1), seq: c.seq + 1 }));
+    setClock((c) => {
+      const now = Math.max(Date.now(), c.now + 1);
+      return { ...c, now, valuesNow: now - c.valuesNow >= VALUES_EVERY_MS ? now : c.valuesNow, seq: c.seq + 1 };
+    });
   }, []);
   const refresh: RefreshSpec = view.refresh !== undefined && VALID_REFRESH.has(view.refresh) ? (view.refresh as RefreshSpec) : spec.refresh;
   // Only an absolute end (a UTC time) is fixed; "now-1h" still moves, so it keeps refreshing.
@@ -416,6 +422,8 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
     const loaded = !loading && error === null;
     // A single-value variable with nothing chosen takes its first value.
     if (loaded && !v.multi && selected !== "all" && selected.length === 0 && values.length > 0) selected = [values[0]];
+    // A multi variable with nothing chosen (no default) would read as "match everything" while the bar says None.
+    if (loaded && v.multi && selected !== "all" && selected.length === 0 && values.length > 0) selected = v.includeAll ? "all" : [values[0]];
     const missing = loaded && selected !== "all" ? selected.filter((x) => !values.includes(x)) : [];
     resolved[v.name] = { multi: v.multi, value: selected };
     if (loading) pending.add(v.name);

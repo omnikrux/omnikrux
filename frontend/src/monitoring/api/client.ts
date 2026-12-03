@@ -1,8 +1,8 @@
 import { deleteEmpty, getJson, patchJson, postJson, putJson } from "../../api/http";
 import type {
-  AlertingOut, DiscoveryOut, FieldCatalogOut, FilterCheckOut, FilterOrigin, GroupDeleteReviewOut, GroupIn, GroupOut, GroupPatch, HealthOut, LinkOut,
+  DiscoveryOut, FieldCatalogOut, FilterCheckOut, FilterOrigin, GroupDeleteReviewOut, GroupIn, GroupOut, GroupPatch, HealthOut, LinkOut,
   ProjectDeleteReviewOut, ProjectOut, SetupIn, SourceDeleteReviewOut, SourceIn, SourceOut, SourcePatch,
-  SuggestIn, SuggestOut, TestOut, TreeOut,
+  SuggestIn, SuggestOut, TestOut, TreeOut, UnlinkReviewOut,
 } from "./types";
 
 const BASE = "/api/monitoring";
@@ -24,12 +24,11 @@ export const sourceFields = (id: string, projectId: string) =>
 /** Whether anything in the source matches a filter (nothing is stored). */
 export const checkFilter = (id: string, filter: string, signal?: AbortSignal) =>
   postJson<FilterCheckOut>(`${BASE}/sources/${enc(id)}/filter-check`, { filter }, { signal });
-export const sourceAlerting = (id: string) => getJson<AlertingOut>(`${BASE}/sources/${enc(id)}/alerting`);
 
 // --- Discovery and suggestions ---------------------------------------------------------------
 
 export const discover = (clusterId: string) => getJson<DiscoveryOut>(`${BASE}/discovery/${enc(clusterId)}`);
-export const suggestFilter = (body: SuggestIn) => postJson<SuggestOut>(`${BASE}/suggest-filter`, body);
+export const suggestFilter = (body: SuggestIn, signal?: AbortSignal) => postJson<SuggestOut>(`${BASE}/suggest-filter`, body, { signal });
 
 // --- Projects --------------------------------------------------------------------------------
 
@@ -41,6 +40,8 @@ export const linkSource = (projectId: string, sourceId: string, filter: string, 
   putJson<LinkOut>(`${BASE}/projects/${enc(projectId)}/sources/${enc(sourceId)}`, { filter, origin });
 export const unlinkSource = (projectId: string, sourceId: string) =>
   deleteEmpty(`${BASE}/projects/${enc(projectId)}/sources/${enc(sourceId)}`);
+export const unlinkReview = (projectId: string, sourceId: string) =>
+  getJson<UnlinkReviewOut>(`${BASE}/projects/${enc(projectId)}/sources/${enc(sourceId)}/unlink-review`);
 export const projectDeleteReview = (id: string) => getJson<ProjectDeleteReviewOut>(`${BASE}/projects/${enc(id)}/delete-review`);
 export const deleteProject = (id: string, token: string) => deleteEmpty(`${BASE}/projects/${enc(id)}?token=${enc(token)}`);
 export const setupProject = (body: SetupIn) => postJson<ProjectOut>(`${BASE}/setup`, body);

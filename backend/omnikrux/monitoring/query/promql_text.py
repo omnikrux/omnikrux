@@ -10,7 +10,8 @@ _LABEL_LIST = re.compile(
 )
 # A name that touches a `$…` variable, a digit or a `.` is no metric name (`$__interval`, `5m`).
 _NAME = re.compile(r"(?<![\w:$.])([A-Za-z_:][\w:]*)(?![\w:$])")
-_CALL = re.compile(r"\s*\(")
+# A call, also after the (already blanked) `by (...)` or `without (...)` of an aggregation.
+_CALL = re.compile(r"\s*(?:(?:by|without)\s*\(\s*\)\s*)?\(", re.IGNORECASE)
 _COMPARISON = re.compile(r"==|!=|>=|<=|[<>]")
 _KEYWORDS = frozenset(
     {"and", "or", "unless", "offset", "bool", "by", "without", "on", "ignoring"}

@@ -13,10 +13,15 @@ const tweenMock = vi.hoisted(() => vi.fn((_ms: number, _on: (k: number) => void)
 vi.mock("./motion", async (importOriginal) => ({ ...(await importOriginal<typeof import("./motion")>()), tween: tweenMock }));
 // Every frame painted, in order (the real drawing still runs).
 const painted = vi.hoisted(() => [] as import("./drawTimeSeries").TimeSeriesFrame[]);
+const builds = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./drawTimeSeries", async (importOriginal) => {
   const real = await importOriginal<typeof import("./drawTimeSeries")>();
   return {
     ...real,
+    buildFrame: (...args: Parameters<typeof real.buildFrame>) => {
+      builds.count++;
+      return real.buildFrame(...args);
+    },
     drawTimeSeries: (...args: Parameters<typeof real.drawTimeSeries>) => {
       painted.push(args[1]);
       return real.drawTimeSeries(...args);
@@ -165,6 +170,14 @@ describe("buildFrame and drawTimeSeries", () => {
     // A hidden or unknown key highlights nothing.
     expect(buildFrame(three, lines, SIZE, RANGE, new Set(["k-b"]), null, undefined, "k-b").highlight).toBeNull();
     expect(buildFrame(three, lines, SIZE, RANGE, new Set(), null, undefined, "nope").highlight).toBeNull();
+  });
+
+  it("bars past two per pixel merge into columns", () => {
+    const o = { ...options, style: "bars" as const, thresholds: [], min: null, max: null };
+    const many = Array.from({ length: 100 }, (_, i) => series(`s${i}`, Array.from({ length: 1440 }, (_, j) => j + 1)));
+    const frame = buildFrame(many, o, SIZE, { start: START, end: START + 1439 * 60 }, new Set());
+    expect(frame.bars!.length).toBeLessThanOrEqual(100 * (frame.plot.w + 2));
+    expect(frame.bars!.length).toBeGreaterThan(100);
   });
 
   it("has one y value per pixel column", () => {
@@ -327,7 +340,7 @@ describe("ChartView time series", () => {
     stubBrowser();
     const s = ["a", "b", "c", "d"].map((n, i) => series(n, [i, i + 1]));
     render(<ChartView {...base({ data: dataOf(s) })} />);
-    expect(screen.getByRole("img").getAttribute("aria-label")).toBe("Latency: 4 series. Latest: a 1, b 2, c 3.");
+    expect(screen.getByRole("img").getAttribute("aria-label")).toBe("Latency: 4 series. Latest: a 1, b 2, c 3, and 1 more.");
   });
 
   it("draws no old series when the panel is unreachable or errored", () => {
@@ -528,6 +541,48 @@ describe("ChartView time series", () => {
       for (let i = 0; i < 5; i++) fireEvent.keyDown(chart, { key: "ArrowRight" });
       expect(screen.getByRole("status").textContent).toContain(formatTooltipTime(START + 120));
     });
+  });
+
+  it("hovering a legend item does not rebuild the frame", () => {
+    stubBrowser();
+    render(<ChartView {...base()} />);
+    const before = builds.count;
+    const paints = painted.length;
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /^b$/ }));
+    expect(builds.count).toBe(before);
+    expect(painted.length).toBeGreaterThan(paints);
+  });
+
+  it("repaints when the theme changes", async () => {
+    stubBrowser();
+    render(<ChartView {...base()} />);
+    const paints = painted.length;
+    await act(async () => { document.documentElement.dataset.theme = "dark"; });
+    expect(painted.length).toBeGreaterThan(paints);
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("the label names the series it leaves out", () => {
+    stubBrowser();
+    render(<ChartView {...base({ data: dataOf(Array.from({ length: 10 }, (_, i) => series(`s${i}`, [1, 2]))) })} />);
+    expect(screen.getByRole("img").getAttribute("aria-label")).toContain("and 7 more");
+  });
+
+  it("follows the device pixel ratio", () => {
+    stubBrowser();
+    let fire: () => void = () => {};
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: false,
+      addEventListener: (_: string, cb: () => void) => { if (q.includes("resolution")) fire = cb; },
+      removeEventListener() {},
+    }));
+    vi.stubGlobal("devicePixelRatio", 1);
+    const { container } = render(<ChartView {...base()} />);
+    const canvas = container.querySelector("canvas") as HTMLCanvasElement;
+    expect(canvas.width).toBe(SIZE.width);
+    vi.stubGlobal("devicePixelRatio", 2);
+    act(() => fire());
+    expect(canvas.width).toBe(SIZE.width * 2);
   });
 
   describe("legend", () => {

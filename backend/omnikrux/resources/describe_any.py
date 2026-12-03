@@ -117,6 +117,25 @@ def match_labels(obj: dict) -> str | None:
     return ",".join(f"{k}={v}" for k, v in labels.items())
 
 
+def full_selector(obj: dict) -> str | None:
+    """The object's `spec.selector` as a label selector, matchExpressions included; None when it
+    selects nothing in particular (so no list should be read for it)."""
+    selector = (obj.get("spec") or {}).get("selector") or {}
+    labels = selector.get("matchLabels")
+    parts = [f"{k}={v}" for k, v in labels.items()] if isinstance(labels, dict) else []
+    for expr in selector.get("matchExpressions") or []:
+        key, op, values = expr.get("key"), expr.get("operator"), expr.get("values") or []
+        if not key:
+            continue
+        if op in ("In", "NotIn") and values:
+            parts.append(f"{key} {op.lower()} ({','.join(map(str, values))})")
+        elif op == "Exists":
+            parts.append(key)
+        elif op == "DoesNotExist":
+            parts.append(f"!{key}")
+    return ",".join(parts) or None
+
+
 def related_lists(spec: KindSpec, obj: dict) -> list[RelatedList]:
     """The lists `describe_resource` needs for this object, read through the same client.
     Label selectors only narrow what is read: ownership is checked on what comes back."""
@@ -124,8 +143,10 @@ def related_lists(spec: KindSpec, obj: dict) -> list[RelatedList]:
     namespace, name = md.get("namespace") or "", md.get("name") or ""
     resource = _resource(spec)
     if resource in WORKLOADS:
-        selector = match_labels(obj)
-        params = (("labelSelector", selector),) if selector else ()
+        selector = full_selector(obj)
+        if selector is None:  # never every pod of the namespace for an object that selects none
+            return []
+        params = (("labelSelector", selector),)
         keys = (REPLICASETS, PODS) if resource == ("apps", "deployments") else (PODS,)
         paths = {
             REPLICASETS: f"/apis/apps/v1/namespaces/{namespace}/replicasets",

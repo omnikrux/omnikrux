@@ -190,6 +190,7 @@ export function CommandPalette({
       e.preventDefault();
       if (ordered.length > 0) setActive((at + (e.key === "ArrowDown" ? 1 : ordered.length - 1)) % ordered.length);
     } else if (e.key === "Enter") {
+      if (e.nativeEvent.isComposing) return; // Enter confirms an IME composition, it is not "run"
       e.preventDefault();
       run(ordered[at]);
     } else if (e.key === "Tab") {

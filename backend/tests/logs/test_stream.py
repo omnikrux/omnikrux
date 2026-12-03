@@ -440,3 +440,17 @@ async def test_pod_recreated_under_the_same_name_is_replaced(fake_api, connectio
         await fake_api.follow_lines.put(None)
         assert await next_item(lines) == {"marker": "Pod replaced"}
         await end_of(lines)
+
+
+async def test_cut_line_pieces_each_carry_the_timestamp(monkeypatch):
+    monkeypatch.setattr(stream_module, "MAX_LINE_BYTES", 30)
+    stamp = "2026-01-01T00:00:01.5Z"
+
+    async def chunks():
+        yield f"{stamp} ".encode() + b"x" * 70  # no newline yet: the piece is cut
+        yield b"y" * 5 + b"\nplain\n"
+
+    lines = [line async for line in iter_lines(chunks())]
+    assert len(lines) > 3 and lines[-1] == "plain"
+    assert all(line.startswith(stamp + " ") for line in lines[1:-1])  # the first is cut at 30 bytes
+    assert lines[0].startswith(stamp)

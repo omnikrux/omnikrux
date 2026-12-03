@@ -8,6 +8,7 @@ picks one; a pod forward whose pod is gone says so and leaves the listener for t
 """
 
 import asyncio
+import errno
 import logging
 import secrets
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ from omnikrux.clusters.registry import ClusterInfo
 from omnikrux.kube.connections import ClusterConnections, kube_error_message
 from omnikrux.kube.http import KUBE_ERRORS, read_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT, pod_missing_message, read_pod
+from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.portforward.channel import ForwardError, PortForwardChannel
 from omnikrux.resources.kinds import object_name_problem
 
@@ -58,6 +60,10 @@ CHUNK = 32 * 1024  # bytes read from a local connection at a time
 # relayed until nothing has come back for this long.
 IDLE_AFTER_EOF_SECONDS = 5.0
 CLOSE_SECONDS = 5.0  # for a stopped forward's connections to close
+MAX_CONNECTIONS = 32  # open connections per forward; more are closed at once
+RESOLVE_CACHE_SECONDS = 5.0  # a service forward looks for its pod again after this long
+# Windows says "access denied" (EACCES) or WSAEADDRINUSE for a port someone else holds.
+IN_USE = {errno.EADDRINUSE, errno.EACCES, 10048, 10013}
 
 
 def forward_address(bind: str, port: int) -> str:
@@ -130,6 +136,7 @@ class Forward:
     message: str | None = None
     tasks: set[asyncio.Task] = field(default_factory=set)
     stopping: bool = False
+    resolved: tuple[float, "Target"] | None = None  # a service's pod, and when it was found
 
     def fail(self, message: str) -> None:
         self.state, self.message = "error", message
@@ -219,6 +226,7 @@ class PortForwardManager:
         self._ports = ports
         self._bind = bind
         self._forwards: dict[str, Forward] = {}
+        self._pending: dict[str, Forward] = {}  # started but not yet audited and listed
         self._lock = asyncio.Lock()  # one start at a time picks a port
         self._closed = False
 
@@ -230,6 +238,14 @@ class PortForwardManager:
     def bind(self) -> str:
         return self._bind
 
+    async def _cluster(self, cluster_id: str) -> ClusterInfo:
+        try:
+            return await self._registry.get(cluster_id)
+        except KeyError as exc:
+            raise ForwardRefused(404, "Unknown cluster") from exc
+        except ClusterUnavailable as exc:
+            raise ForwardRefused(503, exc.message) from exc
+
     async def start(self, req: ForwardIn, actor: str) -> ForwardOut:
         """Listen on the lowest free port and forward every connection to the pod's (or a ready
         service pod's) port. Raises NotAllowed, or ForwardRefused with a status and words."""
@@ -239,10 +255,7 @@ class PortForwardManager:
         await authz.authorize(
             actor, "port_forward", req.cluster_id, req.namespace, kind_key, req.name
         )
-        try:
-            cluster = await self._registry.get(req.cluster_id)
-        except KeyError as exc:
-            raise ForwardRefused(404, "Unknown cluster") from exc
+        cluster = await self._cluster(req.cluster_id)
         target = await self._resolve(req)
         forward = Forward(
             id=secrets.token_urlsafe(9),
@@ -252,41 +265,57 @@ class PortForwardManager:
             pod=target.pod,
             bind=self._bind,
         )
-        async with self._lock:  # stop_cluster and close sweep under it too: none slips by
+        # The lock only guards choosing the port and the final insert. The hub calls (cluster
+        # lookup, audit) run outside it, so a slow hub does not hold up other starts;
+        # stop_cluster and close mark a start still in flight as stopping, and it ends there.
+        async with self._lock:
             if self._closed:
                 raise ForwardRefused(503, "The console is stopping.")
-            try:
-                await self._registry.get(req.cluster_id)  # not removed meanwhile
-            except KeyError as exc:
-                raise ForwardRefused(404, "Unknown cluster") from exc
             server = await self._listen(forward)
-            details: dict = {"remote_port": req.port, "local_port": forward.local_port}
-            if req.kind == "service":
-                details["pod"] = target.pod
-            entry = AuditEntry(
-                actor=actor,
-                action="port_forward",
-                cluster_id=req.cluster_id,
-                namespace=req.namespace,
-                kind=kind_key,
-                name=req.name,
-                details=details,
-            )
-            try:
-                forward.audit_id = await self._audit.begin(entry)
-                await server.start_serving()
-            except AuditUnavailable as exc:
-                server.close()  # nothing was accepted yet
-                raise ForwardRefused(503, no_audit_message(exc)) from exc
-            except BaseException:  # cancelled: the request or the console is stopping
-                server.close()
-                if forward.audit_id:
-                    await finish_even_if_cancelled(
-                        self._audit.finish(forward.audit_id, "failed", "The forward didn't start.")
-                    )
-                raise
-            forward.server = server
-            self._forwards[forward.id] = forward
+            self._pending[forward.id] = forward
+        details: dict = {"remote_port": req.port, "local_port": forward.local_port}
+        if req.kind == "service":
+            details["pod"] = target.pod
+        entry = AuditEntry(
+            actor=actor,
+            action="port_forward",
+            cluster_id=req.cluster_id,
+            namespace=req.namespace,
+            kind=kind_key,
+            name=req.name,
+            details=details,
+        )
+        try:
+            await self._cluster(req.cluster_id)  # not removed meanwhile
+            forward.audit_id = await self._audit.begin(entry)
+            await server.start_serving()
+        except AuditUnavailable as exc:
+            server.close()  # nothing was accepted yet
+            self._pending.pop(forward.id, None)
+            raise ForwardRefused(503, no_audit_message(exc)) from exc
+        except BaseException:  # refused, or cancelled: the request or the console is stopping
+            server.close()
+            self._pending.pop(forward.id, None)
+            if forward.audit_id:
+                await finish_even_if_cancelled(
+                    self._audit.finish(forward.audit_id, "failed", "The forward didn't start.")
+                )
+            raise
+        forward.server = server
+        try:
+            async with self._lock:
+                self._pending.pop(forward.id, None)
+                aborted = forward.stopping or self._closed
+                if not aborted:
+                    self._forwards[forward.id] = forward
+        except BaseException:  # cancelled while waiting: close the listener, finish the audit
+            await finish_even_if_cancelled(self._end(forward, "The request was cancelled."))
+            raise
+        if aborted:  # the cluster was removed or the console stopped meanwhile
+            await finish_even_if_cancelled(self._end(forward, CLUSTER_REMOVED))
+            if self._closed:
+                raise ForwardRefused(503, "OmniKrux is stopping.")
+            raise ForwardRefused(404, "Unknown cluster")
         log.info(
             "port-forward %s started: %s:%d -> cluster=%s %s %s/%s port %d",
             forward.id,
@@ -319,6 +348,9 @@ class PortForwardManager:
         async with self._lock:
             ending = [f for f in self._forwards.values() if f.req.cluster_id == cluster_id]
             self._drop(ending)
+            for f in self._pending.values():
+                if f.req.cluster_id == cluster_id:
+                    f.stopping = True
         await self._end_all(ending, CLUSTER_REMOVED)
 
     async def close(self) -> None:
@@ -327,6 +359,8 @@ class PortForwardManager:
         async with self._lock:
             ending = list(self._forwards.values())
             self._drop(ending)
+            for f in self._pending.values():
+                f.stopping = True
         await self._end_all(ending, CONSOLE_STOPPED)
 
     def _drop(self, forwards: list[Forward]) -> None:
@@ -366,7 +400,7 @@ class PortForwardManager:
 
     async def _listen(self, forward: Forward) -> asyncio.Server:
         """Bind the lowest free port (not yet accepting); ForwardRefused 409 when none is."""
-        taken = {f.local_port for f in self._forwards.values()}
+        taken = {f.local_port for f in (*self._forwards.values(), *self._pending.values())}
         for port in self._ports:
             if port in taken:
                 continue
@@ -374,7 +408,11 @@ class PortForwardManager:
                 server = await asyncio.start_server(
                     partial(self._connection, forward), self._bind, port, start_serving=False
                 )
-            except OSError as exc:  # another program has it
+            except OSError as exc:
+                if exc.errno not in IN_USE:  # a bad bind address, not a busy port
+                    raise ForwardRefused(
+                        500, f"Could not listen on {self._bind}: {exc.strerror or exc}"
+                    ) from exc
                 log.info("port-forward port %d is in use (%s)", port, exc.strerror or exc)
                 continue
             forward.local_port = port
@@ -447,6 +485,12 @@ class PortForwardManager:
         if forward.stopping:
             writer.close()
             return
+        if len(forward.tasks) >= MAX_CONNECTIONS:
+            log.warning(
+                "port-forward %s: over %d connections, closing one", forward.id, MAX_CONNECTIONS
+            )
+            writer.close()
+            return
         task = asyncio.current_task()
         forward.tasks.add(task)
         try:
@@ -466,7 +510,13 @@ class PortForwardManager:
             target = Target(req.name, req.port)
         else:
             try:
-                target = await self._resolve(req)
+                loop = asyncio.get_running_loop()
+                cached = forward.resolved
+                if cached is not None and loop.time() - cached[0] < RESOLVE_CACHE_SECONDS:
+                    target = cached[1]
+                else:
+                    target = await self._resolve(req)
+                    forward.resolved = (loop.time(), target)
             except ForwardRefused as exc:
                 if exc.gone:
                     forward.fail(SERVICE_GONE.format(name=req.name))
@@ -482,6 +532,7 @@ class PortForwardManager:
             forward.fail(CLUSTER_GONE_NOW)
             return
         except Exception as exc:  # noqa: BLE001 (refused, unreachable: said in words)
+            forward.resolved = None  # look for a pod again on the next connection
             if isinstance(exc, ApiException) and exc.status == 404:
                 forward.fail(POD_GONE.format(name=target.pod))
             else:

@@ -405,3 +405,24 @@ async def test_forget_calls_on_forget_for_each_forgotten_cluster(fake_registry_t
     await hub.clusters_changed()
     assert forgotten == ["good", "bad"]
     await hub.close()
+
+
+async def test_a_subscriber_that_never_reads_is_cut_off_instead_of_queueing(monkeypatch):
+    import asyncio
+
+    from omnikrux.watch import hub as hub_module
+    from omnikrux.watch.cache import WatchCache
+
+    monkeypatch.setattr(hub_module, "MAX_BACKLOG", 50)
+    cache = WatchCache("cl", lambda: None)  # never started: messages are pushed by hand
+    q = cache.subscribe()
+    sub = hub_module.Subscription(None, "pods", {("cl", "pods"): q})  # type: ignore[arg-type]
+    for i in range(10_000):
+        cache._broadcast({"type": "upsert", "cluster_id": "cl", "row": {"uid": "a", "n": i}})
+        if i % 100 == 0:
+            await asyncio.sleep(0)
+    await asyncio.sleep(0.05)
+    assert sub.overflowed.is_set()
+    assert sub._out.qsize() <= 51 and q.qsize() == 0
+    for task in sub._tasks.values():
+        task.cancel()

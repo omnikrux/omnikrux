@@ -7,8 +7,9 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, aclosing
 from datetime import UTC, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket
+from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
 from fastapi.responses import StreamingResponse
 from kubernetes_asyncio.client import ApiClient, CoreV1Api
 from kubernetes_asyncio.client.exceptions import ApiException
@@ -42,7 +43,14 @@ router = APIRouter()
 QUEUE_LIMIT = 10_000  # entries waiting for a slow client; beyond this the oldest are dropped
 MAX_SELECTOR_PODS = 20  # pods one selector session streams at once
 BATCH_MAX = 500  # entries per `lines` message
+BYTE_LIMIT = 8 << 20  # text bytes a slow client may leave waiting; beyond this the oldest go
+BATCH_BYTES = 1 << 20  # a `lines` message is cut once its text passes this
+MAX_TAIL_LINES = 10_000  # lines read per pod before the live part starts
 FLUSH_SECONDS = 0.1  # the longest an entry waits for company before it is sent
+
+
+def _size(item: LogLine | Marker) -> int:
+    return len(item.get("text") or "")  # type: ignore[union-attr]
 
 
 class LineBuffer:
@@ -55,6 +63,7 @@ class LineBuffer:
         self.limit = limit
         self._wake = asyncio.Event()
         self.dropped = 0
+        self.size = 0  # text bytes waiting
         self.first_at = 0.0  # loop time the oldest unsent entry arrived
         self.finished = False
         self.error: str | None = None
@@ -66,18 +75,33 @@ class LineBuffer:
         if not self._items:
             self.first_at = asyncio.get_running_loop().time()
         elif len(self._items) >= self.limit:
-            for i, old in enumerate(self._items):
-                if "marker" not in old:
-                    del self._items[i]  # almost always i == 0
-                    break
-            else:  # nothing but markers: drop the oldest of them
-                self._items.popleft()
-            self.dropped += 1
+            self._drop_oldest()
         self._items.append(item)
+        self.size += _size(item)
+        while self.size > BYTE_LIMIT and len(self._items) > 1:  # few lines, but huge ones
+            self._drop_oldest()
         self._wake.set()
 
-    def take(self, n: int) -> list[LogLine | Marker]:
-        return [self._items.popleft() for _ in range(min(n, len(self._items)))]
+    def _drop_oldest(self) -> None:
+        for i, old in enumerate(self._items):
+            if "marker" not in old:
+                del self._items[i]  # almost always i == 0
+                break
+        else:  # nothing but markers: drop the oldest of them
+            old = self._items.popleft()
+        self.size -= _size(old)
+        self.dropped += 1
+
+    def take(self, n: int, max_bytes: int = BATCH_BYTES) -> list[LogLine | Marker]:
+        """Up to `n` entries, stopping once their text passes `max_bytes` (one is always taken)."""
+        out: list[LogLine | Marker] = []
+        total = 0
+        while self._items and len(out) < n and (not out or total < max_bytes):
+            item = self._items.popleft()
+            total += _size(item)
+            out.append(item)
+        self.size -= total
+        return out
 
     def finish(self, error: str | None = None) -> None:
         """No more entries: the sender drains what is left and stops."""
@@ -237,10 +261,14 @@ def merge_backlog(tails: list[list[LogLine]]) -> list[LogLine]:
     return [line for _, line in keyed]
 
 
+TAIL_BYTES = BYTE_LIMIT // 4  # per pod: many pods with huge lines must not fill memory
+
+
 async def _read_tail(stream: LogStream, pod: str) -> tuple[list[LogLine], ResumePoint, str | None]:
     """One pod's tail, not followed: its lines, where they got to, and why it failed (if it did,
     in words that name the pod)."""
     lines: list[LogLine] = []
+    size = 0
     position = ResumePoint()
     try:
         async with aclosing(stream.lines()) as items:
@@ -248,6 +276,9 @@ async def _read_tail(stream: LogStream, pod: str) -> tuple[list[LogLine], Resume
                 if "marker" not in item:
                     position.sent(item["ts"])
                     lines.append(item)  # type: ignore[arg-type]
+                    size += len(item["text"])
+                    while size > TAIL_BYTES and len(lines) > 1:  # keep the newest lines
+                        size -= len(lines.pop(0)["text"])
     except LogStreamError as exc:
         return lines, position, f"{pod}: {exc.message}"
     return lines, position, None
@@ -257,7 +288,7 @@ async def _put_backlog(buffer: LineBuffer, backlog: list[LogLine]) -> None:
     """The merged backlog into the buffer, a batch at a time: a slow client holds it back
     instead of losing its oldest lines."""
     for start in range(0, len(backlog), BATCH_MAX):
-        while len(buffer) > buffer.limit - BATCH_MAX:
+        while len(buffer) > buffer.limit - BATCH_MAX or buffer.size > BYTE_LIMIT // 2:
             await asyncio.sleep(FLUSH_SECONDS / 10)
         for line in backlog[start : start + BATCH_MAX]:
             buffer.put(line)
@@ -354,8 +385,9 @@ async def logs(
     previous: bool = False,
     follow: bool = True,
     since_time: str | None = None,
-    tail_lines: int = 1000,
+    tail_lines: Annotated[int, Query(ge=0, le=100_000)] = 1000,
 ) -> None:
+    tail_lines = min(tail_lines, MAX_TAIL_LINES)  # per pod: a selector holds up to 20 of them
     if is_cross_origin(websocket):
         await websocket.close(code=4403, reason="Cross-origin request refused")  # HTTP 403
         return
@@ -495,11 +527,18 @@ async def download(
 ) -> StreamingResponse:
     """The container's whole log as raw text (no timestamps), not followed."""
     connections: ClusterConnections = request.app.state.connections
+    sessions: StreamSessions = request.app.state.streams
+    try:
+        session = await sessions.register(cluster_id)  # a removed cluster ends the download
+    except StreamStopped as exc:
+        raise HTTPException(status_code=503, detail=exc.message) from exc
     try:
         api = await connections.open_api(cluster_id)
     except KeyError as exc:
+        sessions.release(session)
         raise HTTPException(status_code=404, detail="Unknown cluster") from exc
     except Exception as exc:  # e.g. a missing exec plugin, said in words
+        sessions.release(session)
         detail = kube_error_message(exc, f"read logs for pod {namespace}/{name}")
         raise HTTPException(status_code=502, detail=detail) from exc
     try:
@@ -513,6 +552,7 @@ async def download(
             container = names[0]
         resp = await open_log(api, namespace, name, container, previous=previous)
     except BaseException as exc:
+        sessions.release(session)
         await api.close()
         if isinstance(exc, KUBE_ERRORS):
             code = exc.status if isinstance(exc, ApiException) else None
@@ -522,10 +562,15 @@ async def download(
         raise
 
     async def body():
-        async for chunk in resp.content.iter_any():
-            yield chunk
+        try:
+            while chunk := await session.run(resp.content.readany()):
+                yield chunk
+        except StreamStopped as exc:
+            # Abort the response: a cut file must not look like a finished download.
+            raise RuntimeError("The log download was stopped.") from exc
 
     async def release() -> None:
+        sessions.release(session)
         resp.close()
         await api.close()
 

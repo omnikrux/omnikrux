@@ -40,7 +40,6 @@ async def begin(store: InstallStore, cluster="c1", job="j1", **over):
         "namespace": "monitoring",
         "components": ("metrics", "logs"),
         "settings": InstallSettings(),
-        "charts": CHARTS,
     }
     args.update(over)
     return await store.begin(
@@ -48,7 +47,6 @@ async def begin(store: InstallStore, cluster="c1", job="j1", **over):
         args["namespace"],
         args["components"],
         args["settings"],
-        args["charts"],
         job_id=job,
         project_id="p1",
     )
@@ -57,7 +55,7 @@ async def begin(store: InstallStore, cluster="c1", job="j1", **over):
 async def test_one_record_per_cluster_and_busy(installs):
     first = await begin(installs, job="j1")
     assert first.state == "installing" and first.components == ("metrics", "logs")
-    assert first.settings == InstallSettings() and dict(first.charts) == CHARTS
+    assert first.settings == InstallSettings() and dict(first.charts) == {}
     with pytest.raises(InstallBusy) as busy:
         await begin(installs, job="j2")
     assert busy.value.state == "installing"

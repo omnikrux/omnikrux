@@ -129,6 +129,7 @@ export function SessionTabs({
   // they are someone else's (Alt+Left and Alt+Right are history).
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!(e.target as HTMLElement).closest('[role="tab"]')) return; // the close buttons and the menu keep their keys
     const at = sessions.findIndex((x) => x.id === focused);
     if (at < 0) return;
     let next = -1;
@@ -183,6 +184,7 @@ export function SessionTabs({
               <button
                 type="button"
                 className={s.x}
+                tabIndex={-1}
                 aria-label={`Close ${KIND_LABEL[x.kind].toLowerCase()} ${where}`}
                 title={closeTitle}
                 aria-keyshortcuts={closeKeys}

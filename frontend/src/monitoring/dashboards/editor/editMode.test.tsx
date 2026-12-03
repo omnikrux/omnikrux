@@ -7,8 +7,14 @@ import { renderMonitoringApp, tabsWith } from "../../test/renderMonitoringApp";
 import type { DashboardSpec } from "../schema";
 import { editSessions } from "./useDashboardEditor";
 import { writeDraft } from "../drafts/draftStore";
+import { placePanel } from "../layout";
 
 // The chart chunk as a stub.
+vi.mock("../layout", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../layout")>();
+  return { ...real, placePanel: vi.fn(real.placePanel) };
+});
+
 vi.mock("../../charts", async () => {
   const { createElement } = await import("react");
   return { default: ({ data }: { data: { series: unknown[] } }) => createElement("span", null, `chart ${data.series.length}`) };
@@ -367,6 +373,26 @@ describe("Edit mode", () => {
     expect(tile("Requests").getAttribute("aria-label")).toBe("Requests, 8 by 8, column 3, row 1");
     expect(screen.getByText("Editing")).toBeTruthy();
     expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Save dashboard" }));
+  });
+
+  it("moving the pointer inside one grid cell places the panels once", async () => {
+    await editing();
+    vi.spyOn(panels(), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 950, 400));
+    const handle = within(tile("Requests")).getByRole("button", { name: "Move Requests" });
+    const point = (type: string, clientX: number, clientY: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      fireEvent(handle, event);
+    };
+    point("pointerdown", 100, 100);
+    vi.mocked(placePanel).mockClear();
+    point("pointermove", 182, 104);
+    point("pointermove", 183, 105);
+    point("pointermove", 184, 104);
+    expect(vi.mocked(placePanel)).toHaveBeenCalledTimes(1);
+    point("pointermove", 230, 104);
+    expect(vi.mocked(placePanel)).toHaveBeenCalledTimes(2);
+    point("pointerup", 230, 104);
   });
 
   it("entering edit mode from the JSON tab puts the keyboard on Save dashboard", async () => {

@@ -1015,3 +1015,40 @@ async def test_update_with_no_new_version_says_so(
     )
     changed = await update_preview(http, did)
     assert changed["no_new_version"] is False
+
+
+async def test_a_stored_choice_is_not_reused_for_another_upstream_source(
+    monitoring_app, two_projects_on_one_source
+):
+    """`src-1` is a position: when the file's `src-1` is another source than at import, the
+    stored choice is not applied and the reference is listed as new."""
+    http, app = monitoring_app
+    pair = two_projects_on_one_source
+    first = await create(http, "project", pair.a, board("Requests", pair.source_id))
+    out = (await http.post(f"{API}/export", json={"kind": "dashboard", "id": first["id"]})).json()
+    did = await from_file_text(http, pair.b, json.dumps(out["export"]))
+    stored = (await app.state.monitoring.origins.get(did)).mapping["src-1"]
+    assert stored.fingerprint
+    # Same file: the stored choice holds and nothing is listed as new.
+    same = await update_preview(http, did, {"input": text_input(json.dumps(out["export"]))})
+    assert same["new_sources"] == []
+    # The entry under `src-1` is now another upstream source.
+    out["export"]["sources"][0]["name"] = "Another Prometheus"
+    swapped = await update_preview(http, did, {"input": text_input(json.dumps(out["export"]))})
+    assert [s["key"] for s in swapped["new_sources"]] == ["src-1"]
+
+
+async def test_nothing_changed_still_keeps_the_new_source_version(
+    monitoring_app, linked_project, fake_grafana_auth
+):
+    http, _ = monitoring_app
+    raw = with_last_reducer(load("gridpos_v22_inputs"))
+    did, _ = await from_grafana(http, fake_grafana_auth, linked_project.project_id, raw)
+    fake_grafana_auth.dashboards["api-lat"] = grafana_entry(upstream(raw, raw["version"] + 1))
+    p = await update_preview(http, did)
+    assert p["same"] is True and p["no_new_version"] is False
+    await applied(http, did, p)
+    assert len(await versions(http, did)) == 1
+    after = await update_preview(http, did)
+    assert after["previous_source_version"] == raw["version"] + 1
+    assert after["no_new_version"] is True

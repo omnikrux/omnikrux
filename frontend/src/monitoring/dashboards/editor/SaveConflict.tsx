@@ -1,7 +1,7 @@
 // A save refused because another save landed first (409): a bar under the header says so, and
 // Review differences compares the saved version with the draft before anything is overwritten.
 // The draft is never dropped here.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { failure } from "../../../api/http";
 import { DialogShell } from "../../../features/dock/ConfirmDialog";
 import type { DashboardOut, DashboardRequestError } from "../api";
@@ -55,6 +55,8 @@ function ReviewDialog({ version, saved, draft, saving, error, restoreFocusTo, on
   const keep = useRef<HTMLButtonElement>(null);
   const theirs = saved && saved.version >= version ? saved : null;
   const n = theirs?.version ?? version;
+  const theirsSpec = theirs?.spec;
+  const [before, after] = useMemo(() => [theirsSpec ? dashboardJson(theirsSpec) : "", dashboardJson(draft)], [theirsSpec, draft]);
   // The keyboard starts on Keep editing, never on Save over it (an Enter must not overwrite the
   // other save), and returns there from a save that didn't go through. Ctrl+Enter still saves over.
   useEffect(() => { if (!saving) keep.current?.focus(); }, [saving]);
@@ -64,7 +66,7 @@ function ReviewDialog({ version, saved, draft, saving, error, restoreFocusTo, on
       restoreFocusTo={restoreFocusTo} labelledBy={`${id}-t`} className={s.review}>
       <h2 id={`${id}-t`} className={s.dialogTitle}>Saved version {n} and your draft</h2>
       {theirs
-        ? <JsonDiff before={dashboardJson(theirs.spec)} after={dashboardJson(draft)} beforeLabel={`Saved version ${n}`} afterLabel="Your draft" />
+        ? <JsonDiff before={before} after={after} beforeLabel={`Saved version ${n}`} afterLabel="Your draft" />
         : <p className={s.reviewNote} role="status">Loading the saved version…</p>}
       {error && <p className={s.dialogError} role="alert">{failure(error, "save again")}</p>}
       <div className={s.dialogActions}>

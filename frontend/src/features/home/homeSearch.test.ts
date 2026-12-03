@@ -61,3 +61,12 @@ it("uses the palette match tiers with normalized queries and stable ties", () =>
   const results = searchHome("web", { clusters: [{ ...cluster, name: "web-api" }, { ...cluster, name: "w-e-b" }, { ...cluster, name: "web" }], kinds: [], pods: [], pinned: [] });
   expect(results.map(r => r.group === "Clusters" && r.cluster.name)).toEqual(["web", "web-api", "w-e-b"]);
 });
+
+it("answers within a budget on a large fleet and returns at most eight pods", () => {
+  const rows = Array.from({ length: 20_000 }, (_, i) => ({ ...row, uid: `u${i}`, name: `web-${i}-abc` }));
+  const pods = [{ ...territory, rows }];
+  const t0 = performance.now();
+  const found = searchHome("web-1", { clusters: [], kinds: [], pods, pinned: [] }).filter(r => r.group === "Pods");
+  expect(found.length).toBe(8);
+  expect(performance.now() - t0).toBeLessThan(500);
+});

@@ -10,7 +10,7 @@ import { OwnerDashboards } from "../dashboards/OwnerDashboards";
 import { DeleteReviewDialog } from "../DeleteReviewDialog";
 import { EditableName } from "../EditableName";
 import { escapeCloses } from "../focus";
-import { projectDot, stateOf } from "../home/ProjectCard";
+import { ageNote, projectDot, stateOf } from "../home/ProjectCard";
 import type { MonitoringPageProps } from "../MonitoringApp";
 import { MONITORING_HOME, type MonitoringView } from "../shell/tabState";
 import { ExportButton, ImportButton } from "../transfer/ExportButton";
@@ -18,8 +18,10 @@ import { toldApart } from "../projects/ProjectDeleteReview";
 import { ProjectPicker } from "./GroupForm";
 import s from "./GroupPage.module.css";
 
-/** A member's health: down when any of its sources is down, up when all are up, else unknown. */
+/** A member's health: down when any of its sources is down, up when all are up, else unknown. A reading gone stale is never shown as current. */
 function memberHealth(p: ProjectOut, health: Record<string, HealthOut> | undefined): "up" | "down" | "unknown" {
+  const now = Date.now();
+  if (p.links.some((l) => ageNote(health?.[l.source_id]?.checked_at ?? null, now) !== null)) return "unknown";
   const states = p.links.map((l) => stateOf(health?.[l.source_id]));
   if (states.includes("down")) return "down";
   return states.length > 0 && states.every((x) => x === "up") ? "up" : "unknown";
@@ -70,7 +72,7 @@ function EditProjects({ group, onDone }: { group: GroupOut; onDone(): void }) {
 
 const STALE_REVIEW = "Something changed since the review. Review it again.";
 
-export default function GroupPage({ view, tabId, nav, openInNewTab }: MonitoringPageProps) {
+export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted }: MonitoringPageProps) {
   const id = view.page === "group" ? view.id : "";
   const client = useQueryClient();
   const groups = useGroups();
@@ -148,7 +150,9 @@ export default function GroupPage({ view, tabId, nav, openInNewTab }: Monitoring
     setError(null);
     try {
       await deleteGroup(group.id, review.token);
-      nav.navigate(MONITORING_HOME, "replace");
+      // Joins a Home tab that is open already, as a deleted project does.
+      if (leaveDeleted) leaveDeleted();
+      else nav.navigate(MONITORING_HOME, "replace");
       void invalidateMonitoring(client);
     } catch (err) {
       setBusy(false);

@@ -196,6 +196,8 @@ export type WatchMessage =
       cluster_id: string;
       state: "syncing" | "ready" | "error" | "absent";
       message: string | null;
+      /** Set when the server keeps only this many of the newest rows (Events). */
+      capped?: number;
     }
   | { type: "snapshot"; cluster_id: string; rows: ResourceRow[]; part: number; last: boolean }
   | { type: "upsert"; cluster_id: string; row: ResourceRow }

@@ -1,6 +1,7 @@
 """A CRD's additionalPrinterColumns as table columns: the JSONPath subset those use, and a row
 builder. Anything outside the subset shows "—" rather than guessing."""
 
+import functools
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -48,9 +49,9 @@ _TOKEN = re.compile(
 )
 
 
-def json_path(obj: dict, expr: str) -> list | None:
-    """The values at `expr` (`.a.b`, `.a[0]`, `.a[*].b`, `.a[?(@.k=="v")].b`); [] when nothing is
-    there, None when the expression is outside that subset."""
+@functools.lru_cache(maxsize=512)
+def _steps(expr: str) -> tuple[tuple[str, Any], ...] | None:
+    """The tokens of a path, read once per path and not once per row."""
     expr = expr.strip()
     if not expr.startswith(".") or expr == ".":
         return None
@@ -70,6 +71,14 @@ def json_path(obj: dict, expr: str) -> list | None:
         else:
             value = match["dq"] if match["dq"] is not None else match["sq"]
             steps.append(("filter", (match["fkey"], value)))
+    return tuple(steps)
+
+
+def json_path(obj: dict, expr: str) -> list | None:
+    """The values at `expr` (`.a.b`, `.a[0]`, `.a[*].b`, `.a[?(@.k=="v")].b`); [] when nothing is
+    there, None when the expression is outside that subset."""
+    if (steps := _steps(expr)) is None:
+        return None
     current: list = [obj]
     for kind, arg in steps:
         nxt: list = []

@@ -653,6 +653,10 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
           unlinked: linked.filter((s) => s.created_by_project_id !== p.id),
         };
       };
+      if (is("GET", "projects", b, "sources", d, "unlink-review")) {
+        if (!p.links.some((l) => l.source_id === d)) return refuse(NOT_LINKED, 404);
+        return json({ dashboards: [], alert_rules: [] });
+      }
       if (is("GET", "projects", b, "delete-review")) {
         const { removed, kept, unlinked } = split();
         return json({

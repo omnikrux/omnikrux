@@ -217,7 +217,8 @@ async def test_batches_at_most_500_and_flush_100ms(app, fake_api):
     assert [len(m["lines"]) for m in out.sent] == [1, 500, 500, 100]
 
 
-async def test_slow_client_gets_dropped_marker(app, fake_api):
+async def test_slow_client_gets_dropped_marker(app, fake_api, monkeypatch):
+    monkeypatch.setattr("omnikrux.logs.api.MAX_TAIL_LINES", 100_000)
     app_, cluster_id = app
     assert QUEUE_LIMIT == 10_000
     total = 12_000
@@ -359,6 +360,15 @@ async def test_download_errors_are_plain(http, fake_api):
     assert r.status_code == 404 and r.json()["detail"] == "Unknown cluster"
 
 
+async def test_download_is_refused_while_its_cluster_is_being_removed(http, app, fake_api):
+    client, cluster_id = http
+    fake_api.pods[("demo", "crasher")] = pod()
+    async with app[0].state.streams.removing(cluster_id=cluster_id):
+        r = await client.get(f"/api/clusters/{cluster_id}/pods/demo/crasher/logs/download")
+    assert r.status_code == 503 and "removed" in r.json()["detail"]
+    assert not app[0].state.streams._sessions
+
+
 async def test_selector_caps_at_20_running_newest_first(app, fake_api):
     app_, cluster_id = app
     assert MAX_SELECTOR_PODS == 20
@@ -472,3 +482,27 @@ def test_markers_are_never_dropped():
         {"text": "e"},
     ]
     assert buffer.dropped == 3
+
+
+async def test_buffer_is_bounded_by_bytes_too_and_batches_by_bytes(monkeypatch):
+    from omnikrux.logs import api as logs_api
+
+    monkeypatch.setattr(logs_api, "BYTE_LIMIT", 1000)
+    buffer = LineBuffer()
+    for i in range(10):
+        buffer.put({"text": f"{i}" * 300})  # 3000 bytes, far under the line count
+    assert buffer.size <= 1000 and buffer.dropped >= 7
+    assert len(buffer.take(100, max_bytes=300)) == 1  # one is always taken, then the cap
+    assert buffer.size == sum(len(i["text"]) for i in buffer._items)
+
+
+def test_tail_lines_over_the_limit_is_refused(tmp_path):
+    app = create_app(Settings(data_dir=tmp_path, kubeconfig="", in_container=False))
+    with (
+        TestClient(app) as client,
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(
+            "/api/logs?cluster=c&namespace=d&pod=p&tail_lines=1000000000"
+        ) as ws,
+    ):
+        ws.receive_json()

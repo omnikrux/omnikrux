@@ -464,6 +464,19 @@ describe("Browse metrics and log streams", () => {
     expect(document.activeElement).toBe(box);
   });
 
+  it("Refresh list in logs mode gives the chips the new values", async () => {
+    const api = loki();
+    api.state.labelValues["p1|level"] = ["error", "info"];
+    const user = userEvent.setup();
+    await openExplore();
+    const box = await list();
+    await user.click(await within(box).findByRole("option", { name: "app = api" }));
+    expect(await screen.findByRole("button", { name: "level=error" })).toBeTruthy();
+    api.state.labelValues["p1|level"] = ["error", "info", "fatal"];
+    await user.click(screen.getByRole("button", { name: "Refresh list" }));
+    expect(await screen.findByRole("button", { name: "level=fatal" })).toBeTruthy();
+  });
+
   it("log streams are grouped by label", async () => {
     const api = loki();
     api.state.labelValues["p1|level"] = ["error", "info"];

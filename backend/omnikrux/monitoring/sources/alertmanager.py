@@ -18,6 +18,7 @@ from omnikrux.monitoring.sources.connector import (
     probe_failure,
 )
 from omnikrux.monitoring.sources.transport import SourceTransport, SourceUnreachable
+from omnikrux.monitoring.sources.types import SourceConfig
 
 PROBE_SECONDS = 10.0
 WHAT = "an Alertmanager"
@@ -75,6 +76,10 @@ class AlertmanagerConnector:
         return []
 
     async def alerting(
-        self, t: SourceTransport, *, cluster: ClusterProbe | None
+        self,
+        t: SourceTransport,
+        *,
+        cluster: ClusterProbe | None,
+        source: SourceConfig | None = None,
     ) -> AlertingCapability:
         return AlertingCapability(False, None, SENDS_ONLY)

@@ -18,6 +18,11 @@ SourceFor = Callable[[str, str], Awaitable[ResourceSource]]
 
 _STATE_RANK = {"error": 0, "syncing": 1, "ready": 2}
 _CLOSED = object()
+# Messages a socket may fall behind by. Past this the subscription is cut (the browser
+# reconnects and gets a fresh snapshot) instead of queueing for ever behind a stuck peer.
+MAX_BACKLOG = 5000
+# A busy cluster keeps tens of thousands of events: only the newest are listed.
+EVENTS_MAX_ROWS = 2000
 
 
 async def _wait_all(tasks: Iterable[asyncio.Task]) -> None:
@@ -54,6 +59,7 @@ class Subscription:
         self._tasks: dict[Key, asyncio.Task] = {}
         self._out: asyncio.Queue = asyncio.Queue()
         self._closed = False
+        self.overflowed = asyncio.Event()
         for key, q in queues.items():
             self._attach(key, q)
 
@@ -70,7 +76,16 @@ class Subscription:
 
     async def _forward(self, q: asyncio.Queue[dict]) -> None:
         while True:
-            self._out.put_nowait(await q.get())
+            msg = await q.get()
+            if self.overflowed.is_set():
+                continue  # keep the cache's queue empty until the socket is closed
+            if self._out.qsize() >= MAX_BACKLOG:
+                while not self._out.empty():
+                    self._out.get_nowait()
+                self.overflowed.set()
+                self._out.put_nowait(_CLOSED)
+                continue
+            self._out.put_nowait(msg)
 
     def __aiter__(self) -> "Subscription":
         return self
@@ -258,6 +273,7 @@ class WatchHub:
                 cid,
                 lambda: self._source_for(cid, kind_key),
                 describe_error=lambda exc: self._watch_error(cid, exc),
+                max_rows=EVENTS_MAX_ROWS if kind_key == "events" else None,
             )
         self._refs[key] = self._refs.get(key, 0) + 1
         return cache

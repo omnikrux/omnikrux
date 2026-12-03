@@ -115,7 +115,10 @@ class ToolsCheck:
             return self._status
         async with self._lock:
             if self._status is None:
-                self._status = await self._check()
+                got = await self._check()
+                if got.available:  # a failure (timeout, busy disk) is asked again next time
+                    self._status = got
+                return got
             return self._status
 
     def refresh(self) -> None:

@@ -2,6 +2,7 @@
 // the Only labels that Loki also has, values in double quotes through their escaping. A line's
 // tone comes from its level label when it has one, else from the words in it.
 
+import { clockText } from "../clockText";
 import { LEVEL_LABELS, type Only, UnwritableQuery, writeLogQuery } from "../build/writeQuery";
 import type { ChartLogLine } from "../dashboards/runPanel";
 
@@ -12,7 +13,9 @@ export type LineMark = { t: number; tone: LineTone };
 /** The most lines one read lists (newest first). */
 export const LINES_LIMIT = 1000;
 
-const ERROR_WORDS = /\b(?:error|err|fatal|panic|critical|crit|alert|emerg)\b/i;
+const ERROR_WORDS = /\b(?:error|err|fatal|panic|critical|crit|emerg)\b/i;
+// `err=<nil>`, `"error":null`: an error field with nothing in it is not an error.
+const EMPTY_ERROR = /\b(?:error|err)["']?\s*[=:]\s*(?:<nil>|nil|null|none|""|'')/gi;
 const WARN_WORDS = /\b(?:warn|warning)\b/i;
 
 // The names an OpenTelemetry log shipper gives a stream's namespace, Pod and container (the same
@@ -40,6 +43,7 @@ export function linkedLogSelector(only: Only, lokiLabels: string[]): string | nu
 }
 
 function toneOf(text: string): LineTone {
+  text = text.replace(EMPTY_ERROR, "");
   if (ERROR_WORDS.test(text)) return "error";
   if (WARN_WORDS.test(text)) return "warn";
   return "info";
@@ -63,12 +67,8 @@ export function logMarks(lines: ChartLogLine[]): LineMark[] {
   return lines.map((l) => ({ t: lineSeconds(l.ts), tone: lineTone(l) }));
 }
 
-const two = (n: number) => String(n).padStart(2, "0");
 /** `HH:MM:SS` in the browser's time zone, from seconds. */
-export function clockTime(seconds: number): string {
-  const d = new Date(seconds * 1000);
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
-}
+export const clockTime = (seconds: number): string => clockText(seconds * 1000);
 
 /** The labels that say where a line comes from, best first. */
 export const TAG_KEYS = ["k8s_pod_name", "pod", "k8s_container_name", "container", "service_name", "app", "job"];

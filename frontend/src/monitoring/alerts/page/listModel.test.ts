@@ -70,7 +70,7 @@ describe("listRows", () => {
     const burn = rule("r1", "ErrorBudgetBurn", production, "firing", { severity: "info" });
     const rows = listRows([burn], overviewOf([firing(burn, "info", 2), { ...firing(burn, "info", 40), project_id: "p9" }]), NOW);
     expect(rows.filter((r) => r.key.startsWith("firing:"))).toEqual([
-      { key: "firing:r1", kind: "rule", label: "ErrorBudgetBurn", ruleId: "r1", state: "firing", right: "40m", tone: "focus", dot: true },
+      { key: "firing:r1", kind: "rule", label: "ErrorBudgetBurn", ruleId: "r1", state: "firing", right: "40m", say: "firing for 40m", group: "group Production", tone: "focus", dot: true },
     ]);
   });
 

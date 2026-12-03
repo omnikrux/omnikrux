@@ -11,7 +11,7 @@ import type { MonitoringView } from "../shell/tabState";
 import type { InstallPlanOut } from "./api";
 import { InstallReviewHost } from "./InstallReviewHost";
 import ToolsPage, { POLL_IDLE_MS, POLL_RUNNING_MS } from "./ToolsPage";
-import { CONTACTS, lokiRelease, record, release, SETTINGS, status, TOOLS } from "./toolsFixtures";
+import { CONTACTS, lokiRelease, record, release, SETTINGS, status, TOOLS } from "./tools.testdata";
 
 afterEach(() => {
   cleanup();
@@ -468,5 +468,18 @@ describe("Monitoring tools, a source not yet listed", () => {
     renderPage({ seed: { install: { tools: TOOLS, status: { c1: status({ others: [found] }) } } } });
     expect(await screen.findByText("kind-install already runs Prometheus at obs/prometheus-k8s, and it is an existing source.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("a saved source");
+  });
+});
+
+describe("audit fixes", () => {
+  it("a background read does not mark the page busy", async () => {
+    const { client } = renderPage({ seed: { install: { ...AVAILABLE, status: { c1: status() } } } });
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Monitoring tools in kind-install" });
+    const section = h1.closest("section") as HTMLElement;
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(section.getAttribute("aria-busy")).toBeNull();
+    act(() => { void client.refetchQueries(); });
+    expect(client.isFetching()).toBeGreaterThan(0);
+    expect(section.getAttribute("aria-busy")).toBeNull();
   });
 });

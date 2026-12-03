@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Plan } from "../../api/types";
 import type { AlertChangeOut } from "../alerts/api";
@@ -265,6 +265,22 @@ describe("Update from source", () => {
     await user.keyboard("{Control>}{Enter}{/Control}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(applies(api).map((r) => r.body)).toEqual([{ base_version: 3, digest: "dg-1", input: given }]);
+  });
+
+  it("a slow file read that is overtaken by a second pick is dropped", async () => {
+    seed({ origins: { d1: fileOrigin() }, updatePreviews: { d1: preview({ source_label: "api-latency.json" }) } });
+    const { user, app } = await open();
+    const box = await openUpdate(user);
+    const input = app.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const slow = new File(["{}"], "old.json", { type: "application/json" });
+    let release = (_: string) => {};
+    vi.spyOn(slow, "text").mockImplementation(() => new Promise<string>((r) => { release = r; }));
+    await user.upload(input, slow);
+    await user.upload(input, new File(["{}"], "new.json", { type: "application/json" }));
+    expect(await within(box).findByText("new.json · 2 bytes")).toBeTruthy();
+    await act(async () => release("{}"));
+    expect(within(box).getByText("new.json · 2 bytes")).toBeTruthy();
+    expect(within(box).queryByText(/old\.json/)).toBeNull();
   });
 
   it("pasted JSON is checked with Ctrl+Enter", async () => {

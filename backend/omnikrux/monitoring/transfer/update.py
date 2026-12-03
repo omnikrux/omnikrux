@@ -21,6 +21,7 @@ When Grafana's alert rules weren't read this time (a dashboard imported from a G
 from its file, or rules Grafana didn't send), whether the source still has an alert is unknown,
 so each surviving panel keeps its alert as it is, in words."""
 
+import asyncio
 import copy
 import hashlib
 import json
@@ -69,6 +70,7 @@ from omnikrux.monitoring.transfer.importing import (
     contact_points_by_name,
     mapping_choices,
     read_input,
+    ref_fingerprint,
 )
 from omnikrux.monitoring.transfer.mapping import SourceRefOut, Target, apply_mapping, suggest
 from omnikrux.monitoring.transfer.origins import (
@@ -76,6 +78,7 @@ from omnikrux.monitoring.transfer.origins import (
     OriginKind,
     OriginRecord,
     OriginVia,
+    mapping_json,
 )
 from omnikrux.monitoring.transfer.types import (
     AlertDraft,
@@ -297,7 +300,7 @@ async def _read_source(
         got, context = await services.grafana_client.context(cfg, uid)
     except GrafanaError as exc:
         raise TransferError(exc.status, "grafana", exc.message) from None
-    c = convert_grafana(got.raw, context, key=uid)
+    c = await asyncio.to_thread(convert_grafana, got.raw, context, key=uid)
     version = got.version if got.version is not None else c.identity.version
     return _Source(
         replace(c, identity=Identity("grafana", uid, version)),
@@ -476,11 +479,19 @@ def _not_importable(title: str, problem) -> TransferError:
 
 
 def _stored_choice_fits(
-    choice: MappingChoice | None, kind: str, target: Target, sources: Mapping[str, SourceConfig]
+    choice: MappingChoice | None,
+    kind: str,
+    target: Target,
+    sources: Mapping[str, SourceConfig],
+    fingerprint: str,
 ) -> bool:
-    """A choice stored at import still holds: left out, the first source of the type, or a
-    source of the type the project still links."""
+    """A choice stored at import still holds: it was made for this same upstream entry, and it
+    is left out, the first source of the type, or a source of the type the project still links."""
     if choice is None:
+        return False
+    # shortcut: a choice stored before fingerprints existed ("") is trusted by key, until the
+    # next update stores one.
+    if choice.fingerprint and choice.fingerprint != fingerprint:
         return False
     if choice.leave_out or choice.source_id is None:
         return True
@@ -519,11 +530,14 @@ async def _prepare(
     new_sources: list[SourceRefOut] = []
     for ref in c.refs:
         stored = origin.mapping.get(ref.key)
-        if not _stored_choice_fits(stored, ref.type, target, configs):
+        fingerprint = ref_fingerprint(ref)
+        if not _stored_choice_fits(stored, ref.type, target, configs, fingerprint):
             suggested = suggest(ref, target, list(configs.values()), clusters)
             new_sources.append(suggested)
             stored = MappingChoice(suggested.suggestion)
-        mapping[ref.key] = given.get(ref.key, cast(MappingChoice, stored))
+        mapping[ref.key] = replace(
+            given.get(ref.key, cast(MappingChoice, stored)), fingerprint=fingerprint
+        )
 
     names = {ref.key: ref.name for ref in c.refs}
     mapped, map_items = apply_mapping(c.doc, mapping, owner_kind=target.kind, titles=names)
@@ -655,7 +669,25 @@ async def update_from_source(id: str, request: Request) -> DashboardOut:
         # The source is as reviewed, but what it makes here isn't: a contact point, a source
         # choice or a suggestion changed meanwhile.
         raise transfer_error(TransferError(409, "changed", CHANGED.format(title=record.title)))
+    source_version = u.source_version if origin.kind == "grafana" else origin.grafana_version
     if u.same:
+        # No new dashboard version, but the origin keeps the source as it is now, so the next
+        # review does not offer the same version bump again. Versions stay as they were.
+        kept = (origin.digest, origin.grafana_version, mapping_json(origin.mapping), origin.panels)
+        if kept != (u.source_digest, source_version, mapping_json(u.mapping), u.panels):
+            await services.origins.mark_updated(
+                record.id,
+                version=(
+                    origin.updated_version
+                    if origin.updated_version is not None
+                    else origin.imported_version
+                ),
+                digest=u.source_digest,
+                grafana_version=source_version,
+                mapping=u.mapping,
+                now=now(),
+                panels=u.panels,
+            )
         return dashboard_out(record, owner.name)
     base = record.version
     details = {
@@ -664,7 +696,6 @@ async def update_from_source(id: str, request: Request) -> DashboardOut:
         "previous_version": base,
         "skipped": len(u.skipped),
     } | alert_changes(record.spec, u.doc)
-    source_version = u.source_version if origin.kind == "grafana" else origin.grafana_version
 
     async def along(session: AsyncSession, saved: DashboardRecord) -> None:
         await services.origins.mark_updated(

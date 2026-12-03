@@ -328,3 +328,53 @@ describe("Dashboard variables", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "CPU in api" })).toBeTruthy();
   });
 });
+
+describe("Variable defaults and refresh (CA-96, CA-230)", () => {
+  const multiDoc = (over: Parameters<typeof variable>[2]) =>
+    spec("Pods", [panel("p-1", "Restarts", 'up{namespace=~"$ns"}')], [variable("ns", "Namespace", { multi: true, default: [], ...over })]);
+  const open = (doc: ReturnType<typeof multiDoc>) => {
+    const api = installFakeMonitoringApi({
+      projects: [linkedProject("p1", "Shop", "s1")],
+      dashboards: { d1: seedDashboard("d1", SHOP, doc) },
+      labelValues: { "p1|ns": ["api", "web"] },
+      queryAnswers: { 'up{namespace=~"api"}': ok },
+    }, fallback);
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    return api;
+  };
+
+  it("a multi variable with no default starts on its first value, never on a hidden match-all", async () => {
+    const api = open(multiDoc({}));
+    expect(await screen.findByRole("button", { name: "Namespace: api" })).toBeTruthy();
+    await waitFor(() => expect(batches(api).length).toBe(1));
+    expect(batches(api)[0][0].query).toBe('up{namespace=~"api"}');
+  });
+
+  it("a multi variable with All allowed and no default starts on All", async () => {
+    open(multiDoc({ includeAll: true }));
+    expect(await screen.findByRole("button", { name: "Namespace: All" })).toBeTruthy();
+  });
+
+  it("auto-refresh reads the variable's values again on a slower cadence than panels", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      const api = installFakeMonitoringApi({
+        projects: [linkedProject("p1", "Shop", "s1")],
+        dashboards: { d1: seedDashboard("d1", SHOP, multiDoc({ default: ["api"] })) },
+        labelValues: { "p1|ns": ["api", "web"] },
+        queryAnswers: {},
+      }, fallback);
+      renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1", refresh: "30s" }) });
+      await screen.findByRole("button", { name: "Namespace: api" });
+      expect(labelReads(api).length).toBe(1);
+      act(() => { vi.advanceTimersByTime(60_000); });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(labelReads(api).length).toBe(1);
+      act(() => { vi.advanceTimersByTime(5 * 60_000); });
+      await waitFor(() => expect(labelReads(api).length).toBe(2));
+      expect(Number(labelReads(api)[1].get("start"))).toBeGreaterThan(Number(labelReads(api)[0].get("start")));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

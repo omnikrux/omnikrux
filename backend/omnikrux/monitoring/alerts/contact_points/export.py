@@ -1,6 +1,5 @@
 """The one way a contact point's secrets leave OmniKrux: into an Alertmanager that OmniKrux
-installed itself (M5 writes them into its receivers). Every other tool is refused. No route calls
-this in M4."""
+installed itself (M5 writes them into its receivers). Every other tool is refused. `install/contacts.py` calls it."""
 
 from __future__ import annotations
 

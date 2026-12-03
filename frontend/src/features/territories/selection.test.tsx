@@ -12,7 +12,7 @@ import { TerritoryTable, type TerritoryTableProps } from "./TerritoryTable";
 import { resourceDescribe, secretDescribe } from "../../test/describe";
 import { DEPLOYMENTS, NODES, PODS, SERVICES } from "../../test/kinds";
 import { Table } from "../../test/table";
-import { ActionsProvider } from "../actions/ActionDialog";
+import { ActionsProvider } from "../actions/ActionsProvider";
 
 vi.mock("../actions/lazyCodeMirror", () => ({
   loadCodeMirror: async () => ({

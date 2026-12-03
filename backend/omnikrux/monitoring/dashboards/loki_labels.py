@@ -23,7 +23,7 @@ from omnikrux.monitoring.sources.connector import LOKI_LABEL_WINDOW, QueryReject
 from omnikrux.monitoring.sources.health import SECRETS_UNREADABLE
 
 # The group rule lives with the Loki connector (its catalog samples the same streams' level).
-from omnikrux.monitoring.sources.loki import fallback_group, stream_group
+from omnikrux.monitoring.sources.loki import FILTERED_LABEL_WINDOW, fallback_group, stream_group
 from omnikrux.monitoring.sources.transport import SourceUnreachable
 from omnikrux.monitoring.sources.types import SourceConfig
 
@@ -126,7 +126,8 @@ async def read_loki_facts(
         names = await connector.label_names(
             transport,
             matchers=matchers,
-            start=now - LOKI_LABEL_WINDOW,
+            # Under a filter Loki builds every stream of the window: look back one day only.
+            start=now - (FILTERED_LABEL_WINDOW if matchers else LOKI_LABEL_WINDOW),
             end=now,
         )
     except (SourceUnreachable, QueryRejected) as exc:

@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from omnikrux.kube.discovery import ApiResource
+from omnikrux.resources import printer
 from omnikrux.resources.kinds import generic_spec
 from omnikrux.resources.printer import json_path, printer_columns, printer_row_builder
 
@@ -91,3 +92,15 @@ def test_generic_spec_uses_printer_columns_between_namespace_and_age():
         ("age", "age"),
     ]
     assert spec.to_row(WIDGET, "c1").columns["pc_size"] == 3
+
+
+def test_path_is_tokenised_once_not_once_per_row(monkeypatch):
+    printer._steps.cache_clear()
+    calls = []
+    real = printer._TOKEN.match
+    monkeypatch.setattr(
+        printer, "_TOKEN", type("T", (), {"match": lambda self, *a: calls.append(1) or real(*a)})()
+    )
+    for i in range(1000):
+        assert json_path({"a": {"b": i}}, ".a.b") == [i]
+    assert len(calls) == 2  # ".a" and ".b", read once

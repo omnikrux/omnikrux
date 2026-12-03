@@ -17,6 +17,8 @@ export interface LogStreamParams {
   container?: string | null;
   previous: boolean;
   follow: boolean;
+  /** A pane nobody sees: lines still fill the buffer, but nothing re-renders until it is shown again. */
+  paused?: boolean;
 }
 
 export type LogStreamStatus = "connecting" | "streaming" | "reconnecting" | "ended" | "error";
@@ -50,7 +52,9 @@ export function logsUrl(p: LogStreamParams, sinceTime: string | null): string {
 }
 
 export function gapMarker(from: string, to: string): string {
-  return `Reconnected — lines between ${formatTs(from)} and ${formatTs(to)} may be missing`;
+  // The replay starts at the last stamp shown, so a first new line at that very stamp means nothing was lost.
+  if (formatTs(from) === formatTs(to)) return `Reconnected at ${formatTs(from)}`;
+  return `Reconnected, lines between ${formatTs(from)} and ${formatTs(to)} may be missing`;
 }
 
 export function droppedMarker(count: number): string {
@@ -130,6 +134,11 @@ export function useLogStream(params: LogStreamParams): LogStreamState {
   /** Where the stream got to, kept across retries of the same stream (new parameters start over). */
   const resumeRef = useRef<{ key: string; points: ResumePoints } | null>(null);
   const { cluster, namespace, pod, selector, container, previous, follow } = params;
+  const paused = useRef(params.paused === true);
+  useEffect(() => {
+    paused.current = params.paused === true;
+    if (!paused.current) setVersion(buffer.version);
+  }, [params.paused, buffer]);
 
   useEffect(() => {
     const p: LogStreamParams = { cluster, namespace, pod, selector, container, previous, follow };
@@ -153,7 +162,7 @@ export function useLogStream(params: LogStreamParams): LogStreamState {
     const changed = () => {
       cancelFrame ??= scheduleFrame(() => {
         cancelFrame = null;
-        setVersion(buffer.version);
+        if (!paused.current) setVersion(buffer.version);
       });
     };
 

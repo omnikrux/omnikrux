@@ -1,12 +1,11 @@
 // Small word helpers of the Alerts page: clock times and an instance's labels.
 
-const two = (n: number) => String(n).padStart(2, "0");
+import { clockText } from "../../clockText";
 
 /** `HH:MM:SS` in local time; "" for a time that can't be read. */
 export function clockTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? "" : clockText(ms);
 }
 
 /** Labels OmniKrux or the rule set itself, never the series': its name, severity, rule and project. */
@@ -40,7 +39,7 @@ export function secondsSince(iso: string, now: number): number {
 }
 
 /** The engine note's state after a refresh that failed: the last good read (`at`, ms). */
-export const staleStateWords = (at: number) => `Couldn't refresh: showing the state from ${clockTime(new Date(at).toISOString())}.`;
+export const staleStateWords = (at: number) => `Couldn't refresh: showing the state from ${clockText(at)}.`;
 
 /** A refresh that failed: what is shown is the last good read (`at`, ms), and says when that was. */
-export const staleWords = (at: number) => `Couldn't refresh: showing the list from ${clockTime(new Date(at).toISOString())}.`;
+export const staleWords = (at: number) => `Couldn't refresh: showing the list from ${clockText(at)}.`;

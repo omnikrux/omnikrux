@@ -5,13 +5,25 @@ import type { Unit } from "../dashboards/schema";
 
 export const NO_VALUE = "–";
 
+/** `String(v)` without an exponent (1e-7 is 0.0000001, 1e22 is its digits). */
+function plain(v: number): string {
+  const t = String(v);
+  if (!/e/i.test(t)) return t;
+  if (Math.abs(v) >= 1) return BigInt(v).toString();
+  const [mantissa, exponent] = v.toExponential().split("e");
+  return v.toFixed(Math.min(100, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent)));
+}
+
 /** Three significant digits (whole numbers from 100 up), or `decimals` places when given. */
 function number(v: number, decimals: number | null): string {
-  if (decimals !== null) return v.toFixed(decimals);
+  if (decimals !== null) {
+    const t = v.toFixed(decimals);
+    return /^-0(.0*)?$/.test(t) ? t.slice(1) : t; // a tiny negative reads 0, not -0
+  }
   const a = Math.abs(v);
   if (a === 0) return "0";
-  if (a >= 100) return String(Math.round(v));
-  return String(Number(v.toPrecision(3)));
+  if (a >= 100) return plain(Math.round(v));
+  return plain(Number(v.toPrecision(3)));
 }
 
 /**
@@ -26,7 +38,13 @@ function pick(a: number, factors: number[], decimals: number | null): number {
       break;
     }
   }
-  while (i < factors.length - 1 && Math.abs(Number(number(a / factors[i], decimals))) * factors[i] >= factors[i + 1] * (1 - 1e-9)) i++;
+  // Move up only when the next unit would also print as 1 or more (59.96 s stays "60 s", not "0.999 min").
+  while (
+    i < factors.length - 1 &&
+    Math.abs(Number(number(a / factors[i], decimals))) * factors[i] >= factors[i + 1] * (1 - 1e-9) &&
+    Math.abs(Number(number(a / factors[i + 1], decimals))) >= 1
+  )
+    i++;
   return i;
 }
 

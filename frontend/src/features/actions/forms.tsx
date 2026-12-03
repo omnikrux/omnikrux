@@ -115,7 +115,15 @@ export function RollbackForm({
   const revisions = useRevisions(clusterId, namespace, name);
   const [picked, setPicked] = useState<number | null>(null);
   const list = revisions.data;
-  const chosen = picked ?? (list ? previousRevision(list) : null);
+  // A pick that a refreshed list no longer offers (or now runs) falls back to the default.
+  const pickable = picked !== null && list?.some((r) => r.revision === picked && !r.current);
+  const chosen = pickable ? picked : list ? previousRevision(list) : null;
+  const radios = useRef<HTMLFieldSetElement>(null);
+  const ready = list !== undefined && previousRevision(list) !== null;
+  useEffect(() => {
+    // The list arrives after the form opens: put focus on the revision that is picked.
+    if (ready) radios.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
+  }, [ready]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (chosen !== null && !busy) onReview(chosen);
@@ -132,7 +140,7 @@ export function RollbackForm({
     body = <p className={s.hint}>{noEarlier(name)}</p>;
   } else {
     body = (
-      <fieldset className={s.revisions}>
+      <fieldset ref={radios} className={s.revisions}>
         <legend className={s.legend}>Roll {name} back to</legend>
         {list.map((r) => (
           <label key={r.revision} className={s.revision} data-current={r.current || undefined}>

@@ -35,8 +35,8 @@ function lastValue(s: ChartSeries | undefined): number | null {
 }
 
 function Sparkline({ series, animate }: { series: ChartSeries[]; animate: boolean }) {
-  const colors = seriesColors(series);
   const shown = series.slice(0, MINI_SERIES);
+  const colors = seriesColors(shown);
   let t0 = Infinity;
   let t1 = -Infinity;
   let lo = Infinity;
@@ -105,8 +105,9 @@ function Sparkline({ series, animate }: { series: ChartSeries[]; animate: boolea
 }
 
 function Bars({ series, unit }: { series: ChartSeries[]; unit: Unit }) {
-  const rows = series.slice(0, MINI_SERIES).map((s) => ({ s, v: lastValue(s) }));
-  const colors = seriesColors(series);
+  const shown = series.slice(0, MINI_SERIES);
+  const rows = shown.map((s) => ({ s, v: lastValue(s) }));
+  const colors = seriesColors(shown);
   const top = Math.max(...rows.map((r) => r.v ?? 0), 0) || 1;
   return (
     <span className={styles.miniBars}>

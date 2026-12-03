@@ -107,20 +107,50 @@ async def _workload_pods(api: ApiClient, spec: KindSpec, target: Target, live: d
     return (WORKLOAD_PODS.format(n=count) if count else None), None
 
 
-async def _items(api: ApiClient, path: str, query: tuple = ()) -> list[dict]:
-    found = await call_json(api, "GET", path, timeout=REQUEST_TIMEOUT, query=query)
-    return found.get("items") or []
+PAGE = 500  # objects per page when a list must be walked
+
+
+async def _pages(api: ApiClient, path: str, query: tuple = (), *, limit: int = PAGE):
+    """The lists a kind has, one page at a time, so a huge one is never held whole."""
+    token = ""
+    while True:
+        extra = (("limit", str(limit)), *(() if not token else (("continue", token),)))
+        found = await call_json(api, "GET", path, timeout=REQUEST_TIMEOUT, query=(*query, *extra))
+        yield found
+        token = (found.get("metadata") or {}).get("continue") or ""
+        if not token:
+            return
+
+
+async def _count(api: ApiClient, path: str, query: tuple = ()) -> int:
+    """How many objects a list holds: one item is read and the server says how many remain;
+    a server that doesn't say is walked page by page."""
+    first = await anext(_pages(api, path, query, limit=1))
+    meta = first.get("metadata") or {}
+    count = len(first.get("items") or [])
+    if isinstance(meta.get("remainingItemCount"), int):
+        return count + meta["remainingItemCount"]
+    if not meta.get("continue"):
+        return count
+    total = 0
+    async for page in _pages(api, path, query):
+        total += len(page.get("items") or [])
+    return total
 
 
 async def _cronjob_jobs(api: ApiClient, target: Target, live: dict) -> Effect:
     """A CronJob's Jobs (those it controls, by uid) and their pods, running ones included."""
     try:
-        jobs = await _items(api, f"/apis/batch/v1/namespaces/{target.namespace}/jobs")
+        uid = (live.get("metadata") or {}).get("uid")
+        owned = [
+            j
+            async for page in _pages(api, f"/apis/batch/v1/namespaces/{target.namespace}/jobs")
+            for j in page.get("items") or []
+            if (controller_of(j) or {}).get("uid") == uid
+        ]
     except KUBE_ERRORS as exc:
         words = f"count the Jobs of CronJob {target.name}"
         return CRONJOB_UNCOUNTED, kube_error_message(exc, words)
-    uid = (live.get("metadata") or {}).get("uid")
-    owned = [j for j in jobs if (controller_of(j) or {}).get("uid") == uid]
     if not owned:
         return None, None
     uids: dict[str, list[str]] = {}  # label -> the Jobs' uids, as their selectors carry them
@@ -132,7 +162,7 @@ async def _cronjob_jobs(api: ApiClient, target: Target, live: dict) -> Effect:
     for label, values in uids.items():
         query = (("labelSelector", f"{label} in ({','.join(values)})"),)
         try:
-            count += len(await _items(api, f"/api/v1/namespaces/{target.namespace}/pods", query))
+            count += await _count(api, f"/api/v1/namespaces/{target.namespace}/pods", query)
         except KUBE_ERRORS as exc:
             words = f"count the pods of the Jobs of CronJob {target.name}"
             return CRONJOB_UNCOUNTED, kube_error_message(exc, words)
@@ -151,7 +181,7 @@ async def _crd_objects(api: ApiClient, live: dict, cluster: ClusterRef) -> Effec
         return uncounted, f"Couldn't count the {kind} objects: the CRD serves no version."
     path = f"/apis/{crd['group']}/{version.get('name')}/{names['plural']}"
     try:
-        count = len(await _items(api, path))
+        count = await _count(api, path)
     except KUBE_ERRORS as exc:
         return uncounted, kube_error_message(exc, f"count the {kind} objects")
     return CRD_OBJECTS.format(kind=kind, cluster=cluster.name, n=count), None
@@ -178,7 +208,7 @@ async def _claimed_volume(api: ApiClient, live: dict) -> Effect:
 async def _node_pods(api: ApiClient, target: Target) -> Effect:
     query = (("fieldSelector", f"spec.nodeName={target.name}"),)
     try:
-        count = len(await _items(api, "/api/v1/pods", query))
+        count = await _count(api, "/api/v1/pods", query)
     except KUBE_ERRORS as exc:
         return NODE_UNCOUNTED, kube_error_message(exc, f"count the pods on {target.name}")
     return (NODE_PODS.format(n=count) if count else None), None

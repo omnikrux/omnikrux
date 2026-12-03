@@ -11,7 +11,7 @@ import { installFakeMonitoringApi, type FakeMonitoringApi } from "../test/fakeMo
 import { gate, intercept, linkedProject, panel, seedDashboard, spec } from "../test/dashboardSeeds";
 import { renderMonitoringApp, tabsWith } from "../test/renderMonitoringApp";
 import { buildFinderIndex, findPanels } from "./finder";
-import { CAT } from "./testCatalogs";
+import { CAT } from "./catalogs.testdata";
 
 // The chart chunk as a stub (panels and previews).
 vi.mock("../charts", async () => {

@@ -1129,3 +1129,17 @@ async def test_import_into_a_project_fills_the_prometheus_with_the_metrics(
         spec = (await http.get(f"{DASHBOARDS}/{made['id']}")).json()["spec"]
         # The node query reads the Prometheus a read proved holds it; the other keeps the default.
         assert [s["id"] for s in sources_of(spec)] == [ids[1], None]
+
+
+async def test_a_failed_alert_sync_is_a_warning_on_the_result(monitoring_app, linked_project):
+    http, app = monitoring_app
+    to = target("project", linked_project.project_id)
+    text = text_input(fixture_text("gridpos_v22_inputs"))
+    p = await preview(http, text, to)
+
+    async def broken(*_a, **_k):
+        raise RuntimeError("tool down")
+
+    app.state.monitoring.alert_sync.reconcile_dashboard = broken
+    result = await committed(http, text, chosen(p), target=to)
+    assert result["dashboards"] and "API latency" in result["warnings"][0]

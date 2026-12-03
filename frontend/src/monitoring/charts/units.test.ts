@@ -47,6 +47,9 @@ describe("formatValue", () => {
     expect(formatValue(59.99, "s", null)).toBe("1 min");
     expect(formatValue(0.9997, "s", null)).toBe("1 s");
     expect(formatValue(3599.9, "s", null)).toBe("1 h");
+    expect(formatValue(59.96, "s", null)).toBe("60 s");
+    expect(formatValue(3597, "s", null)).toBe("60 min");
+    expect(formatValue(86350, "s", null)).toBe("24 h");
     expect(formatValue(999.7, "ms", null)).toBe("1 s");
     expect(formatValue(999.7, "reqps", null)).toBe("1k req/s");
   });
@@ -74,5 +77,14 @@ describe("small CPU values", () => {
     expect(big.map((t) => formatValue(t, "cores", null, 1.5))).toEqual(["0 cores", "0.5 cores", "1 core", "1.5 cores"]);
     // A shared value that rounds to a core moves the whole set to cores.
     expect(formatValue(0.2, "cores", null, 0.9996)).toBe("0.2 cores");
+  });
+});
+
+describe("tiny and huge values", () => {
+  it("never print a negative zero or an exponent", () => {
+    expect(formatValue(-0.001, "percent", 2)).toBe("0.00%");
+    expect(formatValue(-0.0004, "none", 2)).toBe("0.00");
+    expect(formatValue(1e-7, "none", null)).toBe("0.0000001");
+    expect(formatValue(1e22, "percent", null)).toBe("10000000000000000000000%");
   });
 });

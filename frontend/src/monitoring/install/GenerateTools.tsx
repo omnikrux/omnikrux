@@ -149,6 +149,8 @@ export function GenerateTools({ kind, onAnswered, connected = "done" }: {
   const again = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLDivElement>(null);
   const writing = useRef(false);
+  /** Bumped by every write and every edit: a write whose number is no longer current is ignored. */
+  const run = useRef(0);
 
   const probe = useToolsProbe(made ? made.out.urls : null);
   const file = made?.out.files[0] ?? null;
@@ -180,6 +182,7 @@ export function GenerateTools({ kind, onAnswered, connected = "done" }: {
   // Changing what the file is for takes the old file away: it would no longer match.
   const edit = (set: (v: string) => void) => (v: string) => {
     set(v);
+    run.current += 1;
     setMade(null);
     setSaid("");
   };
@@ -188,6 +191,7 @@ export function GenerateTools({ kind, onAnswered, connected = "done" }: {
     e.preventDefault();
     if (writing.current) return;
     writing.current = true;
+    const mine = ++run.current;
     setBusy(true);
     setErrors({});
     setSaid("");
@@ -196,8 +200,10 @@ export function GenerateTools({ kind, onAnswered, connected = "done" }: {
         kind, address: address.trim(), retention_days: Number(days.trim() === "" ? "0" : days),
         ...(kind === "servers" ? { servers: servers.split("\n").map((l) => l.trim()).filter((l) => l !== "") } : {}),
       });
-      setMade({ out, address: address.trim() });
+      // The form was edited while this ran: the answer is for an address no longer shown.
+      if (mine === run.current) setMade({ out, address: address.trim() });
     } catch (err) {
+      if (mine !== run.current) return;
       setMade(null);
       const text = failure(err, "try again");
       const next = text === ADDRESS_WORDS ? { address: text }

@@ -61,6 +61,23 @@ describe("useLogStream", () => {
     });
   });
 
+  it("a paused stream fills the buffer without re-rendering, and catches up when shown", () => {
+    let renders = 0;
+    const { result, rerender } = renderHook((p: LogStreamParams) => (renders++, useLogStream(p)), {
+      initialProps: { ...base, paused: true },
+    });
+    const ws = FakeWebSocket.last;
+    const before = renders;
+    act(() => {
+      ws.emit({ type: "lines", lines: [line("2026-11-07T14:04:12.5Z", "a")] });
+      vi.advanceTimersByTime(100);
+    });
+    expect(result.current.buffer.length).toBe(1);
+    expect(renders).toBe(before);
+    rerender({ ...base, paused: false });
+    expect(renders).toBeGreaterThan(before);
+  });
+
   it("reconnect resumes from last timestamp with a gap marker", () => {
     const { result } = open();
     const ws1 = FakeWebSocket.last;
@@ -103,7 +120,7 @@ describe("useLogStream", () => {
       "a",
       "b",
       "c",
-      "[Reconnected — lines between 14:04:13.090 and 14:04:20.500 may be missing]",
+      "[Reconnected, lines between 14:04:13.090 and 14:04:20.500 may be missing]",
       "e",
     ]);
   });
@@ -123,7 +140,7 @@ describe("useLogStream", () => {
     );
     expect(shown(result.current.buffer)).toEqual([
       "x",
-      "[Reconnected — lines between 14:04:13.100 and 14:04:13.100 may be missing]",
+      "[Reconnected at 14:04:13.100]",
       "y, same stamp, new",
     ]);
   });
@@ -196,7 +213,7 @@ describe("useLogStream", () => {
     expect(shown(result.current.buffer)).toEqual([
       "a",
       "b",
-      "[Reconnected — lines between 14:04:13.000 and 14:04:30.000 may be missing]",
+      "[Reconnected, lines between 14:04:13.000 and 14:04:30.000 may be missing]",
       "c",
     ]);
   });
