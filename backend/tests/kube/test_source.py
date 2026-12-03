@@ -323,3 +323,27 @@ async def test_to_row_is_the_specs():
     _, src = source()
     row = src.to_row(pod("a", "5"), "cl")
     assert (row.kind, row.name, row.cluster_id) == ("Pod", "a", "cl")
+
+
+async def test_a_relist_reads_etcd_not_the_watch_cache():
+    api, src = source(
+        FakeResponse({"metadata": {"resourceVersion": "10"}, "items": []}),
+        FakeResponse({"metadata": {"resourceVersion": "20"}, "items": []}),
+    )
+    await src.list()
+    await src.list()
+    assert [q.get("resourceVersion") for _, q in api.requests] == ["0", None]
+
+
+async def test_a_large_page_is_parsed_off_the_event_loop(monkeypatch):
+    parsed = []
+
+    async def to_thread(fn, *args):
+        parsed.append(fn)
+        return fn(*args)
+
+    monkeypatch.setattr("omnikrux.kube.source.asyncio.to_thread", to_thread)
+    big = [pod(f"p{i:06}", "5") for i in range(12000)]
+    _, src = source(FakeResponse({"metadata": {"resourceVersion": "10"}, "items": big}))
+    items, _ = await src.list()
+    assert len(items) == 12000 and parsed == [json.loads]

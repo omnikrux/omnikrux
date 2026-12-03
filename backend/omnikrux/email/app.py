@@ -2,6 +2,7 @@
 the hub (`omnikrux.appkit`)."""
 
 import asyncio
+import logging
 import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -36,6 +37,8 @@ HUB_RETRY_SECONDS = 10.0
 
 internal = APIRouter(prefix="/internal")
 
+log = logging.getLogger(__name__)
+
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
@@ -62,6 +65,11 @@ async def forget_removed(state, held: set[str]) -> None:
             break
         except AccountProblem:
             await asyncio.sleep(HUB_RETRY_SECONDS)
+    if held and not listed:
+        # shortcut: a hub on a fresh or restored volume lists nothing; keep everything rather
+        # than drop it all. A hub list of removed account ids would cover partial restores.
+        log.warning("The hub lists no accounts; keeping the data of %d held ones", len(held))
+        return
     for account_id in held - listed:
         await forget_account(state, account_id)
 

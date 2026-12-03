@@ -24,6 +24,13 @@ out of the Service. Same check as readiness, more patient. Call with the health 
 readinessProbe:
   exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ . }}')"]}
   periodSeconds: 10
+# Liveness starts counting only once the app answered: a long migration at start (a big audit
+# table) is never killed halfway into a crash loop. Up to 20 minutes to start.
+startupProbe:
+  exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ . }}', timeout=10)"]}
+  periodSeconds: 10
+  timeoutSeconds: 15
+  failureThreshold: 120
 livenessProbe:
   exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ . }}', timeout=10)"]}
   periodSeconds: 20

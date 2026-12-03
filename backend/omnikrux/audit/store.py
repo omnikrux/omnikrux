@@ -470,16 +470,24 @@ class AuditLog:
             await session.commit()
         return result.rowcount
 
-    async def prune(self, before: datetime) -> int:
+    async def prune(self, before: datetime, batch: int = 5000) -> int:
         """Delete the finished records started before `before`; `started` ones stay (their
-        app may still finish them). Returns how many."""
-        query = delete(AuditRecord).where(
+        app may still finish them). Returns how many. Works in batches, each its own short
+        transaction, so a first prune of a big log never holds back new records for long."""
+        old = select(AuditRecord.id).where(
             AuditRecord.started_at < before, AuditRecord.outcome != STARTED
         )
-        async with self._sessionmaker() as session:
-            result = await session.execute(query)
-            await session.commit()
-        return result.rowcount
+        total = 0
+        while True:
+            async with self._sessionmaker() as session:
+                ids = (await session.execute(old.limit(batch))).scalars().all()
+                if ids:
+                    await session.execute(delete(AuditRecord).where(AuditRecord.id.in_(ids)))
+                    await session.commit()
+            total += len(ids)
+            if len(ids) < batch:
+                return total
+            await asyncio.sleep(0)  # let waiting writers in between batches
 
     async def size(self) -> dict[str, int]:
         """How many records the log holds and about how many bytes of text."""

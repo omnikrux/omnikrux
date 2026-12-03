@@ -424,6 +424,25 @@ async def test_prune_deletes_only_finished_records_older_than_the_limit(setup):
     assert (await audit.size())["records"] == 2
 
 
+async def test_prune_deletes_in_small_batches(setup):
+    """Review of CA-43: a first prune of a big log never holds the write lock in one go."""
+    from datetime import UTC, datetime, timedelta
+
+    audit, info, engine = setup
+    ids = []
+    for _ in range(3):
+        ids.append(await audit.begin(entry(info.id)))
+        await audit.finish(ids[-1], "succeeded", "Scaled.")
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(AuditRecord)
+            .where(AuditRecord.id.in_(ids))
+            .values(started_at=datetime.now(UTC) - timedelta(days=400))
+        )
+    assert await audit.prune(datetime.now(UTC) - timedelta(days=365), batch=2) == 3
+    assert (await audit.size())["records"] == 0
+
+
 async def test_keep_audit_prunes_at_start_and_never_without_a_limit(setup):
     import asyncio
     from datetime import UTC, datetime, timedelta

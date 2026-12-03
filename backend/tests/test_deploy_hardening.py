@@ -80,6 +80,8 @@ def check_rendered_chart(docs: list[dict]) -> None:
         # CA-165: a wedged process is restarted, not only taken out of the Service.
         assert container["livenessProbe"]["failureThreshold"] >= 3, container["name"]
         assert container["readinessProbe"]["exec"], container["name"]
+        # Review: a long migration at start is never killed by liveness halfway.
+        assert container["startupProbe"]["failureThreshold"] >= 60, container["name"]
         if container["name"] == "kubernetes":  # CA-40: 8 s for streams, then up to 30 s cleanup
             assert pod["terminationGracePeriodSeconds"] >= 40
 
