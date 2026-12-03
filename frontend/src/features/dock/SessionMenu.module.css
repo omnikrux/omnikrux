@@ -13,7 +13,7 @@
   border: 1px solid var(--rule);
   border-radius: 8px;
   background: var(--surf-2);
-  box-shadow: 0 10px 24px #0009;
+  box-shadow: var(--okx-shadow-lg);
   color: var(--ink-2);
   font-size: 12.5px;
 }
@@ -72,7 +72,7 @@
 }
 
 .option[data-active] {
-  background: #c9b8ff22;
+  background: color-mix(in srgb, var(--focus) 14%, transparent);
   color: var(--ink);
 }
 

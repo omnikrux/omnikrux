@@ -11,36 +11,36 @@ import s from "./ShellPane.module.css";
 
 /** The dark palette of the Territories terminal. */
 const THEME = {
-  background: "#0C0A12",
-  foreground: "#D4D0E6",
-  cursor: "#D4D0E6",
-  cursorAccent: "#0C0A12",
-  selectionBackground: "rgba(201, 184, 255, 0.28)",
-  black: "#15131F",
-  red: "#FF4FA0",
-  green: "#4FD6A0",
-  yellow: "#F2C14E",
-  blue: "#2F8BFF",
-  magenta: "#C9B8FF",
-  cyan: "#7DD3FC",
-  white: "#ADA8C4",
-  brightBlack: "#77718F",
-  brightRed: "#FF8CC0",
+  background: "#05070C",
+  foreground: "#B8C0D4",
+  cursor: "#B8C0D4",
+  cursorAccent: "#05070C",
+  selectionBackground: "rgba(43, 209, 209, 0.28)",
+  black: "#0B0E17",
+  red: "#FF5F6D",
+  green: "#3DDC97",
+  yellow: "#F2B14A",
+  blue: "#5B8CFF",
+  magenta: "#8EA6FF",
+  cyan: "#2BD1D1",
+  white: "#9AA3B8",
+  brightBlack: "#646D84",
+  brightRed: "#FF9AA3",
   brightGreen: "#7FE8BE",
   brightYellow: "#FFE3A0",
   brightBlue: "#7DB4FF",
-  brightMagenta: "#DCD0FF",
+  brightMagenta: "#B4C4FF",
   brightCyan: "#B2E6FD",
-  brightWhite: "#ECEAF4",
+  brightWhite: "#E9EDF5",
 };
 
-const FONT_FAMILY = '"Geist Mono", ui-monospace, Consolas, monospace';
+const FONT_FAMILY = '"JetBrains Mono Variable", ui-monospace, Consolas, monospace';
 const FONT_SIZE = 12.5;
 
-/** Runs `open` once Geist Mono can be drawn (at once if it already can, or there's no font API). */
+/** Runs `open` once JetBrains Mono can be drawn (at once if it already can, or there's no font API). */
 function whenFontReady(open: () => void): () => void {
   const fonts = typeof document === "undefined" ? undefined : document.fonts;
-  const spec = `${FONT_SIZE}px "Geist Mono"`;
+  const spec = `${FONT_SIZE}px "JetBrains Mono Variable"`;
   if (!fonts || fonts.check(spec)) {
     open();
     return () => {};
@@ -163,7 +163,7 @@ export function ShellPane({
     const sized = term.onResize(({ cols, rows }) => resize(cols, rows));
     let watcher: ResizeObserver | null = null;
 
-    // xterm measures its cells once, when it opens: open it after Geist Mono has loaded, or the
+    // xterm measures its cells once, when it opens: open it after JetBrains Mono has loaded, or the
     // cells take the fallback font's width and the text runs past them.
     const cancelOpen = whenFontReady(() => {
       term.open(host);

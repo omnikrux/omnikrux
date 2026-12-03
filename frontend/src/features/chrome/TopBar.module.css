@@ -1,21 +1,21 @@
+/* The top bar sits on the floor, not in a panel (Islands). */
 .top {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--rule);
+  gap: 12px;
+  height: 44px;
+  padding: 0 6px 0 8px;
   font-size: 13px;
 }
 
-.logo {
+.title {
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 16px;
-  font-weight: 800;
+  font-family: var(--okx-font-brand);
+  font-size: 19px;
+  font-weight: 600;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .scope {
@@ -41,9 +41,9 @@
   box-sizing: border-box;
   height: 30px;
   padding: 0 10px 0 5px;
-  border-radius: 8px;
+  border-radius: var(--okx-radius-pill);
   border: 1px solid var(--rule);
-  background: var(--surf-2);
+  background: var(--surf);
   color: var(--ink);
   white-space: nowrap;
 }
@@ -75,54 +75,31 @@
 
 .tools {
   flex: none;
-  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
-.audit {
-  box-sizing: border-box;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink-2);
-  font: inherit;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.audit:hover {
-  border-color: var(--ink-3);
-  color: var(--ink);
-}
-
-.audit[aria-pressed="true"] {
-  border-color: var(--focus);
-  color: var(--ink);
-}
-
+/* The pill search: it opens the palette. The colon is the prompt you would type, the keycap the other way in. */
 .cmd {
   flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
   box-sizing: border-box;
-  width: 260px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 9px;
-  border: 1px solid var(--rule);
+  width: 340px;
+  max-width: 40vw;
+  height: 36px;
+  margin-left: auto;
+  padding: 0 8px 0 14px;
+  border-radius: var(--okx-radius-pill);
+  border: 1px solid var(--okx-border-strong);
   background: var(--surf);
   color: var(--ink-3);
   white-space: nowrap;
   user-select: none;
 }
 
-/* Live: the box opens the palette. The colon is the prompt you'd type, the keycap the other way in. */
 .live {
   font: inherit;
   cursor: pointer;
@@ -140,7 +117,7 @@
 }
 
 .prompt {
-  color: var(--focus);
+  color: var(--okx-accent);
   font-weight: 700;
 }
 
@@ -151,4 +128,12 @@
 
 .cap {
   margin-left: auto;
+}
+
+@media (max-width: 720px) {
+  .top { gap: 6px; }
+  .cmd { display: none; }
+  .cmd.live { display: flex; flex: none; width: 36px; justify-content: center; padding: 0; }
+  .cmd.live .hint, .cmd.live .cap { display: none; }
+  .tools { margin-left: auto; }
 }

@@ -5,7 +5,7 @@
   flex-direction: column;
   min-height: 0;
   border-top: 1px solid var(--rule);
-  background: #100e18;
+  background: var(--surf);
 }
 
 /* Nothing open: one quiet line instead of a tall empty box, so the table keeps the room. */

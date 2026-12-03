@@ -22,7 +22,7 @@
 .foot { display: flex; flex-wrap: wrap; gap: 6px; }
 .btn, .primary { padding: 6px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surf); color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; }
 .btn:hover:not(:disabled) { background: var(--surf-2); color: var(--ink); }
-.primary { background: var(--focus); border-color: var(--focus); color: var(--bg); font-weight: 600; }
+.primary { background: var(--okx-accent); border-color: var(--focus); color: var(--okx-text-on-accent); font-weight: 600; }
 .primary:hover:not(:disabled) { filter: brightness(1.08); }
 .btn:disabled, .primary:disabled { opacity: .4; cursor: default; }
 .btn:focus-visible, .primary:focus-visible, .field :is(input, select):focus-visible, .tile:focus-visible, .table input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -33,9 +33,9 @@
 
 .form { display: grid; gap: 14px; margin-top: 18px; }
 .field { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
-.field :is(input, select) { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); color: var(--ink); color-scheme: dark; font: inherit; }
+.field :is(input, select) { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
 .field small { color: var(--ink-2); }
-.mono, .field .mono { font-family: "Geist Mono", ui-monospace, monospace; font-size: 12px; }
+.mono, .field .mono { font-family: var(--okx-font-code); font-size: 12px; }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) 96px 110px; gap: 10px; }
 .tiles { display: grid; gap: 10px; margin-top: 18px; }
 .tile { display: grid; grid-template-columns: 36px 1fr; gap: 12px; align-items: center; width: 100%; padding: 12px; text-align: left; border: 1px solid var(--rule); border-radius: 8px; background: var(--surf); color: var(--ink); font: inherit; cursor: pointer; }
@@ -43,9 +43,10 @@
 .tile b { display: block; font-size: 14px; }
 .tile small { color: var(--ink-2); }
 
-.overlay { position: fixed; inset: 0; z-index: 40; background: #0007; }
-.drawer { position: fixed; z-index: 41; top: 0; right: 0; bottom: 0; width: min(480px, 100%); box-sizing: border-box; padding: 24px; overflow: auto; background: var(--surf-2); border-left: 1px solid var(--rule); box-shadow: 0 0 40px #0009; animation: slide 160ms ease-out; }
-.drawer[data-wide] { width: min(900px, 100%); }
+.overlay { position: fixed; inset: 0; z-index: 40; background: var(--okx-overlay); }
+.drawer { position: fixed; z-index: 41; top: 10px; right: 10px; bottom: 10px; width: min(480px, calc(100% - 20px)); box-sizing: border-box; padding: 24px; overflow: auto; background: var(--surf); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-xl); box-shadow: var(--okx-shadow-lg); animation: slide 160ms ease-out; }
+.drawer[data-wide] { width: min(900px, calc(100% - 20px)); }
+@media (max-width: 720px) { .drawer, .drawer[data-wide] { top: 40px; left: 0; right: 0; bottom: 0; width: auto; border-radius: 20px 20px 0 0; } }
 .drawer h2 { margin: 0 0 4px; padding-right: 70px; font-size: 18px; }
 .drawer .close { position: absolute; top: 16px; right: 16px; }
 @keyframes slide { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -61,7 +62,7 @@
 .steps h3 { margin: 2px 0 4px; font-size: 14px; }
 .steps p { margin: 0 0 8px; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
 .copy { display: flex; gap: 8px; }
-.copy input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); color: var(--ink); font-family: "Geist Mono", ui-monospace, monospace; font-size: 12px; }
+.copy input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); color: var(--ink); font-family: var(--okx-font-code); font-size: 12px; }
 .side { position: sticky; top: 0; display: grid; gap: 12px; padding: 14px; border: 1px solid var(--rule); border-radius: 8px; background: var(--surf); }
 .side h3 { margin: 0; font-size: 14px; }
 .check { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }

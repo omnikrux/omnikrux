@@ -12,6 +12,7 @@ import { EncryptionSection } from "./EncryptionSection";
 import { AddressSection } from "./AddressSection";
 import { MailAccountsSection } from "./MailAccountsSection";
 import { ChannelsSection } from "./ChannelsSection";
+import { ThemeSection } from "./ThemeSection";
 import { AppSettingsEntry } from "../shell/AppEntry";
 import s from "./SettingsView.module.css";
 
@@ -25,6 +26,7 @@ function General({ saveProblem, mailReturn, mailHere }: { saveProblem: string | 
   const pinned = usePinnedKinds();
   return <>
     <AppsSection />
+    <ThemeSection />
     <AddressSection />
     {mailHere && <MailAccountsSection ret={mailReturn} />}
     <ChannelsSection />

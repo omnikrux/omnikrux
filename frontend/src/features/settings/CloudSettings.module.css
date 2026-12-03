@@ -60,12 +60,11 @@
   border-radius: 6px;
   background: var(--bg);
   color: var(--ink);
-  color-scheme: dark;
   font: inherit;
 }
 .field textarea { resize: vertical; }
 .field small { color: var(--ink-2); }
-.field .secret { font-family: "Geist Mono", ui-monospace, monospace; }
+.field .secret { font-family: var(--okx-font-code); }
 .source { display: grid; gap: 5px; margin: 0; padding: 0; min-width: 0; border: 0; }
 .source legend { margin-bottom: 3px; padding: 0; }
 .source label { display: flex; align-items: baseline; gap: 6px; width: fit-content; }
