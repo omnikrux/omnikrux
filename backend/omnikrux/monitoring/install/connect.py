@@ -207,6 +207,7 @@ async def connect_installed(
     interval: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], object] = asyncio.sleep,
+    into: dict[str, str | None] | None = None,
 ) -> dict[str, str | None]:
     """Connect the installed tools as sources; returns `{"prometheus": id, "alertmanager": id,
     "loki": id}` (None for a tool not installed). A source that never answers within `timeout`
@@ -214,7 +215,10 @@ async def connect_installed(
     connected and linked."""
     timeout = CONNECT_TIMEOUT_SECONDS if timeout is None else timeout
     interval = CONNECT_INTERVAL_SECONDS if interval is None else interval
-    ids: dict[str, str | None] = dict.fromkeys(SERVICE_KINDS)
+    # `into` is the caller's own dict: it holds each id as soon as the source exists, so a failure
+    # or a cancel later in this step still leaves them on the install record.
+    ids: dict[str, str | None] = into if into is not None else {}
+    ids.update(dict.fromkeys(SERVICE_KINDS))
     made: dict[str, SourceConfig] = {}
     for component in COMPONENT_ORDER:
         if component not in components:
