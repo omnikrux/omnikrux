@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -11,7 +11,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi import Query as QueryParam
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, tuple_, update
+from sqlalchemy import case, delete, func, select, tuple_, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
 from omnikrux.email import audit, compose, invites, mail, templates
@@ -64,6 +64,13 @@ def hidden(account: dict, status) -> bool:
         "sign_in_expired",
         "need_not_granted",
     )
+
+
+BACK_FOR = timedelta(days=1)  # how long a mail brought back from snooze stays on top
+
+
+def cursor_of(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def iso(moment: datetime | None) -> str | None:
@@ -120,8 +127,8 @@ async def refresh(account_id: str, request: Request) -> dict:
 
 
 async def visible_rows(request, view, account, folder, filter_, before=None):
-    """The visible account ids and the rows of one page of conversations (PAGE + 1, so the
-    caller can tell there is more): the threads are picked and ordered in SQL, so a big cache
+    """The visible account ids, the rows of one page of conversations (PAGE + 1 threads, so
+    there is more when the first pick found that many): the threads are picked and ordered in SQL, so a big cache
     costs one grouped scan of the index and PAGE + 1 threads of rows, never every row."""
     state = request.app.state
     accounts = await hub_accounts(request)
@@ -147,11 +154,19 @@ async def visible_rows(request, view, account, folder, filter_, before=None):
             query = query.where(HeaderRow.flagged)
         return query
 
-    newest, back = func.max(HeaderRow.sent_at), func.max(HeaderRow.back_at)
+    recent = (state.now() - BACK_FOR).astimezone(UTC).replace(tzinfo=None)
+    newest = func.max(HeaderRow.sent_at)
+    back = func.max(case((HeaderRow.back_at >= recent, HeaderRow.back_at)))
     threads = (
         scoped(select(HeaderRow.account_id, HeaderRow.thread_id))
         .group_by(HeaderRow.account_id, HeaderRow.thread_id)
-        .order_by(back.is_(None), back.desc(), newest.desc())  # back from snooze first
+        .order_by(  # back from snooze first; a tie keeps one order, so no page skips a thread
+            back.is_(None),
+            back.desc(),
+            newest.desc(),
+            HeaderRow.account_id,
+            HeaderRow.thread_id,
+        )
         .limit(PAGE + 1)
     )
     if before is not None:  # a later page: no snoozed returns, only older conversations
@@ -161,12 +176,13 @@ async def visible_rows(request, view, account, folder, filter_, before=None):
     async with state.sessionmaker() as session:
         keys = [tuple(k) for k in (await session.execute(threads)).all()]
         if not keys:
-            return visible, []
+            return visible, [], False
         pick = tuple_(HeaderRow.account_id, HeaderRow.thread_id).in_(keys)
-        return visible, (await session.scalars(scoped(select(HeaderRow)).where(pick))).all()
+        rows = (await session.scalars(scoped(select(HeaderRow)).where(pick))).all()
+        return visible, rows, len(keys) > PAGE
 
 
-def group(rows) -> list[dict]:
+def group(rows, recent: datetime | None = None) -> list[dict]:
     threads: dict[tuple[str, str], list] = defaultdict(list)
     for row in rows:
         threads[(row.account_id, row.thread_id)].append(row)
@@ -174,7 +190,11 @@ def group(rows) -> list[dict]:
     for (account_id, thread_id), members in threads.items():
         members.sort(key=lambda r: utc(r.sent_at))
         last = members[-1]
-        back = [utc(r.back_at) for r in members if r.back_at]
+        back = [
+            utc(r.back_at)
+            for r in members
+            if r.back_at and (recent is None or utc(r.back_at) >= recent)
+        ]
         out.append(
             {
                 "account_id": account_id,
@@ -202,7 +222,8 @@ def present(c: dict) -> dict:
     return {**c, "sent_at": iso(c["sent_at"]), "back_at": iso(c["back_at"])}
 
 
-def page_of(conversations: list[dict], before: datetime | None) -> tuple[list[dict], bool]:
+def page_of(conversations: list[dict], before: datetime | None) -> list[dict]:
+    conversations = sorted(conversations, key=lambda c: (c["account_id"], c["thread_id"]))
     back = sorted(
         (c for c in conversations if c["back_at"]), key=lambda c: c["back_at"], reverse=True
     )
@@ -211,8 +232,7 @@ def page_of(conversations: list[dict], before: datetime | None) -> tuple[list[di
     )
     if before is not None:
         back, rest = [], [c for c in rest if c["sent_at"] < before]
-    both = back + rest
-    return both[:PAGE], len(both) > PAGE
+    return (back + rest)[:PAGE]
 
 
 @router.get("/conversations")
@@ -231,22 +251,26 @@ async def conversations(
         state.sync.open_folder(account, folder)
     if before is not None and before.tzinfo is None:
         before = before.replace(tzinfo=UTC)
-    visible, rows = await visible_rows(request, view, account, folder, filter, before)
+    visible, rows, more = await visible_rows(request, view, account, folder, filter, before)
+    recent = state.now() - BACK_FOR
     if not folder:
         for account_id in visible:  # new mail in the inbox shows within seconds
             state.sync.open_folder(account_id, None)
-    page, more = page_of(group(rows), before)
+    page = page_of(group(rows, recent), before)
     if (
         before is not None
         and len(page) < PAGE
         and await older(request, visible, view, folder, before)
     ):
-        visible, rows = await visible_rows(request, view, account, folder, filter, before)
-        page, more = page_of(group(rows), before)
+        visible, rows, more = await visible_rows(request, view, account, folder, filter, before)
+        page = page_of(group(rows, recent), before)
     shown = [present(c) for c in page]
     if view == "snoozed":
         await add_wake_times(state, shown)
-    return {"conversations": shown, "next": iso(page[-1]["sent_at"]) if more and page else None}
+    # a page of brought back threads only: the next one starts from the newest, so none is lost
+    last = next((c for c in reversed(page) if not c["back_at"]), None)
+    after = cursor_of(last["sent_at"] if last else datetime.max.replace(tzinfo=UTC))
+    return {"conversations": shown, "next": after if more and page else None}
 
 
 async def add_wake_times(state, shown: list[dict]) -> None:

@@ -124,11 +124,16 @@ class GraphProvider:
             moment = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             url = f"/me/mailFolders/{folder.folder_id}/messages/delta"
             params = {"$select": SELECT, "$filter": f"receivedDateTime ge {moment}"}
-        delta = cursor or ""
+        delta, more = cursor or "", False
         for _ in range(MAX_PAGES if not cursor else 50):
-            page = await self._call(
-                "GET", url, params=params, headers={"Prefer": "odata.maxpagesize=100"}
-            )
+            try:
+                page = await self._call(
+                    "GET", url, params=params, headers={"Prefer": "odata.maxpagesize=100"}
+                )
+            except ProviderError as exc:
+                if exc.code == "not_found":  # the folder list kept may name a deleted folder
+                    _folders.pop((self._base, self._token), None)
+                raise
             for item in page.get("value", []):
                 if "@removed" in item:
                     removed.add(item["id"])
@@ -141,8 +146,8 @@ class GraphProvider:
                 break
             url, params = page["@odata.nextLink"], None
         else:  # keep what was read; the next link is where the next pass goes on
-            delta = url
-        return Changes(list(upserts.values()), sorted(removed), delta)
+            delta, more = url, True
+        return Changes(list(upserts.values()), sorted(removed), delta, more=more)
 
     async def older(self, folder: Folder, before: datetime, limit: int = 200) -> list[Header]:
         moment = before.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -196,18 +201,26 @@ class GraphProvider:
         await self._batch([("PATCH", f"/me/messages/{i}", body) for i in ids])
 
     async def move(self, ids: list[str], to: Folder) -> list[str]:
+        """The new ids of the mails that moved; raises only when none did (the calls run together,
+        so the ones that worked must still be reported)."""
         answers = await self._batch(
-            [("POST", f"/me/messages/{i}/move", {"destinationId": to.folder_id}) for i in ids]
+            [("POST", f"/me/messages/{i}/move", {"destinationId": to.folder_id}) for i in ids],
+            partial=True,
         )
-        return [a["id"] for a in answers]
+        moved = [a["id"] for a in answers if isinstance(a, dict)]
+        if not moved and answers:
+            raise next(a for a in answers if isinstance(a, ProviderError))
+        return moved
 
     async def delete_forever(self, ids: list[str]) -> None:
         await self._batch([("POST", f"/me/messages/{i}/permanentDelete", {}) for i in ids])
 
-    async def _batch(self, calls: list[tuple[str, str, dict]]) -> list[dict]:
+    async def _batch(
+        self, calls: list[tuple[str, str, dict]], partial: bool = False
+    ) -> list[dict | ProviderError]:
         """The calls through `$batch`, 20 at a time; the first failed one raises as a single call
-        would. The bodies come back in the order of `calls`."""
-        out: list[dict] = []
+        would, or with `partial` it stands in its place. In the order of `calls`."""
+        out: list[dict | ProviderError] = []
         for start in range(0, len(calls), BATCH):
             chunk = calls[start : start + BATCH]
             body = {
@@ -227,15 +240,19 @@ class GraphProvider:
             for n in range(len(chunk)):
                 response = by_id.get(str(n)) or {"status": 500}
                 status = response["status"]
+                error = None
                 if status == 401:
-                    raise ProviderError("auth_failed")
-                if status in (404, 410):
-                    raise ProviderError("not_found")
-                if status in (408, 429) or status >= 500:
-                    raise ProviderError("unreachable")
-                if status >= 400:
-                    raise ProviderError("rejected")
-                out.append(response.get("body") or {})
+                    error = ProviderError("auth_failed")
+                elif status in (404, 410):
+                    error = ProviderError("not_found")
+                    _folders.pop((self._base, self._token), None)
+                elif status in (408, 429) or status >= 500:
+                    error = ProviderError("unreachable")
+                elif status >= 400:
+                    error = ProviderError("rejected")
+                if error and not partial:
+                    raise error
+                out.append(error or response.get("body") or {})
         return out
 
     async def ensure_folder(self, role: Literal["snoozed"]) -> Folder:

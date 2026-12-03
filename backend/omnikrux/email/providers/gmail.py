@@ -139,9 +139,9 @@ class GmailProvider:
         changed: set[str] = set()
         gone: set[str] = set()
         newest = cursor
+        more = False
         for _ in range(HISTORY_PAGES):
             page = await self._call("GET", "/history", params=params)
-            newest = str(page.get("historyId", newest))
             records = page.get("history", [])
             for record in records:
                 for key in ("messagesAdded", "labelsAdded"):
@@ -154,15 +154,18 @@ class GmailProvider:
                         gone.add(entry["message"]["id"])
                     else:
                         changed.add(entry["message"]["id"])
-            token = page.get("nextPageToken")
-            if not token:
-                break
-            params = [p for p in params if p[0] != "pageToken"] + [("pageToken", token)]
             if records:
                 newest = str(records[-1]["id"])  # if the pages run out here, go on from this record
+            token = page.get("nextPageToken")
+            if not token:  # only the last page's id is the mailbox's current one
+                newest = str(page.get("historyId", newest))
+                break
+            params = [p for p in params if p[0] != "pageToken"] + [("pageToken", token)]
+        else:
+            more = True
         upserts = await self._headers(sorted(changed - gone))
         missing = {i for i in changed - gone} - {h.message_id for h in upserts}
-        return Changes(upserts, sorted(gone | missing), newest)
+        return Changes(upserts, sorted(gone | missing), newest, more=more)
 
     async def older(self, folder: Folder, before: datetime, limit: int = 200) -> list[Header]:
         q = f"before:{int(before.timestamp())}"
@@ -219,7 +222,7 @@ class GmailProvider:
             if self._snoozed is None:
                 self._snoozed = next((f for f in await self.folders() if f.role == "snoozed"), None)
             gone = [self._snoozed.folder_id] if self._snoozed else []
-            await self._modify(ids, ["INBOX", "UNREAD"], gone)
+            await self._modify(ids, ["INBOX"], [*gone, "TRASH"])
         elif to.folder_id == ALL_MAIL:  # archive
             await self._modify(ids, [], ["INBOX"])
         else:

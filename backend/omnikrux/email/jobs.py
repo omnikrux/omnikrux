@@ -63,9 +63,10 @@ class Jobs:
         self._task = asyncio.create_task(self._loop())
 
     async def close(self) -> None:
-        if self._task:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
+        tasks = [t for t in (self._task, *self._later) if t]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _loop(self) -> None:
         while True:
@@ -160,19 +161,22 @@ class Jobs:
 
     async def _undo_snooze(self, account_id: str, moved: list[str]) -> None:
         """No wake-up job could be kept: put the mails back, or they would be hidden for good."""
-        async with self.sessions() as session, session.begin():
-            await session.execute(
-                delete(JobRow).where(
-                    JobRow.account_id == account_id,
-                    JobRow.kind == "snooze",
-                    JobRow.message_id.in_(moved),
-                )
-            )
         try:
             target = await self._inbox(account_id)
             await self.state.sync.use(account_id, lambda p: p.move(moved, target))
         except Exception:
             log.exception("Snoozed mail could not be put back after a failure")
+        try:
+            async with self.sessions() as session, session.begin():
+                await session.execute(
+                    delete(JobRow).where(
+                        JobRow.account_id == account_id,
+                        JobRow.kind == "snooze",
+                        JobRow.message_id.in_(moved),
+                    )
+                )
+        except Exception:
+            log.exception("The wake-up jobs of mail put back could not be removed")
         self.state.sync.refresh(account_id)
 
     async def unsnooze(self, job_id: int) -> None:
@@ -210,6 +214,7 @@ class Jobs:
                 moved = [job.message_id]
             else:
                 moved = await provider.move([job.message_id], target)
+                job.note, job.message_id = MOVED, moved[0]  # a retry carries on from the new id
                 async with self.sessions() as session, session.begin():
                     await session.execute(
                         update(JobRow)
