@@ -28,8 +28,8 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
       const opening = first.current;
       first.current = false;
       try {
-        const out = await api.thread(conversation.account_id, conversation.thread_id, { images, ids: conversation.message_ids, keepUnread: !opening });
-        if (opening) onOpened?.(true);  // the server has marked it read
+        const out = await api.thread(conversation.account_id, conversation.thread_id, { images, ids: conversation.message_ids });
+        if (opening) void api.markRead(conversation.account_id, conversation.thread_id).then(() => onOpened?.(true), () => onOpened?.(false));
         return out;
       } catch (e) {
         if (opening) onOpened?.(false);
@@ -78,7 +78,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
             <div className={s.dim}>To {m.to.join(", ") || "no one"}{m.cc.length ? `. Cc ${m.cc.join(", ")}` : ""}</div>
           </header>
           {m.invite && <InviteCard key={`${m.message_id}:${m.invite.answer ?? ""}:${m.invite.cancelled}`} invite={m.invite} readOnly={readOnly ? why : undefined} onAnswer={(a) => api.answer(conversation.account_id, m.message_id, a).catch((e) => { onError(e.message); throw e; })} onRemove={() => api.removeFromCalendar(m.invite!.uid)} />}
-          <MessageBody message={m} imagesShown={shown.has(m.message_id)} onShowImages={showImages} />
+          {m.error ? <p className={s.error} role="alert">{m.error}</p> : <MessageBody message={m} imagesShown={shown.has(m.message_id)} onShowImages={showImages} />}
           {m.attachments.length > 0 && (
             <ul className={s.attachments} aria-label="Attachments">
               {m.attachments.map((a) => (

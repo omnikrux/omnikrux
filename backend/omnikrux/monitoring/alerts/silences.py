@@ -15,7 +15,7 @@ import json
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Literal
@@ -261,6 +261,22 @@ def of_project(silence: Silence, project_name: str) -> bool:
     return any(
         m.label == "project" and m.op == "=" and m.value == project_name for m in silence.matchers
     )
+
+
+async def rename_project_silences(session: AsyncSession, old: str, new: str) -> None:
+    """Rewrite the `project="old"` matcher of the project's silences, in the caller's transaction,
+    so a renamed project keeps its silences."""
+    for row in await session.scalars(select(SilenceRow)):
+        silence = _record(row)
+        if of_project(silence, old):
+            row.matchers = matchers_json(
+                [
+                    replace(m, value=new)
+                    if m.label == "project" and m.op == "=" and m.value == old
+                    else m
+                    for m in silence.matchers
+                ]
+            )
 
 
 async def project_silences(

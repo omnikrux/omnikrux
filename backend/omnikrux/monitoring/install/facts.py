@@ -18,10 +18,11 @@ from kubernetes_asyncio.client import ApiClient
 from kubernetes_asyncio.client.exceptions import ApiException
 
 from omnikrux.actions.pipeline import ClusterRef
-from omnikrux.kube.http import call_json
+from omnikrux.kube.http import call_json, read_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
 from omnikrux.monitoring.install.settings import ClusterFacts, ReleaseRef
 from omnikrux.monitoring.install.values import MANAGED_BY, RELEASES
+from omnikrux.monitoring.sources.connector import gather_all
 from omnikrux.resources.kinds import object_name_problem
 
 OPERATOR_VERSION = "operator.prometheus.io/version"
@@ -116,8 +117,8 @@ async def _default_storage_class(api: ApiClient) -> str | None:
 async def _crd_versions(api: ApiClient, names: Sequence[str]) -> dict[str, str | None]:
     """Each named CRD that exists, with its `operator.prometheus.io/version` annotation."""
     wanted = [n for n in dict.fromkeys(names) if object_name_problem(n, None) is None]
-    found = await asyncio.gather(
-        *(_get_or_none(api, CRD_PATH.format(name=quote(n, safe=""))) for n in wanted)
+    found = await gather_all(
+        [_get_or_none(api, CRD_PATH.format(name=quote(n, safe=""))) for n in wanted]
     )
     out: dict[str, str | None] = {}
     for name, crd in zip(wanted, found, strict=True):
@@ -131,11 +132,11 @@ async def _foreign_operator(api: ApiClient, namespace: str) -> str | None:
     """`{namespace}/{name}` of a Prometheus Operator Deployment that isn't this install's own: our
     instance counts as ours only in `namespace`. Elsewhere (a second OmniKrux on the cluster, or
     one whose records were lost) it is another install that would fight over the same objects."""
-    answers = await asyncio.gather(
-        *(
+    answers = await gather_all(
+        [
             _get(api, "/apis/apps/v1/deployments", query=[("labelSelector", selector)])
             for selector in OPERATOR_SELECTORS
-        )
+        ]
     )
     found = set()
     for answer in answers:
@@ -224,11 +225,25 @@ async def read_releases(api: ApiClient, namespace: str) -> dict[str, ReleaseRef]
     return await _releases(api, namespace)
 
 
+PARTIAL_META = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1,application/json"
+
+
 async def _releases(api: ApiClient, namespace: str) -> dict[str, ReleaseRef]:
     """The latest revision of each release with one of OmniKrux's names in the namespace."""
     selector = f"owner=helm,name in ({','.join(RELEASE_NAMES)})"
-    answer = await _get(
-        api, f"/api/v1/namespaces/{namespace}/secrets", query=[("labelSelector", selector)]
+    # The list asks for metadata only (a revision Secret holds the whole release); the newest
+    # revision of each release is then read in full, so older revisions are never downloaded.
+    answer = await read_json(
+        api.call_api(
+            f"/api/v1/namespaces/{namespace}/secrets",
+            "GET",
+            query_params=[("labelSelector", selector)],
+            header_params={"Accept": PARTIAL_META, "Content-Type": "application/json"},
+            auth_settings=["BearerToken"],
+            _preload_content=False,
+            _return_http_data_only=True,
+            _request_timeout=REQUEST_TIMEOUT,
+        )
     )
     latest: dict[str, dict] = {}
     for secret in _items(answer):
@@ -237,8 +252,20 @@ async def _releases(api: ApiClient, namespace: str) -> dict[str, ReleaseRef]:
             continue
         if name not in latest or _revision(secret) > _revision(latest[name]):
             latest[name] = secret
+    full = []
+    for secret in latest.values():
+        secret_name = (secret.get("metadata") or {}).get("name")
+        try:
+            full.append(
+                await _get(
+                    api, f"/api/v1/namespaces/{namespace}/secrets/{quote(secret_name, safe='')}"
+                )
+            )
+        except ApiException as exc:
+            if exc.status != 404:  # pruned between the list and the read: not there any more
+                raise
     # Only the latest revision of each is unpacked (a release record can be large).
-    refs = await asyncio.to_thread(lambda: [decode_release(s) for s in latest.values()])
+    refs = await asyncio.to_thread(lambda: [decode_release(s) for s in full])
     return {ref.name: ref for ref in refs}
 
 
@@ -257,13 +284,15 @@ async def read_facts(
     already has it; read from `/version` otherwise."""
     if object_name_problem(namespace, namespace) is not None:
         raise ValueError("not a namespace name")
-    version, storage_class, ns, crds, foreign, releases = await asyncio.gather(
-        _kube_version(api) if kube_version is None else _given(kube_version),
-        _default_storage_class(api),
-        _get_or_none(api, f"/api/v1/namespaces/{namespace}"),
-        _crd_versions(api, crd_names),
-        _foreign_operator(api, namespace),
-        _releases(api, namespace),
+    version, storage_class, ns, crds, foreign, releases = await gather_all(
+        [
+            _kube_version(api) if kube_version is None else _given(kube_version),
+            _default_storage_class(api),
+            _get_or_none(api, f"/api/v1/namespaces/{namespace}"),
+            _crd_versions(api, crd_names),
+            _foreign_operator(api, namespace),
+            _releases(api, namespace),
+        ]
     )
     return ClusterFacts(
         cluster_id=cluster.id,

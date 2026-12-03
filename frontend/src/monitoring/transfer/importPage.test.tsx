@@ -365,6 +365,22 @@ describe("the Import page", () => {
     expect(screen.getByRole("button", { name: "Check what converts" }).getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("a too big file after a slow read does not leave the page reading", async () => {
+    const user = userEvent.setup();
+    const { app } = setUp();
+    await screen.findByRole("heading", { name: "Import dashboards" });
+    const input = app.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const slow = new File(["{}"], "slow.json", { type: "application/json" });
+    vi.spyOn(slow, "text").mockImplementation(() => new Promise<string>(() => {}));
+    await user.upload(input, slow);
+    expect(await screen.findByText("Reading…")).toBeTruthy();
+    const big = new File(["{}"], "huge.json", { type: "application/json" });
+    Object.defineProperty(big, "size", { value: 10 * 1024 * 1024 + 1 });
+    await user.upload(input, big);
+    expect(await screen.findByText("That file is larger than 10 MB. Export fewer dashboards at a time.")).toBeTruthy();
+    expect(screen.queryByText("Reading…")).toBeNull();
+  });
+
   it("the whole flow works from the keyboard", async () => {
     const user = userEvent.setup();
     const { api, app } = setUp({

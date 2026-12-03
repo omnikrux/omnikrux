@@ -462,7 +462,7 @@ async def test_a_raced_apply_that_loses_the_record_is_busy(env, monkeypatch, cap
 async def test_a_stale_job_never_finishes_a_newer_record(env):
     _, app, cluster, _, _ = env
     installs = app.state.monitoring.installs
-    args = (cluster, NS, ("metrics",), InstallSettings(), {})
+    args = (cluster, NS, ("metrics",), InstallSettings())
     await installs.begin(*args, job_id="old", project_id=None)
     assert await installs.finish(cluster, "failed", "x", job_id="old") is not None
     await installs.begin(*args, job_id="new", project_id=None)
@@ -477,6 +477,9 @@ async def test_reinstall_after_failure_upgrades(env):
     mark_all_ready(fake_api, NS)
     out = await apply(http, await install_plan(http, cluster, ["metrics", "logs"]))
     assert (await wait_job(http, out["job_id"]))["state"] == "failed"
+    # Only a chart Helm installed is recorded: a failed Loki never claims its new version.
+    failed = await app.state.monitoring.installs.get(cluster)
+    assert set(failed.charts) == {"kube-prometheus-stack"}
 
     helm_writes_releases(fake_helm, fake_api)
     plan = await install_plan(http, cluster, ["metrics", "logs"])
@@ -687,3 +690,25 @@ async def test_an_upgrade_whose_new_pods_fail_is_not_ready(env):
     assert job["message"] == "Waiting for Grafana Alloy to be ready (0 of 1)…"
     alloy["status"] = rolled_out("Deployment", ready=True, generation=2)
     assert (await wait_job(http, job_id))["state"] == "succeeded"
+
+
+async def test_sources_made_before_a_failed_connect_stay_on_the_record(env, monkeypatch):
+    from omnikrux.monitoring.install import connect
+
+    http, app, cluster, fake_api, fake_helm = env
+    helm_writes_releases(fake_helm, fake_api)
+    mark_all_ready(fake_api, NS)
+    real = connect._create
+    calls = itertools.count(1)
+
+    async def third_fails(*a, **k):
+        if next(calls) == 3:
+            raise connect.JobFailed("The audit refused.")
+        return await real(*a, **k)
+
+    monkeypatch.setattr(connect, "_create", third_fails)
+    out = await apply(http, await install_plan(http, cluster, ["metrics", "logs"]))
+    assert (await wait_job(http, out["job_id"]))["state"] == "failed"
+    record = await app.state.monitoring.installs.get(cluster)
+    made = [record.prometheus_source_id, record.alertmanager_source_id, record.loki_source_id]
+    assert sum(1 for m in made if m) == 2

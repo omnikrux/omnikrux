@@ -294,27 +294,65 @@ async def test_batch_limits(monitoring_app, two_projects_on_one_source):
     assert r.status_code == 200 and len(r.json()["results"]) == 64
 
 
-async def test_at_most_eight_items_run_at_once(monitoring_app, monkeypatch):
+def slow_connector(monkeypatch, counts: dict):
+    """Every tool call waits a moment; `counts` records how many ran at once."""
+    from omnikrux.monitoring.query import run as query_run
+
+    real = query_run._connector
+
+    class Slow:
+        def __init__(self, inner):
+            self._inner = inner
+            self.language = inner.language
+
+        async def query(self, *args):
+            counts["running"] += 1
+            counts["most"] = max(counts["most"], counts["running"])
+            await asyncio.sleep(0.02)
+            counts["running"] -= 1
+            return await self._inner.query(*args)
+
+    monkeypatch.setattr(query_run, "_connector", lambda s, src: Slow(real(s, src)))
+
+
+async def test_at_most_eight_tool_calls_run_at_once_across_batches(
+    monitoring_app, fake_prometheus, two_projects_on_one_source, monkeypatch
+):
     http, _ = monitoring_app
-    running = 0
-    most = 0
-    answered = asyncio.Event()
+    counts = {"running": 0, "most": 0}
+    slow_connector(monkeypatch, counts)
+    t = two_projects_on_one_source
+    item = {"source_id": t.source_id, "project_id": t.a, "kind": "instant", "query": "up"}
+    both = await asyncio.gather(
+        *(http.post(BATCH, json={"queries": [item] * 20}) for _ in range(2))
+    )
+    assert all(r.status_code == 200 for r in both)
+    assert counts["most"] == query_api.MAX_RUNNING == 8
 
-    async def slow(services, req):
-        nonlocal running, most
-        running += 1
-        most = max(most, running)
-        await asyncio.sleep(0.02)
-        running -= 1
-        answered.set()
-        raise query_api.QueryError(404, "not_found", "gone")
 
-    monkeypatch.setattr(query_api, "run_query", slow)
-    item = {"source_id": "s", "project_id": "p", "kind": "instant", "query": "up"}
+async def test_a_batch_reads_each_source_and_project_once(
+    monitoring_app, fake_prometheus, two_projects_on_one_source, monkeypatch
+):
+    http, app = monitoring_app
+    services = app.state.monitoring
+    calls = {"sources": 0, "projects": 0}
+    get_source, get_project = services.sources.get, services.projects.get
+
+    async def counted_source(id):
+        calls["sources"] += 1
+        return await get_source(id)
+
+    async def counted_project(id):
+        calls["projects"] += 1
+        return await get_project(id)
+
+    monkeypatch.setattr(services.sources, "get", counted_source)
+    monkeypatch.setattr(services.projects, "get", counted_project)
+    t = two_projects_on_one_source
+    item = {"source_id": t.source_id, "project_id": t.a, "kind": "instant", "query": "up"}
     r = await http.post(BATCH, json={"queries": [item] * 20})
-    assert r.status_code == 200
-    assert answered.is_set() and most == query_api.MAX_RUNNING == 8
-    assert [i["error"]["status"] for i in r.json()["results"]] == [404] * 20
+    assert [i["ok"] for i in r.json()["results"]] == [True] * 20
+    assert calls == {"sources": 1, "projects": 1}
 
 
 async def test_batch_refuses_cross_origin(monitoring_app, two_projects_on_one_source):

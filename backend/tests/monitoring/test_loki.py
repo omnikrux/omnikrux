@@ -4,7 +4,12 @@ import pytest
 
 from omnikrux.monitoring.query.filters import Matcher
 from omnikrux.monitoring.query.series import TRUNCATED_WARNING
-from omnikrux.monitoring.sources.connector import ConnectorQuery, QueryRejected, TestResult
+from omnikrux.monitoring.sources.connector import (
+    NOTE_STREAM_SERIES_TRUNCATED,
+    ConnectorQuery,
+    QueryRejected,
+    TestResult,
+)
 from omnikrux.monitoring.sources.loki import (
     LEVEL_LABELS,
     LEVEL_SAMPLE,
@@ -243,3 +248,14 @@ async def test_catalog_answers_when_the_level_sample_fails(fake_loki, direct):
     cat = await LokiConnector().catalog(direct(fake_loki.url, type="loki"), matchers=(), now=NOW)
     assert cat.level_field is None
     assert [s.name for s in cat.streams] == ["k8s_namespace_name"] and cat.notes == ()
+
+
+async def test_catalog_says_when_streams_beyond_the_cap_were_left_out(fake_loki, direct):
+    fake_loki.series = [{"job": "a"}] * 5000 + [{"job": "a", "late": "x"}]
+    t = direct(fake_loki.url, type="loki")
+    cat = await LokiConnector().catalog(t, matchers=(Matcher("job", "=", "a"),), now=NOW)
+    assert NOTE_STREAM_SERIES_TRUNCATED in cat.notes
+    assert "late" not in [s.name for s in cat.streams]
+    fake_loki.series = [{"job": "a"}] * 5000
+    cat = await LokiConnector().catalog(t, matchers=(Matcher("job", "=", "a"),), now=NOW)
+    assert NOTE_STREAM_SERIES_TRUNCATED not in cat.notes

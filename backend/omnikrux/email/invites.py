@@ -1,5 +1,6 @@
 """Meeting invitations in mail: what the card shows, and the reply that answers one."""
 
+import re
 from datetime import UTC, date, datetime
 from email.message import EmailMessage
 from typing import Literal, TypedDict
@@ -14,6 +15,7 @@ PARTSTAT = {"accept": "ACCEPTED", "tentative": "TENTATIVE", "decline": "DECLINED
 DONE = {"accept": "accepted", "tentative": "tentative", "decline": "declined"}
 WORDS = {"accept": "Accepted", "tentative": "Tentative", "decline": "Declined"}
 BACK = {"ACCEPTED": "accepted", "TENTATIVE": "tentative", "DECLINED": "declined"}
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class Invite(TypedDict):
@@ -116,7 +118,8 @@ def reply_message(request_ics: bytes, own_addr: str, answer: Answer, invite: Inv
     message = EmailMessage()
     message["From"] = own_addr
     message["To"] = invite["organizer_addr"]
-    message["Subject"] = f"{WORDS[answer]}: {invite['title']}"
+    title = " ".join(CONTROL.sub(" ", invite["title"]).split())  # a line break would fail the send
+    message["Subject"] = f"{WORDS[answer]}: {title}"
     message.set_content(f"{own_addr} {DONE[answer]} the invitation.")
     message.add_alternative(
         ical_reply(request_ics, own_addr, answer).decode(),

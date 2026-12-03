@@ -47,6 +47,9 @@ VERSION_CONFLICT = (
 )
 
 
+KEPT_VERSIONS = 100  # newest versions kept per dashboard, and the first
+
+
 class UnknownDashboard(KeyError):
     pass
 
@@ -317,6 +320,16 @@ class DashboardStore:
         ]
         return sorted(summaries, key=lambda s: (s.title.casefold(), s.id))
 
+    async def ids_naming(self, text: str) -> list[str]:
+        """The ids of dashboards whose document text contains `text`: a cheap pre-filter, so the
+        caller reads in full only these (it still checks the parsed document)."""
+        async with self._sessionmaker() as session:
+            return list(
+                await session.scalars(
+                    select(DashboardRow.id).where(DashboardRow.spec.contains(text, autoescape=True))
+                )
+            )
+
     async def get(self, id: str) -> DashboardRecord:
         async with self._sessionmaker() as session:
             row = await session.get(DashboardRow, id)
@@ -334,6 +347,18 @@ class DashboardStore:
                 .order_by(DashboardVersionRow.version.desc())
             )
             return [_version(values) for values in found]
+
+    async def first_version(self, id: str) -> VersionRecord | None:
+        """Version 1 of the dashboard (one row); None when it has none or the dashboard is gone."""
+        async with self._sessionmaker() as session:
+            found = (
+                await session.execute(
+                    select(*_VERSION_COLUMNS).where(
+                        DashboardVersionRow.dashboard_id == id, DashboardVersionRow.version == 1
+                    )
+                )
+            ).first()
+        return _version(found) if found is not None else None
 
     async def version(self, id: str, version: int) -> tuple[VersionRecord, dict]:
         """One version and its document. UnknownDashboard, UnknownVersion."""
@@ -506,6 +531,14 @@ class DashboardStore:
             )
         )
         await session.flush()
+        # The first version stays (`ready_update` reads it); the oldest of the rest go.
+        await session.execute(
+            delete(DashboardVersionRow).where(
+                DashboardVersionRow.dashboard_id == id,
+                DashboardVersionRow.version > 1,
+                DashboardVersionRow.version <= version - KEPT_VERSIONS,
+            )
+        )
         await self._ready_follows(session, id, spec, restored=origin == "restored")
         return DashboardRecord(
             id=id,

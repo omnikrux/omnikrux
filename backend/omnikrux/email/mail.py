@@ -17,9 +17,27 @@ from omnikrux.email.models import HeaderRow
 from omnikrux.email.providers import Header
 from omnikrux.email.safehtml import safe_html
 
+# A real mail has far fewer; a crafted one with more would freeze Email while it is read.
+MAX_BOUNDARY_LINES = 1000
+MAX_CONTAINERS = 200
+CONTAINER = re.compile(rb"^content-type:\s*(?:multipart|message)/", re.IGNORECASE | re.MULTILINE)
+CID_REF = re.compile(r"cid:\s*<?([^\s\"'<>()]+)", re.IGNORECASE)
+TOO_COMPLEX = "Email can't show this message: it has too many parts or is nested too deeply."
+
+
+class Unreadable(ValueError):
+    pass
+
 
 def parse(raw: bytes) -> EmailMessage:
-    return BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[return-value]
+    """Raises `Unreadable` for a mail built to be too costly to read."""
+    lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")  # the parser also ends at a bare CR
+    if lines.count(b"\n--") > MAX_BOUNDARY_LINES or len(CONTAINER.findall(lines)) > MAX_CONTAINERS:
+        raise Unreadable(TOO_COMPLEX)
+    try:
+        return BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[return-value]
+    except RecursionError:
+        raise Unreadable(TOO_COMPLEX) from None
 
 
 def parts_of(msg: EmailMessage) -> list[EmailMessage]:
@@ -64,6 +82,27 @@ def text_of(part: EmailMessage | None) -> str:
 def read_message(
     raw: bytes, *, account_id: str, message_id: str, allow_images: bool, own_addr: str = ""
 ) -> dict:
+    """One message to show; a mail Email can't read safely comes back with only `error` set."""
+    try:
+        return shown(raw, account_id, message_id, allow_images, own_addr)
+    except (Unreadable, RecursionError):
+        return {
+            "message_id": message_id,
+            "from_name": "",
+            "from_addr": "",
+            "to": [],
+            "cc": [],
+            "sent_at": None,
+            "html": None,
+            "text": None,
+            "blocked_images": 0,
+            "attachments": [],
+            "invite": None,
+            "error": TOO_COMPLEX,
+        }
+
+
+def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_addr: str) -> dict:
     msg = parse(raw)
     parts = parts_of(msg)
     html_part = msg.get_body(("html",))
@@ -73,12 +112,13 @@ def read_message(
     html = text_of(html_part)
     cids = cids_of(parts)
     safe = safe_html(html, message_path=path, allow_images=allow_images, cids=cids)
+    referenced = {c.lower() for c in CID_REF.findall(html)}
     attachments = []
     for number, part in enumerate(parts, 1):
         if id(part) in body_parts or part.get_content_type() == "text/calendar":
             continue
         cid = str(part.get("Content-ID") or "").strip("<> ")
-        if cid and re.search(rf"cid:\s*<?{re.escape(cid)}", html, re.IGNORECASE):
+        if cid and cid.lower() in referenced:
             continue  # an inline picture, not a file
         if part.get_filename() or part.get_content_disposition() == "attachment":
             payload = part.get_payload(decode=True) or b""
@@ -107,11 +147,15 @@ def read_message(
         "blocked_images": safe.blocked_images,
         "attachments": attachments,
         "invite": read_invite(msg, own_addr),
+        "error": None,
     }
 
 
 def part_of(raw: bytes, number: int) -> EmailMessage | None:
-    parts = parts_of(parse(raw))
+    try:
+        parts = parts_of(parse(raw))
+    except (Unreadable, RecursionError):
+        return None
     return parts[number - 1] if 1 <= number <= len(parts) else None
 
 

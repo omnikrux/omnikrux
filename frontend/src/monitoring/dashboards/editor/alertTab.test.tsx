@@ -8,7 +8,7 @@ import { recommendFor } from "../../build/recommend";
 import { emptyInstallState, installFakeMonitoringApi, type FakeMonitoringApi, type FakeMonitoringState } from "../../test/fakeMonitoringApi";
 import { intercept, linkedProject, panel, seedDashboard, spec } from "../../test/dashboardSeeds";
 import { renderMonitoringApp, tabsWith } from "../../test/renderMonitoringApp";
-import { newAlert, type DashboardSpec, type PanelAlert, type PanelSpec } from "../schema";
+import { newAlert, validateDashboard, type DashboardSpec, type PanelAlert, type PanelSpec } from "../schema";
 import { mixedClustersWords } from "../../alerts/rules/clusterWarning";
 import { BAND_NOTE, roundUp2, savedWithWords, startThreshold } from "./AlertTab";
 import { ALERT_SAVE_REFUSED } from "./useDashboardEditor";
@@ -25,6 +25,12 @@ vi.mock("../../charts", async () => {
       return createElement("span", null, `chart ${props.data.series.length}`);
     },
   };
+});
+
+// Counted, so the pause before validating can be seen; it still validates for real.
+vi.mock("../schema", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../schema")>();
+  return { ...real, validateDashboard: vi.fn(real.validateDashboard) };
 });
 
 beforeEach(() => { localStorage.clear(); editSessions.clear(); charts.seen.length = 0; });
@@ -183,6 +189,17 @@ describe("The Alert tab", () => {
     await user.type(threshold(), "0.5");
     await waitFor(() => expect(charts.seen.filter((c) => c.panel.id === "p-1").at(-1)?.panel.alert).toMatchObject({ threshold: 0.5 }));
     expect(draftPanel("p-1").alert!.threshold).toBe(0.5);
+  });
+
+  it("validates the document once typing pauses, not on every keystroke", async () => {
+    shop(doc((p) => withAlert(p)));
+    const { user } = await alertTab();
+    await new Promise((r) => setTimeout(r, 400));
+    vi.mocked(validateDashboard).mockClear();
+    await user.clear(threshold());
+    await user.type(threshold(), "0.123456");
+    expect(vi.mocked(validateDashboard).mock.calls.length).toBeLessThanOrEqual(1);
+    await waitFor(() => expect(vi.mocked(validateDashboard)).toHaveBeenCalled());
   });
 
   it("a table panel can't have an alert", async () => {

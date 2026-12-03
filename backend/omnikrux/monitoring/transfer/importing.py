@@ -38,7 +38,7 @@ from omnikrux.monitoring.dashboards.schema import (
 )
 from omnikrux.monitoring.dashboards.source_fill import fill_all
 from omnikrux.monitoring.dashboards.store import MAX_TITLE
-from omnikrux.monitoring.dashboards.writes import reconcile_alerts
+from omnikrux.monitoring.dashboards.writes import SyncFailed, reconcile_alerts
 from omnikrux.monitoring.models import GrafanaRow, lock_first, now
 from omnikrux.monitoring.projects.api import CHOSEN_PROJECT_GONE, new_group_checked
 from omnikrux.monitoring.projects.types import UnknownGroup, UnknownProject
@@ -128,6 +128,11 @@ def _dashboards_word(n: int) -> str:
 
 
 # --- request and response shapes -------------------------------------------------------------
+
+
+ALERTS_NOT_SYNCED = (
+    "The alert rules of {title} could not be set up now. They are tried again at the next start."
+)
 
 
 class TextInput(_Body):
@@ -293,6 +298,13 @@ def _doc_sources(doc: dict):
             yield q["source"]
 
 
+def ref_fingerprint(ref: SourceRefFound) -> str:
+    """What a file's source entry is upstream, so a stored choice is only reused for the same one
+    (the key `src-N` is a position and can name another source in the next export)."""
+    where = ref.url or ref.cluster
+    return f"{ref.type}|{where}|{ref.path_prefix}|{ref.name}"
+
+
 def _used_refs(doc: dict | None, refs: Sequence[SourceRefFound]) -> tuple[SourceRefFound, ...]:
     """The references the document reads, in first-use order."""
     if doc is None:
@@ -436,7 +448,7 @@ async def _read_text(
         return ReadResult(
             "omnikrux_dashboard", "OmniKrux dashboard", [converted], None, None, via, label
         )
-    converted = convert_grafana(value, GrafanaContext(), key="d-1")
+    converted = await asyncio.to_thread(convert_grafana, value, GrafanaContext(), key="d-1")
     return ReadResult("grafana", "Grafana dashboard", [converted], None, None, via, label)
 
 
@@ -492,7 +504,7 @@ async def _read_grafana(
         context = GrafanaContext(
             datasources=datasources or (), alert_rules=rules, alert_rules_note=note
         )
-        converted = convert_grafana(got.raw, context, key=uid)
+        converted = await asyncio.to_thread(convert_grafana, got.raw, context, key=uid)
         version = got.version if got.version is not None else converted.identity.version
         return replace(converted, identity=Identity("grafana", uid, version))
 
@@ -836,7 +848,12 @@ def _plan(
     """The dashboard as it will be written for `target`: mapped, its alerts attached, titled and
     valid for the owner. 422 `not_importable` otherwise."""
     assert c.doc is not None
-    mine = {ref.key: choices.get(ref.key, MappingChoice(None)) for ref in c.refs}
+    mine = {
+        ref.key: replace(
+            choices.get(ref.key, MappingChoice(None)), fingerprint=ref_fingerprint(ref)
+        )
+        for ref in c.refs
+    }
     names = {ref.key: ref.name for ref in c.refs}
     mapped, items = apply_mapping(c.doc, mine, owner_kind=target.kind, titles=names)
     gone = _panels_gone(c.doc, mapped, items)
@@ -1132,8 +1149,12 @@ async def _write(
     for record in records:
         await finish_change(request, record, True)
     changes: list[AlertChangeOut] = []
+    warnings: list[str] = []
     for _, record in created:
-        changes.extend(await reconcile_alerts(services, record.id))
+        got = await reconcile_alerts(services, record.id)
+        if isinstance(got, SyncFailed):
+            warnings.append(ALERTS_NOT_SYNCED.format(title=record.title))
+        changes.extend(got)
     return ImportResultOut(
         dashboards=[
             ImportedOut(
@@ -1147,7 +1168,7 @@ async def _write(
         ],
         group_id=owner_id if new_group is not None else None,
         grafana_id=grafana_id if read.format == "grafana_instance" else None,
-        warnings=[],
+        warnings=warnings,
         alert_changes=changes,
     )
 
@@ -1160,9 +1181,7 @@ router = APIRouter()
 async def _import_body[Body: BaseModel](request: Request, model: type[Body]) -> Body:
     """The body as `model`. A body far beyond what a 10 MB file can be, even written as JSON
     text, is refused before it is read (413)."""
-    if len(await request.body()) > 8 * MAX_IMPORT_BYTES:
-        raise transfer_error(TransferError(413, "too_large", TOO_LARGE))
-    return await read_body(request, model)
+    return await read_body(request, model, limit=8 * MAX_IMPORT_BYTES, too_big=TOO_LARGE)
 
 
 @router.post("/import/preview", openapi_extra=_schema(ImportPreviewIn))

@@ -138,3 +138,18 @@ def test_adopt_refuses_what_it_cannot_carry():
     feature.add_api_websocket_route("/ws", lambda websocket: None)
     with pytest.raises(TypeError):
         adopt(feature, into=APIRouter())
+
+
+async def test_close_all_runs_every_close_even_when_one_raises():
+    from omnikrux.monitoring.services import close_all
+
+    ran = []
+
+    async def bad():
+        raise RuntimeError("boom")
+
+    async def good():
+        ran.append("good")
+
+    await close_all(bad, good)
+    assert ran == ["good"]

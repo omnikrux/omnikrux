@@ -1,5 +1,5 @@
 import { createElement, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invalidateMonitoring } from "../api/hooks";
@@ -210,5 +210,20 @@ describe("refreshing after an alerts change", () => {
     expect(client.getQueryState(alertsKeys.rules())?.isInvalidated).toBe(true);
     expect(client.getQueryState(["monitoring", "tree"])?.isInvalidated).toBe(true);
     expect(client.getQueryState(["audit", "list"])?.isInvalidated).toBe(true);
+  });
+
+  it("doesn't wait for another open Monitoring query to answer", async () => {
+    const client = newClient();
+    client.setQueryData(alertsKeys.rules(), []);
+    // A chart on another open panel whose read never answers.
+    const chart = new QueryObserver(client, { queryKey: ["monitoring", "chart", "range"], queryFn: () => new Promise<never>(() => {}), staleTime: Infinity });
+    const stop = chart.subscribe(() => {});
+    try {
+      await refreshAlerts(client);
+      expect(client.getQueryState(alertsKeys.rules())?.isInvalidated).toBe(true);
+      expect(client.getQueryState(["monitoring", "chart", "range"])?.isInvalidated).toBe(true);
+    } finally {
+      stop();
+    }
   });
 });

@@ -35,11 +35,12 @@ function useSourceTests() {
       setTests((t) => ({ ...t, [x.id]: { ok: false, text: failure(err, "test again") } }));
     }
   };
-  return { tests, run };
+  const clear = (id: string) => setTests((t) => { const { [id]: _gone, ...rest } = t; return rest; });
+  return { tests, run, clear };
 }
 
 /** Delete… for a stored source: the review, the confirm, and a stale review read again. */
-function useSourceDelete(sources: SourceOut[] | undefined, afterDelete: () => void) {
+function useSourceDelete(sources: SourceOut[] | undefined, afterDelete: (id: string) => void) {
   const client = useQueryClient();
   const opener = useRef<HTMLElement | null>(null);
   const [review, setReview] = useState<{ id: string; data: SourceDeleteReviewOut } | null>(null);
@@ -66,7 +67,7 @@ function useSourceDelete(sources: SourceOut[] | undefined, afterDelete: () => vo
       setReview(null);
       setBusy(null);
       await invalidateMonitoring(client);
-      afterDelete();
+      afterDelete(review.id);
     } catch (err) {
       setBusy(null);
       if (err instanceof HttpError && err.status === 409) {
@@ -95,8 +96,8 @@ export default function SourcesPage({ nav, openInNewTab, tabId }: MonitoringPage
   const title = useRef<HTMLHeadingElement>(null);
   const [editing, setEditing] = useState<Editing>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const { tests, run: runTest } = useSourceTests();
-  const del = useSourceDelete(sources.data, () => returnFocus());
+  const { tests, run: runTest, clear: clearTest } = useSourceTests();
+  const del = useSourceDelete(sources.data, (id) => { setEditing((e) => (e?.kind === "edit" && e.id === id ? null : e)); returnFocus(); });
 
   /** Put the keyboard back where the user was working; if that is gone, on the page title. */
   const returnFocus = useCallback(() => {
@@ -110,6 +111,7 @@ export default function SourcesPage({ nav, openInNewTab, tabId }: MonitoringPage
   const openForm = (next: Editing, from: HTMLElement) => { del.opener.current = from; setSaved(null); setEditing(next); };
   const closeForm = () => { setEditing(null); returnFocus(); };
   const savedForm = (done: SourceOut, info?: { failedTest: boolean }) => {
+    clearTest(done.id);
     setSaved(info?.failedTest ? savedAfterFailedTest(done.name) : null);
     closeForm();
   };
@@ -230,7 +232,7 @@ function signInWords(x: SourceOut): string {
 export function SourcePage({ view, nav, tabId, openInNewTab }: MonitoringPageProps) {
   const sources = useSources();
   const healthQuery = useSourceHealth();
-  const { tests, run } = useSourceTests();
+  const { tests, run, clear } = useSourceTests();
   const id = view.page === "source" ? view.id : "";
   const source = sources.data?.find((x) => x.id === id);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -303,7 +305,7 @@ export function SourcePage({ view, nav, tabId, openInNewTab }: MonitoringPagePro
 
       {editing ? (
         <SourceForm key={source.id} mode="save" closeOnEscape tabId={tabId} page="source" pageId={source.id} initial={source}
-          onSaved={(done, info) => { setSaved(info?.failedTest ? savedAfterFailedTest(done.name) : `Saved ${done.name}.`); setEditing(false); }}
+          onSaved={(done, info) => { clear(done.id); setSaved(info?.failedTest ? savedAfterFailedTest(done.name) : `Saved ${done.name}.`); setEditing(false); }}
           onCancel={() => setEditing(false)} />
       ) : (
         <dl className={s.facts}>

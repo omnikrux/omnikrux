@@ -43,6 +43,7 @@ from omnikrux.monitoring.install.kubeconfig import (
     helm_kubeconfig,
     secrets_and_hosts,
 )
+from omnikrux.monitoring.install.pins import CHARTS
 from omnikrux.monitoring.install.settings import COMPONENT_ORDER, InstallSettings, Resources
 from omnikrux.monitoring.install.store import INTERRUPTED
 from omnikrux.monitoring.install.values import RELEASES, ReleaseSpec, values_for
@@ -319,6 +320,7 @@ async def run_install(
     # Stopped with OmniKrux (or before the job ran): the words startup would give the record.
     ending: tuple[str, str] = ("failed", INTERRUPTED.format(what=ACTION))
     sources: Mapping[str, str | None] | None = None
+    made: dict[str, str | None] = {}  # the sources made so far, kept whichever way the job ends
     try:
         try:
             taken = record_job is None or record_job == job.id
@@ -342,6 +344,7 @@ async def run_install(
                 project_id=project_id,
                 actor=actor,
                 crds=crds,
+                made=made,
             )
         except connect.ConnectFailed as exc:
             sources = exc.sources
@@ -369,7 +372,7 @@ async def run_install(
         holders = [job.id] + ([record_job] if record_job not in (None, job.id) else [])
         try:
             await finish_even_if_cancelled(
-                _finish(services, cluster.id, holders, ending, sources=sources)
+                _finish(services, cluster.id, holders, ending, sources=sources or made)
             )
         except asyncio.CancelledError:
             # A cancel that lands once the install is done and its record written changes
@@ -423,6 +426,7 @@ async def _steps(
     project_id: str | None,
     actor: str,
     crds: Sequence[Mapping],
+    made: dict[str, str | None],
 ) -> tuple[str, dict[str, str | None]]:
     """The steps; returns the INSTALLED message and the sources connected."""
     # 1. The namespace.
@@ -473,6 +477,7 @@ async def _steps(
             chart=tools.charts[spec.chart],
             values=values,
         )
+        await services.installs.set_chart(cluster.id, spec.chart, CHARTS[spec.chart].version)
         job.done += 1
 
     # 4. Every workload ready (Helm never waits).
@@ -503,6 +508,7 @@ async def _steps(
         components=components,
         project_id=project_id,
         actor=actor,
+        into=made,
     )
     job.done += 1
     project = None

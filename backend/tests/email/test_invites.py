@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from icalendar import Calendar
 
-from omnikrux.email.invites import ical_reply, read_invite
+from omnikrux.email.invites import ical_reply, read_invite, reply_message
 from omnikrux.email.mail import parse
 from omnikrux.email.providers import Endpoints
 from tests.email.fakegmail import FakeGmail
@@ -142,3 +142,39 @@ async def test_rsvp_audited_without_content(graph_app, fake_hub):
     assert record["action"] == "invite_answer" and record["kind"] == "invite"
     assert record["details"] == {"account": ADDRESS, "answer": "accept"}
     assert "Quarterly" not in str(record) and fake_hub.audit_finishes
+
+
+def forged(organizer: str, sender: str = "Marcus <marcus@example.com>") -> bytes:
+    ics = ICS.replace("mailto:marcus@example.com", f"mailto:{organizer}")
+    return INVITE.replace(ICS.encode(), ics.encode()).replace(
+        b"From: Marcus <marcus@example.com>", f"From: {sender}".encode()
+    )
+
+
+@pytest.mark.parametrize(
+    ("organizer", "sender"),
+    [
+        ("a@x.com,b@y.com", "a@x.com"),  # one organizer naming many people
+        ("boss@northwind.example.com", "Marcus <marcus@example.com>"),  # someone else's invite
+    ],
+)
+async def test_rsvp_refused_unless_the_organizer_sent_it(start_email, fake_hub, organizer, sender):
+    """SA-25: a reply goes only to the person who sent the invitation."""
+    async with FakeImap().serving() as imap, start_email() as client:
+        uid = imap.add(raw=forged(organizer, sender))
+        fake_hub.accounts.append(
+            account("acc_1", "imap", ADDRESS, needs=["mail.read", "mail.send"])
+        )
+        fake_hub.credentials["acc_1"] = imap.creds()
+        with patch("omnikrux.email.invites.send_mail", new=AsyncMock()) as sent:
+            got = await answer(client, f"INBOX|{uid}", "accept")
+    assert got.status_code == 409 and got.json()["detail"]["code"] == "not_from_organizer"
+    assert not sent.await_args_list
+
+
+def test_reply_subject_drops_line_breaks():
+    invite = read_invite(parse(INVITE), ADDRESS)
+    invite["title"] = "Lunch\r\nBcc: evil@attacker.com"
+    message = reply_message(ICS.encode(), ADDRESS, "accept", invite)
+    assert message["Subject"] == "Accepted: Lunch Bcc: evil@attacker.com"
+    assert message["Bcc"] is None and b"\r\nBcc" not in message.as_bytes()

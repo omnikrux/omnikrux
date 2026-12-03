@@ -18,10 +18,11 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from omnikrux.clusters.registry import ClusterRegistry
 from omnikrux.monitoring.audit import begin_change, finish_change
+from omnikrux.monitoring.bodies import TOO_BIG, limited_body
 from omnikrux.monitoring.dashboards.api import FIELD_INVALID, FIELD_UNKNOWN, NOT_AN_OBJECT, NOT_JSON
 from omnikrux.monitoring.models import now
 from omnikrux.monitoring.services import MonitoringServices
-from omnikrux.monitoring.sources.rules import CLUSTER_NAMES, CLUSTER_UNKNOWN
+from omnikrux.monitoring.sources.rules import CLUSTER_NAMES, CLUSTER_UNKNOWN, moved
 from omnikrux.monitoring.sources.transport import (
     _DNS_LABEL,
     _PORT,
@@ -102,11 +103,17 @@ def _schema(model: type[BaseModel]) -> dict:
 
 
 async def read_body[Body: BaseModel](
-    request: Request, model: type[Body], words: dict[str, str] | None = None
+    request: Request,
+    model: type[Body],
+    words: dict[str, str] | None = None,
+    limit: int = 1024 * 1024,
+    too_big: str = TOO_BIG,
 ) -> Body:
     """The body as `model`; 422 `invalid_input` in plain words when it isn't one (`words`: what
     each field is told). Never the value sent."""
-    raw = await request.body()
+    raw = await limited_body(request, limit)
+    if raw is None:
+        raise transfer_error(TransferError(413, "too_large", too_big))
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):  # RecursionError: nesting too deep to read
@@ -167,6 +174,7 @@ CLUSTER_NO_SIGN_IN = (
     "A Grafana reached through its cluster is read without a sign-in. Use its address to sign in."
 )
 TOKEN_NEEDED = "A service account token is needed."
+MOVED_NEEDS_SECRET = "The address changed. Enter the password or token again."
 BASIC_NEEDS = "Basic sign-in needs a user name and a password."
 GRAFANA_NOT_SAVED = "The Grafana connection couldn't be saved. Try again."
 HAND_OVER_CHANGED = (
@@ -552,6 +560,10 @@ async def _change(
             token=token if kind == "bearer" else None,
         )
         username = username or ""  # the store reads None as "keep"
+    # A new address never receives what was saved for the old one: it is entered again.
+    moved_on = url is not None and moved(old.url, url) and old.auth_type != "none"
+    if moved_on and not (secrets.password or secrets.token):
+        raise _refuse(MOVED_NEEDS_SECRET)
     change = GrafanaChange(
         name=name,
         url=url,

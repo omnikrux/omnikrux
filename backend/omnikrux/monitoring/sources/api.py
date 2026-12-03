@@ -50,6 +50,7 @@ from omnikrux.monitoring.sources.rules import (
     cluster_target,
     config_from_in,
     details_of,
+    moved,
     new_source_of,
     refuse,
     source_details,
@@ -355,19 +356,26 @@ async def add_source(body: SourceIn, request: Request) -> SourceOut:
     services, registry = _services(request), _registry(request)
     config = await config_from_in(body, registry)
     check_certificates(config)
+    base = config.name
     if body.name is None:
-        config = replace(config, name=await services.sources.unique_name(config.name))
+        config = replace(config, name=await services.sources.unique_name(base))
     record = await begin_change(
         request, "source_add", "source", config.name, await details_of(registry, config)
     )
-    try:
-        created = await services.sources.create(new_source_of(config))
-    except NameTaken as exc:
-        await finish_change(request, record, False, str(exc))
-        raise HTTPException(status_code=409, detail=str(exc)) from None
-    except Exception:
-        await finish_change(request, record, False, NOT_SAVED)
-        raise
+    created = None
+    for attempt in range(3):
+        try:
+            created = await services.sources.create(new_source_of(config))
+            break
+        except NameTaken as exc:
+            if body.name is None and attempt < 2:  # a name picked for them lost a race: pick again
+                config = replace(config, name=await services.sources.unique_name(base))
+                continue
+            await finish_change(request, record, False, str(exc))
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except Exception:
+            await finish_change(request, record, False, NOT_SAVED)
+            raise
     await finish_change(request, record, True)
     return await _one_out(request, created)
 
@@ -489,9 +497,19 @@ async def _change(registry: ClusterRegistry, old: SourceConfig, body: SourcePatc
         if body.headers is None and old.header_names:
             raise refuse(HEADER_VALUE.format(name=old.header_names[0]))
 
+    # A new address never receives what was saved for the old one: it is entered again.
+    moved_url = url is not None and moved(old.url, url)
+    if moved_url:
+        # A new sign-in type brings its own secret (checked above); only the old one is re-asked.
+        need = AUTH_SECRET.get(old.auth_type) if auth_type in (None, old.auth_type) else None
+        if need is not None and not getattr(secrets, need):
+            raise refuse(AUTH_NEEDS[old.auth_type])
+        if old.header_names and body.headers is None:
+            raise refuse(HEADER_VALUE.format(name=old.header_names[0]))
+
     header_names = None
     if body.headers is not None:
-        kept = () if old.secrets_unreadable else old.header_names
+        kept = () if old.secrets_unreadable or moved_url else old.header_names
         header_names, values = checked_headers(body.headers, kept=kept)
         secrets = replace(secrets, headers=values)
 
@@ -570,6 +588,7 @@ async def remove_source(id: str, token: str, request: Request) -> Response:
         raise
     await finish_change(request, record, True)
     services.health.forget(id)
+    services.capabilities.forget(id)
     services.transports.forget(id)
     # The projects that linked it: their alert rules read another source of the type, or say
     # they have none.

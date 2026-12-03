@@ -1,9 +1,9 @@
-// The Chart tab: six chart types as tiles (a radio group: arrows move and select), then what the
+// The Chart tab: six chart types as tiles (a radio group: arrows move the focus, Space or Enter picks), then what the
 // chosen type offers. A new type keeps the queries, title and size; its options start from that
 // type's defaults, keeping the unit, decimals and thresholds when it has them.
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { LOGS_NEED_LOKI, metricQueryInLogs } from "../logQueries";
-import { defaultOptions, type PanelSpec, type PanelType } from "../schema";
+import { ALERT_PANEL_TYPES, defaultOptions, type PanelSpec, type PanelType } from "../schema";
 import { CheckRow, NumberRow, Row, SelectRow } from "./OptionsTab";
 import type { PanelUpdate } from "./SidePanel";
 import s from "./SidePanel.module.css";
@@ -19,7 +19,9 @@ export function changeType(p: PanelSpec, type: PanelType): PanelSpec {
   for (const key of KEPT) if (key in next && key in was) next[key] = was[key];
   // A logs panel has exactly one query: it keeps the first.
   const queries = type === "logs" ? p.queries.slice(0, 1) : p.queries;
-  return { ...p, type, queries, options: next } as unknown as PanelSpec;
+  // A type with no alerts can't keep one (the draft would fail to validate); Undo brings it back.
+  const alert = ALERT_PANEL_TYPES.includes(type) ? p.alert : null;
+  return { ...p, type, queries, options: next, alert } as unknown as PanelSpec;
 }
 
 // Small line drawings of each type, in the tile's own colour.
@@ -39,12 +41,12 @@ export function ChartTab({ panel, update, onRunNow }: { panel: PanelSpec; update
   const radios = useRef<Partial<Record<PanelType, HTMLButtonElement | null>>>({});
   const pick = (type: PanelType) => update((p) => changeType(p, type), "type");
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const at = TYPES.findIndex(([t]) => t === panel.type);
+    const at = TYPES.findIndex(([t]) => t === (document.activeElement as HTMLElement | null)?.dataset.type);
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (step === 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     const type = TYPES[(at + step + TYPES.length) % TYPES.length][0];
-    pick(type);
+    // Focus only: passing over Logs must not cut the queries. Space or Enter (a click) picks.
     radios.current[type]?.focus();
   };
   // Typing in one field (Lines, Columns: `field`) joins one step; a choice or a check is a step of its own.
@@ -55,7 +57,7 @@ export function ChartTab({ panel, update, onRunNow }: { panel: PanelSpec; update
     <div className={s.rows}>
       <div role="radiogroup" aria-label="Chart type" className={s.types} onKeyDown={onKey}>
         {TYPES.map(([type, label]) => (
-          <button key={type} ref={(el) => { radios.current[type] = el; }} type="button" role="radio"
+          <button key={type} ref={(el) => { radios.current[type] = el; }} type="button" role="radio" data-type={type}
             aria-checked={panel.type === type} tabIndex={panel.type === type ? 0 : -1} className={s.type}
             onClick={() => pick(type)}>
             <svg className={s.glyph} viewBox="0 0 18 16" aria-hidden="true">{GLYPHS[type]}</svg>

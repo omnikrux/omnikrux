@@ -1,19 +1,20 @@
 export const DISMISSED_KEY = "omnikrux.monitoring.recommendations.dismissed";
 const MAX_DISMISSED = 500;
 
-/** Kept when storage is blocked, so a dismissal still holds until the page is closed. */
+/** Kept when storage is blocked or full, so a dismissal still holds until the page is closed. */
 let memory: string[] = [];
 
 function load(): string[] {
+  let stored: string[] = [];
   try {
-    const raw = localStorage.getItem(DISMISSED_KEY);
-    if (raw === null) return memory;
-    const data: unknown = JSON.parse(raw);
-    if (!Array.isArray(data)) return memory;
-    return data.filter((x): x is string => typeof x === "string");
+    const data: unknown = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]");
+    if (Array.isArray(data)) stored = data.filter((x): x is string => typeof x === "string");
   } catch {
-    return memory;
+    // unreadable or blocked: only the in-memory list is left
   }
+  // What a failed write kept in memory is still dismissed; what another tab wrote is too.
+  const have = new Set(stored);
+  return [...stored, ...memory.filter((e) => !have.has(e))];
 }
 
 /** The keys dismissed in this scope (a dashboard id, or `explore:{project id}`). */
@@ -27,10 +28,10 @@ export function readDismissed(scope: string): Set<string> {
 export function dismiss(scope: string, key: string): void {
   const entry = `${scope}|${key}`;
   const next = [...load().filter((e) => e !== entry), entry].slice(-MAX_DISMISSED);
-  memory = next;
   try {
     localStorage.setItem(DISMISSED_KEY, JSON.stringify(next));
+    memory = [];
   } catch {
-    // storage is blocked: the dismissal lives in memory
+    memory = next; // storage is blocked or full: the dismissal lives in memory
   }
 }

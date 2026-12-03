@@ -397,7 +397,13 @@ def _cluster() -> dict:
         "stat",
         "Pods not ready",
         (18, 0, 6, 4),
-        [_pq("A", 'sum(kube_pod_status_ready{condition="false"})')],
+        [
+            _pq(
+                "A",
+                'sum(kube_pod_status_phase{phase=~"Pending|Running"}'
+                ' * on (namespace, pod) group_left() kube_pod_status_ready{condition="false"})',
+            )
+        ],
         thresholds=[_above(1, "warn")],
     )
     gauge = {
@@ -646,7 +652,13 @@ def _pods(has_loki: bool, loki: LokiFacts | None) -> dict:
         "table",
         "Pods not ready",
         (0, 0, 12, 8),
-        [_pq("A", f'kube_pod_status_ready{{condition="false",{sel}}} == 1')],
+        [
+            _pq(
+                "A",
+                f'kube_pod_status_ready{{condition="false",{sel}}} == 1'
+                ' and on (namespace, pod) kube_pod_status_phase{phase=~"Pending|Running"} == 1',
+            )
+        ],
         columns=["namespace", "pod"],
         valueColumn=False,  # each row's value is 1: the row says it all
     )

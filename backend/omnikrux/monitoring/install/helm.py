@@ -117,6 +117,8 @@ def upgrade_args(
         str(values),
         "--timeout",
         f"{timeout_s}s",
+        "--history-max",
+        "3",
     ]
 
 

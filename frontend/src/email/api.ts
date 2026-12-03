@@ -22,6 +22,7 @@ export interface Attachment { part: number; filename: string; size: number; cont
 export interface MailMessage {
   message_id: string; from_name: string; from_addr: string; to: string[]; cc: string[]; sent_at: string | null;
   html: string | null; text: string | null; blocked_images: number; attachments: Attachment[]; invite: Invite | null;
+  error: string | null; // set when Email can't read this message safely; the rest is empty
 }
 export interface Template { id: number; name: string; shortcut: string; body: string }
 export interface ScheduledJob { id: number; account_id: string; draft_id: string; due_at: string; tz: string; state: "pending" | "missed"; subject?: string; to?: string }
@@ -74,8 +75,9 @@ export const api = {
   conversations: (q: ListQuery) => call<{ conversations: Conversation[]; next: string | null }>("GET", `/conversations${query({ ...q })}`),
   search: (q: string, account?: string) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/search${query({ q, account })}`),
   flagged: (account?: string) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/flagged${query({ account })}`),
-  thread: (account: string, thread: string, o: { images?: string; ids?: string[]; keepUnread?: boolean } = {}) =>
-    call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids?.join(","), mark_read: o.keepUnread ? "false" : undefined })}`),
+  thread: (account: string, thread: string, o: { images?: string; ids?: string[] } = {}) =>
+    call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids?.join(",") })}`),
+  markRead: (account_id: string, thread_id: string) => call<{ done: number }>("POST", "/threads-read", { account_id, thread_id }),
   act: (account_id: string, message_ids: string[], action: MailAction, folder_id?: string) => call<{ done: number }>("POST", "/messages/actions", { account_id, message_ids, action, folder_id }),
   answer: (account: string, message: string, answer: "accept" | "tentative" | "decline") => call<{ answer: string; calendar: CalendarSaid | null }>("POST", `/invites/${enc(account)}/${enc(message)}`, { answer }),
   removeFromCalendar: (uid: string) => call<{ removed: boolean }>("POST", "/invites-remove", { uid }),

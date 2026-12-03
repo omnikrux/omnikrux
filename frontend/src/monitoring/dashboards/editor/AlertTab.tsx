@@ -85,6 +85,16 @@ export interface AlertDryRun {
  * What a dry run answers for: the panel, its alert's condition and the query it reads. A kept
  * answer counts only while this is unchanged (a name or a contact point doesn't change it).
  */
+/** The value as it was when it stopped changing for `ms` (the first one at once). */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
 export function alertRunKey(panel: PanelSpec): string {
   const a = panel.alert;
   if (a === null) return "";
@@ -268,11 +278,15 @@ function AlertForm({
   // Problems: the document walker's on the draft, and a save's refusal for this panel's alert. A
   // refused field's words go once that field changes (the refusal was about what it held then).
   const index = spec.panels.findIndex((p) => p.id === panel.id);
+  // The whole document is validated once typing pauses, not on every keystroke.
+  const settled = useSettled(spec, 250);
   const [refusedFor, setRefusedFor] = useState({ problems: saveProblems, alert });
   if (refusedFor.problems !== saveProblems) setRefusedFor({ problems: saveProblems, alert });
+  const walker = useMemo(() => {
+    const checked = validateDashboard(settled, ownerKind);
+    return checked.ok ? [] : checked.problems;
+  }, [settled, ownerKind]);
   const problems = useMemo(() => {
-    const checked = validateDashboard(spec, ownerKind);
-    const walker = checked.ok ? [] : checked.problems;
     const prefix = `panels[${index}].alert.`;
     const refused = refusedFor.problems.filter((p) => {
       if (!p.path.startsWith(prefix)) return true;
@@ -280,7 +294,7 @@ function AlertForm({
       return key === undefined || sameJson(alert[key], refusedFor.alert[key]);
     });
     return alertProblems([...walker, ...refused], index);
-  }, [spec, ownerKind, refusedFor, index, alert]);
+  }, [walker, refusedFor, index, alert]);
   const first = (f: ProblemField) => problems[f]?.[0] ?? null;
 
   // The dry run: for the dashboard's owner, on the query's source as written, the query as the

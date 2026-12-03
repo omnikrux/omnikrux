@@ -708,3 +708,40 @@ async def test_copying_a_ready_view_never_stores_an_unproved_pick(monitoring_app
         # Once the second holds them, a read proves it and the copy names it.
         second.series = [{"__name__": "node_cpu_seconds_total"}, {"__name__": "node_uname_info"}]
         assert _prometheus_ids(await _copy(http, f"ready:{neither}:nodes", neither)) == {b}
+
+
+async def test_restore_refuses_a_version_naming_a_source_no_longer_linked(
+    monitoring_app, linked_project
+):
+    http, app = monitoring_app
+    pid = linked_project.project_id
+    d = await create(http, pid, doc("API latency", source_id=linked_project.source_id))
+    url = f"{DASHBOARDS}/{d['id']}"
+    assert (await http.put(url, json={"base_version": 1, "spec": doc("Plain")})).is_success
+    await app.state.monitoring.projects.unlink(pid, linked_project.source_id)
+    r = await http.post(f"{url}/versions/1/restore", json={"base_version": 2})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_dashboard"
+    assert (await http.get(url)).json()["version"] == 2
+
+
+async def test_unlink_review_lists_what_stops_getting_data(monitoring_app, linked_project):
+    http, _ = monitoring_app
+    pid, sid = linked_project.project_id, linked_project.source_id
+    d = await create(http, pid, doc("API latency", source_id=sid))
+    url = f"/api/monitoring/projects/{pid}/sources/{sid}/unlink-review"
+    got = (await http.get(url)).json()
+    assert [x["id"] for x in got["dashboards"]] == [d["id"]]
+    assert (
+        await http.get(f"/api/monitoring/projects/{pid}/sources/nope/unlink-review")
+    ).status_code == 404
+
+
+async def test_a_failed_alert_sync_is_told_on_the_save_answer(monitoring_app, linked_project):
+    http, app = monitoring_app
+
+    async def broken(*_a, **_k):
+        raise RuntimeError("tool down")
+
+    app.state.monitoring.alert_sync.reconcile_dashboard = broken
+    d = await create(http, linked_project.project_id, doc("API latency"))
+    assert d["alert_sync_failed"] is True

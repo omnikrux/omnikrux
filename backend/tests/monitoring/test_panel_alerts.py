@@ -742,3 +742,27 @@ async def test_attach_waits_for_a_reconcile_of_its_dashboard(monitoring_app, lin
     assert attached.status_code == 200, attached.text
     [after] = await rules(http)
     assert after["id"] == rule["id"] and after["origin"] == "panel"
+
+
+async def test_deleting_a_contact_point_reads_only_dashboards_that_name_it(
+    monitoring_app, linked_project, fake_webhook, monkeypatch
+):
+    from omnikrux.monitoring.dashboards.store import DashboardStore
+
+    http, _ = monitoring_app
+    cp_id = await add_contact_point(http, fake_webhook)
+    pid = linked_project.project_id
+    names = await create(http, pid, board(panel(alert=ALERT | {"notify": [cp_id]}), title="Uses"))
+    other = await create(http, pid, board(panel(), title="Other"))
+    read: list[str] = []
+    real = DashboardStore.get
+
+    async def counting(self, id):
+        read.append(id)
+        return await real(self, id)
+
+    monkeypatch.setattr(DashboardStore, "get", counting)
+    await delete_contact_point(http, cp_id)
+    assert names["id"] in read and other["id"] not in read
+    saved = (await http.get(f"{DASHBOARDS}/{names['id']}")).json()
+    assert saved["version"] == 2 and saved["spec"]["panels"][0]["alert"]["notify"] == []

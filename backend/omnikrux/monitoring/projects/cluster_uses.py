@@ -21,8 +21,8 @@ async def cluster_uses(cluster_id: str, request: Request) -> ClusterUsesOut:
     services: MonitoringServices = request.app.state.monitoring
     inside = {
         s.id: s.name
-        for s in await services.sources.list()
-        if s.reach == "cluster" and s.cluster is not None and s.cluster.cluster_id == cluster_id
+        for s in await services.sources.briefs()
+        if s.reach == "cluster" and s.cluster_id == cluster_id
     }
     # A project on another cluster (or none) that links a source reached inside this one loses
     # that source too: it is named with the cluster's own projects, once each.

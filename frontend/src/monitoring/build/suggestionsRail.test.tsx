@@ -9,7 +9,7 @@ import type { DashboardSpec } from "../dashboards/schema";
 import { installFakeMonitoringApi, type FakeMonitoringApi } from "../test/fakeMonitoringApi";
 import { gate, intercept, linkedProject, linkTo, panel, seedDashboard, spec } from "../test/dashboardSeeds";
 import { renderMonitoringApp, tabsWith } from "../test/renderMonitoringApp";
-import { CAT, counter, family, gauge, streamOf } from "./testCatalogs";
+import { CAT, counter, family, gauge, streamOf } from "./catalogs.testdata";
 
 // The chart chunk as a stub (panels and previews).
 vi.mock("../charts", async () => {

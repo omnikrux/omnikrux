@@ -218,6 +218,7 @@ def judge(
                 value=_value(alert.get("value")),
                 last_notified_at=old.last_notified_at if old is not None else None,
                 silenced=old.silenced if old is not None else False,
+                told_to=old.told_to if old is not None else {},
             )
     current = sorted(instances.values(), key=lambda i: i.fingerprint)
     never_checked = all(entry.get("health") == "unknown" for entry in found)
@@ -432,12 +433,11 @@ class ToolStateReader:
         return source.name, groups
 
     async def _applied_at(self, target: TargetRecord) -> datetime | None:
+        # One target per (rule, project), so the newest "applied" of the pair is this target's.
         entries = await self._services.alerts.history(
-            rule_id=target.rule_id, project_id=target.project_id, limit=200
+            rule_id=target.rule_id, project_id=target.project_id, kind="applied", limit=1
         )
-        return next(
-            (e.at for e in entries if e.target_id == target.id and e.kind == "applied"), None
-        )
+        return entries[0].at if entries else None
 
     async def _store(
         self,

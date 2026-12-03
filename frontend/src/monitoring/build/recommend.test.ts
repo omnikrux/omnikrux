@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChartSeries, PanelData } from "../dashboards/runPanel";
 import { newPanel, type PanelSpec } from "../dashboards/schema";
-import { catalog, counter, gauge } from "./testCatalogs";
+import { catalog, counter, gauge } from "./catalogs.testdata";
 import {
   RULES,
   durationWords,

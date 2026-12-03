@@ -693,3 +693,65 @@ async def test_fix_round_refusals_and_empty_rules(monitoring_app, linked_project
         "invalid_rule",
         "That source isn't a Loki source. Pick one that is.",
     )
+
+
+async def test_polled_routes_read_instances_in_one_statement(
+    monitoring_app, two_projects_on_one_source
+):
+    from sqlalchemy import event
+
+    http, app = monitoring_app
+    pair = two_projects_on_one_source
+    group = await add_group(http, "Both", [pair.a, pair.b])
+    sync_engine = app.state.monitoring.alerts._sessionmaker.kw["bind"].sync_engine
+
+    async def statements(path: str) -> int:
+        seen: list[str] = []
+
+        def record(conn, cursor, statement, *rest):
+            seen.append(statement)
+
+        event.listen(sync_engine, "before_cursor_execute", record)
+        try:
+            assert (await http.get(path)).status_code == 200
+        finally:
+            event.remove(sync_engine, "before_cursor_execute", record)
+        return sum("alert_instance" in s for s in seen)
+
+    await add_rule(http, rule_body(group, scope={"kind": "group", "id": group}))
+    few = {path: await statements(path) for path in (RULES, f"{ALERTS}/overview")}
+    for n in range(4):
+        await add_rule(
+            http, rule_body(group, name=f"More {n}", scope={"kind": "group", "id": group})
+        )
+    many = {path: await statements(path) for path in (RULES, f"{ALERTS}/overview")}
+    assert many == few  # the reads of instances do not grow with the rules and targets
+    assert max(many.values()) <= 1
+
+
+async def test_capabilities_are_read_together_and_a_failure_is_kept_briefly(
+    monitoring_app, two_projects_on_one_source
+):
+    import asyncio
+
+    from omnikrux.monitoring.sources.capability import CapabilityUnknown
+
+    http, app = monitoring_app
+    pair = two_projects_on_one_source
+    group = await add_group(http, "Both", [pair.a, pair.b])
+    services = app.state.monitoring
+    running = peak = calls = 0
+
+    async def get(source, *, refresh=False):
+        nonlocal running, peak, calls
+        calls += 1
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.05)
+        running -= 1
+        raise CapabilityUnknown("No answer.", 504)
+
+    services.capabilities.get = get
+    params = {"scope_kind": "group", "scope_id": group, "source_type": "prometheus"}
+    r = await http.get(f"{ALERTS}/capabilities", params=params)
+    assert r.status_code == 200 and calls == 2 and peak == 2  # both at once

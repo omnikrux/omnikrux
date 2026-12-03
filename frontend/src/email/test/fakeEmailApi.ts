@@ -29,7 +29,7 @@ export const conversation = (n: number, over: Partial<Conversation> = {}): Conve
 
 export const message = (id: string, over: Partial<MailMessage> = {}): MailMessage => ({
   message_id: id, from_name: "Sender 1", from_addr: "s1@x.test", to: ["ops@northwind.example.com"], cc: [], sent_at: new Date().toISOString(),
-  html: null, text: "Hello there", blocked_images: 0, attachments: [], invite: null, ...over,
+  html: null, text: "Hello there", blocked_images: 0, attachments: [], invite: null, error: null, ...over,
 });
 
 export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
@@ -49,6 +49,7 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
     if (path === "/templates") return json({ templates: state.templates });
     if (path === "/scheduled" && method === "GET") return json({ jobs: state.jobs });
     if (path === "/scheduled") return json({ id: 1 });
+    if (path === "/threads-read") return json({ done: 1 });
     if (path.startsWith("/threads/")) return json({ subject: "Subject 1", messages: state.messages });
     if (path.startsWith("/signatures/")) return json({ text: "" });
     if (path === "/drafts") return json({ account_id: "acc_1", draft_id: `d${++state.draftCount}`, saved_at: new Date().toISOString() });

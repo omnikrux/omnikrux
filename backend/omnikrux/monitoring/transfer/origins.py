@@ -28,11 +28,17 @@ class MappingChoice:
 
     source_id: str | None
     leave_out: bool = False
+    # Which upstream entry the key named when the choice was made (type, address or cluster
+    # service, name); "" for a choice stored before this existed. Not part of equality.
+    fingerprint: str = field(default="", compare=False)
 
 
 def mapping_json(m: Mapping[str, MappingChoice]) -> str:
     return json.dumps(
-        {key: {"source_id": c.source_id, "leave_out": c.leave_out} for key, c in m.items()},
+        {
+            key: {"source_id": c.source_id, "leave_out": c.leave_out, "fingerprint": c.fingerprint}
+            for key, c in m.items()
+        },
         sort_keys=True,
     )
 
@@ -48,7 +54,9 @@ def mapping_from_json(text: str) -> dict[str, MappingChoice]:
             continue
         source_id = value.get("source_id")
         found[key] = MappingChoice(
-            source_id if isinstance(source_id, str) else None, value.get("leave_out") is True
+            source_id if isinstance(source_id, str) else None,
+            value.get("leave_out") is True,
+            value["fingerprint"] if isinstance(value.get("fingerprint"), str) else "",
         )
     return found
 
