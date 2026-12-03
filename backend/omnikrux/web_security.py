@@ -1,5 +1,9 @@
 """Checks shared by every browser-facing route."""
 
+import base64
+import hashlib
+import re
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.requests import HTTPConnection
@@ -48,27 +52,47 @@ class CrossOriginWriteGuard:
 
 
 # Every hub answer: no other site may frame the console, and a baseline policy for the page
-# itself. Images allow http: and https: because Email shows remote images on request.
+# itself. Images allow http: and https: because Email shows remote images on request; fonts
+# allow data: because the build inlines the small ones.
 SECURITY_HEADERS = (
     (b"x-frame-options", b"DENY"),
-    (
-        b"content-security-policy",
-        (
-            b"default-src 'self'; img-src 'self' data: blob: https: http:; "
-            b"style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; "
-            b"frame-ancestors 'none'"
-        ),
-    ),
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"no-referrer"),
 )
+_INLINE_SCRIPT = re.compile(
+    r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.DOTALL | re.IGNORECASE
+)
+
+
+def content_policy(static_dir: Path | None) -> bytes:
+    """The page's policy. Scripts run only from this origin, plus the inline scripts of the
+    built index.html (the import map), allowed by their hash and nothing else."""
+    page = static_dir / "index.html" if static_dir else None
+    html = page.read_text(encoding="utf-8") if page and page.is_file() else ""
+    hashes = [
+        "'sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode() + "'"
+        for body in _INLINE_SCRIPT.findall(html)
+    ]
+    return "; ".join(
+        (
+            "default-src 'self'",
+            " ".join(["script-src 'self'", *hashes]),
+            "img-src 'self' data: blob: https: http:",
+            "font-src 'self' data:",
+            "style-src 'self' 'unsafe-inline'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "frame-ancestors 'none'",
+        )
+    ).encode()
 
 
 class SecurityHeaders:
-    """Adds SECURITY_HEADERS to every HTTP answer that does not set its own."""
+    """Adds SECURITY_HEADERS and the content policy to every HTTP answer that does not set its own."""
 
-    def __init__(self, app: ASGIApp):
+    def __init__(self, app: ASGIApp, static_dir: Path | None = None):
         self.app = app
+        self.headers = (*SECURITY_HEADERS, (b"content-security-policy", content_policy(static_dir)))
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -79,7 +103,7 @@ class SecurityHeaders:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
                 present = {name.lower() for name, _ in headers}
-                headers += [item for item in SECURITY_HEADERS if item[0] not in present]
+                headers += [item for item in self.headers if item[0] not in present]
                 message = {**message, "headers": headers}
             await send(message)
 
