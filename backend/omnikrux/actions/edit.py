@@ -103,7 +103,7 @@ class EditAction:
         text = params.get("yaml")
         if (
             isinstance(text, str)
-            and len(text) > MAX_YAML_BYTES // 2
+            and len(text) > MAX_YAML_BYTES // 4
             and (len(text.encode()) > MAX_YAML_BYTES)
         ):
             raise ActionError(413, TOO_LARGE)

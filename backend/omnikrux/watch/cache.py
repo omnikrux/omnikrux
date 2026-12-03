@@ -148,6 +148,7 @@ class WatchCache:
                     before = rv
                     try:
                         rv = await self._watch(source, rv)
+                        restarts = 0  # a watch that ran its course is healthy
                     except Expired:
                         rv = await self._relist(source)
                     except Exception as exc:
@@ -232,8 +233,11 @@ class WatchCache:
         if (row := self._row(source, event.object)) is not None:
             self.rows[row["uid"]] = row
             self._broadcast({"type": "upsert", "cluster_id": self.cluster_id, "row": row})
+            was_capped = self.capped
             for uid in self._cap():
                 self._broadcast({"type": "delete", "cluster_id": self.cluster_id, "uid": uid})
+            if self.capped and not was_capped:
+                self._broadcast(self._status_message())
         elif (uid := (event.object.get("metadata") or {}).get("uid", "")) in self.rows:
             # The new state can't be read: never keep showing the old row as if it were current.
             del self.rows[uid]

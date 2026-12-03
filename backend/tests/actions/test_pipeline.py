@@ -777,6 +777,11 @@ def test_expired_plans_are_freed_by_any_call_and_the_store_is_bounded():
     now[0] += 301
     assert store.take("other") is None
     assert store._plans == {} and ids
+    taken_id = store.put(stored())
+    assert store.take(taken_id) is not None and len(store._taken) == 1
+    now[0] += 301
+    store.take("other")
+    assert store._taken == {}  # a used plan's record does not outlive its deadline
     for _ in range(MAX_STORED_PLANS):
         assert store.put(stored()) is not None
     assert store.put(stored()) is None

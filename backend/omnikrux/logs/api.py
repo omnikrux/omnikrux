@@ -261,10 +261,14 @@ def merge_backlog(tails: list[list[LogLine]]) -> list[LogLine]:
     return [line for _, line in keyed]
 
 
+TAIL_BYTES = BYTE_LIMIT // 4  # per pod: many pods with huge lines must not fill memory
+
+
 async def _read_tail(stream: LogStream, pod: str) -> tuple[list[LogLine], ResumePoint, str | None]:
     """One pod's tail, not followed: its lines, where they got to, and why it failed (if it did,
     in words that name the pod)."""
     lines: list[LogLine] = []
+    size = 0
     position = ResumePoint()
     try:
         async with aclosing(stream.lines()) as items:
@@ -272,6 +276,9 @@ async def _read_tail(stream: LogStream, pod: str) -> tuple[list[LogLine], Resume
                 if "marker" not in item:
                     position.sent(item["ts"])
                     lines.append(item)  # type: ignore[arg-type]
+                    size += len(item["text"])
+                    while size > TAIL_BYTES and len(lines) > 1:  # keep the newest lines
+                        size -= len(lines.pop(0)["text"])
     except LogStreamError as exc:
         return lines, position, f"{pod}: {exc.message}"
     return lines, position, None
@@ -558,8 +565,9 @@ async def download(
         try:
             while chunk := await session.run(resp.content.readany()):
                 yield chunk
-        except StreamStopped:
-            return  # the cluster was removed or the console is stopping
+        except StreamStopped as exc:
+            # Abort the response: a cut file must not look like a finished download.
+            raise RuntimeError("The log download was stopped.") from exc
 
     async def release() -> None:
         sessions.release(session)

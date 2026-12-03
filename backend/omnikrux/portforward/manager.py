@@ -302,13 +302,19 @@ class PortForwardManager:
                 )
             raise
         forward.server = server
-        async with self._lock:
-            self._pending.pop(forward.id, None)
-            aborted = forward.stopping or self._closed
-            if not aborted:
-                self._forwards[forward.id] = forward
+        try:
+            async with self._lock:
+                self._pending.pop(forward.id, None)
+                aborted = forward.stopping or self._closed
+                if not aborted:
+                    self._forwards[forward.id] = forward
+        except BaseException:  # cancelled while waiting: close the listener, finish the audit
+            await finish_even_if_cancelled(self._end(forward, "The request was cancelled."))
+            raise
         if aborted:  # the cluster was removed or the console stopped meanwhile
             await finish_even_if_cancelled(self._end(forward, CLUSTER_REMOVED))
+            if self._closed:
+                raise ForwardRefused(503, "OmniKrux is stopping.")
             raise ForwardRefused(404, "Unknown cluster")
         log.info(
             "port-forward %s started: %s:%d -> cluster=%s %s %s/%s port %d",

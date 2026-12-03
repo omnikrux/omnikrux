@@ -281,6 +281,8 @@ class PlanStore:
     def _purge(self, now: float) -> None:
         for old in [k for k, (deadline, _) in self._plans.items() if deadline <= now]:
             del self._plans[old]
+        for old in [k for k, deadline in self._taken.items() if deadline <= now]:
+            del self._taken[old]
 
     def put(self, plan: StoredPlan, *, limit: int | None = None) -> str | None:
         """Keep the plan; None (nothing kept) when the actor already has `limit` open plans of
@@ -651,6 +653,7 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
         plans.put_back(plan_id, stored)
         raise HTTPException(status_code=503, detail=no_audit_message(exc)) from exc
 
+    applied = None
     try:
         async with AsyncExitStack() as stack:
             api = await _open_api(stack, state.connections, target.cluster_id)
@@ -673,10 +676,13 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
         await finish_even_if_cancelled(audit.finish(audit_id, "unknown", CANCELLED))
         raise
     except Exception as exc:  # a bug or a client error nobody mapped: not "may or may not"
-        log.exception("%s of %s %s failed", stored.action, target.kind_key, target.name)
-        message = f"The {stored.action} failed unexpectedly ({type(exc).__name__})."
-        await finish_even_if_cancelled(audit.finish(audit_id, "failed", message))
-        raise HTTPException(status_code=500, detail=message) from exc
+        if applied is not None:  # the change landed; only closing the client failed
+            log.warning("closing the client after %s failed: %s", stored.action, exc)
+        else:
+            log.exception("%s of %s %s failed", stored.action, target.kind_key, target.name)
+            message = f"The {stored.action} failed unexpectedly ({type(exc).__name__})."
+            await finish_even_if_cancelled(audit.finish(audit_id, "failed", message))
+            raise HTTPException(status_code=500, detail=message) from exc
 
     if applied.job_id is not None:  # the job finishes the record
         return ApplyOut(
