@@ -91,3 +91,98 @@ describe("Calendar tab", () => {
     expect(calls.find(c => c.method === "PUT")?.body).toMatchObject({ scope: "all", event_id: "e1", account_id: "acc_g", calendar_id: "ops" });
   });
 });
+
+const ev = (over: object = {}) => ({
+  key: "acc_g/ops/e1", calendar: "acc_g/ops", id: "e1", series_id: null, title: "Standup",
+  start: iso(new Date(noon().getTime() - 3600_000)), end: iso(noon()), all_day: false, description: null, status: null, ...over,
+});
+
+describe("Calendar defaults, filters and moving", () => {
+  it("opens a new event at the next half hour for one hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const p = zonedParts(new Date(), zone);
+    vi.setSystemTime(fromZoned(p.y, p.m, p.d, 11, 37, zone));
+    serve({ events: { calendars: [cal()], events: [] }, tasks: { tasks: [], labels: [] } });
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "New event" }));
+    expect((await screen.findByLabelText("Starts") as HTMLInputElement).value).toBe(`${today}T12:00`);
+    expect((screen.getByLabelText("Ends") as HTMLInputElement).value).toBe(`${today}T13:00`);
+    vi.useRealTimers();
+  });
+
+  it("hides declined events and searches by title, and remembers both", async () => {
+    serve({ events: { calendars: [cal()], events: [ev(), ev({ key: "acc_g/ops/e2", id: "e2", title: "Lunch", status: "declined" })] }, tasks: { tasks: [], labels: [] } });
+    show();
+    expect(await screen.findByRole("button", { name: /Lunch/ })).toBeTruthy();
+    await userEvent.click(screen.getByLabelText("Hide declined and cancelled events"));
+    expect(screen.queryByRole("button", { name: /Lunch/ })).toBeNull();
+    await userEvent.type(screen.getByLabelText("Search by title"), "zzz");
+    expect(screen.queryByRole("button", { name: /Standup/ })).toBeNull();
+    cleanup();
+    show();
+    expect((await screen.findByLabelText("Hide declined and cancelled events") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Search by title") as HTMLInputElement).value).toBe("zzz");
+  });
+
+  it("turns events and tasks off by type", async () => {
+    serve({ events: { calendars: [cal()], events: [ev()] }, tasks: { tasks: [task], labels: [] } });
+    show();
+    expect(await screen.findByRole("button", { name: /Standup/ })).toBeTruthy();
+    await userEvent.click(screen.getByLabelText("Show Events"));
+    await userEvent.click(screen.getByLabelText("Show Tasks with a due date"));
+    expect(screen.queryByRole("button", { name: /Standup/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Task: Patch/ })).toBeNull();
+  });
+
+  it("moves an event a day with Alt and the arrow keys, sends what it saw, and offers Undo", async () => {
+    const e = ev();
+    serve({ events: { calendars: [cal()], events: [e] }, tasks: { tasks: [], labels: [] } });
+    show();
+    const chip = await screen.findByRole("button", { name: /Standup/ });
+    chip.focus();
+    await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
+    await waitFor(() => expect(calls.some(c => c.method === "PUT" && c.url === "/api/calendar/events")).toBe(true));
+    const sent = calls.find(c => c.method === "PUT" && c.url === "/api/calendar/events")!.body as { event: { start: string }; seen: { start: string; end: string }; scope: string };
+    expect(sent.seen).toEqual({ start: e.start, end: e.end });
+    expect(new Date(sent.event.start).getTime() - new Date(e.start).getTime()).toBeGreaterThanOrEqual(23 * 3600_000);
+    expect(sent.scope).toBe("this");
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+  });
+
+  it("asks which events when a recurring event is moved", async () => {
+    serve({ events: { calendars: [cal()], events: [ev({ series_id: "s1" })] }, tasks: { tasks: [], labels: [] } });
+    show();
+    const chip = await screen.findByRole("button", { name: /Standup/ });
+    chip.focus();
+    await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
+    expect(await screen.findByRole("alertdialog", { name: "Which events?" })).toBeTruthy();
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "This event" }));
+    await waitFor(() => expect(calls.find(c => c.method === "PUT")?.body).toMatchObject({ scope: "this" }));
+  });
+
+  it("does not offer to move an event of a read only calendar", async () => {
+    serve({ events: { calendars: [cal({ writable: false })], events: [ev()] }, tasks: { tasks: [], labels: [] } });
+    show();
+    const chip = await screen.findByRole("button", { name: /Standup/ });
+    chip.focus();
+    await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+  });
+
+  it("says so and reloads when the calendar refuses a move as a conflict", async () => {
+    serve({ events: { calendars: [cal()], events: [ev()] }, tasks: { tasks: [], labels: [] } });
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT" && url === "/api/calendar/events") return ({ ok: false, status: 409, json: async () => ({ detail: { code: "conflict", message: "This event changed in the calendar since you opened it. Showing the current version." } }), text: async () => "" }) as Response;
+      return real(url, init);
+    }));
+    show();
+    const chip = await screen.findByRole("button", { name: /Standup/ });
+    chip.focus();
+    await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    await waitFor(() => expect(calls.filter(c => c.url.startsWith("/api/calendar/events?")).length).toBeGreaterThan(1));
+  });
+});
+

@@ -5,7 +5,7 @@ reminder. Only the latest missed occurrence is made, never a backlog, and a run 
 import calendar
 import logging
 from datetime import date, datetime, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
@@ -26,9 +26,14 @@ STEP = {"week": None, "month": 1, "quarter": 3}
 
 
 class Schedule(BaseModel):
-    every: Literal["week", "month", "quarter"]
-    day: int = Field(ge=0, le=31)
+    every: Literal["day", "week", "month", "quarter", "custom"]
+    day: int = Field(default=0, ge=0, le=31)
     due_after_days: int = Field(default=0, ge=0, le=90)
+    # custom: every `every_n` days, weeks or months (counted from the day the checklist was made),
+    # or on the chosen weekdays (0 = Monday)
+    every_n: int = Field(default=1, ge=1, le=365)
+    every_unit: Literal["day", "week", "month", "weekdays"] | None = None
+    weekdays: list[Annotated[int, Field(ge=0, le=6)]] | None = Field(default=None, max_length=7)
 
 
 class ChecklistIn(BaseModel):
@@ -56,11 +61,38 @@ def _first_month(every: str, month: int) -> int:
     return month if every == "month" else (month - 1) // 3 * 3 + 1
 
 
+def _custom_month(schedule: dict, count: int) -> date:
+    start = schedule["start_on"]
+    year, month = _shift(start.year, start.month, count)
+    return _day_in(year, month, start.day)
+
+
+def _custom_step(schedule: dict) -> tuple[int, int]:
+    """(days, months) between two occurrences of an every-N cycle."""
+    n, unit = schedule["every_n"], schedule["every_unit"]
+    return (n * (7 if unit == "week" else 1), 0) if unit != "month" else (0, n)
+
+
 def latest_due(schedule: dict, today: date) -> date:
     """The latest occurrence on or before `today`."""
-    if schedule["every"] == "week":
+    every = schedule["every"]
+    if every == "day":
+        return today
+    if every == "week":
         return today - timedelta(days=(today.weekday() - schedule["day"]) % 7)
-    year, month = today.year, _first_month(schedule["every"], today.month)
+    if every == "custom":
+        if schedule["every_unit"] == "weekdays":
+            return today - timedelta(
+                days=min((today.weekday() - d) % 7 for d in schedule["weekdays"])
+            )
+        days, months = _custom_step(schedule)
+        start = schedule["start_on"]
+        if days:
+            return start + timedelta(days=(today - start).days // days * days)
+        count = ((today.year - start.year) * 12 + today.month - start.month) // months * months
+        found = _custom_month(schedule, count)
+        return found if found <= today else _custom_month(schedule, count - months)
+    year, month = today.year, _first_month(every, today.month)
     found = _day_in(year, month, schedule["day"])
     if found > today:
         year, month = _shift(year, month, -_span(schedule))
@@ -70,10 +102,25 @@ def latest_due(schedule: dict, today: date) -> date:
 
 def next_due(schedule: dict, after: date) -> date:
     """The first occurrence after `after`."""
+    every = schedule["every"]
+    if every == "day":
+        return after + timedelta(days=1)
+    if every == "custom" and schedule["every_unit"] == "weekdays":
+        return after + timedelta(
+            days=min((d - after.weekday() - 1) % 7 for d in schedule["weekdays"]) + 1
+        )
     last = latest_due(schedule, after)
-    if schedule["every"] == "week":
+    if every == "week":
         return last + timedelta(days=7)
-    year, month = _shift(last.year, _first_month(schedule["every"], last.month), _span(schedule))
+    if every == "custom":
+        days, months = _custom_step(schedule)
+        if days:
+            return last + timedelta(days=days)
+        start = schedule["start_on"]
+        return _custom_month(
+            schedule, (last.year - start.year) * 12 + last.month - start.month + months
+        )
+    year, month = _shift(last.year, _first_month(every, last.month), _span(schedule))
     return _day_in(year, month, schedule["day"])
 
 
@@ -82,11 +129,21 @@ def task_title(title: str, every: str, occurrence: date) -> str:
         return f"{title}: {occurrence:%B}"
     if every == "week":
         return f"{title}: week of {occurrence:%a} {occurrence.day} {occurrence:%b}"
+    if every in ("day", "custom"):
+        return f"{title}: {occurrence:%a} {occurrence.day} {occurrence:%b}"
     return f"{title}: Q{(occurrence.month - 1) // 3 + 1}"
 
 
 def schedule_of(row: Checklist) -> dict:
-    return {"every": row.every, "day": row.day, "due_after_days": row.due_after_days}
+    return {
+        "every": row.every,
+        "day": row.day,
+        "due_after_days": row.due_after_days,
+        "every_n": row.every_n,
+        "every_unit": row.every_unit,
+        "weekdays": row.weekdays,
+        "start_on": row.start_on,
+    }
 
 
 def checklist_out(row: Checklist, last: ChecklistRun | None, today_: date) -> dict:
@@ -95,7 +152,7 @@ def checklist_out(row: Checklist, last: ChecklistRun | None, today_: date) -> di
         "title": row.title,
         "label": row.label,
         "steps": row.steps,
-        "schedule": schedule_of(row),
+        "schedule": {k: v for k, v in schedule_of(row).items() if k != "start_on"},
         "during_freeze": row.during_freeze,
         "next": next_due(schedule_of(row), today_).isoformat(),
         "last": (
@@ -197,10 +254,22 @@ def fill(row: Checklist, body: ChecklistIn) -> None:
     row.steps = [{"text": s.text, "done": False} for s in body.steps]
     row.every, row.day = body.schedule.every, body.schedule.day
     row.due_after_days, row.during_freeze = body.schedule.due_after_days, body.during_freeze
-    if body.schedule.every == "week" and body.schedule.day > 6:
+    every = body.schedule.every
+    if every == "week" and body.schedule.day > 6:
         raise fail(422, "bad_day", "A week starts on Monday (0) and ends on Sunday (6).")
-    if body.schedule.every != "week" and body.schedule.day < 1:
+    if every in ("month", "quarter") and body.schedule.day < 1:
         raise fail(422, "bad_day", "Pick a day from 1 to 31.")
+    unit, weekdays = body.schedule.every_unit, sorted(set(body.schedule.weekdays or []))
+    if every == "custom":
+        if unit is None:
+            raise fail(422, "bad_cycle", "Choose how the checklist repeats.")
+        if unit == "weekdays" and not weekdays:
+            raise fail(422, "bad_cycle", "Pick at least one weekday.")
+    else:
+        unit = None
+    row.every_n = body.schedule.every_n if every == "custom" and unit != "weekdays" else 1
+    row.every_unit = unit
+    row.weekdays = weekdays if unit == "weekdays" else None
 
 
 async def _last(session: AsyncSession, checklist_id: str) -> ChecklistRun | None:
@@ -242,7 +311,12 @@ async def change_checklist(
 ) -> dict:
     row = await find(session, checklist_id)
     day = today(request.app.state.clock(), await get_zone(session))
+    before = {k: v for k, v in schedule_of(row).items() if k != "start_on"}
     fill(row, body)
+    if {k: v for k, v in schedule_of(row).items() if k != "start_on"} != before:
+        row.start_on = (
+            day  # a new cycle counts from today, so it never makes a task for a past date
+        )
 
     async def work() -> dict:
         await session.flush()

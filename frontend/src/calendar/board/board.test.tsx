@@ -83,9 +83,17 @@ describe("Board", () => {
     });
   });
 
+  it("starts a new task due today with no reminder", async () => {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "New task" }));
+    expect((await screen.findByLabelText("Due date") as HTMLInputElement).value).toBe(today);
+    expect((screen.getByLabelText("When") as HTMLSelectElement).value).toBe("");
+  });
+
   it("needs a due date for relative reminders", async () => {
     await board();
     await userEvent.click(await screen.findByRole("button", { name: "New task" }));
+    await userEvent.clear(await screen.findByLabelText("Due date"));
     const when = await screen.findByLabelText("When");
     const enabled = within(when).getAllByRole("option").filter(o => !(o as HTMLOptionElement).disabled).map(o => o.textContent);
     expect(enabled).toEqual(["Pick a date and time", "No reminder"]);

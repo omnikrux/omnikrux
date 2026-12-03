@@ -61,6 +61,13 @@ def parse_event(raw: dict) -> Event:
         all_day=all_day,
         description=text or None,
         etag=raw.get("@odata.etag"),
+        status=(
+            "cancelled"
+            if raw.get("isCancelled")
+            else "declined"
+            if (raw.get("responseStatus") or {}).get("response") == "declined"
+            else None
+        ),
     )
 
 
@@ -139,13 +146,11 @@ class GraphCalendar:
         return parse_event(raw) if raw and not raw.get("isCancelled") else None
 
     def _body(self, data: EventIn) -> dict:
-        return {
-            "subject": data.title,
-            "body": {"contentType": "text", "content": data.description or ""},
-            "isAllDay": data.all_day,
-            "start": _edge(data.start),
-            "end": _edge(data.end),
-        }
+        body: dict = {"isAllDay": data.all_day, "start": _edge(data.start), "end": _edge(data.end)}
+        if not data.keep_text:
+            body["subject"] = data.title
+            body["body"] = {"contentType": "text", "content": data.description or ""}
+        return body
 
     async def create(self, calendar_id: str, data: EventIn) -> Event:
         body = self._body(data)

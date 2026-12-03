@@ -48,6 +48,13 @@ def _parse_edge(edge: dict) -> tuple[datetime | date, bool]:
     return datetime.fromisoformat(edge["dateTime"]).astimezone(UTC), False
 
 
+def _status(raw: dict) -> str | None:
+    if raw.get("status") == "cancelled":
+        return "cancelled"
+    mine = next((a for a in raw.get("attendees") or [] if a.get("self")), None)
+    return "declined" if mine and mine.get("responseStatus") == "declined" else None
+
+
 def parse_event(raw: dict) -> Event:
     start, all_day = _parse_edge(raw["start"])
     end, _ = _parse_edge(raw["end"])
@@ -60,6 +67,7 @@ def parse_event(raw: dict) -> Event:
         all_day=all_day,
         description=raw.get("description"),
         etag=raw.get("etag"),
+        status=_status(raw),
     )
 
 
@@ -124,12 +132,14 @@ class GoogleCalendar:
         return parse_event(raw) if raw and raw.get("status") != "cancelled" else None
 
     def _body(self, data: EventIn) -> dict:
-        return {
-            "summary": data.title,
-            "description": data.description or "",
+        body: dict = {
             "start": _edge(data.start, data.all_day),
             "end": _edge(data.end, data.all_day),
         }
+        if not data.keep_text:
+            body["summary"] = data.title
+            body["description"] = data.description or ""
+        return body
 
     async def create(self, calendar_id: str, data: EventIn) -> Event:
         body = self._body(data)

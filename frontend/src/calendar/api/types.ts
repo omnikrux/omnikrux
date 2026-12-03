@@ -7,12 +7,12 @@ export interface CalendarOut {
 }
 export interface EventOut {
   key: string; calendar: string; id: string; series_id: string | null; title: string;
-  start: string; end: string; all_day: boolean; description: string | null;
+  start: string; end: string; all_day: boolean; description: string | null; status?: "declined" | "cancelled" | null;
 }
 export interface EventsOut { calendars: CalendarOut[]; events: EventOut[] }
 export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
 export type Scope = "this" | "all";
-export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null }
+export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null; keep_text?: boolean }
 
 export type Column = "todo" | "doing" | "waiting" | "done";
 export interface Step { text: string; done: boolean }
@@ -35,7 +35,9 @@ export interface MaintenanceOut {
   systems: { name: string; impact: string }[]; linked_task_id: string | null;
 }
 export type WindowOut = FreezeOut | MaintenanceOut;
-export interface RotaWeekOut { week_start: string; name: string }
+export interface ShiftOut { id: string; name: string; starts_at: string; ends_at: string; added_at: string }
+export interface ShiftIn { name: string; starts_at: string; ends_at: string }
+export interface RotationIn extends ShiftIn { names: string[]; repeat: { cycle_days: number; count: number } | null }
 
 export interface StatusOut {
   zone: string;
@@ -46,7 +48,10 @@ export interface ChannelOut { id: string; kind: string; name: string; is_default
 export interface ChannelsOut { channels: ChannelOut[]; default_id: string | null }
 export interface NoteOut { text: string; updated_at: string | null }
 
-export interface Schedule { every: "week" | "month" | "quarter"; day: number; due_after_days: number }
+export interface Schedule {
+  every: "day" | "week" | "month" | "quarter" | "custom"; day: number; due_after_days: number;
+  every_n?: number; every_unit?: "day" | "week" | "month" | "weekdays" | null; weekdays?: number[] | null;
+}
 export interface ChecklistIn { title: string; label: string | null; steps: { text: string; done: boolean }[]; schedule: Schedule; during_freeze: boolean }
 export interface ChecklistOut extends ChecklistIn {
   id: string; next: string; last: { occurrence: string; state: string; task_id: string | null } | null;

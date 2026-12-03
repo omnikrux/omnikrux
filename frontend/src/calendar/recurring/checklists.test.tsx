@@ -47,4 +47,32 @@ describe("Recurring checklists", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save template" }));
     await waitFor(() => expect(calls.find(c => c.method === "POST" && c.url === "/api/calendar/checklists")?.body.schedule).toEqual({ every: "week", day: 0, due_after_days: 2 }));
   });
+
+  it("saves a daily schedule", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.type(screen.getByLabelText("Checklist name"), "Rounds");
+    await userEvent.selectOptions(screen.getByLabelText("Repeats"), "day");
+    await userEvent.click(screen.getByRole("button", { name: "Save template" }));
+    await waitFor(() => expect(calls.find(c => c.method === "POST" && c.url === "/api/calendar/checklists")?.body.schedule).toMatchObject({ every: "day" }));
+  });
+
+  it("saves a custom schedule: every 3 days, and chosen weekdays", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.type(screen.getByLabelText("Checklist name"), "Odd");
+    await userEvent.selectOptions(screen.getByLabelText("Repeats"), "custom");
+    await userEvent.clear(screen.getByLabelText("Every how many"));
+    await userEvent.type(screen.getByLabelText("Every how many"), "3");
+    await userEvent.click(screen.getByRole("button", { name: "Save template" }));
+    await waitFor(() => expect(calls.find(c => c.method === "POST")?.body.schedule).toMatchObject({ every: "custom", every_n: 3, every_unit: "day" }));
+    calls.length = 0;
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.type(screen.getByLabelText("Checklist name"), "Days");
+    await userEvent.selectOptions(screen.getByLabelText("Repeats"), "custom");
+    await userEvent.selectOptions(screen.getByLabelText("Unit"), "weekdays");
+    await userEvent.click(screen.getByLabelText("Wednesday"));
+    await userEvent.click(screen.getByRole("button", { name: "Save template" }));
+    await waitFor(() => expect(calls.find(c => c.method === "POST")?.body.schedule).toMatchObject({ every: "custom", every_unit: "weekdays", weekdays: [0, 2] }));
+  });
 });

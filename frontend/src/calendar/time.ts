@@ -96,16 +96,44 @@ export function agoText(seconds: number): string {
 
 export const isStale = (updatedAt: string, now: Date) => (now.getTime() - new Date(updatedAt).getTime()) / 1000 > 180;
 
-export interface RotaWeek { week_start: string; name: string }
+export interface Shift { name: string; starts_at: string; ends_at: string; added_at: string }
 
-/** Who is on call at an instant: a week runs from Monday 09:00 local to the next Monday 09:00. */
-export function onCallAt(weeks: RotaWeek[], at: Date, zone: string): { name: string; until: Date } | null {
-  const handover = (day: string) => { const [y, m, d] = day.split("-").map(Number); return fromZoned(y, m, d, 9, 0, zone); };
-  for (const w of weeks) {
-    const until = handover(addDays(w.week_start, 7));
-    if (handover(w.week_start) <= at && at < until) return { name: w.name, until };
+/** Who is on call at an instant. Where shifts overlap (a one-day cover on top of a week), the one added last wins. */
+export function onCallAt(shifts: Shift[], at: Date): { name: string; until: Date } | null {
+  let best: Shift | null = null;
+  for (const s of shifts) {
+    if (new Date(s.starts_at) <= at && at < new Date(s.ends_at) && (!best || s.added_at >= best.added_at)) best = s;
   }
-  return null;
+  return best ? { name: best.name, until: new Date(best.ends_at) } : null;
+}
+
+/** The names on call during any part of a local day, in the order they start. */
+export function onCallOnDay(shifts: Shift[], day: string, zone: string): string[] {
+  const [y, m, d] = day.split("-").map(Number);
+  const from = fromZoned(y, m, d, 0, 0, zone);
+  const [ny, nm, nd] = addDays(day, 1).split("-").map(Number);
+  const to = fromZoned(ny, nm, nd, 0, 0, zone);
+  const names: string[] = [];
+  for (const s of shifts.filter(x => new Date(x.starts_at) < to && new Date(x.ends_at) > from).sort((a, b) => a.starts_at.localeCompare(b.starts_at))) {
+    if (!names.includes(s.name)) names.push(s.name);
+  }
+  return names;
+}
+
+/** The next :00 or :30 after an instant, as a local day and "HH:MM". */
+export function nextSlot(at: Date, zone: string): { day: string; time: string } {
+  const p = zonedParts(at, zone);
+  const minutes = (Math.floor((p.h * 60 + p.min) / 30) + 1) * 30;
+  const t = fromZoned(p.y, p.m, p.d, 0, 0, zone).getTime() + minutes * 60000;
+  const q = zonedParts(new Date(t), zone);
+  return { day: iso(q.y, q.m, q.d), time: `${two(q.h)}:${two(q.min)}` };
+}
+
+/** A local day and "HH:MM" plus minutes, as a local day and "HH:MM" (the wall clock moves; DST shifts are ignored). */
+export function plusMinutes(day: string, time: string, minutes: number): { day: string; time: string } {
+  const t = new Date(`${day}T${time}:00Z`).getTime() + minutes * 60000;
+  const x = new Date(t).toISOString();
+  return { day: x.slice(0, 10), time: x.slice(11, 16) };
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -140,4 +168,27 @@ export function layoutLanes(blocks: { top: number; height: number }[]): Lane[] {
   }
   close();
   return out;
+}
+
+/** An instant moved by whole local days and minutes: the wall-clock time is kept across a clock change. */
+export function moveBy(at: Date | string, days: number, minutes: number, zone: string): Date {
+  const p = zonedParts(new Date(at), zone);
+  const [y, m, d] = addDays(iso(p.y, p.m, p.d), days).split("-").map(Number);
+  return fromZoned(y, m, d, p.h, p.min + minutes, zone);
+}
+
+/** The shortest an event can be resized to, in minutes. */
+export const MIN_MINUTES = 15;
+
+/** Where an event ends up after a move or a resize: times as the API wants them (UTC for timed, dates for all-day, end exclusive). */
+export function shiftedTimes(e: { start: string; end: string; all_day: boolean }, days: number, minutes: number, resize: boolean, zone: string): { start: string; end: string } {
+  if (e.all_day) return { start: addDays(e.start.slice(0, 10), days), end: addDays(e.end.slice(0, 10), days) };
+  const z = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  if (resize) {
+    const start = new Date(e.start);
+    let end = moveBy(e.end, days, minutes, zone);
+    if (end.getTime() - start.getTime() < MIN_MINUTES * 60000) end = new Date(start.getTime() + MIN_MINUTES * 60000);
+    return { start: z(start), end: z(end) };
+  }
+  return { start: z(moveBy(e.start, days, minutes, zone)), end: z(moveBy(e.end, days, minutes, zone)) };
 }

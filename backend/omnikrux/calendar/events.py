@@ -61,6 +61,7 @@ def event_out(account_id: str, calendar_id: str, event: Event) -> dict:
         "end": stamp(event.end),
         "all_day": event.all_day,
         "description": event.description,
+        "status": event.status,
     }
 
 
@@ -213,9 +214,17 @@ class CreateIn(BaseModel):
     event: EventIn
 
 
+class Seen(BaseModel):
+    """The times the person saw before moving the event; a different time now is a conflict."""
+
+    start: str
+    end: str
+
+
 class EditIn(CreateIn):
     event_id: str
     scope: Scope = "this"
+    seen: Seen | None = None
 
 
 class DeleteIn(BaseModel):
@@ -281,6 +290,20 @@ async def create_event(body: CreateIn, request: Request) -> dict:
     return event_out(body.account_id, body.calendar_id, event)
 
 
+CHANGED = "This event changed in the calendar since it was loaded. Reload and try again."
+
+
+async def _checked_update(provider: Provider, body: EditIn) -> Event:
+    """A drag sends what it saw: if the event is no longer like that, nothing is written."""
+    if body.seen is not None:
+        now = await provider.get_event(body.calendar_id, body.event_id)
+        if now is None:
+            raise ProviderError("not_found", "This event is no longer in the calendar.")
+        if (stamp(now.start), stamp(now.end)) != (body.seen.start, body.seen.end):
+            raise ProviderError("conflict", CHANGED)
+    return await provider.update(body.calendar_id, body.event_id, body.event, body.scope)
+
+
 @router.put("/events")
 async def edit_event(body: EditIn, request: Request) -> dict:
     event = await _change(
@@ -289,7 +312,7 @@ async def edit_event(body: EditIn, request: Request) -> dict:
         body.calendar_id,
         "calendar_event_change",
         {"account": body.account_id, "scope": body.scope},
-        lambda p: p.update(body.calendar_id, body.event_id, body.event, body.scope),
+        lambda p: _checked_update(p, body),
     )
     return event_out(body.account_id, body.calendar_id, event)
 

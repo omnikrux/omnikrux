@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventOut } from "./api/types";
-import { agoText, isStale, layoutLanes, monthGrid, onCallAt, placeEvent, weekStart } from "./time";
+import { agoText, isStale, layoutLanes, monthGrid, nextSlot, onCallAt, onCallOnDay, placeEvent, plusMinutes, shiftedTimes, weekStart } from "./time";
 
 const base = { key: "a/b/c", calendar: "a/b", id: "c", series_id: null, title: "x", description: null };
 const allDay = (start: string, end: string): EventOut => ({ ...base, start, end, all_day: true });
@@ -31,11 +31,33 @@ describe("calendar time", () => {
     expect(isStale("2026-12-02T10:00:00Z", new Date("2026-12-02T10:03:01Z"))).toBe(true);
     expect(isStale("2026-12-02T10:00:00Z", new Date("2026-12-02T10:02:59Z"))).toBe(false);
   });
-  it("hands over on Monday 09:00 local", () => {
-    const weeks = [{ week_start: "2026-11-30", name: "Maria" }, { week_start: "2026-12-07", name: "Dan" }];
-    expect(onCallAt(weeks, new Date("2026-12-07T07:59:00Z"), "Europe/Berlin")?.name).toBe("Maria");
-    expect(onCallAt(weeks, new Date("2026-12-07T08:00:00Z"), "Europe/Berlin")?.name).toBe("Dan");
-    expect(onCallAt(weeks, new Date("2027-01-01T08:00:00Z"), "Europe/Berlin")).toBeNull();
+  it("finds who is on call, the shift added last winning", () => {
+    const shifts = [
+      { name: "Maria", starts_at: "2026-12-03T08:00:00Z", ends_at: "2026-12-10T08:00:00Z", added_at: "2026-11-01T00:00:00Z" },
+      { name: "Dan", starts_at: "2026-12-08T00:00:00Z", ends_at: "2026-12-09T00:00:00Z", added_at: "2026-11-02T00:00:00Z" },
+    ];
+    expect(onCallAt(shifts, new Date("2026-12-03T07:59:00Z"))).toBeNull();
+    expect(onCallAt(shifts, new Date("2026-12-03T08:00:00Z"))?.name).toBe("Maria");
+    expect(onCallAt(shifts, new Date("2026-12-08T12:00:00Z"))?.name).toBe("Dan");
+    expect(onCallAt(shifts, new Date("2026-12-09T00:00:00Z"))?.name).toBe("Maria");
+    expect(onCallAt(shifts, new Date("2026-12-10T08:00:00Z"))).toBeNull();
+    expect(onCallOnDay(shifts, "2026-12-08", "UTC")).toEqual(["Maria", "Dan"]);
+  });
+  it("opens a new event at the next half hour", () => {
+    expect(nextSlot(new Date("2026-12-03T11:37:00Z"), "UTC")).toEqual({ day: "2026-12-03", time: "12:00" });
+    expect(nextSlot(new Date("2026-12-03T11:00:00Z"), "UTC")).toEqual({ day: "2026-12-03", time: "11:30" });
+    expect(nextSlot(new Date("2026-12-03T23:45:00Z"), "UTC")).toEqual({ day: "2026-12-04", time: "00:00" });
+    expect(plusMinutes("2026-12-03", "12:00", 60)).toEqual({ day: "2026-12-03", time: "13:00" });
+    expect(plusMinutes("2026-12-03", "23:30", 60)).toEqual({ day: "2026-12-04", time: "00:30" });
+  });
+  it("moves and resizes by whole days and minutes", () => {
+    const e = { start: "2026-12-03T10:00:00Z", end: "2026-12-03T11:00:00Z", all_day: false };
+    expect(shiftedTimes(e, 1, 30, false, "UTC")).toEqual({ start: "2026-12-04T10:30:00Z", end: "2026-12-04T11:30:00Z" });
+    expect(shiftedTimes(e, 0, 45, true, "UTC")).toEqual({ start: "2026-12-03T10:00:00Z", end: "2026-12-03T11:45:00Z" });
+    expect(shiftedTimes(e, 0, -90, true, "UTC")).toEqual({ start: "2026-12-03T10:00:00Z", end: "2026-12-03T10:15:00Z" });
+    expect(shiftedTimes({ start: "2026-12-03", end: "2026-12-04", all_day: true }, 2, 0, false, "UTC")).toEqual({ start: "2026-12-05", end: "2026-12-06" });
+    // The wall clock stays the same across the end of summer time in Berlin.
+    expect(shiftedTimes({ start: "2026-10-24T08:00:00Z", end: "2026-10-24T09:00:00Z", all_day: false }, 2, 0, false, "Europe/Berlin").start).toBe("2026-10-26T09:00:00Z");
   });
   it("lays out weeks Monday first", () => {
     expect(weekStart("2026-12-02")).toBe("2026-11-30");

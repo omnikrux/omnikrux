@@ -3,6 +3,7 @@ text never go into audit records."""
 
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -10,10 +11,11 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.calendar.audit import run_audited
-from omnikrux.calendar.models import OnCall, Reminder, Window, utc
+from omnikrux.calendar.models import Reminder, Shift, Window, utc
 from omnikrux.calendar.reminders import recompute
 from omnikrux.calendar.status import iso
 from omnikrux.calendar.web import Session, fail, new_id
+from omnikrux.calendar.zones import get_zone
 
 router = APIRouter()
 BAD_RANGE = "The end must be after the start."
@@ -175,48 +177,126 @@ async def delete_window(window_id: str, request: Request, session: Session) -> N
     await run_audited(request, session, "calendar_window_remove", w.kind, w.title, None, work)
 
 
-class OnCallIn(BaseModel):
+MAX_SHIFT_DAYS = 366
+
+
+class RepeatIn(BaseModel):
+    cycle_days: int = Field(ge=1, le=366)  # 1 daily, 7 weekly, anything else a custom cycle
+    count: int = Field(ge=2, le=104)
+
+
+class ShiftIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    starts_at: datetime
+    ends_at: datetime
+
+    @field_validator("starts_at", "ends_at")
+    @classmethod
+    def _aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("a time with a zone is needed")
+        return value.astimezone(UTC)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "ShiftIn":
+        if self.ends_at <= self.starts_at:
+            raise ValueError(BAD_RANGE)
+        if self.ends_at - self.starts_at > timedelta(days=MAX_SHIFT_DAYS):
+            raise ValueError("A shift can last at most a year.")
+        return self
+
+
+class RotationIn(ShiftIn):
+    """One shift, or a rotation: the shift repeated every `cycle_days`, taking the names in turn."""
+
+    name: str = Field(default="", max_length=80)
+    names: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(
+        min_length=1, max_length=20
+    )
+    repeat: RepeatIn | None = None
+
+    @model_validator(mode="after")
+    def _fits(self) -> "RotationIn":
+        if self.repeat and (self.ends_at - self.starts_at) > timedelta(days=self.repeat.cycle_days):
+            raise ValueError("A shift can't be longer than the cycle it repeats in.")
+        return self
+
+
+def shift_out(row: Shift) -> dict:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "starts_at": iso(utc(row.starts_at)),
+        "ends_at": iso(utc(row.ends_at)),
+        "added_at": iso(utc(row.added_at)),
+    }
+
+
+def _on_day(moment: datetime, days: int, zone: ZoneInfo) -> datetime:
+    """The same wall-clock time `days` later in the zone (daylight saving moves the UTC time)."""
+    local = moment.astimezone(zone).replace(tzinfo=None) + timedelta(days=days)
+    return local.replace(tzinfo=zone).astimezone(UTC)
+
+
+async def find_shift(session: AsyncSession, shift_id: str) -> Shift:
+    row = await session.get(Shift, shift_id)
+    if row is None:
+        raise fail(404, "not_found", "That shift no longer exists.")
+    return row
 
 
 @router.get("/oncall")
 async def list_oncall(session: Session) -> list[dict]:
-    rows = (await session.scalars(select(OnCall).order_by(OnCall.week_start))).all()
-    return [{"week_start": r.week_start.isoformat(), "name": r.name} for r in rows]
+    rows = (await session.scalars(select(Shift).order_by(Shift.starts_at, Shift.added_at))).all()
+    return [shift_out(r) for r in rows]
 
 
-def monday(week_start: date) -> None:
-    if week_start.weekday() != 0:
-        raise fail(422, "not_monday", "A rota week starts on a Monday.")
+@router.post("/oncall")
+async def add_shifts(body: RotationIn, request: Request, session: Session) -> list[dict]:
+    zone = await get_zone(session)
+    count = body.repeat.count if body.repeat else 1
+    cycle = body.repeat.cycle_days if body.repeat else 0
+    stamp = datetime.now(UTC)
+    rows = [
+        Shift(
+            id=new_id("o"),
+            name=body.names[i % len(body.names)],
+            starts_at=_on_day(body.starts_at, i * cycle, zone),
+            ends_at=_on_day(body.ends_at, i * cycle, zone),
+            added_at=stamp,
+        )
+        for i in range(count)
+    ]
 
-
-@router.put("/oncall/{week_start}")
-async def set_oncall(week_start: date, body: OnCallIn, request: Request, session: Session) -> dict:
-    monday(week_start)
-
-    async def work() -> dict:
-        row = await session.get(OnCall, week_start)
-        if row is None:
-            session.add(OnCall(week_start=week_start, name=body.name))
-        else:
-            row.name = body.name
-        return {"week_start": week_start.isoformat(), "name": body.name}
+    async def work() -> list[dict]:
+        session.add_all(rows)
+        await session.flush()
+        return [shift_out(r) for r in rows]
 
     return await run_audited(
-        request, session, "calendar_oncall_set", "oncall", week_start.isoformat(), None, work
+        request, session, "calendar_oncall_set", "oncall", f"{count} shift(s)", None, work
     )
 
 
-@router.delete("/oncall/{week_start}", status_code=204)
-async def remove_oncall(week_start: date, request: Request, session: Session) -> None:
-    monday(week_start)
-    row = await session.get(OnCall, week_start)
-    if row is None:
-        return
+@router.put("/oncall/{shift_id}")
+async def change_shift(shift_id: str, body: ShiftIn, request: Request, session: Session) -> dict:
+    row = await find_shift(session, shift_id)
+    row.name, row.starts_at, row.ends_at = body.name, body.starts_at, body.ends_at
+
+    async def work() -> dict:
+        await session.flush()
+        return shift_out(row)
+
+    return await run_audited(
+        request, session, "calendar_oncall_set", "oncall", shift_id, None, work
+    )
+
+
+@router.delete("/oncall/{shift_id}", status_code=204)
+async def remove_shift(shift_id: str, request: Request, session: Session) -> None:
+    row = await find_shift(session, shift_id)
 
     async def work() -> None:
         await session.delete(row)
 
-    await run_audited(
-        request, session, "calendar_oncall_remove", "oncall", week_start.isoformat(), None, work
-    )
+    await run_audited(request, session, "calendar_oncall_remove", "oncall", shift_id, None, work)
