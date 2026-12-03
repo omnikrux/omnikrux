@@ -103,6 +103,25 @@ describe("EmailApp", () => {
     expect(screen.getByText("Account: all")).toBeTruthy();
   });
 
+  it("opening an unread conversation marks it read with a POST, never with the GET that shows it", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    await screen.findByText("Hello there");
+    await waitFor(() => expect(fake.calls.some((c) => c.path === "/threads-read")).toBe(true));
+    const read = fake.calls.filter((c) => c.path === "/threads-read");
+    expect(read).toEqual([{ method: "POST", path: "/threads-read", body: { account_id: "acc_1", thread_id: "t1" } }]);
+    expect(fake.calls.filter((c) => c.path.startsWith("/threads/")).every((c) => c.method === "GET" && !c.path.includes("mark_read"))).toBe(true);
+  });
+
+  it("a message Email can't read safely says so in its place, and the rest of the thread still shows", async () => {
+    installFakeEmailApi({ messages: [message("m1"), message("m2", { text: null, error: "Email can't show this message: it has too many parts or is nested too deeply." })] });
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    expect(await screen.findByText("Hello there")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("too many parts");
+  });
+
   it("the invite card answers and shows the answer, with no mention of a calendar when Calendar is not installed", async () => {
     const fake = installFakeEmailApi({
       messages: [message("m1", { invite: { uid: "u", title: "Weekly review", start: "2026-12-10T09:00:00Z", end: "2026-12-10T09:30:00Z", tz: "UTC", location: "Room 4", organizer_name: "Dana", organizer_addr: "d@x.test", guests: 3, answer: null, cancelled: false } })],
