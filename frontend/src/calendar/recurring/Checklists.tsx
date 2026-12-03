@@ -22,17 +22,16 @@ export default function Checklists({ checklists, onChanged }: Props) {
   const [selected, setSelected] = useState<string | null>(null);
   const current = checklists.find(c => c.id === selected) ?? null;
   return (
-    <div className={styles.scroll}>
-      <p className={styles.hint} style={{ marginTop: 0 }}>A recurring checklist creates a task on the board each time it comes due, with its steps already filled in.</p>
+    <div className={styles.scroll} style={{ paddingTop: 18 }}>
       <div className={styles.split}>
         <div className={styles.stack}>
-          <div className={styles.row}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={styles.btn} onClick={() => setSelected("")}>New</button></div>
+          <div className={styles.row}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => setSelected("")}>New</button></div>
           {checklists.map(c => (
-            <button key={c.id} type="button" className={styles.btn} style={{ textAlign: "left", height: "auto", padding: "8px 10px", overflowWrap: "anywhere" }} aria-label={`${c.title}, ${repeatText(c.schedule)}`} aria-current={selected === c.id} onClick={() => setSelected(c.id)}>
-              <b>{c.title}</b><br /><span className={styles.hint}>{repeatText(c.schedule)}</span>
+            <button key={c.id} type="button" className={styles.listCard} aria-label={`${c.title}, ${repeatText(c.schedule)}`} aria-current={selected === c.id} onClick={() => setSelected(c.id)}>
+              <b>{c.title}</b><span className={styles.hint}>{repeatText(c.schedule)}</span>
             </button>
           ))}
-          {checklists.length === 0 && <span className={styles.hint}>No checklists yet.</span>}
+          {checklists.length === 0 && <span className={styles.hint}>No checklists yet. A checklist creates a task on the board each time it comes due, with its steps filled in.</span>}
         </div>
         {selected !== null && <Editor key={selected} existing={current} onChanged={onChanged} onDone={() => setSelected(null)} />}
       </div>

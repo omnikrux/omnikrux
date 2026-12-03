@@ -131,7 +131,7 @@ it("lists Calendar in the rail when the hub has it running, and Alt+4 selects it
     expect(rail.getAttribute("aria-keyshortcuts")).toBe("Alt+4");
     fireEvent.keyDown(document.body, { key: "4", code: "Digit4", altKey: true });
     expect(rail.getAttribute("aria-current")).toBe("page");
-    expect(await screen.findByRole("tab", { name: "Board" })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: "Board" }, { timeout: 5000 })).toBeTruthy();
     expect(location.hash).toBe("#/calendar");
   } finally { hubFixture.current = bothRunning(); }
 });

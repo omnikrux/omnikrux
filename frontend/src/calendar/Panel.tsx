@@ -64,7 +64,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
     <aside ref={root} className={styles.panel} role="dialog" aria-label={label} tabIndex={-1} onKeyDown={keys}>
       <div className={styles.panelHead}>
         <h2>{title}</h2>
-        <button type="button" className={styles.btn} onClick={close}>Close</button>
+        <button type="button" className={`${styles.btn} ${styles.btnGhost}`} onClick={close}>Close</button>
       </div>
       <form className={styles.panelForm} noValidate onSubmit={submit}
         onChange={() => { setTouched(true); onEdit?.(); }}

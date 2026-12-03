@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { failure } from "../../api/http";
 import { moveTask } from "../api/client";
 import type { Column, TaskOut } from "../api/types";
@@ -14,6 +14,7 @@ export default function Board({ tasks, today, shifted, onOpen, onNew, onMoved }:
   const [toast, setToast] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [over, setOver] = useState<Column | null>(null);
+  const [label, setLabel] = useState<string | null>(null);
   const dragged = useRef<TaskOut | null>(null);
   const root = useRef<HTMLDivElement>(null);
   // A moved card is a new element in another column: give the focus to the same arrow on it, so keyboard moves can go on.
@@ -42,54 +43,70 @@ export default function Board({ tasks, today, shifted, onOpen, onNew, onMoved }:
     } catch (err) { setProblem(failure(err)); }
   };
 
+  const labels = [...new Set(tasks.map(t => t.label).filter((l): l is string => !!l))].sort();
+  const shown = label ? tasks.filter(t => t.label === label) : tasks;
+
   return (
-    <div ref={root} className={styles.scroll} data-shift={shifted ? "true" : undefined}>
-      <div className={styles.stack}>
-        <div className={styles.row}>
-          <div style={{ flex: 1 }}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>One list of tasks, four columns</h2>
-            <span className={styles.hint}>Tasks with a due date also show on the calendar</span>
+    <div ref={root} className={styles.week} data-shift={shifted ? "true" : undefined}>
+      <div className={styles.toolbar}>
+        {labels.length > 0 && (
+          <div className={styles.chips} style={{ marginLeft: 0 }} role="group" aria-label="Filter by label">
+            {labels.map(l => <button key={l} type="button" className={styles.chip} aria-pressed={label === l} onClick={() => setLabel(label === l ? null : l)}>{l}</button>)}
           </div>
-          <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => onNew()}>New task</button>
-        </div>
-        {problem && <p className={styles.err} role="alert">{problem}</p>}
-        <div className={styles.board}>
-          {COLUMNS.map(([key, label], index) => {
-            const cards = tasks.filter(t => t.column === key).sort((a, b) => a.position - b.position);
-            return (
-              <section key={key} className={styles.col2} aria-label={label} data-over={over === key}
-                onDragOver={e => { e.preventDefault(); setOver(key); }} onDragLeave={() => setOver(null)}
-                onDrop={e => { e.preventDefault(); setOver(null); if (dragged.current) void move(dragged.current, key); dragged.current = null; }}>
-                <header className={styles.row}>
-                  <b style={{ flex: 1 }}>{label} <span className={styles.hint}>{cards.length}</span>{key === "doing" && <span className={styles.hint}> (keep it to 3)</span>}</b>
-                  <button type="button" className={styles.btn} aria-label={`Add task to ${label}`} onClick={() => onNew(key)}>+</button>
-                </header>
-                {cards.length === 0 && <span className={styles.hint}>Nothing here.</span>}
+        )}
+        <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.push}`} onClick={() => onNew()}>New task</button>
+      </div>
+      {problem && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{problem}</p>}
+      <div className={styles.board} style={shifted ? { paddingRight: 500 } : undefined}>
+        {COLUMNS.map(([key, title], index) => {
+          const cards = shown.filter(t => t.column === key).sort((a, b) => a.position - b.position);
+          return (
+            <section key={key} className={styles.bcol} aria-label={title} data-over={over === key}
+              onDragOver={e => { e.preventDefault(); setOver(key); }} onDragLeave={() => setOver(null)}
+              onDrop={e => { e.preventDefault(); setOver(null); if (dragged.current) void move(dragged.current, key); dragged.current = null; }}>
+              <header className={styles.bh}>
+                <span>{title}</span> <span className="count">{cards.length}</span>
+                {key === "doing" && <span className="okx-badge">Limit 3</span>}
+              </header>
+              <div className={styles.bcards}>
+                {cards.length === 0 && <span className={styles.hint} style={{ padding: "0 6px" }}>Nothing here.</span>}
                 {cards.map(t => {
                   const late = t.column !== "done" && t.due_date !== null && t.due_date < today;
+                  const dueToday = t.column !== "done" && t.due_date === today;
                   const done = t.steps.filter(s => s.done).length;
                   return (
-                    <article key={t.id} data-task={t.id} className={styles.card} draggable onDragStart={() => { dragged.current = t; }} onDragEnd={() => { dragged.current = null; setOver(null); }}>
-                      <button type="button" data-open className={styles.link} style={{ textDecoration: "none", color: "var(--ink)", fontWeight: 600, overflowWrap: "anywhere", minWidth: 0 }} onClick={() => onOpen(t)}>{t.title}</button>
-                      <div className={styles.hint}>
-                        {t.label && <span>{t.label} </span>}
-                        {t.due_date && <span>Due {dueText(t.due_date)} </span>}
-                        {t.steps.length > 0 && <span>{done} of {t.steps.length} steps </span>}
-                        {late && <span className={styles.badge}>Overdue</span>}
+                    <article key={t.id} data-task={t.id} className={`${styles.card} ${t.column === "done" ? styles.cardDone : ""}`} draggable onDragStart={() => { dragged.current = t; }} onDragEnd={() => { dragged.current = null; setOver(null); }}>
+                      <div className={styles.cardTitle}>
+                        <button type="button" data-open className={styles.link} onClick={() => onOpen(t)}>{t.title}</button>
+                        <div className={styles.cardMoves}>
+                          <button type="button" data-dir="back" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === 0} aria-label={`Move ${t.title} to ${index > 0 ? COLUMNS[index - 1][1] : title}`} onClick={() => void move(t, COLUMNS[index - 1][0], "back")}>‹</button>
+                          <button type="button" data-dir="next" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === COLUMNS.length - 1} aria-label={`Move ${t.title} to ${index < COLUMNS.length - 1 ? COLUMNS[index + 1][1] : title}`} onClick={() => void move(t, COLUMNS[index + 1][0], "next")}>›</button>
+                        </div>
                       </div>
-                      <div className={styles.row}>
-                        <button type="button" data-dir="back" className={styles.btn} disabled={index === 0} aria-label={`Move ${t.title} to ${index > 0 ? COLUMNS[index - 1][1] : label}`} onClick={() => void move(t, COLUMNS[index - 1][0], "back")}>‹</button>
-                        <button type="button" data-dir="next" className={styles.btn} disabled={index === COLUMNS.length - 1} aria-label={`Move ${t.title} to ${index < COLUMNS.length - 1 ? COLUMNS[index + 1][1] : label}`} onClick={() => void move(t, COLUMNS[index + 1][0], "next")}>›</button>
-                      </div>
+                      {(t.label || t.due_date) && (
+                        <div className={styles.meta}>
+                          {t.label && <span className={styles.lbl}>{t.label}</span>}
+                          {t.due_date && (late ? <span className="okx-badge okx-badge--danger">Overdue, {dueText(t.due_date)}</span>
+                            : dueToday ? <span className="okx-badge okx-badge--warning">Due today</span>
+                            : <span>Due {dueText(t.due_date)}</span>)}
+                        </div>
+                      )}
+                      {t.steps.length > 0 && (
+                        <div className={styles.prog}>
+                          <i style={{ "--p": `${(done / t.steps.length) * 100}%` } as CSSProperties} />
+                          <span>{done} of {t.steps.length} steps</span>
+                        </div>
+                      )}
                     </article>
                   );
                 })}
-              </section>
-            );
-          })}
-        </div>
-        {toast && <div role="status" className={styles.alert}>{toast}</div>}
+              </div>
+              <button type="button" className={styles.addt} aria-label={`Add task to ${title}`} onClick={() => onNew(key)}>+ Add task</button>
+            </section>
+          );
+        })}
       </div>
+      {toast && <div role="status" className={styles.notice}>{toast}</div>}
     </div>
   );
 }
