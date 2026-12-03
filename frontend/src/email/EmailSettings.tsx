@@ -23,8 +23,8 @@ function SignatureEditor({ account }: { account: MailAccount }) {
   );
 }
 
-/** Email's tab in Settings: reply templates and signatures. Accounts are the hub's, in General. */
-export function EmailSettings({ onOpenGeneral }: { onOpenGeneral(section?: "mail-accounts" | "channels"): void }) {
+/** Email's tab in Settings: reply templates and signatures. Mail accounts are shown below them. */
+export function EmailSettings() {
   const client = useQueryClient();
   const templatesQ = useQuery({ queryKey: ["email", "templates"], queryFn: () => api.templates(), retry: false });
   const accountsQ = useQuery({ queryKey: ["email", "accounts"], queryFn: () => api.accounts(), retry: false });
@@ -49,7 +49,6 @@ export function EmailSettings({ onOpenGeneral }: { onOpenGeneral(section?: "mail
   };
   return (
     <div className={s.settingsTab}>
-      <p className={s.dim}>Mail accounts are shared by all apps, so <button type="button" className={s.link} onClick={() => onOpenGeneral("mail-accounts")}>they are in General</button>.</p>
       <h3 className={s.section}>Reply templates</h3>
       <ul className={s.plain_list}>
         {templates.map((t) => (

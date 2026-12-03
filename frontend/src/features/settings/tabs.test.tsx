@@ -74,3 +74,14 @@ it("an open form with edits asks before a tab switch", async () => {
   expect(screen.getByRole("tab", { name: "Kubernetes", selected: true })).toBeTruthy();
   dialog.remove();
 });
+
+it("mail accounts are in Calendar (not General), and channels are in Monitoring and General", async () => {
+  hub(); view();
+  await waitFor(() => expect(names()).toHaveLength(4));
+  expect(screen.queryByRole("heading", { name: "Mail and calendar accounts" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Channels" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Calendar" }));
+  expect(await screen.findByRole("heading", { name: "Mail and calendar accounts" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Monitoring" }));
+  expect(await screen.findByRole("heading", { name: "Channels" })).toBeTruthy();
+});

@@ -17,16 +17,16 @@ import s from "./SettingsView.module.css";
 
 type Section = "pinned-kinds" | "this-browser" | "address" | "mail-accounts" | "channels";
 const TITLES: Record<SettingsTab, string> = { general: "General", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar" };
-/** The tab that holds a section (the sections are in General unless listed). */
-export const tabOf = (section?: Section): SettingsTab => section === "pinned-kinds" ? "kubernetes" : "general";
+/** The tab that holds a section (General unless listed). Mail accounts are in Email, or Calendar when Email is not installed (see `mailHome`). */
+export const tabOf = (section?: Section): SettingsTab => section === "pinned-kinds" ? "kubernetes" : section === "mail-accounts" ? "email" : "general";
 const LEAVE = "Leave without saving? What you typed in the open form will be lost.";
 
-function General({ saveProblem, mailReturn }: { saveProblem: string | null; mailReturn?: { connected?: string; error?: string } }) {
+function General({ saveProblem, mailReturn, mailHere }: { saveProblem: string | null; mailReturn?: { connected?: string; error?: string }; mailHere: boolean }) {
   const pinned = usePinnedKinds();
   return <>
     <AppsSection />
     <AddressSection />
-    <MailAccountsSection ret={mailReturn} />
+    {mailHere && <MailAccountsSection ret={mailReturn} />}
     <ChannelsSection />
     <EncryptionSection />
     <section id="this-browser" aria-labelledby="browser-heading" className={s.section}>
@@ -66,7 +66,10 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   const installed = hub.data?.apps.map(a => a.id);
   // Until the hub's list is known the asked-for tab is trusted; after it, an app that is not installed has no tab.
   const tabs: SettingsTab[] = ["general", ...SETTINGS_TABS.filter(t => installed ? installed.includes(t) : t === asked)];
-  const current = tabs.includes(asked) ? asked : "general";
+  // Mail and calendar accounts sit with the apps that use them: Email, else Calendar, else (no such app) General.
+  const mailHome: SettingsTab = tabs.includes("email") ? "email" : tabs.includes("calendar") ? "calendar" : "general";
+  const wanted = asked === "email" && section === "mail-accounts" ? mailHome : asked;
+  const current = tabs.includes(wanted) ? wanted : "general";
 
   // A reload or a link lands with the shell's own address; this tab's address replaces it.
   useEffect(() => {
@@ -90,7 +93,8 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     return () => document.removeEventListener("input", note);
   }, []);
 
-  function go(next: SettingsTab, section?: "mail-accounts" | "channels") {
+  function go(to: SettingsTab, section?: "mail-accounts" | "channels") {
+    const next = section === "mail-accounts" ? mailHome : to;
     if (next !== current) {
       if (dirty.current && document.contains(dirty.current) && !window.confirm(LEAVE)) return;
       dirty.current = null;
@@ -115,13 +119,15 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
         tabIndex={t === current ? 0 : -1} onClick={() => go(t)}>{TITLES[t]}</button>)}
     </div></div>
     <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${current}`} className={s.panel}>
-      {current === "general" && <General saveProblem={saveProblem} mailReturn={mailReturn} />}
+      {current === "general" && <General saveProblem={saveProblem} mailReturn={mailReturn} mailHere={mailHome === "general"} />}
       {current === "kubernetes" && <>
         <ClustersSection />
         <AccountsSection />
         <PinnedKindsSection kinds={kinds}/>
       </>}
       {current !== "general" && current !== "kubernetes" && <AppSettings id={current} onOpenGeneral={sec => go("general", sec)} />}
+      {current === mailHome && current !== "general" && <MailAccountsSection ret={mailReturn} />}
+      {current === "monitoring" && <ChannelsSection />}
     </div>
   </div></div>;
 }
