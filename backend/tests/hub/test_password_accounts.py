@@ -337,8 +337,10 @@ def test_a_pin_never_goes_with_an_unencrypted_connection(hub):
 def test_a_refusal_keeps_the_servers_short_reason_but_no_addresses():
     from omnikrux.hub.accounts.checks import _refused
 
-    assert "ana@example.com" not in _refused(b"[AUTHENTICATIONFAILED] ana@example.com bad
-more").message
+    assert (
+        "ana@example.com"
+        not in _refused(b"[AUTHENTICATIONFAILED] ana@example.com bad\nmore").message
+    )
     assert _refused(b"[AUTHENTICATIONFAILED] Invalid credentials").message.endswith(
         "AUTHENTICATIONFAILED] Invalid credentials"
     )
