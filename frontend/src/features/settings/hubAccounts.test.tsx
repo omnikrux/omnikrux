@@ -153,6 +153,16 @@ it("the Other IMAP form asks for the servers, and the named providers are cards"
   expect(JSON.parse(String(calls(f, "POST /accounts/password")[0][1]!.body))).toMatchObject({ provider: "imap", username: "me@example.org", imap: { host: "mail.example.org" } });
 });
 
+it("Back on a provider form returns to the provider list", async () => {
+  fakeHub(list([]));
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Add an account" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Connect an account" })).getByRole("button", { name: /^Yahoo/ }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Yahoo" })).getByRole("button", { name: "Back" }));
+  expect(await screen.findByRole("dialog", { name: "Connect an account" })).toBeTruthy();
+});
+
 it("a Microsoft host turns the submit off", async () => {
   fakeHub(list([]));
   wrap(<MailAccountsSection />);

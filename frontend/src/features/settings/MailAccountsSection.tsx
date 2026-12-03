@@ -182,18 +182,20 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     void client.invalidateQueries({ queryKey: ["calendar"] });
     return client.invalidateQueries({ queryKey: ["hub", "accounts"] });
   };
-  const show = (p: Panel) => { setProblem(null); setPanel(p); };
+  const [back, setBack] = useState(false); // the open form came from the provider list
+  const go = (p: Panel | null) => { setBack(panel?.kind === "picker" && p !== null); setPanel(p); };
+  const show = (p: Panel) => { setProblem(null); go(p); };
   const clientFor = (p: Provider): OauthClient | undefined => oauth.data?.find(o => o.provider === p);
 
   async function signIn(provider: Provider, accountId?: string) {
     setProblem(null);
     const cfg = clientFor(provider);
     if (!accountId && !(cfg && isSet(cfg))) {
-      setPanel({ kind: "guide", provider, notice: `Add the ${provider === "google" ? "Google" : "Microsoft"} client ID and secret first. The setup guide shows where to find them.` });
+      go({ kind: "guide", provider, notice: `Add the ${provider === "google" ? "Google" : "Microsoft"} client ID and secret first. The setup guide shows where to find them.` });
       return;
     }
     try { leave.to((await oauthStart(provider, accountId)).authorize_url); } catch (err) {
-      if (err instanceof HubError && err.code === "client_not_set") setPanel({ kind: "guide", provider, notice: err.message });
+      if (err instanceof HubError && err.code === "client_not_set") go({ kind: "guide", provider, notice: err.message });
       else setProblem(words(err));
     }
   }
@@ -257,15 +259,15 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
           <span className={s.avatar} aria-hidden="true">C</span><span><b>Other calendar (CalDAV)</b><small>Calendar only. Any CalDAV server, with an app password.</small></span></button>
       </div>
     </Drawer>}
-    {panel?.kind === "guide" && <Drawer wide title={`Sign in with ${panel.provider === "google" ? "Google" : "Microsoft"}: setup`} onClose={() => setPanel(null)}>
+    {panel?.kind === "guide" && <Drawer wide onBack={back ? () => setPanel({ kind: "picker" }) : undefined} title={`Sign in with ${panel.provider === "google" ? "Google" : "Microsoft"}: setup`} onClose={() => setPanel(null)}>
       {guideClient ? <ProviderGuide key={panel.provider} client={guideClient} notice={panel.notice}
         onSaved={() => void client.invalidateQueries({ queryKey: ["hub", "oauth-clients"] })} onSignIn={() => void signIn(panel.provider)} />
         : <p className={s.err} role="alert">{oauth.isError ? words(oauth.error) : "Loading the setup guide…"}</p>}
     </Drawer>}
     {panel?.kind === "nextcloud" && <Drawer title="Nextcloud" hint="Calendar. Signs in on your Nextcloud's own page." onClose={() => setPanel(null)}>
-      <NextcloudSignIn key={panel.again?.sign_in_id ?? "new"} again={panel.again} onCancel={() => setPanel(null)} onDone={() => { setPanel(null); void refresh(); }} />
+      <NextcloudSignIn key={panel.again?.sign_in_id ?? "new"} again={panel.again} onCancel={() => setPanel(back ? { kind: "picker" } : null)} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
-    {panel?.kind === "password" && <Drawer title={panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
+    {panel?.kind === "password" && <Drawer onBack={back ? () => setPanel({ kind: "picker" }) : undefined} title={panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
       <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} calendarUrl={panel.calendarUrl} onSaved={() => void refresh()} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
     {removing && <RemoveDialog accounts={removing} onClose={() => setRemoving(null)} onChanged={() => void refresh()} onRemoved={r => { setOutcome(r); void refresh(); }} />}
