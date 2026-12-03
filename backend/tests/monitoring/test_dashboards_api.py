@@ -734,3 +734,14 @@ async def test_unlink_review_lists_what_stops_getting_data(monitoring_app, linke
     assert (
         await http.get(f"/api/monitoring/projects/{pid}/sources/nope/unlink-review")
     ).status_code == 404
+
+
+async def test_a_failed_alert_sync_is_told_on_the_save_answer(monitoring_app, linked_project):
+    http, app = monitoring_app
+
+    async def broken(*_a, **_k):
+        raise RuntimeError("tool down")
+
+    app.state.monitoring.alert_sync.reconcile_dashboard = broken
+    d = await create(http, linked_project.project_id, doc("API latency"))
+    assert d["alert_sync_failed"] is True

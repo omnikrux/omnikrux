@@ -86,7 +86,8 @@ from omnikrux.monitoring.dashboards.writes import (
     NOT_SAVED,
     READ_ONLY,  # noqa: F401 (other modules write dashboards with it: `alerts/api.py`)
     AlongWithSave,
-    check_document,  # noqa: F401 (as READ_ONLY)
+    SyncFailed,
+    check_document,
     check_notify,  # noqa: F401 (as READ_ONLY)
     create_dashboard_audited,
     dashboard_error,
@@ -150,6 +151,8 @@ class DashboardOut(BaseModel):
     updated_at: datetime | None
     # What saving the panels' alerts did in their tools (a create, save or restore); else [].
     alert_changes: list[AlertChangeOut] = []
+    # The save stands but its alert rules could not be brought up to date (they retry at start).
+    alert_sync_failed: bool = False
     # A saved copy of a ready-made view: that view's title (`ready_update.copy_of`); else None.
     ready_copy_of: str | None = None
 
@@ -374,6 +377,7 @@ def _out(
         created_at=record.created_at,
         updated_at=record.updated_at,
         alert_changes=alert_changes or [],
+        alert_sync_failed=isinstance(alert_changes, SyncFailed),
         ready_copy_of=ready_copy_of,
     )
 

@@ -188,6 +188,10 @@ async def check_notify(services: MonitoringServices, doc: dict) -> None:
         raise invalid_dashboard(DashboardInvalid(tuple(problems[:MAX_PROBLEMS])))
 
 
+class SyncFailed(list):
+    """The empty answer of a `reconcile_alerts` that failed, so a caller can tell it from "no change"."""
+
+
 async def reconcile_alerts(
     services: MonitoringServices, dashboard_id: str, *, deleted: bool = False
 ) -> list[AlertChangeOut]:
@@ -201,7 +205,7 @@ async def reconcile_alerts(
             dashboard_id,
             type(exc).__name__,
         )
-        return []
+        return SyncFailed()
     return [change_out(c) for c in changes]
 
 

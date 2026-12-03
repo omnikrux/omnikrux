@@ -38,7 +38,7 @@ from omnikrux.monitoring.dashboards.schema import (
 )
 from omnikrux.monitoring.dashboards.source_fill import fill_all
 from omnikrux.monitoring.dashboards.store import MAX_TITLE
-from omnikrux.monitoring.dashboards.writes import reconcile_alerts
+from omnikrux.monitoring.dashboards.writes import SyncFailed, reconcile_alerts
 from omnikrux.monitoring.models import GrafanaRow, lock_first, now
 from omnikrux.monitoring.projects.api import CHOSEN_PROJECT_GONE, new_group_checked
 from omnikrux.monitoring.projects.types import UnknownGroup, UnknownProject
@@ -128,6 +128,11 @@ def _dashboards_word(n: int) -> str:
 
 
 # --- request and response shapes -------------------------------------------------------------
+
+
+ALERTS_NOT_SYNCED = (
+    "The alert rules of {title} could not be set up now. They are tried again at the next start."
+)
 
 
 class TextInput(_Body):
@@ -1132,8 +1137,12 @@ async def _write(
     for record in records:
         await finish_change(request, record, True)
     changes: list[AlertChangeOut] = []
+    warnings: list[str] = []
     for _, record in created:
-        changes.extend(await reconcile_alerts(services, record.id))
+        got = await reconcile_alerts(services, record.id)
+        if isinstance(got, SyncFailed):
+            warnings.append(ALERTS_NOT_SYNCED.format(title=record.title))
+        changes.extend(got)
     return ImportResultOut(
         dashboards=[
             ImportedOut(
@@ -1147,7 +1156,7 @@ async def _write(
         ],
         group_id=owner_id if new_group is not None else None,
         grafana_id=grafana_id if read.format == "grafana_instance" else None,
-        warnings=[],
+        warnings=warnings,
         alert_changes=changes,
     )
 
