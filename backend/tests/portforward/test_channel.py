@@ -150,3 +150,29 @@ async def test_cloud_port_forward_errors_hide_echoed_bearer(
     for sensitive in [*tokens, host]:
         assert sensitive not in published
         assert sensitive not in caplog.text
+
+
+async def test_close_gives_up_on_a_stuck_stream_and_aborts_the_transport(monkeypatch):
+    from contextlib import AsyncExitStack
+
+    from omnikrux.portforward import channel as channel_module
+
+    monkeypatch.setattr(channel_module, "CLOSE_SECONDS", 0.05)
+    aborted = []
+
+    class Transport:
+        def abort(self):
+            aborted.append(True)
+
+    class Ws:
+        class _writer:  # noqa: N801
+            transport = Transport()
+
+    async def never():
+        await asyncio.sleep(60)
+
+    stack = AsyncExitStack()
+    stack.push_async_callback(never)
+    stuck = PortForwardChannel(Ws(), stack, "web-1", 8080)  # type: ignore[arg-type]
+    await asyncio.wait_for(stuck.close(), 2)
+    assert aborted == [True]

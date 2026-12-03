@@ -13,6 +13,7 @@ from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.clusters.registry import ClusterRegistry
+from omnikrux.kube.tokens import ClusterUnavailable
 
 log = logging.getLogger(__name__)
 CLOSE_SECONDS = 5
@@ -85,23 +86,31 @@ class StreamSessions:
         self._closed = False
 
     async def register(self, cluster_id: str, *, cleanup_pod: bool = False) -> StreamSession:
+        # The lookup (a call to the hub in the Kubernetes app) runs outside the lock, so a slow
+        # hub does not line every stream up behind it; the checks are repeated under the lock.
+        self._check_open(cluster_id)
+        try:
+            info = await self._registry.get(cluster_id)
+        except KeyError:
+            # Leave unknown IDs to the route's usual authorization and lookup sequence.
+            account = None
+        except ClusterUnavailable as exc:
+            raise StreamStopped(_Stop(exc.message, 1013)) from exc
+        else:
+            account = info.cloud_account_id
         async with self._lock:
-            if self._closed:
-                raise StreamStopped(_SHUTDOWN)
-            if ("cluster", cluster_id) in self._removing:
-                raise StreamStopped(_REMOVED)
-            try:
-                info = await self._registry.get(cluster_id)
-            except KeyError:
-                # Leave unknown IDs to the route's usual authorization and lookup sequence.
-                account = None
-            else:
-                account = info.cloud_account_id
-            if account is not None and ("account", account) in self._removing:
-                raise StreamStopped(_REMOVED)
+            self._check_open(cluster_id, account)
             session = StreamSession(cluster_id, account, cleanup_pod=cleanup_pod)
             self._sessions.add(session)
             return session
+
+    def _check_open(self, cluster_id: str, account: str | None = None) -> None:
+        if self._closed:
+            raise StreamStopped(_SHUTDOWN)
+        if ("cluster", cluster_id) in self._removing:
+            raise StreamStopped(_REMOVED)
+        if account is not None and ("account", account) in self._removing:
+            raise StreamStopped(_REMOVED)
 
     def release(self, session: StreamSession) -> None:
         self._sessions.remove(session)
