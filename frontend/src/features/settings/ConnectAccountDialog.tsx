@@ -161,7 +161,7 @@ export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; 
   const cliAvailable = login?.state === "found";
   const source = cliAvailable ? pickedSource : "entered";
   const meta = CLOUD_PROVIDERS[provider];
-  const unavailable = !cliAvailable && (login ? loginWords(login) : `The ${meta.cli} login status is unavailable.`);
+  const unavailable = !cliAvailable && (login?.state === "unreadable" ? loginWords(login) : `No ${meta.cli} login is available to OmniKrux. Enter credentials instead.`);
 
   function clearSecrets() {
     setSecret("");

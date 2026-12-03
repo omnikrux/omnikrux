@@ -243,3 +243,49 @@ async def test_migration_0005_upgrade_and_downgrade(tmp_settings):
         assert await conn.run_sync(schema) == (old_tables, old_columns)
         assert (await conn.execute(text("SELECT id FROM clusters"))).scalar_one() == "f"
     await engine.dispose()
+
+
+async def test_sqlite_uses_wal_and_waits_for_a_lock(tmp_path):
+    import asyncio
+
+    from sqlalchemy import text
+
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/x.db")
+    async with engine.begin() as conn:
+        assert (await conn.execute(text("PRAGMA journal_mode"))).scalar() == "wal"
+        assert (await conn.execute(text("PRAGMA busy_timeout"))).scalar() == 30000
+        await conn.execute(text("CREATE TABLE t (n INTEGER)"))
+
+    async def write(n: int) -> None:
+        async with engine.begin() as conn:
+            await conn.execute(text("INSERT INTO t VALUES (:n)"), {"n": n})
+            await asyncio.sleep(0.02)  # hold the write lock so the others must wait
+
+    async def read() -> int:
+        async with engine.connect() as conn:
+            return (await conn.execute(text("SELECT count(*) FROM t"))).scalar()
+
+    await asyncio.gather(*(write(n) for n in range(10)), *(read() for _ in range(10)))
+    async with engine.connect() as conn:
+        assert (await conn.execute(text("SELECT count(*) FROM t"))).scalar() == 10
+    await engine.dispose()
+
+
+async def test_a_reader_is_not_blocked_by_an_open_write(tmp_path):
+    import sqlite3
+
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/y.db")
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql("CREATE TABLE t (n INTEGER)")
+    writer = sqlite3.connect(tmp_path / "y.db", isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    writer.execute("INSERT INTO t VALUES (1)")  # write lock held, not committed
+    try:
+        reader = sqlite3.connect(tmp_path / "y.db", timeout=0.2)
+        # In the old rollback-journal mode this read would wait and fail with "database is locked".
+        assert reader.execute("SELECT count(*) FROM t").fetchone() == (0,)
+        reader.close()
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+    await engine.dispose()

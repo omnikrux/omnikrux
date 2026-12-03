@@ -142,7 +142,9 @@ def _smtp(creds: dict, message: EmailMessage) -> SentMail:
                 conn.starttls(context=context)
             if security != "none":
                 tlspin.check(conn.sock, pin)
-            conn.login(creds["username"], creds["password"])
+            conn.ehlo_or_helo_if_needed()
+            if conn.has_extn("auth"):  # a relay with no sign-in takes the mail as it is
+                conn.login(creds["username"], creds["password"])
             refused_some = conn.send_message(message)
     except smtplib.SMTPAuthenticationError:
         raise MailSendError(

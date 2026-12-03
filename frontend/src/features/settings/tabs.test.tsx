@@ -50,7 +50,7 @@ it("a stopped app keeps its tab with a note and no settings", async () => {
   hub(); view();
   await waitFor(() => expect(names()).toContain("Monitoring"));
   fireEvent.click(screen.getByRole("tab", { name: "Monitoring" }));
-  expect((await screen.findByRole("status")).textContent).toContain("Monitoring is not responding. Start it in General, Apps");
+  expect((await screen.findByRole("status")).textContent).toContain("Monitoring is not responding. Start its container");
 });
 
 it("an app that is not installed has no tab", async () => {

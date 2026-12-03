@@ -67,7 +67,7 @@
 .check { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .check li { display: flex; justify-content: space-between; gap: 8px; }
 
-.tableWrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; }
+.tableWrap { overflow-x: auto; background: linear-gradient(to right, var(--bg) 30%, transparent) 0 0 / 24px 100% no-repeat local, linear-gradient(to left, var(--bg) 30%, transparent) 100% 0 / 24px 100% no-repeat local, linear-gradient(to right, var(--rule), transparent) 0 0 / 8px 100% no-repeat scroll, linear-gradient(to left, var(--rule), transparent) 100% 0 / 8px 100% no-repeat scroll; border: 1px solid var(--rule); border-radius: 8px; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table th { padding: 9px 12px; text-align: left; color: var(--ink-3); font-weight: 500; font-size: 12px; border-bottom: 1px solid var(--rule); }
 .table td { padding: 10px 12px; vertical-align: middle; border-bottom: 1px solid var(--rule); }
@@ -82,3 +82,5 @@
 .helptext { margin: 4px 0 0; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surf); color: var(--ink-2); font-size: 12px; line-height: 1.45; }
 .radios { display: grid; gap: 8px; margin: 0 0 14px; padding: 0; border: 0; }
 .radios label { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.45; }
+
+@media (max-width: 520px) { .btn, .primary { min-height: 40px; } }

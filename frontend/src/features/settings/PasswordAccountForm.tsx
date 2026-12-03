@@ -40,26 +40,28 @@ const HELP: Record<string, string> = {
   "calendar address": "The CalDAV address of your calendar. Your provider's help page lists it.",
 };
 
-/** The note at the top of a provider's form: what to do first, a button to the provider's own page, and a link to copy for a phone. */
+/** The note at the top of a provider's form: what to do first and one button to the provider's own page. On a phone the steps start folded so the form stays in view. */
 function Guide({ provider }: { provider: MailProvider }) {
-  const [copied, setCopied] = useState(false);
-  async function copy() { try { await navigator.clipboard.writeText(provider.guide.link); setCopied(true); } catch { /* the link is also shown as a real link */ } }
+  const phone = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 600px)").matches;
+  const g = provider.guide;
   return <aside className={s.status} aria-label={`${provider.name} guide`}>
-    <p><b>{provider.guide.title}</b></p>
-    <p className={s.sm}>{provider.guide.why}</p>
-    <ol>{provider.guide.steps.map(t => <li key={t}>{t}</li>)}</ol>
+    <p><b>{g.title}</b></p>
+    <p className={s.sm}>{g.why}</p>
+    <details open={!phone}>
+      <summary>Steps</summary>
+      <ol>{g.steps.map(t => <li key={t}>{t}</li>)}</ol>
+      <p className={s.sm}>{g.revoke.text}{g.revoke.link !== g.link && <> <a href={g.revoke.link} target="_blank" rel="noreferrer">Open the page</a></>}</p>
+      <ul>{g.limits.map(t => <li key={t} className={s.sm}>{t}</li>)}</ul>
+    </details>
     <div className={s.foot}>
-      <a className={s.btn} href={provider.guide.link} target="_blank" rel="noreferrer">{provider.bridge ? "Get Proton Mail Bridge" : ["gmx", "maildotcom"].includes(provider.id) ? "Open the setup page" : "Create app password"}</a>
-      <button type="button" className={s.btn} onClick={() => void copy()}>{copied ? "Copied" : "Copy link"}</button>
+      <a className={s.btn} href={g.link} target="_blank" rel="noreferrer">{provider.bridge ? "Get Proton Mail Bridge" : ["gmx", "maildotcom"].includes(provider.id) ? "Open the setup page" : "Create app password"}</a>
     </div>
-    <p className={s.sm}>{provider.guide.revoke.text} <a href={provider.guide.revoke.link} target="_blank" rel="noreferrer">Open the page</a></p>
-    <ul>{provider.guide.limits.map(t => <li key={t} className={s.sm}>{t}</li>)}</ul>
   </aside>;
 }
 
 /** The result of Test, one line per half, so a half that failed is named. */
 function lines(r: TestResult): { text: string; ok: boolean }[] {
-  const half = (name: string, h?: { ok: boolean; message: string | null }) => h && { ok: h.ok, text: h.ok ? `${name} works.` : `${name}: ${h.message ?? "failed."}` };
+  const half = (name: string, h?: { ok: boolean; message: string | null }) => h && { ok: h.ok, text: h.ok ? `${name} works.${h.message ? ` ${h.message}` : ""}` : `${name}: ${h.message ?? "failed."}` };
   return [half("Receiving", r.receiving), half("Sending", r.sending), half("Calendar", r.calendar)].filter((x): x is { text: string; ok: boolean } => !!x);
 }
 
@@ -114,7 +116,7 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
   }
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setError(null); setBusy(true);
+    setError(null); setTested(null); setBusy(true); // a Test line and the Connect error would say the same thing twice
     try {
       if (mode === "caldav") return onDone(await addPasswordAccount(calBody(url)));
       const mail = mailSaved ?? await addPasswordAccount(mailBody());
@@ -138,7 +140,7 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
       <Help topic="receiving server"><Server label="IMAP" value={imap} onChange={moved(setImap)} /></Help>
       <Help topic="sending server"><Server label="SMTP" value={smtp} onChange={moved(setSmtp)} /></Help>
     </>}
-    {mode === "caldav" && <Help topic="calendar address"><label className={s.field}>CalDAV URL<input className={s.mono} type="url" required value={url} placeholder="https://caldav.example.org/dav/" onChange={e => setUrl(e.target.value)} /></label></Help>}
+    {mode === "caldav" && <Help topic="calendar address"><label className={s.field}>CalDAV URL<input className={s.mono} type="url" required value={url} placeholder="https://caldav.example.org/dav/" onChange={e => setUrl(e.target.value)} /><small>http:// works only for this machine (localhost or host.docker.internal). Any other server needs https://.</small></label></Help>}
     {!named && <Help topic="user name"><label className={s.field}>User name<input value={username} placeholder={address} onChange={e => setUsername(e.target.value)} autoComplete="off" /><small>Leave empty to use the email address.</small></label></Help>}
     <Help topic={bridge ? "bridge password" : "app password"}><label className={s.field}>{bridge ? "Bridge password" : "App password"}<input type="password" required value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" placeholder={prefill ? "Enter the password again" : undefined} /></label></Help>
     {bridge && <div className={s.status}>
@@ -150,9 +152,10 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
       <button type="button" className={s.btn} disabled={busy || !imap.host} onClick={() => void show()}>{print ? "Check again" : "Show certificate"}</button>
     </div>}
     {microsoft && <p className={s.note} role="alert">{MICROSOFT_WORDS}</p>}
-    {results.length > 0 && <ul aria-label="Test result" role="status">{results.map(r => <li key={r.text} className={r.ok ? s.sm : s.err}>{r.text}</li>)}</ul>}
+    {results.length > 0 && <ul aria-label="Test result" role="status">{results.map(r => <li key={r.text} className={r.ok ? s.sm : s.err}>{r.ok ? "✓ " : ""}{r.text}</li>)}</ul>}
     <div className={s.foot}>
       <button type="button" className={s.btn} disabled={busy || microsoft || !password || !address.trim() || (mode === "caldav" && !url.trim()) || (bridge && !(print && confirmed))} onClick={() => void test()}>Test</button>
+      {!busy && !password && <small className={s.sm}>Enter the password to test.</small>}
       <button type="submit" className={s.primary} disabled={busy || microsoft || (bridge && !(print && confirmed))}>{busy ? "Connecting…" : mailSaved ? "Try the calendar again" : "Connect account"}</button>
     </div>
   </form>;

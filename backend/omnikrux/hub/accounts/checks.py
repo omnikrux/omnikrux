@@ -98,7 +98,12 @@ def _imap(server: dict, username: str, password: str, pin: str | None = None) ->
         raise _connection_failed(exc, host, port) from None
 
 
-def _smtp(server: dict, username: str, password: str, pin: str | None = None) -> None:
+NO_SIGN_IN = "This server sends without sign-in."
+
+
+def _smtp(server: dict, username: str, password: str, pin: str | None = None) -> bool:
+    """True when the server signed us in, False when it offers no sign-in at all (then none is
+    needed, the way a local relay works)."""
     host, port, security = server["host"], server["port"], server["security"]
     context = tlspin.context(pin)
     try:
@@ -111,7 +116,11 @@ def _smtp(server: dict, username: str, password: str, pin: str | None = None) ->
         try:
             if security != "none":
                 tlspin.check(conn.sock, pin)
+            conn.ehlo_or_helo_if_needed()
+            if not conn.has_extn("auth"):
+                return False
             conn.login(username, password)
+            return True
         except smtplib.SMTPAuthenticationError as exc:
             raise _refused(exc.smtp_error) from None
         except smtplib.SMTPNotSupportedError:
@@ -137,8 +146,8 @@ async def check_imap(server: dict, username: str, password: str, pin: str | None
     await asyncio.to_thread(_imap, server, username, password, pin)
 
 
-async def check_smtp(server: dict, username: str, password: str, pin: str | None = None) -> None:
-    await asyncio.to_thread(_smtp, server, username, password, pin)
+async def check_smtp(server: dict, username: str, password: str, pin: str | None = None) -> bool:
+    return await asyncio.to_thread(_smtp, server, username, password, pin)
 
 
 async def fetch_fingerprint(protocol: str, server: dict) -> str:

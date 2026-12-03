@@ -211,3 +211,10 @@ async def test_audit_goes_through_the_hub_and_refuses_without_it(tmp_path):
     with pytest.raises(AuditUnavailable):
         await RemoteAudit(gone, "monitoring").begin_app(entry)
     await gone.close()
+
+
+async def test_an_app_with_no_cluster_data_is_not_reported_as_unanswered(tmp_path, fake_api):
+    async with split(tmp_path, kubeconfig_for(fake_api), apps=("monitoring", "calendar")) as s:
+        _, clusters = await get(f"{s.public}/api/clusters")
+        status, body = await get(f"{s.public}/api/clusters/{clusters[0]['id']}/uses")
+        assert status == 200 and body == {"uses": [], "unanswered": []}

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from omnikrux import tlspin
 from omnikrux.hub.accounts import nextcloud
 from omnikrux.hub.accounts.checks import (
+    NO_SIGN_IN,
     CheckFailed,
     check_caldav,
     check_imap,
@@ -281,16 +282,20 @@ def _caldav_url(url: str) -> str:
     if parts.userinfo:
         raise fail(422, "bad_server", "Put the user name and password in their own fields.")
     if parts.scheme == "http" and not is_local(parts.host):
-        raise fail(422, "bad_server", "Use https:// for any address other than localhost.")
+        raise fail(
+            422,
+            "bad_server",
+            "Use https:// unless the server runs on this machine (localhost or host.docker.internal), because the password would cross the network in clear.",
+        )
     return str(parts)
 
 
 async def _half(check) -> dict[str, Any]:
     try:
-        await check
+        signed_in = await check
     except CheckFailed as exc:
         return {"ok": False, "message": exc.message}
-    return {"ok": True, "message": None}
+    return {"ok": True, "message": None if signed_in is not False else NO_SIGN_IN}
 
 
 def _pin_needs_tls(body: PasswordIn) -> None:

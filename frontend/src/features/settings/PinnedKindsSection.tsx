@@ -187,6 +187,7 @@ export function PinnedKindsSection({ kinds }: { kinds: readonly KindInfo[] | und
     refocus.current = (next !== undefined ? rowEls.current.get(next) : undefined) ?? input.current;
     if (next !== undefined) setCurrent(next);
     if (dragged.current?.key === key) clearDrag();
+    setAnnouncement(`${titleOf(key)} removed. ${pinned.length - 1} pinned.`);
     unpin(key);
   };
   const openMenu = (key: string, anchor: MenuAnchor) => setMenu({ key, anchor });
@@ -273,7 +274,7 @@ export function PinnedKindsSection({ kinds }: { kinds: readonly KindInfo[] | und
           }}/>
         {open && <div id={`${id}-options`} role="listbox" aria-label="Add a kind" className={s.options}>
           {options.length === 0 ? <p>No kind matches</p> : options.map((k, i) => <div key={k.key} id={`${id}-option-${i}`}
-            role="option" aria-selected={i === at} onMouseDown={e => e.preventDefault()} onClick={() => add(k.key)}>{kindTitle(k)}</div>)}
+            role="option" aria-selected={i === at} onMouseDown={e => e.preventDefault()} onClick={() => add(k.key)}>{kindTitle(k)}{options.some(o => o !== k && kindTitle(o) === kindTitle(k)) && <small> {k.key}</small>}</div>)}
         </div>}
       </div>
       <button type="button" onClick={() => { clearDrag(); reset(); }}>Reset to default</button>

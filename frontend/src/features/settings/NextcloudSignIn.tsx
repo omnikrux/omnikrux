@@ -53,7 +53,7 @@ export function NextcloudSignIn({ again, onDone, onCancel }: { again?: Nextcloud
       const r = await nextcloudStart(server.trim());
       setStarted(r);
       tab.open(r.login_url);
-    } catch (err) { setError(words(err)); } finally { setBusy(false); }
+    } catch (err) { setError(`${words(err)} Check the address, and that it is a Nextcloud server this computer can reach.`); } finally { setBusy(false); }
   }
   async function cancel() {
     if (started) { try { await nextcloudCancel(started.sign_in_id); } catch { /* it expires by itself */ } }
@@ -75,7 +75,10 @@ export function NextcloudSignIn({ again, onDone, onCancel }: { again?: Nextcloud
       <p className={s.sm}>Type your server address. Nextcloud asks you to grant access, and OmniKrux gets a password made only for it. You never see or type it.</p>
     </aside>
     {error && <p className={s.err} role="alert">{error}</p>}
-    <label className={s.field}>Nextcloud server address<input type="url" required value={server} placeholder="https://cloud.example.com" onChange={e => { setServer(e.target.value); setError(null); }} spellCheck={false} /><small>Use https, or http only for a server on this computer.</small></label>
-    <div className={s.foot}><button type="submit" className={s.primary} disabled={busy || !server.trim()}>{busy ? "Starting…" : "Sign in with Nextcloud"}</button></div>
+    <label className={s.field}>Nextcloud server address<input type="url" required value={server} placeholder="https://cloud.example.com" onChange={e => { setServer(e.target.value); setError(null); }} spellCheck={false} /><small>Use https. http works only for this machine (localhost or host.docker.internal).</small></label>
+    <div className={s.foot}>
+      {onCancel && <button type="button" className={s.btn} onClick={onCancel}>Back</button>}
+      <button type="submit" className={s.primary} disabled={busy || !server.trim()}>{busy ? "Starting…" : "Sign in with Nextcloud"}</button>
+    </div>
   </form>;
 }
