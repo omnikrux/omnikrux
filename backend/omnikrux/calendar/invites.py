@@ -2,6 +2,7 @@
 chose in Settings. The same UID is updated, never duplicated; a cancelled one is removed only
 when Email asks (the user pressed "Remove from Calendar"). Audit records never hold the title."""
 
+import asyncio
 import copy
 import json
 from typing import Literal
@@ -164,23 +165,33 @@ async def read_choice(request: Request, session: Session) -> dict:
     """The choice, and the CalDAV calendars to choose from (an account that can't answer is
     left out and named in `unavailable`)."""
     service = request.app.state.events
-    choices, unavailable = [], []
-    for account in await service.accounts.list():
-        if account["provider"] != "caldav":
-            continue
+    accounts = [a for a in await service.accounts.list() if a["provider"] == "caldav"]
+
+    async def listed(account: dict) -> list | None:
         try:
-            for info in await service.provider(account).calendars():
-                choices.append(
-                    {
-                        "account_id": account["id"],
-                        "calendar_id": info.id,
-                        "name": info.name,
-                        "account": account.get("name") or account.get("address") or "",
-                    }
-                )
+            return await service.provider(account).calendars()
         except ProviderError:
-            unavailable.append(account.get("name") or account.get("address") or "an account")
-    return {"current": await chosen(session), "choices": choices, "unavailable": unavailable}
+            # the last answer the server gave is better than an empty list
+            return service._known.get(account["id"]) or None
+
+    # asked together, so one slow server does not add up with the others
+    answers = await asyncio.gather(*(listed(a) for a in accounts))
+    choices, unavailable = [], []
+    for account, infos in zip(accounts, answers, strict=True):
+        label = account.get("name") or account.get("address") or ""
+        if infos is None:
+            unavailable.append(label or "an account")
+            continue
+        choices += [
+            {"account_id": account["id"], "calendar_id": i.id, "name": i.name, "account": label}
+            for i in infos
+        ]
+    return {
+        "current": await chosen(session),
+        "choices": choices,
+        "unavailable": unavailable,
+        "connected": len(accounts),
+    }
 
 
 class ChoiceIn(BaseModel):

@@ -59,4 +59,4 @@ export interface WindowIn {
 }
 
 export interface InviteChoice { account_id: string; calendar_id: string; name: string; account: string }
-export interface InviteCalendarOut { current: { account_id: string; calendar_id: string; name: string } | null; choices: InviteChoice[]; unavailable: string[] }
+export interface InviteCalendarOut { current: { account_id: string; calendar_id: string; name: string } | null; choices: InviteChoice[]; unavailable: string[]; connected: number }
