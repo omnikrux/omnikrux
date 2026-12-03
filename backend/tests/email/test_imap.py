@@ -317,3 +317,18 @@ async def test_move_with_uidplus_but_no_copyuid_finds_the_copy_by_message_id(ima
     new = await imap.provider.move([f"INBOX|{uid}"], found["Sent"])
     assert len(new) == 1 and new[0].startswith("Sent|")
     assert not imap.boxes["INBOX"].msgs and len(imap.boxes["Sent"].msgs) == 1
+
+
+async def test_a_big_backlog_is_read_in_steps_and_the_cursor_moves_each_time(imap):
+    inbox = (await folders(imap))["INBOX"]
+    first = await imap.provider.changes(inbox, None)
+    for _ in range(1200):
+        imap.add()
+    seen, cursor, steps = 0, first.cursor, 0
+    while True:
+        step = await imap.provider.changes(inbox, cursor)
+        seen += len(step.upserts)
+        cursor, steps = step.cursor, steps + 1
+        if not step.more:
+            break
+    assert seen == 1200 and steps == 3

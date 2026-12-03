@@ -66,6 +66,7 @@ def hidden(account: dict, status) -> bool:
     )
 
 
+THREAD_AT_ONCE = 4  # raw messages held in memory together while a conversation is read
 BACK_FOR = timedelta(days=1)  # how long a mail brought back from snooze stays on top
 
 
@@ -86,7 +87,7 @@ def parse_cursor(before: str | None) -> Cursor:
     if not rest:  # a bare time: strictly older only
         account_id = thread_id = "􏿿"
     try:
-        at = datetime.fromisoformat(moment.replace("Z", "+00:00"))
+        at = datetime.fromisoformat(moment)
     except ValueError:
         raise fail(422, "bad_cursor", "That page position is not valid.") from None
     return (at if at.tzinfo else at.replace(tzinfo=UTC)), account_id, thread_id
@@ -436,20 +437,22 @@ async def thread(
         raise fail(404, "not_found", "That conversation is no longer here.")
     subject = rows[-1].subject if rows else ""
 
-    raws = await asyncio.gather(*[state.sync.raw(account_id, m) for m in message_ids])
     own = await address_of(request, account_id)
 
     shown = set(images or [])  # `images` may be repeated: every listed message shows its images
 
-    def read_all() -> list[dict]:
-        return [
-            mail.read_message(
-                raw, account_id=account_id, message_id=m, allow_images=m in shown, own_addr=own
-            )
-            for m, raw in zip(message_ids, raws, strict=True)
-        ]
+    def read_one(raw: bytes, m: str) -> dict:
+        return mail.read_message(
+            raw, account_id=account_id, message_id=m, allow_images=m in shown, own_addr=own
+        )
 
-    messages = await asyncio.to_thread(read_all)  # a large mail never stalls everyone else
+    messages = []  # a few raw mails at a time, never the whole thread; a large mail never stalls others
+    for at in range(0, len(message_ids), THREAD_AT_ONCE):
+        chunk = message_ids[at : at + THREAD_AT_ONCE]
+        raws = await asyncio.gather(*[state.sync.raw(account_id, m) for m in chunk])
+        pairs = list(zip(chunk, raws, strict=True))
+        del raws
+        messages += await asyncio.to_thread(lambda p=pairs: [read_one(r, m) for m, r in p])
     async with state.sessionmaker() as session:
         saved = {
             r.message_id: r

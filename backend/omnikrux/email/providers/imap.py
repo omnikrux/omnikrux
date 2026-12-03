@@ -28,6 +28,9 @@ from omnikrux.email.providers.imapclient import (
 )
 
 FIRST_SYNC = 500
+BACKLOG = (
+    500  # new mail read in one step; the rest follows in the next steps, the cursor saved each time
+)
 CHUNK = 100
 ATTACHMENT_SCAN = 1000  # has:attachment looks at this many newest matches per folder
 FIELDS = "FROM TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO"
@@ -364,6 +367,10 @@ class ImapProvider:
                 return Changes(headers, [], now, reset=cursor is not None)
             old_next = int(cursor.split(":")[1])
             fresh = [u for u in await self._search(conn, "UID", f"{old_next}:*") if u >= old_next]
+            more = len(fresh) > BACKLOG
+            if more:
+                fresh = fresh[:BACKLOG]
+                now = f"{validity}:{fresh[-1] + 1}"
             upserts = await self._headers(conn, folder.folder_id, fresh)
             removed: list[str] = []
             if known:
@@ -377,7 +384,7 @@ class ImapProvider:
                 removed = [m for u, m in ids.items() if u not in seen]
                 changed = [u for u, state in seen.items() if known[ids[u]] != state]
                 upserts += await self._headers(conn, folder.folder_id, changed)
-            return Changes(upserts, removed, now)
+            return Changes(upserts, removed, now, more=more)
 
     async def older(self, folder: Folder, before: datetime, limit: int = 200) -> list[Header]:
         # BEFORE compares the day only: ask up to the end of the cutoff's day, then cut exactly
