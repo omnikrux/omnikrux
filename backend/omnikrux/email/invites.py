@@ -6,6 +6,7 @@ from typing import Literal, TypedDict
 
 from icalendar import Calendar, Event, vCalAddress, vText
 
+from omnikrux.appkit import HubAnswered, HubClient, HubUnreachable
 from omnikrux.mailsend import send_mail
 
 Answer = Literal["accept", "tentative", "decline"]
@@ -26,6 +27,7 @@ class Invite(TypedDict):
     organizer_addr: str
     guests: int
     answer: str | None
+    cancelled: bool
 
 
 def calendar_bytes(message: EmailMessage) -> bytes | None:
@@ -49,20 +51,20 @@ def moment(value: date | datetime) -> str:
     return value.isoformat()
 
 
-def request_event(ics: bytes):
-    """The first event of a METHOD:REQUEST calendar, or None for anything else."""
+def request_event(ics: bytes, methods: tuple[str, ...] = ("REQUEST",)):
+    """The first event of a calendar with one of these METHODs, or None for anything else."""
     try:
         calendar = Calendar.from_ical(ics)
     except ValueError:
         return None
-    if str(calendar.get("METHOD", "")).upper() != "REQUEST":
+    if str(calendar.get("METHOD", "")).upper() not in methods:
         return None
     return next(iter(calendar.walk("VEVENT")), None)
 
 
 def read_invite(message: EmailMessage, own_addr: str) -> Invite | None:
     ics = calendar_bytes(message)
-    event = request_event(ics) if ics else None
+    event = request_event(ics, ("REQUEST", "CANCEL")) if ics else None
     if event is None or "DTSTART" not in event:
         return None
     start = event.decoded("DTSTART")
@@ -82,6 +84,7 @@ def read_invite(message: EmailMessage, own_addr: str) -> Invite | None:
         "organizer_addr": address_of(organizer) if organizer else "",
         "guests": len(guests),
         "answer": BACK.get(answered),
+        "cancelled": request_event(ics, ("CANCEL",)) is not None,
     }
 
 
@@ -127,3 +130,48 @@ async def send_reply(state, account_id: str, message: EmailMessage) -> None:
     await send_mail(
         await state.accounts.creds(account_id, "mail.send"), message, endpoints=state.endpoints.mail
     )
+
+
+# --- Calendar, through the hub's relay (Email never calls it directly) ---------------------
+
+
+async def calendar_call(hub: HubClient, method: str, path: str, body: dict | None = None):
+    """(outcome, answer): "ok", "not_installed", "choose" (no invite calendar chosen), "gone"
+    (Calendar has no such event), "down" (not responding) or "failed"."""
+    try:
+        return "ok", await hub.call(method, f"/internal/relay/calendar/{path}", body)
+    except HubUnreachable:
+        return "down", None
+    except HubAnswered as error:
+        code = error.detail.get("code") if isinstance(error.detail, dict) else None
+        if code in ("app_not_installed", "no_invite_calendar", "not_found"):
+            return {
+                "app_not_installed": "not_installed",
+                "no_invite_calendar": "choose",
+                "not_found": "gone",
+            }[code], None
+        return ("down" if code == "app_not_responding" else "failed"), None
+
+
+async def add_to_calendar(
+    hub: HubClient, provider: str, ics: bytes | None, answer: Answer, address: str
+) -> dict | None:
+    """What the invite card says about Calendar after an accepted or tentative answer: None
+    (nothing, Calendar is not installed or the answer was a decline), or {"state", "name"}.
+    A Microsoft or Google account's own calendar already has the event."""
+    if answer == "decline":
+        return None
+    if provider != "imap" or ics is None:
+        outcome, got = await calendar_call(hub, "GET", "invites/ready")
+        return {"state": "added", "name": None} if outcome == "ok" else None
+    outcome, got = await calendar_call(
+        hub,
+        "POST",
+        "invites",
+        {"ics": ics.decode(errors="replace"), "answer": DONE[answer], "account_address": address},
+    )
+    if outcome == "not_installed":
+        return None
+    if outcome == "ok":
+        return {"state": "added", "name": got["calendar_name"]}
+    return {"state": outcome, "name": None}

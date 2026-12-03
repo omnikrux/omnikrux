@@ -47,6 +47,7 @@ def test_read_invite_fields():
         "organizer_addr": "marcus@example.com",
         "guests": 6,
         "answer": None,
+        "cancelled": False,
     }
 
 
@@ -78,7 +79,7 @@ def answer(client, mid, what="accept"):
 async def test_rsvp_graph(graph_app, fake_hub):
     mid = graph_app.graph.add(_raw=INVITE, event={"id": "ev-9"})
     got = await answer(graph_app, mid, "tentative")
-    assert got.status_code == 200 and got.json() == {"answer": "tentative"}
+    assert got.status_code == 200 and got.json() == {"answer": "tentative", "calendar": None}
     assert [(e, a) for e, a, _ in graph_app.graph.event_answers] == [("ev-9", "tentativelyAccept")]
     assert ("acc_1", "calendar") in fake_hub.credential_calls
 
@@ -110,7 +111,7 @@ async def test_rsvp_imap_sends_reply(start_email, fake_hub):
         fake_hub.credentials["acc_1"] = imap.creds()
         with patch("omnikrux.email.invites.send_mail", new=AsyncMock()) as sent:
             got = await answer(client, f"INBOX|{uid}", "decline")
-        assert got.status_code == 200 and got.json() == {"answer": "declined"}
+        assert got.status_code == 200 and got.json() == {"answer": "declined", "calendar": None}
     (call,) = sent.await_args_list
     message: EmailMessage = call.args[1]
     assert message["To"] == "marcus@example.com" and message["Subject"] == (

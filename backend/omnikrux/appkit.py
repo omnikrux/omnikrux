@@ -80,6 +80,8 @@ class HubClient:
                     except (aiohttp.ContentTypeError, ValueError):
                         detail = None
                     raise HubAnswered(response.status, detail)
+                if response.status == 204:
+                    return None
                 return await response.json()
         except (aiohttp.ClientConnectionError, TimeoutError) as exc:
             raise HubUnreachable(type(exc).__name__) from None
