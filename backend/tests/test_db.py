@@ -269,3 +269,23 @@ async def test_sqlite_uses_wal_and_waits_for_a_lock(tmp_path):
     async with engine.connect() as conn:
         assert (await conn.execute(text("SELECT count(*) FROM t"))).scalar() == 10
     await engine.dispose()
+
+
+async def test_a_reader_is_not_blocked_by_an_open_write(tmp_path):
+    import sqlite3
+
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/y.db")
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql("CREATE TABLE t (n INTEGER)")
+    writer = sqlite3.connect(tmp_path / "y.db", isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    writer.execute("INSERT INTO t VALUES (1)")  # write lock held, not committed
+    try:
+        reader = sqlite3.connect(tmp_path / "y.db", timeout=0.2)
+        # In the old rollback-journal mode this read would wait and fail with "database is locked".
+        assert reader.execute("SELECT count(*) FROM t").fetchone() == (0,)
+        reader.close()
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+    await engine.dispose()

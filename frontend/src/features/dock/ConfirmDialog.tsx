@@ -6,7 +6,7 @@ import pc from "../territories/provider.module.css";
 import type { Ask } from "./useDock";
 import s from "./ConfirmDialog.module.css";
 
-const FOCUSABLE = 'button, input, select, textarea, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
+const FOCUSABLE = 'button, a[href], summary, input, select, textarea, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 
 export function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(

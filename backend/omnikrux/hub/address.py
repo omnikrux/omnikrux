@@ -43,12 +43,7 @@ def checked(address: str) -> str:
         raise BadAddress("bad_address", "That is not a web address.") from None
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise BadAddress("bad_address", "Start with http:// or https:// and a host name.")
-    if (
-        parts.path not in ("", "/")
-        or parts.query
-        or parts.fragment
-        or parts.username is not None
-    ):
+    if parts.path not in ("", "/") or parts.query or parts.fragment or parts.username is not None:
         raise BadAddress(
             "bad_address",
             "Give only the scheme and host, like https://omnikrux.example.com, with no path.",
