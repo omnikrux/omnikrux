@@ -248,3 +248,29 @@ async def test_only_the_newest_revision_of_each_release_is_downloaded(
     reads = [p for m, p, _ in fake_api.requests if m == "GET" and "/secrets/sh.helm.release" in p]
     assert sorted(p.rsplit(".", 1)[-1] for p in reads) == ["v10", "v10", "v10"]
     assert install["state"] == "installed"
+
+
+async def test_a_polling_page_reads_services_and_contacts_once(
+    installed_cluster, monitoring_app, monkeypatch
+):
+    from omnikrux.monitoring.install import api as install_api
+
+    http, app = monitoring_app
+    discovery = app.state.monitoring.discovery
+    listed, desired = [], []
+    real_list, real_desired = discovery._list_services, install_api.desired_contacts
+
+    async def counted_list(cluster_id):
+        listed.append(cluster_id)
+        return await real_list(cluster_id)
+
+    async def counted_desired(services, record):
+        desired.append(record.cluster_id)
+        return await real_desired(services, record)
+
+    monkeypatch.setattr(discovery, "_list_services", counted_list)
+    monkeypatch.setattr(install_api, "desired_contacts", counted_desired)
+    cluster = installed_cluster.cluster_id
+    first, second = await _status(http, cluster), await _status(http, cluster)
+    assert first["install"]["contacts"] == second["install"]["contacts"]
+    assert (len(listed), len(desired)) == (1, 1)

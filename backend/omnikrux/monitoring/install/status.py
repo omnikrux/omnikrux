@@ -32,6 +32,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # The tools the page lists when the user runs them elsewhere (Grafana is M6's).
+# shortcut: the tools page sees a new Service up to this late; upgrade to a refresh button.
+DISCOVERY_SECONDS = 30.0
 OTHER_TYPES = ("prometheus", "loki", "alertmanager")
 
 
@@ -186,7 +188,7 @@ async def read_status(
             return (), _cluster_words(exc, action, cloud=cloud, cluster=info.name)
 
     (found_releases, problem), discovered = await asyncio.gather(
-        releases(), services.discovery.find(cluster_id)
+        releases(), services.discovery.find(cluster_id, max_age=DISCOVERY_SECONDS)
     )
     others = _others(discovered.found, namespace) if discovered.state == "ok" else ()
     if problem is None and discovered.state != "ok":

@@ -20,6 +20,8 @@ import shutil
 import socket
 import ssl
 import tempfile
+import time
+import weakref
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
@@ -409,7 +411,7 @@ def _content_type(response: object) -> str:
 
 
 def _never_follow_redirects(api: ApiClient) -> None:
-    """Make this client (fresh for one request, closed right after) send without following
+    """Make this client (kept for a few seconds, see `_lease`) send without following
     redirects. Its REST layer would otherwise follow a tool's 3xx, and a `Location` on the API
     server's own host keeps the cluster's login: a tool could make OmniKrux read any Kubernetes
     path. Other Kubernetes calls build their own clients and are unaffected."""
@@ -421,6 +423,66 @@ def _never_follow_redirects(api: ApiClient) -> None:
         return send(method, url, **kwargs)
 
     session.request = request
+
+
+# shortcut: a client is reused for a few seconds, so a changed kubeconfig or a rotated token is
+# met at most this late; upgrade to a client kept by ClusterConnections itself (kube is shared).
+_CLIENT_SECONDS = 10.0
+
+
+class _Lease:
+    """One open client for one cluster, shared by the requests that arrive while it is fresh."""
+
+    def __init__(self, stack: AsyncExitStack, api: ApiClient) -> None:
+        self.stack, self.api = stack, api
+        self.born = time.monotonic()
+        self.users = 0
+        self.retired = False
+
+    async def close_if_idle(self) -> None:
+        if self.retired and self.users == 0:
+            stack, self.stack = self.stack, AsyncExitStack()
+            await stack.aclose()
+
+
+# Per ClusterConnections, so one console's clients never reach another's.
+_leases: weakref.WeakKeyDictionary[ClusterConnections, dict[str, _Lease]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+async def _lease(connections: ClusterConnections, cluster_id: str) -> _Lease:
+    """A fresh-enough client for the cluster: the kubeconfig is read and the connection made
+    once for all the requests of a dashboard refresh, not once each. KeyError when the cluster
+    is gone."""
+    held = _leases.setdefault(connections, {})
+    lease = held.get(cluster_id)
+    if lease is not None and time.monotonic() - lease.born > _CLIENT_SECONDS:
+        await _retire(held, cluster_id, lease)
+        lease = None
+    if lease is None:
+        stack = AsyncExitStack()
+        try:
+            api = await stack.enter_async_context(connections.api(cluster_id))
+        except BaseException:
+            await stack.aclose()
+            raise
+        _never_follow_redirects(api)
+        lease = _Lease(stack, api)
+        if cluster_id in held:  # another request built one while this one waited
+            await stack.aclose()
+            lease = held[cluster_id]
+        else:
+            held[cluster_id] = lease
+    lease.users += 1
+    return lease
+
+
+async def _retire(held: dict[str, _Lease], cluster_id: str, lease: _Lease) -> None:
+    if held.get(cluster_id) is lease:
+        del held[cluster_id]
+    lease.retired = True
+    await lease.close_if_idle()
 
 
 class ClusterServiceTransport:
@@ -534,16 +596,14 @@ class ClusterServiceTransport:
             headers["Content-Type"] = content_type or "application/octet-stream"
             # The Kubernetes client serialises a JSON body itself; any other type goes as bytes.
             payload = json.loads(body) if "json" in headers["Content-Type"].lower() else body
-        async with AsyncExitStack() as stack:
-            try:
-                api = await stack.enter_async_context(
-                    self._connections.api(self._target.cluster_id)
-                )
-            except KeyError:  # the cluster went away between the lookup and the call
-                raise SourceUnreachable(
-                    "unknown_cluster", messages.UNKNOWN_CLUSTER.format(name=name)
-                ) from None
-            _never_follow_redirects(api)
+        try:
+            lease = await _lease(self._connections, self._target.cluster_id)
+        except KeyError:  # the cluster went away between the lookup and the call
+            raise SourceUnreachable(
+                "unknown_cluster", messages.UNKNOWN_CLUSTER.format(name=name)
+            ) from None
+        api = lease.api
+        try:
             response = await api.call_api(
                 self._base + path,
                 method,
@@ -567,6 +627,12 @@ class ClusterServiceTransport:
                 content_type = _content_type(response)
             finally:
                 response.release()
+        except BaseException:  # a broken connection or a stale login is not reused
+            await _retire(_leases.get(self._connections, {}), self._target.cluster_id, lease)
+            raise
+        finally:
+            lease.users -= 1
+            await lease.close_if_idle()
         status = response.status
         if 200 <= status < 300:
             return TransportResponse(status, body, content_type)

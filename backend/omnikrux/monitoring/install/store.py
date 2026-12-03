@@ -197,12 +197,14 @@ class InstallStore:
         *,
         sources: Mapping[str, str | None] | None = None,
         job_id: str | None = None,
+        installed_at: datetime | None = None,
     ) -> InstallRecord | None:
         """End a job: the state and message, and the sources it made (`prometheus`,
         `alertmanager`, `loki`; a key left out keeps what the record has). KeyError if the
         cluster has no record. With `job_id`, only that job's running record is finished: when
         another job has begun since, or the record was already finished, nothing changes and
-        None is returned (a stale job never ends a newer one's record)."""
+        None is returned (a stale job never ends a newer one's record). `installed_at` keeps an
+        earlier install time when putting an `installed` record back (default: now)."""
         moment = now()
         async with self._sessionmaker.begin() as session:
             await lock_first(session)
@@ -213,7 +215,7 @@ class InstallStore:
             row.message = message
             row.updated_at = moment
             if state == "installed":
-                row.installed_at = moment
+                row.installed_at = installed_at or moment
             for key, source_id in (sources or {}).items():
                 setattr(row, _SOURCE_COLUMNS[key], source_id)
             return _record(row)
