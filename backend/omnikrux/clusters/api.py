@@ -59,6 +59,10 @@ class ClusterOut(BaseModel):
     message: str | None = None
 
 
+# A kubeconfig is a few KB; one with many clusters and embedded certificates stays far below.
+MAX_KUBECONFIG_CHARS = 4_000_000
+
+
 class KubeconfigIn(BaseModel):
     kubeconfig: str
 
@@ -171,6 +175,12 @@ async def delete_cluster(cluster_id: str, request: Request) -> None:
 async def import_kubeconfig(body: KubeconfigIn, request: Request) -> list[ClusterOut]:
     settings = request.app.state.settings
     audit = request.app.state.audit
+    if len(body.kubeconfig) > MAX_KUBECONFIG_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail="This file is larger than 4 MB, too big for a kubeconfig. Check that you "
+            "chose the right file.",
+        )
     try:
         contexts = parse_kubeconfig(body.kubeconfig, rewrite_loopback=settings.loopback_rewrite)
     except ValueError as exc:
