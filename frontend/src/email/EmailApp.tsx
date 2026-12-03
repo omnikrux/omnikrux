@@ -161,7 +161,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   // the open conversation follows the list, so its Flag and unread state never go stale
   const current = selected ? rows.find((r) => keyOf(r) === keyOf(selected)) ?? selected : null;
   const selectedAccount = selected ? accounts.find((a) => a.id === selected.account_id) : undefined;
-  const folderRole = view.kind === "folder" ? selectedAccount?.folders.find((f) => f.folder_id === view.folder)?.role : undefined;
+  const folderRole = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.role : undefined;
   const working = accounts.filter((a) => !isExpired(a) && !notGranted(a));
   const loading = working.length > 0 && rows.length === 0 && working.some((a) => a.status.phase !== "done");
 

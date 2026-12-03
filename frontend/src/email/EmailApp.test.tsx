@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import EmailApp from "./EmailApp";
 import type { CalendarSaid } from "./api";
-import { account, installFakeEmailApi, message } from "./test/fakeEmailApi";
+import { account, conversation, installFakeEmailApi, message } from "./test/fakeEmailApi";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
@@ -163,6 +163,16 @@ describe("EmailApp", () => {
     fireEvent.click(await screen.findByText("Subject 1"));
     await screen.findByLabelText("Conversation");
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+
+  it("the Sent folder lists who each mail went to, before any conversation is open", async () => {
+    installFakeEmailApi({
+      accounts: [account({ folders: [{ folder_id: "f-inbox", name: "Inbox", role: "inbox", parent: null, unread: 0 }, { folder_id: "f-sent", name: "Sent", role: "sent", parent: null, unread: 0 }] })],
+      conversations: [conversation(1, { to_name: "Lee" })],
+    });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Sent" }));
+    expect(await screen.findByText("To Lee")).toBeTruthy();
   });
 
   it("the Scheduled view shows a missed send with Send now and Discard", async () => {
