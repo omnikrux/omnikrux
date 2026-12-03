@@ -79,7 +79,12 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     try { if (location.hash !== settingsHash(current)) history.replaceState(history.state, "", settingsHash(current)); } catch { /* throttled: the old address stays */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => { root.current?.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [current]);
+  // Centre the active tab inside the strip only: scrollIntoView would also slide the whole shell sideways on a phone.
+  useEffect(() => {
+    const tab = root.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    const strip = tab?.closest<HTMLElement>(`.${s.tabsScroll}`);
+    if (tab && strip) { const t = tab.getBoundingClientRect(), r = strip.getBoundingClientRect(); strip.scrollLeft += t.left - r.left - (r.width - t.width) / 2; }
+  }, [current]);
   useEffect(() => { if (tab) setAsked(tab); }, [tab]);
   useEffect(() => { if (section) setAsked(tabOf(section)); }, [section]);
   useEffect(() => { if (section && asked === tabOf(section)) root.current?.querySelector(`#${section}`)?.scrollIntoView?.({ block: "start" }); }, [section, asked]);
