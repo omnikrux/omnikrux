@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import EmailApp from "./EmailApp";
+import type { CalendarSaid } from "./api";
 import { account, installFakeEmailApi, message } from "./test/fakeEmailApi";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -86,9 +87,9 @@ describe("EmailApp", () => {
     expect(screen.getByText("Account: all")).toBeTruthy();
   });
 
-  it("the invite card answers and shows the answer, with no mention of a calendar", async () => {
+  it("the invite card answers and shows the answer, with no mention of a calendar when Calendar is not installed", async () => {
     const fake = installFakeEmailApi({
-      messages: [message("m1", { invite: { uid: "u", title: "Weekly review", start: "2026-12-10T09:00:00Z", end: "2026-12-10T09:30:00Z", tz: "UTC", location: "Room 4", organizer_name: "Dana", organizer_addr: "d@x.test", guests: 3, answer: null } })],
+      messages: [message("m1", { invite: { uid: "u", title: "Weekly review", start: "2026-12-10T09:00:00Z", end: "2026-12-10T09:30:00Z", tz: "UTC", location: "Room 4", organizer_name: "Dana", organizer_addr: "d@x.test", guests: 3, answer: null, cancelled: false } })],
     });
     const { container } = { container: document.body };
     show();
@@ -101,6 +102,44 @@ describe("EmailApp", () => {
     expect(card.textContent).not.toMatch(/calendar/i);
     expect(container.textContent).not.toMatch(/Calendar/);
     expect(within(card).getByRole("button", { name: "Change answer" })).toBeTruthy();
+  });
+
+  const invite = (over = {}) => ({ uid: "u", title: "Weekly review", start: "2026-12-10T09:00:00Z", end: "2026-12-10T09:30:00Z", tz: "UTC", location: "", organizer_name: "Dana", organizer_addr: "d@x.test", guests: 0, answer: null, cancelled: false, ...over });
+  const accepted = async (calendar: CalendarSaid | null) => {
+    installFakeEmailApi({ messages: [message("m1", { invite: invite() })], calendar });
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    const card = await screen.findByLabelText("Invitation");
+    fireEvent.click(within(card).getByRole("button", { name: "Accept" }));
+    await within(card).findByText(/You: Accepted/);
+    return card;
+  };
+
+  it("the invite card says what Calendar did, in the words of each outcome", async () => {
+    expect((await accepted({ state: "added", name: "Work" })).textContent).toContain("Added to Calendar: Work");
+    cleanup();
+    const choose = await accepted({ state: "choose", name: null });
+    expect(choose.textContent).toContain("Choose a calendar for email invites in Calendar's settings to add it there.");
+    expect(within(choose).getByRole("link").getAttribute("href")).toBe("#/settings/calendar");
+    cleanup();
+    expect((await accepted({ state: "down", name: null })).textContent).toContain("Calendar did not answer, so the event was not added.");
+  });
+
+  it("a cancellation offers Remove from Calendar only when Calendar is installed, and never on its own", async () => {
+    const fake = installFakeEmailApi({ messages: [message("m1", { invite: invite({ cancelled: true, calendar: true }) })] });
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    const card = await screen.findByLabelText("Invitation");
+    expect(card.textContent).toContain("This meeting was cancelled.");
+    expect(fake.calls.some((c) => c.path === "/invites-remove")).toBe(false);
+    fireEvent.click(within(card).getByRole("button", { name: "Remove from Calendar" }));
+    expect(await within(card).findByText(/Removed from Calendar/)).toBeTruthy();
+    expect(fake.calls.find((c) => c.path === "/invites-remove")!.body).toEqual({ uid: "u" });
+    cleanup();
+    installFakeEmailApi({ messages: [message("m1", { invite: invite({ cancelled: true, calendar: false }) })] });
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    expect((await screen.findByLabelText("Invitation")).textContent).not.toMatch(/Calendar/);
   });
 
   it("Delete moves to Trash and says so; a refusal shows the server's words and keeps the row", async () => {

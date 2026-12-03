@@ -282,6 +282,22 @@ class AppDirectory:
                 return None  # a 204 may come without a Content-Length
             return await response.json()
 
+    async def relay(
+        self, app: RegisteredApp, method: str, path: str, body: Any, timeout: float
+    ) -> tuple[int, Any]:
+        """One call for another app: its status and JSON body, whatever they are."""
+        async with self.http().request(
+            method,
+            app.base_url + path,
+            json=body,
+            headers=self.headers(),
+            timeout=aiohttp.ClientTimeout(total=timeout),
+            allow_redirects=False,
+        ) as response:
+            if response.status == 204:
+                return 204, None
+            return response.status, await response.json(content_type=None)
+
     async def call_all(self, method: str, path: str, *, body: Any = None) -> None:
         """Tell every app something; one that can't be reached is logged and skipped."""
 

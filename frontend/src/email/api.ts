@@ -13,7 +13,10 @@ export interface Conversation {
 export interface Invite {
   uid: string; title: string; start: string; end: string; tz: string; location: string;
   organizer_name: string; organizer_addr: string; guests: number; answer: "accepted" | "tentative" | "declined" | null;
+  cancelled: boolean; calendar?: boolean; // calendar: Calendar is installed, so a cancellation can be removed there
 }
+/** What Calendar did with an answered invite; null (nothing to say) when it is not installed. */
+export interface CalendarSaid { state: "added" | "choose" | "down" | "failed"; name: string | null }
 export interface Attachment { part: number; filename: string; size: number; content_type: string }
 export interface MailMessage {
   message_id: string; from_name: string; from_addr: string; to: string[]; cc: string[]; sent_at: string | null;
@@ -71,7 +74,8 @@ export const api = {
   thread: (account: string, thread: string, o: { images?: string; ids?: string[] } = {}) =>
     call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids?.join(",") })}`),
   act: (account_id: string, message_ids: string[], action: MailAction, folder_id?: string) => call<{ done: number }>("POST", "/messages/actions", { account_id, message_ids, action, folder_id }),
-  answer: (account: string, message: string, answer: "accept" | "tentative" | "decline") => call<{ answer: string }>("POST", `/invites/${enc(account)}/${enc(message)}`, { answer }),
+  answer: (account: string, message: string, answer: "accept" | "tentative" | "decline") => call<{ answer: string; calendar: CalendarSaid | null }>("POST", `/invites/${enc(account)}/${enc(message)}`, { answer }),
+  removeFromCalendar: (uid: string) => call<{ removed: boolean }>("POST", "/invites-remove", { uid }),
   saveDraft: (d: Draft) => {
     const form = new FormData();
     form.set("account_id", d.account_id); form.set("mode", d.mode);

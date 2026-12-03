@@ -78,6 +78,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["calendar_oncall_set", "Set on-call week"],
   ["calendar_oncall_remove", "Removed on-call week"],
   ["calendar_zone_set", "Set time zone"],
+  ["calendar_invite_calendar_set", "Chose the calendar for email invites"],
   ["account_connect", "Connected a mail or calendar account"],
   ["account_reconnect", "Signed in to an account again"],
   ["account_rename", "Renamed an account"],

@@ -58,7 +58,7 @@ export function ReadingPane({ conversation, account, inTrash, onAct, onSnooze, o
             {m.sent_at && <span className={s.dim}> {whenText(new Date(m.sent_at))}</span>}
             <div className={s.dim}>To {m.to.join(", ") || "no one"}{m.cc.length ? `. Cc ${m.cc.join(", ")}` : ""}</div>
           </header>
-          {m.invite && <InviteCard invite={m.invite} onAnswer={(a) => api.answer(conversation.account_id, m.message_id, a).catch((e) => { onError(e.message); throw e; })} />}
+          {m.invite && <InviteCard invite={m.invite} onAnswer={(a) => api.answer(conversation.account_id, m.message_id, a).catch((e) => { onError(e.message); throw e; })} onRemove={() => api.removeFromCalendar(m.invite!.uid)} />}
           <MessageBody message={m} imagesShown={shown.has(m.message_id)} onShowImages={showImages} />
           {m.attachments.length > 0 && (
             <ul className={s.attachments} aria-label="Attachments">

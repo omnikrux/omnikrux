@@ -278,6 +278,36 @@ class CalDavCalendar:
 
         return await self._run(work)
 
+    async def find_uid(self, calendar_id: str, uid: str) -> tuple[str, int] | None:
+        """The resource url and SEQUENCE of the event with this UID, or None."""
+
+        def work(client: DAVClient) -> tuple[str, int] | None:
+            try:
+                obj = client.calendar(url=calendar_id).event_by_uid(uid)
+            except error.NotFoundError:
+                return None
+            return str(obj.url), int(_master_of(obj.icalendar_instance).get("SEQUENCE", 0))
+
+        return await self._run(work)
+
+    async def put_invite(self, calendar_id: str, uid: str, ics: str) -> str:
+        """Save this calendar text: replaces the event with the same UID, else adds one.
+        Returns the event id."""
+
+        def work(client: DAVClient) -> str:
+            cal = client.calendar(url=calendar_id)
+            try:
+                href = str(cal.event_by_uid(uid).url)
+            except error.NotFoundError:
+                href = f"{str(cal.url).rstrip('/')}/{uuid.uuid4()}.ics"
+            # a raw PUT: the library would raise SEQUENCE on save, and the invite's own must stay
+            answer = client.put(href, ics, {"Content-Type": 'text/calendar; charset="utf-8"'})
+            if answer.status not in (200, 201, 204):
+                raise error.PutError(f"HTTP {answer.status}")
+            return f"{href}|"
+
+        return await self._run(work)
+
     async def update(self, calendar_id: str, event_id: str, data: EventIn, scope: Scope) -> Event:
         href, _, text = event_id.partition("|")
         recid = parse_recurrence_id(text)

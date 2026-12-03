@@ -1,0 +1,154 @@
+import asyncio
+
+import httpx
+import pytest_asyncio
+from caldav import DAVClient
+
+from tests.calendar.radicale_server import radicale
+
+ME = "ops@northwind.example.com"
+
+
+def invite(seq: int = 0, title: str = "Quarterly DR test", uid: str = "uid-1") -> str:
+    return (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\n"
+        f"UID:{uid}\r\nSEQUENCE:{seq}\r\nDTSTAMP:20261201T000000Z\r\n"
+        "DTSTART:20261210T100000Z\r\nDTEND:20261210T120000Z\r\n"
+        f"SUMMARY:{title}\r\nORGANIZER;CN=Marcus:mailto:marcus@example.com\r\n"
+        f"ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:{ME}\r\n"
+        "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:other@example.com\r\n"
+        "END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+
+
+class Dav:
+    def __init__(self, cal, calendar_url: str, base: str) -> None:
+        self.cal, self.url, self.base = cal, calendar_url, base
+
+    def stored(self) -> list[str]:
+        client = DAVClient(
+            url=f"{self.base}/ana/", username="ana", password="x", enable_rfc6764=False
+        )
+        try:
+            return [o.data for o in client.calendar(url=self.url).events()]
+        finally:
+            client.close()
+
+    async def choose(self, calendar_id: str | None = None):
+        return await self.cal.client.put(
+            "/api/calendar/invite-calendar",
+            json={"account_id": "acc_d" if calendar_id else None, "calendar_id": calendar_id},
+        )
+
+    async def add(self, ics: str, answer: str = "accepted"):
+        return await self.cal.client.post(
+            "/internal/invites", json={"ics": ics, "answer": answer, "account_address": ME}
+        )
+
+
+@pytest_asyncio.fixture
+async def dav(cal, tmp_path):
+    with radicale(tmp_path / "radicale") as base:
+
+        def prepare() -> str:
+            principal = '<d:mkcol xmlns:d="DAV:"><d:set><d:prop><d:resourcetype><d:collection/>'
+            principal += "<d:principal/></d:resourcetype></d:prop></d:set></d:mkcol>"
+            httpx.request("MKCOL", f"{base}/ana/", content=principal).raise_for_status()
+            body = '<c:mkcalendar xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:d="DAV:">'
+            body += (
+                "<d:set><d:prop><d:displayname>Work</d:displayname></d:prop></d:set></c:mkcalendar>"
+            )
+            httpx.request("MKCALENDAR", f"{base}/ana/work/", content=body).raise_for_status()
+            client = DAVClient(
+                url=f"{base}/ana/", username="ana", password="x", enable_rfc6764=False
+            )
+            url = str(client.principal().calendars()[0].url)
+            client.close()
+            return url
+
+        url = await asyncio.to_thread(prepare)
+        cal.hub.accounts.append(
+            {
+                "id": "acc_d",
+                "provider": "caldav",
+                "address": "ana@example.com",
+                "name": "Ana",
+                "state": "connected",
+                "missing": [],
+            }
+        )
+        cal.hub.creds["acc_d"] = {
+            "kind": "password",
+            "provider": "caldav",
+            "address": "ana@example.com",
+            "username": "ana",
+            "password": "x",
+            "caldav": {"url": f"{base}/ana/"},
+        }
+        yield Dav(cal, url, base)
+
+
+async def test_no_calendar_chosen(dav):
+    assert (await dav.cal.client.get("/internal/invites/ready")).json() == {"calendar_name": None}
+    got = await dav.add(invite())
+    assert got.status_code == 409 and got.json()["detail"]["code"] == "no_invite_calendar"
+    assert dav.stored() == []
+
+
+async def test_add_sets_partstat_and_the_same_uid_updates(dav):
+    assert (await dav.choose(dav.url)).status_code == 200
+    assert (await dav.cal.client.get("/internal/invites/ready")).json() == {"calendar_name": "Work"}
+    got = await dav.add(invite(), "tentative")
+    assert got.status_code == 201 and got.json()["calendar_name"] == "Work"
+    (text,) = dav.stored()
+    assert "METHOD" not in text and "TENTATIVE" in text and "NEEDS-ACTION" in text
+    again = await dav.add(invite(), "accepted")  # answering twice: one event
+    assert again.status_code == 201
+    (text,) = dav.stored()
+    assert "ACCEPTED" in text and "TENTATIVE" not in text
+    await dav.add(invite(seq=1, title="Moved test"))  # a newer SEQUENCE updates
+    (text,) = dav.stored()
+    assert "Moved test" in text
+    await dav.add(invite(seq=0, title="Stale copy"))  # an older one never wins
+    (text,) = dav.stored()
+    assert "Moved test" in text and "Stale copy" not in text
+
+
+async def test_audit_has_no_title(dav):
+    await dav.choose(dav.url)
+    await dav.add(invite(title="Secret merger"))
+    assert dav.cal.hub.audits and "Secret merger" not in str(dav.cal.hub.audits)
+    assert dav.cal.hub.audits[-1]["action"] == "calendar_event_add"
+
+
+async def test_cancel_removes_only_what_is_there(dav):
+    await dav.choose(dav.url)
+    await dav.add(invite())
+    gone = await dav.cal.client.post("/internal/invites/cancel", json={"uid": "uid-1"})
+    assert gone.status_code == 204 and dav.stored() == []
+    missing = await dav.cal.client.post("/internal/invites/cancel", json={"uid": "uid-1"})
+    assert missing.status_code == 404
+
+
+async def test_bad_invites(dav):
+    await dav.choose(dav.url)
+    for ics in ("nonsense", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n", invite(uid="")):
+        got = await dav.add(ics)
+        assert got.status_code == 422 and got.json()["detail"]["code"] == "bad_invite"
+    big = invite(title="x" * 2_000_000)
+    assert (await dav.add(big)).status_code == 422
+
+
+async def test_choice_lists_and_clears_and_follows_the_account(dav):
+    listed = (await dav.cal.client.get("/api/calendar/invite-calendar")).json()
+    assert listed["current"] is None and [c["name"] for c in listed["choices"]] == ["Work"]
+    await dav.choose(dav.url)
+    bad = await dav.cal.client.put(
+        "/api/calendar/invite-calendar", json={"account_id": "acc_d", "calendar_id": "nope"}
+    )
+    assert bad.status_code == 404
+    await dav.cal.client.post("/internal/accounts/acc_d/forget")  # the hub removed the account
+    assert (await dav.cal.client.get("/internal/invites/ready")).json() == {"calendar_name": None}
+    await dav.choose(dav.url)
+    await dav.choose(None)
+    assert (await dav.cal.client.get("/internal/invites/ready")).json() == {"calendar_name": None}

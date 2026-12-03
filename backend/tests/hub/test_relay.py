@@ -1,0 +1,120 @@
+"""The hub relays one app's internal call to another app, and nothing else."""
+
+from datetime import timedelta
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
+from yarl import URL
+
+from omnikrux.joinkey import HEADER
+from tests.hub.split import KEY, bind, serving
+from tests.hub.split import split as split_hub
+from tests.hub.test_split import call, heartbeat
+
+
+def fake_calendar() -> tuple[FastAPI, list]:
+    seen: list = []
+    api = FastAPI()
+
+    @api.post("/internal/invites")
+    async def invites(request: Request):
+        seen.append((await request.json(), request.headers.get(HEADER)))
+        return JSONResponse({"event_id": "e1"}, status_code=201)
+
+    @api.get("/internal/invites/ready")
+    async def ready():
+        return {"calendar_name": None}
+
+    @api.post("/internal/invites/cancel")
+    async def cancel():
+        return JSONResponse({"detail": {"code": "x", "message": "no"}}, status_code=404)
+
+    @api.post("/internal/invites/garbage")
+    async def garbage():
+        return PlainTextResponse("Internal Server Error", status_code=500)
+
+    @api.post("/internal/accounts/forget")
+    async def forget():
+        return {"forgotten": True}
+
+    return api, seen
+
+
+async def register(s, app_id: str, base: str) -> None:
+    status, _ = await call(
+        "POST",
+        f"{s.internal}/internal/apps/heartbeat",
+        json=heartbeat(app_id, base),
+        headers={HEADER: KEY},
+    )
+    assert status == 200
+
+
+def relay(s, path: str, **kwargs):
+    return call(
+        "POST",
+        URL(f"{s.internal}/internal/relay/{path}", encoded=True),
+        headers={HEADER: KEY},
+        **kwargs,
+    )
+
+
+async def test_relay_forwards_status_body_and_key(tmp_path):
+    api, seen = fake_calendar()
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await register(s, "calendar", f"http://127.0.0.1:{sock.getsockname()[1]}")
+        assert await relay(s, "calendar/invites", json={"ics": "x"}) == (201, {"event_id": "e1"})
+        assert seen == [({"ics": "x"}, KEY)]
+        status, body = await call(
+            "GET", f"{s.internal}/internal/relay/calendar/invites/ready", headers={HEADER: KEY}
+        )
+        assert (status, body) == (200, {"calendar_name": None})
+        status, body = await relay(s, "calendar/invites/cancel", json={"uid": "u"})
+        assert (status, body["detail"]["code"]) == (404, "x")  # the app's own answer, as it is
+
+
+async def test_relay_refusals(tmp_path):
+    async with split_hub(tmp_path, apps=()) as s:
+        status, body = await relay(s, "calendar/invites", json={})
+        assert (status, body["detail"]["code"]) == (404, "app_not_installed")
+        await register(s, "calendar", "http://127.0.0.1:1")  # nothing listens there
+        status, body = await relay(s, "calendar/invites", json={})
+        assert (status, body["detail"]["code"]) == (503, "app_not_responding")
+        s.hub.state.directory.get("calendar").last_answer_at -= timedelta(minutes=5)
+        status, body = await relay(s, "calendar/invites", json={})
+        assert (status, body["detail"]["code"]) == (503, "app_not_responding")
+        for path in ("calendar/%2e%2e/apps/heartbeat", "hub/apps/heartbeat", "calendar/a%2F..%2Fb"):
+            status, body = await relay(s, path, json={})
+            assert (status, body["detail"]["code"]) == (400, "bad_relay_path"), path
+
+
+async def test_relay_needs_the_join_key(tmp_path):
+    async with split_hub(tmp_path, apps=()) as s:
+        status, _ = await call("POST", f"{s.internal}/internal/relay/calendar/invites", json={})
+        assert status == 401
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+async def test_relay_only_get_and_post(tmp_path, method):
+    async with split_hub(tmp_path, apps=()) as s:
+        status, _ = await call(
+            method, f"{s.internal}/internal/relay/calendar/invites", headers={HEADER: KEY}
+        )
+        assert status == 405
+
+
+async def test_relay_reaches_only_what_an_app_offers_and_survives_bad_answers(tmp_path):
+    api, _ = fake_calendar()
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await register(s, "calendar", f"http://127.0.0.1:{sock.getsockname()[1]}")
+        status, body = await relay(s, "calendar/accounts/forget", json={})  # a hub-only route
+        assert (status, body["detail"]["code"]) == (400, "bad_relay_path")
+        status, body = await relay(s, "calendar/invites", data="not json")
+        assert (status, body["detail"]["code"]) == (400, "bad_relay_body")
+        status, body = await relay(s, "calendar/invites/garbage", json={})  # answers with text
+        assert (status, body["detail"]["code"]) == (503, "app_not_responding")
+        status, body = await relay(s, "calendar/invites", data="x" * 1_500_001)
+        assert (status, body["detail"]["code"]) == (413, "relay_too_large")

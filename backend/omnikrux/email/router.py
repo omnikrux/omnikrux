@@ -330,15 +330,19 @@ async def thread(
     own = await address_of(request, account_id)
     if marked:
         await mail.update_cache(state.sessionmaker, account_id, marked, unread=False)
-    return {
-        "subject": subject,
-        "messages": [
-            mail.read_message(
-                raw, account_id=account_id, message_id=m, allow_images=images == m, own_addr=own
-            )
-            for m, raw in zip(message_ids, raws, strict=True)
-        ],
-    }
+    messages = [
+        mail.read_message(
+            raw, account_id=account_id, message_id=m, allow_images=images == m, own_addr=own
+        )
+        for m, raw in zip(message_ids, raws, strict=True)
+    ]
+    cancelled = [m["invite"] for m in messages if m["invite"] and m["invite"]["cancelled"]]
+    if cancelled:  # "Remove from Calendar" is offered only when an invite calendar is chosen
+        outcome, got = await invites.calendar_call(state.hub, "GET", "invites/ready")
+        offered = outcome == "ok" and bool(got and got.get("calendar_name"))
+        for invite in cancelled:
+            invite["calendar"] = offered
+    return {"subject": subject, "messages": messages}
 
 
 @router.get("/messages/{account_id}/{message_id:path}/parts/{part}")
@@ -723,7 +727,7 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
     raw = await state.sync.use(account_id, lambda p: p.raw(message_id))
     message = mail.parse(raw)
     invite = invites.read_invite(message, account["address"])
-    if invite is None:
+    if invite is None or invite["cancelled"]:
         raise fail(404, "not_found", "That message has no invitation to answer.")
     record = await audit.begin(
         request,
@@ -751,4 +755,31 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
         await audit.finish(request, record, False, getattr(error, "message", None))
         raise
     await audit.finish(request, record, True)
-    return {"answer": invites.DONE[body.answer]}
+    calendar = await invites.add_to_calendar(
+        state.hub,
+        account["provider"],
+        invites.calendar_bytes(message),
+        body.answer,
+        account["address"],
+    )
+    return {"answer": invites.DONE[body.answer], "calendar": calendar}
+
+
+class RemoveIn(BaseModel):
+    uid: str = Field(min_length=1, max_length=1000)
+
+
+@router.post("/invites-remove")
+async def remove_from_calendar(body: RemoveIn, request: Request) -> dict:
+    """The user pressed "Remove from Calendar" on a cancellation: Calendar deletes its copy."""
+    outcome, _ = await invites.calendar_call(
+        request.app.state.hub, "POST", "invites/cancel", {"uid": body.uid}
+    )
+    if outcome == "ok":
+        return {"removed": True}
+    words = {
+        "gone": (404, "not_found", "That event is not in the calendar."),
+        "choose": (409, "no_invite_calendar", "No calendar is chosen for email invites."),
+        "down": (503, "calendar_down", "Calendar did not answer. Try again in a moment."),
+    }
+    raise fail(*words.get(outcome, (502, "calendar_failed", "The event could not be removed.")))

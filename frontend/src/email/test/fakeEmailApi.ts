@@ -1,10 +1,11 @@
 // A fetch stand-in for the Email app's routes: answers from a plain state object and records calls.
 import { vi } from "vitest";
-import type { Conversation, MailAccount, MailMessage, ScheduledJob, Template } from "../api";
+import type { CalendarSaid, Conversation, MailAccount, MailMessage, ScheduledJob, Template } from "../api";
 
 export interface Call { method: string; path: string; body: unknown }
 export interface FakeState {
   accounts: MailAccount[]; conversations: Conversation[]; messages: MailMessage[]; templates: Template[]; jobs: ScheduledJob[];
+  calendar?: CalendarSaid | null;
   failNext?: { status: number; code: string; message: string };
   calls: Call[]; draftCount: number;
 }
@@ -50,7 +51,8 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
     if (path.startsWith("/signatures/")) return json({ text: "" });
     if (path === "/drafts") return json({ account_id: "acc_1", draft_id: `d${++state.draftCount}`, saved_at: new Date().toISOString() });
     if (path === "/messages/actions") return json({ done: 1 });
-    if (path.startsWith("/invites/")) return json({ answer: (body as { answer: string }).answer });
+    if (path.startsWith("/invites/")) return json({ answer: (body as { answer: string }).answer, calendar: state.calendar ?? null });
+    if (path === "/invites-remove") return json({ removed: true });
     if (path === "/send") return new Response(null, { status: 204 });
     return json({ detail: { code: "not_found", message: `no fake for ${method} ${path}` } }, 404);
   }));

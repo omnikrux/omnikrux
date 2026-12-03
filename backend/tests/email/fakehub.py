@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 KEY = "k" * 40
 
@@ -27,6 +27,9 @@ class FakeHub:
         self.audit_finishes: list[tuple[int, dict]] = []
         self.heartbeats: list[dict] = []
         self.down = False
+        # the relay to Calendar: per "METHOD path" a (status, body); none means not installed
+        self.relay_answers: dict[str, tuple[int, dict | None]] = {}
+        self.relay_calls: list[tuple[str, str, dict | None]] = []
         self.audit_refuses = False
         self.url = ""
         self.app = self._build()
@@ -73,6 +76,18 @@ class FakeHub:
         async def finish(record_id: int, body: dict) -> dict:
             fake.audit_finishes.append((record_id, body))
             return {"finished": True}
+
+        @app.api_route("/internal/relay/calendar/{path:path}", methods=["GET", "POST"])
+        async def relay(path: str, request: Request):
+            body = await request.json() if await request.body() else None
+            fake.relay_calls.append((request.method, path, body))
+            status, answer = fake.relay_answers.get(
+                f"{request.method} {path}",
+                (404, {"detail": {"code": "app_not_installed", "message": "Not installed."}}),
+            )
+            return (
+                JSONResponse(answer, status_code=status) if answer else Response(status_code=status)
+            )
 
         @app.post("/internal/apps/heartbeat")
         async def heartbeat(body: dict) -> dict:

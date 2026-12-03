@@ -57,3 +57,6 @@ export interface WindowIn {
   change_ref?: string | null; systems?: { name: string; impact: string }[]; applies_to?: string | null; exceptions?: string | null;
   linked_task_id?: string | null; notes: string;
 }
+
+export interface InviteChoice { account_id: string; calendar_id: string; name: string; account: string }
+export interface InviteCalendarOut { current: { account_id: string; calendar_id: string; name: string } | null; choices: InviteChoice[]; unavailable: string[] }
