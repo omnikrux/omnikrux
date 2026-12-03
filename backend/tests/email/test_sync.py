@@ -138,6 +138,13 @@ async def test_imap_connections_are_kept_per_account(start_email, fake_hub):
             fetches = imap.commands.count("UID FETCH")
             again = await client.get(f"/api/email/threads/acc_i/{(await thread_of(client))}")
             assert again.status_code == 200 and imap.commands.count("UID FETCH") == fetches
+            moved = {**imap.creds(), "imap": {**imap.creds()["imap"], "host": "localhost"}}
+            fake_hub.credentials["acc_i"] = {**password_creds(), **moved}  # edited in Settings
+            sync.accounts.reject("acc_i")  # the lent password is kept a while: as if that ran out
+            await sync.use("acc_i", lambda p: p.set_flags([f"INBOX|{uid}"], flagged=False))
+            kept = [held[0] for (a, _), held in sync._pool.items() if a == "acc_i"]
+            assert all("localhost" in key for key in kept)  # no lane keeps the old connection
+            assert not [k for k in sync.bodies._items if k[0] == "acc_i"]
 
 
 async def test_a_busy_server_is_said_and_retried(start_email, fake_hub):

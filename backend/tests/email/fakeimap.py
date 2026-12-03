@@ -107,6 +107,9 @@ class FakeImap:
         }
         self.caps = {"IMAP4rev1", "UIDPLUS", "IDLE", "MOVE"}
         self.hang = False
+        self.stall: str | None = (
+            None  # a command answered only after a pause, as a slow server does
+        )
         # Yahoo's habits: tagged answers read "OK <COMMAND> completed", and a busy account has
         # its logins refused with the same words as a wrong password
         self.yahoo = False
@@ -187,6 +190,8 @@ class FakeImap:
                 words = tokens(rest)
                 command = words[0].upper()
                 self.commands.append(command if command != "UID" else f"UID {words[1].upper()}")
+                if self.stall == self.commands[-1]:
+                    await asyncio.sleep(0.5)
                 out: list[str] = []
                 done = f"OK {command} completed" if self.yahoo else "OK done"
                 if command == "CAPABILITY":

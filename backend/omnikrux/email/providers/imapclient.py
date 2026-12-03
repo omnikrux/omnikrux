@@ -268,6 +268,19 @@ class ImapConnection:
             if text.startswith(tag + " "):
                 return changed
 
+    def gone(self) -> bool:
+        """Whether the server closed the connection or said BYE while it sat unused: between
+        commands a server sends nothing else. Seen without a round trip."""
+        reader = self._reader
+        # shortcut: reads StreamReader's buffer, the only way to see a BYE without reading it
+        return reader is None or reader.at_eof() or bool(getattr(reader, "_buffer", b""))
+
+    def abort(self) -> None:
+        """Drops the connection at once, without waiting: safe while being cancelled."""
+        if self._writer is not None:
+            self._writer.close()
+            self._writer = None
+
     async def close(self) -> None:
         if self._writer is None:
             return

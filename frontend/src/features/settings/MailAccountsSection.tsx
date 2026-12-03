@@ -40,13 +40,17 @@ const apps = (list: AppRef[]) => list.map(a => a.title).join(" and ");
 
 type Panel = { kind: "picker" } | { kind: "nextcloud"; again?: NextcloudStart } | { kind: "guide"; provider: Provider; notice?: string } | { kind: "password"; mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string; calendarUrl?: string };
 
+const domain = (url?: string) => { try { return url ? new URL(url).hostname.split(".").slice(-2).join(".") : ""; } catch { return ""; } };
+/** Whether a mailbox and a calendar came from one connect to a named provider (the only way one app password saves both). */
+const oneConnect = (mail: Account, cal: Account) => cal.provider === "caldav" && cal.signin === "password"
+  && mail.address.toLowerCase() === cal.address.toLowerCase()
+  && PROVIDERS.some(p => !!p.caldav && p.imap.host === mail.server?.imap?.host && domain(p.caldav) === domain(cal.server?.caldav?.url));
+
 /** One connect with an app password saves a mailbox and its calendar as two hub accounts with one address: they show as one card. */
 export function grouped(list: Account[]): [Account, Account?][] {
-  const key = (a: Account) => a.address.toLowerCase();
-  const calendars = new Map(list.filter(a => a.provider === "caldav" && a.signin === "password").map(a => [key(a), a]));
   const paired = new Set<string>();
   const cards: [Account, Account?][] = list.map(a => {
-    const cal = a.provider === "imap" ? calendars.get(key(a)) : undefined;
+    const cal = a.provider === "imap" ? list.find(b => !paired.has(b.id) && oneConnect(a, b)) : undefined;
     if (cal) paired.add(cal.id);
     return cal ? [a, cal] : [a];
   });
@@ -54,7 +58,7 @@ export function grouped(list: Account[]): [Account, Account?][] {
 }
 const uniq = (list: AppRef[]) => list.filter((a, i) => list.findIndex(b => b.id === a.id) === i);
 
-function RemoveDialog({ accounts, onClose, onRemoved }: { accounts: Account[]; onClose: () => void; onRemoved: (r: { forgotten_by: AppRef[]; unanswered: AppRef[] }) => void }) {
+function RemoveDialog({ accounts, onClose, onRemoved, onChanged }: { accounts: Account[]; onClose: () => void; onRemoved: (r: { forgotten_by: AppRef[]; unanswered: AppRef[] }) => void; onChanged: () => void }) {
   const account = accounts[0];
   const usedBy = uniq(accounts.flatMap(a => a.used_by));
   const id = useId();
@@ -65,10 +69,13 @@ function RemoveDialog({ accounts, onClose, onRemoved }: { accounts: Account[]; o
     setBusy(true); setError(null);
     try {
       const done = [];
-      for (const a of accounts) done.push(await removeAccount(a.id));
+      for (const a of accounts) {
+        try { done.push(await removeAccount(a.id)); }
+        catch (err) { if (!(err instanceof HubError && err.status === 404)) throw err; } // removed by an earlier try
+      }
       onRemoved({ forgotten_by: uniq(done.flatMap(r => r.forgotten_by)), unanswered: uniq(done.flatMap(r => r.unanswered)) });
       onClose();
-    } catch (err) { setError(words(err)); } finally { setBusy(false); }
+    } catch (err) { setError(words(err)); onChanged(); } finally { setBusy(false); }
   }
   return createPortal(<DialogShell provider="hub" busy={busy} onCancel={onClose} first={cancel} labelledBy={`${id}-t`} describedBy={`${id}-b`}>
     <h2 className={c.title} id={`${id}-t`}>Remove {account.address}?</h2>
@@ -100,7 +107,7 @@ function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, focus
 
   async function rename(e: React.FormEvent) {
     e.preventDefault();
-    try { for (const a of both) await renameAccount(a.id, name.trim()); setRenaming(false); setError(null); onRenamed(); } catch (err) { setError(words(err)); }
+    try { for (const a of both) await renameAccount(a.id, name.trim()); setRenaming(false); setError(null); onRenamed(); } catch (err) { setError(words(err)); onRenamed(); }
   }
   return <li className={s.card} ref={ref} tabIndex={-1} data-state={account.state} data-account={account.id} aria-label={`${account.name}, ${account.address}`}>
     <div className={s.top}>
@@ -253,6 +260,6 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     {panel?.kind === "password" && <Drawer title={panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
       <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} calendarUrl={panel.calendarUrl} onSaved={() => void refresh()} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
-    {removing && <RemoveDialog accounts={removing} onClose={() => setRemoving(null)} onRemoved={r => { setOutcome(r); void refresh(); }} />}
+    {removing && <RemoveDialog accounts={removing} onClose={() => setRemoving(null)} onChanged={() => void refresh()} onRemoved={r => { setOutcome(r); void refresh(); }} />}
   </section>;
 }

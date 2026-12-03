@@ -185,6 +185,21 @@ async def test_one_connection_is_kept_and_reopened_when_dropped(imap):
     imap.provider._conn.used -= 120  # quiet for two minutes: checked with NOOP first
     await imap.provider.raw(f"INBOX|{uid}")
     assert imap.logins == 2
+    imap.drop_all()  # closed after a few seconds: seen without a NOOP, never a failed click
+    await asyncio.sleep(0.05)
+    await imap.provider.set_flags([f"INBOX|{uid}"], flagged=True)
+    assert imap.logins == 3 and "NOOP" not in imap.commands[-4:]
+
+
+async def test_a_cancelled_command_does_not_leave_its_answer_for_the_next(imap):
+    first, second = imap.add(raw=mail("one")), imap.add(raw=mail("two"))
+    await folders(imap)
+    imap.stall = "UID FETCH"
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(imap.provider.raw(f"INBOX|{first}"), 0.2)
+    imap.stall = None
+    assert b"Subject: two" in await imap.provider.raw(f"INBOX|{second}")
+    assert imap.logins == 2  # the half answered connection was dropped, not reused
 
 
 class Clock:

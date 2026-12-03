@@ -158,17 +158,22 @@ class Sync:
             self._gates[account_id] = held
         return held[1]
 
-    def _provider(self, account_id: str, lane: str, creds: dict, **extra) -> tuple[object, bool]:
+    def _provider(
+        self, account_id: str, lane: str, creds: dict, generation: int, **extra
+    ) -> tuple[object, bool]:
         """The provider for one call and whether the caller closes it after: IMAP connections
         are kept per lane while the credentials stay the same, other providers are per call."""
-        if creds.get("provider") != "imap":
+        if creds.get("provider") != "imap" or self._generation.get(account_id, 0) != generation:
+            # not IMAP, or the account was removed while its credentials were fetched
             return provider_for(creds, self.endpoints, self._http, **extra), True
         key = _key(creds)
         held = self._pool.get((account_id, lane))
         if held and held[0] == key:
             return held[1], False
-        if held:
-            self._spawn(held[1].close())
+        if held:  # new password or server: every kept connection and cached body is stale
+            self.bodies.forget(account_id)
+            for old in [k for k, (k2, _) in self._pool.items() if k[0] == account_id and k2 != key]:
+                self._spawn(self._pool.pop(old)[1].close())
         provider = provider_for(creds, self.endpoints, self._http)
         provider.gate = self._gate(account_id, key, creds["imap"]["host"])
         self._pool[(account_id, lane)] = (key, provider)
@@ -258,7 +263,7 @@ class Sync:
         self._alive(account_id, generation)
         for attempt in (1, 2):
             creds = await self.accounts.creds(account_id, "mail.read")
-            provider, owned = self._provider(account_id, "sync", creds)
+            provider, owned = self._provider(account_id, "sync", creds, generation)
             try:
                 folders = await provider.folders()
                 self._alive(account_id, generation)
@@ -321,6 +326,7 @@ class Sync:
                 await cache.apply(session, account_id, folder.folder_id, changes, self.now())
             cursor = changes.cursor
             if changes.reset:
+                self.bodies.forget(account_id)  # UIDs now name other messages
                 known = {}
             if not changes.more:
                 break
@@ -328,6 +334,7 @@ class Sync:
     async def use(self, account_id: str, work, need="mail.read", lane="user"):
         """Run `work(provider)` with a provider for the account; one retry with a fresh token
         when an OAuth token is refused."""
+        generation = self._generation.get(account_id, 0)
         for attempt in (1, 2):
             creds = await self.accounts.creds(account_id, need)
             calendar_token = None
@@ -335,7 +342,9 @@ class Sync:
                 # Google lends a separate token per service: mail for the adapter, this for events
                 calendar_token = creds["access_token"]
                 creds = await self.accounts.creds(account_id, "mail.read")
-            provider, owned = self._provider(account_id, lane, creds, calendar_token=calendar_token)
+            provider, owned = self._provider(
+                account_id, lane, creds, generation, calendar_token=calendar_token
+            )
             try:
                 return await work(provider)
             except ProviderError as error:

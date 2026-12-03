@@ -255,6 +255,8 @@ class ImapProvider:
     @asynccontextmanager
     async def _locked(self):
         async with self._lock:
+            if self._conn is not None and self._conn.gone():  # Yahoo closes quiet ones early
+                await self._reset()
             if self._conn is not None and time.monotonic() - self._conn.used > CHECK_AFTER:
                 try:  # a kept connection the server may have dropped while it sat unused
                     await self._conn.run("NOOP")
@@ -274,6 +276,13 @@ class ImapProvider:
                         "unreachable", tlspin.CHANGED if changed else None
                     ) from None
                 raise ProviderError("rejected") from None
+            except ProviderError:
+                raise
+            except BaseException:  # cancelled mid command: its answer may still be unread
+                conn, self._conn = self._conn, None
+                if conn is not None:
+                    conn.abort()
+                raise
 
     async def _select(self, conn: ImapConnection, name: str) -> tuple[int, int]:
         conn.selected = None
@@ -374,6 +383,8 @@ class ImapProvider:
             await self._enter(conn, folder)
             answers, _ = await conn.run("UID", "FETCH", str(uid), "(BODY.PEEK[])")
         for item in fetch_items(answers):
+            if str(item.get("UID", "")) != str(uid):  # a leftover answer for another message
+                continue
             body = next((v for k, v in item.items() if k.startswith("BODY[")), None)
             if isinstance(body, bytes):
                 return body

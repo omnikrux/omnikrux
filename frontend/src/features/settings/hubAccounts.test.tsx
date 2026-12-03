@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AddressSection } from "./AddressSection";
-import { leave, MailAccountsSection } from "./MailAccountsSection";
+import { grouped, leave, MailAccountsSection } from "./MailAccountsSection";
 import type { Account, OauthClient } from "./api/hubAccounts";
 import { calls, fakeHub, refusal } from "../../test/fakeHub";
 
@@ -284,4 +284,15 @@ it("a mailbox and its calendar saved with one app password are one card: rename,
   expect((await screen.findByText(/Email and Calendar dropped its data/)).textContent).toBeTruthy();
   expect(calls(f, "DELETE /accounts/acc_m")).toHaveLength(1);
   expect(calls(f, "DELETE /accounts/acc_c")).toHaveLength(1);
+});
+
+it("only a mailbox and calendar from one named provider connect are paired, never a calendar added by hand", () => {
+  const imap = { host: "imap.mail.yahoo.com", port: 993, security: "tls" as const };
+  const mail = account({ id: "m", provider: "imap", address: "ana@yahoo.com", signin: "password", server: { username: "ana@yahoo.com", imap } });
+  const own = account({ id: "c", provider: "caldav", address: "ana@yahoo.com", signin: "password", server: { username: "ana@yahoo.com", caldav: { url: "https://caldav.calendar.yahoo.com/dav/ana" } } });
+  const hand = account({ id: "h", provider: "caldav", address: "ana@yahoo.com", signin: "password", server: { username: "ana", caldav: { url: "https://dav.example.org" } } });
+  expect(grouped([mail, hand]).map(g => g.map(a => a?.id))).toEqual([["m"], ["h"]]);
+  expect(grouped([hand, mail, own]).map(g => g.map(a => a?.id))).toEqual([["h"], ["m", "c"]]);
+  const elsewhere = { ...mail, server: { username: "ana", imap: { ...imap, host: "mail.example.org" } } };
+  expect(grouped([elsewhere, own])).toHaveLength(2);
 });

@@ -27,7 +27,9 @@ def bind() -> socket.socket:
 
 @asynccontextmanager
 async def serving(app: FastAPI, sockets: list[socket.socket]):
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
+    server = uvicorn.Server(
+        uvicorn.Config(app, log_level="warning", lifespan="on", log_config=None)
+    )
     task = asyncio.create_task(server.serve(sockets=sockets))
     while not server.started:
         if task.done():
