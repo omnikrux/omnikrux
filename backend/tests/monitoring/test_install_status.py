@@ -162,8 +162,10 @@ async def test_update_available_after_a_chart_bump(installed_cluster, monitoring
     record = await installs.get(cluster)
     older = {**record.charts, "loki": "6.0.0"}
     await installs.begin(
-        cluster, NS, record.components, record.settings, older, job_id="old", project_id=None
+        cluster, NS, record.components, record.settings, job_id="old", project_id=None
     )
+    for chart, version in older.items():
+        await installs.set_chart(cluster, chart, version)
     await installs.finish(cluster, "installed", "done", job_id="old")
     install = (await _status(http, cluster))["install"]
     assert install["update_available"] is True
@@ -200,9 +202,7 @@ async def test_settings_round_trip(monitoring_app, kube_cluster, fake_helm):
     http, app = monitoring_app
     installs = app.state.monitoring.installs
     settings = InstallSettings(namespace="observe", retention_days=3, persist=False)
-    await installs.begin(
-        kube_cluster, "observe", ("logs",), settings, {}, job_id="j", project_id=None
-    )
+    await installs.begin(kube_cluster, "observe", ("logs",), settings, job_id="j", project_id=None)
     await installs.finish(kube_cluster, "failed", "Helm said no.", job_id="j")
     install = (await _status(http, kube_cluster))["install"]
     assert (install["state"], install["message"]) == ("failed", "Helm said no.")
@@ -225,3 +225,26 @@ async def test_status_names_a_cluster_that_cant_be_reached(
     out = await _status(http, installed_cluster.cluster_id)
     assert out["problem"] == source_messages.CLUSTER_UNREACHABLE.format(cluster=name)
     assert "Errno" not in out["problem"] and "192.168.65.254" not in out["problem"]
+
+
+async def test_only_the_newest_revision_of_each_release_is_downloaded(
+    installed_cluster, monitoring_app, fake_api
+):
+    from tests.fakekube import helm_release_secret
+
+    http, _ = monitoring_app
+    for release, chart in (
+        ("omnikrux-metrics", "kube-prometheus-stack"),
+        ("omnikrux-loki", "loki"),
+        ("omnikrux-alloy", "alloy"),
+    ):
+        for rev in range(1, 11):
+            secret = helm_release_secret(
+                NS, release, rev, "deployed", chart=chart, version=CHARTS[chart].version
+            )
+            fake_api.objects["secrets"][(NS, secret["metadata"]["name"])] = secret
+    fake_api.requests.clear()
+    install = (await _status(http, installed_cluster.cluster_id))["install"]
+    reads = [p for m, p, _ in fake_api.requests if m == "GET" and "/secrets/sh.helm.release" in p]
+    assert sorted(p.rsplit(".", 1)[-1] for p in reads) == ["v10", "v10", "v10"]
+    assert install["state"] == "installed"

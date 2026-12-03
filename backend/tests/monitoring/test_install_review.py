@@ -395,10 +395,11 @@ async def _record(app, cluster_id: str, **over) -> None:
         args["namespace"],
         args["components"],
         args["settings"],
-        args["charts"],
         job_id="job-1",
         project_id=None,
     )
+    for chart, version in args["charts"].items():
+        await installs.set_chart(cluster_id, chart, version)
     if over.get("state", "installed") != "installing":
         await installs.finish(cluster_id, over.get("state", "installed"), None)
 

@@ -43,6 +43,7 @@ from omnikrux.monitoring.install.kubeconfig import (
     helm_kubeconfig,
     secrets_and_hosts,
 )
+from omnikrux.monitoring.install.pins import CHARTS
 from omnikrux.monitoring.install.settings import COMPONENT_ORDER, InstallSettings, Resources
 from omnikrux.monitoring.install.store import INTERRUPTED
 from omnikrux.monitoring.install.values import RELEASES, ReleaseSpec, values_for
@@ -476,6 +477,7 @@ async def _steps(
             chart=tools.charts[spec.chart],
             values=values,
         )
+        await services.installs.set_chart(cluster.id, spec.chart, CHARTS[spec.chart].version)
         job.done += 1
 
     # 4. Every workload ready (Helm never waits).

@@ -152,7 +152,6 @@ class InstallStore:
         namespace: str,
         components: Sequence[Component],
         settings: InstallSettings,
-        charts: Mapping[str, str],
         *,
         job_id: str,
         project_id: str | None,
@@ -172,7 +171,8 @@ class InstallStore:
             row.namespace = namespace
             row.components = json.dumps(list(components))
             row.settings = settings_json(settings)
-            row.charts = json.dumps(dict(charts), sort_keys=True)
+            if row.charts is None:
+                row.charts = "{}"  # versions are recorded as each chart installs (set_chart)
             row.state = "installing"
             row.message = None
             row.job_id = job_id
@@ -180,6 +180,14 @@ class InstallStore:
             row.updated_at = moment
             await session.flush()
             return _record(row)
+
+    async def set_chart(self, cluster_id: str, chart: str, version: str) -> None:
+        """Record that `chart` was installed at `version` (after Helm said yes, so a failed
+        upgrade never claims the new version)."""
+        async with self._sessionmaker.begin() as session:
+            await lock_first(session)
+            row = await _existing(session, cluster_id)
+            row.charts = json.dumps({**json.loads(row.charts), chart: version}, sort_keys=True)
 
     async def finish(
         self,

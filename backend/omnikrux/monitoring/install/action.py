@@ -413,7 +413,6 @@ class InstallAction:
                 namespace,
                 components,
                 settings_from_dict(state["settings"]),
-                {r.chart: CHARTS[r.chart].version for r in specs},
                 job_id=pending,
                 project_id=state.get("project_id"),
             )
