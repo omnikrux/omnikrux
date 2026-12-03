@@ -9,7 +9,8 @@ interface AuditSize { records: number; bytes: number; keep_days: number }
 /** How much the audit log holds and how long it keeps finished records (0: for ever). */
 export function AuditLogSection() {
   const size = useQuery({ queryKey: ["audit-size"], queryFn: () => getJson<AuditSize>("/api/audit/size") });
-  const data = size.data;
+  // An answer of another shape (an older hub) shows nothing rather than breaking Settings.
+  const data = typeof size.data?.records === "number" ? size.data : undefined;
 
   return <section className={settings.section} id="audit-log" aria-labelledby="audit-log-heading">
     <div className={settings.sh}><h2 id="audit-log-heading">Audit log</h2></div>
