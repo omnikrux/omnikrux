@@ -24,15 +24,16 @@ export function zonedParts(at: Date, zone: string): Parts {
   return { y: +get.year, m: +get.month, d: +get.day, h: +get.hour % 24, min: +get.minute, weekday: WEEKDAYS.indexOf(get.weekday) + 1 };
 }
 
-/** The instant a wall-clock time has in a zone (a skipped hour moves forward, a repeated hour takes the first). */
+/** Milliseconds a zone's wall clock is ahead of UTC at an instant. */
+const offsetAt = (t: number, zone: string) => { const p = zonedParts(new Date(t), zone); return Date.UTC(p.y, p.m - 1, p.d, p.h, p.min) - t; };
+
+/** The instant a wall-clock time has in a zone: a repeated hour takes the first time round, a skipped hour moves forward. */
 export function fromZoned(y: number, m: number, d: number, h: number, min: number, zone: string): Date {
   const wall = Date.UTC(y, m - 1, d, h, min);
-  let guess = wall;
-  for (let i = 0; i < 2; i++) {
-    const p = zonedParts(new Date(guess), zone);
-    guess += wall - Date.UTC(p.y, p.m - 1, p.d, p.h, p.min);
-  }
-  return new Date(guess);
+  // A day either side holds the offsets that can apply (the clock changes at most once in between).
+  const before = offsetAt(wall - 86_400_000, zone), after = offsetAt(wall + 86_400_000, zone);
+  const hits = [wall - before, wall - after].filter(t => offsetAt(t, zone) === wall - t);
+  return new Date(hits.length ? Math.min(...hits) : wall - before);
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -190,7 +191,11 @@ export function shiftedTimes(e: { start: string; end: string; all_day: boolean }
     if (end.getTime() - start.getTime() < MIN_MINUTES * 60000) end = new Date(start.getTime() + MIN_MINUTES * 60000);
     return { start: z(start), end: z(end) };
   }
-  return { start: z(moveBy(e.start, days, minutes, zone)), end: z(moveBy(e.end, days, minutes, zone)) };
+  const start = moveBy(e.start, days, minutes, zone);
+  let end = moveBy(e.end, days, minutes, zone);
+  // Both ends can land on the same instant across a clock change: keep the length it had.
+  if (end <= start) end = new Date(start.getTime() + new Date(e.end).getTime() - new Date(e.start).getTime());
+  return { start: z(start), end: z(end) };
 }
 
 /** Events land on the clock's :00 and :30. */

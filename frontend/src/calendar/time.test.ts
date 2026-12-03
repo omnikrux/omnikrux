@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventOut } from "./api/types";
-import { agoText, isStale, layoutLanes, monthGrid, nextSlot, onCallAt, onCallOnDay, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapStep, weekStart } from "./time";
+import { agoText, fromZoned, isStale, layoutLanes, monthGrid, nextSlot, onCallAt, onCallOnDay, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapStep, weekStart } from "./time";
 
 const base = { key: "a/b/c", calendar: "a/b", id: "c", series_id: null, title: "x", description: null };
 const allDay = (start: string, end: string): EventOut => ({ ...base, start, end, all_day: true });
@@ -88,5 +88,28 @@ describe("layoutLanes", () => {
   });
   it("counts a short block by the height it is drawn with", () => {
     expect(layoutLanes([{ top: 0, height: 10 }, { top: 20, height: 10 }])).toEqual([{ lane: 0, lanes: 2 }, { lane: 1, lanes: 2 }]);
+  });
+});
+
+describe("clock changes", () => {
+  it("takes the first time round for a time in the repeated hour, in any zone", () => {
+    expect(fromZoned(2026, 10, 25, 2, 30, "Europe/Berlin").toISOString()).toBe("2026-10-25T00:30:00.000Z");
+    expect(fromZoned(2026, 11, 1, 1, 30, "America/New_York").toISOString()).toBe("2026-11-01T05:30:00.000Z");
+    expect(fromZoned(2026, 10, 25, 3, 0, "Europe/Berlin").toISOString()).toBe("2026-10-25T02:00:00.000Z");
+  });
+  it("moves a time in a skipped hour forward and keeps ordinary times as they were", () => {
+    expect(fromZoned(2026, 3, 29, 2, 30, "Europe/Berlin").toISOString()).toBe("2026-03-29T01:30:00.000Z");
+    expect(fromZoned(2026, 12, 3, 9, 15, "Europe/Berlin").toISOString()).toBe("2026-12-03T08:15:00.000Z");
+    expect(fromZoned(2026, 7, 3, 9, 15, "America/New_York").toISOString()).toBe("2026-07-03T13:15:00.000Z");
+  });
+  it("never gives a moved event a zero length across a clock change", () => {
+    // 02:30 summer time to 02:30 winter time in Berlin: the same wall clock at both ends.
+    const e = { start: "2026-10-25T00:30:00Z", end: "2026-10-25T01:30:00Z", all_day: false };
+    for (const [days, minutes] of [[0, 0], [0, 30], [0, -30], [1, 0], [-1, 0]]) {
+      const t = shiftedTimes(e, days, minutes, false, "Europe/Berlin");
+      expect(new Date(t.end).getTime()).toBeGreaterThan(new Date(t.start).getTime());
+    }
+    const same = shiftedTimes(e, 0, 30, false, "Europe/Berlin");
+    expect(new Date(same.end).getTime() - new Date(same.start).getTime()).toBe(3600_000);
   });
 });

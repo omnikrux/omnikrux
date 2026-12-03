@@ -51,7 +51,8 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
   const reminder = picked !== undefined ? picked : reminderIn(stored.data);
 
   const startAt = freeze ? null : start ? utc(start, zone) : null;
-  const then = startAt ? onCallAt(rota, new Date(startAt)) : f ? onCallAt(rota, fromZoned(...(f.start_date.split("-").map(Number) as [number, number, number]), 12, 0, zone)) : null;
+  // A freeze is a run of days: whoever is on call at noon of the first day typed in the form.
+  const then = startAt ? onCallAt(rota, new Date(startAt)) : freeze && /^\d{4}-\d\d-\d\d$/.test(start) ? onCallAt(rota, fromZoned(...(start.split("-").map(Number) as [number, number, number]), 12, 0, zone)) : null;
   const setSystem = (i: number, patch: Partial<{ name: string; impact: string }>) => setSystems(s => s.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
   const run = async (work: () => Promise<WindowOut | void>, withReminder = false) => {

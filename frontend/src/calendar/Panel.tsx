@@ -30,6 +30,8 @@ interface Props {
   onEdit?(): void;
   /** True when something the form does not see (a list of steps) differs from what was saved. */
   dirty?: boolean;
+  /** True while a save is in flight: Close and Escape wait, so the save cannot close a later panel. */
+  busy?: boolean;
   error?: FormError | null;
   footer: ReactNode;
   children: ReactNode;
@@ -39,7 +41,7 @@ interface Props {
  * The side panel every Calendar form shares: focus moves to the first field and comes back to the
  * opener on close, Escape closes (asking first when there are unsaved changes), Enter saves.
  */
-export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, error, footer, children }: Props) {
+export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, busy, error, footer, children }: Props) {
   const root = useRef<HTMLElement>(null);
   const [touched, setTouched] = useState(false);
   const [discard, setDiscard] = useState(false);
@@ -54,7 +56,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
     };
   }, []);
 
-  const close = () => { if (touched || dirty) setDiscard(true); else onClose(); };
+  const close = () => { if (busy) return; if (touched || dirty) setDiscard(true); else onClose(); };
   const keys = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
     e.stopPropagation();
@@ -69,7 +71,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
     <aside ref={root} className={styles.panel} role="dialog" aria-label={label} tabIndex={-1} onKeyDown={keys}>
       <div className={styles.panelHead}>
         <h2>{title}</h2>
-        <button type="button" className={`${styles.btn} ${styles.btnGhost}`} onClick={close}>Close</button>
+        <button type="button" className={`${styles.btn} ${styles.btnGhost}`} disabled={busy} onClick={close}>Close</button>
       </div>
       <form className={styles.panelForm} noValidate onSubmit={submit}
         onChange={() => { setTouched(true); onEdit?.(); }}

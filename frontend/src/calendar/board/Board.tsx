@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { failure } from "../../api/http";
 import { moveTask } from "../api/client";
+import { useOlderDone } from "../api/hooks";
 import type { Column, TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
 
@@ -10,11 +11,15 @@ const dueText = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString
 
 interface Props { tasks: TaskOut[]; today: string; shifted?: boolean; onOpen(t: TaskOut): void; onNew(column?: Column): void; onMoved(): void }
 
-export default function Board({ tasks, today, shifted, onOpen, onNew, onMoved }: Props) {
+export default function Board({ tasks: recent, today, shifted, onOpen, onNew, onMoved }: Props) {
   const [toast, setToast] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [over, setOver] = useState<Column | null>(null);
   const [label, setLabel] = useState<string | null>(null);
+  // The board keeps open tasks and done ones of the last 30 days; older done ones come only when asked for.
+  const [older, setOlder] = useState(false);
+  const olderTasks = useOlderDone(older);
+  const tasks = older ? [...recent, ...(olderTasks.data?.tasks ?? [])] : recent;
   const dragged = useRef<TaskOut | null>(null);
   const root = useRef<HTMLDivElement>(null);
   // A moved card is a new element in another column: give the focus to the same arrow on it, so keyboard moves can go on.
@@ -44,19 +49,21 @@ export default function Board({ tasks, today, shifted, onOpen, onNew, onMoved }:
   };
 
   const labels = [...new Set(tasks.map(t => t.label).filter((l): l is string => !!l))].sort();
-  const shown = label ? tasks.filter(t => t.label === label) : tasks;
+  // A label no task has any more (relabelled or deleted) must not keep the board empty.
+  const active = label !== null && labels.includes(label) ? label : null;
+  const shown = active ? tasks.filter(t => t.label === active) : tasks;
 
   return (
     <div ref={root} className={styles.week} data-shift={shifted ? "true" : undefined}>
       <div className={styles.toolbar}>
         {labels.length > 0 && (
           <div className={styles.chips} style={{ marginLeft: 0 }} role="group" aria-label="Filter by label">
-            {labels.map(l => <button key={l} type="button" className={styles.chip} aria-pressed={label === l} onClick={() => setLabel(label === l ? null : l)}>{l}</button>)}
+            {labels.map(l => <button key={l} type="button" className={styles.chip} aria-pressed={active === l} onClick={() => setLabel(active === l ? null : l)}>{l}</button>)}
           </div>
         )}
         <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.push}`} onClick={() => onNew()}>New task</button>
       </div>
-      {problem && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{problem}</p>}
+      {(problem || olderTasks.isError) && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{problem ?? failure(olderTasks.error)}</p>}
       <div className={styles.board} style={shifted ? { paddingRight: 500 } : undefined}>
         {COLUMNS.map(([key, title], index) => {
           const cards = shown.filter(t => t.column === key).sort((a, b) => a.position - b.position);
@@ -101,12 +108,17 @@ export default function Board({ tasks, today, shifted, onOpen, onNew, onMoved }:
                   );
                 })}
               </div>
+              {key === "done" && (older
+                ? olderTasks.isPending ? <span className={styles.hint} style={{ padding: "0 6px" }}>Loading older tasks...</span>
+                  : olderTasks.data?.tasks.length === 0 ? <span className={styles.hint} style={{ padding: "0 6px" }}>No older done tasks.</span> : null
+                : <button type="button" className={styles.addt} onClick={() => setOlder(true)}>Show older</button>)}
               <button type="button" className={styles.addt} aria-label={`Add task to ${title}`} onClick={() => onNew(key)}>+ Add task</button>
             </section>
           );
         })}
       </div>
-      {toast && <div role="status" className={styles.notice}>{toast}</div>}
+      {/* Always in the page, so a screen reader announces the text when it changes. */}
+      <div role="status" className={toast ? styles.notice : undefined}>{toast}</div>
     </div>
   );
 }

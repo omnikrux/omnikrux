@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import styles from "../Calendar.module.css";
+import { longDay } from "../time";
 import { dayItems, EventChip, onCallLine, TaskChip, WindowChip, weekdayIndex, type ViewData } from "./items";
 
 const NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -13,7 +14,10 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
     <>
     <div className={styles.monthHead} aria-hidden="true">{NAMES.map(n => <span key={n}>{n}</span>)}</div>
     <div className={styles.month} role="grid" aria-label="Month">
-      {grid.map((day, i) => {
+      {Array.from({ length: grid.length / 7 }, (_, w) => (
+        <div key={grid[w * 7]} role="row" style={{ display: "contents" }}>
+      {grid.slice(w * 7, w * 7 + 7).map((day, j) => {
+        const i = w * 7 + j;
         const it = dayItems(d, day);
         const who = onCallLine(d, day);
         // The name sits on the first day of a run, or on Monday when the run continues from the week before.
@@ -26,7 +30,7 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
           ...it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed keys="days" drag />),
         ];
         return (
-          <div key={day} className={styles.monthCell} data-out={!day.startsWith(month)} data-today={day === d.today} data-weekend={weekdayIndex(day) > 4 || undefined} data-over={over === day || undefined} role="gridcell"
+          <div key={day} className={styles.monthCell} data-out={!day.startsWith(month)} data-today={day === d.today} data-weekend={weekdayIndex(day) > 4 || undefined} data-over={over === day || undefined} role="gridcell" aria-label={longDay(day)}
             onDragStart={e => {
               const key = (e.target as HTMLElement).closest("[data-ekey]")?.getAttribute("data-ekey");
               if (!key) return;
@@ -46,13 +50,15 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
               const days = h ? between(h.from, day) : 0;
               if (event && days) d.onShift?.(event, days, 0, false);
             }}>
-            <button type="button" className={styles.monthNum} onClick={() => d.onPickDay?.(day)} aria-label={`Open ${day}`}>{Number(day.slice(8))}</button>
+            <button type="button" className={styles.monthNum} onClick={() => d.onPickDay?.(day)} aria-label={`Open ${longDay(day)}`}>{Number(day.slice(8))}</button>
             {who && <div className={`${styles.band} ${who.includes(", then ") ? styles.bandCover : styles.bandOn}`} title={`On call: ${who}`}>{starts ? who : " "}</div>}
             {nodes.slice(0, 3)}
             {nodes.length > 3 && <button type="button" className={styles.more} onClick={() => d.onPickDay?.(day)}>{nodes.length - 3} more</button>}
           </div>
         );
       })}
+        </div>
+      ))}
     </div>
     </>
   );

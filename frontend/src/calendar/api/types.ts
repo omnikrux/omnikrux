@@ -8,6 +8,8 @@ export interface CalendarOut {
 export interface EventOut {
   key: string; calendar: string; id: string; series_id: string | null; title: string;
   start: string; end: string; all_day: boolean; description: string | null; status?: "declined" | "cancelled" | null;
+  /** The provider's version of the event; sent back with an edit so a change made elsewhere is not overwritten. */
+  etag?: string | null;
 }
 export interface EventsOut { calendars: CalendarOut[]; events: EventOut[]; syncing?: boolean }
 export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
@@ -25,8 +27,10 @@ export interface ReminderIn { when: ReminderWhen; time: string | null; at: strin
 export interface TaskOut {
   id: string; title: string; column: Column; position: number; due_date: string | null; label: string | null; notes: string;
   steps: Step[]; checklist: { id: string } | null; reminder: ReminderOut | null;
+  /** Changes with every edit or move; sent back on save so a task changed elsewhere is not overwritten. */
+  version: number;
 }
-export interface TaskIn { title: string; column: Column; due_date: string | null; label: string | null; notes: string; steps: Step[] }
+export interface TaskIn { title: string; column: Column; due_date: string | null; label: string | null; notes: string; steps: Step[]; version?: number }
 export interface TasksOut { tasks: TaskOut[]; labels: string[] }
 
 export interface FreezeOut { id: string; kind: "freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string | null; exceptions: string | null }
