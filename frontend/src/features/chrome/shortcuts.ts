@@ -255,21 +255,33 @@ const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs"
 
 /**
  * The "?" sheet: every group, each with its shortcuts; `kindKey` narrows the row keys to that kind's.
+ * Email, Calendar, Audit and Settings list only the app switch and "?". `installed`: the app ids this hub runs.
  * The Monitoring, Dashboards, Explore and Alerts groups are there only while Monitoring is shown (`app`).
  * Monitoring has no table, kinds or palette: its sheet leaves out the Table group and those rows
  * ("/" and Ctrl K are its Find), and lists Alt+Down (into the logs) under Anywhere.
  */
-export function allGroups(kindKey?: string, app?: AppId): ShortcutGroup[] {
+export function allGroups(kindKey?: string, app?: AppId, installed?: readonly string[]): ShortcutGroup[] {
   const monitoring = app === "monitoring";
-  const scopes: Shortcut["scope"][] = monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
-  const shown = (s: Shortcut, scope: Shortcut["scope"]) => monitoring
-    ? (s.scope === scope || (scope === "global" && s.id === "enterLogs")) && !["moveKind", "kinds", "palette", "filter"].includes(s.id)
-    : s.scope === scope;
+  // Email, Calendar, Audit and Settings have no table keys: only the app switch and "?" work there.
+  const plain = app === "email" || app === "calendar" || app === "audit" || app === "settings";
+  const scopes: Shortcut["scope"][] = plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
+  const shown = (s: Shortcut, scope: Shortcut["scope"]) => plain
+    ? s.scope === scope && (s.id === "apps" || s.id === "help")
+    : monitoring
+      ? (s.scope === scope || (scope === "global" && s.id === "enterLogs")) && !["moveKind", "kinds", "palette", "filter"].includes(s.id)
+      : s.scope === scope;
+  // An app this hub does not run has no key to list.
+  const label = (s: Shortcut) => s.id === "apps" && installed
+    ? { ...s, label: `Switch app (${APPS.filter((a) => !HUB_RUN.has(a.id) || installed.includes(a.id)).map((a) => `${a.label} ${a.key}`).join(", ")})` }
+    : s;
   return scopes.map((scope) => [
     GROUP_TITLES[scope],
-    SHORTCUTS.filter((s) => shown(s, scope) && (kindKey === undefined || appliesTo(s, kindKey))),
+    SHORTCUTS.filter((s) => shown(s, scope) && (kindKey === undefined || appliesTo(s, kindKey))).map(label),
   ]);
 }
+
+/** The apps the hub may or may not run (Audit and Settings are the hub's own). */
+const HUB_RUN = new Set<AppId>(["kubernetes", "monitoring", "email", "calendar"]);
 
 /** Every group with every shortcut, whatever the kind. */
 export const ALL_GROUPS: readonly ShortcutGroup[] = allGroups();

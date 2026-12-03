@@ -306,3 +306,9 @@ it("only a mailbox and calendar from one named provider connect are paired, neve
   const elsewhere = { ...mail, server: { username: "ana", imap: { ...imap, host: "mail.example.org" } } };
   expect(grouped([elsewhere, own])).toHaveLength(2);
 });
+
+it("a 422 from a hub account route is put in words, like the other API calls", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({ detail: [{ loc: ["body", "host"], msg: "Field required" }] }), { status: 422 }))));
+  const { getAccounts } = await import("./api/hubAccounts");
+  await expect(getAccounts()).rejects.toThrow("The console's server refused the request: host: Field required.");
+});

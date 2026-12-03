@@ -2,14 +2,16 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
-// Four builds: dist/hub (the shell), dist/kubernetes, dist/monitoring, dist/calendar. The graphs are kept out of dist
+// Five builds: dist/hub (the shell), dist/kubernetes, dist/monitoring, dist/email, dist/calendar. The graphs are kept out of dist
 // (everything in dist is served). Run from the frontend folder after `node scripts/build.mjs`.
 const BUDGET = 545000;
 const APPS = ["kubernetes", "monitoring", "email", "calendar"];
 const START_APP = "kubernetes";
 const graphs = {};
 for (const build of ["hub", ...APPS]) {
-  graphs[build] = new Map(JSON.parse(readFileSync(`node_modules/.cache/omnikrux/startup-graph-${build}.json`, "utf8"))
+  const graphFile = `node_modules/.cache/omnikrux/startup-graph-${build}.json`;
+  if (!existsSync(graphFile)) throw new Error(`Build ${build} did not write its graph (${graphFile}), run the build first`);
+  graphs[build] = new Map(JSON.parse(readFileSync(graphFile, "utf8"))
     .chunks.map(chunk => [chunk.file, chunk]));
   if (existsSync(join("dist", build, ".vite"))) throw new Error(`Build metadata in dist/${build}/.vite would be served with the app`);
 }

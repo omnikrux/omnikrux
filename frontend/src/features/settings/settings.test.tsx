@@ -65,6 +65,16 @@ it("settings adds, removes and reorders pinned kinds", () => {
   expect(screen.queryByRole("option",{name:"Certificates"})).toBeNull();
 });
 
+it("at 40 pins the add field says why it is disabled", () => {
+  savePinned(localStorage, Array.from({ length: 40 }, (_, i) => `kind-${i}`));
+  resetPinnedKinds();
+  render(<SettingsView tab="kubernetes" kinds={KINDS.kinds}/>);
+  const add = screen.getByRole("combobox", { name: "Add a kind" });
+  expect(add.hasAttribute("disabled")).toBe(true);
+  const note = document.getElementById(add.getAttribute("aria-describedby")!)!;
+  expect(note.textContent).toBe("Limit of 40 pins reached, remove one to add another.");
+});
+
 it("a lifted row opens a gap where it will land and saves once on drop", () => {
   savePinned(localStorage, ["pods", "deployments.apps", "services", "secrets"]);
   const save = vi.spyOn(Storage.prototype, "setItem");
@@ -960,6 +970,22 @@ it("import kubeconfig shows the server's conflict message", async () => {
   await user.click(screen.getByText("Add from a kubeconfig"));
   expect((screen.getByRole("textbox", { name: /paste|kubeconfig/i }) as HTMLTextAreaElement).value).toBe("");
   expect(screen.queryByText(detail)).toBeNull();
+});
+
+it("an import that finishes after its panel was closed leaves no Added line behind", async () => {
+  let finish!: (r: Response) => void;
+  serve({ write: () => new Promise<Response>(resolve => { finish = resolve; }) });
+  show();
+  const user = userEvent.setup();
+  await user.click(await screen.findByText("Add from a kubeconfig"));
+  await user.click(await screen.findByRole("textbox", { name: /paste|kubeconfig/i }));
+  await user.paste("apiVersion: v1\nkind: Config\n");
+  await user.click(screen.getByRole("button", { name: "Import kubeconfig" }));
+  await user.click(screen.getByText("Add from a kubeconfig")); // close while it runs
+  await act(async () => { finish(json([fileCluster])); });
+  await user.click(screen.getByText("Add from a kubeconfig")); // reopen
+  expect(screen.queryByText(/^Added /)).toBeNull();
+  expect(screen.getByRole("button", { name: "Import kubeconfig" }).hasAttribute("disabled")).toBe(true); // nothing pasted: not stuck busy
 });
 
 it.each([

@@ -22,7 +22,7 @@ export class HttpError extends Error {
  * FastAPI's request-validation answer (a 422 whose `detail` is a list of `{loc, msg}`) in words:
  * "key: Field required; extra: Extra inputs are not permitted". Undefined when nothing is usable.
  */
-function validationWords(detail: unknown): string | undefined {
+export function validationWords(detail: unknown): string | undefined {
   if (!Array.isArray(detail)) return undefined;
   const parts = detail.flatMap((d: unknown) => {
     if (typeof d !== "object" || d === null || typeof (d as { msg?: unknown }).msg !== "string") return [];

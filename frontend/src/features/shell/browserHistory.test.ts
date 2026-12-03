@@ -52,6 +52,21 @@ it("does not push entries for unchanged views, including same-tick functional up
  expect(result.current.view.page).toBe("home");
 });
 
+it("keeps a calendar or email deep link when it switches the app, on load and on a link click", () => {
+ history.replaceState(null,"","#/calendar/task/5");
+ const {result}=renderHook(()=>{const {ws,dispatch}=useWorkspace(null);return {ws,nav:useTabNav(ws,dispatch)};});
+ expect(result.current.ws.app).toBe("calendar");
+ expect(location.hash).toBe("#/calendar/task/5");
+ act(()=>{ history.replaceState(null,"","#/settings");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ expect(result.current.ws.app).toBe("settings");
+ act(()=>{ history.replaceState(null,"","#/email/scheduled");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ expect(result.current.ws.app).toBe("email");
+ expect(location.hash).toBe("#/email/scheduled");
+ act(()=>{ history.replaceState(null,"","#/calendar/task/7");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ expect(result.current.ws.app).toBe("calendar");
+ expect(location.hash).toBe("#/calendar/task/7");
+});
+
 it("applies an unnumbered browser link and numbers the entry", () => {
  const {result}=renderHook(()=>{const {ws,dispatch}=useWorkspace(null);return {ws,nav:useTabNav(ws,dispatch)};});
  act(()=>{ history.replaceState(null,"","#/settings");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });

@@ -36,6 +36,19 @@ it("pinned kinds survive reload and consumers agree live", () => {
   expect(reloaded.result.current.pinned[0]).toBe("deployments.apps");
   expect(reloaded.result.current.pinned.at(-1)).toBe("certificates.cert-manager.io");
 });
+it("a save from another browser tab is taken over, and a later pin here keeps it", () => {
+  resetPinnedKinds();
+  const {result} = renderHook(usePinnedKinds);
+  const other = [...DEFAULT_PINNED, "certificates.cert-manager.io"];
+  act(() => {
+    localStorage.setItem(PINNED_KEY, JSON.stringify({version:1,kinds:other}));
+    window.dispatchEvent(new StorageEvent("storage", {key:PINNED_KEY}));
+  });
+  expect(result.current.pinned).toEqual(other);
+  act(() => result.current.pin("issuers.cert-manager.io"));
+  expect(JSON.parse(localStorage.getItem(PINNED_KEY)!).kinds).toEqual([...other, "issuers.cert-manager.io"]);
+  resetPinnedKinds();
+});
 it("the shared store bounds moves, ignores invalid pins, and restores defaults", () => {
   const {result} = renderHook(usePinnedKinds);
   act(() => { result.current.move("pods",-1); result.current.pin("bad/key"); result.current.pin("pods"); });
