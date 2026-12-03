@@ -50,6 +50,7 @@ class Header:
     has_attachment: bool
     invite: bool
     labels: list[str] = field(default_factory=list)
+    to_name: str = ""  # the first recipient, for Drafts and Sent where the sender is you
 
 
 @dataclass

@@ -12,7 +12,8 @@ import { useNow } from "../hooks/useNow";
 import s from "./EmailApp.module.css";
 
 export interface EmailAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void; onOpenAppSettings?(): void }
-type Toast = { text: string; bad?: boolean };
+type Toast = { text: string; bad?: boolean; undo?: () => void };
+const UNDO_MS = 5000;
 type Tab = "all" | "unread" | "flagged";
 
 const initialView = (): View => {
@@ -24,11 +25,8 @@ const chips = (q: string) => [...q.matchAll(/\b(from|to|subject|has):("[^"]+"|\S
 const problem = (e: unknown) => (e instanceof EmailError || e instanceof Error ? e.message : "That did not work. Try again.");
 
 function dueText(job: ScheduledJob): string {
-  try {
-    return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: job.tz }).format(new Date(job.due_at));
-  } catch {
-    return `${new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" }).format(new Date(job.due_at))} UTC`;
-  }
+  const at = (timeZone: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone }).format(new Date(job.due_at)).replace(",", "");
+  try { return at(job.tz); } catch { return `${at("UTC")} UTC`; }
 }
 
 export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailAppProps) {
@@ -41,7 +39,13 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const [selected, setSelected] = useState<Conversation | null>(null);
   const [compose, setCompose] = useState<ComposeInit | null>(null);
   const [snoozing, setSnoozing] = useState<Conversation | null>(null);
+  const [drawer, setDrawer] = useState(false);
+  const opened = useRef(Date.now());  // a folder just opened may still be syncing for a few seconds
+  useEffect(() => { opened.current = Date.now(); }, [view]);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [hidden, setHidden] = useState<string[]>([]);
+  // Archive and Move are held for a few seconds so Undo needs no new ids from the provider
+  const pending = useRef<{ key: string; timer: number; run: () => Promise<void> } | null>(null);
   const box = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -61,7 +65,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   }, []);
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 4000);
+    const id = window.setTimeout(() => setToast(null), toast.undo ? UNDO_MS : 4000);
     return () => window.clearTimeout(id);
   }, [toast]);
 
@@ -81,24 +85,49 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       const kind = view.kind === "folder" ? "inbox" : view.kind;
       return { problems: [], ...(await api.conversations({ view: kind as "inbox", account: view.account, folder: view.folder, filter: tab, before: pageParam })) };
     },
-    refetchInterval: 15000,
+    refetchInterval: (q) => (view.kind === "folder" && q.state.data?.pages.every((p) => p.conversations.length === 0) ? 3000 : 15000),
     retry: false,
   });
   const scheduled = useQuery({ queryKey: ["email", "scheduled"], queryFn: () => api.scheduled(), enabled: view.kind === "scheduled", retry: false });
-  const rows = list.data?.pages.flatMap((p) => p.conversations) ?? [];
+  const rows = (list.data?.pages.flatMap((p) => p.conversations) ?? []).filter((c) => !hidden.includes(keyOf(c)));
   const failedSearch = list.data?.pages.flatMap((p) => p.problems ?? []) ?? [];
 
   const refreshAll = () => { void client.invalidateQueries({ queryKey: ["email"] }); };
   const say = (text: string, bad = false) => setToast({ text, bad });
-  const change = (v: View) => { setView(v); setSelected(null); setSearch(""); setTyped(""); setTab("all"); };
+  const change = (v: View) => { setDrawer(false); setView(v); setSelected(null); setSearch(""); setTyped(""); setTab("all"); };
 
-  const act = async (c: Conversation, action: MailAction, done: string, folder?: string) => {
+  const flush = async () => {
+    const p = pending.current; if (!p) return;
+    pending.current = null; window.clearTimeout(p.timer); await p.run();
+  };
+  useEffect(() => () => { void flush(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+  const act = async (c: Conversation, action: MailAction, done: string, folder?: string): Promise<void> => {
+    await flush();
+    if (action === "archive" || action === "move") {
+      const key = keyOf(c);
+      const run = async () => {
+        try { await api.act(c.account_id, c.message_ids, action, folder); }
+        catch (e) { say(problem(e), true); }
+        setHidden((h) => h.filter((k) => k !== key)); refreshAll();
+      };
+      setHidden((h) => [...h, key]); setSelected(null);
+      pending.current = { key, run, timer: window.setTimeout(() => { void flush(); }, UNDO_MS) };
+      setToast({ text: done, undo: () => {
+        const p = pending.current; if (!p) return;
+        pending.current = null; window.clearTimeout(p.timer);
+        setHidden((h) => h.filter((k) => k !== key)); setToast(null);
+      } });
+      return;
+    }
     try {
       await api.act(c.account_id, c.message_ids, action, folder);
       say(done);
       if (action !== "read" && action !== "unread" && action !== "flag" && action !== "unflag") setSelected(null);
       refreshAll();
-    } catch (e) { say(problem(e), true); }
+    } catch (e) {
+      if (e instanceof EmailError && e.code === "no_trash_folder" && window.confirm("This account has no Trash folder. Delete permanently?")) return act(c, "delete", "Deleted for good");
+      say(problem(e), true);
+    }
   };
   const open = (mode: ReplyMode, message: MailMessage, subject: string, c: Conversation) => {
     const own = accounts.find((a) => a.id === c.account_id)?.address.toLowerCase();
@@ -116,7 +145,10 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       const [{ messages, subject }, signature] = await Promise.all([api.thread(c.account_id, c.thread_id, { ids: c.message_ids }), api.signature(c.account_id)]);
       const m = messages.at(-1)!;
       let body = m.text ?? "";
-      if (signature.text && body.endsWith(signature.text)) body = body.slice(0, -signature.text.length).trimEnd();
+      const cut = body.lastIndexOf("\n-- \n");
+      if (cut >= 0 && signature.text && body.slice(cut + 5).trimEnd() === signature.text.trimEnd()) body = body.slice(0, cut);
+      else if (signature.text && body.endsWith(signature.text)) body = body.slice(0, -signature.text.length);
+      body = body.trimEnd();
       setCompose({ account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), subject, body });
     } catch (e) { say(problem(e), true); }
   };
@@ -126,8 +158,10 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     else say("Sign in again in Settings to let Email send from an account.", true);
   };
 
+  // the open conversation follows the list, so its Flag and unread state never go stale
+  const current = selected ? rows.find((r) => keyOf(r) === keyOf(selected)) ?? selected : null;
   const selectedAccount = selected ? accounts.find((a) => a.id === selected.account_id) : undefined;
-  const folderRole = view.kind === "folder" ? selectedAccount?.folders.find((f) => f.folder_id === view.folder)?.role : undefined;
+  const folderRole = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.role : undefined;
   const working = accounts.filter((a) => !isExpired(a) && !notGranted(a));
   const loading = working.length > 0 && rows.length === 0 && working.some((a) => a.status.phase !== "done");
 
@@ -146,25 +180,27 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     if (view.kind === "snoozed" && !searching) return (
       <div className={s.empty}><h2>Nothing is snoozed</h2><p>Snooze a conversation and it waits here until it comes back to the top of your inbox.</p></div>
     );
-    const name = view.kind === "folder" ? selectedAccount?.folders.find((f) => f.folder_id === view.folder)?.name ?? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.name ?? "this folder" : view.kind === "inbox" ? "your inbox" : view.kind;
+    const name = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.name ?? "this folder" : view.kind === "inbox" ? "your inbox" : view.kind === "drafts" ? "Drafts" : view.kind === "flagged" ? "Flagged" : view.kind;
+    if (!searching && view.kind === "folder" && now.getTime() - opened.current < 8000) return <div className={s.empty} role="status"><p>Syncing {name}…</p></div>;
     return <div className={s.empty}><p>{searching ? "No conversation matches." : `No mail in ${name}`}</p></div>;
   };
 
   return (
-    <div className={s.app} data-testid="email-app">
+    <div className={s.app} data-testid="email-app" data-pane={selected ? "message" : "list"} data-drawer={drawer || undefined}>
       <FolderPane accounts={accounts} view={view} now={now} templates={templatesQ.data?.templates.length ?? 0}
         onView={change} onCompose={newMail} onTemplates={() => onOpenAppSettings?.()} onSettings={() => onOpenSettings("mail-accounts")} />
       <section className={s.middle} aria-label="Mail">
         <AccountAlerts accounts={accounts} now={now} onTry={(id) => { void api.refresh(id).then(refreshAll, (e) => say(problem(e), true)); }} onSettings={() => onOpenSettings("mail-accounts")} />
         {view.kind === "scheduled" ? (
           <div className={s.scheduled}>
+            <button type="button" className={`${s.ghost} ${s.drawerBtn}`} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>Folders</button>
             <h2 className={s.heading}>Scheduled</h2>
             {scheduled.isError && <p className={s.error} role="alert">{scheduled.error.message}</p>}
             {scheduled.data?.jobs.length === 0 && <div className={s.empty}><p>Nothing is scheduled.</p></div>}
             <ul className={s.plain_list}>
               {scheduled.data?.jobs.map((j) => (
                 <li key={j.id} className={s.job}>
-                  <div><strong>{j.subject || "(no subject)"}</strong><div className={s.dim}>{j.state === "missed" ? `Not sent: it was due at ${dueText(j)}` : `Due at ${dueText(j)}`}</div></div>
+                  <div><strong>{j.subject || "(no subject)"}</strong>{j.to && <div className={s.dim}>To {j.to}</div>}<div className={s.dim}>{j.state === "missed" ? `Not sent: it was due at ${dueText(j)}` : `Due at ${dueText(j)}`}</div></div>
                   <button type="button" className={s.ghost} onClick={() => api.sendNow(j.id).then(() => { say("Sent"); refreshAll(); }, (e) => say(problem(e), true))}>Send now</button>
                   <button type="button" className={s.ghost} onClick={() => api.discard(j.id).then(() => { say("Discarded"); refreshAll(); }, (e) => say(problem(e), true))}>Discard</button>
                 </li>
@@ -174,8 +210,9 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         ) : (
           <>
             <div className={s.bar}>
+              <button type="button" className={`${s.ghost} ${s.drawerBtn}`} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>Folders</button>
               <div role="tablist" aria-label="Filter" className={s.tabs}>
-                {(["all", "unread", "flagged"] as const).map((t) => {
+                {(["all", "unread", "flagged"] as const).filter((t) => view.kind !== "flagged" || t === "all").map((t) => {
                   const n = t === "unread" ? accounts.reduce((c, a) => c + (a.folders.find((f) => f.role === "inbox")?.unread ?? 0), 0) : 0;
                   return <button key={t} role="tab" type="button" aria-selected={tab === t} onClick={() => setTab(t)}>{t === "all" ? "All" : t === "unread" ? `Unread${n ? ` ${n}` : ""}` : "Flagged"}</button>;
                 })}
@@ -189,13 +226,13 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
               <div className={s.chips}>
                 {chips(search).map((c) => <span key={c} className={s.chip}>{c}</span>)}
                 <span className={s.chip}>Account: {view.account ? accounts.find((a) => a.id === view.account)?.address : "all"}</span>
-                <span className={s.dim} role="status">{rows.length} {rows.length === 1 ? "conversation matches" : "conversations match"}</span>
+                {rows.length > 0 && <span className={s.dim} role="status">{rows.length} {rows.length === 1 ? "conversation matches" : "conversations match"}</span>}
               </div>
             )}
             {!searching && typed === "" && <p className={s.hint}>Try from:, to:, subject:, has:attachment</p>}
             {failedSearch.map((p) => <p key={p.account_id} className={s.error} role="alert">{p.message}</p>)}
             {rows.length === 0 ? empty() : (
-              <ConversationList rows={rows} now={now} selected={selected ? keyOf(selected) : null}
+              <ConversationList toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
                 onSelect={(c) => (view.kind === "drafts" ? void openDraft(c) : setSelected(c))}
                 onMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined} />
             )}
@@ -203,13 +240,13 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         )}
       </section>
       <section className={s.right} aria-label="Reading pane">
-        {selected && selectedAccount ? (
-          <ReadingPane key={keyOf(selected)} conversation={selected} account={selectedAccount} inTrash={folderRole === "trash"}
-            onAct={(a, d, f) => void act(selected, a, d, f)} onSnooze={() => setSnoozing(selected)} onError={(t) => say(t, true)}
-            onReply={(mode, m, subject) => open(mode, m, subject, selected)} />
+        {current && selectedAccount ? (
+          <ReadingPane key={keyOf(current)} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : undefined} onBack={() => setSelected(null)}
+            onAct={(a, d, f) => void act(current, a, d, f)} onSnooze={() => setSnoozing(current)} onError={(t) => say(t, true)}
+            onReply={(mode, m, subject) => open(mode, m, subject, current)} />
         ) : <p className={s.empty}>Select a conversation to read it here.</p>}
       </section>
-      {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"}>{toast.text}</div>}
+      {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
       {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
         onClose={() => { setCompose(null); refreshAll(); }} onDone={(t) => { setCompose(null); say(t); refreshAll(); }} />}
       {snoozing && <WhenPicker kind="snooze" onCancel={() => setSnoozing(null)} onPick={async (at) => {

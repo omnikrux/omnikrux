@@ -4,7 +4,7 @@ import s from "./EmailApp.module.css";
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
 /** A modal box: focus moves in, Tab stays inside, Escape closes, focus goes back on close. */
-export function Dialog({ label, onClose, children, wide }: { label: string; onClose(): void; children: ReactNode; wide?: boolean }) {
+export function Dialog({ label, onClose, onSubmit, children, wide }: { label: string; onClose(): void; onSubmit?: () => void; children: ReactNode; wide?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const before = document.activeElement;
@@ -14,6 +14,7 @@ export function Dialog({ label, onClose, children, wide }: { label: string; onCl
   const onKey = (e: React.KeyboardEvent) => {
     e.stopPropagation();
     if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && onSubmit) { e.preventDefault(); onSubmit(); return; }
     if (e.key !== "Tab") return;
     const items = [...box.current!.querySelectorAll<HTMLElement>(FOCUSABLE)];
     if (items.length === 0) return;

@@ -27,6 +27,7 @@ async def test_migrations_create_email_tables_only(tmp_path):
         "email_sync",
         "email_template",
         "email_signature",
+        "email_invite_answer",
         "email_job",
         "alembic_version_email",
     }

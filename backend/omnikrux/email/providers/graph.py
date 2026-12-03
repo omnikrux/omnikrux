@@ -43,6 +43,13 @@ def header_of(item: dict) -> Header:
         from_name=sender.get("name") or sender.get("address") or "",
         from_addr=sender.get("address") or "",
         to_count=len(item.get("toRecipients") or []),
+        to_name=next(
+            (
+                r["emailAddress"].get("name") or r["emailAddress"].get("address") or ""
+                for r in item.get("toRecipients") or []
+            ),
+            "",
+        ),
         subject=item.get("subject") or "",
         sent_at=sent.astimezone(UTC),
         unread=not item.get("isRead", False),

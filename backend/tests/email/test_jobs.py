@@ -191,3 +191,12 @@ async def test_past_time_refused(app, clock):
         "code": "time_in_past",
         "message": "Pick a time in the future.",
     }
+
+
+async def test_a_snoozed_conversation_says_when_it_comes_back(app, clock):
+    await snoozed(app, clock)
+    await app.email.state.sync.sync_account("acc_1")
+    rows = (await app.get("/api/email/conversations", params={"view": "snoozed"})).json()
+    assert [c["wake_at"] for c in rows["conversations"]] == [
+        NINE.isoformat().replace("+00:00", "Z")
+    ]

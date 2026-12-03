@@ -1,5 +1,5 @@
 import type { Conversation } from "./api";
-import { clock, dayText } from "./when";
+import { clock, dayText, whenText } from "./when";
 import s from "./EmailApp.module.css";
 
 export const keyOf = (c: Conversation) => `${c.account_id}|${c.thread_id}`;
@@ -11,8 +11,8 @@ function dayLabel(d: Date, now: Date): string {
   return same(d, y) ? "Yesterday" : dayText(d);
 }
 
-export function ConversationList({ rows, selected, now, onSelect, onMore }: {
-  rows: Conversation[]; selected: string | null; now: Date; onSelect(c: Conversation): void; onMore?: () => void;
+export function ConversationList({ rows, selected, now, onSelect, onMore, toColumn }: {
+  toColumn?: boolean; rows: Conversation[]; selected: string | null; now: Date; onSelect(c: Conversation): void; onMore?: () => void;
 }) {
   const groups: { label: string; rows: Conversation[] }[] = [];
   for (const c of rows) {
@@ -37,10 +37,11 @@ export function ConversationList({ rows, selected, now, onSelect, onMore }: {
             {g.rows.map((c) => (
               <li key={keyOf(c)}>
                 <button type="button" data-row className={s.rowBtn} data-unread={c.unread || undefined} aria-current={selected === keyOf(c) ? "true" : undefined} onClick={() => onSelect(c)}>
-                  <span className={s.from}>{c.from_name || c.from_addr}{c.count > 1 ? <span className={s.dim}> {c.count}</span> : null}</span>
+                  <span className={s.from}>{toColumn && c.to_name ? `To ${c.to_name}` : c.from_name || c.from_addr}{c.count > 1 ? <span className={s.dim}> {c.count}</span> : null}</span>
                   <span className={s.time}>{clock(new Date(c.sent_at))}</span>
                   <span className={s.subject}>{c.subject || "(no subject)"}</span>
                   <span className={s.badges}>
+                    {c.wake_at && <span className={s.badge}>Back {whenText(new Date(c.wake_at))}</span>}
                     {c.back_from_snooze && <span className={s.badge}>Back from snooze</span>}
                     {c.flagged && <span className={s.badge}>Flagged</span>}
                     {c.has_attachment && <span className={s.badge}>Attachment</span>}

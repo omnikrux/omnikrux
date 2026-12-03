@@ -30,7 +30,7 @@ export function FolderPane({ accounts, view, now, templates, onView, onCompose, 
       {accounts.map((a) => (
         <div key={a.id} className={s.account}>
           <button type="button" className={s.nav} aria-current={sameView(view, { kind: "inbox", account: a.id }) ? "page" : undefined} onClick={() => onView({ kind: "inbox", account: a.id })}>
-            <span>{a.address}</span>{isExpired(a) && <span className={s.badge}>Expired</span>}
+            <span>{a.address}</span>{isExpired(a) && <span className={s.badge}>Expired</span>}{!isExpired(a) && a.missing.includes("mail.send") && <span className={s.badge}>Read only</span>}
           </button>
           <span className={s.dim}>{updatedText(a, now) ?? ""}</span>
           {!isExpired(a) && a.folders.filter((f) => f.role !== "label" && f.role !== "inbox" && f.role !== "snoozed" && f.role !== "drafts").map((f) => (

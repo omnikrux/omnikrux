@@ -44,6 +44,7 @@ class HeaderRow(Base):
     invite: Mapped[bool] = mapped_column(Boolean)
     labels: Mapped[list] = mapped_column(JSON)
     back_at: Mapped[datetime | None] = mapped_column(DateTime)
+    to_name: Mapped[str] = mapped_column(String, default="", server_default="")
 
 
 class SyncRow(Base):
@@ -87,3 +88,15 @@ class JobRow(Base):
     state: Mapped[str] = mapped_column(String)  # pending | running | done | missed | failed
     note: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class InviteAnswerRow(Base):
+    """The user's answer to an invitation mail, and whether Email put the event in Calendar."""
+
+    __tablename__ = "email_invite_answer"
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    message_id: Mapped[str] = mapped_column(String, primary_key=True)
+    uid: Mapped[str] = mapped_column(String, index=True)
+    answer: Mapped[str] = mapped_column(String)  # accepted | tentative | declined
+    in_calendar: Mapped[bool] = mapped_column(Boolean)

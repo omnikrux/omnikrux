@@ -119,3 +119,17 @@ async def test_imap_send_smtp(start_email, fake_hub):
     assert len(smtp.mails) == 1 and b"Subject: Secret subject" in smtp.mails[0]
     assert smtp.logins == [b"\0ops\0pw"]
     assert imap.boxes["Drafts"].msgs == {}  # the draft was removed after the send
+    assert len(imap.boxes["Sent"].msgs) == 1  # and a copy filed in Sent
+
+
+async def test_imap_send_without_sent_folder_says_so(start_email, fake_hub):
+    async with FakeImap().serving() as imap, FakeSmtp().serving() as smtp, start_email() as client:
+        del imap.boxes["Sent"]
+        fake_hub.accounts.append(account("acc_1", "imap", ADDRESS))
+        fake_hub.credentials["acc_1"] = {
+            **imap.creds(),
+            "smtp": {"host": "127.0.0.1", "port": smtp.port, "security": "none"},
+        }
+        sent = await send(client, await draft(client, to="dest@example.test", cc=""))
+    assert sent.status_code == 204 and sent.headers["X-Sent-Copy"] == "missing"
+    assert len(smtp.mails) == 1

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import EmailApp from "./EmailApp";
 import type { CalendarSaid } from "./api";
-import { account, installFakeEmailApi, message } from "./test/fakeEmailApi";
+import { account, conversation, installFakeEmailApi, message } from "./test/fakeEmailApi";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
@@ -165,11 +165,21 @@ describe("EmailApp", () => {
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
+  it("the Sent folder lists who each mail went to, before any conversation is open", async () => {
+    installFakeEmailApi({
+      accounts: [account({ folders: [{ folder_id: "f-inbox", name: "Inbox", role: "inbox", parent: null, unread: 0 }, { folder_id: "f-sent", name: "Sent", role: "sent", parent: null, unread: 0 }] })],
+      conversations: [conversation(1, { to_name: "Lee" })],
+    });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Sent" }));
+    expect(await screen.findByText("To Lee")).toBeTruthy();
+  });
+
   it("the Scheduled view shows a missed send with Send now and Discard", async () => {
     installFakeEmailApi({ jobs: [{ id: 7, account_id: "acc_1", draft_id: "d1", due_at: "2026-12-10T09:00:00Z", tz: "UTC", state: "missed", subject: "Quarterly numbers" }] });
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
-    expect(await screen.findByText("Not sent: it was due at 09:00")).toBeTruthy();
+    expect(await screen.findByText("Not sent: it was due at Thu 10 Dec 09:00")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send now" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
   });
@@ -180,5 +190,26 @@ describe("EmailApp", () => {
     await screen.findByText("Subject 1");
     fireEvent.keyDown(document.body, { key: "/" });
     expect(document.activeElement).toBe(screen.getByLabelText("Search mail"));
+  });
+
+  it("an account without mail.send is read only: badge, Reply and invite answers disabled", async () => {
+    installFakeEmailApi({ accounts: [account({ provider: "google", missing: ["mail.send"] })], messages: [message("m1", { invite: invite() })] });
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    const card = await screen.findByLabelText("Invitation");
+    expect(within(card).getByRole("button", { name: "Accept" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Reply" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getAllByText("Read only").length).toBeGreaterThan(0);
+  });
+
+  it("Archive hides the row at once and Undo keeps it, sending nothing", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    fireEvent.click(await within(screen.getByLabelText("Reading pane")).findByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(screen.queryByText("Subject 1")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Subject 1")).toBeTruthy();
+    expect(fake.calls.some((c) => c.path === "/messages/actions")).toBe(false);
   });
 });

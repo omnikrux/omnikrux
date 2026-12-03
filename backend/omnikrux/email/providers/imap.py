@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from email.message import EmailMessage
-from email.utils import make_msgid, parseaddr, parsedate_to_datetime
+from email.utils import getaddresses, make_msgid, parseaddr, parsedate_to_datetime
 from typing import Literal as Lit
 
 from omnikrux import tlspin
@@ -114,6 +114,11 @@ def moment(message, internal: str | None) -> datetime:
     return (when.replace(tzinfo=UTC) if when.tzinfo is None else when).astimezone(UTC)
 
 
+def first_recipient(value: str) -> str:
+    name, address = next(iter(getaddresses([value], strict=False)), ("", ""))
+    return name or address
+
+
 def header_from(folder: str, item: dict) -> Header:
     uid = int(item["UID"])
     raw = next((v for k, v in item.items() if k.startswith("BODY[HEADER")), b"") or b""
@@ -140,6 +145,7 @@ def header_from(folder: str, item: dict) -> Header:
         flagged="\\flagged" in flags,
         has_attachment=attached,
         invite=invite,
+        to_name=first_recipient(decoded(message["To"])),
     )
 
 
@@ -415,6 +421,13 @@ class ImapProvider:
         if replace_id:
             await self.delete_forever([replace_id])
         return f"{drafts.folder_id}|{uid}"
+
+    async def save_sent(self, message: EmailMessage) -> None:
+        """Files the copy of a mail sent over SMTP, which an IMAP server does not do itself."""
+        sent = await self._role("sent")
+        data = message.as_bytes(policy=email.policy.SMTP)
+        async with self._locked() as conn:
+            await conn.run("APPEND", quote(sent.folder_id), "(\\Seen)", Literal(data))
 
     async def _own_draft(self, draft_id: str) -> None:
         # a draft id is only ever a message in the Drafts folder, never any other mail

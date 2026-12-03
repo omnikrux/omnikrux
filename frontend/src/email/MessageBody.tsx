@@ -7,7 +7,7 @@ import s from "./EmailApp.module.css";
  * the server send the rendered height.
  */
 export function bodyDocument(html: string, origin: string, images: boolean): string {
-  const img = `img-src data: ${origin}/api/email/${images ? " https:" : ""}`;
+  const img = `img-src data: ${origin}/api/email/${images ? " https: http:" : ""}`;
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; ${img}">`
     + `<base target="_blank"><style>body{margin:0;padding:12px;font:14px/1.5 system-ui,sans-serif;color:#1b1b24;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>${html}`;
 }

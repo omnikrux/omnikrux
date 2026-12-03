@@ -1,6 +1,7 @@
 """Building the message a draft saves: plain text, the signature, the quote and attachments."""
 
 import html as htmllib
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import EmailMessage
@@ -11,6 +12,7 @@ import nh3
 
 from omnikrux.email.mail import parts_of, text_of
 
+ADDRESS = re.compile(r"[^@\s<>,;]+@[^@\s<>,;]+")
 Mode = Literal["new", "reply", "reply_all", "forward"]
 LIMIT = 25 * 1024 * 1024
 
@@ -37,10 +39,10 @@ class Upload:
 
 def addresses(value: str) -> list[str]:
     out = []
-    for name, address in getaddresses([value]):
+    for name, address in getaddresses([value], strict=False):
         if not address:
             continue
-        if "@" not in address or " " in address:
+        if not ADDRESS.fullmatch(address):
             raise BadAddress(address)
         out.append(f"{name} <{address}>" if name else address)
     return out

@@ -60,10 +60,15 @@ export function Compose({ init, accounts, templates, onClose, onDone }: {
   const words = (e: unknown) => (e instanceof EmailError ? e.message : "Something went wrong. Try again.");
   const send = async () => {
     setBusy(true); setError(null);
-    try { await api.send(account, await save()); onDone("Sent"); }
+    try {
+      const kept = await api.send(account, await save());
+      onDone(kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept.");
+    }
     catch (e) { setError(words(e)); setBusy(false); }
   };
   const discard = async () => {
+    const filled = draft.current || [to, cc, bcc, subject, body].some((v) => v.trim()) || files.length > 0;
+    if (filled && !window.confirm("Discard this draft?")) return;
     window.clearTimeout(timer.current);
     if (draft.current) await api.deleteDraft(account, draft.current).catch(() => {});
     onClose();
@@ -75,9 +80,9 @@ export function Compose({ init, accounts, templates, onClose, onDone }: {
     setBody(next); setInserted(t.name); setPicker(false); touch();
     requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at[0] + t.body.length, at[0] + t.body.length); });
   };
-  const title = init.mode === "new" ? "New mail" : init.mode === "forward" ? "Forward" : `Reply to ${init.replyName ?? to}`;
+  const title = init.mode === "new" ? "New mail" : init.mode === "forward" ? "Forward" : init.mode === "reply_all" ? `Reply all to ${init.replyName ?? to}` : `Reply to ${init.replyName ?? to}`;
   return (
-    <Dialog label={title} onClose={() => { if (!busy) void (dirty.current ? save().catch(() => {}) : Promise.resolve()).then(onClose); }} wide>
+    <Dialog label={title} onSubmit={() => { if (!busy) void send(); }} onClose={() => { if (!busy) void (dirty.current ? save().catch(() => {}) : Promise.resolve()).then(onClose); }} wide>
       <h2 className={s.dialogTitle}>{title}{saved && <span className={s.dim}> Draft saved {saved}</span>}</h2>
       <div className={s.form}>
         <label className={s.field}>From
@@ -85,11 +90,12 @@ export function Compose({ init, accounts, templates, onClose, onDone }: {
             {accounts.filter((a) => !a.missing.includes("mail.send")).map((a) => <option key={a.id} value={a.id}>{a.address}</option>)}
           </select>
         </label>
-        <label className={s.field}>To<input value={to} onChange={(e) => { setTo(e.target.value); touch(); }} data-first /></label>
+        <label className={s.field}>To<input value={to} onChange={(e) => { setTo(e.target.value); touch(); }} data-first={init.mode === "new" ? "" : undefined} /></label>
         <label className={s.field}>Cc<input value={cc} onChange={(e) => { setCc(e.target.value); touch(); }} /></label>
         <label className={s.field}>Bcc<input value={bcc} onChange={(e) => { setBcc(e.target.value); touch(); }} /></label>
         <label className={s.field}>Subject<input value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} /></label>
-        <textarea ref={area} className={s.write} aria-label="Message" value={body} onChange={(e) => { setBody(e.target.value); touch(); }} />
+        <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" ? undefined : ""} value={body} onChange={(e) => { setBody(e.target.value); touch(); }} />
+        {init.mode !== "new" && !init.draft_id && <p className={s.dim}>{init.mode === "forward" ? "The forwarded message" : "The quoted message"} and your signature are added when you send.</p>}
         {inserted && <p className={s.dim} role="status">Inserted: {inserted}</p>}
         {files.length > 0 && <ul className={s.plain_list}>{files.map((f, i) => (
           <li key={`${f.name}${i}`}>{f.name} <button type="button" className={s.link} onClick={() => { setFiles(files.filter((_, j) => j !== i)); touch(); }} aria-label={`Remove ${f.name}`}>Remove</button></li>
