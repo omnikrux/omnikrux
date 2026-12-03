@@ -147,6 +147,8 @@ def test_argument_builders_are_exact():
         str(values),
         "--timeout",
         "600s",
+        "--history-max",
+        "3",
     ]
     assert template_args(
         "omnikrux-loki",

@@ -47,6 +47,9 @@ def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+_END = object()
+
+
 def _flatten(panels: list) -> tuple[list[tuple[dict, dict]], bool, bool]:
     """Grafana's gridPos panels in order: row panels dropped, a collapsed row's own panels put
     where the row was. Also whether any row was seen, and whether a row nested deeper than
@@ -57,8 +60,8 @@ def _flatten(panels: list) -> tuple[list[tuple[dict, dict]], bool, bool]:
     stack = [(iter(panels), 0)]
     while stack:
         it, depth = stack[-1]
-        p = next(it, None)
-        if p is None:
+        p = next(it, _END)
+        if p is _END:
             stack.pop()
             continue
         if not isinstance(p, dict):
@@ -208,6 +211,11 @@ def _convert(value: object, ctx: GrafanaContext, key: str) -> ConvertedDashboard
             isinstance(r, dict) and r.get("showTitle") is True and clean_text(r.get("title"))
             for r in rows
         )
+    if len(flat) > MAX_PANELS * 5:  # the rest would be cut anyway; converting them costs seconds
+        flat = flat[: MAX_PANELS * 5]
+        dash_items.append(
+            ("Panels after the 500th", "They were not read: a dashboard has at most 100.")
+        )
     if saw_row:
         dash_items.append(("Rows", "OmniKrux has no rows; their panels were kept in order."))
     if too_deep:
@@ -240,6 +248,10 @@ def _convert(value: object, ctx: GrafanaContext, key: str) -> ConvertedDashboard
         r = convert_panel(p, state)
         results.append((r, layout))
     survivors = [(i, lay) for i, (r, lay) in enumerate(results) if r.panel is not None]
+    # `place` is quadratic: only the panels that can survive are placed.
+    # shortcut: a panel that finds no room among the first 100 does not make way for a later one.
+    beyond = {i for i, _ in survivors[MAX_PANELS:]}
+    survivors = survivors[:MAX_PANELS]
     placed: list[tuple[PanelResult, dict]] = []
     placed_indexes = set()
     for i, lay in place(survivors):
@@ -250,7 +262,7 @@ def _convert(value: object, ctx: GrafanaContext, key: str) -> ConvertedDashboard
     skipped.extend(var_result.skipped)
     for i, (r, _) in enumerate(results):
         skipped.extend(r.skipped)
-        if r.panel is not None and i not in placed_indexes:
+        if r.panel is not None and i not in placed_indexes and i not in beyond:
             skipped.append(
                 SkippedItem(
                     _where({"panel": r.panel, "result": r}),
@@ -258,13 +270,12 @@ def _convert(value: object, ctx: GrafanaContext, key: str) -> ConvertedDashboard
                     "It couldn't be converted: layout: There is no room left for it on the dashboard.",
                 )
             )
-    if len(placed) > MAX_PANELS:
+    if beyond:
         skipped.append(
             SkippedItem(
                 "Dashboard", "Panels after the 100th", "A dashboard has at most 100 panels."
             )
         )
-        placed = placed[:MAX_PANELS]
 
     entries: list[dict] = []  # panel documents with their layout and ids in final order
     for n, (r, lay) in enumerate(placed, start=1):

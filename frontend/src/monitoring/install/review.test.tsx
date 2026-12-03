@@ -9,7 +9,7 @@ import type { SourceOut } from "../api/types";
 import { installFakeMonitoringApi, type FakeMonitoringApi } from "../test/fakeMonitoringApi";
 import type { InstallPlanOut, InstallSettingsOut } from "./api";
 import { InstallProgress } from "./InstallProgress";
-import { InstallReviewHost } from "./InstallReviewHost";
+import { InstallReviewHost, JobWatch } from "./InstallReviewHost";
 import { useInstallReviews, type InstallOutcome, type InstallReviews } from "./useInstallReviews";
 
 afterEach(() => {
@@ -847,4 +847,58 @@ describe("a job that carries on after its review closed", () => {
       "OmniKrux doesn't know that job (it may have restarted). How it ended isn't known here: check Monitoring tools and Audit.",
     ), { timeout: 6000 });
   }, 15000);
+});
+
+describe("audit fixes", () => {
+  it("the same review asked for twice is one review", async () => {
+    const user = userEvent.setup();
+    const { fallback } = pipeline();
+    installFakeMonitoringApi({ install: { plans: [planned()] } }, fallback);
+    let reviews!: InstallReviews;
+    renderHost((r) => { reviews = r; });
+    const outcomes: string[] = [];
+    act(() => {
+      void reviews.install({ clusterId: "c1", components: ["metrics"] }).then((o) => outcomes.push(o));
+      void reviews.install({ clusterId: "c1", components: ["metrics"] }).then((o) => outcomes.push(o));
+    });
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(outcomes).toEqual(["cancelled", "cancelled"]));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a followed job whose reads keep failing backs off, is capped, and then gives up", async () => {
+    vi.useFakeTimers();
+    try {
+      const reads: number[] = [];
+      vi.stubGlobal("fetch", vi.fn(() => {
+        reads.push(Date.now());
+        return Promise.resolve(new Response(JSON.stringify({ detail: "The server had a problem. Try again." }), { status: 500, headers: { "content-type": "application/json" } }));
+      }));
+      const ended: string[] = [];
+      render(<JobWatch jobId="j1" onEnd={(_id, tone, text) => ended.push(`${tone}:${text}`)} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(400000); });
+      const gaps = reads.slice(1).map((t, i) => t - reads[i]);
+      expect(gaps).toEqual([6000, 12000, 24000, 30000, 30000, 30000, 30000]);
+      expect(ended).toEqual(["wait:Couldn't reach OmniKrux to follow this job. Check Monitoring tools and Audit."]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a job cached as running is read again at once, not shown as current", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(
+      JSON.stringify(job({ state: "succeeded", message: "Finished it.", done: 6, finished_at: "2026-11-24T10:03:00Z" })),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ))));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["install-job", "j1"], job());
+    render(
+      <QueryClientProvider client={client}>
+        <InstallProgress jobId="j1" action="install" onClose={() => {}} onOutcome={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Finished it.")).toBeTruthy();
+  });
 });

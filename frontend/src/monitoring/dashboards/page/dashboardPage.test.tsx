@@ -802,6 +802,23 @@ describe("Updated, refreshing and saving", () => {
     // It goes after 4 seconds.
     await waitFor(() => expect(screen.queryByText('Saved "API latency".')).toBeNull(), { timeout: 6000 });
   }, 10_000);
+
+  it("a save whose alert rules could not be updated says so under the save", async () => {
+    const user = userEvent.setup();
+    shop();
+    intercept((url, pass) => (url === "/api/monitoring/dashboards/d1" ? pass().then(async (r) => {
+      if (r.status !== 200) return r;
+      const body = await r.clone().json();
+      return new Response(JSON.stringify(body.id === "d1" && body.version > 1 ? { ...body, alert_sync_failed: true } : body), { status: 200, headers: { "content-type": "application/json" } });
+    }) : null));
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByText("chart 1")).toBeTruthy();
+    await user.keyboard("e");
+    await screen.findByRole("button", { name: "Save dashboard" });
+    await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    await user.keyboard("{Control>}s{/Control}");
+    expect(await screen.findByText('Saved "API latency". The alert rules could not be updated. They will retry.')).toBeTruthy();
+  });
 });
 
 describe("The header's structure", () => {

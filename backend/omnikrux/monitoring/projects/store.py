@@ -24,7 +24,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.clusters.models import ClusterRecord
-from omnikrux.monitoring.alerts.silences import delete_silences, matchers_text, project_silences
+from omnikrux.monitoring.alerts.silences import (
+    delete_silences,
+    matchers_text,
+    project_silences,
+    rename_project_silences,
+)
 from omnikrux.monitoring.alerts.store import AlertStore
 from omnikrux.monitoring.dashboards.store import DashboardStore
 from omnikrux.monitoring.models import (
@@ -179,12 +184,30 @@ async def _reading(
             for src in found
         )
 
+    # Only rows whose text can name the source are parsed (the exact check stays in `reads`).
+    # By type, the document must at least name the type.
+    may_read = DashboardRow.spec.contains(source_id) | (
+        (
+            ((DashboardRow.owner_kind == "project") & DashboardRow.owner_id.in_(list(alone)))
+            | ((DashboardRow.owner_kind == "group") & DashboardRow.owner_id.in_(list(groups)))
+        )
+        & DashboardRow.spec.contains(source_type or "")
+    )
     dashboards = [
         UseRef(row.id, row.title, owners.get(row.owner_id, ""))
         for row in await session.scalars(
             select(DashboardRow).where(
-                ((DashboardRow.owner_kind == "project") & DashboardRow.owner_id.in_(project_ids))
-                | ((DashboardRow.owner_kind == "group") & DashboardRow.owner_id.in_(list(groups)))
+                (
+                    (
+                        (DashboardRow.owner_kind == "project")
+                        & DashboardRow.owner_id.in_(project_ids)
+                    )
+                    | (
+                        (DashboardRow.owner_kind == "group")
+                        & DashboardRow.owner_id.in_(list(groups))
+                    )
+                )
+                & may_read
             )
         )
         if reads(row)
@@ -328,6 +351,7 @@ class ProjectStore:
             row = await _project_row(session, id)
             if row.name != name:
                 await _name_free(session, ProjectRecord, "project", name, but=id)
+                await rename_project_silences(session, row.name, name)
                 row.name = name
                 row.updated_at = now()
                 await _flush(session, "project", name)
@@ -587,6 +611,14 @@ class ProjectStore:
                 alert_rules=rules,
             )
         )
+
+    async def unlink_review(
+        self, project_id: str, source_id: str
+    ) -> tuple[tuple[UseRef, ...], tuple[UseRef, ...]]:
+        """The dashboards and alert rules of this project that stop getting data when the source
+        is unlinked from it (the same read as a source's delete review, for one project)."""
+        async with self._sessionmaker() as session:
+            return await _reading(session, source_id, [project_id])
 
     async def delete_source(
         self, source_id: str, token: str, sources: SourceStore

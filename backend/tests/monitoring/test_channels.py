@@ -4,6 +4,7 @@ import pytest
 
 from omnikrux.monitoring.alerts.tool.channels import (
     PATTERN_REASON,
+    SEVERITY_REASON,
     ChannelsUnreadable,
     parse_channels,
     read_channels,
@@ -46,7 +47,7 @@ route:
     - matchers: ['team="a"']
       receiver: a
       routes:
-        - matchers: ['severity="page"']
+        - matchers: ['tier="page"']
         - match_re: {env: "pr.*"}
           receiver: b
     - receiver: a
@@ -56,7 +57,7 @@ route:
     assert [(c.receiver, dict(c.labels), c.usable, c.path) for c in channels] == [
         ("root", {}, True, "default"),
         ("a", {"team": "a"}, True, "routes[0]"),
-        ("a", {"team": "a", "severity": "page"}, True, "routes[0].routes[0]"),
+        ("a", {"team": "a", "tier": "page"}, True, "routes[0].routes[0]"),
         ("b", {"team": "a"}, False, "routes[0].routes[1]"),
     ]
 
@@ -116,7 +117,7 @@ route:
     - receiver: first
       matchers: ['team="a"']
     - receiver: second
-      matchers: ['team="a"', 'severity="page"']
+      matchers: ['team="a"', 'tier="page"']
     - receiver: third
       match: {team: a}
 """
@@ -139,7 +140,7 @@ route:
       continue: true
       matchers: ['team="a"']
     - receiver: second
-      matchers: ['team="a"', 'severity="page"']
+      matchers: ['team="a"', 'tier="page"']
     - receiver: all
       continue: true
     - receiver: last
@@ -167,7 +168,7 @@ route:
       matchers: ['team="a"']
       routes:
         - receiver: page
-          matchers: ['severity="page"']
+          matchers: ['tier="page"']
 """
     )
     assert [u for _, u, _ in got] == [True, True, True]
@@ -196,7 +197,7 @@ route:
     - receiver: first
       matchers: ['team="a"']
     - receiver: second
-      matchers: ['severity="page"']
+      matchers: ['tier="page"']
 """
     )
     assert [(r, u) for r, u, _ in got] == [("root", False), ("first", True), ("second", False)]
@@ -209,7 +210,7 @@ route:
   receiver: root
   routes:
     - receiver: narrow
-      matchers: ['team="a"', 'severity="page"']
+      matchers: ['team="a"', 'tier="page"']
     - receiver: broad
       matchers: ['team="a"']
 """
@@ -295,3 +296,9 @@ receivers:
     )
     nowhere = "Sends nowhere: this receiver has no notifications set up."
     assert got == [("null", False, nowhere), ("live", True, None), ("null", False, nowhere)]
+
+
+def test_a_route_on_a_severity_label_is_unusable():
+    config = "route:\n  receiver: d\n  routes:\n    - receiver: pager\n      match: {severity: critical}\n"
+    pager = next(c for c in parse_channels(config) if c.receiver == "pager")
+    assert (pager.usable, pager.reason) == (False, SEVERITY_REASON)

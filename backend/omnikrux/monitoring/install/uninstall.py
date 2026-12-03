@@ -402,7 +402,13 @@ class UninstallAction:
                 cluster_id=cluster.id,
             )
         except RuntimeError:  # the runner closed while the record was marked: put it back
-            await services.installs.finish(cluster.id, record.state, record.message, job_id=pending)
+            await services.installs.finish(
+                cluster.id,
+                record.state,
+                record.message,
+                job_id=pending,
+                installed_at=record.installed_at,
+            )
             raise ActionError(503, messages.UNINSTALL_NO_JOBS) from None
         return Applied(messages.UNINSTALL_STARTED.format(namespace=namespace), job_id=job_id)
 

@@ -277,3 +277,24 @@ describe("On a project page", () => {
     expect(linked.every((r) => (r.body as { filter: string }).filter === "")).toBe(true);
   });
 });
+
+describe("Generated files, audit fixes", () => {
+  it("an address edited while the file is written shows no result for the old one", async () => {
+    install({ install: { generated: {
+      kind: "docker", files: [{ name: "docker-compose.yml", content: "services: {}", executable: false }], urls: URLS, ports: [9090, 9093, 3100],
+    } } });
+    const real = globalThis.fetch;
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/api/monitoring/install/generate") await held;
+      return real(url, init);
+    });
+    const user = renderGenerate("docker");
+    await write(user);
+    await user.type(screen.getByLabelText("Address OmniKrux will reach them at"), "2");
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByLabelText("docker-compose.yml")).toBeNull();
+  });
+});

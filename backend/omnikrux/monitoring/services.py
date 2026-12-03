@@ -88,6 +88,15 @@ class LazyHelm(HelmRunner):
         )
 
 
+async def close_all(*closers) -> None:
+    """Run every close, in order; one that raises is logged and the rest still run."""
+    for close in closers:
+        try:
+            await close()
+        except Exception:
+            log.exception("A close failed during shutdown")
+
+
 @dataclass
 class MonitoringServices:
     sources: SourceStore
@@ -170,12 +179,14 @@ class MonitoringServices:
         if task is not None and not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        await self.engine.stop()
-        await self.notifier.drain()
-        await self.notifier.close()
-        await self.catalogs.close()
-        await self.transports.close()
-        await self.senders.close()
+        await close_all(
+            self.engine.stop,
+            self.notifier.drain,
+            self.notifier.close,
+            self.catalogs.close,
+            self.transports.close,
+            self.senders.close,
+        )
 
 
 def build_services(

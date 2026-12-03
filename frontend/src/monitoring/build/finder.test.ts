@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FINDER_MAX_RESULTS, buildFinderIndex, findPanels } from "./finder";
-import { CAT, KIND, bigCatalog, catalog, counter, gauge, streamOf } from "./testCatalogs";
+import { CAT, KIND, bigCatalog, catalog, counter, gauge, streamOf } from "./catalogs.testdata";
 import { ERROR_LEVELS, ERROR_TEXT, SKIP_LOKI_QUERY_LOGS } from "./writeQuery";
 
 describe("findPanels", () => {

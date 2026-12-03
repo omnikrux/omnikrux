@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useClusters } from "../../api/useClusters";
 import { failure, HttpError } from "../../api/http";
-import { deleteProject, linkSource, projectDeleteReview, renameProject, sourceFields, suggestFilter, unlinkSource } from "../api/client";
+import { deleteProject, linkSource, projectDeleteReview, renameProject, sourceFields, suggestFilter, unlinkReview, unlinkSource } from "../api/client";
 import { invalidateMonitoring, useGroups, useProject, useSourceHealth, useSources } from "../api/hooks";
-import type { FilterOrigin, HealthOut, LinkOut, ProjectDeleteReviewOut, ProjectOut, SourceOut } from "../api/types";
+import type { FilterOrigin, HealthOut, LinkOut, ProjectDeleteReviewOut, ProjectOut, SourceOut, UnlinkReviewOut } from "../api/types";
 import { takeHeadingFocus } from "../dashboards/create/arrival";
 import { OwnerDashboards } from "../dashboards/OwnerDashboards";
 import { readyAddedBy, readyViewsPhrase } from "../dashboards/readyViews";
 import { EditableName } from "../EditableName";
+import { DeleteReviewDialog } from "../DeleteReviewDialog";
 import { escapeCloses } from "../focus";
 import { mayMixClusters, mixedLinkWords } from "../alerts/rules/clusterWarning";
 import { ageNote, kindLine, projectDot, stateOf } from "../home/ProjectCard";
@@ -83,6 +84,9 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
   const [problem, setProblem] = useState<string | null>(null);
   const [check, setCheck] = useState<"busy" | { ok: boolean; text: string; warn?: boolean } | null>(null);
   const [unlinking, setUnlinking] = useState(false);
+  // What stops getting data when this source goes, asked for before the unlink when there is any.
+  const [unlinkAsk, setUnlinkAsk] = useState<UnlinkReviewOut | null>(null);
+  const unlinkButton = useRef<HTMLButtonElement>(null);
   // Which filter a Check data answer belongs to: editing or saving the filter starts a new one, and
   // an answer for an older one is dropped.
   const checkRound = useRef(0);
@@ -108,9 +112,11 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
     setSaving(true);
     setProblem(null);
     try {
-      await linkSource(project.id, link.source_id, value.trim(), originOf(value, "user"));
+      const sent = value;
+      await linkSource(project.id, link.source_id, sent.trim(), originOf(sent, "user"));
       await invalidateMonitoring(client);
-      setDraft(null);
+      // Text typed while the save ran stays: only the draft that was saved is dropped.
+      setDraft((d) => (d === sent ? null : d));
       setSaved(true);
       forgetCheck();
     } catch (err) {
@@ -140,9 +146,29 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
     }
   };
 
-  const unlink = async () => {
+  /** Unlink: asks what stops getting data first, and only a source something depends on gets a question. */
+  const askUnlink = async () => {
     if (unlinking) return;
     onAct();
+    setUnlinking(true);
+    setProblem(null);
+    try {
+      const review = await unlinkReview(project.id, link.source_id);
+      if (review.dashboards.length > 0 || review.alert_rules.length > 0) {
+        setUnlinkAsk(review);
+        setUnlinking(false);
+        return;
+      }
+    } catch (err) {
+      setProblem(failure(err, "try again"));
+      setUnlinking(false);
+      return;
+    }
+    await unlink();
+  };
+
+  const unlink = async () => {
+    setUnlinkAsk(null);
     setUnlinking(true);
     setProblem(null);
     try {
@@ -183,7 +209,7 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
             </button>
           )}
           <button type="button" className={s.quiet} aria-label={`Unlink ${link.source_name}`}
-            aria-disabled={unlinking || undefined} onClick={() => void unlink()}>Unlink</button>
+            ref={unlinkButton} aria-disabled={unlinking || undefined} onClick={() => void askUnlink()}>Unlink</button>
         </div>
         {saved && !dirty && <p className={s.ok} role="status">Filter saved.</p>}
         {/* One honest answer: while the filter's own line says nothing matches, no count says otherwise. */}
@@ -191,6 +217,14 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
           <p className={check.warn ? s.warn : check.ok ? s.ok : s.bad} role={check.ok ? "status" : "alert"}>{check.text}</p>
         )}
         {problem && <p className={s.bad} role="alert">{problem}</p>}
+        {unlinkAsk && (
+          <DeleteReviewDialog title={`Unlink ${link.source_name}?`} action="Unlink source" busy={unlinking} error={null}
+            restoreFocusTo={unlinkButton} onCancel={() => setUnlinkAsk(null)} onConfirm={() => void unlink()}>
+            <p>The source stays. These stop getting data from it in this project:</p>
+            {unlinkAsk.dashboards.length > 0 && <p>{`Dashboards: ${unlinkAsk.dashboards.map((d) => d.name).join(", ")}.`}</p>}
+            {unlinkAsk.alert_rules.length > 0 && <p>{`Alert rules: ${unlinkAsk.alert_rules.map((r) => r.name).join(", ")}.`}</p>}
+          </DeleteReviewDialog>
+        )}
       </div>
     </li>
   );

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Plan } from "../../../api/types";
 import { emptyInstallState, installFakeMonitoringApi, type FakeMonitoringState } from "../../test/fakeMonitoringApi";
@@ -195,6 +195,33 @@ describe("contact points", () => {
     expect(requests(api, "POST", "/contact-points/c1/test")).toHaveLength(1);
     // A plain call: no mutation was kept for it.
     expect(app.client.getMutationCache().getAll()).toHaveLength(0);
+  });
+
+  it("an old test answer goes once the point is edited and saved", async () => {
+    const user = userEvent.setup();
+    open({ contactPoints: [point()] });
+    await user.click(await screen.findByRole("button", { name: "Send a test to Ops hook" }));
+    const row = screen.getByText("Ops hook").closest("li")!;
+    await waitFor(() => expect(within(row).getByRole("status").textContent).toBe("Sent. Check that the test message arrived."));
+    await user.click(screen.getByRole("button", { name: "Edit Ops hook" }));
+    await user.type(screen.getByLabelText("Name"), " 2");
+    await user.click(screen.getByRole("button", { name: "Save contact point" }));
+    const saved = (await screen.findByText("Ops hook 2")).closest("li")!;
+    expect(saved.textContent).not.toContain("Sent. Check that the test message arrived.");
+  });
+
+  it("the time of the last delivery follows the clock while the tab stays open", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: new Date(2026, 5, 10, 23, 55) });
+    try {
+      open({ contactPoints: [point({ last_delivery: { at: new Date(2026, 5, 10, 23, 50).toISOString(), ok: true, message: null } })] });
+      const row = (await screen.findByText("Ops hook")).closest("li")!;
+      expect(row.textContent).toContain("Last sent 23:50");
+      await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+      expect(row.textContent).not.toContain("Last sent 23:50");
+      expect(row.textContent).toMatch(/Last sent \d+ \w+ 23:50/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("send a test from an unsaved form sends the form's values", async () => {

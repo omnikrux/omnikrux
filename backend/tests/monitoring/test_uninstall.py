@@ -336,7 +336,7 @@ async def test_uninstall_on_production_asks_for_the_namespace(monitoring_app, fa
     )
     assert info.environment.value == "production"
     installs = app.state.monitoring.installs
-    await installs.begin(info.id, NS, ("logs",), InstallSettings(), {}, job_id="j", project_id=None)
+    await installs.begin(info.id, NS, ("logs",), InstallSettings(), job_id="j", project_id=None)
     await installs.finish(info.id, "installed", "done", job_id="j")
     plan = await uninstall_plan(http, info.id)
     assert plan["confirm_text"] == NS
@@ -686,6 +686,24 @@ async def test_a_stop_says_what_stays(env):
             "Open Monitoring tools to see what's there, then run it again."
         ),
     )
+
+
+async def test_a_closed_runner_puts_the_record_back_with_its_install_time(env, monkeypatch):
+    http, app, installed, _, _, _ = env
+    installs = app.state.monitoring.installs
+    before = await installs.get(installed.cluster_id)
+
+    def closed(*_args, **_kwargs):
+        raise RuntimeError("closed")
+
+    monkeypatch.setattr(app.state.jobs, "start", closed)
+    r = await http.post(
+        f"/api/actions/{(await uninstall_plan(http, installed.cluster_id))['plan_id']}/apply",
+        json={},
+    )
+    assert r.status_code == 503
+    after = await installs.get(installed.cluster_id)
+    assert (after.state, after.installed_at) == ("installed", before.installed_at)
 
 
 IF_THERE = (

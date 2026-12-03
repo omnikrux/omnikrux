@@ -31,8 +31,22 @@ if TYPE_CHECKING:
 # A metric name's prefix -> the exporter that writes it (checked in this order).
 NEED_PREFIXES: tuple[tuple[str, Need], ...] = (
     ("kube_", "kube_state"),
-    ("container_", "cadvisor"),
-    ("node_", "node_exporter"),
+    ("container_cpu_", "cadvisor"),
+    ("container_memory_", "cadvisor"),
+    ("container_network_", "cadvisor"),
+    ("container_fs_", "cadvisor"),
+    ("container_spec_", "cadvisor"),
+    ("node_cpu_", "node_exporter"),
+    ("node_memory_", "node_exporter"),
+    ("node_filesystem_", "node_exporter"),
+    ("node_network_", "node_exporter"),
+    ("node_load", "node_exporter"),
+    ("node_disk_", "node_exporter"),
+    ("node_uname_info", "node_exporter"),
+    ("node_boot_time", "node_exporter"),
+    ("node_time_", "node_exporter"),
+    ("node_vmstat_", "node_exporter"),
+    ("node_netstat_", "node_exporter"),
 )
 
 

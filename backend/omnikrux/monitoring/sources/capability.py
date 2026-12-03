@@ -1,7 +1,8 @@
 """Whether a source's own tool can run alert rules, remembered for a while.
 
 A capability is read again after `ttl` seconds, or at once when the source was edited (its
-`updated_at` moved). A check that fails is never remembered: the next ask tries again, and the
+`updated_at` moved). A check that fails is remembered only for `failure_ttl` seconds (so a tool
+that is down does not cost its timeout on every ask); then the next ask tries again, and the
 caller gets `CapabilityUnknown` with words it can show. A cluster that can't be asked what it
 serves is such a failure too, never a "no" (a passing outage must not move rules out of their
 tool)."""
@@ -46,6 +47,13 @@ class _Entry:
     at: float  # monotonic time of the read
 
 
+@dataclass(frozen=True)
+class _Failure:
+    error: CapabilityUnknown
+    updated_at: datetime
+    at: float
+
+
 class _Strict:
     """A cluster probe whose `serves` and `read` raise `ProbeFailed` when the cluster can't be
     asked, instead of answering "no"."""
@@ -69,6 +77,7 @@ class CapabilityCache:
         registry: ClusterRegistry,
         *,
         ttl: float = 300.0,
+        failure_ttl: float = 30.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._connectors = connectors
@@ -76,8 +85,10 @@ class CapabilityCache:
         self._discovery = discovery
         self._registry = registry
         self._ttl = ttl
+        self._failure_ttl = failure_ttl
         self._clock = clock
         self._entries: dict[str, _Entry] = {}
+        self._failures: dict[str, _Failure] = {}
 
     async def get(self, source: SourceConfig, *, refresh: bool = False) -> AlertingCapability:
         """What the source's tool can run; read again when `refresh`, when the source changed,
@@ -90,6 +101,26 @@ class CapabilityCache:
             and 0 <= self._clock() - hit.at < self._ttl
         ):
             return hit.capability
+        failed = self._failures.get(source.id)
+        if (
+            not refresh
+            and failed is not None
+            and failed.updated_at == source.updated_at
+            and 0 <= self._clock() - failed.at < self._failure_ttl
+        ):
+            raise failed.error
+        try:
+            return await self._read(source)
+        except CapabilityUnknown as exc:
+            self._entries.pop(source.id, None)
+            now = self._clock()
+            self._failures = {
+                k: f for k, f in self._failures.items() if 0 <= now - f.at < self._failure_ttl
+            }
+            self._failures[source.id] = _Failure(exc, source.updated_at, now)
+            raise
+
+    async def _read(self, source: SourceConfig) -> AlertingCapability:
         try:
             connector = self._connectors.get(source.type)
         except UnknownSourceType as exc:
@@ -108,18 +139,21 @@ class CapabilityCache:
                 self._transports.for_source(source), cluster=probe, source=source
             )
         except ProbeFailed as exc:
-            self._entries.pop(source.id, None)
             words = PROBE_FORBIDDEN if exc.forbidden else PROBE_FAILED
             message = words.format(name=cluster_name or "the cluster")
             raise CapabilityUnknown(message, 504 if exc.timed_out else 502) from None
         except SourceUnreachable as exc:
-            self._entries.pop(source.id, None)
             raise CapabilityUnknown(exc.message, 504 if exc.code == "timeout" else 502) from None
         except QueryRejected as exc:
-            self._entries.pop(source.id, None)
             raise CapabilityUnknown(exc.message, exc.status) from None
-        self._entries[source.id] = _Entry(capability, source.updated_at, self._clock())
+        self._failures.pop(source.id, None)
+        now = self._clock()
+        # Entries past their ttl are dead weight (a removed source never asks again): drop them
+        # here so the cache holds only sources read lately, whatever deleted them.
+        self._entries = {k: e for k, e in self._entries.items() if 0 <= now - e.at < self._ttl}
+        self._entries[source.id] = _Entry(capability, source.updated_at, now)
         return capability
 
     def forget(self, source_id: str) -> None:
         self._entries.pop(source_id, None)
+        self._failures.pop(source_id, None)

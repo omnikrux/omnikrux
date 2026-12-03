@@ -92,7 +92,8 @@ export function InstallProgress({
       }
     },
     retry: false,
-    staleTime: Infinity,
+    // A finished job never changes; a running one cached from before is read again at once.
+    staleTime: (q) => (q.state.data && q.state.data.state !== "running" ? Infinity : 0),
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     refetchInterval: (query) => {

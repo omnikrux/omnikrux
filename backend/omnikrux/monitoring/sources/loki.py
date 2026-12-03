@@ -13,6 +13,7 @@ from omnikrux.monitoring.sources.connector import (
     DEFAULT_LIMITS,
     NOT_LIKE,
     NOTE_STREAM_LABELS_TRUNCATED,
+    NOTE_STREAM_SERIES_TRUNCATED,
     NOTE_STREAM_VALUES_TRUNCATED,
     RULER_OFF,
     AlertingCapability,
@@ -39,6 +40,8 @@ EMPTY_RULER = b"no rule groups found"
 QUERY_SECONDS = 30.0
 WHAT = "a Loki server"
 VALUE_CALLS_AT_ONCE = 6
+FILTERED_LABEL_WINDOW = 86400  # a project's label read under a filter looks back one day
+FILTERED_SERIES_READ = 5000  # and a filtered label read keeps at most this many streams
 # A label name as LogQL reads it in a stream selector.
 LABEL_NAME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 # The level field: read from the newest lines a view selects, never from the labels Loki lists
@@ -182,6 +185,8 @@ class LokiConnector:
         call, so nothing outside the filter is asked for); without, every stream's."""
         window = [("start", _nanoseconds(start)), ("end", _nanoseconds(end))]
         if matchers:
+            # shortcut: reads the first FILTERED_SERIES_READ streams only, Loki has no limit
+            # on /series; upgrade when it does.
             got = await t.request(
                 "GET",
                 "/loki/api/v1/series",
@@ -190,7 +195,7 @@ class LokiConnector:
             )
             data = checked_json(got, "The source", WHAT).get("data")
             names: set[str] = set()
-            for entry in data if isinstance(data, list) else []:
+            for entry in (data if isinstance(data, list) else [])[:FILTERED_SERIES_READ]:
                 if isinstance(entry, dict):
                     names.update(str(k) for k in entry)
         else:
@@ -321,8 +326,9 @@ class LokiConnector:
             ("start", _nanoseconds(now - limits.stream_window)),
             ("end", _nanoseconds(now)),
         ]
+        series_cut = False
         if matchers:
-            values = await self._series_values(t, matchers, window, limits)
+            values, series_cut = await self._series_values(t, matchers, window, limits)
             names = sorted(n for n in values if not n.startswith("__"))
         else:
             listed = await self._list(t, "/loki/api/v1/labels", window)
@@ -342,6 +348,8 @@ class LokiConnector:
                 )
             )
         notes = [NOTE_STREAM_LABELS_TRUNCATED] if cut else []
+        if series_cut:
+            notes.append(NOTE_STREAM_SERIES_TRUNCATED)
         if any(s.truncated for s in streams):
             notes.append(NOTE_STREAM_VALUES_TRUNCATED)
         level = await self._level_field_or_none(t, names, matchers, now, limits)
@@ -373,9 +381,9 @@ class LokiConnector:
         matchers: Sequence[Matcher],
         window: list[tuple[str, str]],
         limits: CatalogLimits,
-    ) -> dict[str, set[str]]:
-        """Label name -> values, from the label sets of the streams the filter selects: one call,
-        so nothing outside the filter is ever asked for."""
+    ) -> tuple[dict[str, set[str]], bool]:
+        """Label name -> values, and whether streams were left out, from the label sets of the
+        streams the filter selects: one call, so nothing outside the filter is ever asked for."""
         got = await t.request(
             "GET",
             "/loki/api/v1/series",
@@ -388,7 +396,7 @@ class LokiConnector:
         for entry in entries[: limits.max_stream_series]:
             for key, value in entry.items():
                 values.setdefault(str(key), set()).add(str(value))
-        return values
+        return values, len(entries) > limits.max_stream_series
 
     async def _values_of(
         self, t: SourceTransport, names: list[str], window: list[tuple[str, str]]

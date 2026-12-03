@@ -21,7 +21,6 @@ import copy
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime
 from typing import Literal
@@ -33,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.monitoring.alerts.sync import AlertChangeOut
 from omnikrux.monitoring.audit import begin_change, finish_change
+from omnikrux.monitoring.bodies import TOO_BIG, limited_body
 from omnikrux.monitoring.dashboards.loki_labels import LokiFacts, read_loki_facts
 from omnikrux.monitoring.dashboards.prometheus_pick import (
     PromLink,
@@ -61,10 +61,10 @@ from omnikrux.monitoring.dashboards.ready_update import (
     view_digest,
 )
 from omnikrux.monitoring.dashboards.schema import (
+    MAX_DOCUMENT_BYTES,
     MAX_VARIABLE_VALUES,
     OwnerKind,
     adapt_sources,
-    panel_count,
 )
 from omnikrux.monitoring.dashboards.source_fill import fill_prometheus_ids
 from omnikrux.monitoring.dashboards.store import (
@@ -84,7 +84,8 @@ from omnikrux.monitoring.dashboards.writes import (
     NOT_SAVED,
     READ_ONLY,  # noqa: F401 (other modules write dashboards with it: `alerts/api.py`)
     AlongWithSave,
-    check_document,  # noqa: F401 (as READ_ONLY)
+    SyncFailed,
+    check_document,
     check_notify,  # noqa: F401 (as READ_ONLY)
     create_dashboard_audited,
     dashboard_error,
@@ -97,6 +98,7 @@ from omnikrux.monitoring.dashboards.writes import (
     reconcile_alerts,
     refuse_ready_made,
     save_audited,
+    save_document,
     version_conflict,
 )
 from omnikrux.monitoring.models import ContactPointRow, lock_first
@@ -108,6 +110,7 @@ VERSION_GONE = "That version of the dashboard no longer exists."
 NOT_REMOVED = "The dashboard couldn't be removed. Try again."
 
 # What a body of the wrong shape is told, by field. Never the value sent.
+MAX_BODY_BYTES = 4 * MAX_DOCUMENT_BYTES
 NOT_JSON = "The request body isn't valid JSON. Correct it and try again."
 NOT_AN_OBJECT = "Send the request as a JSON object."
 SPEC_NOT_AN_OBJECT = "Send the dashboard as a JSON object."
@@ -147,6 +150,8 @@ class DashboardOut(BaseModel):
     updated_at: datetime | None
     # What saving the panels' alerts did in their tools (a create, save or restore); else [].
     alert_changes: list[AlertChangeOut] = []
+    # The save stands but its alert rules could not be brought up to date (they retry at start).
+    alert_sync_failed: bool = False
     # A saved copy of a ready-made view: that view's title (`ready_update.copy_of`); else None.
     ready_copy_of: str | None = None
 
@@ -268,7 +273,9 @@ def _schema(model: type[BaseModel]) -> dict:
 async def _body[Body: BaseModel](request: Request, model: type[Body]) -> Body:
     """The body as `model`; 422 in plain words when it isn't one: `invalid_dashboard` when the
     document isn't an object, `bad_request` for anything else."""
-    raw = await request.body()
+    raw = await limited_body(request, MAX_BODY_BYTES)
+    if raw is None:
+        raise dashboard_error(413, "bad_request", TOO_BIG)
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):  # RecursionError: nesting too deep to read
@@ -369,6 +376,7 @@ def _out(
         created_at=record.created_at,
         updated_at=record.updated_at,
         alert_changes=alert_changes or [],
+        alert_sync_failed=isinstance(alert_changes, SyncFailed),
         ready_copy_of=ready_copy_of,
     )
 
@@ -395,52 +403,6 @@ async def _saved_out(
         )
         title = None
     return _out(record, owner_name, alert_changes, title)
-
-
-def _save_failure(exc: Exception) -> str:
-    if isinstance(exc, (VersionConflict, NameTaken)):
-        return str(exc)
-    if isinstance(exc, UnknownDashboard):
-        return DASHBOARD_GONE
-    message = getattr(exc, "message", None)
-    return message if isinstance(message, str) else NOT_SAVED
-
-
-async def save_document(
-    request: Request,
-    current: DashboardRecord,
-    owner_name: str,
-    doc: dict,
-    *,
-    extra: dict | None = None,
-    also: Callable[[AsyncSession], Awaitable[None]] | None = None,
-) -> DashboardRecord:
-    """Save `doc` (valid and normalised) over `current` as the editor's save does: the
-    `dashboard_save` record (M2's details, plus `extra`) first, then the next version, in one
-    transaction with `also` (run first, under the write lock). VersionConflict, UnknownDashboard,
-    NameTaken or what `also` raises: nothing changed, and the record says why."""
-    services = _services(request)
-    details = owner_details(current.owner_kind, owner_name) | {
-        "version": current.version + 1,
-        "previous_version": current.version,
-        "panels": panel_count(doc),
-    }
-    record = await begin_change(
-        request, "dashboard_save", "dashboard", doc["title"], details | (extra or {})
-    )
-    try:
-        async with services.sessionmaker.begin() as session:
-            await lock_first(session)
-            if also is not None:
-                await also(session)
-            saved = await services.dashboards.save(
-                current.id, current.version, doc, session=session
-            )
-    except Exception as exc:
-        await finish_change(request, record, False, _save_failure(exc))
-        raise
-    await finish_change(request, record, True)
-    return saved
 
 
 def _without_unknown_contact_points(doc: dict, known: set[str]) -> tuple[dict, list[str]]:
@@ -478,11 +440,11 @@ async def drop_contact_point(request: Request, cp_id: str, cp_name: str) -> None
     once more on the new version; a second loss is left in the audit log (the alert's rule
     already doesn't use the contact point)."""
     services = _services(request)
-    for summary in await services.dashboards.list():
+    for dashboard_id in await services.dashboards.ids_naming(cp_id):
         saved = False
         for attempt in range(2):
             try:
-                current = await services.dashboards.get(summary.id)
+                current = await services.dashboards.get(dashboard_id)
             except UnknownDashboard:
                 break
             doc = _without_contact_point(current.spec, cp_id)
@@ -498,21 +460,21 @@ async def drop_contact_point(request: Request, cp_id: str, cp_name: str) -> None
                     continue
                 log.warning(
                     "Dashboard %s still names a removed contact point: it changed twice meanwhile",
-                    summary.id,
+                    dashboard_id,
                 )
             except UnknownDashboard:
                 pass
             except Exception as exc:  # noqa: BLE001 (the contact point is gone; logged, audited)
                 log.warning(
                     "Dashboard %s still names a removed contact point (%s)",
-                    summary.id,
+                    dashboard_id,
                     type(exc).__name__,
                 )
             else:
                 saved = True
             break
         if saved:
-            await reconcile_alerts(services, summary.id)
+            await reconcile_alerts(services, dashboard_id)
 
 
 def _summary_out(summary: DashboardSummary) -> DashboardSummaryOut:
@@ -812,6 +774,11 @@ async def restore_version(id: str, v: str, request: Request) -> DashboardOut:
     gone = _without_unknown_contact_points(old_spec, known)[1]
     if gone:
         details["removed_contact_point"] = gone
+    # The checks a save runs (valid document, every named source still linked to the owner).
+    check_document(
+        _without_unknown_contact_points(old_spec, known)[0],
+        await owner_of(services, current.owner_kind, current.owner_id),
+    )
     record = await begin_change(request, "dashboard_restore", "dashboard", old.title, details)
     try:
         async with services.sessionmaker.begin() as session:

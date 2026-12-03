@@ -18,6 +18,7 @@ from omnikrux.monitoring.install.generate import (
     GenerateIn,
     compose_file,
     generate,
+    problem_of,
     server_script,
 )
 from omnikrux.monitoring.install.pins import (
@@ -338,3 +339,20 @@ def test_script_needs_hostname_and_refuses_purge_alone():
     assert "sha256sum systemctl hostname" in script
     assert 'die "--purge only works together with --uninstall."' in script
     assert "RETENTION_DAYS" not in script
+
+
+@pytest.mark.parametrize(
+    "server", ["..", "-", "a..b", ".x", "a-.b", "[::1", "[::1]x", "[1.2.3.4]:9100"]
+)
+def test_bad_server_names_are_refused(server):
+    assert problem_of(GenerateIn(**{**SERVERS.model_dump(), "servers": [server]})) == (
+        messages.GENERATE_SERVERS
+    )
+
+
+def test_an_ipv6_server_is_accepted_and_bracketed_in_the_config():
+    g = GenerateIn(**{**SERVERS.model_dump(), "servers": ["[2001:db8::1]:9100", "[2001:db8::2]"]})
+    assert problem_of(g) is None
+    script = server_script(g)
+    assert "[2001:db8::1]:9100" in script
+    assert "[2001:db8::2]:9100" in script

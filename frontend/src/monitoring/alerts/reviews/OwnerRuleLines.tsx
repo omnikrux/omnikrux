@@ -63,6 +63,9 @@ export function OwnerRuleLines({ alertRules, clusterRules, owner, clusterOf, fal
     const rule = byId.get(id);
     return owner.kind === "project" && rule !== undefined && rule.scope.kind === "project" && rule.scope.id === owner.id;
   };
+  // Whether a rule is the project's own is only known once the rules are read; until then (or when
+  // that failed) no rule is called a group's and none gets a button. A group's rules are all opened.
+  const waiting = owner.kind === "project" && rules.data === undefined;
   const ownCount = blocked.filter((r) => isOwn(r.id)).length;
 
   const clusterNames = [...new Set(blocked.flatMap((r) => (byId.get(r.id)?.targets ?? [])
@@ -91,6 +94,9 @@ export function OwnerRuleLines({ alertRules, clusterRules, owner, clusterOf, fal
         if (c.kind === "failed") setProblem(c.message ?? `"${c.rule_name}" couldn't be removed from ${c.project_name}'s cluster.`);
         else if (c.kind === "review") await reviews.reviewTarget(c.target_id, c.rule_name, c.project_name);
       }
+      // The contact points review the removal brings is queued behind the rule reviews.
+      const contacts = changes.filter((c) => c.kind === "contacts");
+      if (contacts.length > 0) reviews.enqueue(contacts);
       await onReviewed();
     } catch (err) {
       setProblem(failure(err, "try again"));
@@ -106,17 +112,23 @@ export function OwnerRuleLines({ alertRules, clusterRules, owner, clusterOf, fal
       {blocked.length > 0 && (
         <div className={s.blocked}>
           <p>{rulesInClusterWords(cluster, blocked)}</p>
-          {ownCount > 0 && <p className={s.hint}>{REVIEW_WORDS}</p>}
-          {blocked.some((r) => !isOwn(r.id)) && owner.kind === "project" && <p className={s.hint}>{GROUP_RULE_WORDS}</p>}
+          {waiting && rules.isError && (
+            <p className={s.hint} role="alert">
+              The rules couldn't be read. <button type="button" className={s.review} onClick={() => void rules.refetch()}>Try again</button>
+            </p>
+          )}
+          {waiting && !rules.isError && <p className={s.hint} role="status">Reading the rules…</p>}
+          {!waiting && ownCount > 0 && <p className={s.hint}>{REVIEW_WORDS}</p>}
+          {!waiting && blocked.some((r) => !isOwn(r.id)) && owner.kind === "project" && <p className={s.hint}>{GROUP_RULE_WORDS}</p>}
           <ul className={s.list}>
             {blocked.map((r, i) => {
               const own = isOwn(r.id);
               return (
                 <li key={r.id} className={s.item}>
                   <span>{r.name}</span>
-                  <button type="button" ref={(el) => { if (el) buttons.current.set(r.id, el); else buttons.current.delete(r.id); }}
+                  {!waiting && <button type="button" ref={(el) => { if (el) buttons.current.set(r.id, el); else buttons.current.delete(r.id); }}
                     className={s.review} aria-label={`${own ? "Review" : "Open rule"} ${r.name}`} aria-disabled={working !== null || undefined}
-                    onClick={() => (own ? void remove(r, i) : onOpenRule(r.id))}>{own ? "Review" : "Open rule"}</button>
+                    onClick={() => (own ? void remove(r, i) : onOpenRule(r.id))}>{own ? "Review" : "Open rule"}</button>}
                 </li>
               );
             })}

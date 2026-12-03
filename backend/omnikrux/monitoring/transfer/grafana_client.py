@@ -1,7 +1,7 @@
 """Reading a Grafana: its health, its dashboards, one dashboard with its data sources and alert
 rules. Every request goes through M1's transports (by address with the connection's sign-in, or
 through a cluster's service proxy without one), which never follow a redirect, keep to a timeout
-and cap an answer at 32 MB.
+and cap an answer at 8 MB.
 
 Failures become a `GrafanaError` in plain words, chosen by the failure's type and status: never
 an aiohttp error's text and never a response body (Grafana may echo the `Authorization` header

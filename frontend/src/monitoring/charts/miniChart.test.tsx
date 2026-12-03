@@ -23,6 +23,13 @@ describe("mini chart", () => {
     expect(container.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
   });
 
+  it("still draws three lines from fifty series", () => {
+    const { container } = render(
+      <MiniChart data={dataOf(Array.from({ length: 50 }, (_, i) => long(`s${i}`)))} panelType="timeseries" unit="none" animate={false} />,
+    );
+    expect(container.querySelectorAll("path[data-line]")).toHaveLength(3);
+  });
+
   it("shows the last value for a stat", () => {
     const { container } = render(<MiniChart data={dataOf([series("a", [1, 42])])} panelType="stat" unit="none" animate />);
     expect(container.textContent).toBe("42");

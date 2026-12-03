@@ -1,6 +1,7 @@
 """Silences through the API: OmniKrux's own and a linked Alertmanager's, listed together,
 added and ended with an audit record each, checked in plain words, and previewed."""
 
+import time
 from datetime import timedelta
 
 import pytest
@@ -454,3 +455,36 @@ async def test_a_firing_target_without_instances_counts_as_firing(monitoring_app
     )
     counts = (await http.get(f"{API}/alerts/overview")).json()["counts"]
     assert (counts["firing"], counts["firing_unsilenced"]) == (1, 1)
+
+
+async def test_many_instances_are_counted_off_the_loop_with_the_same_counts(
+    monitoring_app, linked_project
+):
+    http, app = monitoring_app
+    alerts = app.state.monitoring.alerts
+    rule = (await add_rule(http, rule_body(linked_project.project_id)))["rule"]
+    target_id = rule["targets"][0]["id"]
+    moment = now()
+    items = []
+    for n in range(1500):
+        labels = {"alertname": "API latency high", "route": f"/r{n}"}
+        items.append(
+            InstanceRecord(
+                target_id=target_id,
+                fingerprint=fingerprint(labels),
+                labels=labels,
+                state="firing",
+                active_since=moment,
+                fired_at=moment,
+                value=1.0,
+                last_notified_at=None,
+            )
+        )
+    await alerts.replace_instances(target_id, items)
+    for matchers in ('alertname="API latency high"', 'route=~"/r1.*"', 'route="/r7"'):
+        r = await http.post(SILENCES, json=silence_body(matchers=matchers))
+        assert r.status_code == 201, r.text
+    started = time.monotonic()
+    listed = (await http.get(SILENCES)).json()["silences"]
+    assert time.monotonic() - started < 5
+    assert sorted(s["affects"] for s in listed) == [1, 611, 1500]

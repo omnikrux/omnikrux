@@ -265,7 +265,7 @@ export function SourceForm(props: SourceFormProps) {
       setCa("");
       await invalidateMonitoring(client);
       release();
-      await props.onSaved?.(saved, { failedTest: result !== null && !result.ok });
+      await props.onSaved?.(saved, { failedTest: !initial && result !== null && !result.ok });
     } catch (caught) {
       setProblem({ field: fieldOf(caught, authType), text: failure(caught) });
     } finally {
@@ -425,7 +425,7 @@ export function SourceForm(props: SourceFormProps) {
       <div ref={actions} className={s.actions}>
         {/* aria-disabled, not disabled: a pressed button keeps the keyboard while it waits. */}
         <button type="button" className={s.secondary} onClick={() => void test()} aria-disabled={busy || testing || undefined}>
-          {testing ? "Testing…" : "Test connection"}
+          {testing ? "Testing…" : initial ? "Test saved source" : "Test connection"}
         </button>
         <span className={s.spacer} />
         <button type="button" className={s.secondary} onClick={() => { if (!busyRef.current) { release(); onCancel(); } }} aria-disabled={busy || undefined}>Cancel</button>

@@ -49,6 +49,8 @@ interface Item {
   /** The uninstall's stored-data choice, planned again when it changes (off unless asked for). */
   deleteData?: boolean;
   resolve(outcome: InstallOutcome): void;
+  /** The answer of this request, shared with a second ask for the same review. */
+  promise: Promise<InstallOutcome>;
 }
 
 interface Open {
@@ -70,6 +72,11 @@ export const LEFT_STATUS_MS = 30000;
 /** How often a job that carries on after its review closed is read, until it ends. */
 export const WATCH_MS = 3000;
 
+/** A failing read waits twice as long each time, up to this; after `GIVE_UP` in a row the watch stops and says so. */
+const WATCH_MAX_MS = 30000;
+const WATCH_GIVE_UP = 8;
+const UNREACHABLE = "Couldn't reach OmniKrux to follow this job. Check Monitoring tools and Audit.";
+
 /** A job followed after its review closed. */
 interface Watched {
   jobId: string;
@@ -79,16 +86,18 @@ interface Watched {
  * Reads a job every `WATCH_MS` (the first read after one wait: the review's own progress has just
  * read it) until it ends or the server no longer knows it; a failed read asks again.
  */
-function JobWatch({ jobId, onEnd }: { jobId: string; onEnd(jobId: string, tone: Line["tone"], text: string): void }) {
+export function JobWatch({ jobId, onEnd }: { jobId: string; onEnd(jobId: string, tone: Line["tone"], text: string): void }) {
   const latest = useRef(onEnd);
   latest.current = onEnd;
   useEffect(() => {
     let stopped = false;
     let timer = 0;
+    let failed = 0;
     const tick = async () => {
       try {
         const job = await getJson<Job>(`/api/monitoring/actions/jobs/${encodeURIComponent(jobId)}`);
         if (stopped) return;
+        failed = 0;
         if (job.state !== "running") {
           latest.current(jobId, job.state === "succeeded" ? "ok" : job.state === "cancelled" ? "wait" : "failed", job.message);
           return;
@@ -99,8 +108,13 @@ function JobWatch({ jobId, onEnd }: { jobId: string; onEnd(jobId: string, tone: 
           latest.current(jobId, "wait", `${failure(err)} ${LOST}`);
           return;
         }
+        failed += 1;
+        if (failed >= WATCH_GIVE_UP) {
+          latest.current(jobId, "wait", UNREACHABLE);
+          return;
+        }
       }
-      timer = window.setTimeout(() => void tick(), WATCH_MS);
+      timer = window.setTimeout(() => void tick(), Math.min(WATCH_MS * 2 ** failed, WATCH_MAX_MS));
     };
     timer = window.setTimeout(() => void tick(), WATCH_MS);
     return () => {
@@ -238,14 +252,18 @@ export function InstallReviewHost({ children, place }: {
     }
   }, [client, runOne, turn]);
 
-  const request = useCallback((fields: Omit<Item, "id" | "resolve">) => new Promise<InstallOutcome>((resolve) => {
-    if (!alive.current) {
-      resolve("cancelled");
-      return;
-    }
-    queue.current.push({ ...fields, id: ++nextId.current, resolve });
+  const request = useCallback((fields: Omit<Item, "id" | "resolve" | "promise">): Promise<InstallOutcome> => {
+    if (!alive.current) return Promise.resolve("cancelled");
+    // The same review asked for twice (a double click) is one review: the second ask shares its answer.
+    const same = queue.current.find((q) => q.kind === fields.kind && q.clusterId === fields.clusterId
+      && q.components.join(",") === fields.components.join(","));
+    if (same) return same.promise;
+    let resolve!: (o: InstallOutcome) => void;
+    const promise = new Promise<InstallOutcome>((r) => { resolve = r; });
+    queue.current.push({ ...fields, id: ++nextId.current, resolve, promise });
     void pump();
-  }), [pump]);
+    return promise;
+  }, [pump]);
 
   const value = useMemo<InstallReviews>(() => ({
     install: (req) => request({ kind: "install", clusterId: req.clusterId, components: req.components, projectId: req.projectId, focusAfter: req.focusAfter }),

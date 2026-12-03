@@ -274,6 +274,20 @@ describe("usePanelData", () => {
     expect(keys).toEqual([["monitoring", "panel", "d1", "p-1", panelRunKey(at(0))]]);
   });
 
+  it("keeps a superseded window in the cache only for a few seconds", async () => {
+    installFakeMonitoringApi({ projects: [projA], queryAnswers: { "a|up": { series: [{ labels: { job: "x" }, points: [[0, 1]] }] } } });
+    const client = new QueryClient();
+    const { result, rerender } = renderHook(({ run }: { run: PanelRun }) => usePanelData("d1", panel, run, null, true), {
+      wrapper: wrapper(client), initialProps: { run: at(0) },
+    });
+    await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+    rerender({ run: at(60) });
+    await waitFor(() => expect(result.current.updatedAt).not.toBeNull());
+    const queries = client.getQueryCache().findAll({ queryKey: ["monitoring", "panel", "d1", "p-1"] });
+    expect(queries.length).toBeGreaterThan(0);
+    for (const c of queries) expect(c.gcTime).toBeLessThanOrEqual(10_000);
+  });
+
   it("keeps the previous answer while a new window loads, then a refresh that fails returns no old series", async () => {
     installFakeMonitoringApi({ projects: [projA], queryAnswers: { "a|up": { series: [{ labels: { job: "x" }, points: [[0, 1]] }] } } });
     const client = new QueryClient();

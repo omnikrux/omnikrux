@@ -321,3 +321,12 @@ async def test_chart_crds_reads_a_bare_equals_sign_as_text():
     helm = FakeHelm(script={"show": HelmResult(0, crds, "")})
     result = await chart_crds(helm, await AvailableTools().status())
     assert result[0]["enum"] == ["=", "!="]
+
+
+def test_prometheus_is_capped_by_size_when_it_has_a_volume():
+    on = values_for("omnikrux-metrics", InstallSettings(), namespace="o", cluster_name="k")
+    assert on["prometheus"]["prometheusSpec"]["retentionSize"] == "18432MiB"
+    off = values_for(
+        "omnikrux-metrics", InstallSettings(persist=False), namespace="o", cluster_name="k"
+    )
+    assert "retentionSize" not in off["prometheus"]["prometheusSpec"]

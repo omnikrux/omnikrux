@@ -1,8 +1,6 @@
 // The project catalog in the browser: what `GET /projects/{id}/catalog` lists for each linked
 // source (metrics with their types, help and labels; log streams with their label values). The
 // server builds it and keeps it a while; the browser keeps what it read for five minutes.
-import { useCallback } from "react";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { failureOf, NETWORK_MESSAGE, QueryFailure, UNREADABLE_ANSWER } from "../api/query";
 import type { SourceType } from "../api/types";
 
@@ -69,24 +67,3 @@ export async function getCatalog(projectId: string, refresh = false, signal?: Ab
 
 export const catalogKey = (projectId: string | null) => ["monitoring", "catalog", projectId] as const;
 export const CATALOG_STALE_MS = 300_000;
-
-export function useProjectCatalog(projectId: string | null): UseQueryResult<CatalogOut, QueryFailure> {
-  return useQuery<CatalogOut, QueryFailure>({
-    queryKey: catalogKey(projectId),
-    queryFn: ({ signal }) => getCatalog(projectId as string, false, signal),
-    enabled: projectId !== null,
-    staleTime: CATALOG_STALE_MS,
-    retry: false,
-  });
-}
-
-/** Builds a project's catalog again and keeps the answer. Rejects with `QueryFailure`. */
-export function useRefreshCatalog(): (projectId: string) => Promise<void> {
-  const client = useQueryClient();
-  return useCallback(
-    async (projectId: string) => {
-      client.setQueryData(catalogKey(projectId), await getCatalog(projectId, true));
-    },
-    [client],
-  );
-}

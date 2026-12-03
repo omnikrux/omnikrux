@@ -49,6 +49,7 @@ async def test_m2_write_routes_answer_as_before(monitoring_app, linked_project):
         "spec": made["spec"],
         "ready_made": False,
         "alert_changes": [],
+        "alert_sync_failed": False,
         "ready_copy_of": None,
     }
     assert made["spec"]["panels"][0]["alert"] is None
@@ -272,3 +273,42 @@ async def test_writes_refuse_as_the_routes_do(monitoring_app, linked_project):
         ("dashboard_add", "failed"),
         ("dashboard_save", "failed"),
     ]
+
+
+@pytest.mark.parametrize("how", ["editor", "explore", "along"])
+async def test_every_save_path_audits_the_same_base_details(monitoring_app, linked_project, how):
+    """The editor, Explore and a save with a step along (an update, an alert action) all go
+    through one audited save, so their records carry the same owner, versions and panel count."""
+    http, app = monitoring_app
+    made = (
+        await http.post(
+            DASHBOARDS,
+            json={"owner_kind": "project", "owner_id": linked_project.project_id, "spec": board()},
+        )
+    ).json()
+    spec = board(panel(), panel("p-2", "Errors", x=6))
+    if how == "along":
+
+        async def along(session, saved):
+            return None
+
+        await save_dashboard_audited(
+            request_for(app), made["id"], base_version=1, spec=spec, along=along
+        )
+    else:
+        body = {"base_version": 1, "spec": spec} | (
+            {"origin": "explore"} if how == "explore" else {}
+        )
+        assert (await http.put(f"{DASHBOARDS}/{made['id']}", json=body)).status_code == 200
+    [record] = [r for r in await monitoring_records(http) if r["action"] == "dashboard_save"]
+    base = {
+        k: record["details"][k]
+        for k in ("owner", "owner_name", "version", "previous_version", "panels")
+    }
+    assert base == {
+        "owner": "project",
+        "owner_name": linked_project.project_name,
+        "version": 2,
+        "previous_version": 1,
+        "panels": 2,
+    }

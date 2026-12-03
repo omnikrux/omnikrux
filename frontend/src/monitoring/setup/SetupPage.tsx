@@ -1,3 +1,4 @@
+import { keyboardIsFree } from "../pages/Gone";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
@@ -97,13 +98,6 @@ const sameClusterGrafana = (a: GrafanaIn, b: GrafanaIn) =>
 
 function hostOf(url: string | null | undefined): string {
   try { return new URL((url ?? "").trim()).hostname; } catch { return ""; }
-}
-
-/** Whether the page may take the keyboard as it appears: only when nothing else has it. */
-function keyboardIsFree(): boolean {
-  const active = document.activeElement;
-  if (active === null || active === document.body || active.tagName === "MAIN") return true;
-  return active.closest("[data-monitoring-page]") !== null;
 }
 
 /**
@@ -772,27 +766,42 @@ function SetupFlow({ view, tabId, nav, openInNewTab, onOpenSettings }: Monitorin
 
   // A Kubernetes project asks OmniKrux which filter each source needs. A plain call, never cached:
   // the body of a source added by hand can hold its secrets.
+  // A pick is marked as asked only when the answer came: a failed ask is tried again on the next step change.
+  const suggesting = useRef(new Set<string>());
+  const suggestFailed = useRef(new Set<string>());
+  const suggestStep = useRef(draft.step);
+  const suggestCtl = useRef<AbortController | null>(null);
+  useEffect(() => () => { suggestCtl.current?.abort(); suggestCtl.current = null; }, []);
   useEffect(() => {
+    if (suggestStep.current !== draft.step) {
+      suggestStep.current = draft.step;
+      suggestFailed.current.clear();
+    }
     const clusterId = draft.clusterId;
     if (draft.kind !== "kubernetes" || clusterId === null) return;
-    const ask = draft.picks.filter((p) => p.suggestedFor !== clusterId);
+    const ask = draft.picks.filter((p) => p.suggestedFor !== clusterId && !suggesting.current.has(`${p.key}|${clusterId}`) && !suggestFailed.current.has(p.key));
     if (ask.length === 0) return;
-    const keys = new Set(ask.map((p) => p.key));
-    setDraftState((cur) => ({ ...cur, picks: cur.picks.map((x) => (keys.has(x.key) ? { ...x, suggestedFor: clusterId } : x)) }));
+    const signal = (suggestCtl.current ??= new AbortController()).signal;
     for (const p of ask) {
+      suggesting.current.add(`${p.key}|${clusterId}`);
       const body: SuggestIn = {
         cluster_id: clusterId, kind: "kubernetes",
         ...("existingId" in p.source ? { source_id: p.source.existingId } : { source: p.source.new }),
       };
-      const apply = (patch: Pick<SetupPick, "filter" | "origin" | "reason">) => setDraftState((cur) => (cur.clusterId !== clusterId ? cur : {
-        ...cur, picks: cur.picks.map((x) => (x.key === p.key && x.origin !== "user" ? { ...x, ...patch } : x)),
+      const apply = (patch: Pick<SetupPick, "filter" | "origin" | "reason">, asked: boolean) => setDraftState((cur) => (cur.clusterId !== clusterId ? cur : {
+        ...cur, picks: cur.picks.map((x) => (x.key === p.key ? { ...(x.origin !== "user" ? { ...x, ...patch } : x), ...(asked ? { suggestedFor: clusterId } : {}) } : x)),
       }));
-      suggestFilter(body).then(
-        (out) => apply({ filter: out.filter, origin: out.origin, reason: out.reason }),
-        (err) => apply({ filter: "", origin: "none", reason: `Couldn't suggest a filter: ${failure(err)}` }),
+      suggestFilter(body, signal).then(
+        (out) => { suggesting.current.delete(`${p.key}|${clusterId}`); apply({ filter: out.filter, origin: out.origin, reason: out.reason }, true); },
+        (err) => {
+          suggesting.current.delete(`${p.key}|${clusterId}`);
+          if (signal.aborted) return;
+          suggestFailed.current.add(p.key);
+          apply({ filter: "", origin: "none", reason: `Couldn't suggest a filter: ${failure(err)}` }, false);
+        },
       );
     }
-  }, [draft.picks, draft.kind, draft.clusterId]);
+  }, [draft.picks, draft.kind, draft.clusterId, draft.step]);
 
   // Moving to a step puts the keyboard on its heading; on arrival only if nothing else has it.
   const arrived = useRef(false);
@@ -810,6 +819,8 @@ function SetupFlow({ view, tabId, nav, openInNewTab, onOpenSettings }: Monitorin
   }, [handOpen]);
 
   const goTo = (step: SetupStep) => {
+    // Not while the project is being made: the page would change under the request.
+    if (busyRef.current) return;
     setError(null);
     setHandOpen(false);
     setDraftState((d) => ({
@@ -1072,7 +1083,7 @@ function SetupFlow({ view, tabId, nav, openInNewTab, onOpenSettings }: Monitorin
         {!created && (
           <footer ref={foot} className={s.foot}>
             {draft.step > 1 && (
-              <button type="button" className={s.secondary} onClick={() => goTo(back)}>Back</button>
+              <button type="button" className={s.secondary} aria-disabled={busy !== null || undefined} onClick={() => goTo(back)}>Back</button>
             )}
             {draft.step === 2 && <span className={s.sum}>{inUseAndInstalls(used, installs.length)}</span>}
             {draft.step === 3 && (

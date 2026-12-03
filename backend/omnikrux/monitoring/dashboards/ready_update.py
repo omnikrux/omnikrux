@@ -63,7 +63,6 @@ from omnikrux.monitoring.dashboards.store import (
     REMOVED,
     DashboardRecord,
     ReadyOrigin,
-    UnknownDashboard,
 )
 from omnikrux.monitoring.models import now
 from omnikrux.monitoring.projects.types import Project, UnknownProject
@@ -82,11 +81,18 @@ _PANEL_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 # --- The view as it is now ----------------------------------------------------------------------
 
 
+# The Logs overview's panels whose queries name the sampled level field.
+LEVEL_PANELS = frozenset({"p-2", "p-4"})
+
+
 def view_digest(doc: dict) -> str:
     """The sha256 of what a view shows: its variables (name, label name, match) and panels (id,
     type, title, layout, each query's text and legend, options, description), as canonical JSON.
     No source id is in it, so another Prometheus pick is not a change; nor are the document's own
-    title, description, time and refresh."""
+    title, description, time and refresh. In the Logs overview the two panels that read the
+    level field (their queries and legends) are left out too: the field comes from a sample of
+    lines and can change with it, which is not a newer view."""
+    level_panels = LEVEL_PANELS if doc.get("title") == TITLES["logs"] else frozenset()
     variables = [
         {"name": v.get("name"), "labelName": v.get("labelName"), "match": v.get("match")}
         for v in doc.get("variables", [])
@@ -98,7 +104,9 @@ def view_digest(doc: dict) -> str:
             "type": p.get("type"),
             "title": p.get("title"),
             "layout": p.get("layout"),
-            "queries": [
+            "queries": []
+            if p.get("id") in level_panels
+            else [
                 {"expr": q.get("expr"), "legend": q.get("legend")}
                 for q in p.get("queries", [])
                 if isinstance(q, dict)
@@ -119,14 +127,16 @@ def view_digest(doc: dict) -> str:
 
 
 async def source_configs(services: MonitoringServices, project: Project) -> list[SourceConfig]:
-    """The project's linked sources that still exist, in link order."""
-    found = []
-    for link in project.links:
+    """The project's linked sources that still exist, in link order (read at once)."""
+
+    async def one(source_id: str) -> SourceConfig | None:
         try:
-            found.append(await services.sources.get(link.source_id))
+            return await services.sources.get(source_id)
         except KeyError:
-            continue
-    return found
+            return None
+
+    found = await asyncio.gather(*(one(link.source_id) for link in project.links))
+    return [cfg for cfg in found if cfg is not None]
 
 
 @dataclass(frozen=True)
@@ -238,12 +248,8 @@ def old_copy_panels(spec: dict, key: ReadyKey, kind: str, has_loki: bool) -> dic
 async def _old_copy(services: MonitoringServices, record: DashboardRecord) -> CopyOf | None:
     if record.owner_kind != "project":
         return None  # a group's copy: no project says which view it is
-    try:
-        versions = await services.dashboards.versions(record.id)
-    except UnknownDashboard:
-        return None
-    first = versions[-1] if versions else None
-    if first is None or first.version != 1 or first.origin != "copied":
+    first = await services.dashboards.first_version(record.id)
+    if first is None or first.origin != "copied":
         return None
     keys = [key for key, title in TITLES.items() if title == first.copied_from]
     if len(keys) != 1:

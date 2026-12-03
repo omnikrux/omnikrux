@@ -21,6 +21,7 @@ import time
 import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
@@ -30,6 +31,7 @@ from urllib.parse import quote, quote_plus, unquote, urlsplit
 import aiohttp
 from aiohttp.http_exceptions import HttpProcessingError
 
+from omnikrux.monitoring import addresses as blocklist
 from omnikrux.monitoring.alerts.contact_points.types import (
     REQUIRED_SECRET,
     SECRET_UNREADABLE,
@@ -588,6 +590,8 @@ class EmailSender:
         # Not abandoned on a timer: the thread keeps its own deadline (`_Bounded`), so no
         # attempt is still running when this one is reported and the next one starts.
         try:
+            if await blocklist.resolves_blocked(blocklist.bare_host_url(str(cp.settings["host"]))):
+                raise DeliveryFailed(DROPPED.format(name=cp.name), retry=False)
             refused = await asyncio.to_thread(_smtp_send, cp.settings, password, message, context)
         except (smtplib.SMTPException, OSError, TimeoutError, _NoStartTls, _NoLogin) as exc:
             raise _smtp_failure(exc, cp) from None
@@ -646,6 +650,8 @@ class SenderSet:
         sent = {"Content-Type": "application/json", **(headers or {})}
         secrets = [*cp.secrets.values(), *sent.values()]
         status, raw, cut, kind = 0, b"", False, ""
+        if await blocklist.resolves_blocked(url):
+            raise DeliveryFailed(DROPPED.format(name=name), retry=False)
         try:
             async with (
                 asyncio.timeout(SEND_SECONDS),
@@ -710,6 +716,7 @@ async def deliver(
     notice: Notice,
     *,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+    slot: AbstractAsyncContextManager | None = None,
 ) -> None:
     """Send with retries: an attempt after each of RETRY_DELAYS (0, 5 and 30 s), each bounded
     by SEND_SECONDS. DeliveryFailed with the last attempt's copy when none arrived; at once for a
@@ -721,7 +728,8 @@ async def deliver(
         if delay:
             await sleep(delay)
         try:
-            await senders.send(cp, notice)
+            async with slot or nullcontext():  # the wait above holds no slot
+                await senders.send(cp, notice)
             return
         except DeliveryFailed as exc:
             failure = exc
