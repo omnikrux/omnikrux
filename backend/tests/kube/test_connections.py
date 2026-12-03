@@ -102,6 +102,13 @@ async def test_missing_exec_plugin_is_cluster_unavailable_for_both_clients(monke
             pass
 
 
+@pytest.fixture(autouse=True)
+def any_cloud_server(monkeypatch):
+    """The fake clouds serve their clusters on local addresses; the server name rule has its own
+    tests in tests/clusters/test_kubeconfig_safety.py."""
+    monkeypatch.setattr("omnikrux.kube.plugins._SERVERS", {})
+
+
 def _api_exc(status: int, body: dict | None = None) -> ApiException:
     exc = ApiException(status=status, reason="whatever")
     exc.body = json.dumps(body) if body is not None else None
@@ -444,7 +451,7 @@ async def test_imported_describe_preserves_unrelated_diagnostics(
     plugin, protected, fake_api, fake_bridge_lookup, tmp_path, monkeypatch
 ):
     config = kubeconfig_for(fake_api)
-    monkeypatch.setattr("omnikrux.kube.plugins.refusal", lambda exec_cfg: None)
+    monkeypatch.setattr("omnikrux.kube.plugins.refusal", lambda exec_cfg, server: None)
     if plugin:
         fake_bridge_lookup[plugin] = plugin
         version = "client.authentication.k8s.io/v1beta1"

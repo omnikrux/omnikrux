@@ -4,8 +4,10 @@ a token, with no argument that points them at a local file. Operators can add th
 with OMNIKRUX_EXEC_PLUGINS (comma separated names)."""
 
 import os
+import re
 from collections.abc import Mapping
 from pathlib import PureWindowsPath
+from urllib.parse import urlsplit
 
 EKS = ("eks", "get-token")
 AUTHENTICATOR = ("token",)
@@ -105,9 +107,9 @@ def allowed_plugins() -> set[str]:
     return set(KNOWN) | {plugin_name(name.strip()) for name in extra.split(",") if name.strip()}
 
 
-def refusal(exec_cfg: object) -> str | None:
-    """Why this login command must not run, in plain words that never quote the kubeconfig;
-    None when it may run."""
+def refusal(exec_cfg: object, server: str) -> str | None:
+    """Why this login command must not run for a cluster at `server`, in plain words that never
+    quote the kubeconfig; None when it may run."""
     if not isinstance(exec_cfg, dict):
         return "Its login command settings can't be read."
     command = exec_cfg.get("command")
@@ -136,14 +138,48 @@ def refusal(exec_cfg: object) -> str | None:
             invoked, _ = parse_args(args, _STRICT[name])
         except ValueError:
             return asks_other
-        return None if invoked == KNOWN[name] else asks_other
-    words = KNOWN[name]
-    if tuple(args[: len(words)]) != words:
-        return asks_other
-    for arg in args:
-        flag = arg.partition("=")[0].casefold()
-        if flag.startswith("-") and any(word in flag for word in _FILE_FLAGS):
-            return f"Its {name} login command points at local files."
+        if invoked != KNOWN[name]:
+            return asks_other
+    else:
+        words = KNOWN[name]
+        if tuple(args[: len(words)]) != words:
+            return asks_other
+        for arg in args:
+            flag = arg.partition("=")[0].casefold()
+            if flag.startswith("-") and any(word in flag for word in _FILE_FLAGS):
+                return f"Its {name} login command points at local files."
+    return _server_refusal(name, args, server)
+
+
+# Where each tool's token may go: a kubeconfig must not send your cloud token to a server of its
+# choice. shortcut: GKE and OKE clusters are reached by IP address, so their servers can't be
+# checked by name; upgrade when OmniKrux can ask the cloud for the cluster's own endpoint.
+_SERVERS = {
+    "aws": ("EKS", (".eks.amazonaws.com", ".eks.amazonaws.com.cn")),
+    "aws-iam-authenticator": ("EKS", (".eks.amazonaws.com", ".eks.amazonaws.com.cn")),
+    "kubelogin": ("AKS", (".azmk8s.io",)),
+}
+_APP_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+
+
+def _server_refusal(name: str, args: list[str], server: str) -> str | None:
+    if name not in _SERVERS:
+        return None
+    provider, suffixes = _SERVERS[name]
+    try:
+        url = urlsplit(server)
+        host = (url.hostname or "").rstrip(".").casefold()
+    except ValueError:
+        host = ""
+    if url.scheme != "https" or not host.endswith(suffixes):
+        return f"Its {name} login gives a token for {provider} clusters, and this server isn't one."
+    if name == "kubelogin":
+        try:
+            _, options = parse_args(args, {"--server-id": "server"}, allow_extra=True)
+        except ValueError:
+            options = {}
+        if not _APP_ID.fullmatch(options.get("server", "")):
+            return "Its kubelogin login command must ask for a token for the cluster itself."
     return None
 
 

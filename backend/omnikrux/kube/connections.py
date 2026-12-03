@@ -18,6 +18,7 @@ from omnikrux.kube import plugins
 from omnikrux.kube.client import (
     ClusterUnavailable,
     build_configuration,
+    kubeconfig_server,
     kubeconfig_user,
     make_api_client,
     make_ws_api_client,
@@ -74,7 +75,8 @@ class ClusterConnections:
         exec_cfg = kubeconfig_user(kubeconfig).get("exec")
         if not isinstance(exec_cfg, dict):
             return kubeconfig, None
-        if (reason := plugins.refusal(exec_cfg)) is not None:  # also for records stored earlier
+        reason = plugins.refusal(exec_cfg, kubeconfig_server(kubeconfig))
+        if reason is not None:  # also for records stored earlier
             raise ClusterUnavailable(f"OmniKrux won't sign in to this cluster. {reason}")
         digest = hashlib.sha256(json.dumps(exec_cfg, sort_keys=True).encode()).hexdigest()
         sources = self._exec_tokens.setdefault(cluster_id, {})

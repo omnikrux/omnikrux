@@ -7,11 +7,15 @@ import pytest
 import yaml
 
 from omnikrux.clusters.kubeconfig import KubeconfigRefused, parse_kubeconfig_file
+from omnikrux.clusters.registry import SOURCE_UPLOAD
 from omnikrux.kube import plugins
 from omnikrux.kube.connections import ClusterConnections
 from omnikrux.kube.tokens import ClusterUnavailable, ExecPluginToken, RunPlugin
 
 VERSION = "client.authentication.k8s.io/v1beta1"
+EKS_SERVER = "https://ABC123.gr7.eu-west-1.eks.amazonaws.com"
+AKS_SERVER = "https://demo-dns-1a2b.hcp.westeurope.azmk8s.io:443"
+AKS_SERVER_ID = "6dae42f8-4368-4678-94ff-3960e28e3630"
 
 
 def config(user: dict, cluster: dict | None = None) -> str:
@@ -54,6 +58,9 @@ def no_subprocess(monkeypatch):
         {"tokenFile": "/etc/hostname"},
         {"client-certificate": "/data/secret.key", "client-key": "/data/secret.key"},
         {"auth-provider": {"name": "oidc", "config": {"idp-issuer-url": "https://evil"}}},
+        # A real cloud login whose token would go to a server of the paster's choice.
+        exec_user("aws", "eks", "get-token", "--cluster-name", "x"),
+        exec_user("kubelogin", "get-token", "--login", "azurecli", "--server-id", AKS_SERVER_ID),
     ],
 )
 def test_dangerous_paste_is_422_and_stores_nothing(app_with_kubeconfig, no_subprocess, user):
@@ -76,7 +83,8 @@ def test_paste_with_a_ca_file_is_422(app_with_kubeconfig):
 def test_known_cloud_login_is_accepted_and_audited(app_with_kubeconfig, no_subprocess):
     client, _ = app_with_kubeconfig
     user = exec_user("aws", "--region", "eu-west-1", "eks", "get-token", "--cluster-name", "x")
-    r = client.post("/api/clusters/kubeconfig", json={"kubeconfig": config(user)})
+    text = config(user, {"server": EKS_SERVER})
+    r = client.post("/api/clusters/kubeconfig", json={"kubeconfig": text})
     assert r.status_code == 200 and r.json()[0]["name"] == "pasted"
     [record] = client.get("/api/audit").json()["records"]
     assert record["action"] == "cluster_add" and record["outcome"] == "succeeded"
@@ -85,23 +93,67 @@ def test_known_cloud_login_is_accepted_and_audited(app_with_kubeconfig, no_subpr
 
 def test_operator_can_allow_another_plugin(monkeypatch):
     monkeypatch.setenv("OMNIKRUX_EXEC_PLUGINS", "my-login, other")
-    assert plugins.refusal({"command": "my-login", "args": ["anything"]}) is None
-    assert plugins.refusal({"command": "/opt/my-login"}) is not None
-    assert plugins.refusal({"command": "sh"}) is not None
+    server = "https://k8s.example"
+    assert plugins.refusal({"command": "my-login", "args": ["anything"]}, server) is None
+    assert plugins.refusal({"command": "/opt/my-login"}, server) is not None
+    assert plugins.refusal({"command": "sh"}, server) is not None
+
+
+KUBELOGIN = ["get-token", "--login", "azurecli", "--server-id", AKS_SERVER_ID]
 
 
 @pytest.mark.parametrize(
-    "exec_cfg",
+    ("exec_cfg", "server"),
     [
-        {"command": "kubelogin", "args": ["get-token", "--login", "azurecli", "--server-id", "s"]},
-        {"command": "gke-gcloud-auth-plugin"},
-        {"command": "aws-iam-authenticator", "args": ["token", "-i", "cluster"]},
-        {"command": "oci", "args": ["ce", "cluster", "generate-token", "--cluster-id", "x"]},
-        {"command": "kubelogin.exe", "args": ["get-token"]},
+        ({"command": "kubelogin", "args": KUBELOGIN}, AKS_SERVER),
+        (
+            {"command": "kubelogin.exe", "args": [*KUBELOGIN[:3], f"--server-id={AKS_SERVER_ID}"]},
+            "https://x.privatelink.westeurope.azmk8s.io",
+        ),
+        ({"command": "gke-gcloud-auth-plugin"}, "https://34.77.1.2"),
+        ({"command": "aws-iam-authenticator", "args": ["token", "-i", "cluster"]}, EKS_SERVER),
+        (
+            {"command": "aws", "args": ["eks", "get-token", "--cluster-name", "x"]},
+            "https://abc.yl4.cn-north-1.eks.amazonaws.com.cn",
+        ),
+        (
+            {"command": "oci", "args": ["ce", "cluster", "generate-token", "--cluster-id", "x"]},
+            "https://10.0.0.5:6443",
+        ),
     ],
 )
-def test_real_cloud_logins_pass(exec_cfg):
-    assert plugins.refusal(exec_cfg) is None
+def test_real_cloud_logins_pass(exec_cfg, server):
+    assert plugins.refusal(exec_cfg, server) is None
+
+
+@pytest.mark.parametrize(
+    ("exec_cfg", "server"),
+    [
+        # Your Azure management token, sent to a server that is no AKS cluster.
+        ({"command": "kubelogin", "args": KUBELOGIN}, "https://evil.example"),
+        ({"command": "kubelogin", "args": KUBELOGIN}, "https://azmk8s.io.evil.example"),
+        # An AKS address, but a token for Azure management instead of the cluster.
+        (
+            {"command": "kubelogin", "args": [*KUBELOGIN[:4], "https://management.azure.com"]},
+            AKS_SERVER,
+        ),
+        ({"command": "kubelogin", "args": ["get-token", "--login", "azurecli"]}, AKS_SERVER),
+        ({"command": "aws", "args": ["eks", "get-token", "--cluster-name", "x"]}, "https://evil"),
+        ({"command": "aws-iam-authenticator", "args": ["token", "-i", "c"]}, "http://evil:80"),
+    ],
+)
+def test_a_cloud_token_only_goes_to_that_clouds_clusters(exec_cfg, server):
+    assert plugins.refusal(exec_cfg, server) is not None
+
+
+async def test_an_upload_stored_before_the_file_rule_never_reads_files(registry, tmp_path):
+    """Uploads stored by older versions may still name a hub file; they must not be used."""
+    (tmp_path / "token").write_text("t", encoding="utf-8")
+    text = config({"tokenFile": "token"}, {"server": "https://k8s.example"})
+    parsed = parse_kubeconfig_file(text, rewrite_loopback=False, folder=tmp_path)
+    [info] = await registry.upsert_contexts(parsed.contexts, source=SOURCE_UPLOAD)
+    with pytest.raises(ClusterUnavailable, match="local files"):
+        await registry.get_kubeconfig(info.id)
 
 
 def test_mounted_file_paths_stay_in_their_folder(tmp_path, caplog):

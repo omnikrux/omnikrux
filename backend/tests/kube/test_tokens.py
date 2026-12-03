@@ -34,7 +34,7 @@ EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 def plugin(fake_api, tmp_path, monkeypatch):
     # The fake login tool is this Python by path, with its settings in FAKE_PLUGIN_* variables.
     keep = tokens.base_env
-    monkeypatch.setattr(plugins, "refusal", lambda exec_cfg: None)
+    monkeypatch.setattr(plugins, "refusal", lambda exec_cfg, server: None)
     monkeypatch.setattr(
         tokens,
         "base_env",

@@ -75,7 +75,7 @@ def test_guess_environment(name, provider, expected):
 
 
 def test_one_parsed_context_per_context_with_standalone_config(monkeypatch):
-    monkeypatch.setattr("omnikrux.kube.plugins.refusal", lambda exec_cfg: None)
+    monkeypatch.setattr("omnikrux.kube.plugins.refusal", lambda exec_cfg, server: None)
     out = parse_kubeconfig(
         kc([("a", "https://a:6443", None), ("b", "https://b:6443", "kubelogin")]),
         rewrite_loopback=False,

@@ -203,7 +203,7 @@ def _parse_context(
     exec_command = _name(exec_cfg.get("command")) if isinstance(exec_cfg, dict) else None
     if exec_command is not None:
         exec_cfg["command"] = exec_command
-    if exec_cfg is not None and (reason := plugins.refusal(exec_cfg)) is not None:
+    if exec_cfg is not None and (reason := plugins.refusal(exec_cfg, server)) is not None:
         raise KubeconfigRefused(reason)
     provider = detect_provider(name, server, exec_command)
     standalone = copy.deepcopy(
