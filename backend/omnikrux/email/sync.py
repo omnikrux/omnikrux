@@ -37,6 +37,9 @@ PROVIDER_DOWN = "The mail server could not be reached."
 BACKOFF = (0.0, 2.0, 5.0, 15.0, 30.0, 60.0)
 GRACE = 120.0
 PASSING = ("provider_unreachable", "hub_unreachable")
+# a watch whose connection never lasts (a folder the server keeps refusing) slows down further
+WATCH_BACKOFF = (*BACKOFF, 120.0, 300.0)
+HOLD = 20.0  # a folder asked for within this many seconds keeps the watch from the unified inbox
 POLL = 15.0  # the watch waits this long for folders or a refused login before trying again
 STEADY = 60.0  # an IDLE connection that lasted this long starts its retries from the first wait
 PENDING = "omnikrux-sent:"  # a sent mail shown until the provider's own Sent copy is synced
@@ -130,6 +133,8 @@ class Sync:
         self._tasks: dict[str, asyncio.Task] = {}
         self._idle: dict[str, asyncio.Task] = {}
         self._open: dict[str, str | None] = {}  # None: the inbox
+        self._inbox: dict[str, str] = {}  # each account's inbox folder id, once known
+        self._asked: dict[str, float] = {}  # when a folder view last asked for its watch
         # local changes per (account, message): how many run now, and when the last one ended
         self._busy: dict[tuple[str, str], int] = {}
         self._ended: dict[tuple[str, str], float] = {}
@@ -240,15 +245,16 @@ class Sync:
         except AccountProblem as error:
             for track in self._tracks.values():
                 track.problem = problem_of(error)
+                track.failing_since = track.failing_since or self.now()  # shown only after GRACE
             return
         for account in accounts:
             track = self._track(account["id"])
             if "mail.read" in account["missing"] or "mail.read" not in account["needs"]:
                 track.problem = {"code": "need_not_granted", "message": NOT_GRANTED}
             else:
-                if not track.lock.locked():
-                    self._spawn(self.sync_account(account["id"]))
-                if account["id"] not in self._idle:
+                if not track.lock.locked() and (track.retry is None or track.retry.done()):
+                    self._spawn(self.sync_account(account["id"]))  # a planned retry is the pass
+                if (watch := self._idle.get(account["id"])) is None or watch.done():
                     self._idle[account["id"]] = self._spawn(self._watch(account["id"]))
 
     def refresh(self, account_id: str) -> None:
@@ -498,6 +504,7 @@ class Sync:
             header = replace(
                 found,
                 message_id=PENDING + stand_in,
+                sent_at=self.now(),  # a draft's Date is when it was saved, maybe long ago
                 thread_id=thread_id or found.thread_id,
             )
         self.bodies.put((account_id, header.message_id), raw)
@@ -511,8 +518,18 @@ class Sync:
         return len(headers)
 
     def open_folder(self, account_id: str, folder_id: str | None) -> None:
-        """Watches `folder_id` (None: the inbox) for this account from now on."""
-        if self._open.get(account_id) == folder_id and account_id in self._idle:
+        """Watches `folder_id` (None: the inbox) for this account from now on. The unified inbox
+        does not take the watch from a folder another view keeps asking for, and the inbox folder
+        is the same watch as the unified inbox: switching between them logs in again otherwise."""
+        now = time.monotonic()
+        if folder_id is not None and folder_id == self._inbox.get(account_id):
+            folder_id = None
+        if folder_id is not None:
+            self._asked[account_id] = now
+        elif now - self._asked.get(account_id, -HOLD) < HOLD:
+            return  # shortcut: two views on two different folders still take turns, rare
+        watch = self._idle.get(account_id)
+        if self._open.get(account_id) == folder_id and watch is not None and not watch.done():
             return
         self._open[account_id] = folder_id
         if (old := self._idle.pop(account_id, None)) is not None:
@@ -530,6 +547,8 @@ class Sync:
             else:
                 query = query.where(FolderRow.folder_id == wanted)
             row = (await session.scalars(query)).first()
+        if row is not None and row.role == "inbox":
+            self._inbox[account_id] = row.folder_id
         return Folder(row.folder_id, row.name, row.role, row.parent) if row else None
 
     async def _watch(self, account_id: str) -> None:
@@ -557,23 +576,24 @@ class Sync:
                 finally:
                     await provider.close()
                 await asyncio.sleep(POLL)  # idle() does not end on its own; never spin if it does
-            except (AccountProblem, ProviderError) as error:
+            except Exception as error:  # noqa: BLE001 (any failure: the watch must go on)
                 if time.monotonic() - opened > STEADY:
                     fails = 0
-                held = self._gates.get(account_id)
-                wait = held[1].wait() if held else 0
-                log.info("Email IDLE dropped: %s", getattr(error, "code", "error"))
+                log.info("Email IDLE dropped: %s", getattr(error, "code", type(error).__name__))
                 # a refused password or a login limit: no new logins until a pass works again
                 while (problem := self._track(account_id).problem) and problem[
                     "code"
                 ] not in PASSING:
                     await asyncio.sleep(POLL)
-                await asyncio.sleep(max(wait, BACKOFF[min(fails, len(BACKOFF) - 1)]))
+                held = self._gates.get(account_id)
+                wait = held[1].wait() if held else 0
+                await asyncio.sleep(max(wait, WATCH_BACKOFF[min(fails, len(WATCH_BACKOFF) - 1)]))
                 fails += 1
 
     async def forget(self, account_id: str) -> None:
         self._generation[account_id] = self._generation.get(account_id, 0) + 1
         self._open.pop(account_id, None)
+        self._asked.pop(account_id, None)
         for task in (self._tasks.get(account_id), self._idle.pop(account_id, None)):
             if task and task is not asyncio.current_task():
                 task.cancel()

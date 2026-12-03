@@ -518,7 +518,9 @@ class ImapProvider:
         sent = await self._role("sent")
         uid = await self._append(sent, "(\\Seen)", message)
         async with self._locked() as conn:
-            await self._enter(conn, sent.folder_id)
+            await self._select(
+                conn, sent.folder_id
+            )  # Yahoo shows an open folder's new mail only then
             found = await self._headers(conn, sent.folder_id, [uid])
         return sent.folder_id, found[0] if found else None
 

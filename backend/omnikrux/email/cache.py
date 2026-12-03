@@ -115,28 +115,30 @@ async def apply(
 
 
 SENT_MATCH = timedelta(minutes=10)
+SENT_EARLY = timedelta(minutes=1)  # the copy's Date is the last draft save, just before the send
 
 
 async def settle_sent(
     session: AsyncSession, account_id: str, folder_id: str, prefix: str, now: datetime
 ) -> None:
     """Drops the stand-ins of sent mails once the provider's own copy is in the Sent folder
-    (same subject, sent within minutes), or after SENT_MATCH when it never shows."""
-    rows = (
+    (same subject, dated from just before the send on), or after SENT_MATCH when it never shows."""
+    mine = (HeaderRow.account_id == account_id, HeaderRow.folder_id == folder_id)
+    stand_ins = (
         await session.scalars(
-            select(HeaderRow).where(
-                HeaderRow.account_id == account_id, HeaderRow.folder_id == folder_id
-            )
+            select(HeaderRow).where(*mine, HeaderRow.message_id.startswith(prefix))
         )
     ).all()
-    real = [r for r in rows if not r.message_id.startswith(prefix)]
-    for row in rows:
-        if not row.message_id.startswith(prefix):
-            continue
+    for row in stand_ins:
         when = row.sent_at.replace(tzinfo=UTC)
-        arrived = any(
-            r.subject == row.subject and abs(r.sent_at.replace(tzinfo=UTC) - when) < SENT_MATCH
-            for r in real
+        # shortcut: two sends with one subject within SENT_EARLY can settle on the first copy
+        arrived = await session.scalar(
+            select(HeaderRow.message_id).where(
+                *mine,
+                ~HeaderRow.message_id.startswith(prefix),
+                HeaderRow.subject == row.subject,
+                HeaderRow.sent_at >= (when - SENT_EARLY).replace(tzinfo=None),
+            )
         )
         if arrived or now - when > SENT_MATCH:
             await session.delete(row)

@@ -107,7 +107,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       const kind = view.kind === "folder" ? "inbox" : view.kind;
       return { problems: [], ...(await api.conversations({ view: kind as "inbox", account: view.account, folder: view.folder, filter: tab, before: pageParam })) };
     },
-    refetchInterval: (q) => (view.kind === "folder" && q.state.data?.pages.every((p) => p.conversations.length === 0) ? 3000 : 15000),
+    // a search asks the server each time and holds the connection clicks need: it never repeats on its own
+    refetchInterval: (q) => (searching ? false : view.kind === "folder" && q.state.data?.pages.every((p) => p.conversations.length === 0) ? 3000 : 15000),
     retry: false,
   });
   const scheduled = useQuery({ queryKey: ["email", "scheduled"], queryFn: () => api.scheduled(), enabled: view.kind === "scheduled", retry: false });
@@ -133,12 +134,17 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     return async (ok: boolean) => {
       if (ok) await client.invalidateQueries({ queryKey: ["email", "list"] });
       if (markSeq.current[id] !== n) return;  // a later click owns this field now
-      setMarks((m) => { const rest = { ...m[key] }; delete rest[field]; return { ...m, [key]: rest }; });
+      setMarks((m) => {
+        const { [key]: one, ...others } = m;
+        const rest = { ...one }; delete rest[field];
+        return Object.keys(rest).length ? { ...others, [key]: rest } : others;
+      });
       if (!ok) void client.invalidateQueries({ queryKey: ["email", "list"] });
     };
   };
   // opening an unread conversation shows it read at once; the reader says when the server has it
   const select = (c: Conversation) => {
+    if (selected && keyOf(selected) === keyOf(c)) { if (c.unread) void act(c, "read", ""); return; }  // the open one: no new fetch marks it
     void reading.current?.settle(true);
     reading.current = c.unread ? { key: keyOf(c), settle: mark(c, "unread", false) } : null;
     setSelected(c);
@@ -151,9 +157,9 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const passes = accounts.map((a) => a.status.updated_at ?? "").join();
   const lastPasses = useRef<string | null>(null);
   useEffect(() => {
-    if (lastPasses.current !== null && lastPasses.current !== passes) void client.invalidateQueries({ queryKey: ["email", "list"] });
+    if (lastPasses.current !== null && lastPasses.current !== passes && !searching) void client.invalidateQueries({ queryKey: ["email", "list"] });
     lastPasses.current = passes;
-  }, [passes, client]);
+  }, [passes, client, searching]);
 
   const flush = async () => {
     const p = pending.current; if (!p) return;
@@ -164,7 +170,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     const field = FIELD[action];
     if (field) {
       const settle = mark(c, ...field);
-      say(done);
+      if (done) say(done);
       try { await queue(() => api.act(c.account_id, c.message_ids, action, folder)); }
       catch (e) { say(problem(e), true); return settle(false); }
       return settle(true);
@@ -336,7 +342,11 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
           setCompose(null); setToast({ text: "Sending…", stay: true }); refreshAll();
           setOutgoing((o) => [...o, { ...mail, id, at: new Date().toISOString() }]);
           // the mail stays shown until the list and the conversation have the server's copy, so it never blinks out
-          work.then(async (t) => { say(t); await client.invalidateQueries({ queryKey: ["email"] }); }, (e: Error) => { say(e.message, true); refreshAll(); })
+          work.then(async (t) => { say(t); await client.invalidateQueries({ queryKey: ["email"] }); }, (e: Error & { reopen?: ComposeInit }) => {
+            say(e.message, true); refreshAll();
+            // shortcut: a box opened since then keeps its place and this text stays only in Drafts if it was saved, rare enough for now
+            if (e.reopen) setCompose((cur) => cur ?? e.reopen!);
+          })
             .finally(() => setOutgoing((o) => o.filter((m) => m.id !== id)));
         }} />}
       {snoozing && <WhenPicker kind="snooze" onCancel={() => setSnoozing(null)} onPick={async (at) => {

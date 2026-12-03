@@ -218,3 +218,19 @@ async def test_a_busy_server_is_said_and_retried(start_email, fake_hub):
 async def thread_of(client) -> str:
     async with client.email.state.sessionmaker() as session:
         return (await session.scalars(select(HeaderRow.thread_id))).first()
+
+
+async def test_the_unified_inbox_does_not_take_the_watch_from_an_open_folder(start_email, fake_hub):
+    async with FakeImap().serving() as imap, start_email() as client:
+        fake_hub.accounts.append(account("acc_i", "imap", ADDRESS))
+        fake_hub.credentials["acc_i"] = {**password_creds(), **imap.creds()}
+        sync = client.email.state.sync
+        await sync.sync_account("acc_i")
+        sync.open_folder("acc_i", "Sent")
+        watch = sync._idle["acc_i"]
+        sync.open_folder("acc_i", None)  # another view polls the unified inbox
+        assert sync._idle["acc_i"] is watch  # no new login for it
+        watch.cancel()
+        await asyncio.sleep(0)
+        sync.open_folder("acc_i", "Sent")
+        assert sync._idle["acc_i"] is not watch  # a watch that ended is started again

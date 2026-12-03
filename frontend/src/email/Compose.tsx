@@ -8,7 +8,7 @@ import s from "./EmailApp.module.css";
 
 export interface ComposeInit {
   account_id: string; mode: Draft["mode"]; reply_to?: string; to?: string; cc?: string; subject?: string; body?: string;
-  draft_id?: string; replyName?: string; thread_id?: string;
+  draft_id?: string; replyName?: string; thread_id?: string; bcc?: string; files?: File[];
 }
 /** A mail on its way out, shown at once in its conversation and in Sent. */
 export interface OutgoingMail { account_id: string; thread_id?: string; to: string; subject: string; text: string }
@@ -26,10 +26,10 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   const [account, setAccount] = useState(init.account_id);
   const [to, setTo] = useState(init.to ?? "");
   const [cc, setCc] = useState(init.cc ?? "");
-  const [bcc, setBcc] = useState("");
+  const [bcc, setBcc] = useState(init.bcc ?? "");
   const [subject, setSubject] = useState(init.subject ?? "");
   const [body, setBody] = useState(init.body ?? "");
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<File[]>(init.files ?? []);
   const [saved, setSaved] = useState<string | null>(null);
   const [inserted, setInserted] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,14 +68,19 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const words = (e: unknown) => (e instanceof EmailError ? e.message : "Something went wrong. Try again.");
-  const send = async () => {
+  // the box hands the mail over at once and the draft saves meanwhile; if that save fails, nothing
+  // went out and `reopen` brings the box back with everything that was in it
+  const send = () => {
     setBusy(true); setError(null);
-    let id: string;
-    try { id = await save(); } catch (e) { setError(words(e)); setBusy(false); return; } // nothing saved: the box stays open with the text
-    onSending(api.send(account, id, init.thread_id).then(
-      (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),
-      (e) => { throw new Error(`Not sent: ${words(e)} The mail is kept in Drafts.`); },
-    ), { account_id: account, thread_id: init.thread_id, to, subject, text: body });
+    const v = latest.current;
+    const reopen: ComposeInit = { ...init, account_id: v.account, to: v.to, cc: v.cc, bcc: v.bcc, subject: v.subject, body: v.body, files: v.files, draft_id: draft.current };
+    onSending(save().then(
+      (id) => api.send(v.account, id, init.thread_id).then(
+        (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),
+        (e) => { throw new Error(`Not sent: ${words(e)} The mail is kept in Drafts.`); },
+      ),
+      (e) => { throw Object.assign(new Error(`Not sent: ${words(e)}`), { reopen }); },
+    ), { account_id: v.account, thread_id: init.thread_id, to: v.to, subject: v.subject, text: v.body });
   };
   const discard = async () => {
     const filled = draft.current || [to, cc, bcc, subject, body].some((v) => v.trim()) || files.length > 0;
@@ -115,7 +120,7 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   };
   const title = init.mode === "new" ? "New mail" : init.mode === "forward" ? "Forward" : init.mode === "reply_all" ? `Reply all to ${init.replyName ?? to}` : `Reply to ${init.replyName ?? to}`;
   return (
-    <Dialog label={title} onSubmit={() => { if (!busy) void send(); }} onClose={() => { if (!busy) void (dirty.current ? save().catch(() => {}) : Promise.resolve()).then(onClose); }} wide>
+    <Dialog label={title} onSubmit={() => { if (!busy) send(); }} onClose={() => { if (!busy) void (dirty.current ? save().catch(() => {}) : Promise.resolve()).then(onClose); }} wide>
       <h2 className={s.dialogTitle}>{title}{saved && <span className={s.dim}> Draft saved {saved}</span>}</h2>
       <div className={s.form}>
         <label className={s.field}>From
@@ -158,7 +163,7 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
         </div>
         <button type="button" className={s.ghost} disabled={busy} onClick={() => void discard()}>Discard</button>
         <button type="button" className={s.ghost} disabled={busy} onClick={() => setLater(true)}>Send later</button>
-        <button type="button" className={s.primary} disabled={busy} onClick={() => void send()}>{busy ? "Sending…" : "Send"}</button>
+        <button type="button" className={s.primary} disabled={busy} onClick={send}>{busy ? "Sending…" : "Send"}</button>
       </div>
       {later && <WhenPicker kind="later" address={address} onCancel={() => setLater(false)} onPick={async (at) => {
         try { await api.schedule(account, await save(), at, localZone()); }
