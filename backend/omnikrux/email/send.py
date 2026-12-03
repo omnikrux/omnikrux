@@ -16,11 +16,14 @@ class NoRecipient(Exception):
     pass
 
 
-async def send_draft(state, account_id: str, draft_id: str, *, actor: str) -> bool:
+async def send_draft(
+    state, account_id: str, draft_id: str, *, actor: str, thread_id: str | None = None
+) -> bool:
     """Sends the draft exactly as saved (the scheduler uses this too). Raises `NoRecipient`,
     `audit.AuditUnavailable`, `MailSendError`, `ProviderError` or `AccountProblem`; on any of
     them nothing went out and the draft is still on the provider. Returns False when the mail
-    went out but no copy could be filed in the account's Sent folder."""
+    went out but no copy could be filed in the account's Sent folder. The sent mail shows in its
+    conversation at once (`thread_id`: the conversation it answers, for a stand-in)."""
     creds = await state.accounts.creds(account_id, "mail.read")
     raw = await state.sync.use(account_id, lambda p: p.draft(draft_id))
     message = parse(raw)
@@ -52,15 +55,21 @@ async def send_draft(state, account_id: str, draft_id: str, *, actor: str) -> bo
         raise
     await audit.finish_state(state, record, True)
     kept = True
+    filed = None
     if send_creds["kind"] == "password":
         # an SMTP send leaves no copy behind; Microsoft and Google keep their own
         try:
-            await state.sync.use(account_id, lambda p: p.save_sent(message))
+            filed = await state.sync.use(account_id, lambda p: p.save_sent(message))
         except Exception:  # noqa: BLE001 (the mail is already out; nothing here may fail the send)
             kept = False
             log.warning("The mail went out but could not be filed in Sent")
     try:
+        await state.sync.show_sent(account_id, raw, filed, stand_in=draft_id, thread_id=thread_id)
+    except Exception:  # noqa: BLE001 (only the early view; the next sync shows the copy)
+        log.warning("The sent mail could not be shown before the next sync")
+    try:
         await state.sync.use(account_id, lambda p: p.delete_draft(draft_id))
     except (ProviderError, AccountProblem):
         log.warning("The mail went out but its draft could not be removed")
+    state.sync.refresh(account_id)
     return kept

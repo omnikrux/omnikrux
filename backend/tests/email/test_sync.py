@@ -44,6 +44,10 @@ async def test_status_updated_and_stale(graph_app, clock):
     clock.advance(seconds=181)
     await graph_app.sync.sync_account("acc_1")
     status = graph_app.sync.status("acc_1")
+    assert status.stale and status.problem is None  # a short drop is retried, not shown
+    clock.advance(seconds=121)
+    await graph_app.sync.sync_account("acc_1")
+    status = graph_app.sync.status("acc_1")
     assert status.stale and status.problem["code"] == "provider_unreachable"
 
 
@@ -119,6 +123,50 @@ async def test_idle_refreshes_open_folder(start_email, fake_hub):
             await until(two, 3)
 
 
+async def test_inbox_watch_survives_a_dropped_connection(start_email, fake_hub, monkeypatch):
+    monkeypatch.setattr("omnikrux.email.providers.imap.WATCH", 0.1)
+    async with FakeImap().serving() as imap:
+        imap.quiet = True  # as Yahoo: news only on a new SELECT
+        imap.add()
+        async with start_email() as client:
+            fake_hub.accounts.append(account("acc_i", "imap", ADDRESS))
+            fake_hub.credentials["acc_i"] = {**password_creds(), **imap.creds()}
+            sync = client.email.state.sync
+            await sync.sync_account("acc_i")
+            assert (await client.get("/api/email/conversations")).status_code == 200
+            await asyncio.sleep(0.5)  # the inbox watch is running, with no folder opened
+            imap.add()
+
+            async def count(n):
+                async def check():
+                    return await header_count(client) == n
+
+                return check
+
+            await until(await count(2), 3)
+            imap.drop_all()  # the server closes every connection, as Yahoo does after minutes
+            imap.add()
+            await until(await count(3), 3)  # reconnected at once, no waiting a minute
+            assert sync.status("acc_i").problem is None
+
+
+async def test_a_pass_does_not_undo_a_read_still_on_its_way(start_email, fake_hub):
+    async with FakeImap().serving() as imap:
+        uid = imap.add()
+        async with start_email() as client:
+            fake_hub.accounts.append(account("acc_i", "imap", ADDRESS))
+            fake_hub.credentials["acc_i"] = {**password_creds(), **imap.creds()}
+            sync = client.email.state.sync
+            await sync.sync_account("acc_i")
+            imap.stall = "UID STORE"  # the server takes its time to store the read flag
+            opened = await client.get(f"/api/email/threads/acc_i/{await thread_of(client)}")
+            assert opened.status_code == 200
+            await sync.sync_account("acc_i")  # reads the server before the flag landed
+            async with client.email.state.sessionmaker() as session:
+                row = await session.scalar(select(HeaderRow))
+            assert row.message_id == f"INBOX|{uid}" and not row.unread
+
+
 async def test_imap_connections_are_kept_per_account(start_email, fake_hub):
     async with FakeImap().serving() as imap:
         imap.yahoo = True
@@ -170,3 +218,19 @@ async def test_a_busy_server_is_said_and_retried(start_email, fake_hub):
 async def thread_of(client) -> str:
     async with client.email.state.sessionmaker() as session:
         return (await session.scalars(select(HeaderRow.thread_id))).first()
+
+
+async def test_the_unified_inbox_does_not_take_the_watch_from_an_open_folder(start_email, fake_hub):
+    async with FakeImap().serving() as imap, start_email() as client:
+        fake_hub.accounts.append(account("acc_i", "imap", ADDRESS))
+        fake_hub.credentials["acc_i"] = {**password_creds(), **imap.creds()}
+        sync = client.email.state.sync
+        await sync.sync_account("acc_i")
+        sync.open_folder("acc_i", "Sent")
+        watch = sync._idle["acc_i"]
+        sync.open_folder("acc_i", None)  # another view polls the unified inbox
+        assert sync._idle["acc_i"] is watch  # no new login for it
+        watch.cancel()
+        await asyncio.sleep(0)
+        sync.open_folder("acc_i", "Sent")
+        assert sync._idle["acc_i"] is not watch  # a watch that ended is started again

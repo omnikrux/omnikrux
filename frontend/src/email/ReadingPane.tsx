@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { api, type Conversation, type MailAccount, type MailAction, type MailMessage } from "./api";
 import { accountColour } from "./FolderPane";
+import type { Outgoing } from "./Compose";
 import { InviteCard } from "./InviteCard";
 import { MessageBody } from "./MessageBody";
 import { whenText } from "./when";
@@ -10,12 +11,12 @@ import s from "./EmailApp.module.css";
 export type ReplyMode = "reply" | "reply_all" | "forward";
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
-export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, onAct, onSnooze, onReply, onError, accounts }: {
+export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, onAct, onSnooze, onReply, onError, onOpened, sending = [], accounts }: {
   accounts: MailAccount[]; conversation: Conversation; account: MailAccount; inTrash: boolean; inFolder?: string; onBack(): void;
   onAct(action: MailAction, done: string, folder?: string): void; onSnooze(): void;
   onReply(mode: ReplyMode, message: MailMessage, subject: string): void; onError(text: string): void;
+  onOpened?(ok: boolean): void; sending?: Outgoing[];
 }) {
-  const client = useQueryClient();
   const [images, setImages] = useState<string | undefined>(undefined);
   const first = useRef(true); // only the first read marks the mail read, so "Mark unread" sticks
   const readOnly = account.missing.includes("mail.send");
@@ -24,10 +25,16 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   const thread = useQuery({
     queryKey: key,
     queryFn: async () => {
-      const out = await api.thread(conversation.account_id, conversation.thread_id, { images, ids: conversation.message_ids, keepUnread: !first.current });
+      const opening = first.current;
       first.current = false;
-      if (conversation.unread) void client.invalidateQueries({ queryKey: ["email", "list"] });
-      return out;
+      try {
+        const out = await api.thread(conversation.account_id, conversation.thread_id, { images, ids: conversation.message_ids, keepUnread: !opening });
+        if (opening) onOpened?.(true);  // the server has marked it read
+        return out;
+      } catch (e) {
+        if (opening) onOpened?.(false);
+        throw e;
+      }
     },
     retry: false,
   });
@@ -79,6 +86,15 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
               ))}
             </ul>
           )}
+        </section>
+      ))}
+      {sending.map((m) => (
+        <section key={`sending-${m.id}`} className={s.message} aria-label="Message being sent">
+          <header className={s.messageHead}>
+            <strong>{account.address}</strong> <span className={s.badge} data-tone="neutral">Sending</span>
+            <div className={s.dim}>To {m.to || "no one"}</div>
+          </header>
+          <pre className={s.plain}>{m.text}</pre>
         </section>
       ))}
     </article>

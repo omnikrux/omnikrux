@@ -7,6 +7,7 @@ export interface FakeState {
   accounts: MailAccount[]; conversations: Conversation[]; messages: MailMessage[]; templates: Template[]; jobs: ScheduledJob[];
   calendar?: CalendarSaid | null;
   failNext?: { status: number; code: string; message: string };
+  hold?: Promise<void>;  // actions wait for it, as a slow server would
   calls: Call[]; draftCount: number;
 }
 
@@ -40,6 +41,7 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
     const method = init?.method ?? "GET";
     const body = init?.body instanceof FormData ? Object.fromEntries(init.body.entries()) : init?.body ? JSON.parse(String(init.body)) : undefined;
     state.calls.push({ method, path: path + url.search, body });
+    if (state.hold && path === "/messages/actions") await state.hold;
     if (state.failNext && method !== "GET") { const f = state.failNext; state.failNext = undefined; return json({ detail: { code: f.code, message: f.message } }, f.status); }
     if (path === "/accounts") return json({ accounts: state.accounts });
     if (path === "/conversations") return json({ conversations: state.conversations, next: null });

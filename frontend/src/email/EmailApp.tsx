@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, EmailError, type Conversation, type MailAction, type MailMessage, type ScheduledJob } from "./api";
 import { AccountAlerts, isExpired, notGranted } from "./AccountAlerts";
-import { Compose, type ComposeInit } from "./Compose";
+import { Compose, type ComposeInit, type Outgoing } from "./Compose";
 import { ConversationList, keyOf } from "./ConversationList";
 import { FolderPane, type View } from "./FolderPane";
 import { ListResizer, useListWidth } from "./ListResizer";
@@ -16,6 +16,9 @@ export interface EmailAppProps { onOpenSettings(section?: "mail-accounts" | "cha
 type Toast = { text: string; bad?: boolean; undo?: () => void; stay?: boolean };
 const UNDO_MS = 5000;
 type Tab = "all" | "unread" | "flagged";
+type Marks = Record<string, Partial<Pick<Conversation, "unread" | "flagged">>>;
+// the actions shown at once, before the server answers: which field each one sets
+const FIELD: Partial<Record<MailAction, ["unread" | "flagged", boolean]>> = { read: ["unread", false], unread: ["unread", true], flag: ["flagged", true], unflag: ["flagged", false] };
 
 const initialView = (): View => {
   const part = window.location.hash.split("/")[2];
@@ -55,6 +58,14 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const [hidden, setHidden] = useState<string[]>([]);
   // Archive and Move are held for a few seconds so Undo needs no new ids from the provider
   const pending = useRef<{ key: string; timer: number; run: () => Promise<void> } | null>(null);
+  // every change goes to the provider one after another, in the order it was clicked
+  const work = useRef<Promise<unknown>>(Promise.resolve());
+  const queue = (job: () => Promise<unknown>) => { const run = work.current.then(job); work.current = run.catch(() => {}); return run; };
+  const [marks, setMarks] = useState<Marks>({});
+  const markSeq = useRef<Record<string, number>>({});
+  const reading = useRef<{ key: string; settle(ok: boolean): Promise<void> } | null>(null);
+  const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
+  const outSeq = useRef(0);
   const box = useRef<HTMLInputElement>(null);
   const middle = useRef<HTMLElement>(null);
   const [listWidth, setListWidth] = useListWidth();
@@ -96,16 +107,59 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       const kind = view.kind === "folder" ? "inbox" : view.kind;
       return { problems: [], ...(await api.conversations({ view: kind as "inbox", account: view.account, folder: view.folder, filter: tab, before: pageParam })) };
     },
-    refetchInterval: (q) => (view.kind === "folder" && q.state.data?.pages.every((p) => p.conversations.length === 0) ? 3000 : 15000),
+    // a search asks the server each time and holds the connection clicks need: it never repeats on its own
+    refetchInterval: (q) => (searching ? false : view.kind === "folder" && q.state.data?.pages.every((p) => p.conversations.length === 0) ? 3000 : 15000),
     retry: false,
   });
   const scheduled = useQuery({ queryKey: ["email", "scheduled"], queryFn: () => api.scheduled(), enabled: view.kind === "scheduled", retry: false });
-  const rows = (list.data?.pages.flatMap((p) => p.conversations) ?? []).filter((c) => !hidden.includes(keyOf(c)));
+  const marked = (c: Conversation): Conversation => (marks[keyOf(c)] ? { ...c, ...marks[keyOf(c)] } : c);
+  const folderRole = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.role : undefined;
+  // a mail on its way out tops its Sent folder until the server has the copy
+  const leaving: Conversation[] = folderRole === "sent" && !searching ? outgoing.filter((m) => m.account_id === view.account).map((m) => ({
+    account_id: m.account_id, thread_id: `sending:${m.id}`, message_ids: [], from_name: "", from_addr: "", to_name: m.to || "no one", subject: m.subject,
+    sent_at: m.at, count: 1, unread: false, flagged: false, has_attachment: false, invite: false, labels: [], back_from_snooze: false, back_at: null, sending: true,
+  })) : [];
+  const rows = [...leaving, ...(list.data?.pages.flatMap((p) => p.conversations) ?? []).filter((c) => !hidden.includes(keyOf(c))).map(marked)];
   const failedSearch = list.data?.pages.flatMap((p) => p.problems ?? []) ?? [];
 
   const refreshAll = () => { void client.invalidateQueries({ queryKey: ["email"] }); };
   const say = (text: string, bad = false) => setToast({ text, bad });
   const change = (v: View) => { setDrawer(false); setView(v); setSelected(null); setSearch(""); setTyped(""); setTab("all"); };
+
+  // a read or flag change shows at once; settle(ok) hands the field back to the list once the server has it, or undoes it
+  const mark = (c: Conversation, field: "unread" | "flagged", value: boolean) => {
+    const key = keyOf(c), id = `${key}|${field}`, n = (markSeq.current[id] ?? 0) + 1;
+    markSeq.current[id] = n;
+    setMarks((m) => ({ ...m, [key]: { ...m[key], [field]: value } }));
+    return async (ok: boolean) => {
+      if (ok) await client.invalidateQueries({ queryKey: ["email", "list"] });
+      if (markSeq.current[id] !== n) return;  // a later click owns this field now
+      setMarks((m) => {
+        const { [key]: one, ...others } = m;
+        const rest = { ...one }; delete rest[field];
+        return Object.keys(rest).length ? { ...others, [key]: rest } : others;
+      });
+      if (!ok) void client.invalidateQueries({ queryKey: ["email", "list"] });
+    };
+  };
+  // opening an unread conversation shows it read at once; the reader says when the server has it
+  const select = (c: Conversation) => {
+    if (selected && keyOf(selected) === keyOf(c)) { if (c.unread) void act(c, "read", ""); return; }  // the open one: no new fetch marks it
+    void reading.current?.settle(true);
+    reading.current = c.unread ? { key: keyOf(c), settle: mark(c, "unread", false) } : null;
+    setSelected(c);
+  };
+  const readDone = (c: Conversation, ok: boolean) => {
+    const r = reading.current;
+    if (r?.key === keyOf(c)) { reading.current = null; void r.settle(ok); }
+  };
+  // a pass that changed anything moves an account's time: the list follows without waiting for its own poll
+  const passes = accounts.map((a) => a.status.updated_at ?? "").join();
+  const lastPasses = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastPasses.current !== null && lastPasses.current !== passes && !searching) void client.invalidateQueries({ queryKey: ["email", "list"] });
+    lastPasses.current = passes;
+  }, [passes, client, searching]);
 
   const flush = async () => {
     const p = pending.current; if (!p) return;
@@ -113,13 +167,22 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   };
   useEffect(() => () => { void flush(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (c: Conversation, action: MailAction, done: string, folder?: string): Promise<void> => {
+    const field = FIELD[action];
+    if (field) {
+      const settle = mark(c, ...field);
+      if (done) say(done);
+      try { await queue(() => api.act(c.account_id, c.message_ids, action, folder)); }
+      catch (e) { say(problem(e), true); return settle(false); }
+      return settle(true);
+    }
     await flush();
+    const key = keyOf(c);
+    const unhide = () => setHidden((h) => h.filter((k) => k !== key));
     if (action === "archive" || action === "move") {
-      const key = keyOf(c);
       const run = async () => {
-        try { await api.act(c.account_id, c.message_ids, action, folder); }
+        try { await queue(() => api.act(c.account_id, c.message_ids, action, folder)); await client.invalidateQueries({ queryKey: ["email"] }); }
         catch (e) { say(problem(e), true); }
-        setHidden((h) => h.filter((k) => k !== key)); refreshAll();
+        unhide();
       };
       setHidden((h) => [...h, key]); setSelected(null);
       pending.current = { key, run, timer: window.setTimeout(() => { void flush(); }, UNDO_MS) };
@@ -130,22 +193,25 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       } });
       return;
     }
+    // Trash and Delete: gone at once, back with a notice if the server says no
+    setHidden((h) => [...h, key]); setSelected(null); say(done);
     try {
-      await api.act(c.account_id, c.message_ids, action, folder);
-      say(done);
-      if (action !== "read" && action !== "unread" && action !== "flag" && action !== "unflag") setSelected(null);
-      refreshAll();
+      await queue(() => api.act(c.account_id, c.message_ids, action, folder));
+      await client.invalidateQueries({ queryKey: ["email"] });
     } catch (e) {
+      unhide();
       if (e instanceof EmailError && e.code === "no_trash_folder" && window.confirm("This account has no Trash folder. Delete permanently?")) return act(c, "delete", "Deleted for good");
-      say(problem(e), true);
+      say(problem(e), true); setSelected((cur) => cur ?? c);
+      return;
     }
+    unhide();
   };
   const open = (mode: ReplyMode, message: MailMessage, subject: string, c: Conversation) => {
     const own = accounts.find((a) => a.id === c.account_id)?.address.toLowerCase();
     const others = [...message.to, ...message.cc].filter((a) => a.toLowerCase() !== own && a.toLowerCase() !== message.from_addr.toLowerCase());
     setCompose({
       // shortcut: Reply goes to the From address, not Reply-To; return reply_to from read_message and use it here.
-      account_id: c.account_id, mode, reply_to: message.message_id, replyName: message.from_name || message.from_addr,
+      account_id: c.account_id, mode, reply_to: message.message_id, replyName: message.from_name || message.from_addr, thread_id: mode === "forward" ? undefined : c.thread_id,
       to: mode === "forward" ? "" : message.from_addr, cc: mode === "reply_all" ? others.join(", ") : "",
       subject: prefix(mode === "forward" ? "Fwd:" : "Re:", subject),
     });
@@ -172,7 +238,6 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   // the open conversation follows the list, so its Flag and unread state never go stale
   const current = selected ? rows.find((r) => keyOf(r) === keyOf(selected)) ?? selected : null;
   const selectedAccount = selected ? accounts.find((a) => a.id === selected.account_id) : undefined;
-  const folderRole = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.role : undefined;
   const working = accounts.filter((a) => !isExpired(a) && !notGranted(a));
   // only a first sync is "fetching": later passes and failed ones never hold the list (a failure shows above it)
   const fetching = working.filter((a) => !a.status.updated_at && !a.status.problem);
@@ -253,7 +318,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             {failedSearch.map((p) => <p key={p.account_id} className={s.error} role="alert">{p.message}</p>)}
             {rows.length === 0 ? empty() : (
               <ConversationList accounts={accounts} toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
-                onSelect={(c) => (view.kind === "drafts" ? void openDraft(c) : setSelected(c))}
+                onSelect={(c) => (view.kind === "drafts" ? void openDraft(c) : select(c))}
                 onMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined} />
             )}
           </>
@@ -264,6 +329,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         {current && selectedAccount ? (
           <ReadingPane key={keyOf(current)} accounts={accounts} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : undefined} onBack={() => setSelected(null)}
             onAct={(a, d, f) => void act(current, a, d, f)} onSnooze={() => setSnoozing(current)} onError={(t) => say(t, true)}
+            onOpened={(ok) => readDone(current, ok)} sending={outgoing.filter((m) => m.account_id === current.account_id && m.thread_id === current.thread_id)}
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
         ) : <p className={s.empty}>Select a conversation to read it here.</p>}
       </section>
@@ -271,9 +337,17 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
       {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
         onClose={() => { setCompose(null); refreshAll(); }} onDone={(t) => { setCompose(null); say(t); refreshAll(); }}
-        onSending={(work) => {
+        onSending={(work, mail) => {
+          const id = ++outSeq.current;
           setCompose(null); setToast({ text: "Sending…", stay: true }); refreshAll();
-          work.then((t) => { say(t); refreshAll(); }, (e: Error) => { say(e.message, true); refreshAll(); });
+          setOutgoing((o) => [...o, { ...mail, id, at: new Date().toISOString() }]);
+          // the mail stays shown until the list and the conversation have the server's copy, so it never blinks out
+          work.then(async (t) => { say(t); await client.invalidateQueries({ queryKey: ["email"] }); }, (e: Error & { reopen?: ComposeInit }) => {
+            say(e.message, true); refreshAll();
+            // shortcut: a box opened since then keeps its place and this text stays only in Drafts if it was saved, rare enough for now
+            if (e.reopen) setCompose((cur) => cur ?? e.reopen!);
+          })
+            .finally(() => setOutgoing((o) => o.filter((m) => m.id !== id)));
         }} />}
       {snoozing && <WhenPicker kind="snooze" onCancel={() => setSnoozing(null)} onPick={async (at) => {
         try { await api.snooze(snoozing.account_id, snoozing.message_ids, at, localZone()); }

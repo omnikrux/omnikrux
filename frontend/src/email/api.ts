@@ -9,6 +9,7 @@ export interface Conversation {
   account_id: string; thread_id: string; message_ids: string[]; from_name: string; from_addr: string; to_name?: string; wake_at?: string | null; subject: string;
   sent_at: string; count: number; unread: boolean; flagged: boolean; has_attachment: boolean; invite: boolean;
   labels: string[]; back_from_snooze: boolean; back_at: string | null;
+  sending?: boolean; // a mail on its way out, shown before the server has it
 }
 export interface Invite {
   uid: string; title: string; start: string; end: string; tz: string; location: string;
@@ -89,9 +90,9 @@ export const api = {
   },
   deleteDraft: (account: string, draft: string) => call<void>("DELETE", `/drafts/${enc(account)}/${enc(draft)}`),
   /** Resolves to false when the mail went out but no copy could be filed in the Sent folder. */
-  send: async (account_id: string, draft_id: string) => {
+  send: async (account_id: string, draft_id: string, thread_id?: string) => {
     let kept = true;
-    await call<void>("POST", "/send", { account_id, draft_id }, (h) => { kept = h.get("X-Sent-Copy") !== "missing"; });
+    await call<void>("POST", "/send", { account_id, draft_id, thread_id }, (h) => { kept = h.get("X-Sent-Copy") !== "missing"; });
     return kept;
   },
   signature: (account: string) => call<{ text: string }>("GET", `/signatures/${enc(account)}`),

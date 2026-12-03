@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Compose } from "./Compose";
 import { account, installFakeEmailApi } from "./test/fakeEmailApi";
 
@@ -21,6 +21,25 @@ describe("Compose", () => {
     fireEvent.click(screen.getByRole("button", { name: /VPN access, what we need/ }));
     expect(area.value).toBe("Hello Please send your manager's name. there");
     expect(screen.getByText("Inserted: VPN access, what we need")).toBeTruthy();
+  });
+
+  it("/ and a template name offers it; Enter inserts it, Escape leaves the text as typed", () => {
+    installFakeEmailApi();
+    const onClose = vi.fn();
+    const test = { id: 2, name: "test", shortcut: "/test", body: "Test body." };
+    render(<Compose init={{ account_id: "acc_1", mode: "new" }} accounts={[account()]} templates={[vpn, test]} onClose={onClose} onDone={() => {}} onSending={() => {}} />);
+    const area = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: "Hi /te" } });
+    expect(within(screen.getByRole("listbox", { name: "Templates" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["test/test"]);
+    fireEvent.keyDown(area, { key: "Enter" });
+    expect(area.value).toBe("Hi Test body.");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.change(area, { target: { value: "Hi Test body. /vp" } });
+    expect(screen.getByRole("listbox", { name: "Templates" })).toBeTruthy();
+    fireEvent.keyDown(area, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(area.value).toBe("Hi Test body. /vp");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("Send saves the draft, then hands the sending over so the box can close", async () => {

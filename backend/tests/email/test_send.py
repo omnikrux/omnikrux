@@ -48,6 +48,18 @@ async def test_send_graph_through_mailsend(graph_app):
     assert did not in graph_app.graph.messages
 
 
+async def test_graph_send_shows_a_stand_in_in_sent_until_the_copy_syncs(graph_app):
+    await graph_app.email.state.sync.sync_account("acc_1")
+    assert (await send(graph_app, await draft(graph_app))).status_code == 204
+    listed = await graph_app.get(
+        "/api/email/conversations", params={"account": "acc_1", "folder": "f-sentitems"}
+    )
+    (row,) = listed.json()["conversations"]
+    assert row["subject"] == "Secret subject"
+    shown = await graph_app.get(f"/api/email/threads/acc_1/{row['thread_id']}")
+    assert shown.status_code == 200 and "Secret body" in shown.json()["messages"][0]["text"]
+
+
 async def test_draft_replaced_on_save(graph_app):
     did = await draft(graph_app)
     await draft(graph_app, draft_id=did, body="Changed")
@@ -113,9 +125,15 @@ async def test_imap_send_smtp(start_email, fake_hub):
             **imap.creds(),
             "smtp": {"host": "127.0.0.1", "port": smtp.port, "security": "none"},
         }
+        await client.email.state.sync.sync_account("acc_1")
         did = await draft(client, to="dest@example.test", cc="")
         sent = await send(client, did)
         assert sent.status_code == 204, sent.text
+        # the filed copy shows in Sent at once, before any pass
+        listed = await client.get(
+            "/api/email/conversations", params={"account": "acc_1", "folder": "Sent"}
+        )
+        assert [c["subject"] for c in listed.json()["conversations"]] == ["Secret subject"]
     assert len(smtp.mails) == 1 and b"Subject: Secret subject" in smtp.mails[0]
     assert smtp.logins == [b"\0ops\0pw"]
     assert imap.boxes["Drafts"].msgs == {}  # the draft was removed after the send

@@ -87,6 +87,19 @@ async def test_idle_yields_on_new_mail(imap):
     await stream.aclose()
 
 
+async def test_idle_sees_new_mail_on_a_server_that_pushes_nothing(imap, monkeypatch):
+    monkeypatch.setattr("omnikrux.email.providers.imap.WATCH", 0.1)
+    imap.quiet = True
+    inbox = (await folders(imap))["INBOX"]
+    stream = imap.provider.idle(inbox)
+    waiting = asyncio.create_task(anext(stream))
+    await asyncio.sleep(0.3)
+    assert not waiting.done()  # nothing new, nothing reported
+    imap.add()
+    await asyncio.wait_for(waiting, 2)
+    await stream.aclose()
+
+
 async def test_move_without_move_capability(imap):
     imap.caps.discard("MOVE")
     uid = imap.add()

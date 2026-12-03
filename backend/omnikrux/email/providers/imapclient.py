@@ -5,6 +5,7 @@ need. It speaks only what the Email app uses."""
 
 import asyncio
 import re
+import socket
 import ssl
 import time
 from dataclasses import dataclass, field
@@ -14,6 +15,9 @@ from omnikrux import tlspin
 TIMEOUT = 30.0
 LITERAL_TIMEOUT = 120.0
 IDLE_REFRESH = 25 * 60.0
+# the OS probes a quiet connection after a minute, so one a router or the server dropped without
+# a word is seen as closed within two minutes instead of hanging the next command
+KEEPALIVE = {"TCP_KEEPIDLE": 60, "TCP_KEEPINTVL": 20, "TCP_KEEPCNT": 3}
 _MARK = re.compile(r"\x00(\d+)\x00")
 
 
@@ -110,6 +114,18 @@ def uid_set(uids: list[int]) -> str:
     return ",".join(str(u) for u in uids)
 
 
+def keepalive(sock) -> None:
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in KEEPALIVE.items():
+            if hasattr(socket, name):  # Linux has all three; other systems keep their defaults
+                sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+    except OSError:
+        pass
+
+
 class ImapConnection:
     def __init__(self, host: str, port: int, security: str, pin: str | None = None) -> None:
         self._host, self._port, self._security, self._pin = host, port, security, pin
@@ -135,6 +151,7 @@ class ImapConnection:
             )
         except (OSError, TimeoutError, ssl.SSLError):
             raise ImapError("BYE", "connect") from None
+        keepalive(self._writer.get_extra_info("socket"))
         await self._read_greeting()
         if self._security == "starttls":
             await self.run("STARTTLS")
@@ -267,6 +284,8 @@ class ImapConnection:
             text, _ = await self._read_logical(TIMEOUT)
             if text.startswith(tag + " "):
                 return changed
+            if re.match(r"\* \d+ (EXISTS|EXPUNGE|FETCH)", text):
+                changed = True  # some servers hold news until IDLE ends
 
     def gone(self) -> bool:
         """Whether the server closed the connection or said BYE while it sat unused: between
