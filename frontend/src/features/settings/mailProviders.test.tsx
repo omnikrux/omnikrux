@@ -48,7 +48,7 @@ it("typing a Yahoo address opens Yahoo, asks only for the app password, and one 
   expect(form.queryByLabelText("IMAP server")).toBeNull();
   expect((form.getByLabelText(/^Email address/) as HTMLInputElement).value).toBe("ana@yahoo.com");
   const link = form.getByRole("link", { name: "Create app password" }) as HTMLAnchorElement;
-  expect(link.href).toBe("https://help.yahoo.com/kb/SLN15241.html");
+  expect(link.href).toBe("https://login.yahoo.com/account/security");
   await user.type(form.getByLabelText("App password"), "abcd");
   await user.click(form.getByRole("button", { name: "Connect account" }));
   await waitFor(() => expect(calls(f, "POST /accounts/password")).toHaveLength(2));
