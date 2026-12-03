@@ -14,7 +14,7 @@ export interface EventOut {
 export interface EventsOut { calendars: CalendarOut[]; events: EventOut[]; syncing?: boolean }
 export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
 export type Scope = "this" | "all";
-export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null; keep_text?: boolean }
+export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null; keep_text?: boolean; zone?: string }
 
 export type Column = "todo" | "doing" | "waiting" | "done";
 export interface Step { text: string; done: boolean }

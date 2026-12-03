@@ -67,6 +67,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
     end: allDay ? addDays(end, 1) : instant(end, event?.end),
     description: description.trim() || null,
     repeat: event ? null : repeat || null,
+    zone: event ? undefined : zone,
   });
 
   const run = async (work: () => Promise<EventOut | void>, withReminder = false) => {

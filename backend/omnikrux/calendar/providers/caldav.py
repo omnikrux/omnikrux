@@ -550,7 +550,11 @@ class CalDavCalendar:
                 if recid is None and "RRULE" not in master:
                     start, end = data.start, data.end
                 else:
-                    start, end = shifted_series(recid or master_start, master_start, data)
+                    moved = _override_of(cal, recid) if recid is not None else None
+                    now_start = _utc(moved.decoded("DTSTART")) if moved is not None else None
+                    start, end = shifted_series(
+                        now_start or recid or master_start, master_start, data
+                    )
                 target = master
             else:
                 target = _override_of(cal, recid)
