@@ -25,7 +25,7 @@ export default function CalendarList({ loading, colours, calendars, hidden, now,
     <div className={styles.stack}>
       <div className={styles.stack} style={{ gap: 8 }}>
         <span className={styles.label}>Calendars</span>
-        {calendars.length === 0 && <p className={styles.hint} style={{ margin: 0 }}>{loading ? "Loading calendars…" : "No calendars connected."}</p>}
+        {calendars.length === 0 && <p className={styles.hint} style={{ margin: 0 }}>{loading ? "Loading calendars..." : "No calendars connected."}</p>}
         {calendars.map(c => {
           const usable = c.state === "ok";
           const age = c.updated_at ? Math.max(0, (now.getTime() - new Date(c.updated_at).getTime()) / 1000) : null;
