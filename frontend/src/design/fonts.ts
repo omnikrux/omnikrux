@@ -1,2 +1,2 @@
-import "@fontsource-variable/bricolage-grotesque";
-import "@fontsource/geist-mono";
+import "@fontsource-variable/unbounded";
+import "@fontsource-variable/jetbrains-mono";

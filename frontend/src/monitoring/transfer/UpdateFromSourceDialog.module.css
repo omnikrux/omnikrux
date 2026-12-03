@@ -33,7 +33,7 @@
   gap: 8px;
   margin: 0;
   color: var(--ink-2);
-  font: 12px/1.5 "Geist Mono", ui-monospace, monospace;
+  font: 12px/1.5 var(--okx-font-code);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -94,7 +94,7 @@
 
 .fileName {
   color: var(--ink-2);
-  font: 12px/1.5 "Geist Mono", ui-monospace, monospace;
+  font: 12px/1.5 var(--okx-font-code);
 }
 
 .pasteLabel {
@@ -111,7 +111,7 @@
   border-radius: 9px;
   background: var(--bg);
   color: var(--ink);
-  font: 12px/1.55 "Geist Mono", ui-monospace, monospace;
+  font: 12px/1.55 var(--okx-font-code);
   resize: vertical;
 }
 
@@ -224,8 +224,8 @@
 
 .primary {
   border: 0;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .secondary {
@@ -252,7 +252,7 @@
   margin: 0;
   padding: 2px 16px 0;
   color: var(--ink-3);
-  font: 11px/1.5 "Geist Mono", ui-monospace, monospace;
+  font: 11px/1.5 var(--okx-font-code);
   font-variant-numeric: tabular-nums;
 }
 

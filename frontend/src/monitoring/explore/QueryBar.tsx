@@ -1,4 +1,4 @@
-// The live query bar (X1): the query in Geist Mono, which runs as you type (Enter runs it now,
+// The live query bar (X1): the query in JetBrains Mono, which runs as you type (Enter runs it now,
 // Shift+Enter starts a new line), and the meta line under
 // it saying how the last run ended. Only that line is a polite live region, and it changes only when
 // a run ends; **Running…** shows beside it, outside the live region, and never on each keystroke.
@@ -10,7 +10,7 @@ import s from "./ExplorePage.module.css";
 
 /** The field grows with its wrapped text up to this many lines, then scrolls. */
 const MAX_LINES = 10;
-/** The field's line height when the style can't be read (12.5px Geist Mono at 1.55). */
+/** The field's line height when the style can't be read (12.5px JetBrains Mono at 1.55). */
 const LINE_FALLBACK = 12.5 * 1.55;
 const px = (value: string) => {
   const n = parseFloat(value);

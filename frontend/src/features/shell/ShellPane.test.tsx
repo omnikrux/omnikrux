@@ -215,13 +215,13 @@ describe("ShellPane", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("opens the terminal only once Geist Mono has loaded, so cells get its width", async () => {
+  it("opens the terminal only once JetBrains Mono has loaded, so cells get its width", async () => {
     let loaded!: () => void;
     const load = vi.fn(() => new Promise<void>((r) => { loaded = r; }));
     Object.defineProperty(document, "fonts", { configurable: true, value: { check: () => false, load } });
     try {
       render(<ShellPane session={session()} />);
-      expect(load).toHaveBeenCalledWith('12.5px "Geist Mono"');
+      expect(load).toHaveBeenCalledWith('12.5px "JetBrains Mono Variable"');
       expect(FakeTerminal.last.opened).toBe(0);
       const focusedBefore = FakeTerminal.last.focused;
       await act(async () => loaded());

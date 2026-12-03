@@ -40,7 +40,7 @@
 }
 
 .read {
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 12px;
 }
 
@@ -137,7 +137,7 @@
 
 .mono {
   color: var(--ink-3);
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -267,7 +267,7 @@
 
 .ready {
   color: var(--warn);
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 12px;
 }
 
@@ -384,8 +384,8 @@
 
 .primary {
   border: 0;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .secondary {

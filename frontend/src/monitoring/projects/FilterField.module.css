@@ -22,7 +22,7 @@
   border-radius: 7px;
   background: var(--bg);
   color: var(--ink);
-  font: 12.5px/1.4 "Geist Mono", ui-monospace, monospace;
+  font: 12.5px/1.4 var(--okx-font-code);
 }
 
 /* A filter OmniKrux filled in reads as a suggestion until it is changed. */

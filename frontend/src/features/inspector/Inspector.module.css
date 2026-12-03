@@ -145,7 +145,7 @@
 
 /* Delete: the mockup's danger pink, so it never reads as just another tool. */
 .danger {
-  color: #ff8cc0;
+  color: var(--bad);
 }
 
 .toolError {

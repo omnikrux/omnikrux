@@ -1,7 +1,17 @@
-.shell { height:100vh; height:100dvh; display:grid; grid-template-columns:72px minmax(0,1fr); overflow:hidden; }
-.content { min-width:0; min-height:0; display:flex; flex-direction:column; }
+.shell { height:100vh; height:100dvh; display:grid; grid-template-columns:72px minmax(0,1fr); overflow:hidden; background:var(--bg); }
+/* The page: the top bar on the floor, then the app in one island. Padded 10px top and right, 12px at the bottom, flush to the rail. */
+.content { min-width:0; min-height:0; display:flex; flex-direction:column; gap:10px; padding:10px 12px 12px 0; }
+.island { flex:1; min-height:0; display:flex; flex-direction:column; background:var(--surf); border:1px solid var(--rule); border-radius:var(--okx-radius-xl); overflow:hidden; }
+/* An app that draws its own islands gets the floor. */
+.island[data-bare] { background:none; border:0; border-radius:0; overflow:visible; gap:10px; }
 .main { flex:1; min-height:0; display:flex; flex-direction:column; outline:none; }
 .saveProblem { flex-shrink:0; margin:0; padding:8px 20px; border-bottom:1px solid var(--rule); color:var(--warn); font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
+
+@media (max-width: 720px) {
+  .shell { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) 60px; }
+  .shell > nav { order:2; }
+  .content { padding:8px; gap:8px; }
+}
 
 .single, .split {
   flex: 1;
@@ -26,7 +36,7 @@
   flex-direction: column;
   overflow: hidden;
   outline: none;
-  background: var(--bg);
+  background: var(--surf);
 }
 
 /* The table zone has the keyboard: a lilac outline over the whole pane (tabs, filter bar, table),

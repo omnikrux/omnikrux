@@ -95,7 +95,7 @@
 
 .row[data-current] .node {
   border-color: var(--focus);
-  background: var(--focus);
+  background: var(--okx-accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent);
 }
 
@@ -173,8 +173,8 @@
 
 .go {
   border-color: var(--focus);
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .go:hover:not([aria-disabled="true"]) {

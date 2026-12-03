@@ -9,9 +9,9 @@
   .meta, .actions, .why { grid-column: 2; min-width: 0; }
   .actions { flex-wrap: wrap; }
 }
-.mono { font-family: var(--mono, "Geist Mono", ui-monospace, monospace); }
+.mono { font-family: var(--mono, var(--okx-font-code)); }
 .actions { display: inline-flex; align-items: center; gap: 10px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 9px; border-radius: 999px; background: var(--surf); border: 1px solid var(--rule); white-space: nowrap; }
+.chip { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 9px; border-radius: 999px; background: var(--surf); border: 1px solid var(--rule); white-space: nowrap; }
 .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .ok { color: var(--ok); }
 .warn { color: var(--warn); }

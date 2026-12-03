@@ -99,7 +99,7 @@
 .empty { padding: 18px 0; border-block: 1px solid var(--rule); color: var(--ink-2); }
 .problem { color: var(--warn); line-height: 1.5; }
 @media (max-width: 640px) { .page { padding: 28px 16px; } .footer { flex-wrap: wrap; } .add { min-width: 180px; } }
-.tabsScroll { overflow-x: auto; margin: 0 0 28px; border-bottom: 1px solid var(--rule); }
+.tabsScroll { overflow-x: auto; scrollbar-width: none; margin: 0 0 28px; border-bottom: 1px solid var(--rule); }
 .tabs { display: flex; gap: 2px; min-width: max-content; }
 .page .tab { padding: 10px 16px; margin-bottom: -1px; font-size: 14px; color: var(--ink-3); background: transparent; border: 0; border-bottom: 3px solid transparent; border-radius: 0; }
 .page .tab:hover:not(:disabled) { background: transparent; color: var(--ink); }

@@ -1,0 +1,131 @@
+/* OmniKrux wordmark: omni::krux, final (chosen 2026-11-27).
+   The name types itself out, the :: glows like a heartbeat, a cursor blinks after it, and the colours flow.
+   Colours: the Terminal scheme. Typeface: Unbounded (bold) for the words, a code font for the colons.
+   Markup:
+     <span class="okx-wordmark">
+       <span class="okx-type"><span class="okx-flow">omni</span><span class="okx-sep">::</span><span class="okx-flow">krux</span></span>
+       <span class="okx-caret"></span>
+     </span>
+   Then call startWordmark() from wordmark.js once fonts are ready. */
+
+:root {
+  --okx-c1: #3ddc97;
+  --okx-c2: #2bd1d1;
+  --okx-c3: #5b8cff;
+}
+
+.okx-wordmark {
+  font-family: "Unbounded Variable", "Unbounded", system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Typing: the width grows from nothing to the real width of the text (set as --okx-w by the script). */
+.okx-type {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  width: 0;
+}
+
+.okx-type.okx-go {
+  animation: okx-type var(--okx-dur, 1.6s) steps(10, end) 0.3s forwards;
+}
+
+@keyframes okx-type {
+  to {
+    width: var(--okx-w);
+  }
+}
+
+/* Typed: no fixed width any more, so the name follows the font when the window changes size. */
+.okx-type.okx-go.okx-done {
+  width: auto;
+  animation: none;
+}
+
+/* The words: a gradient that keeps flowing. */
+.okx-flow {
+  background: linear-gradient(100deg, var(--okx-c1), var(--okx-c2), var(--okx-c3), var(--okx-c1));
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: okx-flow 6s linear infinite;
+}
+
+@keyframes okx-flow {
+  to {
+    background-position: 300% 0;
+  }
+}
+
+/* The colons: a code font, glowing in and out like a heartbeat. */
+.okx-sep {
+  font-family: Consolas, "Cascadia Code", "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 0.82em;
+  letter-spacing: -0.12em;
+  margin: 0 0.1em 0 0.02em;
+  color: var(--okx-c2);
+  animation: okx-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes okx-pulse {
+  0%,
+  100% {
+    text-shadow: 0 0 0 transparent;
+    opacity: 0.7;
+  }
+  50% {
+    text-shadow: 0 0 18px var(--okx-c2), 0 0 34px var(--okx-c2);
+    opacity: 1;
+  }
+}
+
+/* The cursor after the name. */
+.okx-caret {
+  display: inline-block;
+  width: 0.42em;
+  height: 0.86em;
+  margin-left: 0.08em;
+  background: var(--okx-c2);
+  border-radius: 0.06em;
+  box-shadow: 0 0 14px var(--okx-c2);
+  animation: okx-blink 1.1s ease-in-out infinite;
+}
+
+/* On, a soft fade out, off, a soft fade back in. Never stuck half visible. */
+@keyframes okx-blink {
+  0%,
+  42% {
+    opacity: 1;
+  }
+  52%,
+  90% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* No motion: show the finished name, no typing, no flowing, no blinking. */
+@media (prefers-reduced-motion: reduce) {
+  .okx-type {
+    width: auto;
+  }
+  .okx-type.okx-go,
+  .okx-flow,
+  .okx-sep,
+  .okx-caret {
+    animation: none;
+  }
+  .okx-sep {
+    opacity: 1;
+  }
+}

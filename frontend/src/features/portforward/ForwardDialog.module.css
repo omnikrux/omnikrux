@@ -23,7 +23,6 @@
   border-radius: 7px;
   background: var(--surf-2);
   color: var(--ink);
-  color-scheme: dark;
   font: inherit;
   font-weight: 400;
   text-overflow: ellipsis;

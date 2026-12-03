@@ -42,7 +42,7 @@
 
 .selector {
   color: var(--ink);
-  font: 12px/1.5 "Geist Mono", ui-monospace, monospace;
+  font: 12px/1.5 var(--okx-font-code);
 }
 
 /* The Logs query field: the query bar's socket, one size smaller. */
@@ -62,7 +62,7 @@
   border-radius: 7px 0 0 7px;
   background: var(--surf);
   color: var(--ink-3);
-  font: 600 10.5px/1 "Geist Mono", ui-monospace, monospace;
+  font: 600 10.5px/1 var(--okx-font-code);
 }
 
 .field {
@@ -75,7 +75,7 @@
   border-radius: 0 7px 7px 0;
   background: var(--bg);
   color: var(--ink);
-  font: 12px/1.5 "Geist Mono", ui-monospace, monospace;
+  font: 12px/1.5 var(--okx-font-code);
 }
 
 .field::placeholder {
@@ -101,7 +101,7 @@
 .windowText {
   margin: 0;
   color: var(--ink-3);
-  font: 11.5px/1.5 "Geist Mono", ui-monospace, monospace;
+  font: 11.5px/1.5 var(--okx-font-code);
 }
 
 .windowText:empty {
@@ -110,7 +110,7 @@
 
 .loading {
   color: var(--focus);
-  font: 11.5px/1.5 "Geist Mono", ui-monospace, monospace;
+  font: 11.5px/1.5 var(--okx-font-code);
 }
 
 .showAll,

@@ -40,9 +40,9 @@
   display: grid;
   place-items: center;
   border-radius: 5px;
-  background: var(--focus);
-  color: var(--bg);
-  font: 600 13px/1 "Geist Mono", ui-monospace, monospace;
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
+  font: 600 13px/1 var(--okx-font-code);
 }
 
 .secondary {
@@ -128,7 +128,7 @@
   gap: 14px;
   margin-left: auto;
   color: var(--ink-3);
-  font: 11.5px "Geist Mono", ui-monospace, monospace;
+  font: 11.5px var(--okx-font-code);
 }
 
 .subheading {

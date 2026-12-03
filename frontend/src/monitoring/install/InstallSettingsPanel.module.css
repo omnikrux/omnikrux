@@ -140,7 +140,7 @@
 }
 
 .mono {
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 12px;
 }
 

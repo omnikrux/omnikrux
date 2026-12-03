@@ -4,4 +4,4 @@
 .stop p { color: var(--ink-3); line-height: 1.55; margin: 0 0 18px; }
 .btn { font: inherit; font-size: 13px; background: var(--surf-2); border: 1px solid var(--rule); color: var(--ink); border-radius: 7px; padding: 7px 12px; cursor: pointer; margin-right: 8px; }
 .btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.primary { border-color: var(--focus); color: var(--focus); }
+.primary { background: var(--okx-accent); border-color: transparent; color: var(--okx-text-on-accent); }

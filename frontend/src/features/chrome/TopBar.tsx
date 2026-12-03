@@ -25,22 +25,13 @@ function tokenTitle(c: ScopeCluster): string | undefined {
 /** The box's name while it opens the command palette (a dialog); an app's own box names itself. */
 const PALETTE_LABEL = "Commands and kinds";
 
-function Logo() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
-      <circle cx="11" cy="11" r="9" fill="none" stroke="var(--focus)" strokeWidth="2" />
-      <path d="M11 1v20M2 11c4 3 14 3 18 0" fill="none" stroke="var(--focus)" strokeWidth="2" />
-    </svg>
-  );
-}
-
 export function TopBar({
   clusters,
   forwards,
   bell,
   onAudit,
   auditOpen = false,
-  onPalette, appName, nav, onAppSettings,
+  onPalette, onHelp, appName, nav, onAppSettings,
   hint = "pods, deploy, svc, helm…", label = PALETTE_LABEL, prompt = capsOf("kinds")[0], keys = "Control+K :",
 }: {
   clusters: ScopeCluster[];
@@ -55,6 +46,8 @@ export function TopBar({
   /** Opens the audit log view; without it there is no button. */
   onAudit?: () => void;
   auditOpen?: boolean;
+  /** Opens the list of all keys; without it there is no help button. */
+  onHelp?: () => void;
   /** Opens the command palette (in Monitoring, its Find); without it the box is a quiet placeholder. */
   onPalette?: () => void;
   /** The box's words, its name, the key drawn before them and its aria-keyshortcuts (an app's own box). */
@@ -65,10 +58,8 @@ export function TopBar({
 }) {
   return (
     <header className={s.top} data-page-keys>
-      <div className={s.logo}>
-        {appName ?? <><Logo /> OmniKrux</>}
-      </div>
-      {nav && <><button className={s.audit} aria-label="Back" title="Back (Alt ←)" disabled={!nav.canBack} onClick={nav.back}>←</button><button className={s.audit} aria-label="Forward" title="Forward (Alt →)" disabled={!nav.canForward} onClick={nav.forward}>→</button></>}
+      <div className={s.title}>{appName ?? "OmniKrux"}</div>
+      {nav && <><button className="okx-btn okx-btn--ghost okx-btn--sm" aria-label="Back" title="Back (Alt ←)" disabled={!nav.canBack} onClick={nav.back}>←</button><button className="okx-btn okx-btn--ghost okx-btn--sm" aria-label="Forward" title="Forward (Alt →)" disabled={!nav.canForward} onClick={nav.forward}>→</button></>}
       {clusters.length > 0 && (
         <div className={s.scope}>
           <span className={s.lbl}>Showing</span>
@@ -93,16 +84,6 @@ export function TopBar({
           {clusters.length > 4 && <span className={s.tok} title={clusters.slice(4).map(c=>c.cluster.name).join(", ")}>+{clusters.length-4}</span>}
         </div>
       )}
-      <div className={s.tools}>
-        {onAppSettings && <button type="button" className={s.audit} aria-label={`${appName} settings`} onClick={onAppSettings}>Settings</button>}
-        {bell}
-        {forwards}
-        {onAudit && (
-          <button type="button" className={s.audit} aria-pressed={auditOpen} onClick={onAudit}>
-            Audit log
-          </button>
-        )}
-      </div>
       {onPalette ? (
         <button
           type="button"
@@ -121,6 +102,21 @@ export function TopBar({
           {hint}
         </div>
       )}
+      {onHelp && (
+        <button type="button" className="okx-btn okx-btn--ghost okx-btn--icon" aria-label="Keyboard keys" title="Keyboard keys" onClick={onHelp}>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+        </button>
+      )}
+      <div className={s.tools}>
+        {forwards}
+        {onAudit && (
+          <button type="button" className="okx-btn okx-btn--ghost okx-btn--sm" aria-pressed={auditOpen} onClick={onAudit}>
+            Audit log
+          </button>
+        )}
+        {onAppSettings && <button type="button" className="okx-btn okx-btn--ghost okx-btn--sm" aria-label={`${appName} settings`} onClick={onAppSettings}>Settings</button>}
+        {bell}
+      </div>
     </header>
   );
 }

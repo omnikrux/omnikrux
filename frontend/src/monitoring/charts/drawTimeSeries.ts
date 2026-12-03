@@ -140,8 +140,8 @@ export const SHORT_PLOT = 48;
 const BARE = 3;
 /** Whether a canvas this tall leaves a plot of at least `SHORT_PLOT` once its labels have room. */
 export const roomForLabels = (height: number) => height - TOP - BOTTOM >= SHORT_PLOT;
-const CHAR_W = 6.6; // Geist Mono at 11px
-export const FONT = '11px "Geist Mono", ui-monospace, monospace';
+const CHAR_W = 6.6; // JetBrains Mono at 11px
+export const FONT = '11px "JetBrains Mono Variable", ui-monospace, monospace';
 const BREAK_AFTER = 3; // a hole wider than this many steps is a gap, not a slope
 
 function stepOf(points: ChartSeries["points"]): number {

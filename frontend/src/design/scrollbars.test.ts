@@ -8,9 +8,9 @@ const tokens = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
 const srcDir = fileURLToPath(new URL("../", import.meta.url));
 
 describe("scrollbars", () => {
-  it("the global scrollbar is thin plum with a lighter hover", () => {
-    expect(tokens).toMatch(/--scroll-thumb:\s*#3A3452/i);
-    expect(tokens).toMatch(/--scroll-thumb-hover:\s*#5A5080/i);
+  it("the global scrollbar follows the brand border tokens", () => {
+    expect(tokens).toMatch(/--scroll-thumb:\s*var\(--okx-border-strong\)/);
+    expect(tokens).toMatch(/--scroll-thumb-hover:\s*var\(--okx-text-faint\)/);
     expect(tokens).toMatch(/::-webkit-scrollbar-thumb:hover/);
     expect(tokens).toMatch(/@supports not selector\(::-webkit-scrollbar\)/);
     expect(tokens).toMatch(/scrollbar-color:\s*var\(--scroll-thumb\)\s+transparent/);

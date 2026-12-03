@@ -1,0 +1,364 @@
+/* OmniKrux theme
+   One file the app can import: design tokens as CSS variables, then base styles, then components.
+   Dark is the default. Put data-theme="light" on <html> (or any container) for light.
+   Every class starts with okx- so it never clashes with the app's own styles.
+   Fonts: Unbounded for brand and large headings, the system UI font for the interface, a code font for data. */
+
+/* ---------------------------------------------------------------- tokens */
+
+:root {
+  /* Brand: the Terminal colours of the logo and name. */
+  --okx-green: #3ddc97;
+  --okx-cyan: #2bd1d1;
+  --okx-blue: #5b8cff;
+  --okx-dot: #7ff3ff;
+  --okx-gradient: linear-gradient(100deg, var(--okx-green), var(--okx-cyan), var(--okx-blue));
+
+  /* Surfaces, from the page down to raised elements. */
+  --okx-bg: #0b0e17;
+  --okx-surface-1: #0f131e;
+  --okx-surface-2: #151a28;
+  --okx-surface-3: #1c2233;
+  --okx-overlay: rgb(5 7 13 / 0.72);
+
+  /* Lines. */
+  --okx-border: #222a3c;
+  --okx-border-strong: #313a52;
+
+  /* Text. */
+  --okx-text: #e9edf5;
+  --okx-text-muted: #9aa3b8;
+  --okx-text-faint: #646d84;
+  --okx-text-on-accent: #04130d;
+
+  /* Meaning. Status colours are always paired with a word or an icon, never colour alone. */
+  --okx-success: #3ddc97;
+  --okx-warning: #f2b14a;
+  --okx-danger: #ff5f6d;
+  --okx-info: #5b8cff;
+  --okx-success-bg: rgb(61 220 151 / 0.12);
+  --okx-warning-bg: rgb(242 177 74 / 0.13);
+  --okx-danger-bg: rgb(255 95 109 / 0.13);
+  --okx-info-bg: rgb(91 140 255 / 0.14);
+
+  /* Interaction. */
+  --okx-accent: var(--okx-green);
+  --okx-accent-hover: #5ae6a9;
+  --okx-focus: var(--okx-cyan);
+  --okx-hover: rgb(255 255 255 / 0.04);
+  --okx-selected: rgb(61 220 151 / 0.1);
+
+  /* Type. */
+  --okx-font-brand: "Unbounded Variable", "Unbounded", system-ui, sans-serif;
+  --okx-font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --okx-font-code: "JetBrains Mono", "Cascadia Code", Consolas, "SF Mono", monospace;
+  --okx-text-xs: 12px;
+  --okx-text-sm: 13px;
+  --okx-text-md: 14px;
+  --okx-text-lg: 16px;
+  --okx-text-xl: 20px;
+  --okx-text-2xl: 24px;
+  --okx-text-3xl: 32px;
+  --okx-text-4xl: 48px;
+  --okx-leading: 1.5;
+
+  /* Space: a 4 pixel grid. */
+  --okx-space-1: 4px;
+  --okx-space-2: 8px;
+  --okx-space-3: 12px;
+  --okx-space-4: 16px;
+  --okx-space-5: 20px;
+  --okx-space-6: 24px;
+  --okx-space-8: 32px;
+  --okx-space-10: 40px;
+  --okx-space-12: 48px;
+
+  /* Shape. */
+  --okx-radius-sm: 6px;
+  --okx-radius-md: 10px;
+  --okx-radius-lg: 14px;
+  --okx-radius-xl: 20px;
+  --okx-radius-pill: 999px;
+
+  /* Depth. */
+  --okx-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+  --okx-shadow-md: 0 8px 24px rgb(0 0 0 / 0.35);
+  --okx-shadow-lg: 0 20px 50px rgb(0 0 0 / 0.5);
+  --okx-glow: 0 0 0 3px rgb(43 209 209 / 0.28);
+
+  /* Motion. */
+  --okx-fast: 120ms;
+  --okx-base: 200ms;
+  --okx-slow: 320ms;
+  --okx-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Layout. */
+  --okx-sidebar: 240px;
+  --okx-topbar: 56px;
+
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --okx-green: #12a46b;
+  --okx-cyan: #0f9aa3;
+  --okx-blue: #3e6ef0;
+  --okx-dot: #0f9aa3;
+
+  --okx-bg: #f5f7fb;
+  --okx-surface-1: #ffffff;
+  --okx-surface-2: #ffffff;
+  --okx-surface-3: #eef1f7;
+  --okx-overlay: rgb(16 19 28 / 0.4);
+
+  --okx-border: #e1e5ee;
+  --okx-border-strong: #c9d0de;
+
+  --okx-text: #10131c;
+  --okx-text-muted: #545d72;
+  --okx-text-faint: #8a92a6;
+  --okx-text-on-accent: #ffffff;
+
+  --okx-success: #12a46b;
+  --okx-warning: #b7740f;
+  --okx-danger: #d93445;
+  --okx-info: #3e6ef0;
+  --okx-success-bg: rgb(18 164 107 / 0.1);
+  --okx-warning-bg: rgb(183 116 15 / 0.1);
+  --okx-danger-bg: rgb(217 52 69 / 0.09);
+  --okx-info-bg: rgb(62 110 240 / 0.09);
+
+  --okx-accent: var(--okx-green);
+  --okx-accent-hover: #0e8f5d;
+  --okx-focus: var(--okx-blue);
+  --okx-hover: rgb(16 19 28 / 0.04);
+  --okx-selected: rgb(18 164 107 / 0.09);
+
+  --okx-shadow-sm: 0 1px 2px rgb(16 19 28 / 0.06);
+  --okx-shadow-md: 0 8px 24px rgb(16 19 28 / 0.08);
+  --okx-shadow-lg: 0 20px 50px rgb(16 19 28 / 0.14);
+  --okx-glow: 0 0 0 3px rgb(62 110 240 / 0.22);
+
+  /* The typed name (wordmark.css) uses its own colour variables: deepen them on light so it stays readable. */
+  --okx-c1: #12a46b;
+  --okx-c2: #0f9aa3;
+  --okx-c3: #3e6ef0;
+
+  color-scheme: light;
+}
+
+/* ---------------------------------------------------------------- base */
+
+.okx {
+  background: var(--okx-bg);
+  color: var(--okx-text);
+  font-family: var(--okx-font-ui);
+  font-size: var(--okx-text-md);
+  line-height: var(--okx-leading);
+  -webkit-font-smoothing: antialiased;
+}
+
+.okx :focus-visible {
+  outline: 2px solid var(--okx-focus);
+  outline-offset: 2px;
+}
+
+.okx-h1, .okx-h2, .okx-h3 { margin: 0; color: var(--okx-text); }
+.okx-h1 { font-family: var(--okx-font-brand); font-size: var(--okx-text-3xl); font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+.okx-h2 { font-size: var(--okx-text-xl); font-weight: 600; line-height: 1.3; }
+.okx-h3 { font-size: var(--okx-text-lg); font-weight: 600; line-height: 1.35; }
+.okx-muted { color: var(--okx-text-muted); }
+.okx-faint { color: var(--okx-text-faint); }
+.okx-code-text { font-family: var(--okx-font-code); font-size: 0.92em; }
+
+/* ---------------------------------------------------------------- buttons */
+
+.okx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--okx-space-2);
+  height: 36px;
+  padding: 0 var(--okx-space-4);
+  border-radius: var(--okx-radius-md);
+  border: 1px solid var(--okx-border-strong);
+  background: var(--okx-surface-2);
+  color: var(--okx-text);
+  font: 500 var(--okx-text-md) / 1 var(--okx-font-ui);
+  cursor: pointer;
+  transition: background var(--okx-fast) var(--okx-ease), border-color var(--okx-fast) var(--okx-ease), transform var(--okx-fast) var(--okx-ease);
+}
+.okx-btn:hover { background: var(--okx-surface-3); }
+.okx-btn:active { transform: translateY(1px); }
+.okx-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+.okx-btn--primary { background: var(--okx-accent); border-color: transparent; color: var(--okx-text-on-accent); }
+.okx-btn--primary:hover { background: var(--okx-accent-hover); }
+.okx-btn--ghost { background: transparent; border-color: transparent; color: var(--okx-text-muted); }
+.okx-btn--ghost:hover { background: var(--okx-hover); color: var(--okx-text); }
+.okx-btn--danger { background: var(--okx-danger-bg); border-color: transparent; color: var(--okx-danger); }
+.okx-btn--danger:hover { background: var(--okx-danger); color: #fff; }
+.okx-btn--sm { height: 28px; padding: 0 var(--okx-space-3); font-size: var(--okx-text-sm); border-radius: var(--okx-radius-sm); }
+.okx-btn--lg { height: 44px; padding: 0 var(--okx-space-6); font-size: var(--okx-text-lg); }
+.okx-btn--icon { width: 36px; padding: 0; }
+
+/* ---------------------------------------------------------------- form controls */
+
+.okx-field { display: grid; gap: var(--okx-space-1); }
+.okx-label { font-size: var(--okx-text-sm); font-weight: 500; color: var(--okx-text); }
+.okx-hint { font-size: var(--okx-text-xs); color: var(--okx-text-faint); }
+.okx-input, .okx-select {
+  height: 36px;
+  padding: 0 var(--okx-space-3);
+  border-radius: var(--okx-radius-md);
+  border: 1px solid var(--okx-border-strong);
+  background: var(--okx-surface-1);
+  color: var(--okx-text);
+  font: var(--okx-text-md) var(--okx-font-ui);
+  transition: border-color var(--okx-fast) var(--okx-ease), box-shadow var(--okx-fast) var(--okx-ease);
+}
+.okx-input::placeholder { color: var(--okx-text-faint); }
+.okx-input:focus, .okx-select:focus { outline: none; border-color: var(--okx-focus); box-shadow: var(--okx-glow); }
+.okx-input--error { border-color: var(--okx-danger); }
+.okx-error { font-size: var(--okx-text-xs); color: var(--okx-danger); }
+.okx-search { position: relative; display: flex; align-items: center; }
+.okx-search .okx-input { width: 100%; padding-left: 34px; padding-right: 52px; }
+.okx-search::before { content: ""; position: absolute; left: 12px; width: 12px; height: 12px; border: 2px solid var(--okx-text-faint); border-radius: 50%; }
+.okx-search .okx-kbd { position: absolute; right: 8px; }
+
+.okx-switch { position: relative; width: 36px; height: 20px; border-radius: var(--okx-radius-pill); background: var(--okx-surface-3); border: 1px solid var(--okx-border-strong); cursor: pointer; appearance: none; margin: 0; transition: background var(--okx-base) var(--okx-ease); }
+.okx-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--okx-text-muted); transition: transform var(--okx-base) var(--okx-ease), background var(--okx-base) var(--okx-ease); }
+.okx-switch:checked { background: var(--okx-accent); border-color: transparent; }
+.okx-switch:checked::after { transform: translateX(16px); background: var(--okx-text-on-accent); }
+
+.okx-check { width: 16px; height: 16px; accent-color: var(--okx-accent); }
+
+/* ---------------------------------------------------------------- small pieces */
+
+.okx-kbd {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 6px;
+  border-radius: var(--okx-radius-sm); border: 1px solid var(--okx-border-strong); border-bottom-width: 2px;
+  background: var(--okx-surface-2); color: var(--okx-text-muted);
+  font: 500 11px / 1 var(--okx-font-code);
+}
+
+.okx-badge {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px;
+  border-radius: var(--okx-radius-pill); font-size: var(--okx-text-xs); font-weight: 600;
+  background: var(--okx-surface-3); color: var(--okx-text-muted);
+}
+.okx-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.okx-badge--plain::before { display: none; }
+.okx-badge--success { background: var(--okx-success-bg); color: var(--okx-success); }
+.okx-badge--warning { background: var(--okx-warning-bg); color: var(--okx-warning); }
+.okx-badge--danger { background: var(--okx-danger-bg); color: var(--okx-danger); }
+.okx-badge--info { background: var(--okx-info-bg); color: var(--okx-info); }
+
+.okx-avatar { width: 30px; height: 30px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--okx-surface-3); color: var(--okx-text); font-size: var(--okx-text-xs); font-weight: 600; border: 1px solid var(--okx-border-strong); }
+
+.okx-tooltip { position: relative; display: inline-block; padding: 6px 10px; border-radius: var(--okx-radius-sm); background: var(--okx-text); color: var(--okx-bg); font-size: var(--okx-text-xs); box-shadow: var(--okx-shadow-md); }
+
+.okx-divider { height: 1px; background: var(--okx-border); border: 0; margin: var(--okx-space-4) 0; }
+
+/* The logo turning: the loading indicator. Use omnikrux-mark-spin.svg inside. */
+.okx-spinner { width: 28px; height: 28px; animation: okx-spin 1.6s linear infinite; }
+@keyframes okx-spin { to { transform: rotate(360deg); } }
+
+/* ---------------------------------------------------------------- surfaces */
+
+.okx-card {
+  background: var(--okx-surface-2);
+  border: 1px solid var(--okx-border);
+  border-radius: var(--okx-radius-lg);
+  padding: var(--okx-space-5);
+}
+.okx-card--flat { background: var(--okx-surface-1); }
+.okx-stat { display: grid; gap: var(--okx-space-1); }
+.okx-stat__label { font-size: var(--okx-text-sm); color: var(--okx-text-muted); }
+.okx-stat__value { font-family: var(--okx-font-brand); font-size: var(--okx-text-2xl); font-weight: 600; letter-spacing: -0.02em; }
+.okx-stat__trend { font-size: var(--okx-text-xs); color: var(--okx-success); }
+.okx-stat__trend--down { color: var(--okx-danger); }
+
+.okx-alert {
+  display: grid; grid-template-columns: auto 1fr auto; gap: var(--okx-space-3); align-items: start;
+  padding: var(--okx-space-3) var(--okx-space-4); border-radius: var(--okx-radius-md);
+  border: 1px solid transparent; font-size: var(--okx-text-sm);
+}
+.okx-alert b { display: block; margin-bottom: 2px; }
+.okx-alert__icon { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font: 700 11px / 1 var(--okx-font-ui); color: var(--okx-bg); margin-top: 1px; }
+.okx-alert--info { background: var(--okx-info-bg); border-color: rgb(91 140 255 / 0.3); }
+.okx-alert--info .okx-alert__icon { background: var(--okx-info); }
+.okx-alert--success { background: var(--okx-success-bg); border-color: rgb(61 220 151 / 0.3); }
+.okx-alert--success .okx-alert__icon { background: var(--okx-success); }
+.okx-alert--warning { background: var(--okx-warning-bg); border-color: rgb(242 177 74 / 0.32); }
+.okx-alert--warning .okx-alert__icon { background: var(--okx-warning); }
+.okx-alert--danger { background: var(--okx-danger-bg); border-color: rgb(255 95 109 / 0.32); }
+.okx-alert--danger .okx-alert__icon { background: var(--okx-danger); }
+
+.okx-toast {
+  display: flex; align-items: center; gap: var(--okx-space-3); padding: var(--okx-space-3) var(--okx-space-4);
+  background: var(--okx-surface-3); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-md);
+  box-shadow: var(--okx-shadow-lg); font-size: var(--okx-text-sm);
+}
+
+.okx-modal {
+  width: min(440px, 100%); background: var(--okx-surface-2); border: 1px solid var(--okx-border-strong);
+  border-radius: var(--okx-radius-xl); box-shadow: var(--okx-shadow-lg); overflow: hidden;
+}
+.okx-modal__body { padding: var(--okx-space-6); display: grid; gap: var(--okx-space-3); }
+.okx-modal__foot { display: flex; justify-content: flex-end; gap: var(--okx-space-2); padding: var(--okx-space-4) var(--okx-space-6); background: var(--okx-surface-1); border-top: 1px solid var(--okx-border); }
+
+.okx-empty { display: grid; justify-items: center; gap: var(--okx-space-3); padding: var(--okx-space-10) var(--okx-space-6); text-align: center; border: 1px dashed var(--okx-border-strong); border-radius: var(--okx-radius-lg); }
+.okx-empty img { width: 48px; opacity: 0.9; }
+
+/* ---------------------------------------------------------------- navigation */
+
+.okx-tabs { display: flex; gap: var(--okx-space-1); border-bottom: 1px solid var(--okx-border); }
+.okx-tab { padding: var(--okx-space-2) var(--okx-space-3); border: 0; background: none; color: var(--okx-text-muted); font: 500 var(--okx-text-sm) var(--okx-font-ui); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.okx-tab:hover { color: var(--okx-text); }
+.okx-tab[aria-selected="true"] { color: var(--okx-text); border-bottom-color: var(--okx-accent); }
+
+.okx-nav { display: grid; gap: 2px; }
+.okx-nav__item {
+  display: flex; align-items: center; gap: var(--okx-space-3); height: 34px; padding: 0 var(--okx-space-3);
+  border-radius: var(--okx-radius-md); color: var(--okx-text-muted); font-size: var(--okx-text-md); text-decoration: none; cursor: pointer;
+}
+.okx-nav__item:hover { background: var(--okx-hover); color: var(--okx-text); }
+.okx-nav__item[aria-current="page"] { background: var(--okx-selected); color: var(--okx-text); }
+.okx-nav__item[aria-current="page"] .okx-nav__dot { background: var(--okx-accent); box-shadow: 0 0 8px var(--okx-accent); }
+.okx-nav__dot { width: 8px; height: 8px; border-radius: 2px; background: var(--okx-border-strong); flex: none; }
+.okx-nav__count { margin-left: auto; font-size: var(--okx-text-xs); color: var(--okx-text-faint); }
+.okx-nav__group { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: var(--okx-text-faint); padding: var(--okx-space-4) var(--okx-space-3) var(--okx-space-1); }
+
+/* ---------------------------------------------------------------- data */
+
+.okx-table { width: 100%; border-collapse: collapse; font-size: var(--okx-text-sm); }
+.okx-table th { text-align: left; font-weight: 500; color: var(--okx-text-faint); font-size: var(--okx-text-xs); padding: var(--okx-space-2) var(--okx-space-3); border-bottom: 1px solid var(--okx-border); }
+.okx-table td { padding: var(--okx-space-3); border-bottom: 1px solid var(--okx-border); }
+.okx-table tbody tr:hover { background: var(--okx-hover); }
+.okx-table .okx-code-text { color: var(--okx-text); }
+
+.okx-terminal {
+  background: #05070c; color: #b8c0d4; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg);
+  padding: var(--okx-space-4) var(--okx-space-5); font: var(--okx-text-sm) / 1.7 var(--okx-font-code); overflow-x: auto;
+}
+.okx-terminal .okx-prompt { color: #3ddc97; }
+.okx-terminal .okx-faint { color: #5d667d; }
+
+.okx-bar { height: 6px; border-radius: var(--okx-radius-pill); background: var(--okx-surface-3); overflow: hidden; }
+.okx-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--okx-gradient); }
+
+/* ---------------------------------------------------------------- app shell */
+
+.okx-app { display: grid; grid-template-columns: var(--okx-sidebar) 1fr; grid-template-rows: var(--okx-topbar) 1fr; min-height: 640px; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-xl); overflow: hidden; background: var(--okx-bg); }
+.okx-app__sidebar { grid-row: 1 / 3; background: var(--okx-surface-1); border-right: 1px solid var(--okx-border); padding: var(--okx-space-4) var(--okx-space-3); display: grid; align-content: start; gap: var(--okx-space-1); }
+.okx-app__brand { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 var(--okx-space-2); margin-bottom: var(--okx-space-3); font-size: 16px; }
+.okx-app__brand img { width: 26px; height: 26px; }
+.okx-app__top { display: flex; align-items: center; gap: var(--okx-space-3); padding: 0 var(--okx-space-6); border-bottom: 1px solid var(--okx-border); background: var(--okx-surface-1); }
+.okx-app__main { padding: var(--okx-space-6); display: grid; gap: var(--okx-space-5); align-content: start; overflow: auto; }
+
+/* ---------------------------------------------------------------- reduced motion */
+
+@media (prefers-reduced-motion: reduce) {
+  .okx-btn, .okx-input, .okx-select, .okx-switch, .okx-switch::after { transition: none; }
+  .okx-spinner { animation: none; }
+}

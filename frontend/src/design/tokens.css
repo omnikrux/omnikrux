@@ -1,15 +1,19 @@
 :root {
-  --bg: #15131F;
-  --surf: #1D1A2B;
-  --surf-2: #262238;
-  --rule: #2F2A44;
-  --ink: #ECEAF4;
-  --ink-2: #ADA8C4;
-  --ink-3: #77718F;
-  --focus: #C9B8FF;
-  --ok: #4FD6A0;
-  --warn: #F2C14E;
-  --bad: #FF4FA0;
+  /* The --okx- names (okx-theme.css, the brand kit as is) are the source of truth. The short names below
+     are aliases so every screen picks the brand up at once, in dark and in light. */
+  --bg: var(--okx-bg);
+  --surf: var(--okx-surface-1);
+  --surf-2: var(--okx-surface-2);
+  --surf-3: var(--okx-surface-3);
+  --rule: var(--okx-border);
+  --ink: var(--okx-text);
+  --ink-2: var(--okx-text-muted);
+  --ink-3: var(--okx-text-faint);
+  --focus: var(--okx-focus);
+  --ok: var(--okx-success);
+  --warn: var(--okx-warning);
+  --bad: var(--okx-danger);
+  /* Provider colours are data, not brand. */
   --aks: #2F8BFF;
   --eks: #FF9A1F;
   --gke: #2FBF71;
@@ -21,19 +25,34 @@
   --series-8: #E0F800;
   /* Chart series 5 (rose): the grey it replaces sat too near the sky blue beside it. Charts only. */
   --series-5: #F27A9A;
-  --scroll-thumb: #3A3452;
-  --scroll-thumb-hover: #5A5080;
+  --scroll-thumb: var(--okx-border-strong);
+  --scroll-thumb-hover: var(--okx-text-faint);
+  /* Added to the kit: the variable font package names its family "JetBrains Mono Variable". */
+  --okx-font-code: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Code", Consolas, "SF Mono", monospace;
+  /* Calendar and account colours (islands kit): one per calendar or account. */
+  --okx-violet: #c78bff;
+  /* Added to the kit: faint text carries real content, so it needs about 4.5:1 on the surfaces. */
+  --okx-text-faint: #7b849b;
+}
+
+/* Added to the kit: white on the light accent is about 3.2:1, so light uses the same dark ink as dark. */
+[data-theme="light"] {
+  --okx-text-on-accent: #04130d;
+  /* Lime is invisible on a white chart; this keeps its hue with enough weight. */
+  --series-8: #7C8A00;
+  --okx-text-faint: #667089;
 }
 
 body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font-family: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  font-family: var(--okx-font-ui);
+  -webkit-font-smoothing: antialiased;
 }
 
 .mono {
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
 }
 
 :focus-visible {

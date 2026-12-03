@@ -75,7 +75,7 @@
 
 .mono {
   resize: vertical;
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 12.5px;
 }
 
@@ -111,8 +111,8 @@
 
 .primary {
   border: 0;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .primary[aria-disabled="true"] {
@@ -164,7 +164,7 @@
 }
 
 .fileName {
-  font: 600 12.5px/1.2 "Geist Mono", ui-monospace, monospace;
+  font: 600 12.5px/1.2 var(--okx-font-code);
   color: var(--ink-2);
 }
 
@@ -183,7 +183,7 @@
   border-radius: 8px;
   background: var(--bg);
   color: var(--ink);
-  font: 12px/1.55 "Geist Mono", ui-monospace, monospace;
+  font: 12px/1.55 var(--okx-font-code);
   white-space: pre;
 }
 
@@ -209,7 +209,7 @@
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--surf-2);
-  font: 12.5px "Geist Mono", ui-monospace, monospace;
+  font: 12.5px var(--okx-font-code);
 }
 
 /* The ports carry no sign-in: this step is marked, not just listed. */

@@ -1,8 +1,9 @@
 /* The key strip along the bottom of the console (Territories mockup). */
+@media (max-width: 720px) { .keys { display: none; } }
 .keys {
   flex: none;
   border-top: 1px solid var(--rule);
-  background: #121019;
+  background: var(--surf);
   color: var(--ink-3);
 }
 

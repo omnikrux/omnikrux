@@ -224,8 +224,8 @@
 
 .go {
   border-color: var(--focus);
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .danger {

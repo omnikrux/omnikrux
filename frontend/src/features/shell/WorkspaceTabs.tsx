@@ -94,7 +94,7 @@ export function WorkspaceTabs({ app, tabs, active, clusters, kinds, onActivate, 
               setMenu({ anchor: menuAnchor(refs.current[i] ?? e.currentTarget, e), id: tab.id });
             }}>
             <div className={s.stripe}>
-              {view.page === "home" ? <span style={{ background: "#C9B8FF" }} />
+              {view.page === "home" ? <span style={{ background: "var(--focus)" }} />
                 : scope.map((cluster) => <span key={cluster.id} style={{ background: colors[cluster.provider] }} />)}
             </div>
             <button

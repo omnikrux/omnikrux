@@ -59,6 +59,7 @@
   stroke-linecap: round;
 }
 
+.search input:focus-visible { outline: none; }
 .search input {
   flex: 1;
   min-width: 0;
@@ -418,8 +419,8 @@
 
 .primary {
   border: 0;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .secondary {

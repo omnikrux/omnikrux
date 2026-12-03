@@ -19,7 +19,7 @@ import { MergeView } from "@codemirror/merge";
 import { tags } from "@lezer/highlight";
 import type { CodeMirrorKit, EditorKeys } from "./lazyCodeMirror";
 
-const MONO = '"Geist Mono", ui-monospace, monospace';
+const MONO = '"JetBrains Mono Variable", ui-monospace, monospace';
 
 /**
  * The editor's own keys, ahead of CodeMirror's: Mod-Enter (Ctrl, or Cmd on macOS) reviews the

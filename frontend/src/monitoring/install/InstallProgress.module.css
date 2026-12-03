@@ -31,7 +31,7 @@
   display: block;
   height: 100%;
   border-radius: 3px;
-  background: var(--focus);
+  background: var(--okx-accent);
   transition: width 0.4s ease-out;
 }
 
@@ -46,7 +46,7 @@
 
 .count {
   color: var(--ink-3);
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }

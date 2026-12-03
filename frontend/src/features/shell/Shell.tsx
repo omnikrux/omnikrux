@@ -79,6 +79,8 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 }
 
 // The bell loads after the first paint, so the startup bundle does not carry it.
+/** Apps that draw their own islands on the floor. The shell gives every other app one island (X14: Settings, Email and Calendar join in steps 2 to 4). */
+const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>();
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
 const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: m.AuditView })));
 const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ default: m.SettingsView })));
@@ -334,7 +336,9 @@ export function Shell() {
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} />}
             onAppSettings={kube || monitoring || email || calendar ? () => openAppSettings(current as SettingsTab) : undefined}
+            onHelp={() => setHelp(true)}
             onPalette={monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} />
+          <div className={s.island} data-bare={OWN_ISLANDS.has(current) || undefined}>
           {!monitoring && !email && !calendar && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
@@ -375,6 +379,7 @@ export function Shell() {
           {/* A shell is in the dock: the dock keeps its outline, the bar says how to leave the terminal. */}
           <Dock ref={dockRef} dock={dock} zoneActive={zone === "logs" || zone === "shell"} emptyHint={kube ? undefined : MONITORING_DOCK_HINT} onFocusWorkspace={focusWorkspaceFromDock} />
           {(kind || zone === "logs" || zone === "shell") && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
+          </div>
         </div>
       </div>
       {help && <AllShortcuts groups={allGroups(kind, current)} onClose={() => setHelp(false)} />}
