@@ -481,6 +481,7 @@ class AzureAdapter:
         path = f"/subscriptions/{subscription}/providers/Microsoft.ContainerService/managedClusters"
         url = f"{self._arm}{path}?api-version={ARM_API}"
         clusters: list[DiscoveredCluster] = []
+        problems: list[str] = []
         visited: set[str] = set()
         while True:
             if not isinstance(url, str) or not same_origin(url, self._arm) or url in visited:
@@ -499,10 +500,15 @@ class AzureAdapter:
             rows = response.get("value")
             if not isinstance(rows, list):
                 raise CloudError(_BAD_CLUSTER)
-            clusters.extend(_discovered(row, subscription, login.tenant_id) for row in rows)
+            for row in rows:
+                # One bad row must not hide the other clusters.
+                try:
+                    clusters.append(_discovered(row, subscription, login.tenant_id))
+                except CloudError:
+                    problems.append(messages.unreadable_cluster("Azure", row))
             url = response.get("nextLink")
             if url is None or url == "":
-                return DiscoveryResult(clusters, [])
+                return DiscoveryResult(clusters, problems)
 
     async def access(self, account: AccountConfig, found: DiscoveredCluster) -> ClusterAccess:
         subscription = self._subscription(account)

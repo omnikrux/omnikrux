@@ -4,7 +4,7 @@ internal port."""
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from omnikrux.audit.store import actor_of
@@ -20,6 +20,7 @@ from omnikrux.hub.notify.channels import (
 )
 from omnikrux.hub.notify.notifier import Notifier, NotifyRequest
 from omnikrux.hub.notify.senders import Outgoing
+from omnikrux.joinkey import caller
 
 router = APIRouter(dependencies=[Depends(remember_origin)])
 internal = APIRouter(prefix="/internal", include_in_schema=False)
@@ -185,7 +186,7 @@ async def read_one(notice_id: int, request: Request) -> Response:
 
 
 class NotifyIn(BaseModel):
-    app: AppId
+    app: AppId | None = None  # the caller's key decides; a different app here is refused
     title: str = Field(min_length=1, max_length=200)
     when: datetime | None = None
     link: str | None = Field(default=None, max_length=500, pattern=r"^/#/")
@@ -208,10 +209,16 @@ async def internal_channels(request: Request) -> dict[str, Any]:
 
 @internal.post("/notify")
 async def notify(body: NotifyIn, request: Request) -> dict[str, Any]:
+    app = caller(request)
+    if body.app not in (None, app):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "not_your_app", "message": "An app notifies only as itself."},
+        )
     when = body.when if body.when is None or body.when.tzinfo else body.when.replace(tzinfo=UTC)
-    req = NotifyRequest(body.app, body.title, when, body.link, body.level, body.channels, body.late)
+    req = NotifyRequest(app, body.title, when, body.link, body.level, body.channels, body.late)
     return await _notifier(request).notify(
-        req, base=await public_address(request.app.state), actor=body.app
+        req, base=await public_address(request.app.state), actor=app
     )
 
 

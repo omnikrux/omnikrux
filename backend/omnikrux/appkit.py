@@ -359,6 +359,8 @@ def mount_ui(app: FastAPI, app_id: str, ui_dir: Path | None) -> None:
 
     @app.get(f"/apps/{app_id}/{{path:path}}", include_in_schema=False)
     async def ui(path: str) -> FileResponse:
+        if "\0" in path:  # resolve() raises on a NUL byte
+            raise HTTPException(status_code=404, detail="Not Found")
         candidate = (root / path).resolve()
         if not path or not candidate.is_relative_to(root) or not candidate.is_file():
             raise HTTPException(status_code=404, detail="Not Found")

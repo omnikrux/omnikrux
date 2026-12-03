@@ -47,6 +47,8 @@ _CLI = "OCI CLI"
 _LOGIN = "oci setup config"
 _IDENTITY_API = "/20160918"
 _ENGINE_API = "/20180222"
+# Compartments listed at once per region (regions run 4 at once).
+_COMPARTMENT_SLOTS = 8
 _BASE_HEADERS = ("date", "(request-target)", "host")
 _BODY_HEADERS = ("content-length", "content-type", "x-content-sha256")
 
@@ -435,25 +437,30 @@ class OciAdapter(PartialDiscoveryAdapter):
         except CloudError as error:
             result.problems.append(messages.region_problem(region, error.message))
 
-        for compartment in compartments:
-            try:
-                async for row in self._pages(
-                    f"{engine}/clusters",
-                    {"compartmentId": compartment, "lifecycleState": "ACTIVE"},
-                    signer,
-                    "list clusters",
-                ):
-                    try:
-                        found, problem = await self._cluster(
-                            row, region, compartment, engine, signer
-                        )
-                        result.clusters.append(found)
-                        if problem:
-                            result.problems.append(messages.region_problem(region, problem))
-                    except CloudError as error:
-                        result.problems.append(messages.region_problem(region, error.message))
-            except CloudError as error:
-                result.problems.append(messages.region_problem(region, error.message))
+        slots = asyncio.Semaphore(_COMPARTMENT_SLOTS)
+
+        async def list_compartment(compartment: str) -> None:
+            async with slots:
+                try:
+                    async for row in self._pages(
+                        f"{engine}/clusters",
+                        {"compartmentId": compartment, "lifecycleState": "ACTIVE"},
+                        signer,
+                        "list clusters",
+                    ):
+                        try:
+                            found, problem = await self._cluster(
+                                row, region, compartment, engine, signer
+                            )
+                            result.clusters.append(found)
+                            if problem:
+                                result.problems.append(messages.region_problem(region, problem))
+                        except CloudError as error:
+                            result.problems.append(messages.region_problem(region, error.message))
+                except CloudError as error:
+                    result.problems.append(messages.region_problem(region, error.message))
+
+        await asyncio.gather(*(list_compartment(compartment) for compartment in compartments))
 
     async def discover(self, account: AccountConfig) -> DiscoveryResult:
         result = DiscoveryResult([], [])

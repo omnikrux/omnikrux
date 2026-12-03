@@ -27,7 +27,7 @@ def _channel(hub, **body) -> str:
 
 def _notify(hub, **body):
     payload = {"app": "calendar", "title": "Dentist", "when": WHEN, "link": "/#/calendar/42"}
-    answer = hub.internal("POST", "/internal/notify", json=payload | body)
+    answer = hub.internal("POST", "/internal/notify", app="calendar", json=payload | body)
     assert answer.status_code == 200, answer.text
     return answer.json()
 
@@ -244,3 +244,27 @@ def test_one_warning_until_it_works(hub):
     hub.outside.on("POST", SLACK, lambda r: httpx.Response(500))
     _notify(hub, channels=[cid])
     assert len([n for n in _bell(hub) if n["level"] == "warning"]) == 2
+
+
+def test_one_broken_channel_never_fails_the_others(hub, monkeypatch):
+    from omnikrux.hub.notify.channels import ChannelStore
+    from omnikrux.security.secrets import SecretError
+
+    good = _channel(hub, kind="slack", name="Good", secrets={"webhook_url": SLACK})
+    bad = _channel(hub, kind="webhook", name="Bad", secrets={"url": HOOK})
+    real_open = ChannelStore._open
+
+    def open_(self, row):
+        if row.id == bad:  # a row encrypted with another secret.key
+            raise SecretError("cannot decrypt")
+        return real_open(self, row)
+
+    monkeypatch.setattr(ChannelStore, "_open", open_)
+    hub.outside.on("POST", SLACK, _ok)
+    results = _notify(hub, channels=[good, bad])["results"]
+    assert [(r["channel_id"], r["ok"]) for r in results] == [(good, True), (bad, False)]
+    assert results[1]["message"] == "Something went wrong."
+    assert len(hub.outside.to(SLACK)) == 1
+    listed = hub.get("/api/hub/channels")
+    assert listed.status_code == 200
+    assert {c["id"] for c in listed.json()["channels"]} >= {good, bad}

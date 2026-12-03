@@ -445,7 +445,39 @@ async def test_forget_drops_held_results_and_cancels_reads(fake_api):
     try:
         await cache.get("a", "pods")
         assert ("a", "pods") in cache._entries
-        cache.forget("a")
+        await cache.forget("a")
         assert not cache._entries and "a" not in cache._node_sizes_cache
     finally:
         await cache.close()
+
+
+async def test_one_client_per_cluster_across_fetches(fake_api, monkeypatch):
+    """CA-179: no new connection pool and TLS handshake on every fetch; forget closes it."""
+    fake_api.pod_metrics[("demo", "web-1")] = pod_metric()
+    connections = ClusterConnections(Registry(a=fake_api))
+    opened = []
+    real_open = connections.open_api
+
+    async def open_api(cluster_id):
+        opened.append(api := await real_open(cluster_id))
+        return api
+
+    monkeypatch.setattr(connections, "open_api", open_api)
+    cache = MetricsCache(connections, ttl=0)
+    await cache.get("a", "pods")
+    await cache.get("a", "nodes")
+    await cache.get("a", "pods")
+    assert len(opened) == 1
+    closed = []
+    real_close = opened[0].close
+
+    async def close():
+        closed.append(1)
+        await real_close()
+
+    monkeypatch.setattr(opened[0], "close", close)
+    await cache.forget("a")
+    assert closed == [1]
+    await cache.get("a", "pods")
+    assert len(opened) == 2
+    await cache.close()

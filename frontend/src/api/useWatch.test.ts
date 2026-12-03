@@ -142,6 +142,17 @@ describe("useWatch", () => {
     expect(FakeSocket.instances.length).toBe(1);
   });
 
+  it("does not reconnect when the server refused the connection (1008 or 4403)", () => {
+    for (const code of [1008, 4403]) {
+      FakeSocket.instances = [];
+      const { unmount } = renderHook(() => useWatch(`refused-${code}`));
+      act(() => FakeSocket.instances[0].serverClose(code));
+      act(() => vi.advanceTimersByTime(30000));
+      expect(FakeSocket.instances.length).toBe(1);
+      unmount();
+    }
+  });
+
   it("cancels a pending reconnect on unmount", () => {
     const { unmount } = renderHook(() => useWatch("pods"));
     act(() => FakeSocket.instances[0].serverClose());

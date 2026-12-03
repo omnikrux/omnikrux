@@ -165,6 +165,22 @@ def kubeconfig_user(kubeconfig: dict) -> dict:
     return (users[0].get("user") or {}) if users else {}
 
 
+def kubeconfig_server(kubeconfig: dict) -> str:
+    """The API server address of the kubeconfig's current context."""
+    clusters = kubeconfig.get("clusters") or []
+    active = kubeconfig.get("current-context")
+    name = next(
+        (
+            (entry.get("context") or {}).get("cluster")
+            for entry in kubeconfig.get("contexts") or []
+            if entry.get("name") == active
+        ),
+        None,
+    )
+    cluster = next((c for c in clusters if c.get("name") == name), clusters[0] if clusters else {})
+    return str((cluster.get("cluster") or {}).get("server") or "")
+
+
 def without_login(kubeconfig: dict) -> tuple[dict, dict]:
     """A copy without the user's own login (a bearer token replaces it), and its user entry."""
     kubeconfig = deepcopy(kubeconfig)

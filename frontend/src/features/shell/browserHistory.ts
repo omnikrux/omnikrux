@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { hashFor, parseHash } from "../../route";
 import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
-import { kindView, sameView, workspaceReducer, type KubeView, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
+import { kindView, sameView, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
 
 type Move<V> = V | ((view: V) => V);
 type Mode = "push" | "replace";
@@ -39,8 +39,8 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
   // keeps the tab needs no browser write at all.
   const replace = useCallback(() => {
     const state = current.current;
-    // Settings keeps its tab or section address, Email the part after #/email (#/email/scheduled): their own views wrote them.
-    const own = (state.app === "settings" && parseHash(location.hash)?.hasOwnProperty("settingsTab")) || (state.app === "email" && location.hash.startsWith("#/email"));
+    // Settings keeps its tab or section address, Email and Calendar the part after #/email or #/calendar (#/calendar/task/5): their own views or a link wrote them.
+    const own = (state.app === "settings" && parseHash(location.hash)?.hasOwnProperty("settingsTab")) || (state.app === "email" && location.hash.startsWith("#/email")) || (state.app === "calendar" && location.hash.startsWith("#/calendar"));
     const hash = own ? location.hash : hashFor(state.app, state.app === "monitoring" ? state.monitoring.active : state.kubernetes.active);
     if (location.hash === hash && history.state?.omnikrux === seq.current) return;
     write("replaceState", seq.current, hash);
@@ -50,20 +50,22 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     const target = parseHash(location.hash);
     const state = current.current;
     if (!target) return;
+    // The reducer runs here too: replace() right after must see the new app, not the last render's.
+    const send = (action: PreparedWorkspaceAction) => { current.current = workspaceReducer(current.current, action); dispatch(action); };
     if ("legacyKind" in target) {
-      dispatch({ type: "switchApp", app: "kubernetes" });
+      send({ type: "switchApp", app: "kubernetes" });
       const tab = state.kubernetes.tabs.find((t) => t.id === state.kubernetes.active)!;
       const view = kindView(tab.view, target.legacyKind);
-      if (tab.view.page === "kind") dispatch({ type: "navigate", id: tab.id, view, mode: "push" });
-      else dispatch({ type: "newTab", view });
+      if (tab.view.page === "kind") send({ type: "navigate", id: tab.id, view, mode: "push" });
+      else dispatch({ type: "newTab", view }); // gets its id in the dispatcher: not mirrored
       return;
     }
-    dispatch({ type: "switchApp", app: target.app });
+    send({ type: "switchApp", app: target.app });
     if (target.app === "kubernetes" && target.tab && state.kubernetes.tabs.some((t) => t.id === target.tab)) {
-      dispatch({ type: "activateTab", id: target.tab });
+      send({ type: "activateTab", id: target.tab });
     }
     if (target.app === "monitoring" && target.tab && state.monitoring.tabs.some((t) => t.id === target.tab)) {
-      dispatch({ type: "monitoring", action: { type: "activateTab", id: target.tab } });
+      send({ type: "monitoring", action: { type: "activateTab", id: target.tab } });
     }
   }, [dispatch]);
 

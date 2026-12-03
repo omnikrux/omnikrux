@@ -382,7 +382,7 @@ export function Shell() {
           </div>
         </div>
       </div>
-      {help && <AllShortcuts groups={allGroups(kind, current)} onClose={() => setHelp(false)} />}
+      {help && <AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} />}
       {palette && <CommandPalette mode={palette} kinds={kinds} kindsError={kindsError}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={newTab}

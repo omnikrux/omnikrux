@@ -41,7 +41,7 @@ export function parseWorkspace(raw: string | null): {workspace:Workspace;problem
   if (reset) tabs.push({id:newTabId(),view:HOME,back:[],forward:[],scrollTop:0});
   const closed: Workspace["kubernetes"]["closed"]=[];
   if (Array.isArray(k.closed)) for (const item of k.closed) { if (!record(item) || typeof item.closedAt!=="number" || !Number.isFinite(item.closedAt)) continue; const t=tab(item.tab); if (!t || seen.has(t.id)) continue; seen.add(t.id); closed.push({tab:t,closedAt:item.closedAt}); if (closed.length===MAX_CLOSED) break; }
-  const app: AppId = value.app === "monitoring" || value.app === "email" || value.app === "audit" || value.app === "settings" ? value.app : "kubernetes";
+  const app: AppId = value.app === "monitoring" || value.app === "email" || value.app === "calendar" || value.app === "audit" || value.app === "settings" ? value.app : "kubernetes";
   // A workspace saved before Monitoring has none: a fresh Home tab, no notice.
   const monitoring=parseMonitoringTabs(value.monitoring); dropped+=monitoring.dropped;
   const workspace: Workspace={version:1,app,kubernetes:{tabs,active:typeof k.active==="string" && tabs.some(t=>t.id===k.active) ? k.active : tabs[0].id,closed},monitoring:monitoring.tabs,audit:{filters:audit(record(value.audit)?value.audit.filters:null)}};

@@ -14,6 +14,20 @@ router = APIRouter()
 MAX_LIMIT = 500
 
 
+@router.get("/api/audit/size")
+async def audit_size(request: Request) -> dict[str, int]:
+    """How much the log holds, and how long it keeps finished records (0: for ever)."""
+    audit: AuditLog = request.app.state.audit
+    try:
+        size = await audit.size()
+    except Exception as exc:
+        log.warning("Could not read the audit log size (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503, detail="The audit log size can't be read right now. Try again."
+        ) from exc
+    return size | {"keep_days": request.app.state.settings.audit_keep_days}
+
+
 @router.get("/api/audit")
 async def audit_records(
     request: Request,

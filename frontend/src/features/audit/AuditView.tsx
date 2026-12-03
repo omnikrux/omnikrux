@@ -390,7 +390,9 @@ export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFil
               {query.isFetchingNextPage ? "Loading older…" : "Load older"}
             </button>
           ) : (
-            <span className={s.count}>That is everything recorded.</span>
+            <span className={s.count}>
+              {query.data?.pages.at(-1)?.next_before != null ? `Showing the newest ${records.length}. Narrow the filters to see older ones.` : "That is everything recorded."}
+            </span>
           )}
         </div>
       )}

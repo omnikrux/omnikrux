@@ -9,6 +9,7 @@ export function ImportKubeconfig() {
   const client = useQueryClient();
   const id = useId();
   const readId = useRef(0);
+  const importId = useRef(0); // an import answer that lands after the panel was closed is dropped
   const [kubeconfig, setKubeconfig] = useState("");
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,17 +38,20 @@ export function ImportKubeconfig() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || reading || !kubeconfig.trim()) return;
+    const mine = ++importId.current;
     setBusy(true);
     setAdded(null);
     setError(null);
     try {
       const clusters = await importKubeconfig(client, kubeconfig);
+      if (mine !== importId.current) return;
       setAdded(clusters.map(cluster => cluster.name));
       setKubeconfig("");
     } catch (err) {
+      if (mine !== importId.current) return;
       setError(err instanceof HttpError || err instanceof TypeError ? failure(err) : "Couldn't import the kubeconfig. Try again.");
     } finally {
-      setBusy(false);
+      if (mine === importId.current) setBusy(false);
     }
   }
 
@@ -55,6 +59,8 @@ export function ImportKubeconfig() {
   // after a failure, to correct it). Closing it clears it; leaving Settings unmounts it.
   function forget() {
     readId.current++;
+    importId.current++;
+    setBusy(false);
     setReading(false);
     setKubeconfig("");
     setError(null);

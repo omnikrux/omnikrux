@@ -35,14 +35,18 @@ export function useNotices() {
   const [failed, setFailed] = useState(false);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const first = useRef(true);
+  // Only the newest started request may apply its answer: an older one holds a list from before a mark as read.
+  const newest = useRef(0);
 
   const load = useCallback(async () => {
+    const mine = ++newest.current;
     try {
       const list = await getNotices();
+      if (mine !== newest.current) return;
       setNotices(list); setFailed(false); setLoadedAt(new Date());
       showInBrowser(list, first.current);
       first.current = false;
-    } catch { setFailed(true); }
+    } catch { if (mine === newest.current) setFailed(true); }
   }, []);
   useEffect(() => {
     void load();
@@ -53,10 +57,12 @@ export function useNotices() {
   }, [load]);
 
   const markRead = useCallback(async (id: number) => {
+    newest.current++;
     setNotices(old => old.map(n => n.id === id ? { ...n, read: true } : n));
     try { await readNotice(id); } catch { void load(); }
   }, [load]);
   const markAllRead = useCallback(async () => {
+    newest.current++;
     setNotices(old => old.map(n => ({ ...n, read: true })));
     try { await readAllNotices(); } catch { void load(); }
   }, [load]);

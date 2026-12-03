@@ -326,4 +326,16 @@ describe("shortcut registry", () => {
     expect(anywhere("kubernetes")).toContain("filter");
     expect(anywhere()).toContain("filter");
   });
+
+  it("Email, Calendar, Audit and Settings list no table keys, and the app row names only installed apps", () => {
+    for (const app of ["email", "calendar", "audit", "settings"] as const) {
+      const labels = allGroups(undefined, app).flatMap(([, rows]) => rows.map((r) => r.label));
+      expect(labels).not.toContain("Filter rows");
+      expect(labels).not.toContain("Delete");
+    }
+    const row = allGroups(undefined, "email", ["kubernetes", "email"]).flatMap(([, rows]) => rows).find((r) => r.id === "apps")!;
+    expect(row.label).toContain("Email 3");
+    expect(row.label).not.toContain("Calendar");
+    expect(row.label).not.toContain("Monitoring");
+  });
 });

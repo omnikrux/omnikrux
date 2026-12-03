@@ -9,6 +9,10 @@ const raw = (tabs: unknown[]) => JSON.stringify({version:1,app:"kubernetes",kube
 const tab = (view: unknown) => ({id:"a",view,back:[],forward:[],scrollTop:4});
 afterEach(() => { vi.useRealTimers(); });
 describe("workspace storage", () => {
+  it("keeps Calendar as the last app", () => {
+    const ws = {...defaultWorkspace(), app:"calendar" as const};
+    expect(parseWorkspace(serializeWorkspace(ws)).workspace.app).toBe("calendar");
+  });
   it("round trips all fields and UI-created filters", () => {
     const ws = defaultWorkspace(); ws.kubernetes.tabs[0] = {...ws.kubernetes.tabs[0], view:kind as typeof ws.kubernetes.tabs[0]["view"]};
     expect(parseWorkspace(serializeWorkspace(ws)).workspace).toEqual(ws);

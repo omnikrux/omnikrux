@@ -34,6 +34,8 @@ from omnikrux.clusters.registry import DiscoveryChanged
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
+# Clusters added at once: each asks the provider for access details first.
+_ADD_SLOTS = 5
 
 
 def _whole(pattern: re.Pattern[str]) -> StringConstraints:
@@ -560,8 +562,14 @@ async def _add_cluster(discovery_id: str, request: Request) -> ClusterOut | Fail
 @router.post("/cloud/discovered/add")
 async def add_discovered(body: IdsIn, request: Request) -> AddOut:
     added, failed = [], []
-    for discovery_id in dict.fromkeys(body.ids):
-        result = await _add_cluster(discovery_id, request)
+    slots = asyncio.Semaphore(_ADD_SLOTS)
+
+    async def add(discovery_id: str) -> ClusterOut | FailedOut:
+        async with slots:
+            return await _add_cluster(discovery_id, request)
+
+    results = await asyncio.gather(*(add(discovery_id) for discovery_id in dict.fromkeys(body.ids)))
+    for result in results:
         if isinstance(result, FailedOut):
             failed.append(result)
         else:

@@ -91,6 +91,19 @@ def test_list_clusters_hides_cloud_endpoint(app_with_kubeconfig):
     assert "synthetic-ca" not in response.text
 
 
+def test_a_kubeconfig_too_big_to_be_one_is_refused_before_parsing(app_with_kubeconfig, monkeypatch):
+    from omnikrux.clusters import api
+
+    def never(*args, **kwargs):
+        raise AssertionError("parsed a 5 MB upload")
+
+    monkeypatch.setattr(api, "parse_kubeconfig", never)
+    client, _ = app_with_kubeconfig
+    r = client.post("/api/clusters/kubeconfig", json={"kubeconfig": "# " + "x" * 5_000_000})
+    assert r.status_code == 413
+    assert "4 MB" in r.json()["detail"]
+
+
 def test_post_bad_kubeconfig_is_422(app_with_kubeconfig):
     client, _ = app_with_kubeconfig
     r = client.post("/api/clusters/kubeconfig", json={"kubeconfig": "::: nope"})

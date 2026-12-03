@@ -276,3 +276,23 @@ async def test_failed_check_keeps_last_list_marked_with_time(cloud_db):
     assert checked.checked_at is not None and checked.checked_at > NOW
     assert await store.discovered_one(row_id) == previous
     hub.clusters_changed.assert_not_awaited()
+
+
+async def test_unreadable_stored_secret_records_a_failed_check(cloud_db, monkeypatch):
+    from omnikrux.security.secrets import SecretError
+
+    store, _, _ = cloud_db
+    owner = await account(store)
+    await store.record_check(owner.id, ok=True, message=None, problems=[], at=NOW)
+    monkeypatch.setattr(store, "config", AsyncMock(side_effect=SecretError("bad key")))
+    discovery, adapter, _ = _discovery(cloud_db, None)
+    try:
+        with pytest.raises(SecretError):
+            await discovery.check(owner.id)
+    finally:
+        await discovery.close()
+
+    checked = await store.get(owner.id)
+    assert checked.check_ok is False and checked.check_message
+    assert checked.checked_at > NOW
+    adapter.discover.assert_not_awaited()

@@ -9,6 +9,8 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
+from omnikrux.kube.plugins import base_env, env_allowed
+
 NO_EXPIRY_CACHE_SECONDS = 300
 # After a failed refresh, a still-valid token is served this long before the next attempt.
 REFRESH_RETRY_SECONDS = 10
@@ -212,9 +214,14 @@ class ExecPluginToken:
         if not isinstance(version, str) or not isinstance(args, list):
             raise ClusterUnavailable(failure + "the login command configuration is invalid")
         try:
-            # The console's own settings (its secret key, database URL) never reach a plugin.
-            env = {k: v for k, v in os.environ.items() if not k.upper().startswith("OMNIKRUX_")}
-            env |= {item["name"]: item["value"] for item in (cfg.get("env") or [])}
+            # A small part of the hub's environment, never the console's own settings; the
+            # kubeconfig may not set names that load code or point the tool at local files.
+            env = base_env(os.environ)
+            env |= {
+                item["name"]: item["value"]
+                for item in (cfg.get("env") or [])
+                if env_allowed(item["name"])
+            }
             env.update(self._plan.env)
             env["KUBERNETES_EXEC_INFO"] = json.dumps(
                 {"apiVersion": version, "kind": "ExecCredential", "spec": {"interactive": False}}

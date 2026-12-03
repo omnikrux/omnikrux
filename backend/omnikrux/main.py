@@ -115,13 +115,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         async def on_forget(cluster_id: str) -> None:
             catalog.forget(cluster_id)
-            app.state.metrics.forget(cluster_id)
             connections.forget(cluster_id)
             broker.forget(cluster_id)
             await asyncio.gather(
                 forwards.stop_cluster(cluster_id),
                 streams.stop_cluster(cluster_id),
                 app.state.jobs.stop_cluster(cluster_id),
+                metrics.forget(cluster_id),
             )
 
         hub = WatchHub(registry, source_for, on_forget=on_forget)

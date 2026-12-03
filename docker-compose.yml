@@ -4,8 +4,11 @@
 #   docker compose --profile monitoring up -d   the hub and Monitoring only
 #   docker compose --profile email up -d        the hub and Email only
 #   docker compose --profile calendar up -d     the hub and Calendar only
-# Needs OMNIKRUX_JOIN_KEY in a .env file next to this one (see the README).
-# Only the hub's port is published; the apps are reached through it.
+# Needs one join key per app in a .env file next to this one (see the README):
+# OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL and _CALENDAR, each different.
+# Only the hub's port is published; the apps are reached through it. It has no login: keep
+# it on 127.0.0.1, or put authentication in front of it.
+# Each app has its own network with the hub, so apps never reach each other.
 
 # Every container: the image's non-root user, a read-only root filesystem (only /data and /tmp
 # are writable), no Linux capabilities and no privilege gain.
@@ -22,8 +25,12 @@ x-app: &app
     - host.docker.internal:host-gateway
   restart: unless-stopped
 
-x-join-key: &join-key
-  OMNIKRUX_JOIN_KEY: "${OMNIKRUX_JOIN_KEY:?Set OMNIKRUX_JOIN_KEY in .env (openssl rand -hex 32)}"
+# Every key is required whatever the profile: compose checks them all.
+x-keys:
+  kubernetes: &key-kubernetes "${OMNIKRUX_JOIN_KEY_KUBERNETES:?Set OMNIKRUX_JOIN_KEY_KUBERNETES in .env (openssl rand -hex 32)}"
+  monitoring: &key-monitoring "${OMNIKRUX_JOIN_KEY_MONITORING:?Set OMNIKRUX_JOIN_KEY_MONITORING in .env (openssl rand -hex 32)}"
+  email: &key-email "${OMNIKRUX_JOIN_KEY_EMAIL:?Set OMNIKRUX_JOIN_KEY_EMAIL in .env (openssl rand -hex 32)}"
+  calendar: &key-calendar "${OMNIKRUX_JOIN_KEY_CALENDAR:?Set OMNIKRUX_JOIN_KEY_CALENDAR in .env (openssl rand -hex 32)}"
 
 services:
   hub:
@@ -34,7 +41,11 @@ services:
     ports:
       - 127.0.0.1:8080:8080
     environment:
-      <<: *join-key
+      OMNIKRUX_JOIN_KEY_KUBERNETES: *key-kubernetes
+      OMNIKRUX_JOIN_KEY_MONITORING: *key-monitoring
+      OMNIKRUX_JOIN_KEY_EMAIL: *key-email
+      OMNIKRUX_JOIN_KEY_CALENDAR: *key-calendar
+    networks: [kubernetes, monitoring, email, calendar]
     volumes:
       - ~/.kube:/kube:ro
       - hub-data:/data
@@ -49,21 +60,26 @@ services:
     build: {context: ., target: kubernetes}
     image: omnikrux-kubernetes:dev
     profiles: [kubernetes, all]
+    # 8 s for open streams to end, then up to 30 s of cleanup (node shell pods).
+    stop_grace_period: 40s
     ports:
       - 127.0.0.1:30000-30019:30000-30019  # port-forwards, on this machine only
+    networks: [kubernetes]
     environment:
-      <<: *join-key
+      OMNIKRUX_JOIN_KEY: *key-kubernetes
       OMNIKRUX_HUB_URL: http://hub:8081
       OMNIKRUX_APP_URL: http://kubernetes:8082
-      OMNIKRUX_PORT_FORWARD_BIND: 0.0.0.0  # inside the container, so the published range reaches it
+      # Inside the container, so the published range reaches it; only the hub shares its network.
+      OMNIKRUX_PORT_FORWARD_BIND: 0.0.0.0
 
   monitoring:
     <<: *app
     build: {context: ., target: monitoring}
     image: omnikrux-monitoring:dev
     profiles: [monitoring, all]
+    networks: [monitoring]
     environment:
-      <<: *join-key
+      OMNIKRUX_JOIN_KEY: *key-monitoring
       OMNIKRUX_HUB_URL: http://hub:8081
       OMNIKRUX_APP_URL: http://monitoring:8083
     volumes:
@@ -74,19 +90,22 @@ services:
     build: {context: ., target: email}
     image: omnikrux-email:dev
     profiles: [email, all]
+    networks: [email]
     environment:
-      <<: *join-key
+      OMNIKRUX_JOIN_KEY: *key-email
       OMNIKRUX_HUB_URL: http://hub:8081
       OMNIKRUX_APP_URL: http://email:8084
     volumes:
       - email-data:/data
+
   calendar:
     <<: *app
     build: {context: ., target: calendar}
     image: omnikrux-calendar:dev
     profiles: [calendar, all]
+    networks: [calendar]
     environment:
-      <<: *join-key
+      OMNIKRUX_JOIN_KEY: *key-calendar
       OMNIKRUX_HUB_URL: http://hub:8081
       OMNIKRUX_APP_URL: http://calendar:8085
     volumes:
@@ -105,6 +124,12 @@ services:
       - old-data:/old:ro
       - hub-data:/migrate/hub
       - monitoring-data:/migrate/monitoring
+
+networks:
+  kubernetes:
+  monitoring:
+  email:
+  calendar:
 
 volumes:
   hub-data:

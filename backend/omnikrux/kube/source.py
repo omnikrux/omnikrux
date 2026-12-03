@@ -79,12 +79,21 @@ class KubeResourceSource(ResourceSource):
             params: list[tuple[str, object]] = [("limit", LIST_PAGE_SIZE)]
             if token:
                 params.append(("continue", token))
+            elif self._handed_out_rv is None:
+                # Only a first list reads the watch cache; a relist after a watch error reads
+                # etcd, so it never goes back in time.
+                params.append(("resourceVersion", "0"))
             resp = await self._get(params, LIST_REQUEST_TIMEOUT)
             await self._raise_for_status(resp, f"list {self._spec.plural}")
             try:
-                body = json.loads(await resp.read())
+                raw = await resp.read()
             finally:
                 resp.release()
+            # Older API servers ignore limit on the watch cache, so a page can be large.
+            body = (
+                await asyncio.to_thread(json.loads, raw) if len(raw) > 1 << 20 else json.loads(raw)
+            )
+            del raw
             page = [self._scrub(o) for o in body.get("items") or []]
             items.extend(map(on_item, page) if on_item else page)
             if on_item:
