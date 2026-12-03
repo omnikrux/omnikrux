@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.email.models import (
@@ -144,6 +144,15 @@ async def settle_sent(
             await session.delete(row)
 
 
+PER_ACCOUNT = (HeaderRow, FolderRow, SyncRow, JobRow, SignatureRow)
+
+
+async def account_ids(session: AsyncSession) -> set[str]:
+    """Every account this app keeps something for."""
+    query = union(*(select(table.account_id) for table in PER_ACCOUNT))
+    return set((await session.execute(query)).scalars())
+
+
 async def forget(session: AsyncSession, account_id: str) -> None:
-    for table in (HeaderRow, FolderRow, SyncRow, JobRow, SignatureRow):
+    for table in PER_ACCOUNT:
         await session.execute(delete(table).where(table.account_id == account_id))

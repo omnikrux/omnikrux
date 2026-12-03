@@ -11,6 +11,7 @@ from email.utils import make_msgid
 
 import httpx
 
+from omnikrux import blocked_hosts
 from omnikrux.mailsend import MailSendError, send_mail
 
 SEND_SECONDS = 10.0
@@ -127,6 +128,8 @@ def email_message(sender: str, to: str, out: Outgoing) -> EmailMessage:
 
 
 async def _post(http: httpx.AsyncClient, url: str, **options) -> None:
+    if await blocked_hosts.is_blocked(httpx.URL(url).host):
+        raise DeliveryFailed(blocked_hosts.REFUSED)
     try:
         answer = await http.post(url, timeout=SEND_SECONDS, **options)
     except httpx.TimeoutException:

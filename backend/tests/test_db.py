@@ -289,3 +289,19 @@ async def test_a_reader_is_not_blocked_by_an_open_write(tmp_path):
         writer.execute("ROLLBACK")
         writer.close()
     await engine.dispose()
+
+
+def test_a_chain_finds_its_version_table_however_its_path_is_spelled(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+
+    from omnikrux import db
+
+    # A key spelled another way than the resolved script path (a symlink, a subst drive).
+    monkeypatch.setattr(db, "_VERSION_TABLES", {db.HUB_CHAIN / "x" / "..": "alembic_version_hub"})
+    engine = create_engine(f"sqlite:///{tmp_path / 'hub.db'}")
+    with engine.begin() as connection:
+        db.upgrade_chain(connection, db.HUB_CHAIN)
+        tables = inspect(connection).get_table_names()
+    engine.dispose()
+    assert "alembic_version_hub" in tables
+    assert "alembic_version" not in tables

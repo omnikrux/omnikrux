@@ -419,6 +419,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const readLogs = project && source && builder.stream ? { projectId: project, sourceId: source.source_id, start: labelRange.start, end: labelRange.end } : null;
 
   const [refreshing, setRefreshing] = useState(false);
+  const [chipsSeq, setChipsSeq] = useState(0); // remounts the label chips so they read the new list (CA-92)
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -430,7 +431,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     setRefreshing(true);
     setRefreshError(null);
     refreshCatalog().then(
-      () => { if (alive.current) setRefreshing(false); },
+      () => { if (alive.current) { setRefreshing(false); setChipsSeq((n) => n + 1); } },
       (err: unknown) => { if (alive.current) { setRefreshing(false); setRefreshError(failure(err, "try again")); } },
     );
   };
@@ -761,7 +762,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
           <div className={s.card}>
             <QueryBar ref={queryField} expr={expr} language={language} onChange={onType} onRun={runExplicitly} onLeave={leaveQuery} />
             {chipsShown && (
-              <LabelChips key={pickSeq} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
+              <LabelChips key={`${pickSeq}-${chipsSeq}`} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
                 onSplit={(label, keyed) => applyBuilder({ type: "split", label }, keyed)}
                 onOnly={(label, value, keyed) => applyBuilder({ type: "only", label, value }, keyed)} />
             )}

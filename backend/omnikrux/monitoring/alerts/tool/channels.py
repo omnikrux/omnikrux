@@ -20,6 +20,7 @@ SHADOWED_REASON = "An earlier route catches these alerts first, so they never re
 CHILD_REASON = "A route under it catches these alerts first, so they never reach this one."
 NOWHERE_REASON = "Sends nowhere: this receiver has no notifications set up."
 CONTRADICTS_REASON = "Its labels contradict the routes above it, so no alert can reach it."
+SEVERITY_REASON = "Needs a severity label, and OmniKrux sets the severity itself."
 UNREADABLE = "{name}'s configuration couldn't be read, so its channels can't be listed."
 PROBE_SECONDS = 10.0
 MAX_DEPTH = 20
@@ -101,6 +102,8 @@ def _walk(
         reason = SHADOWED_REASON
     if reason is None and any(why is None and lab.items() <= labels.items() for lab, why in parts):
         reason = CHILD_REASON
+    if reason is None and "severity" in labels:
+        reason = SEVERITY_REASON  # `rule_group` always writes the rule's own severity
     if receiver:
         out.append(
             Channel(

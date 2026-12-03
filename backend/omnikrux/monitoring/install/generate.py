@@ -17,6 +17,7 @@ from omnikrux.monitoring.install import messages
 from omnikrux.monitoring.install.pins import ARCHES, IMAGES, SERVER_BINARIES
 
 _HOSTNAME = re.compile(r"[A-Za-z0-9.-]{1,253}")
+_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 _PORT = re.compile(r"[0-9]{1,5}")
 MAX_SERVERS = 50
 NODE_PORT = 9100
@@ -24,10 +25,16 @@ PORTS = {"prometheus": 9090, "alertmanager": 9093, "loki": 3100}
 RECEIVERS_NOTE = "Add receivers here. OmniKrux never writes secrets into tools it didn't install."
 
 
+def _is_hostname(text: str) -> bool:
+    return bool(_HOSTNAME.fullmatch(text)) and all(
+        _LABEL.fullmatch(label) for label in text.rstrip(".").split(".")
+    )
+
+
 def _is_address(text: str) -> bool:
     if "%" in text:  # an IPv6 scope ID (fe80::1%eth0) is only meaningful on one machine
         return False
-    if _HOSTNAME.fullmatch(text):
+    if _is_hostname(text):
         return True
     try:
         ipaddress.ip_address(text)
@@ -36,9 +43,22 @@ def _is_address(text: str) -> bool:
     return True
 
 
+def _is_ipv6(text: str) -> bool:
+    try:
+        return isinstance(ipaddress.ip_address(text), ipaddress.IPv6Address) and "%" not in text
+    except ValueError:
+        return False
+
+
 def _is_server(text: str) -> bool:
+    if text.startswith("["):  # [v6] or [v6]:port
+        host, closed, rest = text[1:].partition("]")
+        if not closed or not _is_ipv6(host) or (rest and not rest.startswith(":")):
+            return False
+        port, sep = rest[1:], bool(rest)
+        return not sep or (_PORT.fullmatch(port) is not None and 1 <= int(port) <= 65535)
     host, sep, port = text.partition(":")
-    if not _HOSTNAME.fullmatch(host):
+    if not _is_hostname(host):
         return False
     return not sep or (_PORT.fullmatch(port) is not None and 1 <= int(port) <= 65535)
 
@@ -92,7 +112,9 @@ def url_host(address: str) -> str:
 
 def scrape_targets(servers: list[str]) -> list[str]:
     """Each server as host:port, with the node exporter's port when none is given."""
-    return [s if ":" in s else f"{s}:{NODE_PORT}" for s in servers]
+    return [
+        s if ("]:" in s if s.startswith("[") else ":" in s) else f"{s}:{NODE_PORT}" for s in servers
+    ]
 
 
 # --- Configuration shared by both files -----------------------------------------------------------

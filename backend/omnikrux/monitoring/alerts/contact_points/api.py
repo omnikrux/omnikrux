@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.monitoring.alerts.contact_points.senders import (
     SENT,
     DeliveryFailed,
@@ -210,6 +211,17 @@ async def _send_test(request: Request, cp: ContactPoint) -> TestOut:
     return TestOut(ok=True, message=SENT)
 
 
+async def _tested(request: Request, cp: ContactPoint, record) -> TestOut:
+    """`_send_test`; a request cancelled meanwhile still finishes its audit record."""
+    try:
+        return await _send_test(request, cp)
+    except BaseException:
+        await finish_even_if_cancelled(
+            finish_change(request, record, False, "The test was cancelled before it ended.")
+        )
+        raise
+
+
 # --- Routes ------------------------------------------------------------------------------------
 
 
@@ -270,7 +282,7 @@ async def test_unsaved_contact_point(body: ContactPointIn, request: Request) -> 
     record = await begin_change(
         request, "contact_point_test", "contact_point", cp.name, {"type": cp.type, "saved": False}
     )
-    out = await _send_test(request, cp)
+    out = await _tested(request, cp, record)
     await finish_change(request, record, out.ok, None if out.ok else out.message)
     return out
 
@@ -330,7 +342,7 @@ async def test_contact_point(id: str, request: Request) -> TestOut:
     record = await begin_change(
         request, "contact_point_test", "contact_point", cp.name, {"type": cp.type, "saved": True}
     )
-    out = await _send_test(request, cp)
+    out = await _tested(request, cp, record)
     message = None if out.ok else out.message
     at = now()
     try:

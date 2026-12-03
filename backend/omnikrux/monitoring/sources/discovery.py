@@ -11,6 +11,7 @@ here, the probes in the transport), never with the cluster's endpoint or a respo
 
 import asyncio
 import logging
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -429,6 +430,7 @@ class Discovery:
         self._sources = sources
         self._probe_seconds = probe_seconds
         self._concurrency = concurrency
+        self._recent: dict[str, tuple[float, asyncio.Future[DiscoveryResult]]] = {}
 
     @property
     def registry(self) -> ClusterRegistry:
@@ -439,8 +441,25 @@ class Discovery:
         """The probe that asks this cluster what it serves."""
         return KubeClusterProbe(self._connections, cluster_id, timeout=self._probe_seconds)
 
-    async def find(self, cluster_id: str) -> DiscoveryResult:
-        """What the cluster runs; `UnknownCluster` when OmniKrux doesn't know it."""
+    async def find(self, cluster_id: str, *, max_age: float = 0.0) -> DiscoveryResult:
+        """What the cluster runs; `UnknownCluster` when OmniKrux doesn't know it. With `max_age`
+        (seconds), an answer that old or newer is reused, and readers asking at the same time
+        share one read (for a page that polls)."""
+        if max_age <= 0:
+            return await self._find(cluster_id)
+        held = self._recent.get(cluster_id)
+        if held is not None and time.monotonic() - held[0] <= max_age:
+            return await asyncio.shield(held[1])
+        task = asyncio.ensure_future(self._find(cluster_id))
+        self._recent[cluster_id] = (time.monotonic(), task)
+        try:
+            return await asyncio.shield(task)
+        except BaseException:
+            if self._recent.get(cluster_id, (0, None))[1] is task:
+                del self._recent[cluster_id]  # a failed or cancelled read is never reused
+            raise
+
+    async def _find(self, cluster_id: str) -> DiscoveryResult:
         try:
             info = await self._registry.get(cluster_id)
         except KeyError:

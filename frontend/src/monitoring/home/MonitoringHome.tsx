@@ -1,3 +1,4 @@
+import { keyboardIsFree } from "../pages/Gone";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { failure } from "../../api/http";
 import { useClusters } from "../../api/useClusters";
@@ -16,13 +17,6 @@ import s from "./MonitoringHome.module.css";
 /** Counts of the sources by what is known of them; a source nobody has checked is `unknown`. */
 export function healthSummary(sources: SourceOut[], health: Record<string, HealthOut>): { up: number; down: number; unknown: number } {
   return summarize(sources, health);
-}
-
-/** Whether Home may take the keyboard as it appears: only when nothing else has it. */
-function keyboardIsFree(): boolean {
-  const active = document.activeElement;
-  if (active === null || active === document.body || active.tagName === "MAIN") return true;
-  return active.closest("[data-monitoring-page]") !== null;
 }
 
 function HomeSearch({ index, mayFocus, onOpen }: { index: SearchEntry[]; mayFocus(): boolean; onOpen(view: MonitoringView, newTab: boolean): void }) {

@@ -3,6 +3,7 @@
 // it saying how the last run ended. Only that line is a polite live region, and it changes only when
 // a run ends; **Running…** shows beside it, outside the live region, and never on each keystroke.
 
+import { clockText } from "../clockText";
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { pressed } from "../../features/chrome/shortcuts";
 import type { ExploreKind, ExploreRunState, LinesRunState } from "./useExploreRun";
@@ -100,11 +101,6 @@ export const QueryBar = forwardRef<HTMLTextAreaElement, QueryBarProps>(function 
   );
 });
 
-const two = (n: number) => String(n).padStart(2, "0");
-const clock = (ms: number) => {
-  const d = new Date(ms);
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
-};
 
 /** `✓ {n} lines · {time words} · updated {hh:mm:ss}`: what a log query's run found. */
 function linesBody(lines: LinesRunState): ReactNode {
@@ -121,7 +117,7 @@ function linesBody(lines: LinesRunState): ReactNode {
       {lines.at !== null && (
         <>
           <span className={s.metaSep}>·</span>
-          <span>updated {clock(lines.at)}</span>
+          <span>updated {clockText(lines.at)}</span>
         </>
       )}
     </>
@@ -174,7 +170,7 @@ export function MetaLine({ state, expr, lines, missing, language, narrow = false
         {state.at !== null && (
           <>
             <span className={s.metaSep}>·</span>
-            <span>updated {clock(state.at)}</span>
+            <span>updated {clockText(state.at)}</span>
           </>
         )}
       </>

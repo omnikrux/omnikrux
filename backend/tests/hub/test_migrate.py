@@ -110,6 +110,8 @@ def test_moves_each_part_and_leaves_the_old_volume_as_it_was(volumes, tmp_path, 
     upgrade(fresh_hub, HUB_CHAIN)
     upgrade(fresh_monitoring, MONITORING_CHAIN)
     assert schema(hub / "omnikrux.db") == schema(fresh_hub)
+    # The hub image holds no Monitoring chain: the Monitoring app upgrades its own file on start.
+    upgrade(monitoring / "omnikrux.db", MONITORING_CHAIN)
     assert schema(monitoring / "omnikrux.db") == schema(fresh_monitoring)
     # A later start upgrades nothing it shouldn't: the chains are at their heads.
     upgrade(hub / "omnikrux.db", HUB_CHAIN)

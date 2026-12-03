@@ -7,6 +7,7 @@ import time
 from dataclasses import replace
 from urllib.parse import quote
 
+from omnikrux.monitoring.dashboards.loki_labels import LokiFacts
 from omnikrux.monitoring.dashboards.ready_history import EARLIER
 from omnikrux.monitoring.dashboards.ready_made import (
     CPU_BUSY,
@@ -775,3 +776,42 @@ async def test_a_wrong_digest_is_ignored(monitoring_app, kube_cluster, fake_prom
     assert saved.status_code == 200, saved.text
     assert saved.json()["version"] == 3
     assert await services(app).dashboards.ready_origin(made.id) is None
+
+
+def test_the_logs_overview_digest_ignores_the_sampled_level_field():
+    def logs(level):
+        facts = LokiFacts(frozenset({"namespace"}), None, level, True)
+        return build_ready_made("logs", kind="kubernetes", has_loki=True, loki=facts)
+
+    a, b, none = logs("level"), logs("detected_level"), logs(None)
+    assert view_digest(a) == view_digest(b) == view_digest(none)
+    # A change in a panel that doesn't read the level still counts.
+    assert view_digest(with_expr(a, "p-3", "{x}")) != view_digest(a)
+
+
+async def test_opening_an_ordinary_dashboard_reads_no_version_list(
+    monitoring_app, linked_project, monkeypatch
+):
+    from omnikrux.monitoring.dashboards.store import DashboardStore
+
+    http, _ = monitoring_app
+    made = (
+        await http.post(
+            DASHBOARDS,
+            json={
+                "owner_kind": "project",
+                "owner_id": linked_project.project_id,
+                "spec": {"schemaVersion": 1, "title": "Plain"},
+            },
+        )
+    ).json()
+    calls: list[str] = []
+    real = DashboardStore.versions
+
+    async def counting(self, id):
+        calls.append(id)
+        return await real(self, id)
+
+    monkeypatch.setattr(DashboardStore, "versions", counting)
+    assert (await http.get(url(made["id"]))).json()["ready_copy_of"] is None
+    assert calls == []

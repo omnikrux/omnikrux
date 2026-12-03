@@ -8,7 +8,7 @@ import { FAKE_TOOLS_MISSING, installFakeMonitoringApi, type FakeMonitoringSeed }
 import { renderMonitoringApp, seedProject, tabsWith } from "../test/renderMonitoringApp";
 import type { Plan } from "../../api/types";
 import type { InstallPlanOut } from "../install/api";
-import { SETTINGS, status, TOOLS } from "../install/toolsFixtures";
+import { SETTINGS, status, TOOLS } from "../install/tools.testdata";
 import { readSetupDraft, SECRET_NOT_KEPT, SETUP_DRAFT_PREFIX, writeSetupDraft } from "./setupDraftStore";
 import { alertFormMarks, clearAlertForms } from "../alerts/rules/formSessions";
 import { picksFromDiscovery, setupBody, type SetupDraft } from "./setupModel";
@@ -1068,5 +1068,48 @@ describe("Setup and project links", () => {
     const line = await screen.findByText("Nothing in Central Prometheus matches this filter. Check the label names and values.", {}, { timeout: 3000 });
     expect(line.getAttribute("role")).toBe("status");
     expect(api.requests.some((r) => r.url === "/api/monitoring/sources/s1/filter-check")).toBe(true);
+  });
+});
+
+describe("Setup page, audit fixes", () => {
+  it("a failed filter suggestion is asked again after Back and Continue", async () => {
+    const user = userEvent.setup();
+    install({ suggestion: KEEPS });
+    const real = globalThis.fetch;
+    let fail = true;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      fail && url === "/api/monitoring/suggest-filter"
+        ? Promise.resolve(new Response(JSON.stringify({ detail: "blip" }), { status: 500, headers: { "content-type": "application/json" } }))
+        : real(url, init));
+    startFromCluster();
+    const field = await screen.findByRole("textbox", { name: "Filter for Prometheus" }) as HTMLInputElement;
+    await waitFor(() => expect(within(screen.getByRole("group", { name: "Prometheus" })).getByText(/Couldn't suggest a filter/)).toBeTruthy());
+    expect(field.value).toBe("");
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(continueButton());
+    const again = await screen.findByRole("textbox", { name: "Filter for Prometheus" }) as HTMLInputElement;
+    await waitFor(() => expect(again.value).toBe('cluster="kind"'));
+  });
+
+  it("Back is off while the project is being made", async () => {
+    const user = userEvent.setup();
+    install();
+    const real = globalThis.fetch;
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/api/monitoring/setup") await held;
+      return real(url, init);
+    });
+    startFromCluster();
+    await screen.findByRole("group", { name: "Prometheus" });
+    await user.click(continueButton());
+    await user.click(await screen.findByRole("button", { name: "Create project" }));
+    const back = await screen.findByRole("button", { name: "Back" });
+    expect(back.getAttribute("aria-disabled")).toBe("true");
+    await user.click(back);
+    expect(screen.queryByRole("heading", { name: `What we found in ${CLUSTER}` })).toBeNull();
+    release();
   });
 });

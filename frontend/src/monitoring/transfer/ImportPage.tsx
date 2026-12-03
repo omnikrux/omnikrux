@@ -237,7 +237,7 @@ export default function ImportPage({ view, tabId, nav, openInNewTab }: Monitorin
     setFile(null);
     setFileError(null);
     // Refused before reading: a file this large is never loaded into the page.
-    if (f.size > MAX_FILE_BYTES) return setFileError(TOO_BIG);
+    if (f.size > MAX_FILE_BYTES) { setReading(false); return setFileError(TOO_BIG); }
     setReading(true);
     try {
       const text = await f.text();
@@ -385,7 +385,12 @@ export default function ImportPage({ view, tabId, nav, openInNewTab }: Monitorin
     // Only when asked.
   }, [focus]);
 
-  const onGrafana = useCallback((id: string) => { inputChanged(); setGrafanaId(id); }, []);
+  // Another Grafana: the dashboards picked on the old one are not picks on this one.
+  const onGrafana = useCallback((id: string) => {
+    inputChanged();
+    if (id !== grafanaId) setUids(new Set());
+    setGrafanaId(id);
+  }, [grafanaId]);
 
   // A chosen file is checked with Ctrl+Enter from anywhere on the page (the pasted JSON's box and
   // the review take it themselves).

@@ -170,6 +170,12 @@ def _claim(size: str) -> dict[str, Any]:
     }
 
 
+def _ninety_percent(size: str) -> str:
+    """`20Gi` -> `18432MiB` (the settings check says the size is a whole number of Mi, Gi or Ti)."""
+    mebibytes = int(size[:-2]) * {"Mi": 1, "Gi": 1024, "Ti": 1024**2}[size[-2:]]
+    return f"{mebibytes * 9 // 10}MiB"
+
+
 def _metrics(s: InstallSettings, namespace: str) -> dict[str, Any]:
     prometheus_spec: dict[str, Any] = {
         "retention": f"{s.retention_days}d",
@@ -185,6 +191,8 @@ def _metrics(s: InstallSettings, namespace: str) -> dict[str, Any]:
     }
     if s.persist:
         prometheus_spec["storageSpec"] = {"volumeClaimTemplate": _claim(s.prometheus_storage)}
+        # Old blocks go first when the volume nears full, before the retention days are up.
+        prometheus_spec["retentionSize"] = _ninety_percent(s.prometheus_storage)
         alertmanager_spec["storage"] = {"volumeClaimTemplate": _claim(s.alertmanager_storage)}
     return {
         "fullnameOverride": "omnikrux-metrics",

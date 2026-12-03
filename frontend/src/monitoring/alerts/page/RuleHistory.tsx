@@ -33,7 +33,7 @@ const TONE: Record<HistoryKind, "bad" | "ok" | "warn" | "muted"> = {
 export function RuleHistory({ rule }: { rule: RuleOut }) {
   const history = useQuery<HistoryOut[], AlertRequestError>({
     queryKey: alertsKeys.history(rule.id),
-    queryFn: ({ signal }) => ruleHistory(rule.id, 50, signal),
+    queryFn: ({ signal }) => ruleHistory(rule.id, SHOWN, signal),
     refetchInterval: REFETCH_MS,
     retry: false,
   });

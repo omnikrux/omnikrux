@@ -8,10 +8,16 @@ an active silence matches are left out and marked `silenced`; nothing is sent wh
 left. An instance's `last_notified_at` moves only once its notice reached at least one contact
 point.
 
-Deliveries run in the background, at most `DELIVERY_CONCURRENCY` at once, each through
-`senders.deliver` (its retries), so a slow contact point never holds up a check. Each delivery is
-recorded (the delivery log and the contact point's last delivery) with copy that carries no
-secret.
+Telling is kept per contact point (`InstanceRecord.told_to`): one that failed is tried again on
+the next check, with a back-off that doubles up to `REPEAT_SECONDS`, while the others are not sent
+the same notice twice. A notice that is not about an instance still firing (a resolve, "can't
+check", "checking again") that no contact point took is owed in the database (`owed.py`) and sent
+again by `send_owed`. Notices to one contact point about one target go out in order.
+
+Deliveries run in the background, at most `DELIVERY_CONCURRENCY` attempts at once (a retry wait
+holds no slot), each through `senders.deliver` (its retries), so a slow contact point never holds
+up a check or another notice. Each delivery is recorded (the delivery log and the contact point's
+last delivery) with copy that carries no secret.
 
 `instances_lock(target_id)` serialises the writes of a target's instances between the engine (a
 check) and this notifier (marking what was told), so neither overwrites the other."""
@@ -22,7 +28,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
@@ -34,6 +40,7 @@ from omnikrux.monitoring.alerts.contact_points.types import (
     UnknownContactPoint,
 )
 from omnikrux.monitoring.alerts.evaluate import StepResult
+from omnikrux.monitoring.alerts.owed import OWED_KEEP, next_try
 from omnikrux.monitoring.alerts.rule_expr import render_message
 from omnikrux.monitoring.alerts.silences import Silence, silenced_by
 from omnikrux.monitoring.alerts.store import InstanceRecord, RuleRecord, TargetRecord
@@ -71,9 +78,13 @@ def dedup_key(target_id: str, reason: NoticeReason) -> str:
     return f"omnikrux-{target_id}-cant-check"
 
 
-def _due(instance: InstanceRecord, now: datetime) -> bool:
-    """Whether a firing instance is to be told: never told, or told `REPEAT_SECONDS` ago."""
-    told = instance.last_notified_at
+def _due(instance: InstanceRecord, cp_id: str, now: datetime) -> bool:
+    """Whether a firing instance is to be told to this contact point: never told to it, or told
+    `REPEAT_SECONDS` ago. An instance told before telling was kept per contact point counts as
+    told to all."""
+    told = instance.told_to.get(cp_id)
+    if told is None and not instance.told_to:
+        told = instance.last_notified_at
     return told is None or (now - told).total_seconds() >= REPEAT_SECONDS
 
 
@@ -84,18 +95,6 @@ def _by_labels(instance: InstanceRecord) -> list[tuple[str, str]]:
 
 def _threshold(value: float) -> str:
     return f"{value:g}"
-
-
-@dataclass
-class _Group:
-    """One notice on its way to every contact point of the rule."""
-
-    target_id: str
-    checked_at: datetime
-    marks: frozenset[str]  # fingerprints told as firing
-    keys: frozenset[tuple[str, str]]  # (target, fingerprint) held in flight until the end
-    remaining: int
-    delivered: bool = False
 
 
 class _LockEntry:
@@ -117,25 +116,33 @@ class Notifier:
         self._clock = clock
         self._slots = asyncio.Semaphore(DELIVERY_CONCURRENCY)
         self._tasks: set[asyncio.Task] = set()
-        self._in_flight: set[tuple[str, str]] = set()
-        self._locks: dict[str, _LockEntry] = {}
+        self._in_flight: set[tuple[str, str, str]] = set()  # (target, fingerprint, contact point)
+        self._locks: dict[object, _LockEntry] = {}
+        # (target, contact point) -> (do not tell before, failed groups in a row)
+        self._backoff: dict[tuple[str, str], tuple[datetime, int]] = {}
+        self._owed_busy: set[int] = set()
 
     # -- the per-target lock -------------------------------------------------------------------
 
     @asynccontextmanager
     async def instances_lock(self, target_id: str) -> AsyncIterator[None]:
         """Held while a target's instances are read and written back."""
-        entry = self._locks.get(target_id)
+        async with self._keyed(target_id):
+            yield
+
+    @asynccontextmanager
+    async def _keyed(self, key: object) -> AsyncIterator[None]:
+        entry = self._locks.get(key)
         if entry is None:
-            entry = self._locks[target_id] = _LockEntry()
+            entry = self._locks[key] = _LockEntry()
         entry.users += 1
         try:
             async with entry.lock:
                 yield
         finally:
             entry.users -= 1
-            if entry.users == 0 and self._locks.get(target_id) is entry:
-                del self._locks[target_id]
+            if entry.users == 0 and self._locks.get(key) is entry:
+                del self._locks[key]
 
     # -- notify --------------------------------------------------------------------------------
 
@@ -150,80 +157,86 @@ class Notifier:
     ) -> None:
         """Queue what this check of `target` has to tell (see the module's words). Returns once
         the notice is queued; `drain` waits for the deliveries."""
+        cp_ids = list(rule.contact_point_ids)
         if kind == "evaluation":
-            notice, marks = await self._evaluation_notice(target, rule, project_name, result, now)
+            plans = await self._evaluation_notices(target, rule, project_name, result, now)
         else:
-            notice, marks = self._state_notice(target, rule, project_name, kind), frozenset()
-        if notice is None or not rule.contact_point_ids:
-            return
-        keys = frozenset((target.id, fp) for fp in marks)
-        group = _Group(
-            target_id=target.id,
-            checked_at=now,
-            marks=marks,
-            keys=keys,
-            remaining=len(rule.contact_point_ids),
-        )
-        self._in_flight |= keys
-        for cp_id in rule.contact_point_ids:
-            self._spawn(self._send(cp_id, target.id, notice, group))
+            notice = self._state_notice(target, rule, project_name, kind)
+            plans = {cp_id: (notice, frozenset()) for cp_id in cp_ids}
+        for cp_id, (notice, marks) in plans.items():
+            self._in_flight |= {(target.id, fp, cp_id) for fp in marks}
+            self._spawn(self._send(cp_id, target.id, notice, marks, now))
 
-    async def _evaluation_notice(
+    async def _evaluation_notices(
         self,
         target: TargetRecord,
         rule: RuleRecord,
         project_name: str,
         result: StepResult | None,
         now: datetime,
-    ) -> tuple[Notice | None, frozenset[str]]:
+    ) -> dict[str, tuple[Notice, frozenset[str]]]:
+        """Per contact point: the notice for it and the fingerprints it tells as firing."""
         silences = await self._services.silences.active(now)
         async with self.instances_lock(target.id):
             current = await self._services.alerts.instances(target.id)
             current = await self._mark_silenced(target.id, current, silences)
-        firing = [
-            i
-            for i in current
-            if i.state == "firing"
-            and not i.silenced
-            and (target.id, i.fingerprint) not in self._in_flight
-            and _due(i, now)
-        ]
         resolved = [
             r
             for r in (result.resolved if result is not None else ())
-            if (r.last_notified_at is not None or (target.id, r.fingerprint) in self._in_flight)
-            and not silenced_by(silences, r.labels)
-        ]
-        if not firing and not resolved:
-            return None, frozenset()
-        firing.sort(key=_by_labels)
-        resolved.sort(key=_by_labels)
-        still_firing = any(i.state == "firing" and not i.silenced for i in current)
-        notice_kind = "firing" if firing or still_firing else "resolved"
-        parts = []
-        if firing:
-            parts.append(
-                FIRING_SUMMARY.format(
-                    count=len(firing),
-                    op=rule.condition.op,
-                    threshold=_threshold(rule.condition.threshold),
+            if (
+                r.last_notified_at is not None
+                or any(
+                    (target.id, r.fingerprint, cp) in self._in_flight
+                    for cp in rule.contact_point_ids
                 )
             )
-        if resolved:
-            parts.append(RESOLVED_SUMMARY.format(count=len(resolved)))
-        instances = [self._instance(rule, i, None) for i in firing]
-        instances += [self._instance(rule, r, now) for r in resolved]
-        notice = Notice(
-            kind=notice_kind,
-            rule_name=rule.name,
-            project_name=project_name,
-            severity=rule.severity,
-            summary=" ".join(parts),
-            instances=tuple(instances),
-            link_hint=LINK_HINT,
-            dedup_key=dedup_key(target.id, "evaluation"),
-        )
-        return notice, frozenset(i.fingerprint for i in firing)
+            and not silenced_by(silences, r.labels)
+        ]
+        resolved.sort(key=_by_labels)
+        still_firing = any(i.state == "firing" and not i.silenced for i in current)
+        plans: dict[str, tuple[Notice, frozenset[str]]] = {}
+        for cp_id in rule.contact_point_ids:
+            backed_off = self._backoff.get((target.id, cp_id), (now, 0))[0] > now
+            firing = (
+                []
+                if backed_off
+                else [
+                    i
+                    for i in current
+                    if i.state == "firing"
+                    and not i.silenced
+                    and (target.id, i.fingerprint, cp_id) not in self._in_flight
+                    and _due(i, cp_id, now)
+                ]
+            )
+            if not firing and not resolved:
+                continue
+            firing.sort(key=_by_labels)
+            parts = []
+            if firing:
+                parts.append(
+                    FIRING_SUMMARY.format(
+                        count=len(firing),
+                        op=rule.condition.op,
+                        threshold=_threshold(rule.condition.threshold),
+                    )
+                )
+            if resolved:
+                parts.append(RESOLVED_SUMMARY.format(count=len(resolved)))
+            instances = [self._instance(rule, i, None) for i in firing]
+            instances += [self._instance(rule, r, now) for r in resolved]
+            notice = Notice(
+                kind="firing" if firing or still_firing else "resolved",
+                rule_name=rule.name,
+                project_name=project_name,
+                severity=rule.severity,
+                summary=" ".join(parts),
+                instances=tuple(instances),
+                link_hint=LINK_HINT,
+                dedup_key=dedup_key(target.id, "evaluation"),
+            )
+            plans[cp_id] = (notice, frozenset(i.fingerprint for i in firing))
+        return plans
 
     def _state_notice(
         self,
@@ -271,7 +284,7 @@ class Notifier:
         for i in current:
             silenced = bool(silenced_by(silences, i.labels))
             if silenced and not i.silenced:
-                marked.append(replace(i, silenced=True, last_notified_at=None))
+                marked.append(replace(i, silenced=True, last_notified_at=None, told_to={}))
             else:
                 marked.append(replace(i, silenced=silenced))
         if marked != list(current):
@@ -290,18 +303,81 @@ class Notifier:
         if not task.cancelled() and (exc := task.exception()) is not None:
             log.warning("A notification delivery failed unexpectedly (%s)", type(exc).__name__)
 
-    async def _send(self, cp_id: str, target_id: str, notice: Notice, group: _Group) -> None:
-        ok, message = False, None
+    async def _send(
+        self,
+        cp_id: str,
+        target_id: str,
+        notice: Notice,
+        marks: frozenset[str],
+        now: datetime,
+    ) -> None:
+        keys = {(target_id, fp, cp_id) for fp in marks}
+        alerts = self._services.alerts
+        ok = False
         try:
-            async with self._slots:
+            async with self._keyed(("order", target_id, cp_id)):
+                if marks:  # a firing notice makes an older owed resolve stale
+                    await alerts.drop_owed(target_id, cp_id, notice.dedup_key, only_kind="resolved")
                 ok, message = await self._attempt(cp_id, notice)
-            if message is not None or ok:
-                await self._record(cp_id, target_id, notice, ok, message)
+                if message is not None or ok:
+                    await self._record(cp_id, target_id, notice, ok, message)
+                if ok:
+                    self._backoff.pop((target_id, cp_id), None)
+                    await alerts.drop_owed(
+                        target_id, cp_id, notice.dedup_key, only_kind="resolved" if marks else None
+                    )
+                    if marks:
+                        await self._mark_told(target_id, cp_id, marks, now)
+                elif message is not None:
+                    if marks:
+                        # The resolved instances are gone from the store: owe them on their own.
+                        gone = tuple(i for i in notice.instances if i.ends_at is not None)
+                        if gone:
+                            part = replace(
+                                notice,
+                                instances=gone,
+                                summary=RESOLVED_SUMMARY.format(count=len(gone)),
+                            )
+                            await alerts.owe_notice(target_id, cp_id, part, now, attempts=1)
+                        failed = self._backoff.get((target_id, cp_id), (now, 0))[1] + 1
+                        self._backoff[(target_id, cp_id)] = (next_try(now, failed), failed)
+                    else:
+                        await alerts.owe_notice(target_id, cp_id, notice, now, attempts=1)
+        except Exception as exc:  # noqa: BLE001 (logged; the next check tells it again)
+            log.warning(
+                "Couldn't finish a delivery for target %s (%s)", target_id, type(exc).__name__
+            )
         finally:
-            group.delivered = group.delivered or ok
-            group.remaining -= 1
-            if group.remaining == 0:
-                await self._close_group(group)
+            self._in_flight -= keys
+
+    async def send_owed(self, now: datetime) -> None:
+        """Send again the notices still owed whose time has come (the engine calls it on each
+        tick); one nobody can take for a day is dropped."""
+        alerts = self._services.alerts
+        for row in await alerts.owed(now):
+            if row.id in self._owed_busy:
+                continue
+            if now - row.created_at > OWED_KEEP:
+                await alerts.owed_done(row.id)
+                continue
+            self._owed_busy.add(row.id)
+            self._spawn(self._send_owed(row, now))
+
+    async def _send_owed(self, row, now: datetime) -> None:
+        alerts = self._services.alerts
+        try:
+            async with self._keyed(("order", row.target_id, row.contact_point_id)):
+                ok, message = await self._attempt(row.contact_point_id, row.notice)
+                if message is not None or ok:
+                    await self._record(row.contact_point_id, row.target_id, row.notice, ok, message)
+                if ok or message is None:  # taken, or the contact point is gone
+                    await alerts.owed_done(row.id)
+                else:
+                    await alerts.owed_failed(row.id, now)
+        except Exception as exc:  # noqa: BLE001 (logged; it is tried again)
+            log.warning("Couldn't send an owed notice (%s)", type(exc).__name__)
+        finally:
+            self._owed_busy.discard(row.id)
 
     async def _attempt(self, cp_id: str, notice: Notice) -> tuple[bool, str | None]:
         """(delivered, copy when not). A contact point deleted since is skipped: (False, None)."""
@@ -310,7 +386,7 @@ class Notifier:
         except UnknownContactPoint:
             return False, None
         try:
-            await deliver(self._services.senders, cp, notice, sleep=self._sleep)
+            await deliver(self._services.senders, cp, notice, sleep=self._sleep, slot=self._slots)
         except DeliveryFailed as exc:
             return False, exc.message
         except Exception as exc:  # noqa: BLE001 (said in words; its own text may hold an address)
@@ -336,32 +412,24 @@ class Notifier:
                 "A delivery to contact point %s wasn't recorded (%s)", cp_id, type(exc).__name__
             )
 
-    async def _close_group(self, group: _Group) -> None:
-        """Every contact point of the notice is done: mark what was told (when it reached at
-        least one), then let those instances be picked again."""
-        try:
-            if group.delivered and group.marks:
-                await self._mark_told(group)
-        except Exception as exc:  # noqa: BLE001 (logged; the next check tells it again)
-            log.warning("Couldn't mark target %s as told (%s)", group.target_id, type(exc).__name__)
-        finally:
-            self._in_flight -= group.keys
-
-    async def _mark_told(self, group: _Group) -> None:
+    async def _mark_told(
+        self, target_id: str, cp_id: str, marks: frozenset[str], at: datetime
+    ) -> None:
+        """This contact point took the firing notice for `marks`."""
         alerts = self._services.alerts
-        async with self.instances_lock(group.target_id):
-            current = await alerts.instances(group.target_id)
+        async with self.instances_lock(target_id):
+            current = await alerts.instances(target_id)
             told = [
-                replace(i, last_notified_at=group.checked_at)
-                if i.fingerprint in group.marks
+                replace(i, last_notified_at=at, told_to={**i.told_to, cp_id: at})
+                if i.fingerprint in marks
                 and i.state == "firing"
                 and i.fired_at is not None
-                and i.fired_at <= group.checked_at
+                and i.fired_at <= at
                 else i
                 for i in current
             ]
             if told != current:
-                await alerts.replace_instances(group.target_id, told)
+                await alerts.replace_instances(target_id, told)
 
     async def drain(self, timeout: float = DRAIN_SECONDS) -> bool:
         """Wait for the queued deliveries, at most `timeout` seconds; whether all finished."""

@@ -12,6 +12,7 @@
 // the crosshair; the band stays drawn over the full range, and log line `marks` tick the bottom.
 // Without it no pointer handler is bound at all: dashboards get M2's chart unchanged.
 
+import { clockText } from "../clockText";
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type KeyboardEvent, type MouseEvent, type PointerEvent,
@@ -53,8 +54,43 @@ interface Drawn {
   changeId: number;
   editId: number;
   marks: readonly ChartMark[];
+  theme: number;
   cancel?: () => void;
 }
+
+/** Counts up when the theme changes (the `data-theme` attribute, or the system's light or dark), so the canvas paints again in the new colours. */
+function useThemeVersion(): number {
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setVersion((v) => v + 1);
+    const observer = typeof MutationObserver === "undefined" ? null : new MutationObserver(bump);
+    observer?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const query = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    query?.addEventListener?.("change", bump);
+    return () => {
+      observer?.disconnect();
+      query?.removeEventListener?.("change", bump);
+    };
+  }, []);
+  return version;
+}
+
+/** The device pixel ratio, read again when the window moves to a screen with another one. */
+function useDevicePixelRatio(): number {
+  const read = () => (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
+  const [dpr, setDpr] = useState(read);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(`(resolution: ${dpr}dppx)`);
+    const update = () => setDpr(read());
+    query?.addEventListener?.("change", update);
+    return () => query?.removeEventListener?.("change", update);
+  }, [dpr]);
+  return dpr;
+}
+
+/** Tooltip rows a screen reader hears on each key press (the rest are only shown). */
+const ANNOUNCED_ROWS = 3;
 
 const NO_HIDDEN: ReadonlySet<string> = new Set();
 const NO_MARKS: readonly ChartMark[] = [];
@@ -77,11 +113,7 @@ function sampleStep(samples: number[]): number {
   return gaps[gaps.length >> 1];
 }
 
-const two = (n: number) => String(n).padStart(2, "0");
-const clockTime = (s: number) => {
-  const d = new Date(s * 1000);
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
-};
+const clockTime = (s: number) => clockText(s * 1000);
 
 /** The same series in the same order (the axis may have changed width, so columns may differ). */
 function sameShape(a: TimeSeriesFrame, b: TimeSeriesFrame): boolean {
@@ -150,7 +182,7 @@ export default function TimeSeriesChart({
   const wrapRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const reduced = usePrefersReducedMotion();
-  const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+  const dpr = useDevicePixelRatio();
 
   // Size from the box, not the window. The chart's own height decides whether a legend fits under
   // the plot; it is read apart from the plot's, so the legend coming or going can't flip it back.
@@ -198,19 +230,25 @@ export default function TimeSeriesChart({
   useEffect(() => {
     if (highlighted !== null && !series.some((s) => s.key === highlighted)) setHighlighted(null);
   }, [series, highlighted]);
-  const frame = useMemo(
+  // The columns are built without the highlight, so a legend hover only paints again.
+  const built = useMemo(
     () => (size.width > 0 && size.height > 0
-      ? buildFrame(series, opts, { ...size, dpr }, { start: range.start, end: range.end }, hidden, alert, runStep, highlighted)
+      ? buildFrame(series, opts, { ...size, dpr }, { start: range.start, end: range.end }, hidden, alert, runStep)
       : null),
-    [series, opts, size, dpr, range.start, range.end, hidden, alert, runStep, highlighted],
+    [series, opts, size, dpr, range.start, range.end, hidden, alert, runStep],
   );
+  const frame = useMemo(
+    () => (built && highlighted !== null && built.series.some((s) => s.key === highlighted) ? { ...built, highlight: highlighted } : built),
+    [built, highlighted],
+  );
+  const theme = useThemeVersion();
 
   // Paint. An edit morphs from what is on the canvas; anything else jumps.
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!frame || !canvas) return;
     const prev = drawn.current;
-    if (prev && prev.target === frame && prev.marks === marks) {
+    if (prev && prev.target === frame && prev.marks === marks && prev.theme === theme) {
       prev.changeId = changeId;
       prev.editId = editId;
       return;
@@ -220,7 +258,7 @@ export default function TimeSeriesChart({
     const h = Math.round(frame.size.height * frame.size.dpr);
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
-    const entry: Drawn = { target: frame, shown: frame, changeId, editId, marks };
+    const entry: Drawn = { target: frame, shown: frame, changeId, editId, marks, theme };
     drawn.current = entry;
     const ctx = canvas.getContext("2d");
     if (!ctx) return; // no canvas here: the text alternative still says what the chart shows
@@ -255,7 +293,7 @@ export default function TimeSeriesChart({
       entry.shown = mixed;
       drawTimeSeries(ctx, mixed, colorOf, marks);
     });
-  }, [frame, changeId, editId, animate, reduced, marks]);
+  }, [frame, changeId, editId, animate, reduced, marks, theme]);
 
   useEffect(() => () => drawn.current?.cancel?.(), []);
 
@@ -497,7 +535,8 @@ export default function TimeSeriesChart({
 
   const latest = series.slice(0, 3).map((s) => `${s.name} ${formatValue(lastValue(s), opts.unit, opts.decimals)}`);
   const chosenText = selection ? ` Window ${clockTime(selection.start)} – ${clockTime(selection.end)} selected.` : "";
-  const label = `${panel.title}: ${series.length} series.${latest.length > 0 ? ` Latest: ${latest.join(", ")}.` : ""}${chosenText}`;
+  const leftOut = series.length - latest.length;
+  const label = `${panel.title}: ${series.length} series.${latest.length > 0 ? ` Latest: ${latest.join(", ")}${leftOut > 0 ? `, and ${leftOut} more` : ""}.` : ""}${chosenText}`;
 
   // The band: the drag in progress, else the keys' band, else the selection (over the full range).
   let band: { left: number; width: number } | null = null;
@@ -545,15 +584,16 @@ export default function TimeSeriesChart({
         <>
           <p className={styles.tipTime}>{tip.time}</p>
           <ul className={styles.tipList}>
-            {tip.rows.map((r) => (
-              <li key={r.key} className={r.key === lit ? `${styles.tipRow} ${styles.tipLit}` : styles.tipRow}>
+            {tip.rows.map((r, i) => (
+              <li key={r.key} aria-hidden={i >= ANNOUNCED_ROWS ? true : undefined} className={r.key === lit ? `${styles.tipRow} ${styles.tipLit}` : styles.tipRow}>
                 <span className={styles.swatch} style={{ background: `var(${r.color})` }} aria-hidden="true" />
                 <span className={styles.tipName} title={r.name}>{r.name}</span>
                 <span className={styles.tipValue}>{r.text}</span>
               </li>
             ))}
           </ul>
-          {tip.more > 0 ? <p className={styles.tipMore}>and {tip.more} more</p> : null}
+          {tip.more > 0 ? <p className={styles.tipMore} aria-hidden="true">and {tip.more} more</p> : null}
+          {tip.rows.length + tip.more > ANNOUNCED_ROWS ? <p className={styles.srOnly}>First {ANNOUNCED_ROWS} of {tip.rows.length + tip.more} series</p> : null}
         </>
       ) : null}
     </div>

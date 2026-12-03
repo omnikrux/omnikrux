@@ -33,6 +33,11 @@ describe("logLinks", () => {
     expect(lineTone(line("error budget report", { detected_level: "info" }))).toBe("info");
     expect(lineTone(line("x", { severity: "CRITICAL" }))).toBe("error");
     expect(lineTone(line("retrying: Warning, slow disk"))).toBe("warn");
+    // An empty error field and a word like alert are not a level.
+    expect(lineTone(line("level=info msg=done err=<nil>"))).toBe("info");
+    expect(lineTone(line('{"level":"info","error":null}'))).toBe("info");
+    expect(lineTone(line("info: alert resolved"))).toBe("info");
+    expect(lineTone(line("msg=failed err=timeout"))).toBe("error");
     // A word inside another word is not a level.
     expect(lineTone(line("terrors and warnings-free"))).toBe("info");
   });

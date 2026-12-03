@@ -1,5 +1,6 @@
 """The hub process: clusters, cloud accounts, audit, the shell's files and the apps' doorway."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from omnikrux.audit.api import router as audit_router
-from omnikrux.audit.store import AuditLog
+from omnikrux.audit.store import AuditLog, keep_audit
 from omnikrux.cloud.adapters import make_adapters
 from omnikrux.cloud.api import router as cloud_router
 from omnikrux.cloud.discovery import CloudDiscovery
@@ -23,7 +24,7 @@ from omnikrux.cloud.store import CloudAccountStore
 from omnikrux.cloud.tokens import CloudServices, TokenBroker
 from omnikrux.clusters.api import router as clusters_router
 from omnikrux.clusters.registry import ClusterRegistry
-from omnikrux.config import Settings, load_settings
+from omnikrux.config import Settings, join_key_problem, load_settings
 from omnikrux.db import HUB_CHAIN, init_db, make_engine, make_sessionmaker
 from omnikrux.hub import INTERNAL_PORT
 from omnikrux.hub.accounts.routes import internal as accounts_internal
@@ -46,7 +47,7 @@ from omnikrux.kube.connections import ClusterConnections
 from omnikrux.security.secrets import SecretBox
 from omnikrux.validation import validation_error
 from omnikrux.web import mount_spa
-from omnikrux.web_security import CrossOriginWriteGuard
+from omnikrux.web_security import CrossOriginWriteGuard, SecurityHeaders
 
 log = logging.getLogger(__name__)
 
@@ -75,8 +76,9 @@ def create_app(
 ) -> FastAPI:
     """`outside_http` is the client for providers and channels (tests pass a faked transport)."""
     if settings is None:
-        settings = load_settings(join_key=True)
-    assert settings.join_key, "the hub needs the join key"
+        settings = load_settings()
+    if problem := join_key_problem(settings):
+        raise SystemExit(f"OmniKrux can't start: {problem}")
     try:
         endpoints = settings.endpoints
         if settings.cloud_discovery_seconds < 60:
@@ -103,7 +105,7 @@ def create_app(
             registry, tokens_for=broker.tokens_for, exec_resolver=bridge.resolve
         )
         audit = AuditLog(sessionmaker, registry)
-        directory = AppDirectory(sessionmaker, audit, join_key=settings.join_key)
+        directory = AppDirectory(sessionmaker, audit, join_keys=settings.app_join_keys)
         await directory.load()
         apps = RemoteApps(directory)
         discovery = CloudDiscovery(
@@ -112,6 +114,7 @@ def create_app(
         outside = outside_http or httpx.AsyncClient(timeout=15, follow_redirects=False)
         notices = Notices(sessionmaker)
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
+        keeper = keep_audit(audit, settings.audit_keep_days)
         app.state.engine = engine
         app.state.sessionmaker = sessionmaker
         app.state.registry = registry
@@ -140,6 +143,9 @@ def create_app(
             discovery.start()
             yield
         finally:
+            if keeper is not None:
+                keeper.cancel()
+                await asyncio.gather(keeper, return_exceptions=True)
             await discovery.close()
             await app.state.proxy_http.close()
             await directory.close()
@@ -162,7 +168,10 @@ def create_app(
     )
     # Outermost: the internal port answers only /internal/* with the join key (apps reach it by
     # the hub's container name, so the trusted-host check doesn't apply there).
-    app.add_middleware(InternalGate, key=settings.join_key, internal_port=internal_port)
+    app.add_middleware(InternalGate, keys=settings.app_join_keys, internal_port=internal_port)
+    app.add_middleware(
+        SecurityHeaders, static_dir=settings.static_dir
+    )  # on every answer, refusals included
     app.include_router(internal_router)
     app.include_router(accounts_internal)
     app.include_router(notify_internal)

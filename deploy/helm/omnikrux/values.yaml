@@ -1,10 +1,23 @@
 # The hub is always installed. Each app is optional: turn it on or off here and
 # `helm upgrade`; the other pods are not touched.
 
-# Shared key the hub and the apps use between themselves. Empty: the chart makes one on
-# first install and keeps it on upgrades. Or name your own Secret (key: join-key).
+# The seed for the join keys the hub and the apps use between themselves: each app gets its
+# own key, derived from it. At least 32 characters (openssl rand -hex 32). Empty: the chart
+# makes one on first install and keeps it on upgrades.
+# Argo CD and `helm template` can't read the old Secret, so there set joinKey (from your own
+# secret store) or existingJoinKeySecret, or every sync makes new keys.
 joinKey: ""
+# Or name your own Secret, with one key per app: join-key-kubernetes, join-key-monitoring,
+# join-key-email and join-key-calendar (each at least 32 characters, all different).
 existingJoinKeySecret: ""
+
+# Only the hub reaches the apps, and only the apps reach the hub's internal port. The hub's
+# web port takes no in-cluster traffic unless you list its sources here (NetworkPolicy `from`
+# entries, for example your ingress controller's namespace). There is no login: put
+# authentication in front of anything you list.
+networkPolicy:
+  enabled: true
+  hubIngressFrom: []
 
 hub:
   image: {repository: omnikrux-hub, tag: dev, pullPolicy: IfNotPresent}

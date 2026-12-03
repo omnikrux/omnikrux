@@ -112,7 +112,7 @@ async def test_read_facts_uses_the_filter_and_the_window(monitoring_app, fake_lo
     assert series.path == "/loki/api/v1/series"
     assert series.params["match[]"] == ['{cluster="a"}']
     assert LOKI_LABEL_WINDOW == 604800
-    assert int(series.params["start"][0]) == int((NOW - 604800) * NS)
+    assert int(series.params["start"][0]) == int((NOW - 86400) * NS)  # filtered: one day
     assert int(series.params["end"][0]) == int(NOW * NS)
 
 
@@ -228,3 +228,14 @@ async def test_a_failed_level_sample_leaves_the_text_filter(monitoring_app, fake
     facts = await facts_of(app, pid)
     assert facts is not None and facts.labels == labels(*UNION)
     assert facts.level is None and facts.message is None
+
+
+async def test_a_filtered_label_read_keeps_a_capped_number_of_streams(fake_loki, direct):
+    fake_loki.series = [{"a": str(i)} for i in range(50000)] + [{"late": "1"}]
+    found = await LokiConnector().label_names(
+        direct(fake_loki.url, type="loki"),
+        matchers=(Matcher("cluster", "=", "a"),),
+        start=NOW - 7 * 86400,
+        end=NOW,
+    )
+    assert found == ["a"]  # the last stream is past the cap

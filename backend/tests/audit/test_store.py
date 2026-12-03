@@ -4,8 +4,9 @@ import logging
 from typing import get_args
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import text, update
 
+from omnikrux.audit.models import AuditRecord
 from omnikrux.audit.store import (
     INTERRUPTED,
     Action,
@@ -18,9 +19,10 @@ from omnikrux.audit.store import (
 from omnikrux.clusters.registry import SOURCE_UPLOAD, ClusterRegistry
 from omnikrux.config import Settings
 from omnikrux.db import init_db, make_engine, make_sessionmaker
-from omnikrux.main import create_app
+from omnikrux.hub.main import create_app
 from omnikrux.security.secrets import SecretBox
 from tests.clusters.test_kubeconfig import kc
+from tests.hub.split import HUB_KEYS
 
 
 @pytest.fixture
@@ -170,7 +172,7 @@ async def test_audit_list_filters_and_paging(setup):
 
 
 async def test_started_records_marked_unknown_on_startup(tmp_path):
-    settings = Settings(data_dir=tmp_path, kubeconfig="", in_container=False)
+    settings = Settings(data_dir=tmp_path, kubeconfig="", in_container=False, **HUB_KEYS)
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         audit = app.state.audit
@@ -395,3 +397,70 @@ async def test_migration_marks_existing_rows_as_kubernetes(tmp_path):
         app = (await conn.execute(text("SELECT app FROM audit"))).scalar_one()
     await engine.dispose()
     assert app == "kubernetes"
+
+
+async def test_prune_deletes_only_finished_records_older_than_the_limit(setup):
+    """CA-43: a limit deletes old finished records; `started` ones and newer ones stay."""
+    from datetime import UTC, datetime, timedelta
+
+    audit, info, engine = setup
+    old_done = await audit.begin(entry(info.id))
+    await audit.finish(old_done, "succeeded", "Scaled.")
+    old_open = await audit.begin(entry(info.id))
+    new_done = await audit.begin(entry(info.id))
+    await audit.finish(new_done, "failed", "No.")
+    long_ago = datetime.now(UTC) - timedelta(days=400)
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(AuditRecord)
+            .where(AuditRecord.id.in_([old_done, old_open]))
+            .values(started_at=long_ago)
+        )
+    size = await audit.size()
+    assert size["records"] == 3 and size["bytes"] > 0
+    assert await audit.prune(datetime.now(UTC) - timedelta(days=365)) == 1
+    ids = [record.id for record in (await audit.list()).records]
+    assert sorted(ids) == sorted([old_open, new_done])
+    assert (await audit.size())["records"] == 2
+
+
+async def test_prune_deletes_in_small_batches(setup):
+    """Review of CA-43: a first prune of a big log never holds the write lock in one go."""
+    from datetime import UTC, datetime, timedelta
+
+    audit, info, engine = setup
+    ids = []
+    for _ in range(3):
+        ids.append(await audit.begin(entry(info.id)))
+        await audit.finish(ids[-1], "succeeded", "Scaled.")
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(AuditRecord)
+            .where(AuditRecord.id.in_(ids))
+            .values(started_at=datetime.now(UTC) - timedelta(days=400))
+        )
+    assert await audit.prune(datetime.now(UTC) - timedelta(days=365), batch=2) == 3
+    assert (await audit.size())["records"] == 0
+
+
+async def test_keep_audit_prunes_at_start_and_never_without_a_limit(setup):
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    from omnikrux.audit.store import keep_audit
+
+    audit, info, engine = setup
+    done = await audit.begin(entry(info.id))
+    await audit.finish(done, "succeeded", "Scaled.")
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(AuditRecord).values(started_at=datetime.now(UTC) - timedelta(days=40))
+        )
+    assert keep_audit(audit, 0) is None  # the default: kept for ever
+    task = keep_audit(audit, 30)
+    for _ in range(50):
+        if (await audit.size())["records"] == 0:
+            break
+        await asyncio.sleep(0.05)
+    task.cancel()
+    assert (await audit.size())["records"] == 0

@@ -97,6 +97,8 @@ export function UpdateFromSourceDialog({ dashboard, origin, onClose, refuse, res
   const first = asks ? (origin.via === "paste" ? pasteArea : fileButton) : cancelRef;
 
   const inflight = useRef<AbortController | null>(null);
+  /** The file read that may still write: any new source (a pick or typing) makes an older read stale. */
+  const fileRead = useRef(0);
   /** The next review takes the keyboard (Replace with the source, or Close); not after a source pick. */
   const focusResult = useRef(false);
   useEffect(() => () => inflight.current?.abort(), []);
@@ -159,6 +161,8 @@ export function UpdateFromSourceDialog({ dashboard, origin, onClose, refuse, res
 
   // A new source makes the review out of date: it goes until Check runs again.
   const sourceChanged = () => {
+    fileRead.current += 1;
+    setReading(false);
     inflight.current?.abort();
     inflight.current = null;
     setChecking(false);
@@ -176,18 +180,21 @@ export function UpdateFromSourceDialog({ dashboard, origin, onClose, refuse, res
       setFileError(TOO_BIG);
       return;
     }
+    const token = fileRead.current;
     setReading(true);
     try {
       const text = await f.text();
+      if (token !== fileRead.current) return;
       setFile({ name: f.name, size: f.size });
       setFileText(text);
       setPaste("");
     } catch {
+      if (token !== fileRead.current) return;
       setFile(null);
       setFileText(null);
       setFileError(UNREADABLE);
     } finally {
-      setReading(false);
+      if (token === fileRead.current) setReading(false);
     }
   };
   const typed = (text: string) => {

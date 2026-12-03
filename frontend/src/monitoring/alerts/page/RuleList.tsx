@@ -65,7 +65,7 @@ export function RuleList({ rows, activeKey, onPick, onEnter, rowRef, detailsId }
             aria-controls={selected ? detailsId : undefined}
             tabIndex={row.key === tabKey ? 0 : -1}
             className={s.row}
-            aria-label={[row.label, row.right, row.silenced ? "silenced" : null].filter(Boolean).join(", ")}
+            aria-label={[row.label, row.say ?? row.right, row.group ? `in ${row.group}` : null, row.silenced ? "silenced" : null].filter(Boolean).join(", ")}
             data-rule-row={row.ruleId}
             onClick={() => onPick(row.key, "click")}
           >

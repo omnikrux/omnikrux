@@ -259,6 +259,7 @@ class AlertEngine:
         started, skipped, behind = await self._launch(moment, now)
         if started:
             await asyncio.wait(started)
+        await self._services.notifier.send_owed(moment)
         return TickReport(evaluated=len(started), skipped_running=skipped, behind=behind)
 
     async def _launch(
@@ -362,22 +363,6 @@ class AlertEngine:
 
     # -- one check -----------------------------------------------------------------------------
 
-    async def evaluate(self, target_id: str, now: datetime) -> TargetRecord:
-        """Check one target now and return it as stored after. When a check of it is already
-        running, wait for that one instead of starting another. UnknownTarget."""
-        running = self._running.get(target_id)
-        if running is None:
-            running = asyncio.create_task(self._evaluate_slot(target_id, now))
-            self._track(target_id, running)
-            await running
-        else:
-            await asyncio.wait({running})
-        return await self._services.alerts.get_target(target_id)
-
-    async def _evaluate_slot(self, target_id: str, now: datetime) -> None:
-        async with self._slots:
-            await self._evaluate(target_id, now)
-
     async def _evaluate(self, target_id: str, now: datetime) -> None:
         alerts = self._services.alerts
         target = await alerts.get_target(target_id)
@@ -441,8 +426,21 @@ class AlertEngine:
             "project": project.name,
             "omnikrux_rule": rule.id,
         }
+        # The rule's `alertname`, `severity` and `project` stay as they are (silences and routes
+        # match on them); a series' own value of one goes under `exported_<name>`, so series
+        # that differ only in it stay apart. The rule id is ours alone.
         return [
-            Sample(labels={**s.labels, **ours}, value=s.points[-1][1] if s.points else None)
+            Sample(
+                labels={
+                    **{
+                        (f"exported_{k}" if k in ours else k): v
+                        for k, v in s.labels.items()
+                        if k != "omnikrux_rule"
+                    },
+                    **ours,
+                },
+                value=s.points[-1][1] if s.points else None,
+            )
             for s in answer.series
         ]
 
@@ -458,12 +456,11 @@ class AlertEngine:
         last = self._cant_check_at.get(target.id)
         if last is None:
             entries = await self._services.alerts.history(
-                rule_id=target.rule_id, project_id=target.project_id, limit=200
+                rule_id=target.rule_id, project_id=target.project_id, kind="cant_check", limit=1
             )
-            last = next(
-                (e.at for e in entries if e.target_id == target.id and e.kind == "cant_check"),
-                None,
-            )
+            last = entries[0].at if entries else None
+            if last is not None:
+                self._cant_check_at[target.id] = last  # not asked again until a check succeeds
         return last is None or (now - last).total_seconds() >= REPEAT_SECONDS
 
     async def _write(

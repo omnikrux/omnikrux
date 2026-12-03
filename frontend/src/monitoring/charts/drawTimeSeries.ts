@@ -361,9 +361,10 @@ export function buildFrame(
     // so the gaps between samples say nothing about the step: they are used only when none is known.
     let gap = step !== undefined && step > 0 ? step : 0;
     if (gap === 0) {
-      const times = new Set<number>();
-      for (const s of visible) for (const p of s.points) if (p[1] !== null && p[0] >= range.start && p[0] <= range.end) times.add(p[0]);
-      const sorted = [...times].sort((a, b) => a - b);
+      // The longest series stands for the rest (not a Set over every point of every series).
+      let longest = visible[0];
+      for (const s of visible) if (s.points.length > longest.points.length) longest = s;
+      const sorted = (longest?.points ?? []).filter((p) => p[1] !== null && p[0] >= range.start && p[0] <= range.end).map((p) => p[0]);
       const gaps = sorted.slice(1).map((t, i) => t - sorted[i]).sort((a, b) => a - b);
       gap = gaps.length > 0 ? gaps[gaps.length >> 1] : span;
     }
@@ -371,14 +372,35 @@ export function buildFrame(
     const zero = yOf(Math.min(hi, Math.max(lo, 0)));
     const upTo = new Map<number, number>();
     const downTo = new Map<number, number>();
+    // More than two bars per plot pixel: bars of one series that land on the same pixel column
+    // merge into one block that spans them (the style stays, the count is bounded).
+    let total = 0;
+    for (const s of visible) total += s.points.length;
+    const dense = total > 2 * plot.w;
     visible.forEach((s) => {
       const color = colors.get(s.key) as string;
+      const merged = new Map<number, FrameBar>();
       for (const [t, v] of s.points) {
         if (v === null || v === 0 || !(t >= range.start && t <= range.end) || span <= 0) continue;
         const sums = v > 0 ? upTo : downTo;
         const from = sums.get(t) ?? 0;
         sums.set(t, from + v);
-        list.push({ key: s.key, color, x: ((t - range.start) / span) * plot.w - w / 2, w, y0: from === 0 ? zero : yOf(from), y1: yOf(from + v) });
+        const bar = { key: s.key, color, x: ((t - range.start) / span) * plot.w - w / 2, w, y0: from === 0 ? zero : yOf(from), y1: yOf(from + v) };
+        if (!dense) {
+          list.push(bar);
+          continue;
+        }
+        const col = Math.floor(bar.x);
+        const seen = merged.get(col);
+        if (!seen) {
+          merged.set(col, bar);
+          list.push(bar);
+        } else {
+          const top = Math.min(seen.y0, seen.y1, bar.y0, bar.y1);
+          const bottom = Math.max(seen.y0, seen.y1, bar.y0, bar.y1);
+          seen.y0 = bottom;
+          seen.y1 = top;
+        }
       }
     });
   }

@@ -32,3 +32,15 @@ describe("dismissals", () => {
     expect(() => readDismissed("s")).not.toThrow();
   });
 });
+
+describe("dismissals, full storage", () => {
+  it("a dismissal whose write failed still holds, and the next one keeps it", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    dismiss("full", "a");
+    expect(readDismissed("full").has("a")).toBe(true);
+    dismiss("full", "b");
+    expect([...readDismissed("full")].sort()).toEqual(["a", "b"]);
+  });
+});

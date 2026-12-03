@@ -97,6 +97,18 @@ def _auth_settings(auth_type: str, values: dict[str, str | None]) -> str:
     )
 
 
+@dataclass(frozen=True)
+class SourceBrief:
+    """What lists and the sidebar need of a source; read without decrypting its secrets."""
+
+    id: str
+    name: str
+    type: str
+    reach: str
+    cluster_id: str | None
+    created_by_project_id: str | None
+
+
 class SourceStore:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], box: SecretBox) -> None:
         self._sessionmaker = sessionmaker
@@ -169,6 +181,22 @@ class SourceStore:
             rows = await session.scalars(select(SourceRecord))
             return sorted(
                 (self._config(row) for row in rows), key=lambda s: (s.name.casefold(), s.id)
+            )
+
+    async def briefs(self) -> list[SourceBrief]:
+        async with self._sessionmaker() as session:
+            rows = await session.execute(
+                select(
+                    SourceRecord.id,
+                    SourceRecord.name,
+                    SourceRecord.type,
+                    SourceRecord.reach,
+                    SourceRecord.cluster_id,
+                    SourceRecord.created_by_project_id,
+                )
+            )
+            return sorted(
+                (SourceBrief(*row) for row in rows), key=lambda s: (s.name.casefold(), s.id)
             )
 
     async def get(self, id: str) -> SourceConfig:

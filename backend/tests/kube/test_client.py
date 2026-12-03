@@ -26,7 +26,8 @@ async def test_tls_server_name_applied():
         await api.close()
 
 
-async def test_missing_exec_plugin_is_a_clear_error():
+async def test_missing_exec_plugin_is_a_clear_error(monkeypatch):
+    monkeypatch.setenv("OMNIKRUX_EXEC_PLUGINS", "definitely-not-installed-xyz")
     p = parse_kubeconfig(
         kc([("x", "https://1.2.3.4", "definitely-not-installed-xyz")]), rewrite_loopback=False
     )[0]

@@ -4,7 +4,6 @@ proved holds its metrics; when no read proves one, the query keeps the project's
 
 from omnikrux.monitoring.dashboards.prometheus_pick import PromLink
 from omnikrux.monitoring.dashboards.source_fill import (
-    NEED_PREFIXES,
     fill_prometheus_ids,
     needs_of,
     pick_for,
@@ -105,11 +104,9 @@ def ids(doc: dict) -> list:
 
 
 def test_needs_of_reads_metric_names_not_labels():
-    assert NEED_PREFIXES == (
-        ("kube_", "kube_state"),
-        ("container_", "cadvisor"),
-        ("node_", "node_exporter"),
-    )
+    assert needs_of("rate(node_collector_evictions_total[5m])") == frozenset()
+    assert needs_of("container_runtime_crio_operations_total") == frozenset()
+    assert needs_of("node_cpu_seconds_total") == {"node_exporter"}
     assert needs_of('node_uname_info{nodename=~"$node"}') == {"node_exporter"}
     assert needs_of('sum(rate(container_cpu_usage_seconds_total{container!=""}[5m]))') == {
         "cadvisor"

@@ -363,3 +363,14 @@ async def test_migration_0008_up_and_down(tmp_path):
         assert "monitoring_projects" in names
     await init_db(engine, (MIGRATIONS_DIR,))
     await engine.dispose()
+
+
+async def test_old_versions_are_pruned_but_the_first_and_newest_stay(stores, pid):
+    from omnikrux.monitoring.dashboards.store import KEPT_VERSIONS
+
+    d = await stores.dashboards.create("project", pid, doc("API latency"))
+    for n in range(KEPT_VERSIONS + 5):
+        d = await stores.dashboards.save(d.id, d.version, doc("API latency", panels=n % 3))
+    kept = [v.version for v in await stores.dashboards.versions(d.id)]
+    assert kept[0] == d.version == KEPT_VERSIONS + 6
+    assert kept[-1] == 1 and len(kept) == KEPT_VERSIONS + 1

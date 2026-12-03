@@ -1,4 +1,4 @@
-"""Monitoring tables. Kept identical to migrations 0007, 0008, 0009, 0010, 0011 and 0012
+"""Monitoring tables. Kept identical to the Monitoring chain's migrations
 (`tests/test_db.py` compares them)."""
 
 from collections.abc import AsyncIterator
@@ -249,6 +249,30 @@ class AlertInstanceRow(Base):
     value: Mapped[float | None] = mapped_column(Float)
     last_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     silenced: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # JSON {contact point id: when it took the firing notice}: told per contact point.
+    told_to: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
+
+
+class AlertOwedRow(Base):
+    """A notice no contact point took yet (a resolve, "can't check", "checking again", a rule
+    deleted while firing): sent again until it is taken. One row per target, contact point and
+    incident key; a newer notice replaces the older one."""
+
+    __tablename__ = "monitoring_alert_owed"
+    __table_args__ = (
+        UniqueConstraint(
+            "target_id", "contact_point_id", "dedup_key", name="uq_monitoring_alert_owed"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    target_id: Mapped[str] = mapped_column(String)
+    contact_point_id: Mapped[str] = mapped_column(String)
+    dedup_key: Mapped[str] = mapped_column(String)
+    notice: Mapped[str] = mapped_column(Text)  # JSON
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    next_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class AlertHistoryRow(Base):

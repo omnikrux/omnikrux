@@ -3,6 +3,8 @@ rules that stop getting data, and rules of the same name can be told apart. Also
 unique whatever their case, certificates are read before a source is saved, and a plan for a
 cluster that can't be reached says so in plain words."""
 
+import json
+
 from fastapi import HTTPException
 
 from omnikrux.monitoring.install import api as install_api
@@ -201,3 +203,24 @@ async def test_an_mtls_change_reads_the_new_certificate_with_the_stored_key(moni
         f"{SOURCES}/{sid}", json={"auth": {"type": "mtls", "client_cert_pem": other}}
     )
     assert (wrong.status_code, wrong.json()["detail"]) == (422, CLIENT_UNREADABLE)
+
+
+async def test_source_delete_review_parses_only_dashboards_that_can_name_the_source(
+    monitoring_app, linked_project, monkeypatch
+):
+    http, _ = monitoring_app
+    pid, sid = linked_project.project_id, linked_project.source_id
+    await create(http, pid, board(title="Latency"))
+    await create(http, pid, board(loki_panel(), title="Logs only"))
+    parsed: list[str] = []
+    real = json.loads
+
+    def counting(text, *a, **k):
+        if isinstance(text, str) and '"panels"' in text:
+            parsed.append(text)
+        return real(text, *a, **k)
+
+    monkeypatch.setattr(json, "loads", counting)
+    review = (await http.get(f"{SOURCES}/{sid}/delete-review")).json()
+    assert [d["name"] for d in review["dashboards"]] == ["Latency"]
+    assert len(parsed) == 1

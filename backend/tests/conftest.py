@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
+from omnikrux import blocked_hosts
 from omnikrux.cloud.store import CloudAccountStore
 from omnikrux.cloud.types import CloudClusterRef, DiscoveredCluster
 from omnikrux.clusters.models import Environment, Provider
@@ -31,6 +32,7 @@ from tests.fakecloud import (
 from tests.fakekube import fake_api  # noqa: F401  (shared fixture)
 from tests.live import PROVIDERS, opted_in_provider
 from tests.logs.test_stream import pod
+from tests.netguard import allowed_host
 from tests.netguard import install as install_network_guard
 from tests.watch.fakes import FakeSource
 
@@ -123,6 +125,12 @@ def loopback_only(request, monkeypatch):
         return
     violations: list[str] = []
     install_network_guard(monkeypatch, violations)
+    lookup = blocked_hosts._addresses
+
+    async def fake_names_resolve_to_nothing(host: str) -> list[str]:
+        return await lookup(host) if allowed_host(host) else []
+
+    monkeypatch.setattr(blocked_hosts, "_addresses", fake_names_resolve_to_nothing)
     yield
     if violations:
         pytest.fail(f"The test tried to reach the network outside loopback: {violations}")

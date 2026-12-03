@@ -22,6 +22,7 @@ describe("numbers and labels in words", () => {
   it("thresholds print as written", () => {
     expect(numberText(0.1 + 0.2)).toBe("0.3");
     expect(numberText(1e-7)).toBe("0.0000001");
+    expect(numberText(1e21)).toBe("1000000000000000000000");
     expect(numberText(1.5e-9)).toBe("0.0000000015");
     expect(numberText(80)).toBe("80");
     expect(numberText(-0.25)).toBe("-0.25");

@@ -13,6 +13,13 @@ from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.cloud.http import CloudError, CloudHttp
 from omnikrux.cloud.oci import OciProfileLogin, oke_token
 from omnikrux.cloud.types import AWS_REGION
+from omnikrux.kube.plugins import AUTHENTICATOR as _AUTHENTICATOR
+from omnikrux.kube.plugins import AUTHENTICATOR_OPTIONS as _AUTHENTICATOR_OPTIONS
+from omnikrux.kube.plugins import EKS as _EKS
+from omnikrux.kube.plugins import EKS_OPTIONS as _EKS_OPTIONS
+from omnikrux.kube.plugins import OCI_OPTIONS as _OCI_OPTIONS
+from omnikrux.kube.plugins import OKE as _OKE
+from omnikrux.kube.plugins import parse_args as _parse
 from omnikrux.kube.tokens import (
     BearerToken,
     CloudClusterUnavailable,
@@ -24,25 +31,6 @@ from omnikrux.kube.tokens import (
     utcnow,
 )
 
-_EKS = ("eks", "get-token")
-_AUTHENTICATOR = ("token",)
-_OKE = ("ce", "cluster", "generate-token")
-_AWS_OPTIONS = {"--profile": "profile", "--region": "region"}
-_EKS_OPTIONS = {
-    **_AWS_OPTIONS,
-    "--cluster-name": "cluster",
-    "--cluster-id": "cluster",
-    "--role-arn": "role",
-    "--role": "role",
-    "--output": "output",
-}
-_AUTHENTICATOR_OPTIONS = {**_AWS_OPTIONS, "-i": "cluster", "-r": "role"}
-_OCI_OPTIONS = {
-    "--cluster-id": "cluster",
-    "--region": "region",
-    "--profile": "profile",
-    "--auth": "auth",
-}
 _AZURE_OPTIONS = {
     "--login": "login",
     "-l": "login",
@@ -81,28 +69,6 @@ def _env(config: dict, command: str) -> dict[str, str]:
     ):
         raise _invalid_config(command)
     return {entry["name"]: entry["value"] for entry in entries}
-
-
-def _parse(
-    args: list[str], names: dict[str, str], *, allow_extra: bool = False
-) -> tuple[tuple[str, ...], dict[str, str]]:
-    positionals = []
-    options = {}
-    remaining = iter(args)
-    for arg in remaining:
-        flag, equals, value = arg.partition("=")
-        if flag in names:
-            name = names[flag]
-            if not equals:
-                value = next(remaining, "")
-            if not value or value.startswith("-") or name in options:
-                raise ValueError
-            options[name] = value
-        elif not allow_extra:
-            if arg.startswith("-"):
-                raise ValueError
-            positionals.append(arg)
-    return tuple(positionals), options
 
 
 def _unsupported(

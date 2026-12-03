@@ -38,6 +38,14 @@ async def import_kubeconfig_files(settings: Settings, registry: ClusterRegistry)
                 exc,
             )
             continue
+        except UnicodeDecodeError:
+            complete = False
+            log.warning(
+                "Cannot read kubeconfig %s: it must be saved as UTF-8 (PowerShell's > writes "
+                "UTF-16; use Out-File -Encoding utf8). Continuing without it.",
+                path,
+            )
+            continue
         if not texts:  # nothing at this path (for example no kubeconfig mounted)
             complete = False
         for text in texts:
@@ -70,7 +78,9 @@ async def import_file(
     A context an earlier file already defines is ignored with a warning (the first file wins,
     as with kubectl), but still counts as seen."""
     try:
-        parsed = parse_kubeconfig_file(text, rewrite_loopback=settings.loopback_rewrite)
+        parsed = parse_kubeconfig_file(
+            text, rewrite_loopback=settings.loopback_rewrite, folder=path.parent
+        )
         if parsed.declared and not parsed.contexts:
             log.warning(
                 "Skipping kubeconfig %s: none of its %d contexts could be read",

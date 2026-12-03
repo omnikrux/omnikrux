@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from omnikrux.monitoring.dashboards.schema import (
+    _TIME_COPY,
     DashboardInvalid,
     Problem,
     adapt_sources,
@@ -297,3 +298,14 @@ def test_documents_valid_before_stay_valid():
                 assert panel["alert"] is None, case["name"]
                 checked += 1
     assert checked >= 10
+
+
+@pytest.mark.parametrize("digits", ["9" * 20, "9" * 5000])
+def test_an_absurd_relative_time_is_a_problem_not_a_crash(digits):
+    # Not in the shared cases: the front end's check has its own digit limit.
+    with pytest.raises(DashboardInvalid) as e:
+        validate_dashboard(
+            {"schemaVersion": 1, "title": "Doc", "time": {"from": f"now-{digits}w"}},
+            owner_kind="project",
+        )
+    assert [(p.path, p.message) for p in e.value.problems] == [("time.from", _TIME_COPY)]

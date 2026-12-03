@@ -643,3 +643,39 @@ async def test_a_down_cluster_is_said_without_the_socket_error(
     info = await registry.get(kube_cluster)
     assert caught.value.message == messages.SOURCE_CLUSTER_DOWN.format(cluster=info.name, name=NAME)
     assert "Errno" not in caught.value.message and str(port) not in caught.value.message
+
+
+async def test_requests_through_a_cluster_share_one_client():
+    from contextlib import asynccontextmanager
+
+    from omnikrux.monitoring.sources import transport as transport_module
+
+    class FakeApi:
+        closed = False
+        rest_client = type("R", (), {"pool_manager": type("P", (), {"request": None})()})()
+
+        async def close(self):
+            self.closed = True
+
+    class Counting:
+        entered = 0
+
+        @asynccontextmanager
+        async def api(self, cluster_id):
+            self.entered += 1
+            client = FakeApi()
+            try:
+                yield client
+            finally:
+                await client.close()
+
+    connections = Counting()
+    leases = [await transport_module._lease(connections, "c1") for _ in range(10)]
+    assert connections.entered == 1
+    assert len({id(lease.api) for lease in leases}) == 1
+    for lease in leases:
+        lease.users -= 1
+        await lease.close_if_idle()
+    assert not leases[0].api.closed  # still fresh: kept for the next request
+    await transport_module._retire(transport_module._leases[connections], "c1", leases[0])
+    assert leases[0].api.closed

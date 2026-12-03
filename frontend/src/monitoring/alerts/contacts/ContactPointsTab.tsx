@@ -2,7 +2,7 @@
 // (never a secret), which rules use it and how the last delivery went, and offers Send a test,
 // Edit and Delete…. Add a contact point and Edit open the form on the page.
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
 import {
@@ -85,7 +85,12 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const now = Date.now();
+  // The list isn't polled: the clock ticks so a row's time and date stay true while the tab is open.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   let body;
   if (!points) {
     body = query.isError ? (
@@ -103,7 +108,11 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
           if (open?.mode === "edit" && open.id === p.id) {
             return (
               <li key={p.id} className={s.editing}>
-                <ContactPointForm initial={p} leaveRef={leaveRef} tabId={tabId} onDone={() => close(p.id)} />
+                <ContactPointForm initial={p} leaveRef={leaveRef} tabId={tabId} onDone={(saved) => {
+                  // A test answer described the old settings: it goes once they are saved.
+                  if (saved) setTests(({ [p.id]: _gone, ...rest }) => rest);
+                  close(p.id);
+                }} />
               </li>
             );
           }

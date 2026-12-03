@@ -19,6 +19,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import create_engine
 
 from omnikrux.db import HUB_CHAIN, MIGRATIONS_DIR, upgrade_chain
+from omnikrux.security.secrets import write_private
 
 DB_NAME = "omnikrux.db"
 KEY_NAME = "secret.key"
@@ -139,8 +140,8 @@ def migrate(old: Path, hub: Path, monitoring: Path) -> str:
             )
             for folder in (hub, monitoring):
                 key_file = folder / f".{KEY_NAME}.migrating"
-                key_file.write_bytes(key)
-                key_file.chmod(0o600)
+                key_file.unlink(missing_ok=True)  # left by a run that stopped halfway
+                write_private(key_file, key)
                 staged.append((key_file, folder / KEY_NAME))
             moved: list[Path] = []
             try:

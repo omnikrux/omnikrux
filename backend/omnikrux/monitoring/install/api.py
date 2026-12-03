@@ -5,6 +5,7 @@ cluster's tools look like now."""
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, replace
 from datetime import datetime
 from typing import Annotated, Literal
@@ -310,7 +311,28 @@ def contacts_out(
     return ContactsOut(state="needs_review", message=None, applied_at=applied_at, **counts)
 
 
+# What the contact points line last said, per console: it decrypts every contact point's secret,
+# so a page that polls reuses it. Kept while a job runs (the line is not what changes then) and
+# else for CONTACTS_SECONDS. shortcut: a rule edit shows on this line up to that late; upgrade
+# to dropping the entry where rules and targets are saved.
+CONTACTS_SECONDS = 30.0
+_contacts_seen: dict[tuple[int, str], tuple[tuple, float, ContactsOut]] = {}
+
+
 async def _contacts(services: MonitoringServices, record: InstallRecord) -> ContactsOut:
+    slot = (id(services), record.cluster_id)
+    key = (record.state, record.updated_at, record.contacts_digest, record.alertmanager_source_id)
+    held = _contacts_seen.get(slot)
+    if held is not None and held[0] == key:
+        running = record.state in ("installing", "uninstalling")
+        if running or time.monotonic() - held[1] <= CONTACTS_SECONDS:
+            return held[2]
+    out = await _contacts_now(services, record)
+    _contacts_seen[slot] = (key, time.monotonic(), out)
+    return out
+
+
+async def _contacts_now(services: MonitoringServices, record: InstallRecord) -> ContactsOut:
     if record.alertmanager_source_id is None:
         return ContactsOut(
             state="none",

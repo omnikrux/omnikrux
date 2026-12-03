@@ -119,6 +119,17 @@ class SourceIn(BaseModel):
 # --- Rules -------------------------------------------------------------------------------------
 
 
+def moved(old: str | None, new: str | None) -> bool:
+    """True when the scheme, host or port differs: stored secrets must not follow to it."""
+
+    def origin(url: str | None) -> tuple:
+        parts = urlsplit(url or "")
+        default = 443 if parts.scheme.lower() == "https" else 80
+        return (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port or default)
+
+    return origin(old) != origin(new)
+
+
 def refuse(detail: str) -> HTTPException:
     return HTTPException(status_code=422, detail=detail)
 
@@ -156,7 +167,9 @@ async def cluster_target(
 ) -> ClusterTarget:
     if not (cluster_id and namespace and service and port):
         raise refuse(CLUSTER_FIELDS)
-    if not (_DNS_LABEL.match(namespace) and _DNS_LABEL.match(service) and _PORT.match(port)):
+    if not (
+        _DNS_LABEL.fullmatch(namespace) and _DNS_LABEL.fullmatch(service) and _PORT.fullmatch(port)
+    ):
         raise refuse(CLUSTER_NAMES)
     try:
         await registry.get(cluster_id)

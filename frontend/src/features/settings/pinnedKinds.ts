@@ -44,6 +44,12 @@ function getSnapshot(): Snapshot {
   }
   return snapshot;
 }
+// Another browser tab saved: take its list, so the next change here does not write over it.
+if (typeof window !== "undefined") window.addEventListener("storage", e => {
+  if (e.key !== PINNED_KEY && e.key !== null) return;
+  snapshot = null;
+  listeners.forEach(listener => listener());
+});
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 function update(pinned: readonly string[]) {
   let saveProblem: string | null;
