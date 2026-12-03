@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAddress, putAddress, words } from "./api/hubAccounts";
+import { HelpTip } from "../chrome/HelpTip";
 import settings from "./SettingsView.module.css";
 import s from "./HubSettings.module.css";
 
@@ -30,11 +31,10 @@ export function AddressSection() {
   }
 
   return <section className={settings.section} id="address" aria-labelledby={`${id}-h`}>
-    <h2 id={`${id}-h`}>Public address</h2>
-    <p className={settings.lede}>The address sign-in providers send people back to. Leave it empty to use the address this browser used.</p>
+    <div className={settings.sh}><h2 id={`${id}-h`}>Public address</h2><HelpTip label="About the public address">The address sign-in providers send people back to. Leave it empty to use the address this browser used.</HelpTip></div>
     {q.isPending && <p className={s.sm}>Loading the address…</p>}
     {q.isError && <p className={s.err} role="alert">{words(q.error)} <button type="button" className={s.btn} onClick={() => void q.refetch()}>Retry address</button></p>}
-    {q.data && <form data-unsaved={typed !== null && typed.trim() !== (q.data.address ?? "") || undefined} onSubmit={save} onChange={() => setError(null)} className={s.inline}>
+    {q.data && <form data-unsaved={typed !== null && typed.trim() !== (q.data.address ?? "") || undefined} onSubmit={save} onChange={() => setError(null)} className={`${settings.group} ${settings.formCard} ${s.inline}`}>
       <label className={s.field}>Public address
         <input className={s.mono} value={value} aria-invalid={error ? true : undefined} placeholder={q.data.effective} onChange={e => { setValue(e.target.value); setSaved(false); }} spellCheck={false} />
         <small>In use now: <span className={s.mono}>{q.data.effective}</span></small>

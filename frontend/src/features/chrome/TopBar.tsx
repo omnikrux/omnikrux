@@ -97,11 +97,11 @@ export function TopBar({
           <span className={s.hint}>{hint}</span>
           <span className={`${k.k} ${s.cap}`} aria-hidden="true">{capsOf("palette")[0]}</span>
         </button>
-      ) : (
+      ) : hint ? (
         <div className={s.cmd} aria-hidden="true">
           {hint}
         </div>
-      )}
+      ) : null}
       {onHelp && (
         <button type="button" className="okx-btn okx-btn--ghost okx-btn--icon" aria-label="Keyboard keys" title="Keyboard keys" onClick={onHelp}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>

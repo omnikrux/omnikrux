@@ -11,13 +11,13 @@ const wrap = () => render(<QueryClientProvider client={new QueryClient({ default
 const ch = (over: Partial<Channel>): Channel => ({ id: "ch_x", kind: "slack", name: "#it-alerts", builtin: false, is_default: false, settings: {}, secret_set: { webhook_url: true }, last_ok: null, last_message: null, last_sent_at: null, ...over });
 const base = [ch({ id: "ch_omnikrux", kind: "omnikrux", name: "OmniKrux", builtin: true, is_default: true, secret_set: {} }), ch({ id: "ch_slack" })];
 
-it("lists channels as a table, marks the default and keeps the built in one fixed", async () => {
+it("lists channels as rows, marks the default and keeps the built in one fixed", async () => {
   fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" } });
   wrap();
-  const builtin = await screen.findByRole("radio", { name: "Make OmniKrux (always on) the default" });
-  expect((builtin as HTMLInputElement).checked).toBe(true);
-  expect((screen.getByRole("radio", { name: "Make #it-alerts the default" }) as HTMLInputElement).checked).toBe(false);
-  const row = within(builtin.closest("tr")!);
+  const builtin = await screen.findByText("OmniKrux (always on)");
+  const row = within(builtin.closest("li")!);
+  expect(row.getByText("Default")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Make #it-alerts the default" })).toBeTruthy();
   expect(row.queryByRole("button", { name: /Remove|Edit/ })).toBeNull();
   expect(row.getByText("Never tested")).toBeTruthy();
 });
@@ -25,7 +25,7 @@ it("lists channels as a table, marks the default and keeps the built in one fixe
 it("makes another channel the default", async () => {
   const f = fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" }, "POST /channels/ch_slack/default": { default_id: "ch_slack" } });
   wrap();
-  await userEvent.click(await screen.findByRole("radio", { name: "Make #it-alerts the default" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Make #it-alerts the default" }));
   await waitFor(() => expect(calls(f, "POST /channels/ch_slack/default")).toHaveLength(1));
 });
 
@@ -33,7 +33,7 @@ it("Send test shows the result with its time, and a failure with its reason", as
   fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" }, "POST /channels/ch_slack/test": { ok: false, message: "Slack answered 404", sent_at: "2026-12-02T09:12:00Z" } });
   wrap();
   await userEvent.click(await screen.findByRole("button", { name: "Send test to #it-alerts" }));
-  const row = within((await screen.findByText("Failed")).closest("tr")!);
+  const row = within((await screen.findByText("Failed")).closest("li")!);
   expect(row.getByText(/\d\d:\d\d.*Slack answered 404/)).toBeTruthy();
 });
 

@@ -12,28 +12,29 @@ import { EncryptionSection } from "./EncryptionSection";
 import { AddressSection } from "./AddressSection";
 import { MailAccountsSection } from "./MailAccountsSection";
 import { ChannelsSection } from "./ChannelsSection";
+import { HelpTip } from "../chrome/HelpTip";
 import { ThemeSection } from "./ThemeSection";
 import { AppSettingsEntry } from "../shell/AppEntry";
 import s from "./SettingsView.module.css";
 
 type Section = "pinned-kinds" | "this-browser" | "address" | "mail-accounts" | "channels";
-const TITLES: Record<SettingsTab, string> = { general: "General", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar" };
-/** The tab that holds a section (General unless listed). Mail accounts are in Email, or Calendar when Email is not installed (see `mailHome`). */
-export const tabOf = (section?: Section): SettingsTab => section === "pinned-kinds" ? "kubernetes" : section === "mail-accounts" ? "email" : "general";
+const TITLES: Record<SettingsTab, string> = { general: "General", accounts: "Accounts", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar" };
+/** The tab that holds a section (General unless listed). Mail and calendar accounts have their own tab. */
+export const tabOf = (section?: Section): SettingsTab => section === "pinned-kinds" ? "kubernetes" : section === "mail-accounts" ? "accounts" : "general";
 const LEAVE = "Leave without saving? What you typed in the open form will be lost.";
 
-function General({ saveProblem, mailReturn, mailHere }: { saveProblem: string | null; mailReturn?: { connected?: string; error?: string }; mailHere: boolean }) {
+function General({ saveProblem }: { saveProblem: string | null }) {
   const pinned = usePinnedKinds();
   return <>
     <AppsSection />
-    <ThemeSection />
+    <div className={s.two}>
+      <ThemeSection />
+      <ChannelsSection />
+    </div>
     <AddressSection />
-    {mailHere && <MailAccountsSection ret={mailReturn} />}
-    <ChannelsSection />
     <EncryptionSection />
     <section id="this-browser" aria-labelledby="browser-heading" className={s.section}>
-      <h2 id="browser-heading">This browser</h2>
-      <p className={s.lede}>Tabs and pinned kinds are saved in this browser only, not shared with anyone.</p>
+      <div className={s.sh}><h2 id="browser-heading">This browser</h2><HelpTip label="About this browser">Tabs and pinned kinds are saved in this browser only, not shared with anyone.</HelpTip></div>
       {pinned.loadProblem && <div role="alert" className={s.problem}>{pinned.loadProblem} <button type="button" aria-label="Dismiss pinned kinds notice" onClick={pinned.dismissLoadProblem}>Dismiss</button></div>}
       <StorageSaveNotices workspaceProblem={saveProblem} className={s.problem}/>
     </section>
@@ -41,11 +42,11 @@ function General({ saveProblem, mailReturn, mailHere }: { saveProblem: string | 
 }
 
 /** An app's own settings from its image, under the hub's own sections for it. A stopped app says so: no old values. */
-function AppSettings({ id, onOpenGeneral }: { id: Exclude<SettingsTab, "general">; onOpenGeneral(section?: "mail-accounts" | "channels"): void }) {
+function AppSettings({ id, onOpenGeneral }: { id: Exclude<SettingsTab, "general" | "accounts">; onOpenGeneral(section?: "mail-accounts" | "channels"): void }) {
   const hub = useHubApps();
   const app = hub.data?.apps.find(a => a.id === id);
   if (!app) return null;
-  if (app.state !== "running") return <p className={s.lede} role="status">{app.state === "not_responding"
+  if (app.state !== "running") return <p className={s.notice} role="status">{app.state === "not_responding"
     ? `${app.title} is not responding. Start its container (for example docker compose start ${app.id}) and this tab comes back.`
     : `${app.title} is not loaded. Update the hub image (see General, Apps) and this tab comes back.`}</p>;
   return <AppSettingsEntry app={app} render={Settings => {
@@ -69,11 +70,8 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   const dirty = useRef<Element | null>(null); // the open panel that has input in it
   const installed = hub.data?.apps.map(a => a.id);
   // Until the hub's list is known the asked-for tab is trusted; after it, an app that is not installed has no tab.
-  const tabs: SettingsTab[] = ["general", ...SETTINGS_TABS.filter(t => installed ? installed.includes(t) : t === asked)];
-  // Mail and calendar accounts sit with the apps that use them: Email, else Calendar, else (no such app) General.
-  const mailHome: SettingsTab = tabs.includes("email") ? "email" : tabs.includes("calendar") ? "calendar" : "general";
-  const wanted = asked === "email" && section === "mail-accounts" ? mailHome : asked;
-  const current = tabs.includes(wanted) ? wanted : "general";
+  const tabs: SettingsTab[] = ["general", "accounts", ...SETTINGS_TABS.filter(t => installed ? installed.includes(t) : t === asked)];
+  const current = tabs.includes(asked) ? asked : "general";
 
   // A reload or a link lands with the shell's own address; this tab's address replaces it.
   useEffect(() => {
@@ -104,7 +102,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   }, []);
 
   function go(to: SettingsTab, section?: "mail-accounts" | "channels") {
-    const next = section === "mail-accounts" ? mailHome : to;
+    const next = section === "mail-accounts" ? "accounts" : to;
     if (next !== current) {
       if (((dirty.current && document.contains(dirty.current)) || root.current?.querySelector("[data-unsaved]")) && !window.confirm(LEAVE)) return;
       dirty.current = null;
@@ -123,20 +121,20 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   }
 
   return <div className={s.viewport} ref={root}><div className={s.page}>
-    <h1>Settings</h1>
-    <div className={s.tabsScroll}><div className={s.tabs} role="tablist" aria-label="Settings" onKeyDown={onKey}>
-      {tabs.map(t => <button key={t} id={`settings-tab-${t}`} type="button" role="tab" className={s.tab} aria-selected={t === current} aria-controls="settings-panel"
+    <h1 className={s.sr}>Settings</h1>
+    <div className={s.tabsScroll}><div className={`okx-tabs ${s.tabs}`} role="tablist" aria-label="Settings" onKeyDown={onKey}>
+      {tabs.map(t => <button key={t} id={`settings-tab-${t}`} type="button" role="tab" className={`okx-tab ${s.tab}`} aria-selected={t === current} aria-controls="settings-panel"
         tabIndex={t === current ? 0 : -1} onClick={() => go(t)}>{TITLES[t]}</button>)}
     </div></div>
     <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${current}`} className={s.panel}>
-      {current === "general" && <General saveProblem={saveProblem} mailReturn={mailReturn} mailHere={mailHome === "general"} />}
+      {current === "general" && <General saveProblem={saveProblem} />}
+      {current === "accounts" && <MailAccountsSection ret={mailReturn} />}
       {current === "kubernetes" && <>
         <ClustersSection />
         <AccountsSection />
         <PinnedKindsSection kinds={kinds}/>
       </>}
-      {current !== "general" && current !== "kubernetes" && <AppSettings id={current} onOpenGeneral={sec => go("general", sec)} />}
-      {(current === "email" || current === "calendar") && <MailAccountsSection ret={mailReturn} />}
+      {current !== "general" && current !== "accounts" && current !== "kubernetes" && <AppSettings id={current} onOpenGeneral={sec => go("general", sec)} />}
       {current === "monitoring" && <ChannelsSection />}
     </div>
   </div></div>;

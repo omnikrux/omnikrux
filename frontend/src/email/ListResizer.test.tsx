@@ -18,9 +18,9 @@ function Host() {
 it("the list width follows the arrow keys and a drag, stays between its limits, and is remembered", () => {
   const { unmount } = render(<Host />);
   const line = screen.getByRole("separator", { name: "Mail list width" });
-  expect(line.getAttribute("aria-valuenow")).toBe("360");
+  expect(line.getAttribute("aria-valuenow")).toBe("404");
   fireEvent.keyDown(line, { key: "ArrowRight" });
-  expect(line.getAttribute("aria-valuenow")).toBe("376");
+  expect(line.getAttribute("aria-valuenow")).toBe("420");
   fireEvent.keyDown(line, { key: "Home" });
   expect(line.getAttribute("aria-valuenow")).toBe("260");
   fireEvent.keyDown(line, { key: "ArrowLeft" });
