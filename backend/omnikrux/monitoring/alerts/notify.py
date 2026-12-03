@@ -317,17 +317,28 @@ class Notifier:
         try:
             async with self._keyed(("order", target_id, cp_id)):
                 if marks:  # a firing notice makes an older owed resolve stale
-                    await alerts.drop_owed(target_id, cp_id, notice.dedup_key)
+                    await alerts.drop_owed(target_id, cp_id, notice.dedup_key, only_kind="resolved")
                 ok, message = await self._attempt(cp_id, notice)
                 if message is not None or ok:
                     await self._record(cp_id, target_id, notice, ok, message)
                 if ok:
                     self._backoff.pop((target_id, cp_id), None)
-                    await alerts.drop_owed(target_id, cp_id, notice.dedup_key)
+                    await alerts.drop_owed(
+                        target_id, cp_id, notice.dedup_key, only_kind="resolved" if marks else None
+                    )
                     if marks:
                         await self._mark_told(target_id, cp_id, marks, now)
                 elif message is not None:
                     if marks:
+                        # The resolved instances are gone from the store: owe them on their own.
+                        gone = tuple(i for i in notice.instances if i.ends_at is not None)
+                        if gone:
+                            part = replace(
+                                notice,
+                                instances=gone,
+                                summary=RESOLVED_SUMMARY.format(count=len(gone)),
+                            )
+                            await alerts.owe_notice(target_id, cp_id, part, now, attempts=1)
                         failed = self._backoff.get((target_id, cp_id), (now, 0))[1] + 1
                         self._backoff[(target_id, cp_id)] = (next_try(now, failed), failed)
                     else:

@@ -191,6 +191,26 @@ async def test_a_failed_resolve_is_sent_again(engine_env):
     assert len(env.webhook.requests) == 5  # taken: not sent again
 
 
+async def test_a_failed_mixed_notice_still_owes_its_resolved_part(engine_env):
+    env = engine_env
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    env.webhook.mode = "error500"
+    env.prom.results[SENT] = vector(({"route": "/b"}, 0.9))  # /a resolves, /b fires: one notice
+    await env.tick(T0 + MIN)
+    env.webhook.mode = "ok"
+    failed = len(env.webhook.bodies())
+    await env.tick(T0 + 30 * MIN)
+    ended = [
+        a
+        for body in env.webhook.bodies()[failed:]
+        for a in body["alerts"]
+        if a["labels"]["route"] == "/a" and a["ends_at"]
+    ]
+    assert len(ended) == 1  # the resolve of /a was not lost with the failed firing of /b
+
+
 async def test_a_failed_cant_check_is_sent_again_at_the_next_failing_check(engine_env):
     env = engine_env
     env.webhook.mode = "error500"

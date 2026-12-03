@@ -999,15 +999,22 @@ class AlertStore:
                 row.attempts += 1
                 row.next_at = next_try(at, row.attempts)
 
-    async def drop_owed(self, target_id: str, cp_id: str, dedup_key: str) -> None:
+    async def drop_owed(
+        self, target_id: str, cp_id: str, dedup_key: str, *, only_kind: str | None = None
+    ) -> None:
+        """Forget the owed notice of this incident; with `only_kind`, only one of that kind (a
+        firing notice makes an older owed "resolved" stale, but not an owed part of its own)."""
         async with writing(self._sessionmaker, None) as s:
-            await s.execute(
-                delete(AlertOwedRow).where(
+            rows = await s.scalars(
+                select(AlertOwedRow).where(
                     AlertOwedRow.target_id == target_id,
                     AlertOwedRow.contact_point_id == cp_id,
                     AlertOwedRow.dedup_key == dedup_key,
                 )
             )
+            for row in rows:
+                if only_kind is None or load_notice(row.notice).kind == only_kind:
+                    await s.delete(row)
 
     async def add_history(
         self, entries: Sequence[HistoryRecord], *, session: AsyncSession | None = None
