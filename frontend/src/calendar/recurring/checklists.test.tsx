@@ -27,7 +27,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 async function open() {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CalendarApp onOpenSettings={vi.fn()} /></QueryClientProvider>);
-  await userEvent.click(screen.getByRole("tab", { name: "Recurring checklists" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Checklists" }));
 }
 
 describe("Recurring checklists", () => {

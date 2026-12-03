@@ -23,9 +23,9 @@ import MonthView from "./views/MonthView";
 import WeekView from "./views/WeekView";
 
 export interface CalendarAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void }
-export const TABS = ["Calendar", "Board", "Recurring checklists", "On-call and windows"] as const;
+export const TABS = ["Calendar", "Board", "Checklists", "On call"] as const;
 type View = "week" | "month" | "day" | "agenda";
-const VIEWS: [View, string][] = [["week", "Week"], ["month", "Month"], ["day", "Day"], ["agenda", "Agenda"]];
+const VIEWS: [View, string][] = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["agenda", "Agenda"]];
 const AGENDA_DAYS = 14;
 
 function stored<T>(key: string, fallback: T): T {
@@ -37,19 +37,11 @@ function keep(key: string, value: unknown): void {
 
 // A phone is too narrow for seven day columns, so it opens on the agenda unless a view was chosen before.
 const narrow = () => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches;
-const PALETTE = ["#4f7cff", "#e0773d", "#3fa66b", "#b055d1", "#d6a21d", "#2fb5c4", "#d9506f"];
+const KIT = ["var(--okx-green)", "var(--okx-blue)", "var(--okx-cyan)", "var(--okx-violet)", "var(--okx-warning)"];
 
-/** Calendars that report the same colour (a CalDAV server with none set) still get their own, so events can be told apart. */
+/** Each calendar gets the next colour of the kit, so events can be told apart whatever the provider reports. */
 function distinctColours(calendars: CalendarOut[]): Record<string, string | null | undefined> {
-  const used = new Set<string | null | undefined>();
-  const out: Record<string, string | null | undefined> = {};
-  for (const c of calendars) {
-    let colour = c.colour;
-    if (used.has(colour)) colour = PALETTE.find(p => !used.has(p)) ?? colour;
-    used.add(colour);
-    out[c.key] = colour;
-  }
-  return out;
+  return Object.fromEntries(calendars.map((c, i) => [c.key, KIT[i % KIT.length]]));
 }
 
 const startOf = (day: string, zone: string) => { const [y, m, d] = day.split("-").map(Number); return fromZoned(y, m, d, 0, 0, zone).toISOString(); };
@@ -223,25 +215,23 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   return (
     <section className={styles.app} aria-label="Calendar">
       <div className={styles.top}>
-        <h1 className={styles.title}>Calendar</h1>
-        <div className={styles.tabs} role="tablist" aria-label="Calendar sections">
+        <div className={styles.views} role="tablist" aria-label="Calendar sections">
           {TABS.map(t => (
             <button key={t} role="tab" type="button" className={styles.tab} aria-selected={t === tab} ref={el => { if (t === tab) el?.scrollIntoView?.({ inline: "nearest", block: "nearest" }); }} onClick={() => setTab(t)}>
               {t}{t === "Board" && overdue > 0 && <span className={styles.badge}>{overdue} overdue</span>}
             </button>
           ))}
         </div>
-        <span className={styles.sp} />
-        {tab === "Calendar" && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => setPanel({ event: null, slot: newSlot() })}>New event</button>}
       </div>
       {tab === "Calendar" && (
         <div className={styles.body}>
-          <aside className={styles.side} data-open={sideOpen} aria-label="Calendars and dates">
+          <aside className={`${styles.island} ${styles.side}`} data-open={sideOpen} aria-label="Calendars and dates">
             <button type="button" className={`${styles.btn} ${styles.sideToggle}`} onClick={() => { setSideOpen(false); document.querySelector<HTMLElement>(`.${styles.sideToggle}[aria-expanded]`)?.focus(); }}>Close calendars</button>
-            <MiniMonth anchor={anchor} today={today} onPick={(day, keyboard) => { setAnchor(day); if (!keyboard) setSideOpen(false); }} />
+            <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newBtn}`} onClick={() => { setSideOpen(false); setPanel({ event: null, slot: newSlot() }); }}>New event</button>
+            <MiniMonth anchor={anchor} today={today} onMonth={by => setAnchor(a => shiftMonth(a, by))} onPick={(day, keyboard) => { setAnchor(day); if (!keyboard) setSideOpen(false); }} />
             <CalendarList loading={events.isPending} colours={colours} calendars={calendars} hidden={hidden} now={now} kept={kept} options={options} onToggle={toggle} onKept={toggleKept} onOptions={setOptions} onOpenSettings={settings} />
           </aside>
-          <div className={`${styles.main} ${view === "day" ? styles.mainScroll : ""}`}>
+          <div className={`${styles.island} ${styles.main} ${view === "day" ? styles.mainScroll : ""}`}>
             <div className={styles.alerts}>
               {status.data?.dropped.map(d => (
                 <div key={d.id} className={styles.alert} data-tone="warn"><div>{d.text}</div><button type="button" className={styles.btn} onClick={() => void dismissDropped(d.id).then(refresh)}>Dismiss</button></div>
@@ -267,13 +257,13 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
             </div>
             <div className={styles.toolbar}>
               <button type="button" className={`${styles.btn} ${styles.sideToggle}`} aria-expanded={sideOpen} onClick={() => setSideOpen(o => !o)}>Calendars</button>
-              <div className={styles.seg} role="group" aria-label="View">
+              <button type="button" className={styles.btn} onClick={() => setAnchor(today)}>Today</button>
+              <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Previous" onClick={() => step(-1)}>‹</button>
+              <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Next" onClick={() => step(1)}>›</button>
+              <h2 className={styles.range}>{heading(view, days, month)}</h2>
+              <div className={`${styles.seg} ${styles.push}`} role="group" aria-label="View">
                 {VIEWS.map(([v, label]) => <button key={v} type="button" aria-pressed={view === v} title={`${label} (${v[0]})`} onClick={() => setView(v)}>{label}</button>)}
               </div>
-              <button type="button" className={styles.btn} aria-label="Previous" onClick={() => step(-1)}>Previous</button>
-              <button type="button" className={styles.btn} onClick={() => setAnchor(today)}>Today</button>
-              <button type="button" className={styles.btn} aria-label="Next" onClick={() => step(1)}>Next</button>
-              <span className={styles.range}>{heading(view, days, month)}</span>
             </div>
             {events.isPending ? (
               <div className={styles.scroll} aria-busy="true" aria-label="Loading events">
@@ -287,15 +277,15 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
         </div>
       )}
       {tab === "Board" && (
-        <div className={styles.main}>
+        <div className={`${styles.island} ${styles.main}`}>
           {tasks.isPending ? <div className={styles.scroll} aria-busy="true" aria-label="Loading tasks"><div className={styles.skeleton} style={{ width: "50%" }} /></div> : (
             <Board shifted={taskPanel !== null} tasks={data.tasks} today={today} onOpen={t => setTaskPanel({ task: t, column: t.column })} onNew={column => setTaskPanel({ task: null, column: column ?? "todo" })} onMoved={() => void refresh()} />
           )}
         </div>
       )}
-      {tab === "Recurring checklists" && <div className={styles.main}><Checklists checklists={checklists.data ?? []} onChanged={() => void refresh()} /></div>}
-      {tab === "On-call and windows" && (
-        <div className={styles.main}>
+      {tab === "Checklists" && <div className={`${styles.island} ${styles.main}`}><Checklists checklists={checklists.data ?? []} onChanged={() => void refresh()} /></div>}
+      {tab === "On call" && (
+        <div className={`${styles.island} ${styles.main}`}>
           <RotaAndWindows rota={data.rota} windows={allWindows.data ?? []} today={today} now={now} zone={zone} onWindow={w => setWinPanel({ window: w, kind: w.kind })} onNewWindow={kind => setWinPanel({ window: null, kind })} onChanged={() => void refresh()} />
         </div>
       )}

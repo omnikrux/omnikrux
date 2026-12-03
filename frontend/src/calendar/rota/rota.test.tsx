@@ -33,18 +33,20 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 async function open() {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CalendarApp onOpenSettings={vi.fn()} /></QueryClientProvider>);
   const user = userEvent.setup({ advanceTimers: ms => vi.advanceTimersByTime(ms) });
-  await user.click(screen.getByRole("tab", { name: "On-call and windows" }));
+  await user.click(screen.getByRole("tab", { name: "On call" }));
   return user;
 }
 
-describe("On-call and windows", () => {
+describe("On call", () => {
   it("adds a shift that starts on a Tuesday and lasts one day", async () => {
     const user = await open();
-    await screen.findByText("Mira");
-    await user.type(screen.getByLabelText("Names on call"), "Ola");
-    fireEvent.change(screen.getByLabelText("Shift starts"), { target: { value: "2026-12-22T09:00" } });
-    await user.click(screen.getByRole("button", { name: "One day" }));
+    await screen.findAllByText("Mira");
     await user.click(screen.getByRole("button", { name: "Add shift" }));
+    const drawer = within(screen.getByRole("dialog", { name: "Add shift" }));
+    await user.type(drawer.getByLabelText("Names on call"), "Ola");
+    fireEvent.change(drawer.getByLabelText("Shift starts"), { target: { value: "2026-12-22T09:00" } });
+    await user.click(drawer.getByRole("button", { name: /One day/ }));
+    await user.click(drawer.getByRole("button", { name: "Add shift" }));
     await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === "/api/calendar/oncall")).toBe(true));
     const sent = calls.find(c => c.method === "POST" && c.url === "/api/calendar/oncall")!.body!;
     expect(sent.names).toEqual(["Ola"]);
@@ -54,11 +56,13 @@ describe("On-call and windows", () => {
 
   it("refuses a shift that ends before it starts", async () => {
     const user = await open();
-    await screen.findByText("Mira");
-    await user.type(screen.getByLabelText("Names on call"), "Ola");
-    fireEvent.change(screen.getByLabelText("Shift starts"), { target: { value: "2026-12-22T09:00" } });
-    fireEvent.change(screen.getByLabelText("Shift ends"), { target: { value: "2026-12-21T09:00" } });
+    await screen.findAllByText("Mira");
     await user.click(screen.getByRole("button", { name: "Add shift" }));
+    const drawer = within(screen.getByRole("dialog", { name: "Add shift" }));
+    await user.type(drawer.getByLabelText("Names on call"), "Ola");
+    fireEvent.change(drawer.getByLabelText("Shift starts"), { target: { value: "2026-12-22T09:00" } });
+    fireEvent.change(drawer.getByLabelText("Shift ends"), { target: { value: "2026-12-21T09:00" } });
+    await user.click(drawer.getByRole("button", { name: "Add shift" }));
     expect(await screen.findByText(/end must be after the start/)).toBeTruthy();
     expect(calls.some(c => c.method === "POST")).toBe(false);
   });

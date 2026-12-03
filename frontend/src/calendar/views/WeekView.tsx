@@ -1,10 +1,10 @@
-import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import styles from "../Calendar.module.css";
 import { layoutLanes, MIN_BLOCK, zonedParts, type Placed } from "../time";
 import type { EventOut, WindowOut } from "../api/types";
-import { AllDayCell, dayItems, EventChip, onCallLine, WindowChip, weekdayIndex, type ViewData } from "./items";
+import { AllDayCell, dayItems, EventChip, rotaSegments, WindowChip, weekdayIndex, type ViewData } from "./items";
 
-const HOUR = 40;
+const HOUR = 52;
 const SNAP = 15;
 const LINE = 15;
 const NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -23,6 +23,10 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const suppress = useRef(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  // The day starts at 08:00 on screen; the hours before it are a scroll up.
+  useEffect(() => { if (scroller.current) scroller.current.scrollTop = 8 * HOUR; }, []);
+  const bands = rotaSegments(d, days);
   const slot = (day: string, e: { target: EventTarget; currentTarget: HTMLElement; clientY: number }) => {
     if (e.target !== e.currentTarget || !d.onSlot) return;
     const minutes = Math.min(23 * 60 + 30, Math.floor(((e.clientY - e.currentTarget.getBoundingClientRect().top) / HOUR) * 2) * 30);
@@ -59,7 +63,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
 
   return (
     <div className={styles.week} style={{ "--nd": days.length } as CSSProperties}>
-      <div className={styles.weekScroll}>
+      <div className={styles.weekScroll} ref={scroller}>
         <div className={styles.weekHead}>
           <div className={styles.weekRow}>
             <span />
@@ -69,14 +73,14 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
               </div>
             ))}
           </div>
-          {days.some(day => onCallLine(d, day)) && (
-            <div className={styles.weekRow}>
-              <span />
-              {days.map(day => { const who = onCallLine(d, day); return <div key={day} className={styles.rota}>{who && <>On call: <b>{who}</b></>}</div>; })}
+          {bands.length > 0 && (
+            <div className={styles.bandRow}>
+              <span className={styles.rowLab}>On call</span>
+              {bands.map(b => <div key={b.from} className={`${styles.band} ${b.cover ? styles.bandCover : styles.bandOn}`} style={{ gridColumn: `${b.from + 2} / span ${b.span}` }} title={`On call: ${b.who}`}>{b.who}</div>)}
             </div>
           )}
-          <div className={`${styles.weekRow} ${styles.allDay}`}>
-            <span className={styles.hint}>All day</span>
+          <div className={styles.allDay}>
+            <span className={styles.rowLab}>All day</span>
             {days.map((day, i) => <div key={day}><AllDayCell d={d} items={items[i]} grid /></div>)}
           </div>
         </div>

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import styles from "../Calendar.module.css";
-import { AllDayCell, dayItems, EventChip, RotaNote, type ViewData } from "./items";
+import { dayItems, EventChip, onCallLine, TaskChip, WindowChip, weekdayIndex, type ViewData } from "./items";
 
 const NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const between = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
@@ -10,12 +10,23 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
   const held = useRef<{ key: string; from: string } | null>(null);
   const [over, setOver] = useState<string | null>(null);
   return (
+    <>
+    <div className={styles.monthHead} aria-hidden="true">{NAMES.map(n => <span key={n}>{n}</span>)}</div>
     <div className={styles.month} role="grid" aria-label="Month">
-      {NAMES.map(n => <div key={n} className={styles.hint} style={{ padding: "6px 8px" }}>{n}</div>)}
-      {grid.map(day => {
+      {grid.map((day, i) => {
         const it = dayItems(d, day);
+        const who = onCallLine(d, day);
+        // The name sits on the first day of a run, or on Monday when the run continues from the week before.
+        const starts = !!who && (i % 7 === 0 || onCallLine(d, grid[i - 1]) !== who);
+        const nodes = [
+          ...it.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />),
+          ...it.allDay.map(e => <EventChip key={e.key} d={d} e={e} keys="days" drag />),
+          ...it.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),
+          ...it.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />),
+          ...it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed keys="days" drag />),
+        ];
         return (
-          <div key={day} className={styles.monthCell} data-out={!day.startsWith(month)} data-today={day === d.today} data-over={over === day || undefined} role="gridcell"
+          <div key={day} className={styles.monthCell} data-out={!day.startsWith(month)} data-today={day === d.today} data-weekend={weekdayIndex(day) > 4 || undefined} data-over={over === day || undefined} role="gridcell"
             onDragStart={e => {
               const key = (e.target as HTMLElement).closest("[data-ekey]")?.getAttribute("data-ekey");
               if (!key) return;
@@ -36,12 +47,13 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
               if (event && days) d.onShift?.(event, days, 0, false);
             }}>
             <button type="button" className={styles.monthNum} onClick={() => d.onPickDay?.(day)} aria-label={`Open ${day}`}>{Number(day.slice(8))}</button>
-            <RotaNote d={d} day={day} />
-            <AllDayCell d={d} items={it} keys="days" drag />
-            {it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed keys="days" drag />)}
+            {who && <div className={`${styles.band} ${who.includes(", then ") ? styles.bandCover : styles.bandOn}`} title={`On call: ${who}`}>{starts ? who : " "}</div>}
+            {nodes.slice(0, 3)}
+            {nodes.length > 3 && <button type="button" className={styles.more} onClick={() => d.onPickDay?.(day)}>{nodes.length - 3} more</button>}
           </div>
         );
       })}
     </div>
+    </>
   );
 }

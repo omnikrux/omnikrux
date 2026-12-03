@@ -114,22 +114,22 @@ describe("Calendar defaults, filters and moving", () => {
     serve({ events: { calendars: [cal()], events: [ev(), ev({ key: "acc_g/ops/e2", id: "e2", title: "Lunch", status: "declined" })] }, tasks: { tasks: [], labels: [] } });
     show();
     expect(await screen.findByRole("button", { name: /Lunch/ })).toBeTruthy();
-    await userEvent.click(screen.getByLabelText("Hide declined and cancelled events"));
+    await userEvent.click(screen.getByLabelText("Hide declined"));
     expect(screen.queryByRole("button", { name: /Lunch/ })).toBeNull();
-    await userEvent.type(screen.getByLabelText("Search by title"), "zzz");
+    await userEvent.type(screen.getByLabelText("Search calendar"), "zzz");
     expect(screen.queryByRole("button", { name: /Standup/ })).toBeNull();
     cleanup();
     show();
-    expect((await screen.findByLabelText("Hide declined and cancelled events") as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByLabelText("Search by title") as HTMLInputElement).value).toBe("zzz");
+    expect((await screen.findByLabelText("Hide declined") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Search calendar") as HTMLInputElement).value).toBe("zzz");
   });
 
   it("turns events and tasks off by type", async () => {
     serve({ events: { calendars: [cal()], events: [ev()] }, tasks: { tasks: [task], labels: [] } });
     show();
     expect(await screen.findByRole("button", { name: /Standup/ })).toBeTruthy();
-    await userEvent.click(screen.getByLabelText("Show Events"));
-    await userEvent.click(screen.getByLabelText("Show Tasks with a due date"));
+    await userEvent.click(screen.getByRole("button", { name: "Events" }));
+    await userEvent.click(screen.getByRole("button", { name: "Tasks" }));
     expect(screen.queryByRole("button", { name: /Standup/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Task: Patch/ })).toBeNull();
   });

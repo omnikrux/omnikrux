@@ -103,9 +103,13 @@ export function EventChip({ d, e, timed, detail, keys, drag }: { d: ViewData; e:
 
 export function TaskChip({ d, t }: { d: ViewData; t: TaskOut }) {
   const late = isOverdue(t, d.today);
+  const due = late ? "Overdue" : t.due_date === d.today && t.column !== "done" ? "Today" : null;
+  const cls = [styles.item, styles.task, t.checklist ? styles.chk : "", late ? styles.taskLate : due ? styles.taskToday : "", t.column === "done" ? styles.taskDone : ""].join(" ");
   return (
-    <button type="button" className={`${styles.item} ${styles.task} ${late ? styles.taskLate : ""} ${t.column === "done" ? styles.taskDone : ""}`} onClick={() => d.onTask(t)}>
-      Task: {t.title}{late ? " (overdue)" : ""}
+    <button type="button" className={cls} aria-label={`Task: ${t.title}${late ? " (overdue)" : ""}`} title={t.title} onClick={() => d.onTask(t)}>
+      <span className={`${styles.box} ${t.column === "done" ? styles.on : ""}`} aria-hidden="true" />
+      <span>{t.title}</span>
+      {due && <span className={styles.due} aria-hidden="true">{due}</span>}
     </button>
   );
 }
@@ -120,6 +124,21 @@ export function WindowChip({ d, w, at }: { d: ViewData; w: WindowOut; at?: numbe
 export function RotaNote({ d, day }: { d: ViewData; day: string }) {
   const who = onCallLine(d, day);
   return who ? <span className={styles.rotaNote}>On call: {who}</span> : null;
+}
+
+export interface RotaSegment { from: number; span: number; who: string; cover: boolean }
+
+/** The on-call bands of a run of days: neighbouring days with the same people join into one band. More than one name in a day is cover. */
+export function rotaSegments(d: ViewData, days: string[]): RotaSegment[] {
+  const out: RotaSegment[] = [];
+  days.forEach((day, i) => {
+    const who = onCallLine(d, day);
+    if (!who) return;
+    const last = out[out.length - 1];
+    if (last && last.who === who && last.from + last.span === i) last.span += 1;
+    else out.push({ from: i, span: 1, who, cover: who.includes(", then ") });
+  });
+  return out;
 }
 
 /** Everything that has no time of day, for one day. `grid` leaves maintenance windows out: the hour grid draws them at their time. */
