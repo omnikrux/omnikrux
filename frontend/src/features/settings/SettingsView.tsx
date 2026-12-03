@@ -126,7 +126,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
         <PinnedKindsSection kinds={kinds}/>
       </>}
       {current !== "general" && current !== "kubernetes" && <AppSettings id={current} onOpenGeneral={sec => go("general", sec)} />}
-      {current === mailHome && current !== "general" && <MailAccountsSection ret={mailReturn} />}
+      {(current === "email" || current === "calendar") && <MailAccountsSection ret={mailReturn} />}
       {current === "monitoring" && <ChannelsSection />}
     </div>
   </div></div>;

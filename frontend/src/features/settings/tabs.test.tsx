@@ -75,7 +75,7 @@ it("an open form with edits asks before a tab switch", async () => {
   dialog.remove();
 });
 
-it("mail accounts are in Calendar (not General), and channels are in Monitoring and General", async () => {
+it("mail accounts are in the Calendar tab (not General), and channels are in Monitoring and General", async () => {
   hub(); view();
   await waitFor(() => expect(names()).toHaveLength(4));
   expect(screen.queryByRole("heading", { name: "Mail and calendar accounts" })).toBeNull();
