@@ -73,7 +73,7 @@ export function EmailSettings() {
         </div>
       </div>
       {error && <p className={s.error} role="alert">{error}</p>}
-      <h3 className={s.section}>Signatures</h3>
+      {accountsQ.isSuccess && <h3 className={s.section}>Signatures</h3>}
       {accounts.length === 0 && accountsQ.isSuccess && <p className={s.dim}>Signatures belong to an account. Connect one first, then write its signature here.</p>}
       {accounts.map((a) => <SignatureEditor key={a.id} account={a} />)}
     </div>
