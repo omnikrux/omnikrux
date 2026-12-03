@@ -38,6 +38,8 @@ export interface DashboardOut {
   updated_at: string | null;
   /** What a save did to the rules of its panels in their tools (empty when nothing changed there). */
   alert_changes: AlertChangeOut[];
+  /** True when the save stood but the alert rules could not be brought up to date (they retry). */
+  alert_sync_failed?: boolean;
   /** A saved copy of a ready-made view: that view's title (the page then asks for its newer version). */
   ready_copy_of?: string | null;
 }

@@ -7,7 +7,8 @@ import type { GroupOut } from "../../api/types";
 import { installFakeMonitoringApi, type FakeMonitoringApi } from "../../test/fakeMonitoringApi";
 import { linkedProject, linkTo, panel, seedDashboard, spec } from "../../test/dashboardSeeds";
 import { renderMonitoringApp, tabsWith } from "../../test/renderMonitoringApp";
-import type { DashboardSpec, PanelSpec } from "../schema";
+import { newAlert, validateDashboard, type DashboardSpec, type PanelSpec } from "../schema";
+import { changeType } from "./ChartTab";
 import { sourceChoices } from "./QueryTab";
 import { editSessions } from "./useDashboardEditor";
 
@@ -245,10 +246,12 @@ describe("The panel side panel", () => {
     expect(after.options).toEqual({ unit: "s", decimals: 2, thresholds: [{ value: 80, color: "warn" }], calc: "last", sparkline: true });
     expect(within(settings()).getByRole("combobox", { name: "Show" })).toBeTruthy();
     expect(within(settings()).getByRole("checkbox", { name: "Sparkline" })).toBeTruthy();
-    // Arrows move and select.
+    // Arrows only move the focus; Enter picks.
     await user.keyboard("{ArrowRight}");
-    expect(draftPanel("p-1").type).toBe("gauge");
+    expect(draftPanel("p-1").type).toBe("stat");
     expect(document.activeElement).toBe(within(types).getByRole("radio", { name: "Gauge" }));
+    await user.keyboard("{Enter}");
+    expect(draftPanel("p-1").type).toBe("gauge");
     // Back to a time series: the kept three survive the trip, the rest start from the defaults.
     await user.click(within(types).getByRole("radio", { name: "Time series" }));
     expect(draftPanel("p-1").options).toEqual({
@@ -270,6 +273,31 @@ describe("The panel side panel", () => {
     expect(logs.options).toEqual({ limit: 100, wrap: true, order: "newest" });
     await user.click(tabNamed("Query"));
     expect(within(settings()).queryByRole("textbox", { name: "Query B" })).toBeNull();
+  });
+
+  it("arrowing over Logs keeps the queries until a type is picked", async () => {
+    const { user } = await openSettings();
+    await user.click(within(settings()).getByRole("button", { name: "+ Add query" }));
+    await user.click(tabNamed("Chart"));
+    const types = within(settings()).getByRole("radiogroup", { name: "Chart type" });
+    within(types).getByRole("radio", { name: "Time series" }).focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}");
+    expect(document.activeElement).toBe(within(types).getByRole("radio", { name: "Logs" }));
+    expect(draftPanel("p-1").type).toBe("timeseries");
+    expect(draftPanel("p-1").queries).toHaveLength(2);
+    await user.keyboard("{Enter}");
+    expect(draftPanel("p-1").type).toBe("logs");
+  });
+
+  it("a panel's alert is dropped when its type can't have one", () => {
+    const withAlert = { ...panel("p-1", "Requests", "up", { x: 0, y: 0, w: 8, h: 8 }), alert: newAlert(panel("p-1", "Requests", "up"), 1) } as PanelSpec;
+    for (const type of ["table", "logs"] as const) {
+      const changed = changeType(withAlert, type);
+      expect(changed.alert).toBeNull();
+      const checked = validateDashboard(spec("D", [changed]), "project");
+      expect(checked.ok ? [] : checked.problems.filter((p) => /alert/i.test(p.message))).toEqual([]);
+    }
+    expect(changeType(withAlert, "stat").alert).not.toBeNull();
   });
 
   it("logs with Prometheus says to pick Loki", async () => {

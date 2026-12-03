@@ -643,12 +643,14 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const reserved = editing ? reservedIds(editing) : [];
 
   // A save says so for a few seconds.
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ title: string; rulesFailed: boolean } | null>(null);
   const lastSaved = editor.lastSaved;
   useEffect(() => {
     if (lastSaved === null) return;
-    setSaved(lastSaved.title);
-    const timer = setTimeout(() => setSaved(null), SAVED_NOTE_MS);
+    const rulesFailed = lastSaved.alert_sync_failed === true;
+    setSaved({ title: lastSaved.title, rulesFailed });
+    // A failed rule update stays longer: it is the one thing the reader must not miss.
+    const timer = setTimeout(() => setSaved(null), rulesFailed ? SAVED_NOTE_MS * 3 : SAVED_NOTE_MS);
     return () => clearTimeout(timer);
   }, [lastSaved]);
 
@@ -960,7 +962,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       {editing && !editor.draftsWork && <DraftsOffNotice />}
       {!editing && elsewhere && <EditedElsewhere buttonRef={goElsewhere} onGo={goToEditingTab} />}
       <p className={s.arrived} role="status">{editing ? arrivedWords : ""}</p>
-      <p className={s.saved} role="status">{saved !== null ? `Saved "${saved}".` : ""}</p>
+      <p className={s.saved} role="status">{saved !== null ? `Saved "${saved.title}".${saved.rulesFailed ? " The alert rules could not be updated. They will retry." : ""}` : ""}</p>
       {removedShown && removed && <RemovedNote title={removed.title} onUndo={undo} />}
       {/* Spoken by the status line below; shown here so the refusal is seen too. */}
       {jsonPending && undoRefused && (

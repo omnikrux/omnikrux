@@ -353,8 +353,8 @@ export function usePanelData(
     // Only while the page is visible (TanStack skips interval runs in a hidden page).
     refetchInterval: refreshMs ?? false,
     refetchIntervalInBackground: false,
-    // Old windows are never shown again; don't keep them long.
-    gcTime: 60_000,
+    // Old windows are never shown again; keep them only a moment (the last answer is held by `last`).
+    gcTime: 5_000,
     // A key is a fixed window: focusing the page or reconnecting must not send that old window
     // again as if it were current. The page moves "now" instead (F20).
     refetchOnWindowFocus: false,
