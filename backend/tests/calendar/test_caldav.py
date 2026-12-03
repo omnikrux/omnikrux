@@ -373,3 +373,103 @@ async def test_a_create_sent_again_with_the_same_id_adds_one_event(dav):
         dav.ops, datetime(2026, 12, 3, tzinfo=UTC), T0 + timedelta(days=4)
     )
     assert [e.title for e in found].count("Review") == 1
+
+
+def berlin_series(*extra: str, count: int = 5) -> str:
+    """A weekly 09:00 series in Berlin from Monday 6 July 2026, with extra lines (overrides come
+    as whole VEVENTs after the master)."""
+    master = (
+        "BEGIN:VEVENT\nUID:berlin-2\nDTSTAMP:20260701T000000Z\n"
+        "DTSTART;TZID=Europe/Berlin:20260706T090000\nDTEND;TZID=Europe/Berlin:20260706T100000\n"
+        f"RRULE:FREQ=WEEKLY;COUNT={count}\nSUMMARY:Berlin weekly\n"
+    )
+    exdate = "EXDATE;TZID=Europe/Berlin:20260720T090000\n"
+    head = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//test//EN\n"
+    return head + master + exdate + "END:VEVENT\n" + "".join(extra) + "END:VCALENDAR\n"
+
+
+def override(summary: str, start: str, end: str) -> str:
+    return (
+        "BEGIN:VEVENT\nUID:berlin-2\nDTSTAMP:20260701T000000Z\n"
+        "RECURRENCE-ID;TZID=Europe/Berlin:20260713T090000\n"
+        f"DTSTART;TZID=Europe/Berlin:{start}\nDTEND;TZID=Europe/Berlin:{end}\n"
+        f"SUMMARY:{summary}\nEND:VEVENT\n"
+    )
+
+
+async def berlin_weeks(dav: Dav) -> list:
+    start = datetime(2026, 7, 6, tzinfo=UTC)
+    found = await dav.provider.events(dav.ops, start, start + timedelta(days=28))
+    return sorted(
+        (e for e in found if e.id.startswith(f"{dav.ops}berlin-2")), key=lambda e: e.start
+    )
+
+
+async def edit_last_week_to_ten(dav: Dav) -> None:
+    last = (await berlin_weeks(dav))[-1]
+    assert last.start == datetime(2026, 7, 27, 7, 0, tzinfo=UTC)
+    later = timedelta(hours=1)
+    edit = EventIn(
+        title="Berlin weekly", start=last.start + later, end=last.end + later, all_day=False
+    )
+    await dav.provider.update(dav.ops, last.id, edit, "all")
+
+
+async def test_a_series_move_takes_its_overrides_and_exdates_along(dav):
+    """The moved week keeps its own 11:00, the excluded week stays empty, nothing is left at 09:00."""
+    await put_raw(dav, berlin_series(override("Moved", "20260713T110000", "20260713T120000")))
+    await edit_last_week_to_ten(dav)
+    weeks = await berlin_weeks(dav)
+    # 10:00 and 11:00 in Berlin (UTC+2 in July)
+    assert [e.start.isoformat() for e in weeks] == [
+        "2026-07-06T08:00:00+00:00",
+        "2026-07-13T09:00:00+00:00",
+        "2026-07-27T08:00:00+00:00",
+    ]
+    assert [e.title for e in weeks] == ["Berlin weekly", "Moved", "Berlin weekly"]
+    raw = raw_of(dav, "berlin-2")
+    assert "RECURRENCE-ID;TZID=Europe/Berlin:20260713T100000" in raw
+    assert "EXDATE;TZID=Europe/Berlin:20260720T100000" in raw
+    assert "T090000" not in raw
+
+
+async def test_an_override_with_only_a_new_title_moves_with_the_series(dav):
+    await put_raw(dav, berlin_series(override("Renamed", "20260713T090000", "20260713T100000")))
+    await edit_last_week_to_ten(dav)
+    weeks = await berlin_weeks(dav)
+    assert [e.start.hour for e in weeks] == [8, 8, 8]  # all 10:00 in Berlin
+    assert [e.title for e in weeks] == ["Berlin weekly", "Renamed", "Berlin weekly"]
+
+
+async def test_a_series_just_after_midnight_can_move_within_its_local_day(dav):
+    """The occurrence is on the previous day in UTC, the same day in Berlin."""
+    text = berlin_series(count=3).replace("T090000", "T003000").replace("T100000", "T013000")
+    await put_raw(dav, text)
+    first = (await berlin_weeks(dav))[0]
+    assert first.start == datetime(2026, 7, 12, 22, 30, tzinfo=UTC)  # 00:30 on the 13th in Berlin
+    later = timedelta(hours=1)
+    edit = EventIn(
+        title="Berlin weekly", start=first.start + later, end=first.end + later, all_day=False
+    )
+    await dav.provider.update(dav.ops, first.id, edit, "all")
+    assert "DTSTART;TZID=Europe/Berlin:20260706T013000" in raw_of(dav, "berlin-2")
+
+
+async def test_a_series_across_a_clock_change_keeps_its_local_length(dav):
+    text = berlin_series().replace("20260706T090000", "20261003T230000")
+    text = text.replace(
+        "DTEND;TZID=Europe/Berlin:20260706T100000", "DTEND;TZID=Europe/Berlin:20261004T030000"
+    )
+    await put_raw(dav, text.replace("EXDATE;TZID=Europe/Berlin:20260720T090000\n", ""))
+    start = datetime(2026, 10, 24, tzinfo=UTC)
+    found = await dav.provider.events(dav.ops, start, start + timedelta(days=2))
+    (night,) = [e for e in found if e.id.startswith(f"{dav.ops}berlin-2")]
+    assert night.end - night.start == timedelta(hours=5)  # 23:00 to 03:00 over the clock change
+    later = timedelta(minutes=30)
+    edit = EventIn(
+        title="Berlin weekly", start=night.start + later, end=night.end + later, all_day=False
+    )
+    await dav.provider.update(dav.ops, night.id, edit, "all")
+    raw = raw_of(dav, "berlin-2")
+    assert "DTSTART;TZID=Europe/Berlin:20261003T233000" in raw
+    assert "DTEND;TZID=Europe/Berlin:20261004T033000" in raw

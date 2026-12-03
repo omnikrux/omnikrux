@@ -30,6 +30,7 @@ from omnikrux.calendar.providers import (
     Scope,
     as_utc,
     shifted_series,
+    zone_named,
 )
 from omnikrux.calendar.providers.http import Bearer
 
@@ -205,7 +206,9 @@ class GraphCalendar:
                     raise ProviderError("not_found", "This event is no longer in the calendar.")
                 moment = lambda e: _moment(e).date() if occurrence.get("isAllDay") else _moment(e)
                 was = moment(master["start"]), moment(master["end"])
-                start, end = shifted_series(moment(occurrence["start"]), was[0], data)
+                # shortcut: Windows zone names fall back to the saved zone, map them if users report wrong day checks
+                zone = zone_named(master.get("originalStartTimeZone")) or zone_named(data.zone)
+                start, end, _ = shifted_series(moment(occurrence["start"]), was[0], data, zone)
                 if (start, end) == was:
                     del body["start"], body["end"]  # the series keeps its own times and zone
                 else:
@@ -226,6 +229,7 @@ class GraphCalendar:
         begins = datetime.fromisoformat(first) + shift
         name = local["start"].get("timeZone") or zone
         body["start"] = {"dateTime": begins.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": name}
+        # shortcut: master spanning DST keeps a UTC length, compute wall end if seen
         body["end"] = {
             "dateTime": (begins + (end - start)).strftime("%Y-%m-%dT%H:%M:%S"),
             "timeZone": name,

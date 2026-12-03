@@ -23,6 +23,7 @@ from omnikrux.calendar.providers import (
     Scope,
     as_utc,
     shifted_series,
+    zone_named,
 )
 from omnikrux.calendar.providers.http import Bearer
 
@@ -183,10 +184,13 @@ class GoogleCalendar:
                 master = await self._raw(calendar_id, master_id)
                 if master is None:
                     raise ProviderError("not_found", "This event is no longer in the calendar.")
-                start, end = shifted_series(
-                    _parse_edge(occurrence["start"])[0], _parse_edge(master["start"])[0], data
-                )
                 zone = master["start"].get("timeZone")
+                start, end, _ = shifted_series(
+                    _parse_edge(occurrence["start"])[0],
+                    _parse_edge(master["start"])[0],
+                    data,
+                    zone_named(zone) or zone_named(data.zone),
+                )
                 body["start"] = _edge(start, data.all_day, zone)
                 body["end"] = _edge(end, data.all_day, zone)
                 target = master_id

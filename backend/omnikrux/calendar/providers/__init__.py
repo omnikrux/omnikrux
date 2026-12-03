@@ -2,7 +2,7 @@
 adapters (Google, Microsoft Graph, CalDAV) implement."""
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Literal, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -151,10 +151,12 @@ def as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def day_of(value: datetime | date) -> date:
-    """The date an event starts on (UTC for a timed one), to refuse moving a series to
-    another day."""
-    return as_utc(value).date() if isinstance(value, datetime) else value
+def zone_named(name: str | None) -> tzinfo | None:
+    """The zone of this name, or None when it is empty or not known."""
+    try:
+        return ZoneInfo(name) if name else None
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return None
 
 
 SERIES_MOVE = "Move the whole series in the provider's own calendar, or change this event only."
@@ -164,12 +166,28 @@ def shifted_series(
     occurrence_start: datetime | date,
     master_start: datetime | date,
     data: EventIn,
-) -> tuple[datetime | date, datetime | date]:
-    """The series' new start and end when `data` changes one occurrence and the user chose
-    "all events": the master moves by the same time of day, never to another day."""
-    if day_of(data.start) != day_of(occurrence_start):
+    zone: tzinfo | None,
+) -> tuple[datetime | date, datetime | date, timedelta]:
+    """The series' new start, end and wall-time shift when `data` changes one occurrence and the
+    user chose "all events": the master moves by the same local time of day (in `zone`, UTC when
+    None), never to another local day, and keeps its local length across a clock change."""
+    timed = isinstance(master_start, datetime)
+    if isinstance(data.start, datetime) != timed:
         raise ProviderError("series_move", SERIES_MOVE)
-    if isinstance(data.start, datetime) != isinstance(master_start, datetime):
+    if not timed:
+        shift = data.start - occurrence_start
+        if shift:
+            raise ProviderError("series_move", SERIES_MOVE)
+        return master_start, master_start + (data.end - data.start), shift
+
+    def local(value: datetime) -> datetime:
+        return as_utc(value).astimezone(zone or UTC).replace(tzinfo=None)
+
+    def back(value: datetime) -> datetime:
+        return as_utc(value.replace(tzinfo=zone or UTC))
+
+    if local(data.start).date() != local(occurrence_start).date():
         raise ProviderError("series_move", SERIES_MOVE)
-    start = master_start + (data.start - occurrence_start)
-    return start, start + (data.end - data.start)
+    shift = local(data.start) - local(occurrence_start)
+    start = local(master_start) + shift
+    return back(start), back(start + (local(data.end) - local(data.start))), shift

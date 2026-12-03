@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from omnikrux.calendar.audit import run_audited
 from omnikrux.calendar.models import Reminder, Task, now
@@ -60,6 +61,14 @@ async def find(session: AsyncSession, task_id: str) -> Task:
     if task is None:
         raise fail(404, "not_found", "That task no longer exists.")
     return task
+
+
+def changed():
+    return fail(
+        409,
+        "task_changed",
+        "This task was changed somewhere else since you opened it. Close it and open it again.",
+    )
 
 
 async def end_of(session: AsyncSession, column: str) -> int:
@@ -147,11 +156,7 @@ async def create_task(body: TaskIn, request: Request, session: Session) -> dict:
 async def change_task(task_id: str, body: TaskIn, request: Request, session: Session) -> dict:
     task = await find(session, task_id)
     if body.version is not None and body.version != task.version:
-        raise fail(
-            409,
-            "task_changed",
-            "This task was changed somewhere else since you opened it. Close it and open it again.",
-        )
+        raise changed()
 
     async def work() -> dict:
         if body.column != task.lane:
@@ -162,9 +167,12 @@ async def change_task(task_id: str, body: TaskIn, request: Request, session: Ses
         await on_task_changed(request.app.state, session, task)
         return await out(session, task)
 
-    return await run_audited(
-        request, session, "calendar_task_change", "task", task.title, None, work
-    )
+    try:
+        return await run_audited(
+            request, session, "calendar_task_change", "task", task.title, None, work
+        )
+    except StaleDataError:  # two saves at once: the second finds the row already changed
+        raise changed() from None
 
 
 @router.post("/tasks/{task_id}/move")
@@ -179,9 +187,18 @@ async def move_task(task_id: str, body: MoveIn, request: Request, session: Sessi
         await on_task_changed(request.app.state, session, task)
         return await out(session, task)
 
-    return await run_audited(
-        request, session, "calendar_task_move", "task", task.title, {"column": body.column}, work
-    )
+    try:
+        return await run_audited(
+            request,
+            session,
+            "calendar_task_move",
+            "task",
+            task.title,
+            {"column": body.column},
+            work,
+        )
+    except StaleDataError:
+        raise changed() from None
 
 
 @router.delete("/tasks/{task_id}", status_code=204)
@@ -194,4 +211,7 @@ async def delete_task(task_id: str, request: Request, session: Session) -> None:
         )
         await session.delete(task)
 
-    await run_audited(request, session, "calendar_task_remove", "task", task.title, None, work)
+    try:
+        await run_audited(request, session, "calendar_task_remove", "task", task.title, None, work)
+    except StaleDataError:
+        raise changed() from None

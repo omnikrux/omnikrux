@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 NOTES = "zone access from Dan"
@@ -193,3 +194,51 @@ async def test_two_tasks_made_at_once_keep_a_stable_order(cal):
     one = (await cal.client.get("/api/calendar/tasks")).json()["tasks"]
     two = (await cal.client.get("/api/calendar/tasks")).json()["tasks"]
     assert [t["id"] for t in one] == [t["id"] for t in two]
+
+
+async def two_at_once(cal, monkeypatch, send):
+    """Both requests read the task before either saves."""
+    from omnikrux.calendar import tasks
+
+    real, gate = tasks.find, asyncio.Barrier(2)
+
+    async def find(session, task_id):
+        task = await real(session, task_id)
+        await gate.wait()
+        return task
+
+    monkeypatch.setattr(tasks, "find", find)
+    return await asyncio.gather(send("One"), send("Two"))
+
+
+async def test_two_saves_of_one_task_at_once_give_one_conflict_not_an_error(cal, monkeypatch):
+    task = await make(cal)
+    url = f"/api/calendar/tasks/{task['id']}"
+
+    def send(title):
+        return cal.client.put(
+            url, json={"title": title, "column": "todo", "version": task["version"]}
+        )
+
+    answers = await two_at_once(cal, monkeypatch, send)
+    assert sorted(a.status_code for a in answers) == [200, 409]
+    loser = next(a for a in answers if a.status_code == 409)
+    assert loser.json()["detail"]["code"] == "task_changed"
+    winner = next(a for a in answers if a.status_code == 200).json()
+    (now,) = (await cal.client.get("/api/calendar/tasks")).json()["tasks"]
+    assert (now["title"], now["version"]) == (winner["title"], task["version"] + 1)
+
+
+async def test_two_moves_of_one_task_at_once_give_one_conflict_not_an_error(cal, monkeypatch):
+    task = await make(cal)
+    url = f"/api/calendar/tasks/{task['id']}/move"
+
+    def send(_):
+        return cal.client.post(url, json={"column": "doing"})
+
+    answers = await two_at_once(cal, monkeypatch, send)
+    assert sorted(a.status_code for a in answers) == [200, 409]
+    loser = next(a for a in answers if a.status_code == 409)
+    assert loser.json()["detail"]["code"] == "task_changed"
+    (now,) = (await cal.client.get("/api/calendar/tasks")).json()["tasks"]
+    assert (now["column"], now["version"]) == ("doing", task["version"] + 1)

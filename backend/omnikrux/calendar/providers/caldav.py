@@ -25,7 +25,7 @@ import copy
 import logging
 import uuid
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from itertools import islice
 from typing import Any
 from urllib.parse import unquote
@@ -295,6 +295,35 @@ def _override_of(cal: icalendar.Calendar, recid: datetime | date) -> icalendar.E
     return None
 
 
+def _shift_series(
+    cal: icalendar.Calendar, master: icalendar.Event, shift: timedelta, zone: tzinfo | None
+) -> None:
+    """Move the overrides and the EXDATE and RDATE of a series by `shift` in wall time in `zone`,
+    so they stay on the moved occurrences. An override that only had its text edited moves its
+    times with it; one with times of its own keeps them."""
+
+    def later(value):
+        if not isinstance(value, datetime):
+            return value
+        wall = _utc(value).astimezone(zone or UTC).replace(tzinfo=None) + shift
+        return wall.replace(tzinfo=zone) if zone else wall
+
+    for comp in cal.walk("VEVENT"):
+        if comp is master or "RECURRENCE-ID" not in comp:
+            continue
+        recid = comp.decoded("RECURRENCE-ID")
+        start, end = comp.decoded("DTSTART"), _end_of(comp)
+        _set(comp, "RECURRENCE-ID", later(recid))
+        if _utc(start) == _utc(recid):
+            _times(comp, later(start), later(end))
+    for name in ("EXDATE", "RDATE"):
+        found = master.get(name)
+        if found:
+            items = found if isinstance(found, list) else [found]
+            _set(master, name, None)
+            master.add(name, [later(d.dt) for item in items for d in item.dts])
+
+
 def _merged(old: icalendar.Calendar, text: str) -> str:
     """`text` is the new content of a stored event. When it holds only changed occurrences, they
     replace those of the stored series and its master stays; otherwise it replaces everything."""
@@ -545,6 +574,7 @@ class CalDavCalendar:
             obj = self._load(client, calendar_id, href)
             cal = obj.icalendar_instance
             master = _master_of(cal)
+            moved = None
             if recid is None or scope == "all":
                 master_start = _utc(master.decoded("DTSTART"))
                 if recid is None and "RRULE" not in master:
@@ -552,9 +582,15 @@ class CalDavCalendar:
                 else:
                     moved = _override_of(cal, recid) if recid is not None else None
                     now_start = _utc(moved.decoded("DTSTART")) if moved is not None else None
-                    start, end = shifted_series(
-                        now_start or recid or master_start, master_start, data
+                    own = master.decoded("DTSTART")
+                    zone = own.tzinfo if isinstance(own, datetime) else None
+                    start, end, shift = shifted_series(
+                        now_start or recid or master_start, master_start, data, zone
                     )
+                    if shift:
+                        _shift_series(cal, master, shift, zone)
+                        if moved is not None:
+                            _times(moved, data.start, data.end)
                 target = master
             else:
                 target = _override_of(cal, recid)
