@@ -156,6 +156,7 @@ def test_sign_in_again_refuses_another_login_name(hub):
     answer = _status(hub, again.json()["sign_in_id"])
     assert answer["status"] == "failed"
     assert "different Nextcloud user" in answer["message"]
+    assert len(cloud.deleted) == 1  # the password made for the wrong user is taken back
     cloud.login_name = "ana"
     ok = _status(hub, hub.post(f"/api/hub/accounts/{first['id']}/reconnect").json()["sign_in_id"])
     assert ok["status"] == "connected" and ok["account"]["id"] == first["id"]

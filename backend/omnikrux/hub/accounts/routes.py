@@ -447,7 +447,11 @@ async def nextcloud_status(sign_in_id: Annotated[str, Field(max_length=100)], re
             return _nc("failed", exc.message)
         if granted is None:
             return _nc("waiting")
+        cancelled = signins.get(sign_in_id) is None  # cancelled or expired while Nextcloud answered
         signins.drop(sign_in_id)  # a grant is used once
+        if cancelled:
+            await _discard_nextcloud(service, waiting.base, granted)
+            return _nc("expired", nextcloud.TIMED_OUT)
     return await _nextcloud_connect(request, waiting, granted)
 
 
@@ -457,14 +461,24 @@ async def nextcloud_cancel(sign_in_id: Annotated[str, Field(max_length=100)], re
     return {"status": "cancelled"}
 
 
+async def _discard_nextcloud(service, base: str, granted) -> None:
+    """A grant we will not keep: take the new app password back off the server (best effort)."""
+    try:
+        await nextcloud.revoke(service.http, base, granted.login_name, granted.app_password)
+    except Exception as exc:  # noqa: BLE001 revoke is best effort, whatever goes wrong
+        log.info("Nextcloud didn't take the revoke (%s)", type(exc).__name__)
+
+
 async def _nextcloud_connect(request: Request, waiting, granted) -> dict[str, Any]:
     service = _service(request)
     base = waiting.base
     if waiting.account_id:
         target = await service.store.get(waiting.account_id)
         if target is None:
+            await _discard_nextcloud(service, base, granted)
             return _nc("failed", "This account isn't connected any more.")
         if (target.server or {}).get("username") != granted.login_name:
+            await _discard_nextcloud(service, base, granted)
             return _nc(
                 "failed",
                 "You signed in as a different Nextcloud user. Sign in again with the account "
@@ -477,6 +491,7 @@ async def _nextcloud_connect(request: Request, waiting, granted) -> dict[str, An
     try:
         await check_caldav(service.http, dav, granted.login_name, granted.app_password)
     except CheckFailed as exc:
+        await _discard_nextcloud(service, base, granted)
         return _nc("failed", exc.message)
     server = {
         "username": granted.login_name,
@@ -485,6 +500,7 @@ async def _nextcloud_connect(request: Request, waiting, granted) -> dict[str, An
         "nextcloud": {"url": base},
     }
     existing = await service.store.find("caldav", address)
+    old_secret = (await service.store.secret(existing.id)) if existing else {}
     record = await audited(
         request,
         "account_reconnect" if existing else "account_connect",
@@ -502,6 +518,17 @@ async def _nextcloud_connect(request: Request, waiting, granted) -> dict[str, An
         )
         raise
     await request.app.state.audit.finish(record, "succeeded")
+    old_base = _nextcloud_of(existing) if existing else None
+    if old_base and old_secret.get("password") and old_secret["password"] != granted.app_password:
+        try:  # the replaced app password would otherwise stay valid on the server
+            await nextcloud.revoke(
+                service.http,
+                old_base,
+                (existing.server or {}).get("username", ""),
+                old_secret["password"],
+            )
+        except Exception as exc:  # noqa: BLE001 revoke is best effort, whatever goes wrong
+            log.info("Nextcloud didn't take the revoke (%s)", type(exc).__name__)
     return _nc("connected", account=service.out(account))
 
 
@@ -583,7 +610,7 @@ async def remove_account(account_id: str, request: Request) -> dict[str, Any]:
             await service.http.post(
                 GOOGLE_REVOKE, data={"token": secret["refresh_token"]}, timeout=FORGET_SECONDS
             )
-        except httpx.HTTPError as exc:
+        except Exception as exc:  # noqa: BLE001 revoke is best effort, whatever goes wrong
             log.info("Google didn't take the revoke (%s)", type(exc).__name__)
 
     async def revoke_nextcloud() -> None:
@@ -594,7 +621,7 @@ async def remove_account(account_id: str, request: Request) -> dict[str, Any]:
             await nextcloud.revoke(
                 service.http, base, (account.server or {}).get("username", ""), secret["password"]
             )
-        except httpx.HTTPError as exc:
+        except Exception as exc:  # noqa: BLE001 revoke is best effort, whatever goes wrong
             log.info("Nextcloud didn't take the revoke (%s)", type(exc).__name__)
 
     answers, *_ = await asyncio.gather(
