@@ -95,7 +95,8 @@ async def test_list_pages_all_namespaces_and_returns_plain_dicts():
     items, rv = await src.list()
     assert items == [pod("a", "5"), pod("b", "6")] and rv == "10"
     assert api.requests == [
-        ("/api/v1/pods", {"limit": 500}),
+        # CA-178: the first page comes from the API server's watch cache, not etcd.
+        ("/api/v1/pods", {"limit": 500, "resourceVersion": "0"}),
         ("/api/v1/pods", {"limit": 500, "continue": "tok"}),
     ]
     assert api.probes == 1
@@ -270,6 +271,7 @@ async def test_expired_continue_token_restarts_the_list():
     items, rv = await src.list()
     assert items == [pod("a", "5"), pod("b", "6")] and rv == "20"
     assert [q.get("continue") for _, q in api.requests] == [None, "tok", None, "tok2"]
+    assert [q.get("resourceVersion") for _, q in api.requests] == ["0", None, "0", None]
 
 
 async def test_list_gives_up_after_repeated_expiry():

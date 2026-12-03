@@ -76,6 +76,8 @@ class KubeResourceSource(ResourceSource):
             params: list[tuple[str, object]] = [("limit", LIST_PAGE_SIZE)]
             if token:
                 params.append(("continue", token))
+            else:  # the first page from the watch cache, not a quorum read from etcd
+                params.append(("resourceVersion", "0"))
             resp = await self._get(params, LIST_REQUEST_TIMEOUT)
             await self._raise_for_status(resp, f"list {self._spec.plural}")
             try:
