@@ -228,4 +228,19 @@ describe("EmailApp", () => {
     expect(await screen.findByText("Subject 1")).toBeTruthy();
     expect(fake.calls.some((c) => c.path === "/messages/actions")).toBe(false);
   });
+
+  it("closes the Folders drawer with Escape and with the scrim, and focus returns to Folders", async () => {
+    installFakeEmailApi({ accounts: [account({ status: { ...ok, updated_at: ago(40) } })] });
+    show();
+    await screen.findByText("Subject 1");
+    const button = screen.getByRole("button", { name: "Folders" });
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Close folders" }));
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
 });

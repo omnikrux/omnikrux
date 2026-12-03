@@ -41,6 +41,14 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const [compose, setCompose] = useState<ComposeInit | null>(null);
   const [snoozing, setSnoozing] = useState<Conversation | null>(null);
   const [drawer, setDrawer] = useState(false);
+  const drawerBtn = useRef<HTMLButtonElement>(null);
+  const closeDrawer = () => { setDrawer(false); drawerBtn.current?.focus(); };
+  useEffect(() => {
+    if (!drawer) return;
+    const onEsc = (e: KeyboardEvent) => { if (e.key === "Escape") { setDrawer(false); drawerBtn.current?.focus(); } };
+    document.addEventListener("keydown", onEsc);
+    return () => document.removeEventListener("keydown", onEsc);
+  }, [drawer]);
   const opened = useRef(Date.now());  // a folder just opened may still be syncing for a few seconds
   useEffect(() => { opened.current = Date.now(); }, [view]);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -197,11 +205,12 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     <div className={s.app} data-testid="email-app" data-pane={selected ? "message" : "list"} data-drawer={drawer || undefined} style={{ "--list": `${listWidth}px` } as CSSProperties}>
       <FolderPane accounts={accounts} view={view} now={now} templates={templatesQ.data?.templates.length ?? 0}
         onView={change} onCompose={newMail} onTemplates={() => onOpenAppSettings?.()} onSettings={() => onOpenSettings("mail-accounts")} />
+      {drawer && <button type="button" className={s.drawerScrim} aria-label="Close folders" tabIndex={-1} onClick={closeDrawer} />}
       <section ref={middle} className={s.middle} aria-label="Mail">
         <AccountAlerts accounts={accounts} now={now} onTry={(id) => { void api.refresh(id).then(refreshAll, (e) => say(problem(e), true)); }} onSettings={() => onOpenSettings("mail-accounts")} />
         {view.kind === "scheduled" ? (
           <div className={s.scheduled}>
-            <button type="button" className={`${s.ghost} ${s.drawerBtn}`} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>Folders</button>
+            <button type="button" ref={drawerBtn} className={`${s.ghost} ${s.drawerBtn}`} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>Folders</button>
             <h2 className={s.heading}>Scheduled</h2>
             {scheduled.isError && <p className={s.error} role="alert">{scheduled.error.message}</p>}
             {scheduled.data?.jobs.length === 0 && <div className={s.empty}><p>Nothing is scheduled.</p></div>}
@@ -218,7 +227,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         ) : (
           <>
             <div className={s.listTitle}>
-              <button type="button" className={`${s.ghost} ${s.drawerBtn}`} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>Folders</button>
+              <button type="button" ref={drawerBtn} className={`${s.ghost} ${s.drawerBtn}`} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>Folders</button>
               <h2>{listTitle}</h2>{unreadTotal > 0 && <small>{unreadTotal} unread</small>}
             </div>
             <div className={s.bar}>
@@ -258,7 +267,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
         ) : <p className={s.empty}>Select a conversation to read it here.</p>}
       </section>
-      <button type="button" className={`${s.primary} ${s.fab}`} onClick={newMail} disabled={accounts.length === 0}>Write</button>
+      {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} onClick={newMail}>Write</button>}
       {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
       {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
         onClose={() => { setCompose(null); refreshAll(); }} onDone={(t) => { setCompose(null); say(t); refreshAll(); }}

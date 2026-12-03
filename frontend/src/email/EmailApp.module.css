@@ -115,7 +115,11 @@
 .templateRow { display: flex; justify-content: space-between; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
 .templateRow:hover { background: var(--okx-hover); }
 .settingsTab { max-width: 640px; }
-.back, .drawerBtn, .fab { display: none; }
+.back, .drawerBtn, .fab, .drawerScrim { display: none; }
+.sectionTitle { margin: 22px 0 12px; font-size: 18px; font-weight: 650; }
+.sectionTitle:first-child { margin-top: 0; }
+.card { padding: 16px 18px; margin-bottom: 14px; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); }
+.card .field:last-child { margin-bottom: 0; }
 .meta { display: flex; align-items: center; gap: 8px; margin: -4px 0 14px; color: var(--okx-text-muted); font-size: 13px; }
 .listTitle { display: flex; align-items: baseline; gap: 10px; padding: 16px 16px 0; }
 .listTitle h2 { margin: 0; font-size: 18px; font-weight: 600; }
@@ -130,16 +134,18 @@
   .folders { display: none; }
   .app[data-drawer] .folders { display: flex; position: absolute; inset: 0 auto 0 0; z-index: 20; width: min(280px, 88%); box-shadow: var(--okx-shadow-lg); }
   .drawerBtn { display: inline-flex; }
+  .app[data-drawer] .drawerScrim { display: block; position: absolute; inset: 0; z-index: 19; border: 0; background: var(--okx-overlay); cursor: default; }
 }
-/* 960 and below: one pane at a time, with Back in the reader. */
-@media (max-width: 960px) {
+/* 820 and below: one pane at a time, with Back in the reader (the mockup has two panes at 1100 and one at 768). */
+@media (max-width: 820px) {
   .app { grid-template-columns: minmax(0, 1fr); }
   .middle, .right { grid-column: 1; }
   .resize { display: none; }
   .app[data-pane="message"] .middle, .app[data-pane="list"] .right { display: none; }
   .back { display: inline-flex; }
   .reading { padding: 0 20px 30px; }
-  .toolbar { margin: 0 -20px; }
+  .toolbar { margin: 0 -20px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .toolbar > * { flex: none; }
   .threadTitle { font-size: 20px; }
   .nav, .tabs button, .ghost, .primary, .toolbar select { min-height: 36px; }
   .link { display: inline-block; min-height: 32px; }
@@ -147,7 +153,7 @@
 /* 720 and below: Write is a floating button, hidden while a message is open (the rail is a bottom bar). */
 @media (max-width: 720px) {
   .fab { display: inline-flex; position: fixed; right: 16px; bottom: 76px; z-index: 10; height: 48px; padding: 0 18px; border-radius: 16px; box-shadow: 0 8px 24px #0006; }
-  .app[data-pane="message"] .fab { display: none; }
+  .app[data-pane="message"] .fab, .app[data-drawer] .fab { display: none; }
   .list { padding-bottom: 80px; }
   .message { border-radius: 14px; }
 }
