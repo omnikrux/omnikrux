@@ -135,6 +135,17 @@ async def test_unreachable_keeps_last_good_with_its_time(cal_two):
     assert titles(again, "acc_m/cal1") == titles(first, "acc_m/cal1") == ["Dentist"]
 
 
+async def test_a_failing_calendar_is_not_asked_again_at_once(cal_two):
+    await cal_two.client.get(RANGE)
+    cal_two.graph.down = True
+    await settle_then_later(cal_two, 200)
+    await cal_two.client.get(RANGE)  # a sync starts and fails
+    await cal_two.app.state.events.settled()
+    assert (await cal_two.client.get(RANGE)).json()["syncing"] is False
+    cal_two.app.state.clock = lambda: NOW + timedelta(seconds=240)
+    assert (await cal_two.client.get(RANGE)).json()["syncing"] is True
+
+
 async def test_expired_sign_in_hides_events(cal_two):
     await cal_two.client.get(RANGE)
     cal_two.hub.accounts[1]["state"] = "sign_in_expired"

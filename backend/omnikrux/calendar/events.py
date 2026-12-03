@@ -134,6 +134,7 @@ class EventsService:
         self._writes: dict[str, int] = {}  # by calendar key, one more for each change made here
         self._forgotten: dict[str, int] = {}  # by account id, one more for each `forget`
         self._syncing: dict[str, asyncio.Task] = {}
+        self._failed_at: dict[str, datetime] = {}  # by account id, when its last sync failed
 
     def provider(self, account: dict) -> Provider:
         return provider_for(account, self.accounts, self._http, self._endpoints)
@@ -155,6 +156,7 @@ class EventsService:
         for key in gone:
             del self._chunks[key]
         self._known.pop(account_id, None)
+        self._failed_at.pop(account_id, None)
         for key in [k for k in self._failed if k.split("/", 1)[0] == account_id]:
             del self._failed[key]
         self._forgotten[account_id] = self._forgotten.get(account_id, 0) + 1
@@ -337,6 +339,11 @@ class EventsService:
                 log.exception("calendar sync failed")
                 self._failed[aid] = ("unreachable", "Could not reach the calendar.")
             finally:
+                failed = any(k == aid or k.startswith(f"{aid}/") for k in self._failed)
+                if failed:
+                    self._failed_at[aid] = self._clock()
+                else:
+                    self._failed_at.pop(aid, None)
                 if self._syncing.get(aid) is task:
                     del self._syncing[aid]
 
@@ -355,7 +362,7 @@ class EventsService:
             kept = [self._chunks.get((aid, info.id, month)) for month in months]
             have = [chunk for chunk in kept if chunk is not None]
             due = due or len(have) < len(kept) or any(chunk.at < old for chunk in have)
-            state, message = self._failed.get(key) or self._failed.get(aid) or ("ok", None)
+            state, message = self._failed.get(aid) or self._failed.get(key) or ("ok", None)
             at = min((chunk.at for chunk in have), default=None)
             calendars.append(self._calendar_out(account, info, state, message, at))
             if state not in ("ok", "unreachable"):
@@ -378,13 +385,18 @@ class EventsService:
         if "calendar" in (account.get("missing") or []):
             return self._problem(account, "need_missing", NEED_MISSING)
         months = months_of(start, end)
-        if not self._complete(aid, months):
-            await self._refresh(account, months)
+        for attempt in range(2):  # a change made here meanwhile can leave a refresh keeping nothing
+            if self._complete(aid, months) or (attempt and aid in self._failed):
+                break
+            self._sync(account, months)  # or join the one running: one reader per account
+            await asyncio.wait([self._syncing[aid]])
         if aid not in self._known:  # it has never answered
             state, message = self._failed.get(aid) or ("unreachable", f"Could not reach {name}.")
             return self._problem(account, state, message)
         calendars, events, due = self._served(account, months, start, end)
-        if due or not self._complete(aid, around(months)):
+        failed_at = self._failed_at.get(aid)
+        resting = failed_at is not None and self._clock() - failed_at < FRESH
+        if (due or not self._complete(aid, around(months))) and not resting:
             self._sync(account, around(months))
         return calendars, events
 
