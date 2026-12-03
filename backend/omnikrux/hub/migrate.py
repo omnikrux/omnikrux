@@ -18,7 +18,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import create_engine
 
-from omnikrux.db import HUB_CHAIN, MIGRATIONS_DIR, upgrade_chain
+from omnikrux.db import HUB_CHAIN, MIGRATIONS_DIR, MONITORING_CHAIN, upgrade_chain
 
 DB_NAME = "omnikrux.db"
 KEY_NAME = "secret.key"
@@ -137,6 +137,7 @@ def migrate(old: Path, hub: Path, monitoring: Path) -> str:
                 "alembic_version_monitoring",
                 MONITORING_BASELINE,
             )
+            _upgrade(monitoring_db, MONITORING_CHAIN)
             for folder in (hub, monitoring):
                 key_file = folder / f".{KEY_NAME}.migrating"
                 key_file.write_bytes(key)
