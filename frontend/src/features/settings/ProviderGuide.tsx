@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { putOauthClient, words, type OauthClient, type Provider } from "./api/hubAccounts";
+import { putOauthClient, words, type OauthClient } from "./api/hubAccounts";
 import s from "./HubSettings.module.css";
 
 const NAME = { microsoft: "Microsoft", google: "Google" } as const;

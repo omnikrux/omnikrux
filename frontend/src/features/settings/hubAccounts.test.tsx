@@ -14,7 +14,7 @@ const client = (provider: "microsoft" | "google", over: Partial<OauthClient> = {
   ({ provider, client_id: null, secret_set: false, redirect_url: `https://omnikrux.example.org/api/hub/accounts/oauth/${provider}/callback`, ...over });
 const account = (over: Partial<Account> = {}): Account => ({
   id: "acc_1", provider: "microsoft", address: "anna@contoso.example", name: "Microsoft 365", state: "connected",
-  needs: ["mail.read", "mail.send"], missing: [], used_by: [{ id: "email", title: "Email" }], last_used_at: null, last_error: null, server: null, ...over,
+  needs: ["mail.read", "mail.send"], missing: [], used_by: [{ id: "email", title: "Email" }], last_used_at: null, last_error: null, server: null, signin: "microsoft", ...over,
 });
 const list = (accounts: Account[], clients = [client("microsoft"), client("google")]) => ({
   "GET /accounts": { accounts }, "GET /oauth-clients": clients,

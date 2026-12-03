@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.resto
 const wrap = (ui: React.ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
 const client = (provider: "microsoft" | "google"): OauthClient => ({ provider, client_id: null, secret_set: false, redirect_url: `https://omnikrux.example.org/api/hub/accounts/oauth/${provider}/callback` });
 const account = (over: Partial<Account> = {}): Account => ({
-  id: "acc_1", provider: "caldav", address: "anna@cloud.example.org", name: "Nextcloud", state: "connected", needs: ["calendar.read"], missing: [],
+  id: "acc_1", provider: "caldav", address: "anna@cloud.example.org", name: "Nextcloud", state: "connected", needs: ["calendar"], missing: [],
   used_by: [], last_used_at: null, last_error: null, server: null, signin: "nextcloud", ...over,
 });
 const base = (accounts: Account[]) => ({ "GET /accounts": { accounts }, "GET /oauth-clients": [client("microsoft"), client("google")] });
