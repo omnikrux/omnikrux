@@ -311,7 +311,12 @@ async def change_checklist(
 ) -> dict:
     row = await find(session, checklist_id)
     day = today(request.app.state.clock(), await get_zone(session))
+    before = {k: v for k, v in schedule_of(row).items() if k != "start_on"}
     fill(row, body)
+    if {k: v for k, v in schedule_of(row).items() if k != "start_on"} != before:
+        row.start_on = (
+            day  # a new cycle counts from today, so it never makes a task for a past date
+        )
 
     async def work() -> dict:
         await session.flush()

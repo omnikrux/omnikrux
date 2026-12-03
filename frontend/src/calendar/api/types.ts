@@ -12,7 +12,7 @@ export interface EventOut {
 export interface EventsOut { calendars: CalendarOut[]; events: EventOut[] }
 export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
 export type Scope = "this" | "all";
-export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null }
+export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null; keep_text?: boolean }
 
 export type Column = "todo" | "doing" | "waiting" | "done";
 export interface Step { text: string; done: boolean }

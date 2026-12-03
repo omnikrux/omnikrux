@@ -132,12 +132,14 @@ class GoogleCalendar:
         return parse_event(raw) if raw and raw.get("status") != "cancelled" else None
 
     def _body(self, data: EventIn) -> dict:
-        return {
-            "summary": data.title,
-            "description": data.description or "",
+        body: dict = {
             "start": _edge(data.start, data.all_day),
             "end": _edge(data.end, data.all_day),
         }
+        if not data.keep_text:
+            body["summary"] = data.title
+            body["description"] = data.description or ""
+        return body
 
     async def create(self, calendar_id: str, data: EventIn) -> Event:
         body = self._body(data)

@@ -67,6 +67,8 @@ class EventIn(BaseModel):
     all_day: bool
     description: str | None = Field(default=None, max_length=20_000)
     repeat: Literal["daily", "weekly", "monthly", "yearly"] | None = None
+    # A move or resize writes the times only: the title and body in the browser may be stale or partial.
+    keep_text: bool = False
 
     @field_validator("start", "end", mode="before")
     @classmethod

@@ -139,8 +139,9 @@ def _set(comp: icalendar.Event, name: str, value: Any) -> None:
 
 
 def _fill(comp: icalendar.Event, data: EventIn, start, end) -> None:
-    _set(comp, "SUMMARY", data.title)
-    _set(comp, "DESCRIPTION", data.description or None)
+    if not data.keep_text:
+        _set(comp, "SUMMARY", data.title)
+        _set(comp, "DESCRIPTION", data.description or None)
     _set(comp, "DTSTART", _utc(start))
     _set(comp, "DURATION", None)
     _set(comp, "DTEND", _utc(end))
@@ -250,6 +251,12 @@ class CalDavCalendar:
                 if recid is None:
                     obj = self._load(client, calendar_id, href)
                     return _event_of(href, _master_of(obj.icalendar_instance))
+                # A moved occurrence is no longer at its original time: its own override has the times.
+                override = _override_of(
+                    self._load(client, calendar_id, href).icalendar_instance, recid
+                )
+                if override is not None:
+                    return _event_of(href, override)
                 moment = (
                     recid
                     if isinstance(recid, datetime)

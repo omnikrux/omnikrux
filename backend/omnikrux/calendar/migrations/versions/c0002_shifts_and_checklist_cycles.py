@@ -35,7 +35,7 @@ def _handover(day: date, zone: ZoneInfo) -> datetime:
 def upgrade() -> None:
     conn = op.get_bind()
     op.execute(
-        """CREATE TABLE calendar_shifts (
+        """CREATE TABLE IF NOT EXISTS calendar_shifts (
     id VARCHAR NOT NULL,
     name VARCHAR NOT NULL,
     starts_at DATETIME NOT NULL,
@@ -46,9 +46,18 @@ def upgrade() -> None:
     )
     zone = _zone(conn)
     added = datetime.now(UTC).replace(tzinfo=None)
-    for week_start, name in conn.execute(
-        sa.text("SELECT week_start, name FROM calendar_oncall ORDER BY week_start")
-    ).all():
+    # A run that failed half way left some of this done: each step checks first, so a rerun finishes it.
+    tables = set(sa.inspect(conn).get_table_names())
+    weeks = (
+        conn.execute(
+            sa.text("SELECT week_start, name FROM calendar_oncall ORDER BY week_start")
+        ).all()
+        if "calendar_oncall" in tables
+        else []
+    )
+    if weeks:
+        conn.execute(sa.text("DELETE FROM calendar_shifts"))
+    for week_start, name in weeks:
         monday = date.fromisoformat(str(week_start)[:10])
         conn.execute(
             sa.text(
@@ -63,10 +72,15 @@ def upgrade() -> None:
                 "added": added,
             },
         )
-    op.execute("DROP TABLE calendar_oncall")
-    op.execute("ALTER TABLE calendar_checklists ADD COLUMN every_n INTEGER NOT NULL DEFAULT 1")
-    op.execute("ALTER TABLE calendar_checklists ADD COLUMN every_unit VARCHAR")
-    op.execute("ALTER TABLE calendar_checklists ADD COLUMN weekdays JSON")
+    op.execute("DROP TABLE IF EXISTS calendar_oncall")
+    have = {c["name"] for c in sa.inspect(conn).get_columns("calendar_checklists")}
+    for name, ddl in (
+        ("every_n", "INTEGER NOT NULL DEFAULT 1"),
+        ("every_unit", "VARCHAR"),
+        ("weekdays", "JSON"),
+    ):
+        if name not in have:
+            op.execute(f"ALTER TABLE calendar_checklists ADD COLUMN {name} {ddl}")
 
 
 def downgrade() -> None:

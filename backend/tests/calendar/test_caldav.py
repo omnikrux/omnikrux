@@ -179,3 +179,18 @@ async def test_unreachable_server_is_plain(cal):
     with pytest.raises(ProviderError) as err:
         await CalDavCalendar("acc_x", cal.app.state.accounts).calendars()
     assert err.value.code == "unreachable"
+
+
+async def test_moved_occurrence_can_be_found_and_moved_again(dav):
+    second = [e for e in await week(dav) if e.title == "Standup"][1]
+    await dav.provider.update(dav.ops, second.id, timed(1, 11, "Standup"), "this")
+    found = await dav.provider.get_event(dav.ops, second.id)
+    assert found is not None and found.start == datetime(2026, 12, 1, 11, 30, tzinfo=UTC)
+
+
+async def test_keep_text_moves_without_touching_title(dav):
+    second = [e for e in await week(dav) if e.title == "Standup"][1]
+    data = timed(1, 11, "Stale title").model_copy(update={"keep_text": True})
+    await dav.provider.update(dav.ops, second.id, data, "this")
+    moved = await dav.provider.get_event(dav.ops, second.id)
+    assert moved is not None and moved.title == "Standup"

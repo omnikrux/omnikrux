@@ -120,6 +120,12 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const [notice, setNotice] = useState<{ text: string; tone?: "bad"; undo?: () => void } | null>(null);
   const [pick, setPick] = useState<{ event: EventOut; days: number; minutes: number; resize: boolean } | null>(null);
   const writing = useRef(false);
+  // A move notice is only worth an Undo for a while: later the event may have changed again.
+  useEffect(() => {
+    if (!notice?.undo) return;
+    const id = window.setTimeout(() => setNotice(null), 15_000);
+    return () => window.clearTimeout(id);
+  }, [notice]);
   const [panel, setPanel] = useState<{ event: EventOut | null; slot?: { day: string; time: string } } | null>(null);
   const [winPanel, setWinPanel] = useState<{ window: WindowOut | null; kind: "maintenance" | "freeze" } | null>(null);
   const [taskPanel, setTaskPanel] = useState<{ task: TaskOut | null; column: Column } | null>(null);
@@ -162,26 +168,27 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const overdue = (tasks.data?.tasks ?? []).filter(t => t.column !== "done" && t.due_date !== null && t.due_date < today).length;
 
   // One write at a time: a second move would carry times the first has just changed.
-  const write = async (e: EventOut, scope: Scope, next: { start: string; end: string }, seen: { start: string; end: string }, back?: { start: string; end: string }) => {
+  const write = async (e: EventOut, scope: Scope, next: { start: string; end: string }, seen: { start: string; end: string }, back?: { start: string; end: string }, undoing = false) => {
     if (writing.current) return;
     writing.current = true;
     const at = e.calendar.indexOf("/");
     try {
-      await editEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), e.id, { title: e.title, all_day: e.all_day, start: next.start, end: next.end, description: e.description, repeat: null }, scope, seen);
-      setNotice({ text: back ? `Moved "${e.title}".` : `Put "${e.title}" back.`, undo: back ? () => void write(e, scope, back, next) : undefined });
+      await editEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), e.id, { title: e.title, all_day: e.all_day, start: next.start, end: next.end, description: e.description, repeat: null, keep_text: true }, scope, seen);
+      setNotice({ text: undoing ? `Put "${e.title}" back.` : `Moved "${e.title}".`, undo: back ? () => void write(e, scope, back, next, undefined, true) : undefined });
     } catch (err) {
       // A conflict or any other refusal: nothing was written, so show what the calendar really has.
       setNotice({ text: failure(err), tone: "bad" });
     } finally {
+      // Wait for the fresh list, so a second move starts from the times the calendar now has.
+      await refresh();
       writing.current = false;
-      void refresh();
     }
   };
   const shift = (e: EventOut, days: number, minutes: number, resize: boolean, scope?: Scope) => {
     if (writing.current) return;
     if (e.series_id && !scope) return setPick({ event: e, days, minutes, resize });
     const seen = { start: e.start, end: e.end };
-    void write(e, scope ?? "this", shiftedTimes(e, days, minutes, resize, zone), seen, seen);
+    void write(e, scope ?? "this", shiftedTimes(e, days, minutes, resize, zone), seen, scope === "all" ? undefined : seen);
   };
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
   const data: ViewData = {
@@ -294,9 +301,9 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       )}
       {pick && (
         <div className={styles.notice} role="alertdialog" aria-label="Which events?">
-          <span>Move only this event, or all events in the series?</span>
+          <span>{pick.days === 0 ? "Move only this event, or all events in the series?" : "Moving to another day applies to this event only."}</span>
           <button type="button" className={styles.btn} onClick={() => { const p = pick; setPick(null); shift(p.event, p.days, p.minutes, p.resize, "this"); }}>This event</button>
-          <button type="button" className={styles.btn} onClick={() => { const p = pick; setPick(null); shift(p.event, p.days, p.minutes, p.resize, "all"); }}>All events</button>
+          {pick.days === 0 && <button type="button" className={styles.btn} onClick={() => { const p = pick; setPick(null); shift(p.event, p.days, p.minutes, p.resize, "all"); }}>All events</button>}
           <button type="button" className={styles.btn} autoFocus onClick={() => setPick(null)}>Cancel</button>
         </div>
       )}

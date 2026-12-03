@@ -95,7 +95,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                   const lift = moving && !moving.resize ? `translate(${moving.days * moving.width}px, ${(moving.minutes / 60) * HOUR}px)` : undefined;
                   const movable = !!b.event && !!d.onShift && d.writable[b.event.calendar] === true;
                   return (
-                    <div key={`${b.event?.key ?? b.w?.id}-${b.part.top}`} className={styles.lane} data-dragging={moving ? true : undefined}
+                    <div key={b.event?.key ?? b.w?.id} className={styles.lane} data-dragging={moving ? true : undefined}
                       style={{ top: (b.part.top / 60) * HOUR, height, "--lines": Math.max(1, Math.floor((height - 6) / LINE)), transform: lift, left: `calc(${(lanes[k].lane / lanes[k].lanes) * 100}% + 2px)`, width: `calc(${100 / lanes[k].lanes}% - 4px)` } as CSSProperties}
                       onPointerDown={b.event ? e => down(e, b.event!, i, false) : undefined} onPointerMove={b.event ? move : undefined} onPointerUp={b.event ? up : undefined} onPointerCancel={b.event ? cancel : undefined}
                       onClickCapture={e => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); } }}>
