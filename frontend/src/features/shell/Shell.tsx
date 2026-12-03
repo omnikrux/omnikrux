@@ -4,7 +4,7 @@ import { clusterLifecycle } from "../../api/clusterLifecycle";
 import { useClusters } from "../../api/useClusters";
 import { failure } from "../../api/http";
 import { useKinds } from "../../api/useKinds";
-import { ActionsProvider } from "../actions/ActionDialog";
+import { ActionsProvider } from "../actions/ActionsProvider";
 import { ViewBoundary } from "./lazyView";
 import { focusTableRow } from "../chrome/pageKeys";
 import { useKeyboardZone } from "../chrome/useKeyboardZone";

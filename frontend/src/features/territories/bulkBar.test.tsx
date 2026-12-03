@@ -9,7 +9,7 @@ import type { Plan, PlanRequest, ResourceRow } from "../../api/types";
 import type { Territory } from "./model";
 import { PODS } from "../../test/kinds";
 import { Table } from "../../test/table";
-import { ActionsProvider } from "../actions/ActionDialog";
+import { ActionsProvider } from "../actions/ActionsProvider";
 
 const VERBS = ["get", "list", "watch", "update", "patch", "delete"];
 

@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { Cluster, ForwardOut, ResourceRow } from "../../api/types";
 import { container, describeBody, resourceDescribe } from "../../test/describe";
-import { ActionsProvider } from "../actions/ActionDialog";
+import { ActionsProvider } from "../actions/ActionsProvider";
 import { Inspector } from "../inspector/Inspector";
 import { ForwardsMenu } from "./ForwardsMenu";
 

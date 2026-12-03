@@ -2,7 +2,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ActionsProvider } from "../actions/ActionDialog";
+import { ActionsProvider } from "../actions/ActionsProvider";
 import { ProviderBadge } from "./ProviderBadge";
 import { ClusterBand } from "./ClusterBand";
 import { ResourceRowView } from "./ResourceRowView";

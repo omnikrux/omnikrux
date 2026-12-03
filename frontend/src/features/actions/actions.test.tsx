@@ -12,7 +12,8 @@ import { AllShortcuts } from "../chrome/ShortcutBar";
 import { Table } from "../../test/table";
 import type { RowRequest } from "../territories/TerritoryTable";
 import { Inspector } from "../inspector/Inspector";
-import { ActionDialog, ActionsProvider, reviewFocus } from "./ActionDialog";
+import { ActionDialog, reviewFocus } from "./ActionDialog";
+import { ActionsProvider } from "./ActionsProvider";
 import { DrainProgress } from "./DrainProgress";
 import { loadCodeMirror, type EditorKeys } from "./lazyCodeMirror";
 
