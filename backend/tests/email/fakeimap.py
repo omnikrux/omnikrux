@@ -114,6 +114,7 @@ class FakeImap:
         # its logins refused with the same words as a wrong password
         self.yahoo = False
         self.refuse = 0  # how many of the next good logins are refused
+        self.quiet = False  # Yahoo: nothing is pushed during IDLE, a new SELECT shows new mail
         self.logins = 0
         self.commands: list[str] = []
         self._writers: list = []
@@ -127,7 +128,7 @@ class FakeImap:
         box.next_uid += 1
         box.msgs[uid] = [raw or mail(), set(flags)]
         for name, queue in self._idlers:
-            if name == folder:
+            if name == folder and not self.quiet:
                 queue.put_nowait(f"* {len(box.msgs)} EXISTS")
         return uid
 

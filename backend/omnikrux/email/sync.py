@@ -1,33 +1,46 @@
-"""Keeps the header cache fresh: one pass per account every minute, IDLE on the open folder.
+"""Keeps the header cache fresh: one pass per account every minute, and IDLE on the open folder
+(the inbox unless another is open) for every IMAP account, so new mail shows within seconds.
 
 One account never waits for another: each pass is its own task with its own time limit."""
 
 import asyncio
 import json
+import logging
+import time
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 import aiohttp
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from omnikrux.email import cache
 from omnikrux.email.accounts import AccountProblem, HubAccounts
 from omnikrux.email.mail import update_cache
 from omnikrux.email.models import FolderRow, HeaderRow, SyncRow, utc
-from omnikrux.email.providers import Endpoints, Folder, ProviderError, provider_for
-from omnikrux.email.providers.imap import LoginGate, server_name
+from omnikrux.email.providers import Endpoints, Folder, Header, ProviderError, provider_for
+from omnikrux.email.providers.imap import LoginGate, header_from, server_name
 
 PASS_LIMIT = 120.0
 PAGES = 20
 BODIES_MAX = 64 * 2**20  # bytes of whole messages kept in memory, all accounts together
 BODY_MAX = 5 * 2**20  # a bigger message is not kept
 PREFETCH = 20  # newest inbox messages read ahead after each pass
-SYNCED_ROLES = ("inbox", "drafts", "snoozed")
+SYNCED_ROLES = ("inbox", "drafts", "snoozed", "sent")
 NOT_GRANTED = "Sign in again in Settings to let Email read mail from this account."
 PROVIDER_DOWN = "The mail server could not be reached."
+# A dropped connection is retried at once, then after these waits; the problem shows only when
+# no pass has worked for GRACE seconds, so a short network drop never reaches the screen.
+BACKOFF = (0.0, 2.0, 5.0, 15.0, 30.0, 60.0)
+GRACE = 120.0
+PASSING = ("provider_unreachable", "hub_unreachable")
+POLL = 15.0  # the watch waits this long for folders or a refused login before trying again
+STEADY = 60.0  # an IDLE connection that lasted this long starts its retries from the first wait
+PENDING = "omnikrux-sent:"  # a sent mail shown until the provider's own Sent copy is synced
+log = logging.getLogger(__name__)
 
 
 class Forgotten(Exception):
@@ -49,6 +62,10 @@ class _Track:
     problem: dict | None = None
     phase: str = "waiting"
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    failing_since: datetime | None = None
+    fails: int = 0
+    again: bool = False  # a refresh came while a pass ran: run one more after it
+    retry: asyncio.Task | None = None
 
 
 def problem_of(error: Exception) -> dict:
@@ -112,7 +129,10 @@ class Sync:
         self._generation: dict[str, int] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._idle: dict[str, asyncio.Task] = {}
-        self._open: dict[str, str] = {}
+        self._open: dict[str, str | None] = {}  # None: the inbox
+        # local changes per (account, message): how many run now, and when the last one ended
+        self._busy: dict[tuple[str, str], int] = {}
+        self._ended: dict[tuple[str, str], float] = {}
         self._background: set[asyncio.Task] = set()
         self._loop: asyncio.Task | None = None
         # IMAP accounts keep one signed-in connection per lane ("user" for what a person
@@ -131,6 +151,9 @@ class Sync:
             )
             for account_id, last_ok in rows:
                 self._track(account_id).updated_at = utc(last_ok)
+        async with self.sessions() as session, session.begin():
+            # their bodies were only in memory
+            await session.execute(delete(HeaderRow).where(HeaderRow.message_id.like(f"{PENDING}%")))
         self._loop = asyncio.create_task(self._run())
 
     async def close(self) -> None:
@@ -188,6 +211,13 @@ class Sync:
         track = self._track(account_id)
         waited = (self.now() - (track.updated_at or track.since)).total_seconds()
         problem = track.problem
+        if (
+            problem
+            and problem["code"] in PASSING
+            and track.failing_since
+            and (self.now() - track.failing_since).total_seconds() < GRACE
+        ):
+            problem = None  # still retrying
         held = self._gates.get(account_id)
         if problem and problem["code"] == "provider_throttled" and held:
             problem = {**problem, "message": held[1].message()}  # the wait counts down
@@ -215,11 +245,17 @@ class Sync:
             track = self._track(account["id"])
             if "mail.read" in account["missing"] or "mail.read" not in account["needs"]:
                 track.problem = {"code": "need_not_granted", "message": NOT_GRANTED}
-            elif not track.lock.locked():
-                self._spawn(self.sync_account(account["id"]))
+            else:
+                if not track.lock.locked():
+                    self._spawn(self.sync_account(account["id"]))
+                if account["id"] not in self._idle:
+                    self._idle[account["id"]] = self._spawn(self._watch(account["id"]))
 
     def refresh(self, account_id: str) -> None:
-        if not self._track(account_id).lock.locked():
+        track = self._track(account_id)
+        if track.lock.locked():
+            track.again = True  # what changed may have been read already: one more pass
+        else:
             self._spawn(self.sync_account(account_id))
 
     async def sync_account(self, account_id: str) -> None:
@@ -229,29 +265,46 @@ class Sync:
             self._tasks[account_id] = asyncio.current_task()
             track.phase = "syncing"
             try:
-                await asyncio.wait_for(self._pass(account_id, generation), PASS_LIMIT)
-                track.updated_at, track.problem = self.now(), None
+                track.again = True
+                while track.again:
+                    track.again = False
+                    await asyncio.wait_for(self._pass(account_id, generation), PASS_LIMIT)
+                    track.updated_at, track.problem = self.now(), None
+                    track.failing_since, track.fails = None, 0
             except Forgotten:
                 return
             except asyncio.CancelledError:
                 if self._generation.get(account_id, 0) == generation:
                     raise
                 return
-            except TimeoutError:
-                track.problem = {"code": "provider_unreachable", "message": PROVIDER_DOWN}
-            except (AccountProblem, ProviderError) as error:
-                track.problem = problem_of(error)
-                if isinstance(error, ProviderError) and error.code == "throttled":
-                    self._spawn(self._retry(account_id))
+            except (TimeoutError, AccountProblem, ProviderError) as error:
+                self._failed(account_id, track, error)
             finally:
                 self._tasks.pop(account_id, None)
                 if self._generation.get(account_id, 0) == generation:
                     track.phase = "done"
 
-    async def _retry(self, account_id: str) -> None:
-        """Syncs again as soon as the login wait is over, not at the next minute tick."""
-        held = self._gates.get(account_id)
-        await asyncio.sleep((held[1].wait() if held else 0) + 1)
+    def _failed(self, account_id: str, track: _Track, error: Exception) -> None:
+        if isinstance(error, TimeoutError):
+            track.problem = {"code": "provider_unreachable", "message": PROVIDER_DOWN}
+        else:
+            track.problem = problem_of(error)
+        log.info("Email sync failed: %s", track.problem["code"])  # the code only, never mail
+        if track.failing_since is None:
+            track.failing_since = self.now()
+        delay = None
+        if isinstance(error, ProviderError) and error.code == "throttled":
+            held = self._gates.get(account_id)
+            delay = (held[1].wait() if held else 0) + 1
+        elif track.problem["code"] in PASSING:
+            delay = BACKOFF[min(track.fails, len(BACKOFF) - 1)]
+        if delay is not None and (track.retry is None or track.retry.done()):
+            track.retry = self._spawn(self._retry(account_id, delay))
+        track.fails += 1
+
+    async def _retry(self, account_id: str, delay: float) -> None:
+        """Syncs again after `delay`, not at the next minute tick."""
+        await asyncio.sleep(delay)
         if account_id in self._tracks:
             self.refresh(account_id)
 
@@ -320,10 +373,16 @@ class Sync:
             )
             known = {h.message_id: (h.unread, h.flagged) for h in rows}
         for _ in range(PAGES):
+            started = time.monotonic()
             changes = await provider.changes(folder, cursor, known)
             self._alive(account_id, generation)
+            keep = self._changed_since(account_id, started)
             async with self.sessions() as session, session.begin():
-                await cache.apply(session, account_id, folder.folder_id, changes, self.now())
+                await cache.apply(session, account_id, folder.folder_id, changes, self.now(), keep)
+                if folder.role == "sent":
+                    await cache.settle_sent(
+                        session, account_id, folder.folder_id, PENDING, self.now()
+                    )
             cursor = changes.cursor
             if changes.reset:
                 self.bodies.forget(account_id)  # UIDs now name other messages
@@ -372,17 +431,78 @@ class Sync:
     def _held(self, account_id: str) -> list:
         return [p for (a, _), (_, p) in self._pool.items() if a == account_id]
 
+    @contextmanager
+    def local(self, account_id: str, message_ids: list[str]):
+        """Marks a change made here (read, flag) while it runs and just after: a pass that read
+        the server before the change landed keeps the cached state instead of undoing it."""
+        keys = [(account_id, m) for m in message_ids]
+        for key in keys:
+            self._busy[key] = self._busy.get(key, 0) + 1
+        try:
+            yield
+        finally:
+            now = time.monotonic()
+            for key in keys:
+                self._busy[key] -= 1
+                if not self._busy[key]:
+                    del self._busy[key]
+                self._ended[key] = now
+            for key in [k for k, t in self._ended.items() if now - t > PASS_LIMIT]:
+                del self._ended[key]
+
+    def _changed_since(self, account_id: str, started: float) -> set[str]:
+        busy = {m for a, m in self._busy if a == account_id}
+        return busy | {m for (a, m), t in self._ended.items() if a == account_id and t >= started}
+
     def mark_read(self, account_id: str, message_ids: list[str]) -> None:
         """Marks read on the server in the background; the cache says read at once and goes back
         to unread when the server refuses."""
+
+        guard = self.local(account_id, message_ids)
+        guard.__enter__()  # before anything can wait, so no pass slips in between
 
         async def run() -> None:
             try:
                 await self.use(account_id, lambda p: p.set_flags(message_ids, unread=False))
             except (AccountProblem, ProviderError):
                 await update_cache(self.sessions, account_id, message_ids, unread=True)
+            finally:
+                guard.__exit__(None, None, None)
 
         self._spawn(run())
+
+    async def show_sent(
+        self,
+        account_id: str,
+        raw: bytes,
+        filed: tuple[str, Header | None] | None,
+        *,
+        stand_in: str,
+        thread_id: str | None,
+    ) -> None:
+        """Puts a mail that just went out in the cache so it shows at once: the header of the
+        copy filed in Sent, or a stand-in until the provider's own copy is synced."""
+        folder_id, header = filed or (None, None)
+        if header is None:
+            async with self.sessions() as session:
+                folder_id = (
+                    await session.scalars(
+                        select(FolderRow.folder_id).where(
+                            FolderRow.account_id == account_id, FolderRow.role == "sent"
+                        )
+                    )
+                ).first()
+            if folder_id is None:
+                return
+            found = header_from(folder_id, {"UID": "0", "BODY[HEADER]": raw, "FLAGS": ["\\Seen"]})
+            header = replace(
+                found,
+                message_id=PENDING + stand_in,
+                thread_id=thread_id or found.thread_id,
+            )
+        self.bodies.put((account_id, header.message_id), raw)
+        async with self.sessions() as session, session.begin():
+            await cache.put_headers(session, account_id, folder_id, [header])
 
     async def older(self, account_id: str, folder: Folder, before: datetime) -> int:
         headers = await self.use(account_id, lambda p: p.older(folder, before, 50))
@@ -390,36 +510,66 @@ class Sync:
             await cache.put_headers(session, account_id, folder.folder_id, headers)
         return len(headers)
 
-    def open_folder(self, account_id: str, folder_id: str) -> None:
+    def open_folder(self, account_id: str, folder_id: str | None) -> None:
+        """Watches `folder_id` (None: the inbox) for this account from now on."""
         if self._open.get(account_id) == folder_id and account_id in self._idle:
             return
         self._open[account_id] = folder_id
         if (old := self._idle.pop(account_id, None)) is not None:
             old.cancel()
-        self._idle[account_id] = self._spawn(self._watch(account_id, folder_id))
-        self.refresh(account_id)
+        self._idle[account_id] = self._spawn(self._watch(account_id))
+        if folder_id is not None:
+            self.refresh(account_id)
 
-    async def _watch(self, account_id: str, folder_id: str) -> None:
-        # shortcut: a dropped IDLE is not retried until the folder is opened again; the
-        # minute poll still runs. Upgrade when users report slow mail on flaky servers.
-        try:
-            creds = await self.accounts.creds(account_id, "mail.read")
-            if creds.get("provider") != "imap":
-                return
-            async with self.sessions() as session:
-                row = await session.get(FolderRow, (account_id, folder_id))
-            if row is None:
-                return
-            provider = provider_for(creds, self.endpoints, self._http)
-            provider.gate = self._gate(account_id, _key(creds), creds["imap"]["host"])
+    async def _watched(self, account_id: str) -> Folder | None:
+        wanted = self._open.get(account_id)
+        async with self.sessions() as session:
+            query = select(FolderRow).where(FolderRow.account_id == account_id)
+            if wanted is None:
+                query = query.where(FolderRow.role == "inbox")
+            else:
+                query = query.where(FolderRow.folder_id == wanted)
+            row = (await session.scalars(query)).first()
+        return Folder(row.folder_id, row.name, row.role, row.parent) if row else None
+
+    async def _watch(self, account_id: str) -> None:
+        """Watches the open folder (provider.idle); every change it reports starts a pass. A
+        dropped connection is opened again at once, then after the BACKOFF waits."""
+        fails = 0
+        while True:
+            opened = time.monotonic()
             try:
-                folder = Folder(row.folder_id, row.name, row.role, row.parent)
-                async for _ in provider.idle(folder):
-                    self.refresh(account_id)
-            finally:
-                await provider.close()
-        except (AccountProblem, ProviderError):
-            return
+                creds = await self.accounts.creds(account_id, "mail.read")
+                if creds.get("provider") != "imap":
+                    return  # Microsoft and Google accounts sync on the minute tick
+                folder = await self._watched(account_id)
+                if folder is None:  # the first pass has not listed the folders yet
+                    await asyncio.sleep(POLL)
+                    continue
+                provider = provider_for(creds, self.endpoints, self._http)
+                provider.gate = self._gate(account_id, _key(creds), creds["imap"]["host"])
+                try:
+                    if fails:
+                        self.refresh(account_id)  # what arrived while the connection was down
+                    async for _ in provider.idle(folder):
+                        fails = 0
+                        self.refresh(account_id)
+                finally:
+                    await provider.close()
+                await asyncio.sleep(POLL)  # idle() does not end on its own; never spin if it does
+            except (AccountProblem, ProviderError) as error:
+                if time.monotonic() - opened > STEADY:
+                    fails = 0
+                held = self._gates.get(account_id)
+                wait = held[1].wait() if held else 0
+                log.info("Email IDLE dropped: %s", getattr(error, "code", "error"))
+                # a refused password or a login limit: no new logins until a pass works again
+                while (problem := self._track(account_id).problem) and problem[
+                    "code"
+                ] not in PASSING:
+                    await asyncio.sleep(POLL)
+                await asyncio.sleep(max(wait, BACKOFF[min(fails, len(BACKOFF) - 1)]))
+                fails += 1
 
     async def forget(self, account_id: str) -> None:
         self._generation[account_id] = self._generation.get(account_id, 0) + 1

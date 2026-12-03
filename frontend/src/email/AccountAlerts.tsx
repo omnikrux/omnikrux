@@ -49,7 +49,7 @@ export function AccountAlerts({ accounts, now, onTry, onSettings }: {
         if (isDown(a)) return (
           <div key={a.id} className={s.alert} role="alert">
             <strong>Could not reach the server for {a.address}</strong>
-            <span>{a.status.problem?.message ?? "The mail server could not be reached."} Trying again every minute.</span>
+            <span>{a.status.problem?.message ?? "The mail server could not be reached."} Trying again.</span>
           </div>
         );
         if (a.status.problem) return (

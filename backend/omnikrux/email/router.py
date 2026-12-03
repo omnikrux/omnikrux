@@ -28,6 +28,7 @@ from omnikrux.email.models import (
 from omnikrux.email.providers import Folder, ProviderError, Query
 from omnikrux.email.search import parse_query
 from omnikrux.email.send import NoRecipient, send_draft
+from omnikrux.email.sync import PENDING
 from omnikrux.mailsend import MailSendError
 
 router = APIRouter(prefix="/api/email")
@@ -208,6 +209,9 @@ async def conversations(
     if before is not None and before.tzinfo is None:
         before = before.replace(tzinfo=UTC)
     visible, rows = await visible_rows(request, view, account, folder, filter)
+    if not folder:
+        for account_id in visible:  # new mail in the inbox shows within seconds
+            state.sync.open_folder(account_id, None)
     page, more = page_of(group(rows), before)
     if (
         before is not None
@@ -332,7 +336,15 @@ async def thread(
                 .order_by(HeaderRow.sent_at)
             )
         ).all()
-    cached = list(dict.fromkeys(r.message_id for r in rows))
+    # a sent mail's stand-in has its body only in memory, until a restart
+    cached = list(
+        dict.fromkeys(
+            r.message_id
+            for r in rows
+            if not r.message_id.startswith(PENDING)
+            or state.sync.bodies.get((account_id, r.message_id))
+        )
+    )
     message_ids = cached or [i for i in (ids or "").split(",") if i]
     if not message_ids:
         raise fail(404, "not_found", "That conversation is no longer here.")
@@ -416,7 +428,7 @@ FLAGS = {
 @router.post("/messages/actions")
 async def actions(body: ActionIn, request: Request) -> dict:
     state = request.app.state
-    ids = list(dict.fromkeys(body.message_ids))
+    ids = [i for i in dict.fromkeys(body.message_ids) if not i.startswith(PENDING)]
     if not ids:
         return {"done": 0}
     address = await address_of(request, body.account_id)
@@ -463,7 +475,8 @@ async def actions(body: ActionIn, request: Request) -> dict:
             await provider.move(ids, Folder(target.folder_id, target.name, target.role, None))
 
     try:
-        await state.sync.use(body.account_id, work)
+        with state.sync.local(body.account_id, ids):
+            await state.sync.use(body.account_id, work)
     except BaseException as error:
         if record is not None:
             await audit.finish(request, record, False, getattr(error, "message", None))
@@ -534,13 +547,18 @@ async def delete_draft(account_id: str, draft_id: str, request: Request) -> Resp
 class SendIn(BaseModel):
     account_id: str
     draft_id: str
+    thread_id: str | None = Field(None, max_length=1000)  # the conversation a reply answers
 
 
 @router.post("/send", status_code=204)
 async def send(body: SendIn, request: Request) -> Response:
     try:
         kept = await send_draft(
-            request.app.state, body.account_id, body.draft_id, actor=actor_of(request)
+            request.app.state,
+            body.account_id,
+            body.draft_id,
+            actor=actor_of(request),
+            thread_id=body.thread_id,
         )
     except NoRecipient:
         raise fail(422, "no_recipient", "Add at least one recipient before sending.") from None

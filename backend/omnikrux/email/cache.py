@@ -1,6 +1,6 @@
 """The header cache: what a provider last told us about each folder, nothing else."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,8 +45,14 @@ def fields(folder: Folder) -> dict:
 
 
 async def put_headers(
-    session: AsyncSession, account_id: str, folder_id: str, headers: list[Header]
+    session: AsyncSession,
+    account_id: str,
+    folder_id: str,
+    headers: list[Header],
+    keep: set[str] = frozenset(),
 ) -> None:
+    """`keep`: messages changed here since the provider was read, whose read and flag state in
+    the cache is newer than the header's."""
     for header in headers:
         values = {
             "thread_id": header.thread_id,
@@ -74,11 +80,17 @@ async def put_headers(
             )
         else:  # back_at stays: a snoozed mail that came back keeps its place on top
             for key, value in values.items():
-                setattr(row, key, value)
+                if not (header.message_id in keep and key in ("unread", "flagged")):
+                    setattr(row, key, value)
 
 
 async def apply(
-    session: AsyncSession, account_id: str, folder_id: str, changes: Changes, now: datetime
+    session: AsyncSession,
+    account_id: str,
+    folder_id: str,
+    changes: Changes,
+    now: datetime,
+    keep: set[str] = frozenset(),
 ) -> None:
     if changes.reset:
         await session.execute(
@@ -94,12 +106,40 @@ async def apply(
                 HeaderRow.message_id.in_(changes.removed),
             )
         )
-    await put_headers(session, account_id, folder_id, changes.upserts)
+    await put_headers(session, account_id, folder_id, changes.upserts, keep)
     row = await session.get(SyncRow, (account_id, folder_id))
     if row is None:
         row = SyncRow(account_id=account_id, folder_id=folder_id)
         session.add(row)
     row.cursor, row.last_ok_at = changes.cursor, now
+
+
+SENT_MATCH = timedelta(minutes=10)
+
+
+async def settle_sent(
+    session: AsyncSession, account_id: str, folder_id: str, prefix: str, now: datetime
+) -> None:
+    """Drops the stand-ins of sent mails once the provider's own copy is in the Sent folder
+    (same subject, sent within minutes), or after SENT_MATCH when it never shows."""
+    rows = (
+        await session.scalars(
+            select(HeaderRow).where(
+                HeaderRow.account_id == account_id, HeaderRow.folder_id == folder_id
+            )
+        )
+    ).all()
+    real = [r for r in rows if not r.message_id.startswith(prefix)]
+    for row in rows:
+        if not row.message_id.startswith(prefix):
+            continue
+        when = row.sent_at.replace(tzinfo=UTC)
+        arrived = any(
+            r.subject == row.subject and abs(r.sent_at.replace(tzinfo=UTC) - when) < SENT_MATCH
+            for r in real
+        )
+        if arrived or now - when > SENT_MATCH:
+            await session.delete(row)
 
 
 async def forget(session: AsyncSession, account_id: str) -> None:

@@ -54,6 +54,10 @@ NAMES = {
 WAITS = (30.0, 60.0, 120.0, 300.0)
 TRUSTED_STRIKES = 3
 CHECK_AFTER = 60.0  # a connection quiet this long gets a NOOP before it is used again
+CHECK_TIMEOUT = 5.0  # a dead connection must not hold a click for the full command timeout
+# Yahoo pushes nothing during IDLE (its EXISTS stops at 10000) and shows an open session new
+# mail only on a new SELECT, so the watch idles in short cycles and SELECTs after each one
+WATCH = 5.0
 BUSY_NAMES = {"yahoo": "Yahoo", "aol": "AOL"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -259,7 +263,7 @@ class ImapProvider:
                 await self._reset()
             if self._conn is not None and time.monotonic() - self._conn.used > CHECK_AFTER:
                 try:  # a kept connection the server may have dropped while it sat unused
-                    await self._conn.run("NOOP")
+                    await self._conn.run("NOOP", timeout=CHECK_TIMEOUT)
                 except ImapError:
                     await self._reset()
             try:
@@ -484,35 +488,39 @@ class ImapProvider:
             await conn.run("CREATE", quote("Snoozed"))
         return Folder("Snoozed", "Snoozed", "snoozed")
 
-    async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str:
-        drafts = await self._role("drafts")
+    async def _append(self, folder: Folder, flags: str, message: EmailMessage) -> int:
+        """Files a message in `folder` and returns its UID."""
         if not message["Message-ID"]:
             message["Message-ID"] = make_msgid()
         data = message.as_bytes(policy=email.policy.SMTP)
         async with self._locked() as conn:
-            _, note = await conn.run(
-                "APPEND", quote(drafts.folder_id), "(\\Draft \\Seen)", Literal(data)
-            )
+            _, note = await conn.run("APPEND", quote(folder.folder_id), flags, Literal(data))
             found = re.search(r"APPENDUID \d+ (\d+)", note)
             if found:
-                uid = int(found.group(1))
-            else:
-                await self._select(conn, drafts.folder_id)
-                wanted = quote(message["Message-ID"])
-                matches = await self._search(conn, "HEADER", "Message-ID", wanted)
-                if not matches:
-                    raise ProviderError("rejected")
-                uid = matches[-1]
+                return int(found.group(1))
+            await self._select(conn, folder.folder_id)
+            wanted = quote(message["Message-ID"])
+            matches = await self._search(conn, "HEADER", "Message-ID", wanted)
+            if not matches:
+                raise ProviderError("rejected")
+            return matches[-1]
+
+    async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str:
+        drafts = await self._role("drafts")
+        uid = await self._append(drafts, "(\\Draft \\Seen)", message)
         if replace_id:
             await self.delete_forever([replace_id])
         return f"{drafts.folder_id}|{uid}"
 
-    async def save_sent(self, message: EmailMessage) -> None:
-        """Files the copy of a mail sent over SMTP, which an IMAP server does not do itself."""
+    async def save_sent(self, message: EmailMessage) -> tuple[str, Header | None]:
+        """Files the copy of a mail sent over SMTP, which an IMAP server does not do itself.
+        Returns the Sent folder and the copy's header, so it shows without waiting for a sync."""
         sent = await self._role("sent")
-        data = message.as_bytes(policy=email.policy.SMTP)
+        uid = await self._append(sent, "(\\Seen)", message)
         async with self._locked() as conn:
-            await conn.run("APPEND", quote(sent.folder_id), "(\\Seen)", Literal(data))
+            await self._enter(conn, sent.folder_id)
+            found = await self._headers(conn, sent.folder_id, [uid])
+        return sent.folder_id, found[0] if found else None
 
     async def _own_draft(self, draft_id: str) -> None:
         # a draft id is only ever a message in the Drafts folder, never any other mail
@@ -536,11 +544,16 @@ class ImapProvider:
         except ImapError:
             raise ProviderError("unreachable") from None
         try:
-            if "IDLE" not in conn.caps:
-                return
-            await self._select(conn, folder.folder_id)
+            last = await self._select(conn, folder.folder_id)
             while True:
-                if await conn.idle():
+                changed = False
+                if "IDLE" in conn.caps:
+                    changed = await conn.idle(WATCH)
+                else:
+                    await asyncio.sleep(WATCH)
+                now = await self._select(conn, folder.folder_id)  # a new UIDNEXT is new mail
+                if changed or now != last:
+                    last = now
                     yield
         except ImapError:
             raise ProviderError("unreachable") from None
