@@ -478,7 +478,7 @@ class ImapProvider:
                 target = quote(to.folder_id)
                 # without UIDPLUS no COPYUID comes back: remember the Message-IDs to find the
                 # mail in the target afterwards
-                wanted = {} if "UIDPLUS" in conn.caps else await self._message_ids(conn, uids)
+                wanted = await self._message_ids(conn, uids)
                 if "MOVE" in conn.caps:
                     answers, note = await conn.run("UID", "MOVE", uid_set(uids), target)
                     text = note + " ".join(a.text for a in answers)

@@ -308,3 +308,12 @@ async def test_move_without_copyuid_finds_the_mail_in_the_target(imap):
     new = await imap.provider.move([f"INBOX|{uid}"], found["Sent"])
     assert new == [f"Sent|{next(iter(imap.boxes['Sent'].msgs))}"]
     assert not imap.boxes["INBOX"].msgs
+
+
+async def test_move_with_uidplus_but_no_copyuid_finds_the_copy_by_message_id(imap):
+    imap.copyuid = False
+    uid = imap.add(raw=mail("Moving", msgid="<m2@example.com>"))
+    found = await folders(imap)
+    new = await imap.provider.move([f"INBOX|{uid}"], found["Sent"])
+    assert len(new) == 1 and new[0].startswith("Sent|")
+    assert not imap.boxes["INBOX"].msgs and len(imap.boxes["Sent"].msgs) == 1

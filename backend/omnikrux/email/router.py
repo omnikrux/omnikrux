@@ -11,7 +11,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi import Query as QueryParam
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import case, delete, func, select, tuple_, update
+from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
 from omnikrux.email import audit, compose, invites, mail, templates
@@ -69,8 +69,33 @@ def hidden(account: dict, status) -> bool:
 BACK_FOR = timedelta(days=1)  # how long a mail brought back from snooze stays on top
 
 
-def cursor_of(moment: datetime) -> str:
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+def cursor_of(moment: datetime, account_id: str, thread_id: str) -> str:
+    """Where the next page starts: after this conversation in (time, account, thread) order, so
+    conversations with equal times are never skipped at a page edge."""
+    return f"{moment.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%S.%fZ')}|{account_id}|{thread_id}"
+
+
+Cursor = tuple[datetime, str, str] | None
+
+
+def parse_cursor(before: str | None) -> Cursor:
+    if before is None:
+        return None
+    moment, _, rest = before.partition("|")
+    account_id, _, thread_id = rest.partition("|")
+    if not rest:  # a bare time: strictly older only
+        account_id = thread_id = "􏿿"
+    try:
+        at = datetime.fromisoformat(moment.replace("Z", "+00:00"))
+    except ValueError:
+        raise fail(422, "bad_cursor", "That page position is not valid.") from None
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)), account_id, thread_id
+
+
+def after_cursor(c: dict, before: Cursor) -> bool:
+    return c["sent_at"] < before[0] or (
+        c["sent_at"] == before[0] and (c["account_id"], c["thread_id"]) > (before[1], before[2])
+    )
 
 
 def iso(moment: datetime | None) -> str | None:
@@ -126,7 +151,7 @@ async def refresh(account_id: str, request: Request) -> dict:
     return {"started": True}
 
 
-async def visible_rows(request, view, account, folder, filter_, before=None):
+async def visible_rows(request, view, account, folder, filter_, before: Cursor = None):
     """The visible account ids, the rows of one page of conversations (PAGE + 1 threads, so
     there is more when the first pick found that many): the threads are picked and ordered in SQL, so a big cache
     costs one grouped scan of the index and PAGE + 1 threads of rows, never every row."""
@@ -170,8 +195,19 @@ async def visible_rows(request, view, account, folder, filter_, before=None):
         .limit(PAGE + 1)
     )
     if before is not None:  # a later page: no snoozed returns, only older conversations
+        moment = before[0].astimezone(UTC).replace(tzinfo=None)
         threads = threads.having(
-            back.is_(None), newest < before.astimezone(UTC).replace(tzinfo=None)
+            back.is_(None),
+            or_(
+                newest < moment,
+                and_(
+                    newest == moment,
+                    or_(
+                        HeaderRow.account_id > before[1],
+                        and_(HeaderRow.account_id == before[1], HeaderRow.thread_id > before[2]),
+                    ),
+                ),
+            ),
         )
     async with state.sessionmaker() as session:
         keys = [tuple(k) for k in (await session.execute(threads)).all()]
@@ -222,7 +258,7 @@ def present(c: dict) -> dict:
     return {**c, "sent_at": iso(c["sent_at"]), "back_at": iso(c["back_at"])}
 
 
-def page_of(conversations: list[dict], before: datetime | None) -> list[dict]:
+def page_of(conversations: list[dict], before: Cursor) -> list[dict]:
     conversations = sorted(conversations, key=lambda c: (c["account_id"], c["thread_id"]))
     back = sorted(
         (c for c in conversations if c["back_at"]), key=lambda c: c["back_at"], reverse=True
@@ -231,7 +267,7 @@ def page_of(conversations: list[dict], before: datetime | None) -> list[dict]:
         (c for c in conversations if not c["back_at"]), key=lambda c: c["sent_at"], reverse=True
     )
     if before is not None:
-        back, rest = [], [c for c in rest if c["sent_at"] < before]
+        back, rest = [], [c for c in rest if after_cursor(c, before)]
     return (back + rest)[:PAGE]
 
 
@@ -242,34 +278,37 @@ async def conversations(
     account: str | None = None,
     folder: str | None = None,
     filter: Literal["all", "unread", "flagged"] = "all",
-    before: datetime | None = None,
+    before: str | None = None,
 ) -> dict:
     state = request.app.state
     if folder and not account:
         raise fail(422, "account_required", "Pick an account to open one of its folders.")
     if folder:
         state.sync.open_folder(account, folder)
-    if before is not None and before.tzinfo is None:
-        before = before.replace(tzinfo=UTC)
-    visible, rows, more = await visible_rows(request, view, account, folder, filter, before)
+    cursor = parse_cursor(before)
+    visible, rows, more = await visible_rows(request, view, account, folder, filter, cursor)
     recent = state.now() - BACK_FOR
     if not folder:
         for account_id in visible:  # new mail in the inbox shows within seconds
             state.sync.open_folder(account_id, None)
-    page = page_of(group(rows, recent), before)
+    page = page_of(group(rows, recent), cursor)
     if (
-        before is not None
+        cursor is not None
         and len(page) < PAGE
-        and await older(request, visible, view, folder, before)
+        and await older(request, visible, view, folder, cursor[0])
     ):
-        visible, rows, more = await visible_rows(request, view, account, folder, filter, before)
-        page = page_of(group(rows, recent), before)
+        visible, rows, more = await visible_rows(request, view, account, folder, filter, cursor)
+        page = page_of(group(rows, recent), cursor)
     shown = [present(c) for c in page]
     if view == "snoozed":
         await add_wake_times(state, shown)
     # a page of brought back threads only: the next one starts from the newest, so none is lost
     last = next((c for c in reversed(page) if not c["back_at"]), None)
-    after = cursor_of(last["sent_at"] if last else datetime.max.replace(tzinfo=UTC))
+    after = (
+        cursor_of(last["sent_at"], last["account_id"], last["thread_id"])
+        if last
+        else cursor_of(datetime.max.replace(tzinfo=UTC), "", "")
+    )
     return {"conversations": shown, "next": after if more and page else None}
 
 
