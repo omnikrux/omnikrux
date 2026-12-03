@@ -596,3 +596,18 @@ async def test_missing_agent_pool_list_is_unknown(adapter, azure_cloud, entered_
     azure_cloud.azure.clusters[SUBSCRIPTION][0]["properties"].pop("agentPoolProfiles")
     (found,) = (await adapter.discover(entered_account)).clusters
     assert found.node_pools is None and found.node_count is None
+
+
+async def test_one_malformed_cluster_is_skipped_with_a_problem(
+    adapter, azure_cloud, entered_account
+):
+    azure_cloud.azure.add_aks(SUBSCRIPTION, "good", server=KUBE_SERVER)
+    broken = azure_cloud.azure.add_aks(SUBSCRIPTION, "broken", server=KUBE_SERVER)
+    broken["properties"] = None
+
+    result = await adapter.discover(entered_account)
+
+    assert [cluster.name for cluster in result.clusters] == ["good"]
+    assert result.problems == [
+        "Skipped cluster broken: Azure sent unreadable details for it. Try again in a minute."
+    ]

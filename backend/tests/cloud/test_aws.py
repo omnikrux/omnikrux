@@ -571,3 +571,34 @@ async def test_aws_sdk_debug_does_not_log_credentials_or_raw_replies(
         )
     )
     assert "CanonicalRequest" not in caplog.text
+
+
+async def test_clusters_and_node_groups_in_one_region_are_described_concurrently(
+    aws_adapter, fake_cloud, monkeypatch
+):
+    handle = fake_cloud.aws.handle
+    calls = 0
+
+    async def slow(request, body, payload):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.2)
+        return await handle(request, body, payload)
+
+    monkeypatch.setattr(fake_cloud.aws, "handle", slow)
+    for index in range(10):
+        fake_cloud.aws.add_eks(REGION, f"c{index}", server=SERVER)
+        fake_cloud.aws.clusters[REGION][-1]["nodegroups"] = [
+            {"nodegroupName": f"pool-{pool}", "scalingConfig": {"desiredSize": 1}}
+            for pool in range(2)
+        ]
+
+    started = asyncio.get_running_loop().time()
+    result = await aws_adapter.discover(entered(REGION))
+    elapsed = asyncio.get_running_loop().time() - started
+
+    assert result.problems == []
+    assert [cluster.name for cluster in result.clusters] == [f"c{index}" for index in range(10)]
+    assert all(cluster.node_count == 2 for cluster in result.clusters)
+    # Serial calls take at least calls * 0.2 s; client setup per call costs CPU on top.
+    assert elapsed < calls * 0.2 / 2

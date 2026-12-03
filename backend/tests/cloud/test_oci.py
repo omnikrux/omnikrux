@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import json
@@ -575,3 +576,30 @@ async def test_unreadable_node_pools_are_unknown_not_empty(fake_cloud, oci_setup
     (found,) = result.clusters
     assert found.node_pools is None and found.node_count is None
     assert result.problems and "synthetic-upstream-marker" not in " ".join(result.problems)
+
+
+async def test_compartments_are_listed_concurrently(fake_cloud, oci_setup, monkeypatch):
+    adapter, account = oci_setup
+    account = replace(account, settings={**account.settings, "regions": [REGION]})
+    compartments = [f"ocid1.compartment.oc1..aaa{i}" for i in range(30)]
+    fake_cloud.oci.compartments.extend({"id": cid, "name": cid} for cid in compartments)
+    fake_cloud.oci.add_oke(REGION, "child", server=SERVER, compartment=compartments[-1])
+    array_page = adapter._http.array_page
+    in_flight = peak = 0
+
+    async def slow(*args, **kwargs):
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        try:
+            await asyncio.sleep(0.05)
+            return await array_page(*args, **kwargs)
+        finally:
+            in_flight -= 1
+
+    monkeypatch.setattr(adapter._http, "array_page", slow)
+    result = await adapter.discover(account)
+
+    assert result.problems == []
+    assert [found.name for found in result.clusters] == ["child"]
+    assert 4 <= peak <= 8
