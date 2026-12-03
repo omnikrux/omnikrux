@@ -147,6 +147,15 @@ class MetricsCache:
         finally:
             sizes.task = None
 
+    def forget(self, cluster_id: str) -> None:
+        """Drop what is held for a removed cluster and stop its reads in flight."""
+        for key in [k for k in self._entries if k[0] == cluster_id]:
+            entry = self._entries.pop(key)
+            if entry.task is not None:
+                entry.task.cancel()
+        if (sizes := self._node_sizes_cache.pop(cluster_id, None)) is not None and sizes.task:
+            sizes.task.cancel()
+
     async def close(self) -> None:
         tasks = list(self._tasks)
         for task in tasks:

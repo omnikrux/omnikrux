@@ -193,6 +193,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
 
         async def on_forget(cluster_id: str) -> None:
             catalog.forget(cluster_id)
+            app.state.metrics.forget(cluster_id)
             connections.forget(cluster_id)
             clusters.forget(cluster_id)
             await asyncio.gather(

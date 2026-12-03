@@ -11,6 +11,7 @@ from omnikrux.resources.describe_any import (
     SecretKey,
     Section,
     describe_resource,
+    related_lists,
 )
 from omnikrux.resources.kinds import HELM_RELEASES, KINDS, generic_spec
 
@@ -592,3 +593,24 @@ def test_workload_describe_carries_its_pod_selector():
     }
     assert describe_resource(KINDS["deployments.apps"], by_expression, [], {}).pod_selector is None
     assert describe_resource(KINDS["services"], service(), [], {}).pod_selector is None
+
+
+def test_related_lists_are_narrowed_on_the_server_and_never_every_pod():
+    node = {"metadata": {"name": "worker"}}
+    [pods] = related_lists(KINDS["nodes"], node)
+    assert pods.params == (("fieldSelector", "spec.nodeName=worker"),)
+
+    by_expr = {
+        "metadata": {"name": "web", "namespace": "demo"},
+        "spec": {
+            "selector": {
+                "matchLabels": {"app": "web"},
+                "matchExpressions": [{"key": "tier", "operator": "In", "values": ["a", "b"]}],
+            }
+        },
+    }
+    lists = related_lists(KINDS["deployments.apps"], by_expr)
+    assert {p for _, p in (x.params[0] for x in lists)} == {"app=web,tier in (a,b)"}
+
+    no_selector = {"metadata": {"name": "web", "namespace": "demo"}, "spec": {}}
+    assert related_lists(KINDS["deployments.apps"], no_selector) == []

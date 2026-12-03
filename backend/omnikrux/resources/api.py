@@ -39,7 +39,7 @@ from omnikrux.kube.connections import kube_error_message
 from omnikrux.kube.http import read_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT, read_pod
 from omnikrux.resources.catalog import KindNotServed
-from omnikrux.resources.describe import OwnerRef, PodDescribe, describe_pod
+from omnikrux.resources.describe import PodDescribe, controller_of, describe_pod
 from omnikrux.resources.describe_any import (
     RelatedList,
     ResourceDescribe,
@@ -103,22 +103,21 @@ OWNER_READERS: dict[str, Callable[[ApiClient], Callable[..., Awaitable]]] = {
 }
 
 
-async def _owner_selector(api: ApiClient, namespace: str, owner: OwnerRef) -> str | None:
+async def _owner_selector(api: ApiClient, namespace: str, owner: dict) -> str | None:
     """The owner's matchLabels as "k=v,k2=v2"; None when it has none or can't be read."""
-    reader = OWNER_READERS.get(owner.kind)
+    kind, owner_name = owner.get("kind") or "", owner.get("name") or ""
+    reader = OWNER_READERS.get(kind)
     if reader is None:
         return None
     try:
         body = await read_json(
             reader(api)(
-                owner.name, namespace, _preload_content=False, _request_timeout=REQUEST_TIMEOUT
+                owner_name, namespace, _preload_content=False, _request_timeout=REQUEST_TIMEOUT
             )
         )
     except Exception as exc:  # noqa: BLE001 (describe never fails over this)
         # Type and status only: an error's Status body never reaches a log line.
-        log.info(
-            "Could not read %s %s/%s (%s)", owner.kind, namespace, owner.name, failure_words(exc)
-        )
+        log.info("Could not read %s %s/%s (%s)", kind, namespace, owner_name, failure_words(exc))
         return None
     selector = (body.get("spec") or {}).get("selector") or {}
     labels = selector.get("matchLabels") or {}
@@ -154,7 +153,7 @@ async def describe(
         if expected_uid is not None and expected_uid != metadata.get("uid"):
             raise HTTPException(status_code=404, detail="This Pod is no longer available")
         uid = metadata.get("uid", "")
-        owner = describe_pod(pod, []).pod.owner
+        owner = controller_of(pod)  # the description is built once, below, with the events
         events, selector = await asyncio.gather(
             events_of(api, uid),
             _owner_selector(api, namespace, owner) if owner else no_selector(),
@@ -284,7 +283,7 @@ async def resource_yaml(
     async def run(api: ApiClient) -> dict[str, str]:
         obj = await _read_object(api, spec, ns, name)
         (obj.get("metadata") or {}).pop("managedFields", None)
-        return {"yaml": dump_yaml(obj, secret=is_secret_resource(spec))}
+        return {"yaml": await asyncio.to_thread(dump_yaml, obj, secret=is_secret_resource(spec))}
 
     return await _call(request, cluster_id, f"read {spec.kind} {where} as YAML", run)
 
@@ -305,7 +304,7 @@ async def pod_yaml(cluster_id: str, namespace: str, name: str, request: Request)
     async def run(api: ApiClient) -> dict[str, str]:
         pod = await read_pod(api, namespace, name, timeout=REQUEST_TIMEOUT)
         (pod.get("metadata") or {}).pop("managedFields", None)
-        return {"yaml": dump_yaml(pod)}
+        return {"yaml": await asyncio.to_thread(dump_yaml, pod)}
 
     return await _call(request, cluster_id, f"read pod {namespace}/{name} as YAML", run)
 

@@ -437,3 +437,15 @@ async def test_last_good_node_sizes_serve_while_a_refresh_runs(fake_api, monkeyp
         assert len(calls) == 1
     finally:
         await cache.close()
+
+
+async def test_forget_drops_held_results_and_cancels_reads(fake_api):
+    fake_api.pod_metrics[("demo", "web-1")] = pod_metric()
+    cache = cache_for(fake_api)
+    try:
+        await cache.get("a", "pods")
+        assert ("a", "pods") in cache._entries
+        cache.forget("a")
+        assert not cache._entries and "a" not in cache._node_sizes_cache
+    finally:
+        await cache.close()

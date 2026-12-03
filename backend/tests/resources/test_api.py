@@ -442,3 +442,15 @@ async def test_resource_yaml_without_managed_fields(client, fake_api):
         resource_url(cluster_id, "pods", "crasher", "yaml"), params={"namespace": "demo"}
     )
     assert r.status_code == 200 and "managedFields" not in r.json()["yaml"]
+
+
+async def test_pod_describe_is_built_once(client, monkeypatch):
+    from omnikrux.resources import api as resources_api
+
+    http, cluster_id = client
+    real, calls = resources_api.describe_pod, []
+    monkeypatch.setattr(resources_api, "describe_pod", lambda *a: calls.append(1) or real(*a))
+    assert (
+        await http.get(f"/api/clusters/{cluster_id}/pods/demo/crasher/describe")
+    ).status_code == 200
+    assert len(calls) == 1

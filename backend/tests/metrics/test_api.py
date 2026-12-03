@@ -203,3 +203,19 @@ async def test_shutdown_leaves_no_fetch_running(client, fake_api):
     assert app.state.metrics.in_flight == 0
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_slow_cluster_does_not_hold_the_answer(client, monkeypatch):
+    from omnikrux.metrics import api as metrics_api
+    from omnikrux.metrics.cache import MetricsCache
+
+    http, cluster_id, _ = client
+    monkeypatch.setattr(metrics_api, "ANSWER_WAIT_SECONDS", 0.05)
+
+    async def slow(self, cid, kind):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(MetricsCache, "get", slow)
+    got = (await http.get("/api/metrics/pods")).json()["clusters"][cluster_id]
+    assert got["state"] == "unavailable" and got["items"] == {}
+    assert "next refresh" in got["message"]
