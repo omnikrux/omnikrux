@@ -41,10 +41,14 @@ LOCAL_NAMES = (".localhost", ".local", ".internal", ".home.arpa", ".lan")
 
 def is_local(url: str) -> bool:
     """A loopback, private, link-local or LAN host: a shown image must never reach it."""
-    try:
-        host = (urlsplit(url).hostname or "").rstrip(".")
+    if "\\" in url:  # a browser reads it as "/", Python as part of the user name
+        return True
+    try:  # IDNA as a browser does: fullwidth digits and dots become plain ones
+        host = (urlsplit(url).hostname or "").encode("idna").decode().rstrip(".")
     except ValueError:
         return True
+    # shortcut: a public name that resolves to a LAN address (such as a nip.io name) still
+    # passes, as no lookup is made; upgrade with a resolving image proxy if that matters.
     if "." not in host and ":" not in host:
         return not host.isdigit() or is_local_ip(host)  # "router", "localhost", or 2130706433
     if f".{host}".endswith(LOCAL_NAMES):

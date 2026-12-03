@@ -70,6 +70,9 @@ def test_allowed_images_never_reach_the_console_or_the_lan():
         "http://router/x",
         "http://nas.local/x",
         "https://user@127.0.0.1/x",
+        "http://127.0.0.1\\@evil.example/x.png",  # a browser reads the backslash as "/"
+        "http://１２７.０.０.１/x",  # fullwidth digits
+        "http://192。168。1。1/x",  # ideographic full stops
     ]
     html = "".join(f'<img src="{u}">' for u in local) + '<img src="https://cdn.example.com/a.png">'
     shown = clean(html, allow_images=True)

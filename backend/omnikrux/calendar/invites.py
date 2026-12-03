@@ -84,9 +84,15 @@ def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int, str
     organizer, me = address_of(event.get("ORGANIZER")), address.strip().lower()
     if organizer == me:
         raise bad("This invitation names you as its organizer, so it can't be added.")
-    if any(
-        str((rule.get("FREQ") or [""])[0]).upper() in DENSE for rule in listed(event.get("RRULE"))
-    ):
+    try:
+        dense = any(
+            str((rule.get("FREQ") or [""])[0]).upper() in DENSE
+            or int((rule.get("INTERVAL") or [1])[0]) < 1
+            for rule in listed(event.get("RRULE"))
+        )
+    except (TypeError, ValueError):
+        raise bad("That invitation can't be read.") from None
+    if dense:
         raise bad("Calendar doesn't add events that repeat every hour or more often.")
     try:
         sequence = int(event.get("SEQUENCE", 0))

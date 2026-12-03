@@ -195,6 +195,9 @@ async def test_dense_repeats_are_refused(dav):
     for freq in ("SECONDLY", "MINUTELY", "HOURLY"):
         got = await dav.add(with_lines(invite(uid=f"u-{freq}"), f"RRULE:FREQ={freq}\r\n"))
         assert got.status_code == 422 and got.json()["detail"]["code"] == "bad_invite"
+    for rule in ("FREQ=DAILY;INTERVAL=0", "FREQ=DAILY;COUNT=abc"):  # never ends; can't be read
+        got = await dav.add(with_lines(invite(uid="u-odd"), f"RRULE:{rule}\r\n"))
+        assert got.status_code == 422 and got.json()["detail"]["code"] == "bad_invite"
     assert dav.stored() == []
     daily = await dav.add(with_lines(invite(uid="u-daily"), "RRULE:FREQ=DAILY;COUNT=3\r\n"))
     assert daily.status_code == 201

@@ -542,7 +542,12 @@ async def save_draft(
         signature = await session.get(SignatureRow, account_id)
 
     async def save(provider) -> str:
-        original = mail.parse(await provider.raw(reply_to)) if reply_to and mode != "new" else None
+        original = None
+        if reply_to and mode != "new":
+            try:
+                original = await asyncio.to_thread(mail.parse, await provider.raw(reply_to))
+            except mail.Unreadable as problem:
+                raise fail(422, "too_complex", str(problem)) from None
         message = compose.build_message(
             compose.DraftIn(to, cc, bcc, subject, body),
             from_addr=address,
@@ -810,7 +815,7 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
         )
     raw = await state.sync.raw(account_id, message_id)
     try:
-        message = mail.parse(raw)
+        message = await asyncio.to_thread(mail.parse, raw)
     except mail.Unreadable:
         raise fail(404, "not_found", "That message has no invitation to answer.") from None
     invite = invites.read_invite(message, account["address"])

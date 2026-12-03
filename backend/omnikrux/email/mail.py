@@ -31,7 +31,8 @@ class Unreadable(ValueError):
 
 def parse(raw: bytes) -> EmailMessage:
     """Raises `Unreadable` for a mail built to be too costly to read."""
-    if raw.count(b"\n--") > MAX_BOUNDARY_LINES or len(CONTAINER.findall(raw)) > MAX_CONTAINERS:
+    lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")  # the parser also ends at a bare CR
+    if lines.count(b"\n--") > MAX_BOUNDARY_LINES or len(CONTAINER.findall(lines)) > MAX_CONTAINERS:
         raise Unreadable(TOO_COMPLEX)
     try:
         return BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[return-value]

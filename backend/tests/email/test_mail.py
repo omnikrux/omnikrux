@@ -184,6 +184,8 @@ def test_crafted_mime_is_refused_quickly():
     assert time.monotonic() - started < 1
     deep = read(nested(3_000))
     assert wide["error"] and deep["error"] and wide["html"] is None and deep["text"] is None
+    bare_cr = read(many_parts(20_000).replace(b"\r\n", b"\r"))  # the parser ends lines at a CR too
+    assert time.monotonic() - started < 2 and bare_cr["error"]
     ordinary = read(many_parts(300))  # a large but real mail still reads, with its inline pictures
     assert ordinary["error"] is None and len(ordinary["attachments"]) == 299
     assert read(nested(150))["text"].strip() == "hi"
