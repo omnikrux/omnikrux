@@ -687,3 +687,17 @@ async def test_cluster_uses_refuses_cross_origin(monitoring_app, kube_cluster):
         f"{API}/clusters/{kube_cluster}/uses", headers={"Origin": "http://evil.example"}
     )
     assert refused.status_code == 403
+
+
+async def test_renaming_a_project_keeps_its_silences(monitoring_app):
+    http, _ = monitoring_app
+    shop = await set_up(http, "Shop")
+    ours = await add_silence(http, 'alertname="API down",project="Shop"')
+    other = await add_silence(http, 'project="Billing"')
+    renamed = await http.patch(f"{API}/projects/{shop['id']}", json={"name": "Store"})
+    assert renamed.status_code == 200, renamed.text
+    review = (await http.get(f"{API}/projects/{shop['id']}/delete-review")).json()
+    assert review["silences"] == [
+        {"id": ours["id"], "matchers": 'alertname="API down",project="Store"'}
+    ]
+    assert other["id"] not in {s["id"] for s in review["silences"]}

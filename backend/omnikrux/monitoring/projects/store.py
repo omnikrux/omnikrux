@@ -24,7 +24,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.clusters.models import ClusterRecord
-from omnikrux.monitoring.alerts.silences import delete_silences, matchers_text, project_silences
+from omnikrux.monitoring.alerts.silences import (
+    delete_silences,
+    matchers_text,
+    project_silences,
+    rename_project_silences,
+)
 from omnikrux.monitoring.alerts.store import AlertStore
 from omnikrux.monitoring.dashboards.store import DashboardStore
 from omnikrux.monitoring.models import (
@@ -328,6 +333,7 @@ class ProjectStore:
             row = await _project_row(session, id)
             if row.name != name:
                 await _name_free(session, ProjectRecord, "project", name, but=id)
+                await rename_project_silences(session, row.name, name)
                 row.name = name
                 row.updated_at = now()
                 await _flush(session, "project", name)

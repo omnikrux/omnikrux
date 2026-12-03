@@ -708,3 +708,17 @@ async def test_copying_a_ready_view_never_stores_an_unproved_pick(monitoring_app
         # Once the second holds them, a read proves it and the copy names it.
         second.series = [{"__name__": "node_cpu_seconds_total"}, {"__name__": "node_uname_info"}]
         assert _prometheus_ids(await _copy(http, f"ready:{neither}:nodes", neither)) == {b}
+
+
+async def test_restore_refuses_a_version_naming_a_source_no_longer_linked(
+    monitoring_app, linked_project
+):
+    http, app = monitoring_app
+    pid = linked_project.project_id
+    d = await create(http, pid, doc("API latency", source_id=linked_project.source_id))
+    url = f"{DASHBOARDS}/{d['id']}"
+    assert (await http.put(url, json={"base_version": 1, "spec": doc("Plain")})).is_success
+    await app.state.monitoring.projects.unlink(pid, linked_project.source_id)
+    r = await http.post(f"{url}/versions/1/restore", json={"base_version": 2})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_dashboard"
+    assert (await http.get(url)).json()["version"] == 2

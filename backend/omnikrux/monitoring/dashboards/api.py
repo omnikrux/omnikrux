@@ -817,6 +817,11 @@ async def restore_version(id: str, v: str, request: Request) -> DashboardOut:
     gone = _without_unknown_contact_points(old_spec, known)[1]
     if gone:
         details["removed_contact_point"] = gone
+    # The checks a save runs (valid document, every named source still linked to the owner).
+    check_document(
+        _without_unknown_contact_points(old_spec, known)[0],
+        await owner_of(services, current.owner_kind, current.owner_id),
+    )
     record = await begin_change(request, "dashboard_restore", "dashboard", old.title, details)
     try:
         async with services.sessionmaker.begin() as session:
