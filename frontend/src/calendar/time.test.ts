@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventOut } from "./api/types";
-import { agoText, isStale, layoutLanes, monthGrid, nextSlot, onCallAt, onCallOnDay, placeEvent, plusMinutes, shiftedTimes, weekStart } from "./time";
+import { agoText, isStale, layoutLanes, monthGrid, nextSlot, onCallAt, onCallOnDay, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapStep, weekStart } from "./time";
 
 const base = { key: "a/b/c", calendar: "a/b", id: "c", series_id: null, title: "x", description: null };
 const allDay = (start: string, end: string): EventOut => ({ ...base, start, end, all_day: true });
@@ -58,6 +58,19 @@ describe("calendar time", () => {
     expect(shiftedTimes({ start: "2026-12-03", end: "2026-12-04", all_day: true }, 2, 0, false, "UTC")).toEqual({ start: "2026-12-05", end: "2026-12-06" });
     // The wall clock stays the same across the end of summer time in Berlin.
     expect(shiftedTimes({ start: "2026-10-24T08:00:00Z", end: "2026-10-24T09:00:00Z", all_day: false }, 2, 0, false, "Europe/Berlin").start).toBe("2026-10-26T09:00:00Z");
+  });
+  it("snaps moves and resizes to the clock's :00 and :30", () => {
+    const at1137 = 11 * 60 + 37;
+    expect(at1137 + snapDelta(at1137, 20)).toBe(12 * 60);
+    expect(at1137 + snapDelta(at1137, 40)).toBe(12 * 60 + 30);
+    expect(snapDelta(10 * 60, 14)).toBe(0);
+    expect(at1137 + snapStep(at1137, 1)).toBe(12 * 60);
+    expect(at1137 + snapStep(at1137, -1)).toBe(11 * 60 + 30);
+    expect(snapStep(12 * 60, 1)).toBe(30);
+    expect(snapStep(12 * 60, -1)).toBe(-30);
+    // A resize ends on :00 or :30, and never closer than 15 minutes to the start.
+    expect(snapResize(11 * 60 + 50, 12 * 60 + 50, 20)).toBe(10);
+    expect(snapResize(11 * 60 + 50, 12 * 60 + 50, -120)).toBe(-20);
   });
   it("lays out weeks Monday first", () => {
     expect(weekStart("2026-12-02")).toBe("2026-11-30");

@@ -38,6 +38,8 @@ class CalendarInfo:
     name: str
     colour: str
     writable: bool
+    # Changes whenever an event in the calendar changes (CalDAV ctag); None when the provider has none.
+    version: str | None = None
 
 
 @dataclass

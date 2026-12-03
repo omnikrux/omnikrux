@@ -1,12 +1,18 @@
 import { useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getChannels, getReminder, getStatus, listChecklists, listEvents, listOncall, listTasks, listWindows, putZone } from "./client";
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-/** Events in a range of instants (ISO strings); a new range is a new query, so a view change refetches. */
+/** Events in a range of instants (ISO strings). Calendar answers from what it keeps and says
+ *  `syncing` while it asks the calendar servers again: then the answer is asked for again shortly. */
+export const eventsQuery = (start: string, end: string) => ({
+  queryKey: ["calendar", "events", start, end],
+  queryFn: () => listEvents(start, end),
+  staleTime: 20_000,
+});
 export const useEvents = (start: string, end: string) =>
-  useQuery({ queryKey: ["calendar", "events", start, end], queryFn: () => listEvents(start, end), refetchInterval: 120_000 });
+  useQuery({ ...eventsQuery(start, end), placeholderData: keepPreviousData, refetchInterval: q => (q.state.data?.syncing ? 1500 : 60_000) });
 export const useTasks = () => useQuery({ queryKey: ["calendar", "tasks"], queryFn: () => listTasks() });
 export const useWindows = (from: string, to: string) =>
   useQuery({ queryKey: ["calendar", "windows", from, to], queryFn: () => listWindows(from, to) });

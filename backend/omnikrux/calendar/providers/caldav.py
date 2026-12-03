@@ -26,6 +26,8 @@ from typing import Any
 
 import icalendar
 from caldav import DAVClient
+from caldav.elements.base import ValuedBaseElement
+from caldav.elements.dav import SyncToken
 from caldav.elements.ical import CalendarColor
 from caldav.lib import error
 
@@ -161,6 +163,10 @@ def _override_of(cal: icalendar.Calendar, recid: datetime | date) -> icalendar.E
     return None
 
 
+class GetCTag(ValuedBaseElement):
+    tag = "{http://calendarserver.org/ns/}getctag"
+
+
 _INVITE_LOCKS: dict[str, asyncio.Lock] = {}
 
 
@@ -197,7 +203,9 @@ class CalDavCalendar:
         def work(client: DAVClient) -> list[CalendarInfo]:
             found = []
             for cal in client.principal().calendars():
-                colour = (cal.get_properties([CalendarColor()]) or {}).get(CalendarColor.tag)
+                props = cal.get_properties([CalendarColor(), GetCTag(), SyncToken()]) or {}
+                colour = props.get(CalendarColor.tag)
+                version = props.get(GetCTag.tag) or props.get(SyncToken.tag)
                 found.append(
                     CalendarInfo(
                         id=str(cal.url),
@@ -206,6 +214,7 @@ class CalDavCalendar:
                         # shortcut: every calendar is offered as writable; a read-only share is
                         # refused by the server on save, upgrade when users hit that.
                         writable=True,
+                        version=str(version) if version else None,
                     )
                 )
             return found

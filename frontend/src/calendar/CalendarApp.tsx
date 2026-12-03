@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
 import { dismissDropped, editEvent, reminderSeen } from "./api/client";
-import { browserZone, useChannels, useChecklists, useEvents, useOncall, useStatus, useTasks, useWindows, useZone } from "./api/hooks";
+import { browserZone, eventsQuery, useChannels, useChecklists, useEvents, useOncall, useStatus, useTasks, useWindows, useZone } from "./api/hooks";
 import type { CalendarOut, Column, EventOut, Scope, TaskOut, WindowOut } from "./api/types";
 import Board from "./board/Board";
 import TaskPanel from "./board/TaskPanel";
@@ -25,6 +25,7 @@ import WeekView from "./views/WeekView";
 export interface CalendarAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void }
 export const TABS = ["Calendar", "Board", "Checklists", "On call"] as const;
 type View = "week" | "month" | "day" | "agenda";
+type Times = { start: string; end: string };
 const VIEWS: [View, string][] = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["agenda", "Agenda"]];
 const AGENDA_DAYS = 14;
 
@@ -111,7 +112,10 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const setOptions = (o: Options) => { keep("omnikrux.calendar.options", o); setOptionsState(o); };
   const [notice, setNotice] = useState<{ text: string; tone?: "bad"; undo?: () => void } | null>(null);
   const [pick, setPick] = useState<{ event: EventOut; days: number; minutes: number; resize: boolean } | null>(null);
-  const writing = useRef(false);
+  // Moves shown at once while they are written, one at a time, in the order they were made.
+  const moves = useRef(new Map<string, Times & { job: number }>());
+  const [, redraw] = useState(0);
+  const jobs = useRef({ last: 0, chain: Promise.resolve() });
   // A move notice is only worth an Undo for a while: later the event may have changed again.
   useEffect(() => {
     if (!notice?.undo) return;
@@ -125,6 +129,14 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const { days, month } = rangeOf(view, anchor);
   const first = days[0], last = days[days.length - 1];
   const events = useEvents(startOf(first, zone), startOf(addDays(last, 1), zone));
+  // The pages either side are fetched ahead, so Previous and Next show at once.
+  useEffect(() => {
+    for (const dir of [-1, 1] as const) {
+      const near = view === "month" ? shiftMonth(anchor, dir) : addDays(anchor, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS));
+      const r = rangeOf(view, near).days;
+      void client.prefetchQuery(eventsQuery(startOf(r[0], zone), startOf(addDays(r[r.length - 1], 1), zone)));
+    }
+  }, [client, view, anchor, zone]);
   const tasks = useTasks();
   const windows = useWindows(first, last);
   const allWindows = useWindows(addDays(today, -30), addDays(today, 365));
@@ -148,10 +160,12 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     return () => window.removeEventListener("hashchange", open);
   }, [tasks.data, allWindows.data]);
 
-  const refresh = () => client.invalidateQueries({ queryKey: ["calendar"] });
+  // Tasks, checklists, rota and windows are Calendar's own: their changes never wait on a calendar server.
+  const refresh = () => client.invalidateQueries({ queryKey: ["calendar"], predicate: q => q.queryKey[1] !== "events" });
+  const refreshAll = () => client.invalidateQueries({ queryKey: ["calendar"] });
   const calendars = events.data?.calendars ?? [];
   const q = options.query.trim().toLowerCase();
-  const visible = (events.data?.events ?? []).filter(e => kept.events && !hidden.has(e.calendar) && !(options.hideDeclined && e.status) && (!q || e.title.toLowerCase().includes(q)));
+  const visible = (events.data?.events ?? []).map(e => { const m = moves.current.get(e.key); return m ? { ...e, start: m.start, end: m.end } : e; }).filter(e => kept.events && !hidden.has(e.calendar) && !(options.hideDeclined && e.status) && (!q || e.title.toLowerCase().includes(q)));
   const writable = Object.fromEntries(calendars.map(c => [c.key, c.writable && c.state === "ok"]));
   const colours = distinctColours(calendars);
   const names = Object.fromEntries(calendars.map(c => [c.key, c.name]));
@@ -159,28 +173,36 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const toggleKept = (k: keyof Kept) => setKept(prev => { const n = { ...prev, [k]: !prev[k] }; keep("omnikrux.calendar.kept", n); return n; });
   const overdue = (tasks.data?.tasks ?? []).filter(t => t.column !== "done" && t.due_date !== null && t.due_date < today).length;
 
-  // One write at a time: a second move would carry times the first has just changed.
-  const write = async (e: EventOut, scope: Scope, next: { start: string; end: string }, seen: { start: string; end: string }, back?: { start: string; end: string }, undoing = false) => {
-    if (writing.current) return;
-    writing.current = true;
+  const setMove = (key: string, to: (Times & { job: number }) | null) => {
+    if (to) moves.current.set(key, to);
+    else moves.current.delete(key);
+    redraw(n => n + 1);
+  };
+  // The event lands where it was dropped at once; the calendar is written in the background, one
+  // move at a time, since a second move carries the times the first one wrote.
+  const write = (e: EventOut, scope: Scope, next: Times, seen: Times, back?: Times, undoing = false) => {
+    const job = ++jobs.current.last;
+    setMove(e.key, { ...next, job });
+    setNotice({ text: undoing ? `Put "${e.title}" back.` : `Moved "${e.title}".`, undo: back ? () => write(e, scope, back, next, undefined, true) : undefined });
     const at = e.calendar.indexOf("/");
-    try {
-      await editEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), e.id, { title: e.title, all_day: e.all_day, start: next.start, end: next.end, description: e.description, repeat: null, keep_text: true }, scope, seen);
-      setNotice({ text: undoing ? `Put "${e.title}" back.` : `Moved "${e.title}".`, undo: back ? () => void write(e, scope, back, next, undefined, true) : undefined });
-    } catch (err) {
-      // A conflict or any other refusal: nothing was written, so show what the calendar really has.
-      setNotice({ text: failure(err), tone: "bad" });
-    } finally {
-      // Wait for the fresh list, so a second move starts from the times the calendar now has.
-      await refresh();
-      writing.current = false;
-    }
+    jobs.current.chain = jobs.current.chain.then(async () => {
+      if (!moves.current.has(e.key)) return; // an earlier move of this event failed and put it back
+      try {
+        await editEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), e.id, { title: e.title, all_day: e.all_day, start: next.start, end: next.end, description: e.description, repeat: null, keep_text: true }, scope, seen);
+        await client.invalidateQueries({ queryKey: ["calendar", "events"] });
+        if (moves.current.get(e.key)?.job === job) setMove(e.key, null);
+      } catch (err) {
+        // A conflict or any other refusal: nothing was written, so the event goes back to what the calendar has.
+        setMove(e.key, null);
+        setNotice({ text: `"${e.title}" was not moved. ${failure(err)}`, tone: "bad" });
+        void client.invalidateQueries({ queryKey: ["calendar", "events"] });
+      }
+    });
   };
   const shift = (e: EventOut, days: number, minutes: number, resize: boolean, scope?: Scope) => {
-    if (writing.current) return;
     if (e.series_id && !scope) return setPick({ event: e, days, minutes, resize });
     const seen = { start: e.start, end: e.end };
-    void write(e, scope ?? "this", shiftedTimes(e, days, minutes, resize, zone), seen, scope === "all" ? undefined : seen);
+    write(e, scope ?? "this", shiftedTimes(e, days, minutes, resize, zone), seen, scope === "all" ? undefined : seen);
   };
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
   const data: ViewData = {
@@ -261,6 +283,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
               <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Previous" onClick={() => step(-1)}>‹</button>
               <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Next" onClick={() => step(1)}>›</button>
               <h2 className={styles.range}>{heading(view, days, month)}</h2>
+              {(events.isPlaceholderData || events.data?.syncing) && <span className={styles.updating} role="status">Updating</span>}
               <div className={`${styles.seg} ${styles.push}`} role="group" aria-label="View">
                 {VIEWS.map(([v, label]) => <button key={v} type="button" aria-pressed={view === v} title={`${label} (${v[0]})`} onClick={() => setView(v)}>{label}</button>)}
               </div>
@@ -304,7 +327,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
           <button type="button" className={styles.btn} onClick={() => setNotice(null)}>Dismiss</button>
         </div>
       )}
-      {panel && <EventPanel key={panel.event?.key ?? "new"} calendars={calendars} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onClose={() => setPanel(null)} onChanged={() => void refresh()} />}
+      {panel && <EventPanel key={panel.event?.key ?? "new"} calendars={calendars} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onClose={() => setPanel(null)} onChanged={() => void refreshAll()} />}
       {winPanel && (
         <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} kind={winPanel.kind} day={today} zone={zone} rota={data.rota} tasks={data.tasks} channels={channels.data}
           onOpenChannels={() => onOpenSettings("channels")} onClose={() => { if (parseCalendarHash(window.location.hash)) window.history.replaceState(null, "", "#/calendar"); setWinPanel(null); }} onChanged={() => void refresh()} />
