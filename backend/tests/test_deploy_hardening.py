@@ -34,6 +34,8 @@ def test_every_image_runs_as_10001_with_a_healthcheck():
         assert "USER 10001:10001" in body, name
         assert "HEALTHCHECK" in body and "CMD [" in body, name
         assert "uv " not in body, name
+        assert "compileall" in body, name  # no runtime writes, so bytecode is built in
+    assert re.search(r"astral-sh/uv:[0-9.]+@sha256:[0-9a-f]{64} ", text)
     # Every runtime base is Alpine, pinned by tag and digest.
     for arg in ("PYTHON_IMAGE", "ALPINE_IMAGE", "NODE_IMAGE"):
         value = re.search(rf"^ARG {arg}=(\S+)$", text, re.MULTILINE)[1]

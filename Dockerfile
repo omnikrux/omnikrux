@@ -101,7 +101,7 @@ RUN set -eu; \
 
 # The Python dependencies, built once for all five images. uv and its cache never reach them.
 FROM ${PYTHON_IMAGE} AS deps
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app/.venv UV_PYTHON_DOWNLOADS=never
 WORKDIR /app/backend
 COPY backend/pyproject.toml backend/uv.lock ./
@@ -142,6 +142,8 @@ COPY --exclude=hub --exclude=monitoring --exclude=email --exclude=calendar --exc
 COPY --from=frontend /ui/kubernetes /app/static
 LABEL org.opencontainers.image.title="omnikrux-kubernetes" \
       org.opencontainers.image.description="OmniKrux Kubernetes app"
+# Bytecode at build time: the root filesystem is read-only at run time.
+RUN python -m compileall -q omnikrux
 USER 10001:10001
 EXPOSE 8082 30000-30019
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
@@ -155,6 +157,8 @@ COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
 COPY --from=monitoring-tools /out/charts /app/charts
 LABEL org.opencontainers.image.title="omnikrux-monitoring" \
       org.opencontainers.image.description="OmniKrux Monitoring app"
+# Bytecode at build time: the root filesystem is read-only at run time.
+RUN python -m compileall -q omnikrux
 USER 10001:10001
 VOLUME /data
 ENV OMNIKRUX_HELM_BINARY=/usr/local/bin/helm \
@@ -169,6 +173,8 @@ COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=calendar 
 COPY --from=frontend /ui/email /app/static
 LABEL org.opencontainers.image.title="omnikrux-email" \
       org.opencontainers.image.description="OmniKrux Email app"
+# Bytecode at build time: the root filesystem is read-only at run time.
+RUN python -m compileall -q omnikrux
 USER 10001:10001
 VOLUME /data
 EXPOSE 8084
@@ -185,6 +191,8 @@ COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --e
 COPY --from=frontend /ui/calendar /app/static
 LABEL org.opencontainers.image.title="omnikrux-calendar" \
       org.opencontainers.image.description="OmniKrux Calendar app"
+# Bytecode at build time: the root filesystem is read-only at run time.
+RUN python -m compileall -q omnikrux
 USER 10001:10001
 VOLUME /data
 EXPOSE 8085
@@ -206,6 +214,8 @@ COPY --from=plugins /out/kubelogin /out/gke-gcloud-auth-plugin /usr/local/bin/
 RUN install -d -o omnikrux -g omnikrux /migrate /migrate/hub /migrate/monitoring
 LABEL org.opencontainers.image.title="omnikrux-hub" \
       org.opencontainers.image.description="OmniKrux hub: sign-in, settings and the app launcher"
+# Bytecode at build time: the root filesystem is read-only at run time.
+RUN python -m compileall -q omnikrux
 USER 10001:10001
 VOLUME /data
 ENV OMNIKRUX_AZURE_DIR=/cloud/azure \
