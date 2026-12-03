@@ -201,3 +201,24 @@ async def test_keep_text_moves_without_touching_title(dav):
     await dav.provider.update(dav.ops, second.id, data, "this")
     moved = await dav.provider.get_event(dav.ops, second.id)
     assert moved is not None and moved.title == "Standup"
+
+
+async def test_a_repeat_too_dense_to_expand_is_left_out_quickly(dav):
+    """SA-10: one event repeating every second never freezes a calendar view."""
+    dense = DAILY.replace("daily-1", "dense-1").replace("Standup", "Flood")
+    dense = dense.replace("DTSTART:20261130T093000Z", "DTSTART:20261130T000000Z")
+    dense = dense.replace("RRULE:FREQ=DAILY;COUNT=5", "RRULE:FREQ=SECONDLY")
+
+    def save() -> None:
+        client = DAVClient(
+            url=f"{dav.base}/ana/", username="ana", password="x", enable_rfc6764=False
+        )
+        client.calendar(url=dav.ops).save_event(dense)
+        client.close()
+
+    await asyncio.to_thread(save)
+    started = asyncio.get_running_loop().time()
+    events = await week(dav)
+    assert asyncio.get_running_loop().time() - started < 3
+    assert "Flood" not in {e.title for e in events}
+    assert [e.title for e in events].count("Standup") == 5  # the others still show
