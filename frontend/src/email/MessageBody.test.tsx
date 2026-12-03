@@ -10,12 +10,12 @@ const message = (over: Partial<MailMessage> = {}): MailMessage => ({
 });
 
 describe("MessageBody", () => {
-  it("runs the HTML in a sandbox without scripts or same-origin", () => {
+  it("runs the HTML in a sandbox without scripts", () => {
     render(<MessageBody message={message()} imagesShown={false} onShowImages={() => {}} />);
     const frame = screen.getByTitle("Message from Dana");
     const sandbox = frame.getAttribute("sandbox")!;
     expect(sandbox).not.toContain("allow-scripts");
-    expect(sandbox).not.toContain("allow-same-origin");
+    expect(sandbox).toContain("allow-same-origin");  // only to read its height: no script can run in it
     const doc = frame.getAttribute("srcdoc")!;
     expect(doc).toContain("default-src 'none'");
     expect(doc).not.toContain("https:");

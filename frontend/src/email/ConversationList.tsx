@@ -39,12 +39,13 @@ export function ConversationList({ rows, accounts, selected, now, onSelect, onMo
           <ul className={s.rows}>
             {g.rows.map((c) => (
               <li key={keyOf(c)}>
-                <button type="button" data-row className={`${s.rowBtn} ${accountColour(accounts, c.account_id)}`} data-unread={c.unread || undefined} aria-current={selected === keyOf(c) ? "true" : undefined} onClick={() => onSelect(c)}>
+                <button type="button" data-row className={`${s.rowBtn} ${accountColour(accounts, c.account_id)}`} data-unread={c.unread || undefined} aria-current={selected === keyOf(c) ? "true" : undefined} disabled={c.sending} onClick={() => onSelect(c)}>
                   <span className={s.avatar} aria-hidden="true">{initials(toColumn && c.to_name ? c.to_name : c.from_name || c.from_addr)}</span>
                   <span className={s.from}>{toColumn && c.to_name ? `To ${c.to_name}` : c.from_name || c.from_addr}{c.count > 1 ? <span className={s.dim}> {c.count}</span> : null}</span>
                   <span className={s.time}>{clock(new Date(c.sent_at))}</span>
                   <span className={s.subject}>{c.subject || "(no subject)"}</span>
                   <span className={s.badges}>
+                    {c.sending && <span className={s.badge} data-tone="neutral">Sending</span>}
                     {c.wake_at && <span className={s.badge} data-tone="neutral">Back {whenText(new Date(c.wake_at))}</span>}
                     {c.back_from_snooze && <span className={s.badge} data-tone="neutral">Back from snooze</span>}
                     {c.flagged && <span className={s.badge} data-tone="warning">Flagged</span>}

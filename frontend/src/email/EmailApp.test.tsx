@@ -172,6 +172,23 @@ describe("EmailApp", () => {
     expect(fake.calls.filter((c) => c.path === "/messages/actions").at(-1)!.body).toMatchObject({ action: "trash", message_ids: ["m1"] });
   });
 
+  it("Flag shows at once, before the server answers, and a refusal undoes it with a notice", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    const pane = within(await screen.findByLabelText("Conversation"));
+    let answer = () => {};
+    fake.hold = new Promise((r) => { answer = r; });
+    fake.failNext = { status: 503, code: "provider_unreachable", message: "The mail server did not answer." };
+    fireEvent.click(pane.getByRole("button", { name: "Flag" }));
+    expect(pane.getByRole("button", { name: "Flag" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(screen.getByRole("list", { name: "Conversations" })).getByText("Flagged")).toBeTruthy();
+    answer();
+    expect(await screen.findByText("The mail server did not answer.")).toBeTruthy();
+    await waitFor(() => expect(pane.getByRole("button", { name: "Flag" }).getAttribute("aria-pressed")).toBe("false"));
+    expect(within(screen.getByRole("list", { name: "Conversations" })).queryByText("Flagged")).toBeNull();
+  });
+
   it("a message in Gmail's Trash has no Delete", async () => {
     installFakeEmailApi({ accounts: [account({ provider: "google", folders: [{ folder_id: "TRASH", name: "Trash", role: "trash", parent: null, unread: 0 }, { folder_id: "INBOX", name: "Inbox", role: "inbox", parent: null, unread: 0 }] })] });
     show();

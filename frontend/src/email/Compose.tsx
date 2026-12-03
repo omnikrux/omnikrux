@@ -8,15 +8,20 @@ import s from "./EmailApp.module.css";
 
 export interface ComposeInit {
   account_id: string; mode: Draft["mode"]; reply_to?: string; to?: string; cc?: string; subject?: string; body?: string;
-  draft_id?: string; replyName?: string;
+  draft_id?: string; replyName?: string; thread_id?: string;
 }
+/** A mail on its way out, shown at once in its conversation and in Sent. */
+export interface OutgoingMail { account_id: string; thread_id?: string; to: string; subject: string; text: string }
+export type Outgoing = OutgoingMail & { id: number; at: string };
+// "/" then a template's shortcut or name, typed at the start of the text or after a space
+const SLASH = /(^|\s)\/([\p{L}\p{N}-]*)$/u;
 const AUTOSAVE_MS = 3000;
 
 /** The writing box. The draft lives on the provider; every save replaces it. Send hands the sending
  * to `onSending` once the draft is saved, so the box closes while the provider sends. */
 export function Compose({ init, accounts, templates, onClose, onDone, onSending }: {
   init: ComposeInit; accounts: MailAccount[]; templates: Template[]; onClose(): void; onDone(text: string): void;
-  onSending(work: Promise<string>): void;
+  onSending(work: Promise<string>, mail: OutgoingMail): void;
 }) {
   const [account, setAccount] = useState(init.account_id);
   const [to, setTo] = useState(init.to ?? "");
@@ -31,6 +36,9 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState(false);
   const [later, setLater] = useState(false);
+  const [caret, setCaret] = useState<number | null>(null);
+  const [pick, setPick] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
   const draft = useRef<string | undefined>(init.draft_id);
   const area = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -64,10 +72,10 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
     setBusy(true); setError(null);
     let id: string;
     try { id = await save(); } catch (e) { setError(words(e)); setBusy(false); return; } // nothing saved: the box stays open with the text
-    onSending(api.send(account, id).then(
+    onSending(api.send(account, id, init.thread_id).then(
       (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),
       (e) => { throw new Error(`Not sent: ${words(e)} The mail is kept in Drafts.`); },
-    ));
+    ), { account_id: account, thread_id: init.thread_id, to, subject, text: body });
   };
   const discard = async () => {
     const filled = draft.current || [to, cc, bcc, subject, body].some((v) => v.trim()) || files.length > 0;
@@ -76,12 +84,34 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
     if (draft.current) await api.deleteDraft(account, draft.current).catch(() => {});
     onClose();
   };
-  const insert = (t: Template) => {
+  const insert = (t: Template, from?: number) => {
     const el = area.current;
-    const at = el ? [el.selectionStart, el.selectionEnd] : [body.length, body.length];
+    const at = el ? [from ?? el.selectionStart, el.selectionEnd] : [body.length, body.length];
     const next = body.slice(0, at[0]) + t.body + body.slice(at[1]);
     setBody(next); setInserted(t.name); setPicker(false); touch();
     requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at[0] + t.body.length, at[0] + t.body.length); });
+  };
+  // the "/" menu: what was typed after the slash, and the templates it matches
+  const typed = caret === null ? null : SLASH.exec(body.slice(0, caret));
+  const query = typed ? typed[2].toLowerCase() : "";
+  const token = typed ? `${caret! - query.length - 1}:${query}` : null;
+  const matches = typed ? templates.filter((t) => t.shortcut.replace(/^\//, "").toLowerCase().startsWith(query) || t.name.toLowerCase().includes(query)) : [];
+  const menu = token !== null && token !== dismissed && matches.length > 0;
+  const chosen = matches[Math.min(pick, matches.length - 1)];
+  const place = (e: React.SyntheticEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
+  };
+  const keys = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!menu || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setPick((Math.min(pick, matches.length - 1) + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault(); insert(chosen, caret! - query.length - 1); setCaret(null);
+    } else if (e.key === "Escape") {
+      e.preventDefault(); e.stopPropagation(); setDismissed(token);  // the text stays as typed
+    }
   };
   const title = init.mode === "new" ? "New mail" : init.mode === "forward" ? "Forward" : init.mode === "reply_all" ? `Reply all to ${init.replyName ?? to}` : `Reply to ${init.replyName ?? to}`;
   return (
@@ -97,7 +127,22 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
         <label className={s.field}>Cc<input value={cc} onChange={(e) => { setCc(e.target.value); touch(); }} /></label>
         <label className={s.field}>Bcc<input value={bcc} onChange={(e) => { setBcc(e.target.value); touch(); }} /></label>
         <label className={s.field}>Subject<input value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} /></label>
-        <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" ? undefined : ""} value={body} onChange={(e) => { setBody(e.target.value); touch(); }} />
+        <div className={s.writeBox}>
+          <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" ? undefined : ""} value={body}
+            aria-autocomplete="list" aria-controls={menu ? "compose-slash" : undefined}
+            aria-activedescendant={menu ? `compose-slash-${chosen.id}` : undefined}
+            onChange={(e) => { setBody(e.target.value); setPick(0); place(e); touch(); }} onSelect={place} onKeyDown={keys} onBlur={() => setCaret(null)} />
+          {menu && (
+            <ul id="compose-slash" role="listbox" aria-label="Templates" className={s.slash}>
+              {matches.map((t) => (
+                <li key={t.id} id={`compose-slash-${t.id}`} role="option" aria-selected={t === chosen} className={s.templateRow}
+                  onMouseDown={(e) => { e.preventDefault(); insert(t, caret! - query.length - 1); setCaret(null); }}>
+                  <span>{t.name}</span><span className={s.dim}>{t.shortcut}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
         {init.mode !== "new" && !init.draft_id && <p className={s.dim}>{init.mode === "forward" ? "The forwarded message" : "The quoted message"} and your signature are added when you send.</p>}
         {inserted && <p className={s.dim} role="status">Inserted: {inserted}</p>}
         {files.length > 0 && <ul className={s.plain_list}>{files.map((f, i) => (
