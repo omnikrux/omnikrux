@@ -169,7 +169,9 @@ def create_app(
     # Outermost: the internal port answers only /internal/* with the join key (apps reach it by
     # the hub's container name, so the trusted-host check doesn't apply there).
     app.add_middleware(InternalGate, keys=settings.app_join_keys, internal_port=internal_port)
-    app.add_middleware(SecurityHeaders, static_dir=settings.static_dir)  # on every answer, refusals included
+    app.add_middleware(
+        SecurityHeaders, static_dir=settings.static_dir
+    )  # on every answer, refusals included
     app.include_router(internal_router)
     app.include_router(accounts_internal)
     app.include_router(notify_internal)
