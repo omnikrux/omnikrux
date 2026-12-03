@@ -582,3 +582,21 @@ def test_every_connector_alerting_takes_the_protocol_arguments():
 
     for c in (AlertmanagerConnector, LokiConnector, PrometheusConnector):
         assert "source" in inspect.signature(c.alerting).parameters, c
+
+
+async def test_a_database_error_storing_one_check_keeps_the_listing(
+    monitoring_app, fake_prometheus
+):
+    http, app = monitoring_app
+    a = (
+        await http.post(
+            BASE, json={"type": "prometheus", "reach": "url", "url": fake_prometheus.url}
+        )
+    ).json()
+
+    async def broken(*_a, **_k):
+        raise RuntimeError("database is locked")
+
+    app.state.monitoring.sources.record_check = broken
+    got = (await http.get(f"{BASE}/health", params={"refresh": "true"})).json()
+    assert got[a["id"]]["state"] == "up"

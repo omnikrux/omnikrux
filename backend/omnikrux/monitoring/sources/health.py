@@ -192,6 +192,8 @@ class HealthCache:
             )
         except KeyError:  # removed meanwhile
             self._entries.pop(source.id, None)
+        except Exception as exc:  # noqa: BLE001 - a busy database must not blank the whole listing
+            log.warning("Source check not stored (%s)", type(exc).__name__)
         return health
 
     def forget(self, source_id: str) -> None:
