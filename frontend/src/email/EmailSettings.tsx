@@ -13,7 +13,7 @@ function SignatureEditor({ account }: { account: MailAccount }) {
     return <p className={s.dim}>Loading…</p>;
   }
   return (
-    <div className={s.field}>
+    <div className={`${s.field} ${s.card}`}>
       <label htmlFor={`sig-${account.id}`}>Signature for {account.address}</label>
       <textarea id={`sig-${account.id}`} value={text} maxLength={2000} onChange={(e) => { setText(e.target.value); setNote(""); }} />
       <span className={s.row}>
@@ -52,7 +52,7 @@ export function EmailSettings() {
   };
   return (
     <div className={s.settingsTab}>
-      <h3 className={s.section}>Reply templates</h3>
+      <h2 className={s.sectionTitle}>Reply templates</h2>
       {templates.length === 0 && templatesQ.isSuccess && <p className={s.dim}>No templates yet. Add one below and insert it from the writing box.</p>}
       <ul className={s.plain_list}>
         {templates.map((t) => (
@@ -63,7 +63,7 @@ export function EmailSettings() {
           </li>
         ))}
       </ul>
-      <div className={s.form}>
+      <div className={`${s.form} ${s.card}`}>
         <label className={s.field}>Template name<input aria-label="Template name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} data-first /></label>
         <label className={s.field}>Shortcut<input aria-label="Shortcut" value={shortcut} maxLength={21} onChange={(e) => setShortcut(e.target.value)} /></label>
         <label className={s.field}>Text<textarea aria-label="Template text" value={body} maxLength={5000} onChange={(e) => setBody(e.target.value)} /></label>
@@ -73,7 +73,7 @@ export function EmailSettings() {
         </div>
       </div>
       {error && <p className={s.error} role="alert">{error}</p>}
-      {accountsQ.isSuccess && <h3 className={s.section}>Signatures</h3>}
+      {accountsQ.isSuccess && <h2 className={s.sectionTitle}>Signatures</h2>}
       {accounts.length === 0 && accountsQ.isSuccess && <p className={s.dim}>Signatures belong to an account. Connect one first, then write its signature here.</p>}
       {accounts.map((a) => <SignatureEditor key={a.id} account={a} />)}
     </div>
