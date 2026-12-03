@@ -403,7 +403,6 @@ class InstallAction:
             raise ActionError(409, self._busy(record.state, cluster))
         crd_docs = await self._still_as_reviewed(ctx.api, cluster, record, state)
         components = ordered(state["components"])
-        specs = release_specs(components)
         # The record is begun here, before the job (a job already running there is refused with
         # 409, nothing started); the job takes it over under its own id as its first step.
         pending = f"pending-{secrets.token_urlsafe(12)}"
