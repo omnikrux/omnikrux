@@ -356,19 +356,26 @@ async def add_source(body: SourceIn, request: Request) -> SourceOut:
     services, registry = _services(request), _registry(request)
     config = await config_from_in(body, registry)
     check_certificates(config)
+    base = config.name
     if body.name is None:
-        config = replace(config, name=await services.sources.unique_name(config.name))
+        config = replace(config, name=await services.sources.unique_name(base))
     record = await begin_change(
         request, "source_add", "source", config.name, await details_of(registry, config)
     )
-    try:
-        created = await services.sources.create(new_source_of(config))
-    except NameTaken as exc:
-        await finish_change(request, record, False, str(exc))
-        raise HTTPException(status_code=409, detail=str(exc)) from None
-    except Exception:
-        await finish_change(request, record, False, NOT_SAVED)
-        raise
+    created = None
+    for attempt in range(3):
+        try:
+            created = await services.sources.create(new_source_of(config))
+            break
+        except NameTaken as exc:
+            if body.name is None and attempt < 2:  # a name picked for them lost a race: pick again
+                config = replace(config, name=await services.sources.unique_name(base))
+                continue
+            await finish_change(request, record, False, str(exc))
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except Exception:
+            await finish_change(request, record, False, NOT_SAVED)
+            raise
     await finish_change(request, record, True)
     return await _one_out(request, created)
 
@@ -580,6 +587,7 @@ async def remove_source(id: str, token: str, request: Request) -> Response:
         raise
     await finish_change(request, record, True)
     services.health.forget(id)
+    services.capabilities.forget(id)
     services.transports.forget(id)
     # The projects that linked it: their alert rules read another source of the type, or say
     # they have none.

@@ -47,6 +47,9 @@ describe("formatValue", () => {
     expect(formatValue(59.99, "s", null)).toBe("1 min");
     expect(formatValue(0.9997, "s", null)).toBe("1 s");
     expect(formatValue(3599.9, "s", null)).toBe("1 h");
+    expect(formatValue(59.96, "s", null)).toBe("60 s");
+    expect(formatValue(3597, "s", null)).toBe("60 min");
+    expect(formatValue(86350, "s", null)).toBe("24 h");
     expect(formatValue(999.7, "ms", null)).toBe("1 s");
     expect(formatValue(999.7, "reqps", null)).toBe("1k req/s");
   });

@@ -283,8 +283,11 @@ async def test_delete_review_and_stale_token(monitoring_app, fake_prometheus):
     assert len((await services.projects.get(other.id)).links) == 1
 
     fresh = (await http.get(f"{BASE}/{created['id']}/delete-review")).json()
+    forgotten = []
+    services.capabilities.forget = forgotten.append  # a removed source leaves the cache too
     gone = await http.delete(f"{BASE}/{created['id']}", params={"token": fresh["token"]})
     assert gone.status_code == 204
+    assert forgotten == [created["id"]]
     assert (await http.get(BASE)).json() == []
     assert (await services.projects.get(shop.id)).links == ()
     removes = [r for r in await audit_records(http) if r["action"] == "source_remove"]
@@ -600,3 +603,20 @@ async def test_a_database_error_storing_one_check_keeps_the_listing(
     app.state.monitoring.sources.record_check = broken
     got = (await http.get(f"{BASE}/health", params={"refresh": "true"})).json()
     assert got[a["id"]]["state"] == "up"
+
+
+async def test_an_automatic_name_that_loses_a_race_is_picked_again(monitoring_app, monkeypatch):
+    http, app = monitoring_app
+    body = {"type": "prometheus", "reach": "url", "url": "http://p.example:9090"}
+    first = await http.post("/api/monitoring/sources", json=body)
+    assert first.status_code == 201, first.text
+    store = app.state.monitoring.sources
+    real, stale = store.unique_name, [first.json()["name"]]
+
+    async def racing(base, **kw):  # the first answer is a name another add just took
+        return stale.pop() if stale else await real(base, **kw)
+
+    monkeypatch.setattr(store, "unique_name", racing)
+    second = await http.post("/api/monitoring/sources", json=body)
+    assert second.status_code == 201, second.text
+    assert second.json()["name"] != first.json()["name"]

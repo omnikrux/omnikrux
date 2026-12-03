@@ -10,6 +10,7 @@ Every failure is a `QueryError` carrying the HTTP status, a `QueryErrorCode` and
 routes turn it into `{"code", "message"}`: an HTTP error for `POST /query` and `GET
 /label-values`, one item's error for `POST /query/batch`."""
 
+import asyncio
 import math
 import re
 import time
@@ -171,6 +172,53 @@ _INJECTORS: dict[str, Callable[[str, Sequence[Matcher]], str]] = {
 }
 
 
+MAX_RUNNING = 8  # tool calls running at once, across every batch and the alert engine
+
+
+def _gate(services: MonitoringServices) -> asyncio.Semaphore:
+    """The one cap on running tool calls, kept on the services so all callers share it."""
+    gate = getattr(services, "_query_gate", None)
+    if gate is None:
+        gate = asyncio.Semaphore(MAX_RUNNING)
+        services._query_gate = gate  # type: ignore[attr-defined]
+    return gate
+
+
+class Lookups:
+    """Sources and project links resolved once per request: a batch of many items naming the
+    same source and project reads each from the database once."""
+
+    def __init__(self, services: MonitoringServices) -> None:
+        self._services = services
+        self._sources: dict[str, asyncio.Future[SourceConfig]] = {}
+        self._projects: dict[str, asyncio.Future[dict[str, tuple[Matcher, ...]]]] = {}
+
+    def source(self, id: str) -> asyncio.Future[SourceConfig]:
+        if id not in self._sources:
+            self._sources[id] = asyncio.ensure_future(_source(self._services, id))
+        return self._sources[id]
+
+    async def matchers(self, project_id: str, source_id: str) -> tuple[Matcher, ...]:
+        if project_id not in self._projects:
+            self._projects[project_id] = asyncio.ensure_future(
+                _link_map(self._services, project_id)
+            )
+        links = await self._projects[project_id]
+        if source_id not in links:
+            raise QueryError(404, "not_linked", NOT_LINKED)
+        return links[source_id]
+
+
+async def _link_map(
+    services: MonitoringServices, project_id: str
+) -> dict[str, tuple[Matcher, ...]]:
+    try:
+        project = await services.projects.get(project_id)
+    except UnknownProject:
+        raise QueryError(404, "not_found", PROJECT_GONE) from None
+    return {link.source_id: link.matchers for link in project.links}
+
+
 async def _source(services: MonitoringServices, id: str) -> SourceConfig:
     try:
         return await services.sources.get(id)
@@ -225,14 +273,17 @@ def _rejected(connector: Connector, exc: QueryRejected, filtered: bool) -> Query
     return QueryError(exc.status, exc.code, message)
 
 
-async def run_query(services: MonitoringServices, req: QueryRequest) -> QueryResponse:
+async def run_query(
+    services: MonitoringServices, req: QueryRequest, lookups: Lookups | None = None
+) -> QueryResponse:
     """Run one query, with its project's filter when it names a project. Checks run in this
     order: the range, the source, the link, the connector, the filter, the secrets."""
     _check_range(req)
-    source = await _source(services, req.source_id)
+    lookups = lookups or Lookups(services)
+    source = await lookups.source(req.source_id)
     matchers: tuple[Matcher, ...] = ()
     if req.project_id is not None:
-        matchers = await _link_matchers(services, req.project_id, source.id)
+        matchers = await lookups.matchers(req.project_id, source.id)
     connector = _connector(services, source)
     sent = _filtered(connector, req.query, matchers) if req.project_id is not None else req.query
     if source.secrets_unreadable:
@@ -253,7 +304,10 @@ async def run_query(services: MonitoringServices, req: QueryRequest) -> QueryRes
     )
     began = time.perf_counter()
     try:
-        result = await connector.query(services.transports.for_source(source), asked, source.name)
+        async with _gate(services):
+            result = await connector.query(
+                services.transports.for_source(source), asked, source.name
+            )
     except SourceUnreachable as exc:
         raise crashed(source.name, exc) or transport_error(exc) from None
     except QueryRejected as exc:

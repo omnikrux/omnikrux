@@ -38,7 +38,13 @@ function pick(a: number, factors: number[], decimals: number | null): number {
       break;
     }
   }
-  while (i < factors.length - 1 && Math.abs(Number(number(a / factors[i], decimals))) * factors[i] >= factors[i + 1] * (1 - 1e-9)) i++;
+  // Move up only when the next unit would also print as 1 or more (59.96 s stays "60 s", not "0.999 min").
+  while (
+    i < factors.length - 1 &&
+    Math.abs(Number(number(a / factors[i], decimals))) * factors[i] >= factors[i + 1] * (1 - 1e-9) &&
+    Math.abs(Number(number(a / factors[i + 1], decimals))) >= 1
+  )
+    i++;
   return i;
 }
 

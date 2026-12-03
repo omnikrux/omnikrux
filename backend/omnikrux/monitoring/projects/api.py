@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from omnikrux.clusters.registry import ClusterInfo, ClusterRegistry
+from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.monitoring.alerts.store import RuleRef, TargetRecord
 from omnikrux.monitoring.alerts.sync import LokiRemovalFailed, written_back_copy
 from omnikrux.monitoring.alerts.types import ScopeKind
@@ -59,6 +60,7 @@ from omnikrux.monitoring.sources.rules import (
     new_source_of,
     refuse,
 )
+from omnikrux.monitoring.sources.store import SourceBrief
 from omnikrux.monitoring.sources.types import (
     FilterOrigin,
     NameTaken,
@@ -353,7 +355,7 @@ def _in_name_order(project_ids: Iterable[str], names: dict[str, str]) -> list[st
     return sorted(project_ids, key=lambda id: (names.get(id, "").casefold(), id))
 
 
-def _link_out(project_id: str, link: Link, source: SourceConfig) -> LinkOut:
+def _link_out(project_id: str, link: Link, source: SourceBrief) -> LinkOut:
     return LinkOut(
         source_id=link.source_id,
         source_name=source.name,
@@ -361,17 +363,24 @@ def _link_out(project_id: str, link: Link, source: SourceConfig) -> LinkOut:
         filter=render_matchers(link.matchers),
         filter_origin=link.origin,
         created_by_project=source.created_by_project_id == project_id,
-        source_cluster_id=source.cluster.cluster_id
-        if source.reach == "cluster" and source.cluster is not None
-        else None,
+        source_cluster_id=source.cluster_id if source.reach == "cluster" else None,
     )
+
+
+async def _clusters(registry: ClusterRegistry) -> dict[str, ClusterInfo]:
+    """The clusters by id; empty when the hub does not answer (no colour or cluster name then,
+    never made-up ones)."""
+    try:
+        return {c.id: c for c in await registry.list()}
+    except ClusterUnavailable:
+        return {}
 
 
 async def _project_outs(
     services: MonitoringServices, registry: ClusterRegistry, projects: Sequence[Project]
 ) -> list[ProjectOut]:
-    clusters = {c.id: c for c in await registry.list()}
-    sources = {s.id: s for s in await services.sources.list()}
+    clusters = await _clusters(registry)
+    sources = {s.id: s for s in await services.sources.briefs()}
     outs = []
     for p in projects:
         cluster = clusters.get(p.cluster_id) if p.cluster_id else None
@@ -604,7 +613,7 @@ async def tree(request: Request) -> TreeOut:
     dashboards by title (case-insensitive) followed, for a project, by its ready-made views, and
     how many sources exist."""
     services = _services(request)
-    clusters = {c.id: c for c in await _registry(request).list()}
+    clusters = await _clusters(_registry(request))
     projects = await services.projects.list()
     names = {p.id: p.name for p in projects}
     dashboards: dict[tuple[str, str], list[TreeDashboard]] = {}
@@ -612,7 +621,7 @@ async def tree(request: Request) -> TreeOut:
         dashboards.setdefault((d.owner_kind, d.owner_id), []).append(
             TreeDashboard(id=d.id, title=d.title)
         )
-    source_types = {s.id: s.type for s in await services.sources.list()}
+    source_types = {s.id: s.type for s in await services.sources.briefs()}
 
     def ready_made(p: Project) -> list[TreeDashboard]:
         return [
@@ -723,7 +732,18 @@ async def link_source(id: str, source_id: str, body: LinkIn, request: Request) -
         raise
     await finish_change(request, record, True)
     await _reconcile(services, "project", id)
-    return _link_out(id, link, source)
+    return _link_out(
+        id,
+        link,
+        SourceBrief(
+            source.id,
+            source.name,
+            source.type,
+            source.reach,
+            source.cluster.cluster_id if source.cluster is not None else None,
+            source.created_by_project_id,
+        ),
+    )
 
 
 class UseRefOut(BaseModel):

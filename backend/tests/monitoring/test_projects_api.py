@@ -701,3 +701,59 @@ async def test_renaming_a_project_keeps_its_silences(monitoring_app):
         {"id": ours["id"], "matchers": 'alertname="API down",project="Store"'}
     ]
     assert other["id"] not in {s["id"] for s in review["silences"]}
+
+
+async def add_secret_source(http) -> dict:
+    response = await http.post(
+        f"{API}/sources",
+        json={
+            "type": "prometheus",
+            "reach": "url",
+            "url": "http://p.example:9090",
+            "name": "Secret",
+            "auth": {"type": "bearer", "token": "tok-1"},
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def count_decrypts(app, monkeypatch) -> list[int]:
+    box = app.state.monitoring.sources._box
+    real, calls = box.decrypt, []
+
+    def counted(blob):
+        calls.append(1)
+        return real(blob)
+
+    monkeypatch.setattr(box, "decrypt", counted)
+    return calls
+
+
+async def test_tree_survives_a_silent_hub_and_decrypts_nothing(monitoring_app, monkeypatch):
+    from omnikrux.kube.tokens import ClusterUnavailable
+
+    http, app = monitoring_app
+    source = await add_secret_source(http)
+    shop = await set_up(http, "Shop", [{"source_id": source["id"], "filter": ""}])
+    calls = count_decrypts(app, monkeypatch)
+
+    async def down():
+        raise ClusterUnavailable("hub down")
+
+    monkeypatch.setattr(app.state.registry, "list", down)
+    tree = await http.get(f"{API}/tree")
+    assert tree.status_code == 200, tree.text
+    assert [p["id"] for p in tree.json()["projects"]] == [shop["id"]]
+    listed = await http.get(f"{API}/projects")
+    assert listed.status_code == 200
+    assert listed.json()[0]["cluster_name"] is None
+    assert calls == []
+
+
+async def test_cluster_uses_decrypts_no_secrets(monitoring_app, kube_cluster, monkeypatch):
+    http, app = monitoring_app
+    await add_secret_source(http)
+    calls = count_decrypts(app, monkeypatch)
+    assert (await http.get(f"{API}/clusters/{kube_cluster}/uses")).status_code == 200
+    assert calls == []

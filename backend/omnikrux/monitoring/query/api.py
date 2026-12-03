@@ -31,6 +31,7 @@ from omnikrux.monitoring.query.run import (
     LIMIT_RANGE,
     MAX_LABEL_VALUES,
     MAX_POINTS,
+    MAX_RUNNING,
     NO_FILTER_RULE,
     NOT_AN_OBJECT,
     NOT_JSON,
@@ -45,6 +46,7 @@ from omnikrux.monitoring.query.run import (
     STEP_RANGE,
     TIME_NUMBER,
     TOO_MANY_POINTS,
+    Lookups,
     QueryError,
     QueryErrorCode,
     query_request,
@@ -108,7 +110,6 @@ __all__ = [
 ]
 
 MAX_BATCH = 64
-MAX_RUNNING = 8  # batch items running at once
 
 BATCH_NOT_AN_OBJECT = 'Send the batch as a JSON object with a "queries" list.'
 BATCH_LIST = 'Put the queries in a "queries" list.'
@@ -241,7 +242,7 @@ def _failed(exc: QueryError) -> BatchItemOut:
 
 @router.post("/query/batch", openapi_extra=_BATCH_SCHEMA)
 async def batch_route(request: Request) -> BatchOut:
-    """Each item runs through its own project's filter, at most `MAX_RUNNING` at once, with M1's
+    """Each item runs through its own project's filter, at most `MAX_RUNNING` tool calls at once (one cap shared with every other batch), with M1's
     limits and timeouts. One item's failure, even an unexpected one, never fails or cancels
     another: the answer is 200 with every item's result in the order sent."""
     data = await _json_body(request)
@@ -253,15 +254,14 @@ async def batch_route(request: Request) -> BatchOut:
     if not 1 <= len(items) <= MAX_BATCH:
         raise query_error(422, "bad_request", BATCH_SIZE)
     services = request.app.state.monitoring
-    running = asyncio.Semaphore(MAX_RUNNING)
+    lookups = Lookups(services)
 
     async def one(item: object) -> BatchItemOut:
         try:
             q = query_request(item)
             if q.project_id is None:  # a batch never reads a source unfiltered
                 raise QueryError(422, "bad_request", BATCH_PROJECT)
-            async with running:
-                return BatchItemOut(ok=True, response=await run_query(services, q))
+            return BatchItemOut(ok=True, response=await run_query(services, q, lookups))
         except QueryError as exc:
             return _failed(exc)
         except Exception:
