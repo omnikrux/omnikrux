@@ -38,6 +38,14 @@ async def import_kubeconfig_files(settings: Settings, registry: ClusterRegistry)
                 exc,
             )
             continue
+        except UnicodeDecodeError:
+            complete = False
+            log.warning(
+                "Cannot read kubeconfig %s: it must be saved as UTF-8 (PowerShell's > writes "
+                "UTF-16; use Out-File -Encoding utf8). Continuing without it.",
+                path,
+            )
+            continue
         if not texts:  # nothing at this path (for example no kubeconfig mounted)
             complete = False
         for text in texts:

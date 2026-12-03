@@ -18,9 +18,10 @@ from omnikrux.audit.store import (
 from omnikrux.clusters.registry import SOURCE_UPLOAD, ClusterRegistry
 from omnikrux.config import Settings
 from omnikrux.db import init_db, make_engine, make_sessionmaker
-from omnikrux.main import create_app
+from omnikrux.hub.main import create_app
 from omnikrux.security.secrets import SecretBox
 from tests.clusters.test_kubeconfig import kc
+from tests.hub.split import HUB_KEYS
 
 
 @pytest.fixture
@@ -170,7 +171,7 @@ async def test_audit_list_filters_and_paging(setup):
 
 
 async def test_started_records_marked_unknown_on_startup(tmp_path):
-    settings = Settings(data_dir=tmp_path, kubeconfig="", in_container=False)
+    settings = Settings(data_dir=tmp_path, kubeconfig="", in_container=False, **HUB_KEYS)
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         audit = app.state.audit
