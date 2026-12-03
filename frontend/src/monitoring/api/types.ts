@@ -289,6 +289,12 @@ export interface ReviewRuleOut {
   created_at?: string | null;
 }
 
+/** What stops getting data if a source is unlinked from a project. It doesn't block the unlink. */
+export interface UnlinkReviewOut {
+  dashboards: UseRefOut[];
+  alert_rules: UseRefOut[];
+}
+
 export interface ProjectDeleteReviewOut {
   project_id: string;
   name: string;

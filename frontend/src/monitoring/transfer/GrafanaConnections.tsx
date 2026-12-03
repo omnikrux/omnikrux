@@ -49,11 +49,14 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
     }
   };
 
+  const clearTest = (id: string) => setTests((t) => { const { [id]: _gone, ...rest } = t; return rest; });
+
   const confirmRemove = async () => {
     if (!removing || remove.isPending) return;
     setRemoveError(null);
     try {
       await remove.mutateAsync(removing.id);
+      clearTest(removing.id);
       setRemoving(null);
       returnFocus();
     } catch (err) {
@@ -126,7 +129,7 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
           labelledBy={`${ids}-ft`} className={s.dialog}>
           <h2 id={`${ids}-ft`} className={s.dialogTitle}>{formTitle}</h2>
           <GrafanaForm key={editingOne?.id ?? "new"} mode="save" initial={editingOne} labelledBy={`${ids}-ft`} cancelRef={cancelForm}
-            leave={{ tabId, page: "sources", title: formTitle }} onSaved={closeForm} onCancel={closeForm} />
+            leave={{ tabId, page: "sources", title: formTitle }} onSaved={(g) => { clearTest(g.id); closeForm(); }} onCancel={closeForm} />
         </DialogShell>
       )}
 

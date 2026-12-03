@@ -725,3 +725,44 @@ describe("Source form, fix round 1", () => {
     expect(api.requests.find((r) => r.method === "PATCH")!.body).not.toHaveProperty("type");
   });
 });
+
+describe("Sources page, audit fixes", () => {
+  const confirmDelete = async (name: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: `Delete ${name}` }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete source" }));
+  };
+
+  it("deleting the source open in the edit form frees Add a source and shows the empty note", async () => {
+    const user = userEvent.setup();
+    installFakeMonitoringApi({ sources: [source("s1", "Prom")] }, fallback);
+    open();
+    await user.click(await screen.findByRole("button", { name: "Edit Prom" }));
+    await confirmDelete("Prom");
+    expect(await screen.findByText("No sources yet. Add one here or while setting up a project.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Add a source" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("an edit form's test button says it tests the saved source", async () => {
+    const user = userEvent.setup();
+    installFakeMonitoringApi({ sources: [source("s1", "Prom")] }, fallback);
+    open();
+    await user.click(await screen.findByRole("button", { name: "Edit Prom" }));
+    expect(screen.getByRole("button", { name: "Test saved source" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
+  });
+
+  it("saving an edit clears the old test answer of that source", async () => {
+    const user = userEvent.setup();
+    installFakeMonitoringApi({ sources: [source("s1", "Prom")] }, fallback);
+    open();
+    await user.click(await screen.findByRole("button", { name: "Test Prom" }));
+    expect(await screen.findByText("Connected · version fake")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Edit Prom" }));
+    await user.clear(screen.getByLabelText("Address"));
+    await user.type(screen.getByLabelText("Address"), "http://other.example:9090");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+    await screen.findByRole("button", { name: "Add a source" });
+    await waitFor(() => expect(screen.queryByText("Connected · version fake")).toBeNull());
+  });
+});

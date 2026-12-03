@@ -1216,3 +1216,48 @@ describe("Project page, the cluster banner needs the cluster's own words", () =>
     expect(screen.queryByText(/can't be reached, so this project's data/)).toBeNull();
   });
 });
+
+describe("Project page, audit fixes", () => {
+  it("text typed while a filter is saved stays in the field", async () => {
+    const user = userEvent.setup();
+    const prom = source("s1", "Prom");
+    const api = installFakeMonitoringApi({ sources: [prom], projects: [project("p1", "Dev", [link(prom, 'cluster="a"')])] }, fallback);
+    const real = globalThis.fetch;
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") await held;
+      return real(url, init);
+    });
+    open("p1");
+    const field = await screen.findByRole("textbox", { name: "Filter for Prom" }) as HTMLInputElement;
+    await user.clear(field);
+    await user.type(field, 'cluster="b"');
+    await user.click(screen.getByRole("button", { name: /^Save filter/ }));
+    await user.type(field, ',job="x"');
+    release();
+    await waitFor(() => expect(api.state.projects[0].links[0].filter).toBe('cluster="b"'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(field.value).toBe('cluster="b",job="x"');
+    expect(screen.getByRole("button", { name: /^Save filter/ }).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("unlinking a source that dashboards or rules read asks first, listing them, and still unlinks", async () => {
+    const user = userEvent.setup();
+    const prom = source("s1", "Prom");
+    const api = installFakeMonitoringApi({ sources: [prom], projects: [project("p1", "Dev", [link(prom)])] }, fallback);
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      url === "/api/monitoring/projects/p1/sources/s1/unlink-review"
+        ? json({ dashboards: [{ id: "d1", name: "Node overview", owner: "Dev" }], alert_rules: [{ id: "r1", name: "Disk full", owner: "Dev" }] })
+        : real(url, init));
+    open("p1");
+    await user.click(await screen.findByRole("button", { name: "Unlink Prom" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Dashboards: Node overview.")).toBeTruthy();
+    expect(within(dialog).getByText("Alert rules: Disk full.")).toBeTruthy();
+    expect(api.requests.some((r) => r.method === "DELETE")).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Unlink source" }));
+    await waitFor(() => expect(api.state.projects[0].links).toHaveLength(0));
+  });
+});

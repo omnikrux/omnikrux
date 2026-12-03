@@ -470,3 +470,16 @@ describe("Monitoring tools, a source not yet listed", () => {
     expect(document.body.textContent).not.toContain("a saved source");
   });
 });
+
+describe("audit fixes", () => {
+  it("a background read does not mark the page busy", async () => {
+    const { client } = renderPage({ seed: { install: { ...AVAILABLE, status: { c1: status() } } } });
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Monitoring tools in kind-install" });
+    const section = h1.closest("section") as HTMLElement;
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(section.getAttribute("aria-busy")).toBeNull();
+    act(() => { void client.refetchQueries(); });
+    expect(client.isFetching()).toBeGreaterThan(0);
+    expect(section.getAttribute("aria-busy")).toBeNull();
+  });
+});

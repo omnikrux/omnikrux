@@ -315,3 +315,15 @@ describe("Groups, states and words", () => {
     expect(dev.getAttribute("data-health")).toBe("unknown");
   });
 });
+
+describe("Group delete, audit fixes", () => {
+  it("deleting a group from its own tab leaves one Home tab", async () => {
+    const user = userEvent.setup();
+    const api = installFakeMonitoringApi({ projects: projects(), groups: [group("g1", "Prod", ["p1", "p2"])] }, fallback);
+    const { current } = renderMonitoringApp({ tabs: tabsWith({ page: "group", id: "g1" }, { page: "home" }) });
+    await user.click(await screen.findByRole("button", { name: "Delete group…" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete group" }));
+    await waitFor(() => expect(current().tabs.map((t) => t.view.page)).toEqual(["home"]));
+    expect(api.state.groups).toHaveLength(0);
+  });
+});

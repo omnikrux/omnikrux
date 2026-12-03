@@ -29,7 +29,7 @@ export const sourceAlerting = (id: string) => getJson<AlertingOut>(`${BASE}/sour
 // --- Discovery and suggestions ---------------------------------------------------------------
 
 export const discover = (clusterId: string) => getJson<DiscoveryOut>(`${BASE}/discovery/${enc(clusterId)}`);
-export const suggestFilter = (body: SuggestIn) => postJson<SuggestOut>(`${BASE}/suggest-filter`, body);
+export const suggestFilter = (body: SuggestIn, signal?: AbortSignal) => postJson<SuggestOut>(`${BASE}/suggest-filter`, body, { signal });
 
 // --- Projects --------------------------------------------------------------------------------
 
@@ -41,6 +41,8 @@ export const linkSource = (projectId: string, sourceId: string, filter: string, 
   putJson<LinkOut>(`${BASE}/projects/${enc(projectId)}/sources/${enc(sourceId)}`, { filter, origin });
 export const unlinkSource = (projectId: string, sourceId: string) =>
   deleteEmpty(`${BASE}/projects/${enc(projectId)}/sources/${enc(sourceId)}`);
+export const unlinkReview = (projectId: string, sourceId: string) =>
+  getJson<UnlinkReviewOut>(`${BASE}/projects/${enc(projectId)}/sources/${enc(sourceId)}/unlink-review`);
 export const projectDeleteReview = (id: string) => getJson<ProjectDeleteReviewOut>(`${BASE}/projects/${enc(id)}/delete-review`);
 export const deleteProject = (id: string, token: string) => deleteEmpty(`${BASE}/projects/${enc(id)}?token=${enc(token)}`);
 export const setupProject = (body: SetupIn) => postJson<ProjectOut>(`${BASE}/setup`, body);
