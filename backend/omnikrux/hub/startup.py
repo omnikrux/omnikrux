@@ -70,7 +70,9 @@ async def import_file(
     A context an earlier file already defines is ignored with a warning (the first file wins,
     as with kubectl), but still counts as seen."""
     try:
-        parsed = parse_kubeconfig_file(text, rewrite_loopback=settings.loopback_rewrite)
+        parsed = parse_kubeconfig_file(
+            text, rewrite_loopback=settings.loopback_rewrite, folder=path.parent
+        )
         if parsed.declared and not parsed.contexts:
             log.warning(
                 "Skipping kubeconfig %s: none of its %d contexts could be read",

@@ -7,6 +7,7 @@ from urllib.parse import urlsplit, urlunsplit
 import yaml
 
 from omnikrux.clusters.models import Environment, Provider
+from omnikrux.kube import plugins
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +22,16 @@ class KubeconfigError(ValueError):
     def __init__(self, message: str, *, error_type: str | None = None):
         super().__init__(message)
         self.error_type = error_type
+
+
+class KubeconfigRefused(KubeconfigError):
+    """A context OmniKrux won't keep: a login command it doesn't run, or a pasted kubeconfig
+    that points at local files. The message is plain words that never quote the file."""
+
+
+# Fields that make the client read a local file (path forms; the `-data` forms are inline).
+USER_FILES = ("tokenFile", "client-certificate", "client-key")
+CLUSTER_FILES = ("certificate-authority",)
 
 
 @dataclass(frozen=True)
@@ -108,13 +119,18 @@ def _by_name(items: object, key: str) -> dict[str, dict]:
 
 
 def parse_kubeconfig(text: str, *, rewrite_loopback: bool) -> list[ParsedContext]:
-    """One `ParsedContext` per usable context. A context that can't be read is skipped with a
-    warning naming it, so one bad entry never drops the rest of the file."""
+    """One `ParsedContext` per usable context of a pasted kubeconfig. A context that can't be
+    read is skipped with a warning naming it, so one bad entry never drops the rest of the file;
+    a refused one (`KubeconfigRefused`) refuses the whole paste."""
     return parse_kubeconfig_file(text, rewrite_loopback=rewrite_loopback).contexts
 
 
-def parse_kubeconfig_file(text: str, *, rewrite_loopback: bool) -> ParsedKubeconfig:
-    """`parse_kubeconfig`, plus how many contexts the file declared."""
+def parse_kubeconfig_file(
+    text: str, *, rewrite_loopback: bool, folder: Path | None = None
+) -> ParsedKubeconfig:
+    """`parse_kubeconfig`, plus how many contexts the file declared. `folder`: the kubeconfig is
+    the operator's own file in this folder, whose file paths may point inside it; a refused
+    context is then skipped with a warning. None: pasted, so no local file paths at all."""
     try:
         doc = yaml.safe_load(text)
     except yaml.YAMLError as exc:
@@ -137,8 +153,18 @@ def parse_kubeconfig_file(text: str, *, rewrite_loopback: bool) -> ParsedKubecon
             continue
         try:
             parsed = _parse_context(
-                name, entry["context"], clusters, users, rewrite_loopback=rewrite_loopback
+                name,
+                entry["context"],
+                clusters,
+                users,
+                rewrite_loopback=rewrite_loopback,
+                folder=folder,
             )
+        except KubeconfigRefused as exc:
+            if folder is None:
+                raise KubeconfigRefused(f"The context {name!r} can't be added. {exc}") from None
+            log.warning("Skipping kubeconfig context %r: %s", name, exc)
+            continue
         except Exception as exc:  # noqa: BLE001 (logged below by type only)
             # The type only: messages can quote kubeconfig values.
             log.warning(
@@ -159,6 +185,7 @@ def _parse_context(
     users: dict[str, dict],
     *,
     rewrite_loopback: bool,
+    folder: Path | None,
 ) -> ParsedContext | None:
     cluster_name, user_name = _name(ctx.get("cluster")), _name(ctx.get("user"))
     cluster = clusters.get(cluster_name) if cluster_name is not None else None
@@ -168,12 +195,16 @@ def _parse_context(
     original = cluster.get("server", "")
     if rewrite_loopback:
         cluster = to_docker_host(cluster)
-    server = cluster.get("server", "")
+    cluster = copy.deepcopy(cluster)
     user = copy.deepcopy(user)
+    _local_files(cluster, user, folder)
+    server = cluster.get("server", "")
     exec_cfg = user.get("exec")
     exec_command = _name(exec_cfg.get("command")) if isinstance(exec_cfg, dict) else None
     if exec_command is not None:
         exec_cfg["command"] = exec_command
+    if exec_cfg is not None and (reason := plugins.refusal(exec_cfg)) is not None:
+        raise KubeconfigRefused(reason)
     provider = detect_provider(name, server, exec_command)
     standalone = copy.deepcopy(
         {
@@ -196,6 +227,49 @@ def _parse_context(
         standalone,
         original_server=original if original != server else None,
     )
+
+
+def _local_files(cluster: dict, user: dict, folder: Path | None) -> None:
+    """Refuse file paths in a pasted kubeconfig (the client would read any file the hub can and
+    send it to the server the file names); in the operator's own file, make each path absolute
+    and keep it inside the kubeconfig's folder."""
+    if folder is None:
+        if "auth-provider" in user:
+            raise KubeconfigRefused(
+                "It signs in with auth-provider, which a pasted kubeconfig may not use. "
+                "Use a login command (exec) or a token instead."
+            )
+        named = [key for key in USER_FILES if key in user]
+        named += [key for key in CLUSTER_FILES if key in cluster]
+        if named:
+            raise KubeconfigRefused(
+                f"It points at local files ({', '.join(named)}), which a pasted kubeconfig may "
+                "not. Paste the certificates inline (the -data forms) or a token instead."
+            )
+        return
+    provider = user.get("auth-provider")
+    settings = provider.get("config") if isinstance(provider, dict) else None
+    for block, keys in (
+        (user, USER_FILES),
+        (cluster, CLUSTER_FILES),
+        (settings if isinstance(settings, dict) else {}, ("idp-certificate-authority",)),
+    ):
+        for key in keys:
+            if key in block:
+                block[key] = _inside(folder, block[key], key)
+
+
+def _inside(folder: Path, value: object, key: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise KubeconfigRefused(f"Its {key} isn't a file path.")
+    base = folder.resolve()
+    path = (base / Path(value).expanduser()).resolve()
+    if not path.is_relative_to(base):
+        raise KubeconfigRefused(
+            f"Its {key} points outside the kubeconfig's own folder. Keep the files it names "
+            "next to the kubeconfig, or paste them inline (the -data forms)."
+        )
+    return str(path)
 
 
 def read_kubeconfig_files(paths: list[Path]) -> list[str]:

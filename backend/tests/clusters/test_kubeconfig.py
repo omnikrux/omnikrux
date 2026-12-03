@@ -74,7 +74,8 @@ def test_guess_environment(name, provider, expected):
     assert guess_environment(name, provider) is expected
 
 
-def test_one_parsed_context_per_context_with_standalone_config():
+def test_one_parsed_context_per_context_with_standalone_config(monkeypatch):
+    monkeypatch.setattr("omnikrux.kube.plugins.refusal", lambda exec_cfg: None)
     out = parse_kubeconfig(
         kc([("a", "https://a:6443", None), ("b", "https://b:6443", "kubelogin")]),
         rewrite_loopback=False,
@@ -188,7 +189,8 @@ def test_original_server_kept_only_when_rewritten():
     assert parse_kubeconfig(text, rewrite_loopback=False)[0].original_server is None
 
 
-def test_scalar_names_are_coerced_to_strings():
+def test_scalar_names_are_coerced_to_strings(monkeypatch):
+    monkeypatch.setenv("OMNIKRUX_EXEC_PLUGINS", "42")
     text = """
 apiVersion: v1
 kind: Config

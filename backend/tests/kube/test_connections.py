@@ -87,7 +87,8 @@ async def test_unknown_cluster_keyerror():
             pass
 
 
-async def test_missing_exec_plugin_is_cluster_unavailable_for_both_clients():
+async def test_missing_exec_plugin_is_cluster_unavailable_for_both_clients(monkeypatch):
+    monkeypatch.setenv("OMNIKRUX_EXEC_PLUGINS", "definitely-not-installed-xyz")
     config = {
         "clusters": [{"name": "x", "cluster": {"server": "https://1.2.3.4"}}],
         "users": [{"name": "x", "user": {"exec": {"command": "definitely-not-installed-xyz"}}}],
@@ -443,6 +444,7 @@ async def test_imported_describe_preserves_unrelated_diagnostics(
     plugin, protected, fake_api, fake_bridge_lookup, tmp_path, monkeypatch
 ):
     config = kubeconfig_for(fake_api)
+    monkeypatch.setattr("omnikrux.kube.plugins.refusal", lambda exec_cfg: None)
     if plugin:
         fake_bridge_lookup[plugin] = plugin
         version = "client.authentication.k8s.io/v1beta1"

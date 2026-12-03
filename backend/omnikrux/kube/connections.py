@@ -14,6 +14,7 @@ from kubernetes_asyncio.client import ApiClient, Configuration
 from kubernetes_asyncio.client.exceptions import ApiException
 from kubernetes_asyncio.stream import WsApiClient
 
+from omnikrux.kube import plugins
 from omnikrux.kube.client import (
     ClusterUnavailable,
     build_configuration,
@@ -73,6 +74,8 @@ class ClusterConnections:
         exec_cfg = kubeconfig_user(kubeconfig).get("exec")
         if not isinstance(exec_cfg, dict):
             return kubeconfig, None
+        if (reason := plugins.refusal(exec_cfg)) is not None:  # also for records stored earlier
+            raise ClusterUnavailable(f"OmniKrux won't sign in to this cluster. {reason}")
         digest = hashlib.sha256(json.dumps(exec_cfg, sort_keys=True).encode()).hexdigest()
         sources = self._exec_tokens.setdefault(cluster_id, {})
         if digest not in sources:

@@ -16,7 +16,7 @@ from kubernetes_asyncio.client import CoreV1Api
 from omnikrux.clusters.registry import SOURCE_UPLOAD
 from omnikrux.config import Settings
 from omnikrux.exec.session import KubeExecChannel
-from omnikrux.kube import tokens
+from omnikrux.kube import plugins, tokens
 from omnikrux.kube.client import ClusterUnavailable, make_api_client
 from omnikrux.kube.connections import ClusterConnections
 from omnikrux.main import create_app
@@ -31,7 +31,17 @@ EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture
-def plugin(fake_api, tmp_path):
+def plugin(fake_api, tmp_path, monkeypatch):
+    # The fake login tool is this Python by path, with its settings in FAKE_PLUGIN_* variables.
+    keep = tokens.base_env
+    monkeypatch.setattr(plugins, "refusal", lambda exec_cfg: None)
+    monkeypatch.setattr(
+        tokens,
+        "base_env",
+        lambda environ: (
+            keep(environ) | {k: v for k, v in environ.items() if k.startswith("FAKE_PLUGIN_")}
+        ),
+    )
     state = tmp_path / "counter"
     config = kubeconfig_for(fake_api)
     config["users"][0]["user"] = {
@@ -610,4 +620,4 @@ async def test_plugin_never_inherits_omnikrux_settings(monkeypatch):
     config = {"command": "plugin", "apiVersion": "v1", "env": [{"name": "OWN", "value": "1"}]}
     await tokens.ExecPluginToken(tokens.RunPlugin(config))()
     assert not [name for name in seen if name.upper().startswith("OMNIKRUX_")]
-    assert seen["PATH_FOR_PLUGIN_TEST"] == "kept" and seen["OWN"] == "1"
+    assert "PATH_FOR_PLUGIN_TEST" not in seen and seen["OWN"] == "1"

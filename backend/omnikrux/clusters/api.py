@@ -8,6 +8,7 @@ from omnikrux.audit.store import AuditEntry, AuditUnavailable, actor_of, no_audi
 from omnikrux.cloud.messages import missing_from_cloud
 from omnikrux.cloud.types import NodePool
 from omnikrux.clusters.apps import UNKNOWN_STATUS, ClusterStatus
+from omnikrux.clusters.kubeconfig import parse_kubeconfig
 from omnikrux.clusters.models import Environment, Provider
 from omnikrux.clusters.registry import (
     SOURCE_CLOUD,
@@ -169,13 +170,34 @@ async def delete_cluster(cluster_id: str, request: Request) -> None:
 @router.post("/kubeconfig")
 async def import_kubeconfig(body: KubeconfigIn, request: Request) -> list[ClusterOut]:
     settings = request.app.state.settings
+    audit = request.app.state.audit
     try:
-        infos = await request.app.state.registry.upsert_from_kubeconfig(
-            body.kubeconfig, rewrite_loopback=settings.loopback_rewrite, source=SOURCE_UPLOAD
-        )
-    except ClusterConflict as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        contexts = parse_kubeconfig(body.kubeconfig, rewrite_loopback=settings.loopback_rewrite)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    names = [ctx.context_name for ctx in contexts]
+    try:
+        record = await audit.begin(
+            AuditEntry(
+                actor_of(request),
+                "cluster_add",
+                "",
+                None,
+                "clusters",
+                ", ".join(names)[:1000] or None,
+                details={"source": "kubeconfig", "contexts": names},
+            )
+        )
+    except AuditUnavailable as exc:
+        raise HTTPException(status_code=503, detail=no_audit_message(exc)) from None
+    try:
+        infos = await request.app.state.registry.upsert_contexts(contexts, source=SOURCE_UPLOAD)
+    except ClusterConflict as exc:
+        await audit.finish(record, "failed", str(exc))
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception:
+        await audit.finish(record, "failed", "The clusters could not be stored.")
+        raise
+    await audit.finish(record, "succeeded")
     await request.app.state.apps.clusters_changed()  # open watch sockets pick up new clusters
     return [cluster_out(info) for info in infos]
