@@ -531,7 +531,9 @@ async def _names(services: MonitoringServices, *, contact_points: bool = True) -
         projects={p.id: p for p in await services.projects.list()},
         groups={g.id: g for g in await services.groups.list()},
         contact_points=(
-            {cp.id: cp for cp in await services.contact_points.list()} if contact_points else {}
+            {cp.id: cp for cp in await services.contact_points.list(decrypt=False)}
+            if contact_points
+            else {}
         ),
         checks_on=services.engine.enabled,
     )
@@ -696,15 +698,19 @@ async def _rule_out(
     rule: RuleRecord,
     names: _Names,
     targets: list[TargetRecord] | None = None,
+    held: dict[str, list[InstanceRecord]] | None = None,
 ) -> RuleOut:
+    """`held`: the instances of the targets when the caller already read them in one go."""
     alerts = services.alerts
     if targets is None:
         targets = await alerts.targets(rule_id=rule.id)
+    if held is None:
+        held = await alerts.instances_for([t.id for t in targets])
     targets = sorted(targets, key=lambda t: (names.project(t.project_id).casefold(), t.project_id))
     outs: list[TargetOut] = []
     firing_at: list[datetime] = []
     for target in targets:
-        instances = await alerts.instances(target.id)
+        instances = held.get(target.id, [])
         outs.append(_target_out(rule, target, instances, names))
         if not target.leaving:
             firing_at += [i.fired_at or i.active_since for i in instances if i.state == "firing"]
@@ -945,8 +951,9 @@ async def list_rules(
     by_rule: dict[str, list[TargetRecord]] = {}
     for target in await services.alerts.targets():
         by_rule.setdefault(target.rule_id, []).append(target)
+    held = await services.alerts.instances_for([t.id for ts in by_rule.values() for t in ts])
     return [
-        await _rule_out(services, rule, names, by_rule.get(rule.id, []))
+        await _rule_out(services, rule, names, by_rule.get(rule.id, []), held)
         for rule in rules
         if rule.deleted_at is None or by_rule.get(rule.id)
     ]
@@ -1595,15 +1602,12 @@ async def _state_since(
         return rule.updated_at
     staying = [t for t in targets if not t.leaving] or targets
     times: list[datetime] = []
+    held = await services.alerts.instances_for([t.id for t in staying]) if state == "firing" else {}
     for target in staying:
         if shown_state(target, rule) != state:
             continue
         if state == "firing":
-            firing = [
-                i.fired_at or i.active_since
-                for i in await services.alerts.instances(target.id)
-                if i.state == "firing"
-            ]
+            firing = [i.fired_at or i.active_since for i in held[target.id] if i.state == "firing"]
             times += firing or [target.state_since]
         else:
             times.append(target.state_since)
@@ -1674,6 +1678,7 @@ async def overview(request: Request) -> OverviewOut:
     for target in await alerts.targets():
         by_rule.setdefault(target.rule_id, []).append(target)
     names = await _names(services, contact_points=False)
+    held = await alerts.instances_for([t.id for ts in by_rule.values() for t in ts])
     counts = {
         "rules": len(rules),
         "firing": 0,
@@ -1696,7 +1701,7 @@ async def overview(request: Request) -> OverviewOut:
         for target in targets:
             if target.leaving or shown_state(target, rule) != "firing":
                 continue
-            instances = [i for i in await alerts.instances(target.id) if i.state == "firing"]
+            instances = [i for i in held[target.id] if i.state == "firing"]
             since = min(
                 (i.fired_at or i.active_since for i in instances), default=target.state_since
             )
@@ -1786,25 +1791,23 @@ async def capabilities(
         for id in (record.prometheus_source_id, record.loki_source_id)
         if id is not None
     }
-    out: list[CapabilityOut] = []
-    for project in projects:
+
+    async def one(project: Project) -> CapabilityOut:
         found = await sync.source_for(probe, project)
         if found is None:
-            out.append(
-                CapabilityOut(
-                    project_id=project.id,
-                    project_name=project.name,
-                    source_id=None,
-                    source_name=None,
-                    tool=None,
-                    reason=no_source_copy(project.name, source_type),
-                )
+            return CapabilityOut(
+                project_id=project.id,
+                project_name=project.name,
+                source_id=None,
+                source_name=None,
+                tool=None,
+                reason=no_source_copy(project.name, source_type),
             )
-            continue
         source, _ = found
         tool: ToolKind | None = None
         try:
-            capability = await services.capabilities.get(source)
+            async with slots:
+                capability = await services.capabilities.get(source)
         except CapabilityUnknown as exc:
             reason: str | None = UNKNOWN_CAPABILITY.format(source=source.name, message=exc.message)
         else:
@@ -1813,18 +1816,19 @@ async def capabilities(
                 other = await _served_other(services, project, source.id)
                 if other is not None:
                     reason = NOT_SERVED_OTHER.format(source=source.name, other=other)
-        out.append(
-            CapabilityOut(
-                project_id=project.id,
-                project_name=project.name,
-                source_id=source.id,
-                source_name=source.name,
-                tool=tool,
-                reason=reason,
-                installed_by_omnikrux=source.installed_by_omnikrux
-                and source.id in with_alertmanager,
-            )
+        return CapabilityOut(
+            project_id=project.id,
+            project_name=project.name,
+            source_id=source.id,
+            source_name=source.name,
+            tool=tool,
+            reason=reason,
+            installed_by_omnikrux=source.installed_by_omnikrux and source.id in with_alertmanager,
         )
+
+    # At once (4 at a time), so tools that don't answer cost one timeout in all, not one each.
+    slots = asyncio.Semaphore(CONCURRENT_CAPABILITY_READS)
+    out = list(await asyncio.gather(*(one(p) for p in projects)))
     return out
 
 
@@ -1949,6 +1953,7 @@ WHERE_OMNIKRUX_WORDS = "OmniKrux"
 WHERE_ALERTMANAGER_WORDS = "Alertmanager · {source}"
 EXPIRED_FOR = 24 * 3600
 PREVIEW_RULES = 5
+CONCURRENT_CAPABILITY_READS = 4
 CONCURRENT_AM_READS = 8
 
 
@@ -2066,13 +2071,13 @@ async def _checked_instances(
     mutes only those), with their rules."""
     alerts = services.alerts
     rules = {r.id: r for r in await alerts.list_rules()}
-    found: list[tuple[RuleRecord, InstanceRecord]] = []
-    for target in await alerts.targets():
-        rule = rules.get(target.rule_id)
-        if rule is None or target.engine != "omnikrux" or target.leaving:
-            continue
-        found += [(rule, i) for i in await alerts.instances(target.id)]
-    return found
+    checked = [
+        (rule, t)
+        for t in await alerts.targets()
+        if (rule := rules.get(t.rule_id)) is not None and t.engine == "omnikrux" and not t.leaving
+    ]
+    held = await alerts.instances_for([t.id for _, t in checked])
+    return [(rule, i) for rule, t in checked for i in held[t.id]]
 
 
 def _probe_silence(silence: NewSilence) -> Silence:
@@ -2126,13 +2131,17 @@ async def list_silences(request: Request) -> SilencesOut:
     since = moment - timedelta(seconds=EXPIRED_FOR)
     instances = await _checked_instances(services)
     out: list[SilenceOut] = []
-    for s in await services.silences.list(include_expired_since=since):
+    silences = await services.silences.list(include_expired_since=since)
+    live = [s for s in silences if silence_state(s.starts_at, s.ended_at, moment) != "expired"]
+
+    def count() -> dict[str, int]:
+        # Compiled patterns are cached per value; the loop runs off the event loop.
+        return {s.id: sum(1 for _, i in instances if silence_matches(s, i.labels)) for s in live}
+
+    counted = await asyncio.to_thread(count) if live and instances else {}
+    for s in silences:
         state = silence_state(s.starts_at, s.ended_at, moment)
-        affects = (
-            None
-            if state == "expired"
-            else sum(1 for _, i in instances if silence_matches(s, i.labels))
-        )
+        affects = None if state == "expired" else counted.get(s.id, 0)
         out.append(_omnikrux_out(s, moment, affects))
     problems: list[SilenceProblemOut] = []
     managers = await _linked_alertmanagers(services)

@@ -126,8 +126,8 @@ class ContactPointStore:
         kept = {key: value for key, value in secrets.items() if value}
         return self._box.encrypt(json.dumps(kept).encode()) if kept else None
 
-    def _record(self, row: ContactPointRow) -> ContactPoint:
-        secrets = self._secrets(row)
+    def _record(self, row: ContactPointRow, *, decrypt: bool = True) -> ContactPoint:
+        secrets = self._secrets(row) if decrypt else {}
         return ContactPoint(
             id=row.id,
             name=row.name,
@@ -144,11 +144,12 @@ class ContactPointStore:
 
     # -- reading -------------------------------------------------------------------------------
 
-    async def list(self) -> list[ContactPoint]:
-        """Every contact point, by name (any case)."""
+    async def list(self, *, decrypt: bool = True) -> list[ContactPoint]:
+        """Every contact point, by name (any case). With `decrypt=False` the secrets are not
+        opened (empty, and `secrets_unreadable` False): for answers that only name them."""
         async with self._sessionmaker() as session:
             rows = await session.scalars(select(ContactPointRow))
-            records = [self._record(row) for row in rows]
+            records = [self._record(row, decrypt=decrypt) for row in rows]
         return sorted(records, key=lambda cp: (cp.name.casefold(), cp.id))
 
     async def get(self, id: str) -> ContactPoint:

@@ -912,6 +912,26 @@ class AlertStore:
             )
             return [_instance(row) for row in rows]
 
+    async def instances_for(self, target_ids: Sequence[str]) -> dict[str, list[InstanceRecord]]:
+        """The pending and firing series of many targets in one read, by target id (every asked
+        id has a key), each list by fingerprint."""
+        found: dict[str, list[InstanceRecord]] = {id: [] for id in target_ids}
+        if not found:
+            return found
+        async with self._sessionmaker() as session:
+            # shortcut: one IN list per 500 ids (SQLite's variable limit), a group of that many
+            # targets reads in a few statements, not one per target.
+            ids = list(found)
+            for at in range(0, len(ids), 500):
+                rows = await session.scalars(
+                    select(AlertInstanceRow)
+                    .where(AlertInstanceRow.target_id.in_(ids[at : at + 500]))
+                    .order_by(AlertInstanceRow.fingerprint)
+                )
+                for row in rows:
+                    found[row.target_id].append(_instance(row))
+        return found
+
     async def replace_instances(
         self,
         target_id: str,

@@ -363,22 +363,6 @@ class AlertEngine:
 
     # -- one check -----------------------------------------------------------------------------
 
-    async def evaluate(self, target_id: str, now: datetime) -> TargetRecord:
-        """Check one target now and return it as stored after. When a check of it is already
-        running, wait for that one instead of starting another. UnknownTarget."""
-        running = self._running.get(target_id)
-        if running is None:
-            running = asyncio.create_task(self._evaluate_slot(target_id, now))
-            self._track(target_id, running)
-            await running
-        else:
-            await asyncio.wait({running})
-        return await self._services.alerts.get_target(target_id)
-
-    async def _evaluate_slot(self, target_id: str, now: datetime) -> None:
-        async with self._slots:
-            await self._evaluate(target_id, now)
-
     async def _evaluate(self, target_id: str, now: datetime) -> None:
         alerts = self._services.alerts
         target = await alerts.get_target(target_id)
