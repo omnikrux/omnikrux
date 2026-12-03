@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from omnikrux import tlspin
+from omnikrux.hub.accounts import nextcloud
 from omnikrux.hub.accounts.checks import (
     CheckFailed,
     check_caldav,
@@ -384,6 +385,126 @@ async def add_password_account(body: PasswordIn, request: Request) -> dict[str, 
     return service.out(account)
 
 
+# --- Sign in with Nextcloud (Login Flow v2) ------------------------------------------------
+
+
+def _nextcloud_base(address: str) -> str:
+    base = httpx.URL(_caldav_url(address))
+    if base.query or base.fragment:
+        raise fail(
+            422, "bad_server", "Give the server address only, like https://cloud.example.com."
+        )
+    return str(base.copy_with(path="")).rstrip("/") + base.path.rstrip("/")
+
+
+def _nextcloud_of(account: Account) -> str | None:
+    return ((account.server or {}).get("nextcloud") or {}).get("url")
+
+
+async def _nextcloud_start(request: Request, base: str, account: Account | None) -> dict[str, str]:
+    service = _service(request)
+    try:
+        waiting = await nextcloud.start(
+            service.http, base, account.id if account else None, service.nextcloud.clock()
+        )
+    except nextcloud.NextcloudError as exc:
+        raise fail(422, "nextcloud_failed", exc.message) from None
+    return {"sign_in_id": service.nextcloud.add(waiting), "login_url": waiting.login_url}
+
+
+class NextcloudIn(BaseModel):
+    server: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/api/hub/accounts/nextcloud/start")
+async def nextcloud_start(body: NextcloudIn, request: Request) -> dict[str, str]:
+    return await _nextcloud_start(request, _nextcloud_base(body.server), None)
+
+
+def _nc(status: str, message: str | None = None, **more: Any) -> dict[str, Any]:
+    return {"status": status, "message": message} | more
+
+
+@router.get("/api/hub/accounts/nextcloud/{sign_in_id}")
+async def nextcloud_status(sign_in_id: Annotated[str, Field(max_length=100)], request: Request):
+    """The browser asks while it waits; the hub asks Nextcloud at most every 2 seconds."""
+    service = _service(request)
+    signins = service.nextcloud
+    waiting = signins.get(sign_in_id)
+    if waiting is None:
+        return _nc("expired", nextcloud.TIMED_OUT)
+    async with waiting.lock:
+        if signins.get(sign_in_id) is None:
+            return _nc("expired", nextcloud.TIMED_OUT)
+        now = signins.clock()
+        if now - waiting.last_poll < nextcloud.POLL_GAP:
+            return _nc("waiting")
+        waiting.last_poll = now
+        try:
+            granted = await nextcloud.poll(service.http, waiting)
+        except nextcloud.NextcloudError as exc:
+            signins.drop(sign_in_id)
+            return _nc("failed", exc.message)
+        if granted is None:
+            return _nc("waiting")
+        signins.drop(sign_in_id)  # a grant is used once
+    return await _nextcloud_connect(request, waiting, granted)
+
+
+@router.delete("/api/hub/accounts/nextcloud/{sign_in_id}")
+async def nextcloud_cancel(sign_in_id: Annotated[str, Field(max_length=100)], request: Request):
+    _service(request).nextcloud.drop(sign_in_id)
+    return {"status": "cancelled"}
+
+
+async def _nextcloud_connect(request: Request, waiting, granted) -> dict[str, Any]:
+    service = _service(request)
+    base = waiting.base
+    if waiting.account_id:
+        target = await service.store.get(waiting.account_id)
+        if target is None:
+            return _nc("failed", "This account isn't connected any more.")
+        if (target.server or {}).get("username") != granted.login_name:
+            return _nc(
+                "failed",
+                "You signed in as a different Nextcloud user. Sign in again with the account "
+                "on the card.",
+            )
+        address = target.address
+    else:
+        address = f"{granted.login_name}@{httpx.URL(base).netloc.decode()}"
+    dav = f"{base}/remote.php/dav"
+    try:
+        await check_caldav(service.http, dav, granted.login_name, granted.app_password)
+    except CheckFailed as exc:
+        return _nc("failed", exc.message)
+    server = {
+        "username": granted.login_name,
+        "caldav": {"url": dav},
+        "signin": "nextcloud",
+        "nextcloud": {"url": base},
+    }
+    existing = await service.store.find("caldav", address)
+    record = await audited(
+        request,
+        "account_reconnect" if existing else "account_connect",
+        "Account",
+        address,
+        {"provider": "caldav", "address": address, "signin": "nextcloud"},
+    )
+    try:
+        account = await service.store.upsert_password(
+            "caldav", address, sorted(GRANTABLE["caldav"]), granted.app_password, server, None
+        )
+    except Exception as exc:
+        await request.app.state.audit.finish(
+            record, "failed", f"Couldn't save the account ({type(exc).__name__})."
+        )
+        raise
+    await request.app.state.audit.finish(record, "succeeded")
+    return _nc("connected", account=service.out(account))
+
+
 # --- the list, rename, sign in again, remove ------------------------------------------------
 
 
@@ -413,6 +534,8 @@ async def rename_account(account_id: str, body: NameIn, request: Request) -> dic
 @router.post("/api/hub/accounts/{account_id}/reconnect")
 async def reconnect_account(account_id: str, request: Request) -> dict[str, str]:
     account = await _account(request, account_id)
+    if base := _nextcloud_of(account):
+        return await _nextcloud_start(request, base, account)
     if account.provider not in OAUTH_PROVIDERS:
         raise _password_form()
     return {"authorize_url": await _authorize_url(request, account.provider, account)}
@@ -431,7 +554,7 @@ async def remove_account(account_id: str, request: Request) -> dict[str, Any]:
     )
     secret: dict = {}
     try:
-        if account.provider == "google":
+        if account.provider == "google" or _nextcloud_of(account):
             secret = await service.store.secret(account.id)
         await service.store.remove(account.id)
     except Exception as exc:
@@ -463,7 +586,20 @@ async def remove_account(account_id: str, request: Request) -> dict[str, Any]:
         except httpx.HTTPError as exc:
             log.info("Google didn't take the revoke (%s)", type(exc).__name__)
 
-    answers, _ = await asyncio.gather(asyncio.gather(*(forget(app) for app in apps)), revoke())
+    async def revoke_nextcloud() -> None:
+        base = _nextcloud_of(account)
+        if not base or not secret.get("password"):
+            return
+        try:  # best effort: the account is gone from OmniKrux whatever the server answers
+            await nextcloud.revoke(
+                service.http, base, (account.server or {}).get("username", ""), secret["password"]
+            )
+        except httpx.HTTPError as exc:
+            log.info("Nextcloud didn't take the revoke (%s)", type(exc).__name__)
+
+    answers, *_ = await asyncio.gather(
+        asyncio.gather(*(forget(app) for app in apps)), revoke(), revoke_nextcloud()
+    )
     unanswered = [app for app, ok in zip(apps, answers, strict=True) if not ok]
     await request.app.state.audit.finish(
         record,

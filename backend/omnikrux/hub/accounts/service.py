@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
+from omnikrux.hub.accounts.nextcloud import NextcloudSignIns
 from omnikrux.hub.accounts.oauth import OAuthError, SignIns, TokenSet, refresh
 from omnikrux.hub.accounts.providers import GRANTABLE, OAUTH_PROVIDERS, TITLES, ordered
 from omnikrux.hub.accounts.store import Account, AccountStore
@@ -44,6 +45,7 @@ class AccountService:
         self.directory = directory
         self.notices = notices
         self.signins = SignIns()
+        self.nextcloud = NextcloudSignIns()
         self._tokens: dict[str, TokenSet] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
@@ -80,6 +82,8 @@ class AccountService:
             "last_used_at": iso(account.last_used_at),
             "last_error": account.last_error,
             "server": account.server,
+            "signin": (account.server or {}).get("signin")
+            or (account.provider if account.provider in OAUTH_PROVIDERS else "password"),
         }
 
     async def accounts_for(self, app_id: str) -> list[dict]:

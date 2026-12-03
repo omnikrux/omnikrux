@@ -20,7 +20,16 @@ export interface MailProvider {
   username?: "local";
   /** Proton Mail Bridge: the user's own machine, one self-signed certificate that is pinned. */
   bridge?: boolean;
-  guide: { title: string; steps: string[]; link: string; limits: string[] };
+  guide: {
+    title: string;
+    /** One line on why a token sign-in is not possible, so the password is not a surprise. */
+    why: string;
+    steps: string[];
+    link: string;
+    /** Where the user takes this app password away again. */
+    revoke: { text: string; link: string };
+    limits: string[];
+  };
 }
 
 const ep = (host: string, port: number, security: Security = "tls"): Endpoint => ({ host, port, security });
@@ -32,8 +41,10 @@ export const PROVIDERS: MailProvider[] = [
     imap: ep("imap.mail.yahoo.com", 993), smtp: ep("smtp.mail.yahoo.com", 465), caldav: "https://caldav.calendar.yahoo.com",
     guide: {
       title: "Yahoo needs an app password",
+      why: "Yahoo does not let self-hosted apps sign in with a token.",
       steps: ["Open Yahoo Account Security and sign in.", "Choose Create app password (or Generate app password) and name it OmniKrux.", "Paste the code Yahoo shows into App password below."],
       link: "https://help.yahoo.com/kb/SLN15241.html",
+      revoke: { text: "Remove it later under App passwords in Yahoo Account Security.", link: "https://login.yahoo.com/account/security" },
       limits: ["Yahoo shows the app password option only on some accounts; if you do not see it, Yahoo has not made it available for yours.", "Calendar sync through CalDAV is not offered on every Yahoo account. If Test says the calendar fails, mail can still be connected."],
     },
   },
@@ -43,8 +54,10 @@ export const PROVIDERS: MailProvider[] = [
     imap: ep("imap.aol.com", 993), smtp: ep("smtp.aol.com", 465),
     guide: {
       title: "AOL needs an app password",
+      why: "AOL does not let self-hosted apps sign in with a token.",
       steps: ["Turn on 2-step verification in AOL Account Security.", "Choose Generate app password and name it OmniKrux.", "Paste the code AOL shows into App password below."],
       link: "https://help.aol.com/articles/create-and-manage-app-password",
+      revoke: { text: "Remove it later under App passwords in AOL Account Security.", link: "https://login.aol.com/account/security" },
       limits: ["Mail only: AOL has no calendar that can be connected here."],
     },
   },
@@ -54,8 +67,10 @@ export const PROVIDERS: MailProvider[] = [
     imap: ep("imap.mail.me.com", 993), smtp: ep("smtp.mail.me.com", 587, "starttls"), caldav: "https://caldav.icloud.com",
     guide: {
       title: "iCloud needs an app-specific password",
+      why: "Apple only offers app-specific passwords to other apps.",
       steps: ["Turn on two-factor authentication for your Apple Account.", "At account.apple.com open Sign-In and Security, then App-Specific Passwords, and create one named OmniKrux.", "Paste it into App password below."],
       link: "https://support.apple.com/en-us/102654",
+      revoke: { text: "Remove it later at account.apple.com, Sign-In and Security, App-Specific Passwords.", link: "https://account.apple.com/account/manage" },
       limits: ["Changing your Apple Account password cancels every app-specific password; create a new one then.", "Use your full iCloud address as the address."],
     },
   },
@@ -65,8 +80,10 @@ export const PROVIDERS: MailProvider[] = [
     imap: ep("127.0.0.1", 1143, "starttls"), smtp: ep("127.0.0.1", 1025, "starttls"), bridge: true,
     guide: {
       title: "Proton Mail connects through Proton Mail Bridge",
+      why: "Proton has no sign-in for other apps. Proton Mail Bridge is its only way in.",
       steps: ["Install Proton Mail Bridge on a computer the hub can reach and sign in to it.", "In Bridge open your account's Mailbox details and copy the Bridge password. It is not your Proton password.", "Enter Bridge's address and ports below, check the certificate fingerprint, and paste the Bridge password."],
       link: "https://proton.me/support/bridge",
+      revoke: { text: "Remove it later by signing the account out in Proton Mail Bridge.", link: "https://proton.me/support/bridge" },
       limits: ["A free Proton plan cannot connect: Bridge needs a paid plan.", "Proton calendars cannot be connected, only mail.", "Bridge uses its own certificate. Confirm the fingerprint once; if it ever changes, OmniKrux refuses to connect until you confirm it again."],
     },
   },
@@ -76,8 +93,10 @@ export const PROVIDERS: MailProvider[] = [
     imap: ep("imap.fastmail.com", 993), smtp: ep("smtp.fastmail.com", 465), caldav: "https://caldav.fastmail.com/",
     guide: {
       title: "Fastmail needs an app password",
+      why: "Fastmail's token sign-in covers mail only and only on your own computer, so an app password is used.",
       steps: ["In Fastmail open Settings, Privacy & Security, Connected apps & API tokens, then Manage app passwords and access.", "Choose New app password, keep Mail, Contacts & Calendars, and generate it.", "Paste it into App password below."],
       link: "https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords",
+      revoke: { text: "Remove it later under Manage app passwords and access in Fastmail settings.", link: "https://app.fastmail.com/settings/security/integrations" },
       limits: ["A Basic Fastmail plan cannot create app passwords or use IMAP."],
     },
   },
@@ -87,8 +106,10 @@ export const PROVIDERS: MailProvider[] = [
     imap: ep("imap.zoho.com", 993), smtp: ep("smtp.zoho.com", 465), caldav: "https://calendar.zoho.com/",
     guide: {
       title: "Zoho needs IMAP turned on and an app password",
+      why: "Zoho's token sign-in does not cover IMAP, so an app password is used.",
       steps: ["In Zoho Mail open Settings, Mail Accounts, IMAP Access and turn it on.", "In your Zoho account open Security, App Passwords and generate one named OmniKrux.", "Paste it into App password below, without spaces."],
       link: "https://www.zoho.com/mail/help/adminconsole/two-factor-authentication.html",
+      revoke: { text: "Remove it later under App Passwords in your Zoho account's Security page.", link: "https://accounts.zoho.com/home#security/app_password" },
       limits: ["IMAP is not available on Zoho's free plan.", "These servers are for zoho.com accounts. Accounts in another Zoho region (zoho.eu, zoho.in) or on your own domain need Other (IMAP and SMTP).", "Only the main Zoho calendar is found."],
     },
   },
@@ -98,8 +119,10 @@ export const PROVIDERS: MailProvider[] = [
     imap: ep("imap.gmx.com", 993), smtp: ep("mail.gmx.com", 587, "starttls"),
     guide: {
       title: "GMX needs POP3 and IMAP turned on",
+      why: "GMX does not let self-hosted apps sign in with a token.",
       steps: ["In GMX open Email, Settings, POP3 & IMAP and allow access from other programs.", "If GMX asks for an app password, create one in your GMX account settings.", "Enter your GMX password or app password below."],
       link: "https://support.gmx.com/pop-imap/toggle.html",
+      revoke: { text: "Remove it later by turning off POP3 and IMAP access in GMX settings, or by changing your password.", link: "https://support.gmx.com/pop-imap/toggle.html" },
       limits: ["Mail only. GMX turns IMAP off again after a long time unused.", "These servers are for gmx.com addresses. A gmx.net or gmx.de address needs Other (IMAP and SMTP) with imap.gmx.net and mail.gmx.net."],
     },
   },
@@ -109,8 +132,10 @@ export const PROVIDERS: MailProvider[] = [
     imap: ep("imap.mail.com", 993), smtp: ep("smtp.mail.com", 587, "starttls"),
     guide: {
       title: "mail.com needs IMAP turned on",
+      why: "mail.com does not let self-hosted apps sign in with a token.",
       steps: ["In mail.com open Email, Settings, POP3 & IMAP and enable access.", "Enter your mail.com password below."],
       link: "https://support.mail.com/premium/imap/server.html",
+      revoke: { text: "Remove it later by turning off IMAP access in mail.com settings, or by changing your password.", link: "https://support.mail.com/premium/imap/server.html" },
       limits: ["IMAP is only for mail.com Premium accounts.", "Mail only."],
     },
   },
@@ -120,8 +145,10 @@ export const PROVIDERS: MailProvider[] = [
     imap: ep("imap.yandex.com", 993), smtp: ep("smtp.yandex.com", 465), username: "local",
     guide: {
       title: "Yandex needs mail client access and an app password",
+      why: "Yandex checks every app by hand before it can use a token, so a self-hosted install uses an app password.",
       steps: ["In Yandex Mail settings, Email clients, allow access from the imap.yandex.com server via IMAP and with app passwords.", "In your Yandex ID open App passwords, choose Mail and create one.", "Paste it into App password below. It is shown once."],
       link: "https://yandex.com/support/yandex-360/customers/mail/en/mail-clients/others",
+      revoke: { text: "Remove it later under App passwords in your Yandex ID.", link: "https://id.yandex.com/security/app-passwords" },
       limits: ["Mail only."],
     },
   },

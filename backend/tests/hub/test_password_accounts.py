@@ -123,10 +123,9 @@ def test_wrong_password_not_stored(hub):
             json=_imap_body(imap.server_address[1], smtp.port, password="wrong"),
         )
     assert answer.status_code == 422
-    assert answer.json()["detail"] == {
-        "code": "auth_failed",
-        "message": "The server refused the user name or password.",
-    }
+    detail = answer.json()["detail"]
+    assert detail["code"] == "auth_failed"
+    assert detail["message"].startswith("The server refused the user name or password.")
     assert _rows(hub) == []
 
 
@@ -321,10 +320,10 @@ def test_test_reports_receiving_and_sending_apart_and_stores_nothing(hub):
         answer = hub.post(
             "/api/hub/accounts/password/test", json=_imap_body(imap.server_address[1], smtp.port)
         )
-    assert answer.json() == {
-        "receiving": {"ok": True, "message": None},
-        "sending": {"ok": False, "message": "The server refused the user name or password."},
-    }
+    body = answer.json()
+    assert body["receiving"] == {"ok": True, "message": None}
+    assert body["sending"]["ok"] is False
+    assert body["sending"]["message"].startswith("The server refused the user name or password.")
     assert _rows(hub) == []
 
 
@@ -333,3 +332,14 @@ def test_a_pin_never_goes_with_an_unencrypted_connection(hub):
     for route in ("/api/hub/accounts/password", "/api/hub/accounts/password/test"):
         answer = hub.post(route, json=body)
         assert answer.status_code == 422 and answer.json()["detail"]["code"] == "bad_server"
+
+
+def test_a_refusal_keeps_the_servers_short_reason_but_no_addresses():
+    from omnikrux.hub.accounts.checks import _refused
+
+    assert "ana@example.com" not in _refused(b"[AUTHENTICATIONFAILED] ana@example.com bad
+more").message
+    assert _refused(b"[AUTHENTICATIONFAILED] Invalid credentials").message.endswith(
+        "AUTHENTICATIONFAILED] Invalid credentials"
+    )
+    assert _refused(b"").message == "The server refused the user name or password."
