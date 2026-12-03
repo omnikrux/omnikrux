@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import styles from "../Calendar.module.css";
-import { layoutLanes, MIN_BLOCK, zonedParts, type Placed } from "../time";
+import { clocksOf, layoutLanes, MIN_BLOCK, MIN_MINUTES, snapDelta, snapResize, zonedParts, type Placed } from "../time";
 import type { EventOut, WindowOut } from "../api/types";
 import { AllDayCell, dayItems, EventChip, rotaSegments, WindowChip, weekdayIndex, type ViewData } from "./items";
 
 const HOUR = 52;
-const SNAP = 15;
 const LINE = 15;
 const NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const dayName = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
@@ -14,11 +13,12 @@ type Block = { part: Placed } & ({ event: EventOut; w?: undefined } | { w: Windo
 const two = (n: number) => String(n).padStart(2, "0");
 
 interface Drag { key: string; days: number; minutes: number; resize: boolean; width: number }
-interface Gesture { event: EventOut; index: number; x: number; y: number; width: number; resize: boolean; moved: boolean; days: number; minutes: number }
+interface Gesture { event: EventOut; index: number; x: number; y: number; width: number; resize: boolean; moved: boolean; days: number; minutes: number; clocks: { start: number; end: number } }
 
 /** A week (seven days) or a single day. */
 export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
-  const items = days.map(day => dayItems(d, day));
+  // Placed once per change of data, not on every pointer move of a drag.
+  const items = useMemo(() => days.map(day => dayItems(d, day)), [d, days]);
   const now = zonedParts(d.now, d.zone);
   const [drag, setDrag] = useState<Drag | null>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -36,7 +36,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
   const down = (e: PointerEvent<HTMLElement>, event: EventOut, index: number, resize: boolean) => {
     if (e.button !== 0 || !d.onShift || d.writable[event.calendar] !== true) return;
     const col = e.currentTarget.parentElement!;
-    gesture.current = { event, index, x: e.clientX, y: e.clientY, width: col.getBoundingClientRect().width, resize, moved: false, days: 0, minutes: 0 };
+    gesture.current = { event, index, x: e.clientX, y: e.clientY, width: col.getBoundingClientRect().width, resize, moved: false, days: 0, minutes: 0, clocks: clocksOf(event, d.zone) };
   };
   const move = (e: PointerEvent<HTMLElement>) => {
     const g = gesture.current;
@@ -46,8 +46,13 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
     if (!g.moved) e.currentTarget.setPointerCapture?.(e.pointerId);
     g.moved = true;
     const wanted = g.resize ? 0 : Math.round(dx / g.width);
-    g.days = Math.max(-g.index, Math.min(days.length - 1 - g.index, wanted));
-    g.minutes = Math.round(((dy / HOUR) * 60) / SNAP) * SNAP;
+    const nextDays = Math.max(-g.index, Math.min(days.length - 1 - g.index, wanted));
+    // Snapped to the clock's :00 and :30, not to steps from where the event was.
+    const delta = (dy / HOUR) * 60;
+    const nextMinutes = g.resize ? snapResize(g.clocks.start, g.clocks.end, delta) : snapDelta(g.clocks.start, delta);
+    if (nextDays === g.days && nextMinutes === g.minutes && drag) return;
+    g.days = nextDays;
+    g.minutes = nextMinutes;
     setDrag({ key: g.event.key, days: g.days, minutes: g.minutes, resize: g.resize, width: g.width });
   };
   const up = () => {
@@ -95,7 +100,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                   const px = (Math.max(b.part.height, MIN_BLOCK) / 60) * HOUR;
                   const moving = b.event && drag?.key === b.event.key ? drag : null;
                   const endsHere = !!b.event && b.part.top + b.part.height < 1440;
-                  const height = moving?.resize ? Math.max(px + (moving.minutes / 60) * HOUR, (SNAP / 60) * HOUR) : px;
+                  const height = moving?.resize ? Math.max(px + (moving.minutes / 60) * HOUR, (MIN_MINUTES / 60) * HOUR) : px;
                   const lift = moving && !moving.resize ? `translate(${moving.days * moving.width}px, ${(moving.minutes / 60) * HOUR}px)` : undefined;
                   const movable = !!b.event && !!d.onShift && d.writable[b.event.calendar] === true;
                   return (
