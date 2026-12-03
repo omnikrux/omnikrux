@@ -107,8 +107,8 @@ export default function RotaAndWindows({ rota, windows, today, now, zone, onWind
   const dayStart = (day: string) => { const [y, m, d] = day.split("-").map(Number); return fromZoned(y, m, d, 0, 0, zone).getTime(); };
   const tlDays = Array.from({ length: WEEKS * 7 }, (_, i) => addDays(start, i));
   const todayPos = t >= startMs && t < endMs ? pct(t) : null;
-  const freezes = windows.filter(w => w.kind === "freeze" && place(dayStart(w.start_date), dayStart(addDays(w.end_date, 1))));
-  const marks = windows.filter(w => w.kind === "maintenance" && new Date(w.starts_at).getTime() >= startMs && new Date(w.starts_at).getTime() < endMs);
+  const freezes = windows.flatMap(w => (w.kind === "freeze" && place(dayStart(w.start_date), dayStart(addDays(w.end_date, 1))) ? [w] : []));
+  const marks = windows.flatMap(w => (w.kind === "maintenance" && new Date(w.starts_at).getTime() >= startMs && new Date(w.starts_at).getTime() < endMs ? [w] : []));
 
   // The drawer: a one-week strip of the shift and a note when it lands on someone else's.
   const fromDay = valid(from) ? from.slice(0, 10) : today;
