@@ -69,7 +69,7 @@
 .subject { grid-column: 2 / 4; font-size: 13.5px; color: var(--ink); }
 .badges { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
 .badges:empty { display: none; }
-.reading { display: flex; flex-direction: column; gap: 10px; min-height: 100%; padding: 0 40px 40px; }
+.reading { display: flex; flex-direction: column; gap: 10px; min-height: 100%; box-sizing: border-box; padding: 0 40px 40px; }
 /* the last mail reaches the bottom of the reader; a longer one makes the reader scroll as a whole */
 .reading > .message:last-of-type { flex: 1 0 auto; display: flex; flex-direction: column; }
 .reading > .message:last-of-type > .body { flex: 1 0 auto; display: flex; flex-direction: column; }
@@ -116,7 +116,7 @@
 .left { position: relative; display: flex; gap: 8px; margin-right: auto; }
 .pop { position: absolute; bottom: 100%; left: 0; z-index: 5; width: 280px; margin-bottom: 6px; padding: 10px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); box-shadow: var(--okx-shadow-lg); }
 .pop .plain_list { max-height: 180px; overflow: auto; margin: 6px 0; }
-.templateRow { display: flex; justify-content: space-between; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.templateRow { display: flex; justify-content: space-between; width: 100%; box-sizing: border-box; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
 .templateRow:hover, .templateRow[aria-selected="true"] { background: var(--okx-hover); }
 .writeBox { position: relative; display: flex; flex-direction: column; }
 .slash { position: absolute; top: 100%; left: 0; z-index: 5; width: 300px; max-height: 220px; overflow: auto; margin: 4px 0 0; padding: 6px; list-style: none; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); box-shadow: var(--okx-shadow-lg); }
