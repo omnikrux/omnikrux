@@ -24,7 +24,7 @@ import { fakeColumnLayout } from "../../test/layout";
 const rowCss = componentCss(import.meta.url, "./ResourceRowView.module.css", rowStyles);
 const statusCss = componentCss(import.meta.url, "./Status.module.css", statusStyles);
 const bulletsCss = componentCss(import.meta.url, "./ContainerBullets.module.css", bulletStyles);
-const tokensCss = componentCss(import.meta.url, "../../design/tokens.css", {});
+const tokensCss = componentCss(import.meta.url, "../../design/okx-theme.css", {}) + componentCss(import.meta.url, "../../design/tokens.css", {});
 
 afterEach(() => {
   cleanup();
@@ -331,10 +331,10 @@ describe("container status bullets", () => {
     try {
       renderPod([state(), state({ state: "running" }), state({ state: "waiting" }), state({ state: "failing" }), state({ state: "done" })]);
       const marks = Array.from(screen.getByRole("img").children).map((el) => getComputedStyle(el));
-      expect(marks[0].backgroundColor).toBe("rgb(79, 214, 160)");
-      expect(marks[1].backgroundColor).toBe("rgb(242, 193, 78)");
-      expect(marks[2].backgroundColor).toBe("rgb(242, 193, 78)");
-      expect(marks[3].backgroundColor).toBe("rgb(255, 79, 160)");
+      expect(marks[0].backgroundColor).toBe("rgb(61, 220, 151)");
+      expect(marks[1].backgroundColor).toBe("rgb(242, 177, 74)");
+      expect(marks[2].backgroundColor).toBe("rgb(242, 177, 74)");
+      expect(marks[3].backgroundColor).toBe("rgb(255, 95, 109)");
       expect(marks[3].transform).toBe("rotate(45deg)");
       expect(marks[3].borderRadius).toBe("1px");
       expect(marks[4].backgroundColor).toBe("rgba(0, 0, 0, 0)");
@@ -344,7 +344,7 @@ describe("container status bullets", () => {
         rule instanceof CSSStyleRule && ring.matches(rule.selectorText) && rule.style.getPropertyValue("border")) as CSSStyleRule;
       expect(ringRule.style.getPropertyValue("border")).toBe("1.5px solid var(--ink-3)");
       expect(marks[4].borderStyle).toBe("solid");
-      expect(marks[4].borderColor).toBe("rgb(119, 113, 143)");
+      expect(marks[4].borderColor).toBe("rgb(123, 132, 155)");
     } finally { css.remove(); }
   });
 });

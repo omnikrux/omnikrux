@@ -152,7 +152,7 @@
 .fileName {
   flex-basis: 100%;
   color: var(--ink);
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
@@ -166,7 +166,7 @@
   border-radius: 10px;
   background: var(--bg);
   color: var(--ink);
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 12.5px;
   line-height: 1.55;
   resize: vertical;
@@ -242,8 +242,8 @@
 
 .primary {
   border: 0;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .secondary {

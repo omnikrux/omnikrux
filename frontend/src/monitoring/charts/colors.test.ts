@@ -73,7 +73,14 @@ const delta = (a: string, b: string) => Math.hypot(...lab(a).map((v, i) => v - l
 describe("the palette", () => {
   it("the first eight colours are told apart", () => {
     const css = readFileSync(resolve(process.cwd(), "src/design/tokens.css"), "utf8");
-    const hex = SERIES_COLORS.map((token) => new RegExp(`${token}:\\s*(#[0-9A-Fa-f]{6})`).exec(css)?.[1] as string);
+    // A token is a hex in tokens.css, or an alias of the brand theme (the first match there is the dark block).
+    const theme = readFileSync(resolve(process.cwd(), "src/design/okx-theme.css"), "utf8");
+    const resolveHex = (token: string): string => {
+      const v = (new RegExp(`${token}:\\s*([^;]+);`).exec(css)?.[1] ?? new RegExp(`${token}:\\s*([^;]+);`).exec(theme)?.[1] ?? "").trim();
+      const ref = /^var\((--[\w-]+)\)$/.exec(v);
+      return ref ? resolveHex(ref[1]) : /^#[0-9A-Fa-f]{6}$/.test(v) ? v : "";
+    };
+    const hex = SERIES_COLORS.map(resolveHex);
     expect(hex.every(Boolean)).toBe(true);
     // The validator's floor: neighbours (the ones a legend puts side by side) 15 apart in OKLab x100,
     // and no two of the eight, neighbours or not, under 8.

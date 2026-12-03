@@ -39,8 +39,8 @@
   padding: 4px 11px;
   border: 0;
   border-radius: 7px;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
   font: inherit;
   font-weight: 600;
   cursor: pointer;

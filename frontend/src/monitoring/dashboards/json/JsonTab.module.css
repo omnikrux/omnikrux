@@ -33,7 +33,7 @@
   min-width: 0;
   margin: 0;
   color: var(--ok);
-  font: 11px/1.5 "Geist Mono", ui-monospace, monospace;
+  font: 11px/1.5 var(--okx-font-code);
   overflow-wrap: anywhere;
 }
 
@@ -121,8 +121,8 @@
 
 .go {
   border-color: var(--focus);
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .go:hover:not([aria-disabled="true"]) {
@@ -157,7 +157,7 @@
 
 .path {
   color: var(--ink);
-  font: 11px "Geist Mono", ui-monospace, monospace;
+  font: 11px var(--okx-font-code);
 }
 
 .editorBox {
@@ -176,7 +176,7 @@
   padding: 10px 16px;
   overflow: auto;
   color: var(--ink);
-  font: 12px/1.6 "Geist Mono", ui-monospace, monospace;
+  font: 12px/1.6 var(--okx-font-code);
   white-space: pre;
 }
 

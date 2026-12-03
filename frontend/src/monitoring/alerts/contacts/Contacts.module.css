@@ -64,7 +64,7 @@
   border: 1px solid var(--rule);
   border-radius: 5px;
   color: var(--ink-2);
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 11px;
 }
 
@@ -294,8 +294,8 @@
 
 .primary {
   border: 0;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .secondary,

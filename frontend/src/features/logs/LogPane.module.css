@@ -1,11 +1,11 @@
 /* The log pane, after the dock in the Territories mockup: quiet chrome, mono lines, one warm
    accent for search hits, and the match rail as the thing the eye finds first. */
 .pane {
-  --log-bg: #100E18;
-  --log-ink: #C2BDD8;
+  --log-bg: #05070c;
+  --log-ink: #b8c0d4;
   --hit: rgba(242, 193, 78, 0.28);
   --hit-ink: #FFE3A0;
-  --mono: "Geist Mono", ui-monospace, Consolas, monospace;
+  --mono: var(--okx-font-code);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -124,7 +124,7 @@
 
 .search input::placeholder {
   color: var(--ink-3);
-  font-family: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  font-family: var(--okx-font-ui);
   font-size: 13px;
 }
 
@@ -357,7 +357,7 @@
   width: 100%;
   padding: 0 18px 0 12px;
   color: var(--ink-2);
-  font-family: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  font-family: var(--okx-font-ui);
   font-size: 12px;
   white-space: nowrap;
 }

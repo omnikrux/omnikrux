@@ -1,4 +1,4 @@
-/* The label chips (X2): Split by and Only, under the query bar. Pills in Geist Mono; a pressed chip
+/* The label chips (X2): Split by and Only, under the query bar. Pills in JetBrains Mono; a pressed chip
    takes the lilac ring. Each Only label keeps a line of its own under one gutter, so a line that
    gains or loses values never pushes another label's chips sideways. Tokens only. */
 
@@ -46,7 +46,7 @@
   border-radius: 999px;
   background: transparent;
   color: var(--ink-2);
-  font: 11.5px/1.5 "Geist Mono", ui-monospace, monospace;
+  font: 11.5px/1.5 var(--okx-font-code);
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;

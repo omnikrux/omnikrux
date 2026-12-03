@@ -50,12 +50,12 @@
 
 .restore {
   border: 1px solid transparent;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .restore:hover {
-  background: color-mix(in srgb, var(--focus) 88%, var(--ink));
+  background: var(--okx-accent-hover);
 }
 
 .quiet {
@@ -135,8 +135,8 @@
 
 .primary {
   border: 0;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .danger {

@@ -256,7 +256,7 @@
 
 .count {
   margin-left: auto;
-  font: 11px "Geist Mono", ui-monospace, monospace;
+  font: 11px var(--okx-font-code);
   color: var(--ink-3);
 }
 
@@ -306,7 +306,7 @@
   border-radius: 5px;
   background: transparent;
   color: var(--focus);
-  font: 13px/1 "Geist Mono", ui-monospace, monospace;
+  font: 13px/1 var(--okx-font-code);
   cursor: pointer;
 }
 
@@ -490,7 +490,7 @@
   border-radius: 5px;
   background: transparent;
   color: var(--focus);
-  font: 12px/1 "Geist Mono", ui-monospace, monospace;
+  font: 12px/1 var(--okx-font-code);
   cursor: pointer;
 }
 
@@ -567,9 +567,9 @@
   display: grid;
   place-items: center;
   border-radius: 6px;
-  background: var(--focus);
-  color: var(--bg);
-  font: 600 14px/1 "Geist Mono", ui-monospace, monospace;
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
+  font: 600 14px/1 var(--okx-font-code);
 }
 
 .importButton {
@@ -641,6 +641,6 @@
 
 .firingCount {
   margin-left: auto;
-  font: 11px "Geist Mono", ui-monospace, monospace;
+  font: 11px var(--okx-font-code);
   color: var(--bad);
 }

@@ -85,7 +85,7 @@
 .query {
   min-height: 72px;
   padding: 8px 10px;
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 12px;
   line-height: 1.55;
   resize: vertical;
@@ -211,7 +211,7 @@
   border: 0;
   background: transparent;
   color: var(--ink);
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 13px;
   line-height: 1.7;
 }
@@ -379,7 +379,7 @@
 
 .segment[data-severity="critical"]::before { background: var(--bad); }
 .segment[data-severity="warning"]::before { background: var(--warn); }
-.segment[data-severity="info"]::before { background: var(--focus); }
+.segment[data-severity="info"]::before { background: var(--okx-accent); }
 
 .segment[data-checked] {
   background: var(--surf-2);
@@ -437,7 +437,7 @@
 
 .check input:checked {
   border-color: var(--focus);
-  background: var(--focus);
+  background: var(--okx-accent);
 }
 
 .check input:checked::before {
@@ -548,7 +548,7 @@
   border: 1px solid var(--rule);
   border-radius: 4px;
   color: var(--ink-2);
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 10.5px;
   overflow-wrap: anywhere;
 }
@@ -603,8 +603,8 @@
 
 .primary {
   border: 0;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .secondary {

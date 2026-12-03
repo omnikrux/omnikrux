@@ -13,7 +13,7 @@
 .badge { border: 1px solid var(--rule); }
 .dim { color: var(--ink-3); }
 .link { padding: 0; border: 0; background: none; color: var(--focus); font: inherit; text-align: left; cursor: pointer; text-decoration: underline; }
-.primary { padding: 7px 14px; border: 0; border-radius: 8px; background: var(--focus); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; }
+.primary { padding: 7px 14px; border: 0; border-radius: 8px; background: var(--okx-accent); color: var(--okx-text-on-accent); font: inherit; font-weight: 600; cursor: pointer; }
 .primary:disabled { opacity: 0.5; cursor: default; }
 .ghost { padding: 6px 12px; border: 1px solid var(--rule); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
 .ghost:hover:not(:disabled) { background: var(--surf-2); }

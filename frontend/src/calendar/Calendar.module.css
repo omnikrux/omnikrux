@@ -20,7 +20,7 @@
 .btn { font: inherit; height: 32px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surf-2); color: var(--ink); cursor: pointer; }
 .btn:hover { border-color: var(--ink-3); }
 .btn:disabled { opacity: .5; cursor: default; }
-.btnPrimary { background: var(--focus); border-color: var(--focus); color: #fff; }
+.btnPrimary { background: var(--okx-accent); border-color: var(--okx-accent); color: var(--okx-text-on-accent); }
 .btnDanger { color: var(--bad); }
 .btn:focus-visible, .tab:focus-visible, .item:focus-visible, .cell:focus-visible, .link:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .link { background: none; border: 0; padding: 0; color: var(--focus); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
@@ -45,7 +45,7 @@
 .cell { border: 0; background: transparent; color: var(--ink); height: 26px; font: inherit; font-size: 12px; border-radius: 4px; cursor: pointer; padding: 0; }
 .cell:hover { background: var(--surf-2); }
 .cell[data-out="true"] { opacity: .45; }
-.cell[data-today="true"] { background: var(--focus); color: #fff; }
+.cell[data-today="true"] { background: var(--okx-accent); color: var(--okx-text-on-accent); }
 .cell[aria-current="date"]:not([data-today="true"]) { box-shadow: inset 0 0 0 1px var(--focus); }
 
 .switch { display: flex; align-items: center; gap: 8px; }
@@ -55,7 +55,7 @@
 .weekRow { display: grid; grid-template-columns: 52px repeat(var(--nd, 7), minmax(0, 1fr)); flex: none; }
 .dayHead { padding: 6px 8px; border-left: 1px solid var(--rule); border-bottom: 1px solid var(--rule); color: var(--ink-2); display: flex; gap: 6px; align-items: baseline; }
 .dayHead b { font-size: 16px; color: var(--ink); }
-.dayHead[data-today="true"] b { background: var(--focus); color: #fff; border-radius: 10px; padding: 0 8px; }
+.dayHead[data-today="true"] b { background: var(--okx-accent); color: var(--okx-text-on-accent); border-radius: 10px; padding: 0 8px; }
 .weekHead { position: sticky; top: 0; z-index: 4; background: var(--bg); }
 .rota { padding: 4px 8px; border-left: 1px solid var(--rule); border-bottom: 1px solid var(--rule); font-size: 12px; min-height: 26px; min-width: 0; overflow-wrap: anywhere; }
 .allDay > div { border-left: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 4px; display: grid; gap: 3px; align-content: start; min-height: 30px; }

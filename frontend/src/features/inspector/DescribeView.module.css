@@ -135,7 +135,7 @@
   border-radius: 5px;
   background: var(--surf-2);
   color: var(--ink-2);
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;

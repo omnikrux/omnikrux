@@ -1,6 +1,6 @@
 /* A dashboard page: the header bar, the Updated line, the ready-made note, the variables bar and
-   the JSON tab. Territories tokens only. Values and times are set in Geist Mono, like the
-   prototype's chips; words stay in Bricolage. */
+   the JSON tab. Territories tokens only. Values and times are set in JetBrains Mono, like the
+   prototype's chips; words stay in the UI font. */
 .page {
   min-height: 100%;
   display: flex;
@@ -260,7 +260,7 @@
   border-radius: 6px;
   background: var(--bg);
   color: var(--ink-2);
-  font: 11.5px/1.4 "Geist Mono", ui-monospace, monospace;
+  font: 11.5px/1.4 var(--okx-font-code);
   cursor: pointer;
 }
 
@@ -336,7 +336,7 @@
   border: 0;
   background: transparent;
   color: var(--ink-2);
-  font: 11.5px/1.4 "Geist Mono", ui-monospace, monospace;
+  font: 11.5px/1.4 var(--okx-font-code);
   cursor: pointer;
 }
 
@@ -358,7 +358,7 @@
   align-items: center;
   padding: 0 8px 0 2px;
   color: var(--warn);
-  font: 11.5px/1.4 "Geist Mono", ui-monospace, monospace;
+  font: 11.5px/1.4 var(--okx-font-code);
   white-space: nowrap;
 }
 
@@ -535,7 +535,7 @@
   border-radius: 6px;
   background: var(--bg);
   color: var(--ink);
-  font: 12px/1.4 "Geist Mono", ui-monospace, monospace;
+  font: 12px/1.4 var(--okx-font-code);
 }
 
 .input:focus-visible {
@@ -561,8 +561,8 @@
   padding: 5px 12px;
   border: 0;
   border-radius: 7px;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -576,7 +576,7 @@
   margin: 0;
   padding: 7px 16px 0;
   color: var(--ink-3);
-  font: 11px/1.5 "Geist Mono", ui-monospace, monospace;
+  font: 11px/1.5 var(--okx-font-code);
   font-variant-numeric: tabular-nums;
 }
 
@@ -670,12 +670,12 @@
 
 .readyUpdateGo {
   border: 1px solid transparent;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .readyUpdateGo:hover {
-  background: color-mix(in srgb, var(--focus) 88%, var(--ink));
+  background: var(--okx-accent-hover);
 }
 
 .readyUpdateLater {

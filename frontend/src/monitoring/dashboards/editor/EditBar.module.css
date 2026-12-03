@@ -61,12 +61,12 @@
 
 .save {
   border: 1px solid transparent;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .save:hover {
-  background: color-mix(in srgb, var(--focus) 88%, var(--ink));
+  background: var(--okx-accent-hover);
 }
 
 .discard[aria-disabled="true"],
@@ -161,7 +161,7 @@
 
 .path {
   color: var(--ink);
-  font-family: "Geist Mono", ui-monospace, monospace;
+  font-family: var(--okx-font-code);
   font-size: 11.5px;
 }
 
@@ -250,8 +250,8 @@
 
 .primary {
   border: 0;
-  background: var(--focus);
-  color: var(--bg);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
 }
 
 .danger {

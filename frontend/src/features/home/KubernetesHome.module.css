@@ -10,7 +10,7 @@
 .search kbd { font:inherit; font-size:11px; border:1px solid var(--rule); border-radius:5px; padding:1px 6px; }
 .home h2 { font-size:13px; font-weight:600; color:var(--ink-2); margin:30px 0 10px; }
 .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr)); gap:10px; }
-.resultsPanel { position:absolute; top:calc(100% + 6px); left:0; right:0; z-index:5; border:1px solid var(--rule); border-radius:10px; background:var(--surf); overflow:hidden; box-shadow:0 10px 30px #0005; }
+.resultsPanel { position:absolute; top:calc(100% + 6px); left:0; right:0; z-index:5; border:1px solid var(--rule); border-radius:10px; background:var(--surf); overflow:hidden; box-shadow: var(--okx-shadow-md); }
 .results { max-height:min(420px,50vh); overflow:auto; }
 .group { font-size:12px; font-weight:600; color:var(--ink-3); padding:12px 14px 4px; }
 .result { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 14px; font-size:13px; color:var(--ink); cursor:pointer; overflow-wrap:anywhere; }

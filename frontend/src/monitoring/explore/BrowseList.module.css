@@ -1,5 +1,5 @@
 /* The browse list (X2): a quiet rail on the left of Explore. Names in the page's own face, the
-   type of each metric small in Geist Mono at the right edge. The picked row carries a lilac bar on
+   type of each metric small in JetBrains Mono at the right edge. The picked row carries a lilac bar on
    its left edge, as the prototype's does. Territories tokens only. */
 
 .browse {
@@ -143,7 +143,7 @@
 .type {
   flex: none;
   color: var(--ink-3);
-  font: 10.5px "Geist Mono", ui-monospace, monospace;
+  font: 10.5px var(--okx-font-code);
 }
 
 .footer {
