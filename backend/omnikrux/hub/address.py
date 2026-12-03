@@ -14,7 +14,7 @@ from omnikrux.hub.models import HubSetting
 
 DEFAULT_ADDRESS = "http://127.0.0.1:8080"
 KEY = "public_address"
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "host.docker.internal")
 
 
 class BadAddress(ValueError):
