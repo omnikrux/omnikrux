@@ -2,9 +2,12 @@
 the clusters, borrow a cluster's credentials and write the audit log here."""
 
 import logging
+import re
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+import aiohttp
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from omnikrux.audit.store import (
@@ -180,3 +183,39 @@ class FinishOpenIn(BaseModel):
 async def audit_finish_open(body: FinishOpenIn, request: Request) -> dict[str, bool]:
     audit: AuditLog = request.app.state.audit
     return {"found": await audit.finish_open(**body.model_dump())}
+
+
+RELAY_SECONDS = 10
+_RELAY_PATH = re.compile(r"^[A-Za-z0-9_\-]+(/[A-Za-z0-9_\-]+)*$")
+
+
+def _relay_error(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+@router.api_route("/relay/{app_id}/{path:path}", methods=["GET", "POST"])
+async def relay(app_id: str, path: str, request: Request) -> Response:
+    """One app's call for another (Email asks Calendar): forwarded to that app's /internal/
+    path with the join key, answered with the app's status and body. Apps never call each
+    other directly. Never forwards to the hub itself or outside /internal/."""
+    if app_id == "hub" or not re.fullmatch(_APP_ID, app_id):
+        raise _relay_error(400, "bad_relay_path", "That app can't be called this way.")
+    if not _RELAY_PATH.fullmatch(path) or ".." in path.split("/"):
+        raise _relay_error(400, "bad_relay_path", "That path can't be relayed.")
+    directory: AppDirectory = request.app.state.directory
+    app = directory.get(app_id)
+    if app is None:
+        raise _relay_error(404, "app_not_installed", "That app is not installed.")
+    if app.state(directory.now()) != "running":
+        raise _relay_error(503, "app_not_responding", f"{app.title} is not responding.")
+    raw = await request.body()
+    body = await request.json() if raw else None
+    try:
+        status, answer = await directory.relay(
+            app, request.method, f"/internal/{path}", body, RELAY_SECONDS
+        )
+    except (aiohttp.ClientError, TimeoutError):
+        raise _relay_error(503, "app_not_responding", f"{app.title} is not responding.") from None
+    if answer is None:
+        return Response(status_code=status)
+    return JSONResponse(answer, status_code=status)
