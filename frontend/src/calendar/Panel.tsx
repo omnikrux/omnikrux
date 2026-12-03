@@ -12,6 +12,11 @@ export function focusField(id: string): void {
 export const invalidProps = (error: FormError | null, id: string) =>
   (error?.field === id ? { "aria-invalid": true, "aria-describedby": "panel-error" } as const : {});
 
+// A click does not always focus its button (Safari, a tap), so remember the last one to return to.
+let lastButton: HTMLElement | null = null;
+if (typeof document !== "undefined") document.addEventListener("click", e => { lastButton = (e.target as HTMLElement).closest?.("button") ?? null; }, true);
+if (typeof document !== "undefined") document.addEventListener("keydown", () => { lastButton = null; }, true);
+
 const FIELDS = "input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled])";
 
 interface Props {
@@ -40,7 +45,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
   const [discard, setDiscard] = useState(false);
 
   useEffect(() => {
-    const opener = document.activeElement;
+    const opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastButton;
     (root.current?.querySelector<HTMLElement>(FIELDS) ?? root.current)?.focus();
     return () => {
       // When the opener is gone (a deleted card), fall back to the selected tab rather than the page body.

@@ -23,9 +23,9 @@ export default function Checklists({ checklists, onChanged }: Props) {
   const current = checklists.find(c => c.id === selected) ?? null;
   return (
     <div className={styles.scroll} style={{ paddingTop: 18 }}>
+      <div className={styles.row} style={{ marginBottom: 12 }}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => setSelected("")}>New</button></div>
       <div className={styles.split}>
         <div className={styles.stack}>
-          <div className={styles.row}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => setSelected("")}>New</button></div>
           {checklists.map(c => (
             <button key={c.id} type="button" className={styles.listCard} aria-label={`${c.title}, ${repeatText(c.schedule)}`} aria-current={selected === c.id} onClick={() => setSelected(c.id)}>
               <b>{c.title}</b><span className={styles.hint}>{repeatText(c.schedule)}</span>
@@ -118,7 +118,7 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
             <button type="button" className={styles.btn} aria-label={`Remove step ${i + 1}`} onClick={() => patch({ steps: form.steps.filter((_, j) => j !== i) })}>Remove</button>
           </div>
         ))}
-        <button type="button" className={styles.btn} onClick={() => patch({ steps: [...form.steps, { text: "", done: false }] })}>Add step</button>
+        <button type="button" className={styles.btn} onClick={() => { patch({ steps: [...form.steps, { text: "", done: false }] }); focusField(`cl-step-${form.steps.length}`); }}>Add step</button>
       </div>
       <label className={styles.switch}><input type="checkbox" checked={form.during_freeze} onChange={e => patch({ during_freeze: e.target.checked })} />Also create the task during a change freeze</label>
       {existing && (

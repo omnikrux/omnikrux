@@ -140,7 +140,7 @@ export default function RotaAndWindows({ rota, windows, today, now, zone, onWind
 
         <div className={styles.tl} role="group" aria-label="On call timeline">
           <div className={styles.tlHead}>
-            {Array.from({ length: WEEKS }, (_, w) => <span key={w} className={styles.wkl} style={{ gridColumn: `${2 + w * 7} / span 7` }}>{shortDay(addDays(start, w * 7))}</span>)}
+            {Array.from({ length: WEEKS }, (_, w) => <span key={w} className={styles.wkl} style={{ gridColumn: `${2 + w * 7} / span 7` }}><span className={styles.dn3}>{new Date(`${addDays(start, w * 7)}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })} </span>{new Date(`${addDays(start, w * 7)}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}</span>)}
             {tlDays.map((day, i) => <span key={day} className={styles.dl} data-today={day === today} style={{ gridColumn: i + 2 }}>{Number(day.slice(8))}</span>)}
           </div>
           <div className={styles.tlRow}><span className={styles.ln}>Primary</span>
