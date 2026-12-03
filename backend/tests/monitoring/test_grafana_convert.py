@@ -574,3 +574,36 @@ def test_refs_inside_collapsed_rows_are_mapped():
     assert {r.key for r in c.refs} == {"grafana:uid:prom-1", "grafana:uid:loki-1"}
     [loki] = [r for r in c.refs if r.key == "grafana:uid:loki-1"]
     assert (loki.type, loki.name, loki.url) == ("loki", "Loki", "http://loki.logs.svc:3100")
+
+
+def test_null_entries_do_not_drop_the_panels_after_them():
+    def stat(i):
+        return {
+            "type": "stat",
+            "title": f"p{i}",
+            "gridPos": {"x": 0, "y": i, "w": 6, "h": 4},
+            "targets": [{"expr": "up"}],
+        }
+
+    row = {"type": "row", "collapsed": True, "panels": [stat(3), None, stat(4)]}
+    got = convert_grafana({"panels": [stat(1), None, stat(2), row]}, GrafanaContext(), key="d")
+    assert len(got.doc["panels"]) == 4
+
+
+def test_a_huge_dashboard_is_cut_before_it_is_converted():
+    import time
+
+    panels = [
+        {
+            "type": "stat",
+            "title": f"p{i}",
+            "gridPos": {"x": 0, "y": i, "w": 6, "h": 4},
+            "targets": [{"expr": "up"}],
+        }
+        for i in range(5000)
+    ]
+    t = time.monotonic()
+    got = convert_grafana({"panels": panels}, GrafanaContext(), key="d")
+    assert time.monotonic() - t < 5
+    assert len(got.doc["panels"]) == 100
+    assert any(s.what == "Panels after the 100th" for s in got.skipped)

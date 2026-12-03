@@ -322,3 +322,24 @@ def test_tools_copy_points_at_the_dev_script(name, template):
     text = getattr(messages, name)
     assert template in text
     assert "scripts/dev-monitoring-tools.sh" in text
+
+
+async def test_tools_check_asks_again_after_a_failure_and_keeps_a_success(tmp_path, monkeypatch):
+    helm = fake_helm(tmp_path)
+    charts = tmp_path / "charts"
+    write_charts(charts, monkeypatch)
+    calls = []
+
+    async def run_version(path):
+        calls.append(path)
+        if len(calls) == 1:
+            raise TimeoutError
+        return f"v{HELM_VERSION}"
+
+    check = ToolsCheck(settings(helm_binary=helm, charts_dir=charts), run_version=run_version)
+    first = await check.status()
+    second = await check.status()
+    await check.status()
+    assert first.available is False
+    assert second.available is True
+    assert len(calls) == 2

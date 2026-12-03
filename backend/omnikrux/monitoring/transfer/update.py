@@ -21,6 +21,7 @@ When Grafana's alert rules weren't read this time (a dashboard imported from a G
 from its file, or rules Grafana didn't send), whether the source still has an alert is unknown,
 so each surviving panel keeps its alert as it is, in words."""
 
+import asyncio
 import copy
 import hashlib
 import json
@@ -297,7 +298,7 @@ async def _read_source(
         got, context = await services.grafana_client.context(cfg, uid)
     except GrafanaError as exc:
         raise TransferError(exc.status, "grafana", exc.message) from None
-    c = convert_grafana(got.raw, context, key=uid)
+    c = await asyncio.to_thread(convert_grafana, got.raw, context, key=uid)
     version = got.version if got.version is not None else c.identity.version
     return _Source(
         replace(c, identity=Identity("grafana", uid, version)),

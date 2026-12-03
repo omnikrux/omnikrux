@@ -571,3 +571,14 @@ def test_the_stored_words_of_every_type_still_answer():
         assert is_not_an_api(NOT_AN_API.format(name="Some · name", type=word, status=405))
     assert not is_not_an_api("Some answered HTTP 500. Try again, or check the tool.")
     assert not is_not_an_api(None)
+
+
+def test_every_connector_alerting_takes_the_protocol_arguments():
+    import inspect
+
+    from omnikrux.monitoring.sources.alertmanager import AlertmanagerConnector
+    from omnikrux.monitoring.sources.loki import LokiConnector
+    from omnikrux.monitoring.sources.prometheus import PrometheusConnector
+
+    for c in (AlertmanagerConnector, LokiConnector, PrometheusConnector):
+        assert "source" in inspect.signature(c.alerting).parameters, c

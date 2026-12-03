@@ -47,6 +47,9 @@ def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+_END = object()
+
+
 def _flatten(panels: list) -> tuple[list[tuple[dict, dict]], bool, bool]:
     """Grafana's gridPos panels in order: row panels dropped, a collapsed row's own panels put
     where the row was. Also whether any row was seen, and whether a row nested deeper than
@@ -57,8 +60,8 @@ def _flatten(panels: list) -> tuple[list[tuple[dict, dict]], bool, bool]:
     stack = [(iter(panels), 0)]
     while stack:
         it, depth = stack[-1]
-        p = next(it, None)
-        if p is None:
+        p = next(it, _END)
+        if p is _END:
             stack.pop()
             continue
         if not isinstance(p, dict):
@@ -207,6 +210,11 @@ def _convert(value: object, ctx: GrafanaContext, key: str) -> ConvertedDashboard
         saw_row = any(
             isinstance(r, dict) and r.get("showTitle") is True and clean_text(r.get("title"))
             for r in rows
+        )
+    if len(flat) > MAX_PANELS * 5:  # the rest would be cut anyway; converting them costs seconds
+        flat = flat[: MAX_PANELS * 5]
+        dash_items.append(
+            ("Panels after the 500th", "They were not read: a dashboard has at most 100.")
         )
     if saw_row:
         dash_items.append(("Rows", "OmniKrux has no rows; their panels were kept in order."))

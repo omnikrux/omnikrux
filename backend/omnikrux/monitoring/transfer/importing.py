@@ -436,7 +436,7 @@ async def _read_text(
         return ReadResult(
             "omnikrux_dashboard", "OmniKrux dashboard", [converted], None, None, via, label
         )
-    converted = convert_grafana(value, GrafanaContext(), key="d-1")
+    converted = await asyncio.to_thread(convert_grafana, value, GrafanaContext(), key="d-1")
     return ReadResult("grafana", "Grafana dashboard", [converted], None, None, via, label)
 
 
@@ -492,7 +492,7 @@ async def _read_grafana(
         context = GrafanaContext(
             datasources=datasources or (), alert_rules=rules, alert_rules_note=note
         )
-        converted = convert_grafana(got.raw, context, key=uid)
+        converted = await asyncio.to_thread(convert_grafana, got.raw, context, key=uid)
         version = got.version if got.version is not None else converted.identity.version
         return replace(converted, identity=Identity("grafana", uid, version))
 
