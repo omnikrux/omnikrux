@@ -4,14 +4,15 @@ Every change goes through `AuditLog.begin` before it is made ("no audit, no chan
 raises `AuditUnavailable` and the change isn't made) and `finish` once it is known how it ended.
 Records never hold secret values: callers pass key names, never the values."""
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 
 from pydantic import BaseModel
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.requests import HTTPConnection
 
@@ -184,6 +185,25 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def keep_audit(audit: "AuditLog", days: int, *, every: float = 86400) -> asyncio.Task | None:
+    """Delete finished records older than `days` now and then once a day. 0 (the default)
+    keeps the log for ever and starts nothing."""
+    if days <= 0:
+        return None
+
+    async def run() -> None:
+        while True:
+            try:
+                count = await audit.prune(_now() - timedelta(days=days))
+                if count:
+                    log.info("Deleted %d audit records older than %d days", count, days)
+            except Exception as exc:  # noqa: BLE001 (tried again tomorrow)
+                log.warning("Could not delete old audit records (%s)", type(exc).__name__)
+            await asyncio.sleep(every)
+
+    return asyncio.create_task(run(), name="audit-keep")
+
+
 def _utc(moment: datetime | None) -> datetime | None:
     """SQLite hands datetimes back without their zone; they were written in UTC."""
     if moment is None or moment.tzinfo is not None:
@@ -343,6 +363,13 @@ class AuditLog:
             return False
         return True
 
+    async def opener(self, record_id: int) -> str | None:
+        """The app process that opened the record (None: the hub's own, or no such record)."""
+        async with self._sessionmaker() as session:
+            return await session.scalar(
+                select(AuditRecord.opened_by).where(AuditRecord.id == record_id)
+            )
+
     async def finish_open(
         self,
         *,
@@ -352,9 +379,12 @@ class AuditLog:
         name: str,
         outcome: Outcome,
         message: str | None = None,
+        opened_by: str | None = ANY_APP,
     ) -> bool:
         """Finish the newest `started` record of `action` on that object; False if there is
-        none (or it couldn't be read, which is logged). Never raises."""
+        none (or it couldn't be read, which is logged). `opened_by`: only that app's records.
+        Never raises."""
+        mine = [] if opened_by == ANY_APP else [AuditRecord.opened_by == opened_by]
         try:
             async with self._sessionmaker() as session:
                 record_id = await session.scalar(
@@ -365,6 +395,7 @@ class AuditLog:
                         AuditRecord.cluster_id == cluster_id,
                         AuditRecord.namespace == namespace,
                         AuditRecord.name == name,
+                        *mine,
                     )
                     .order_by(AuditRecord.id.desc())
                     .limit(1)
@@ -438,3 +469,42 @@ class AuditLog:
             result = await session.execute(query.values(outcome="unknown", message=INTERRUPTED))
             await session.commit()
         return result.rowcount
+
+    async def prune(self, before: datetime, batch: int = 5000) -> int:
+        """Delete the finished records started before `before`; `started` ones stay (their
+        app may still finish them). Returns how many. Works in batches, each its own short
+        transaction, so a first prune of a big log never holds back new records for long."""
+        old = select(AuditRecord.id).where(
+            AuditRecord.started_at < before, AuditRecord.outcome != STARTED
+        )
+        total = 0
+        while True:
+            async with self._sessionmaker() as session:
+                ids = (await session.execute(old.limit(batch))).scalars().all()
+                if ids:
+                    await session.execute(delete(AuditRecord).where(AuditRecord.id.in_(ids)))
+                    await session.commit()
+            total += len(ids)
+            if len(ids) < batch:
+                return total
+            await asyncio.sleep(0)  # let waiting writers in between batches
+
+    async def size(self) -> dict[str, int]:
+        """How many records the log holds and about how many bytes of text."""
+        columns = (
+            AuditRecord.actor,
+            AuditRecord.action,
+            AuditRecord.cluster_name,
+            AuditRecord.namespace,
+            AuditRecord.kind,
+            AuditRecord.name,
+            AuditRecord.message,
+            AuditRecord.diff,
+            AuditRecord.details,
+        )
+        text_length = sum(func.coalesce(func.length(column), 0) for column in columns)
+        async with self._sessionmaker() as session:
+            records, length = (
+                await session.execute(select(func.count(), func.sum(text_length)))
+            ).one()
+        return {"records": records, "bytes": int(length or 0)}

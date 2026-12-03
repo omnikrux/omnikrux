@@ -26,6 +26,10 @@ MAX_CONCURRENT_GROUPS = 8
 REQUIRED_VERBS = frozenset({"list", "watch"})
 CRD_GROUP = "apiextensions.k8s.io"
 CRDS_PATH = f"/apis/{CRD_GROUP}/v1/customresourcedefinitions"
+# Only the CRDs' names and versions (a few hundred bytes each instead of the whole schema); an
+# API server that can't answer so sends full objects, which work too.
+METADATA_ONLY = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
+BIG_BODY_BYTES = 1_000_000  # parsed in a thread so the event loop keeps serving
 UNEXPECTED = "The cluster's API discovery failed: it answered with something unexpected"
 _DNS_LABEL = re.compile(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?")
 
@@ -41,6 +45,18 @@ class ApiResource:
     short_names: tuple[str, ...]
 
 
+CrdKey = tuple[frozenset[tuple[str, str]], frozenset[tuple[str, str]]]
+
+
+@dataclass(frozen=True)
+class CrdColumns:
+    """The printer columns as read, and what they were read from: every CRD's name and
+    resourceVersion, and the preferred versions. The same key means the same columns."""
+
+    key: CrdKey
+    columns: dict[tuple[str, str], list[dict]]
+
+
 @dataclass
 class Discovery:
     resources: list[ApiResource]
@@ -48,6 +64,7 @@ class Discovery:
     # (group, plural) -> the preferred version's additionalPrinterColumns, for CRDs that have any
     printer_columns: dict[tuple[str, str], list[dict]]
     version: str | None = None
+    crds: CrdColumns | None = None  # pass to the next discover() to skip unchanged schemas
 
 
 class _Refused(Exception):
@@ -62,7 +79,11 @@ class _Unexpected(Exception):
 
 
 async def discover(
-    api: ApiClient, *, timeout: float = DISCOVERY_TIMEOUT_SECONDS, cloud: bool = False
+    api: ApiClient,
+    *,
+    timeout: float = DISCOVERY_TIMEOUT_SECONDS,
+    cloud: bool = False,
+    crds: CrdColumns | None = None,
 ) -> Discovery:
     """Discover what the cluster serves, within one deadline `timeout` seconds from now.
 
@@ -117,7 +138,7 @@ async def discover(
 
     results, printer, version = await asyncio.gather(
         asyncio.gather(*(group_resources(g, v) for g, v in versions.items())),
-        _crd_printer_columns(api, versions, timeout, deadline, cloud=cloud),
+        _crd_printer_columns(api, versions, timeout, deadline, cloud=cloud, known=crds),
         _server_version(api, timeout, deadline, cloud=cloud),
     )
     resources, failed = list(core), {}
@@ -127,7 +148,11 @@ async def discover(
         else:
             resources.extend(result)
     return Discovery(
-        resources=resources, failed_groups=failed, printer_columns=printer, version=version
+        resources=resources,
+        failed_groups=failed,
+        printer_columns=printer.columns if printer else {},
+        version=version,
+        crds=printer,
     )
 
 
@@ -142,11 +167,18 @@ async def _server_version(
     return version if isinstance(version, str) and version else None
 
 
-async def _get(api: ApiClient, path: str, timeout: float, *, cloud: bool = False) -> dict:
+async def _get(
+    api: ApiClient,
+    path: str,
+    timeout: float,
+    *,
+    cloud: bool = False,
+    accept: str = "application/json",
+) -> dict:
     resp = await api.call_api(
         path,
         "GET",
-        header_params={"Accept": "application/json"},
+        header_params={"Accept": accept},
         auth_settings=["BearerToken"],
         _preload_content=False,
         _return_http_data_only=True,
@@ -161,7 +193,10 @@ async def _get(api: ApiClient, path: str, timeout: float, *, cloud: bool = False
     if not 200 <= resp.status < 300:
         raise _Refused(resp.status, status_message(body) or resp.reason or "no details")
     try:
-        data = json.loads(body)
+        if len(body) > BIG_BODY_BYTES:
+            data = await asyncio.to_thread(json.loads, body)
+        else:
+            data = json.loads(body)
     except ValueError as exc:
         raise _Unexpected from exc
     if not isinstance(data, dict):
@@ -229,20 +264,41 @@ def _preferred_versions(body: dict, *, cloud: bool = False) -> dict[str, str]:
     return versions
 
 
+def _crd_key(body: dict, versions: dict[str, str]) -> CrdKey:
+    items = body.get("items")
+    seen = set()
+    for crd in items if isinstance(items, list) else []:
+        metadata = (crd.get("metadata") or {}) if isinstance(crd, dict) else {}
+        if isinstance(metadata, dict):
+            seen.add((str(metadata.get("name")), str(metadata.get("resourceVersion"))))
+    return frozenset(seen), frozenset(versions.items())
+
+
 async def _crd_printer_columns(
-    api: ApiClient, versions: dict[str, str], timeout: float, deadline: float, *, cloud: bool
-) -> dict[tuple[str, str], list[dict]]:
-    """Each CRD's printer columns for the version discovery uses; {} when they can't be read by
-    the deadline (the CRDs then keep generic columns)."""
+    api: ApiClient,
+    versions: dict[str, str],
+    timeout: float,
+    deadline: float,
+    *,
+    cloud: bool,
+    known: CrdColumns | None = None,
+) -> CrdColumns | None:
+    """Each CRD's printer columns for the version discovery uses; None when they can't be read
+    by the deadline (the CRDs then keep generic columns). With `known`, the full CRDs (each
+    with its whole schema, tens of MB on some clusters) are read only when one changed."""
     if CRD_GROUP not in versions:
-        return {}
+        return None
     try:
         async with asyncio.timeout_at(deadline):
+            if known is not None:
+                listed = await _get(api, CRDS_PATH, timeout, cloud=cloud, accept=METADATA_ONLY)
+                if _crd_key(listed, versions) == known.key:
+                    return known
             body = await _get(api, CRDS_PATH, timeout, cloud=cloud)
     except Exception as exc:  # noqa: BLE001 (printer columns are optional)
         why = cloud_kube_error("read CRD printer columns", exc=exc).message if cloud else exc
         logger.info("CRD printer columns not read (%s); CRDs keep generic columns", why)
-        return {}
+        return None
     items = body.get("items")
     columns = {}
     for crd in items if isinstance(items, list) else []:
@@ -259,4 +315,4 @@ async def _crd_printer_columns(
         printer = (chosen or {}).get("additionalPrinterColumns")
         if isinstance(group, str) and isinstance(plural, str) and isinstance(printer, list):
             columns[(group, plural)] = [c for c in printer if isinstance(c, dict)]
-    return columns
+    return CrdColumns(_crd_key(body, versions), columns)

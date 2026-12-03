@@ -16,7 +16,10 @@ from omnikrux.hub.main import create_app as create_hub
 from omnikrux.kubernetes.main import create_app as create_kubernetes
 from omnikrux.monitoring.app import create_app as create_monitoring
 
-KEY = "k" * 40
+# Each app's own join key, as the hub knows them (OMNIKRUX_JOIN_KEY_<APP>).
+KEYS = {"kubernetes": "k" * 40, "monitoring": "m" * 40, "email": "e" * 40, "calendar": "c" * 40}
+KEY = KEYS["kubernetes"]
+HUB_KEYS = {f"join_key_{app}": key for app, key in KEYS.items()}
 
 
 def bind() -> socket.socket:
@@ -62,7 +65,7 @@ async def split(tmp_path, kubeconfig: dict | None = None, apps=("kubernetes", "m
         public, internal = bind(), bind()
         hub_url = f"http://127.0.0.1:{internal.getsockname()[1]}"
         hub_settings = Settings(
-            data_dir=tmp_path / "hub", kubeconfig=config, in_container=False, join_key=KEY
+            data_dir=tmp_path / "hub", kubeconfig=config, in_container=False, **HUB_KEYS
         )
         hub = create_hub(hub_settings, internal_port=internal.getsockname()[1])
         await stack.enter_async_context(serving(hub, [public, internal]))
@@ -80,7 +83,7 @@ async def split(tmp_path, kubeconfig: dict | None = None, apps=("kubernetes", "m
                 data_dir=tmp_path / app_id,
                 kubeconfig="",
                 in_container=False,
-                join_key=KEY,
+                join_key=KEYS[app_id],
                 hub_url=hub_url,
                 app_url=f"http://127.0.0.1:{port}",
                 alert_engine=False,

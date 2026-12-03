@@ -104,7 +104,16 @@ class CloudDiscovery:
         async with self._slots:
             if self._closed:
                 raise CloudError(_SHUTTING_DOWN)
-            account = await self._store.config(account_id)
+            try:
+                account = await self._store.config(account_id)
+            except KeyError:
+                raise
+            except Exception:
+                # An unreadable stored secret must show as a failed check, not the last good one.
+                await self._store.record_check(
+                    account_id, ok=False, message=CHECK_FAILED, problems=[], at=datetime.now(UTC)
+                )
+                raise
             result, message = await self._discover(account)
             at = datetime.now(UTC)
             try:

@@ -115,7 +115,7 @@ async def forward(request: Request) -> Response:
         return RedirectResponse(f"/#/{entry[1]}")  # a browser address, not an API call: the shell
     app = _target(directory, request.url.path)
     headers = _forward_headers(
-        request.scope["headers"], request.app.state.settings.join_key, skip=HOP_BY_HOP
+        request.scope["headers"], directory.join_key(app.id), skip=HOP_BY_HOP
     )
     has_body = "content-length" in request.headers or "transfer-encoding" in request.headers
     session: aiohttp.ClientSession = request.app.state.proxy_http
@@ -161,7 +161,7 @@ async def forward_socket(websocket: WebSocket) -> None:
         return
     headers = _forward_headers(
         websocket.scope["headers"],
-        websocket.app.state.settings.join_key,
+        directory.join_key(app.id),
         skip=HOP_BY_HOP | WS_OWN,
     )
     session: aiohttp.ClientSession = websocket.app.state.proxy_http

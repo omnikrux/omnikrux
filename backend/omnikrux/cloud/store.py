@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
@@ -21,6 +21,11 @@ from omnikrux.cloud.types import (
 )
 from omnikrux.clusters.models import ClusterRecord, Environment
 from omnikrux.security.secrets import SecretBox
+
+# A vanished cluster nobody added stays listed as missing this long, then its row is deleted.
+# shortcut: the discovered list has no paging, it holds live clusters plus this window of vanished
+# ones; add limit and offset to the API and the page when an account lists thousands of clusters.
+PRUNE_MISSING_AFTER = timedelta(days=30)
 
 
 @dataclass
@@ -277,6 +282,13 @@ class CloudAccountStore:
 
             if mark_missing:
                 for row, added in previous.values():
+                    if (
+                        row.state != "added"
+                        and row.missing_since is not None
+                        and row.missing_since.replace(tzinfo=UTC) < at - PRUNE_MISSING_AFTER
+                    ):
+                        await session.delete(row)
+                        continue
                     if row.missing_since is None:
                         row.missing_since = at
                         if added is not None:

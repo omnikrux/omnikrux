@@ -2,6 +2,7 @@
 encrypted and answered only as `secret_set`."""
 
 import json
+import logging
 import re
 import secrets
 from dataclasses import dataclass
@@ -11,11 +12,13 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from omnikrux import blocked_hosts
 from omnikrux.hub.address import is_local
 from omnikrux.hub.models import ChannelRecord
 from omnikrux.hub.notify.notices import iso
 from omnikrux.security.secrets import SecretBox
 
+log = logging.getLogger(__name__)
 BUILTIN = "ch_omnikrux"
 KINDS = ("omnikrux", "email", "slack", "teams", "ntfy", "webhook")
 KIND_TITLES = {
@@ -81,6 +84,8 @@ def _web(value: str, code: str, message: str) -> str:
         raise ChannelInvalid(code, message) from None
     if not url.host or not (url.scheme == "https" or (url.scheme == "http" and is_local(url.host))):
         raise ChannelInvalid(code, message)
+    if blocked_hosts.is_blocked_ip(url.host):  # names are checked again when sending
+        raise ChannelInvalid(code, blocked_hosts.REFUSED)
     return str(url)
 
 
@@ -111,8 +116,11 @@ def checked(
         raise ChannelInvalid(
             "bad_webhook_url", "Slack webhook addresses start with https://hooks.slack.com/."
         )
-    if kind == "teams" and not values["webhook_url"].startswith("https://"):
-        raise ChannelInvalid("bad_webhook_url", "Use the https:// address Teams gave you.")
+    if kind == "teams":
+        teams = "Use the https:// address Teams gave you."
+        if not values["webhook_url"].startswith("https://"):
+            raise ChannelInvalid("bad_webhook_url", teams)
+        _web(values["webhook_url"], "bad_webhook_url", teams)  # the blocked-address check
     if kind == "webhook":
         values["url"] = _web(
             values["url"], "bad_url", "Use an https:// address (http only for this machine)."
@@ -165,7 +173,15 @@ class ChannelStore:
         async with self._sessionmaker() as session:
             rows = (await session.execute(select(ChannelRecord))).scalars().all()
         rows = sorted(rows, key=lambda r: (r.kind != "omnikrux", r.name.lower(), r.id))
-        return [_channel(row, self._open(row)) for row in rows]
+        return [_channel(row, self._open_or_empty(row)) for row in rows]
+
+    def _open_or_empty(self, row: ChannelRecord) -> dict:
+        """For the list only: an unreadable secret shows as not set, and the rest still lists."""
+        try:
+            return self._open(row)
+        except Exception as exc:  # noqa: BLE001 (logged by type; the secret never is)
+            log.warning("Cannot read the secrets of channel %s (%s)", row.id, type(exc).__name__)
+            return {}
 
     async def get(self, channel_id: str) -> tuple[Channel, dict] | None:
         """The channel and its secrets."""

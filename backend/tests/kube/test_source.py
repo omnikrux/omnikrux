@@ -95,7 +95,8 @@ async def test_list_pages_all_namespaces_and_returns_plain_dicts():
     items, rv = await src.list()
     assert items == [pod("a", "5"), pod("b", "6")] and rv == "10"
     assert api.requests == [
-        ("/api/v1/pods", {"limit": 500}),
+        # CA-178: the first page comes from the API server's watch cache, not etcd.
+        ("/api/v1/pods", {"limit": 500, "resourceVersion": "0"}),
         ("/api/v1/pods", {"limit": 500, "continue": "tok"}),
     ]
     assert api.probes == 1
@@ -270,6 +271,7 @@ async def test_expired_continue_token_restarts_the_list():
     items, rv = await src.list()
     assert items == [pod("a", "5"), pod("b", "6")] and rv == "20"
     assert [q.get("continue") for _, q in api.requests] == [None, "tok", None, "tok2"]
+    assert [q.get("resourceVersion") for _, q in api.requests] == ["0", None, "0", None]
 
 
 async def test_list_gives_up_after_repeated_expiry():
@@ -321,3 +323,27 @@ async def test_to_row_is_the_specs():
     _, src = source()
     row = src.to_row(pod("a", "5"), "cl")
     assert (row.kind, row.name, row.cluster_id) == ("Pod", "a", "cl")
+
+
+async def test_a_relist_reads_etcd_not_the_watch_cache():
+    api, src = source(
+        FakeResponse({"metadata": {"resourceVersion": "10"}, "items": []}),
+        FakeResponse({"metadata": {"resourceVersion": "20"}, "items": []}),
+    )
+    await src.list()
+    await src.list()
+    assert [q.get("resourceVersion") for _, q in api.requests] == ["0", None]
+
+
+async def test_a_large_page_is_parsed_off_the_event_loop(monkeypatch):
+    parsed = []
+
+    async def to_thread(fn, *args):
+        parsed.append(fn)
+        return fn(*args)
+
+    monkeypatch.setattr("omnikrux.kube.source.asyncio.to_thread", to_thread)
+    big = [pod(f"p{i:06}", "5") for i in range(12000)]
+    _, src = source(FakeResponse({"metadata": {"resourceVersion": "10"}, "items": big}))
+    items, _ = await src.list()
+    assert len(items) == 12000 and parsed == [json.loads]

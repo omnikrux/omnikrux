@@ -163,7 +163,8 @@ def test_same_mailbox_twice_updates(hub):
         "google",
         email="Ana@Example.com",
         refresh="rt-new",
-        scope="openid https://www.googleapis.com/auth/calendar",
+        # Google answers every scope granted so far (include_granted_scopes).
+        scope="openid https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar",
     )
     (row,) = _rows(hub)
     assert row.needs == ["mail.send", "calendar"]

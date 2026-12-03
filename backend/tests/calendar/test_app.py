@@ -79,3 +79,36 @@ async def test_two_saves_of_a_new_note_both_answer_200(cal):
         cal.client.put("/api/calendar/notes", json=body),
     )
     assert [a.status_code for a in answers] == [200, 200]
+
+
+async def test_start_forgets_accounts_the_hub_removed_while_away(tmp_path):
+    """The hub asks once; an app that was down then catches up from the hub's list (CA-158)."""
+    import asyncio
+    from contextlib import AsyncExitStack
+
+    from sqlalchemy import select
+
+    from omnikrux.calendar.models import Note
+    from tests.calendar.conftest import start_cal
+
+    kept, gone = ({"id": i, "provider": "google", "address": f"{i}@example.com"} for i in "kg")
+    async with AsyncExitStack() as stack:
+        first = await start_cal(stack, tmp_path, accounts=[kept, gone])
+        async with first.app.state.sessionmaker() as session:
+            for key in ("k/e1", "g/e2"):
+                session.add(Note(id=key, target_kind="event", target_key=key, text="Bring cake"))
+            await session.commit()
+
+    async def keys(app) -> set[str]:
+        async with app.state.sessionmaker() as session:
+            return set((await session.execute(select(Note.target_key))).scalars())
+
+    async with AsyncExitStack() as stack:
+        second = await start_cal(stack, tmp_path, accounts=[kept])
+        for _ in range(100):
+            if await keys(second.app) == {"k/e1"}:
+                break
+            await asyncio.sleep(0.05)
+        assert await keys(second.app) == {"k/e1"}
+        status = (await second.client.get("/api/calendar/status")).json()
+        assert [d["text"] for d in status["dropped"]] == ["Removed with the account: 1 note"]

@@ -65,6 +65,16 @@ it("settings adds, removes and reorders pinned kinds", () => {
   expect(screen.queryByRole("option",{name:"Certificates"})).toBeNull();
 });
 
+it("at 40 pins the add field says why it is disabled", () => {
+  savePinned(localStorage, Array.from({ length: 40 }, (_, i) => `kind-${i}`));
+  resetPinnedKinds();
+  render(<SettingsView tab="kubernetes" kinds={KINDS.kinds}/>);
+  const add = screen.getByRole("combobox", { name: "Add a kind" });
+  expect(add.hasAttribute("disabled")).toBe(true);
+  const note = document.getElementById(add.getAttribute("aria-describedby")!)!;
+  expect(note.textContent).toBe("Limit of 40 pins reached, remove one to add another.");
+});
+
 it("a lifted row opens a gap where it will land and saves once on drop", () => {
   savePinned(localStorage, ["pods", "deployments.apps", "services", "secrets"]);
   const save = vi.spyOn(Storage.prototype, "setItem");
@@ -480,8 +490,9 @@ const fixtureSecret = (label: string) => `fixtureSecret${label}`.padEnd(40, "x")
 const envSettings: SettingsInfo = { encryption: { source: "environment", path: null }, discovery_interval_s: 600 };
 const fileSettings: SettingsInfo = { encryption: { source: "file", path: "/data/fixture.key" }, discovery_interval_s: 600 };
 
-function serve({ accounts = [], clusters = [], settings = envSettings, write }: {
+function serve({ accounts = [], clusters = [], settings = envSettings, auditSize = { records: 1234, bytes: 3 * 1024 ** 2, keep_days: 0 }, write }: {
   accounts?: CloudAccount[];
+  auditSize?: { records: number; bytes: number; keep_days: number };
   clusters?: Cluster[] | (() => Response | Promise<Response>);
   settings?: SettingsInfo;
   write?: (path: string, init: RequestInit) => Response | Promise<Response>;
@@ -494,6 +505,7 @@ function serve({ accounts = [], clusters = [], settings = envSettings, write }: 
       if (path === "/api/cloud/discovered") return json([]);
       if (path === "/api/clusters") return typeof clusters === "function" ? clusters() : json(clusters);
       if (path === "/api/settings") return json(settings);
+      if (path === "/api/audit/size") return json(auditSize);
     }
     throw new Error(`Unexpected request to ${path}`);
   }));
@@ -962,6 +974,22 @@ it("import kubeconfig shows the server's conflict message", async () => {
   expect(screen.queryByText(detail)).toBeNull();
 });
 
+it("an import that finishes after its panel was closed leaves no Added line behind", async () => {
+  let finish!: (r: Response) => void;
+  serve({ write: () => new Promise<Response>(resolve => { finish = resolve; }) });
+  show();
+  const user = userEvent.setup();
+  await user.click(await screen.findByText("Add from a kubeconfig"));
+  await user.click(await screen.findByRole("textbox", { name: /paste|kubeconfig/i }));
+  await user.paste("apiVersion: v1\nkind: Config\n");
+  await user.click(screen.getByRole("button", { name: "Import kubeconfig" }));
+  await user.click(screen.getByText("Add from a kubeconfig")); // close while it runs
+  await act(async () => { finish(json([fileCluster])); });
+  await user.click(screen.getByText("Add from a kubeconfig")); // reopen
+  expect(screen.queryByText(/^Added /)).toBeNull();
+  expect(screen.getByRole("button", { name: "Import kubeconfig" }).hasAttribute("disabled")).toBe(true); // nothing pasted: not stuck busy
+});
+
 it.each([
   [envSettings, /Secrets are encrypted with the key from OMNIKRUX_SECRET_KEY/],
   [fileSettings, /Secrets are encrypted with the key in \/data\/fixture\.key, created on first start/],
@@ -969,4 +997,13 @@ it.each([
   serve({ settings });
   render(<SettingsView kinds={KINDS.kinds} />);
   await waitFor(() => expect(document.body.textContent).toMatch(copy));
+});
+
+it.each([
+  [0, /1,234 records, about 3 Mi of text\. Kept for ever\. Set OMNIKRUX_AUDIT_KEEP_DAYS/],
+  [365, /Finished records older than 365 days are deleted once a day/],
+] as const)("the audit log section shows its size and how long it keeps records %#", async (keep_days, copy) => {
+  serve({ auditSize: { records: 1234, bytes: 3 * 1024 ** 2, keep_days } });
+  render(<SettingsView kinds={KINDS.kinds} />);
+  await waitFor(() => expect(within(document.getElementById("audit-log")!).getByText(copy)).toBeTruthy());
 });

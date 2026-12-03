@@ -1,4 +1,4 @@
-import { failure } from "../../../api/http";
+import { failure, validationWords } from "../../../api/http";
 
 /** What the hub's browser routes under /api/hub answer; the shapes are the backend's (X8 browser API). */
 export type Provider = "microsoft" | "google";
@@ -54,6 +54,7 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
       const d = (await res.json())?.detail;
       if (typeof d === "string") message = d;
       else if (d && typeof d.message === "string") { message = d.message; code = typeof d.code === "string" ? d.code : undefined; }
+      else message = validationWords(d) ?? message;
     } catch { /* not JSON */ }
     throw new HubError(res.status, message, code);
   }
