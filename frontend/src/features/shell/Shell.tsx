@@ -110,6 +110,17 @@ export function Shell() {
     return t && "app" in t && t.section ? { section: t.section, mailReturn: { connected: t.query?.connected, error: t.query?.error } } : undefined;
   });
   const settingsSection = settingsTarget?.section;
+  // A Settings address typed or followed from elsewhere (Back too) names its tab; the target read once above would be stale.
+  useEffect(() => {
+    const onLink = () => {
+      const t = parseHash(location.hash);
+      if (!t || !("app" in t) || t.app !== "settings") return;
+      setSettingsTarget(t.settingsTab ? { tab: t.settingsTab } : t.section ? { section: t.section, mailReturn: { connected: t.query?.connected, error: t.query?.error } } : undefined);
+    };
+    window.addEventListener("popstate", onLink);
+    window.addEventListener("hashchange", onLink);
+    return () => { window.removeEventListener("popstate", onLink); window.removeEventListener("hashchange", onLink); };
+  }, []);
   const [scope, setScope] = useState<{ id: string; value: ScopeCluster[] } | null>(null);
   const [target, setTarget] = useState<{ id: string; value: PaletteTarget } | null>(null);
   const [palette, setPalette] = useState<PaletteMode | null>(null);
@@ -362,7 +373,7 @@ export function Shell() {
             )}
           </main>
           {/* A shell is in the dock: the dock keeps its outline, the bar says how to leave the terminal. */}
-          <Dock ref={dockRef} dock={dock} zoneActive={zone === "logs" || zone === "shell"} emptyHint={monitoring ? MONITORING_DOCK_HINT : undefined} onFocusWorkspace={focusWorkspaceFromDock} />
+          <Dock ref={dockRef} dock={dock} zoneActive={zone === "logs" || zone === "shell"} emptyHint={kube ? undefined : MONITORING_DOCK_HINT} onFocusWorkspace={focusWorkspaceFromDock} />
           {(kind || zone === "logs" || zone === "shell") && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
         </div>
       </div>

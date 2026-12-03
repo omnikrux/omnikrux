@@ -85,6 +85,7 @@ class FakeSmtp:
         self.password = "password"
         self.messages: list[ReceivedMail] = []
         self.reject_auth = False
+        self.offer_auth = True  # False: a relay that takes mail with no sign-in
         self.reject_rcpt: str | None = None
         self.echo_password_on_auth_failure = False
         self.require_auth = False
@@ -117,7 +118,7 @@ class FakeSmtp:
                     features = ["fake.test", "8BITMIME"]
                     if self._context is not None and not encrypted:
                         features.append("STARTTLS")
-                    if self._context is None or encrypted:
+                    if self.offer_auth and (self._context is None or encrypted):
                         features.append("AUTH PLAIN LOGIN")
                     for each in features[:-1]:
                         await say(f"250-{each}")

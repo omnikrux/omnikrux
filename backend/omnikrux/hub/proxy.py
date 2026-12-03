@@ -5,12 +5,13 @@ app gets the browser's Host and Origin, so its own same-origin checks still hold
 
 import asyncio
 import logging
+import re
 from contextlib import suppress
 
 import aiohttp
 from fastapi import APIRouter, HTTPException, Request, WebSocket
 from starlette.background import BackgroundTask
-from starlette.responses import StreamingResponse
+from starlette.responses import RedirectResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 from yarl import URL
 
@@ -107,8 +108,11 @@ def _directory(conn: Request | WebSocket) -> AppDirectory:
 @router.api_route(
     "/apps/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 )
-async def forward(request: Request) -> StreamingResponse:
+async def forward(request: Request) -> Response:
     directory = _directory(request)
+    entry = re.fullmatch(r"/apps/([a-z0-9-]+)/?", request.url.path)
+    if entry and request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse(f"/#/{entry[1]}")  # a browser address, not an API call: the shell
     app = _target(directory, request.url.path)
     headers = _forward_headers(
         request.scope["headers"], request.app.state.settings.join_key, skip=HOP_BY_HOP

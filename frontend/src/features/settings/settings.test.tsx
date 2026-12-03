@@ -543,7 +543,7 @@ it("logins show found, missing and notes, and Windows Azure offers entered crede
 
   await user.selectOptions(provider, form.getByRole("option", { name: "Google Cloud project" }));
   expect(form.getByRole<HTMLInputElement>("radio", { name: /Use my gcloud login/i }).disabled).toBe(true);
-  expect(form.getByText(/No gcloud login at \/fixture\/gcloud/i)).toBeTruthy();
+  expect(form.getByText(/No gcloud login is available/i)).toBeTruthy();
 });
 
 it("connect with CLI login sends only the selected provider and source fields", async () => {

@@ -13,15 +13,16 @@ export interface HubApps {
 }
 
 export const HUB_APPS_KEY = ["hub", "apps"] as const;
-const POLL_MS = 10000;
+const POLL_MS = 30000;
+const FAST_POLL_MS = 10000;
 
 function valid(data: unknown): data is HubApps {
   const d = data as Partial<HubApps> | null;
   return !!d && typeof d.hub?.version === "string" && Array.isArray(d.apps) && Array.isArray(d.available);
 }
 
-/** The hub's list of apps, refreshed every 10 s; a state change shows without a reload. */
-export function useHubApps(): UseQueryResult<HubApps> {
+/** The hub's list of apps, refreshed every 30 s (10 s where the Apps list is open); a state change shows without a reload. */
+export function useHubApps(fast = false): UseQueryResult<HubApps> {
   return useQuery({
     queryKey: HUB_APPS_KEY,
     queryFn: async ({ signal }) => {
@@ -29,7 +30,7 @@ export function useHubApps(): UseQueryResult<HubApps> {
       if (!valid(data)) throw new Error("The hub's list of apps came back in a form this page does not know.");
       return data;
     },
-    refetchInterval: POLL_MS,
+    refetchInterval: fast ? FAST_POLL_MS : POLL_MS,
     retry: false,
   });
 }
