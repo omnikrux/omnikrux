@@ -145,7 +145,7 @@ def test_unreachable_server(hub):
     assert answer.status_code == 422
     assert answer.json()["detail"] == {
         "code": "unreachable",
-        "message": f"Couldn't reach 127.0.0.1:{port}.",
+        "message": f"127.0.0.1:{port} refused the connection. Check the port.",
     }
     assert _rows(hub) == []
 
