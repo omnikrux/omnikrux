@@ -62,6 +62,7 @@ function Summary({ t, kind }: { t: Territory; kind: KindInfo }) {
   return (
     <span className={s.sum} data-testid="band-summary">
       {countNoun(kind, t.total)}
+      {t.capped !== undefined && ` (newest ${t.capped.toLocaleString("en-US")} only)`}
       {health && (
         <>
           ,{" "}

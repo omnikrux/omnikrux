@@ -134,7 +134,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
 export const MAX_RESULTS = 50;
 
 /** Whether `q`'s letters appear in `text` in order. */
-function subsequence(q: string, text: string): boolean {
+export function subsequence(q: string, text: string): boolean {
   let i = 0;
   for (const ch of text) if (ch === q[i] && ++i === q.length) return true;
   return q.length === 0;

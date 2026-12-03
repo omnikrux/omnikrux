@@ -26,7 +26,9 @@ from omnikrux.appkit import (
     secure_app,
 )
 from omnikrux.config import Settings, load_settings
+from omnikrux.exec.api import _delete_node_shell as delete_and_audit
 from omnikrux.exec.api import router as exec_router
+from omnikrux.exec.sweep import NodeShellSweeper
 from omnikrux.kube.client import CloudApiClient
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.source import KubeResourceSource
@@ -182,6 +184,11 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
             connections, clusters, audit, ports=forward_ports, bind=forward_bind
         )
         streams = StreamSessions(clusters)
+        sweeper = NodeShellSweeper(
+            connections,
+            clusters,
+            lambda conn, c, ns, pod: delete_and_audit(conn, audit, c, ns, pod),
+        )
         jobs = JobRunner(audit)
 
         async def on_forget(cluster_id: str) -> None:
@@ -209,11 +216,13 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
         app.state.holds = {}
         app.state.hold_tasks = set()
         try:
+            sweeper.start()
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
         finally:
             for event in list(app.state.holds.values()):
                 event.set()
+            await sweeper.close()
             await jobs.close()  # first: a stopped drain still writes its audit record
             await forwards.close()
             await streams.close()

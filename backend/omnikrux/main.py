@@ -28,7 +28,9 @@ from omnikrux.clusters.api import router as clusters_router
 from omnikrux.clusters.registry import ClusterRegistry
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import init_db, make_engine, make_sessionmaker
+from omnikrux.exec.api import _delete_node_shell as delete_and_audit
 from omnikrux.exec.api import router as exec_router
+from omnikrux.exec.sweep import NodeShellSweeper
 from omnikrux.hub.startup import import_kubeconfig_files, mark_interrupted
 from omnikrux.kube.client import CloudApiClient
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
@@ -105,6 +107,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             connections, registry, audit, ports=forward_ports, bind=forward_bind
         )
         streams = StreamSessions(registry)
+        sweeper = NodeShellSweeper(
+            connections,
+            registry,
+            lambda conn, c, ns, pod: delete_and_audit(conn, audit, c, ns, pod),
+        )
 
         async def on_forget(cluster_id: str) -> None:
             catalog.forget(cluster_id)
@@ -149,6 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for cluster_id in await import_kubeconfig_files(settings, registry):
                 await hub.forget(cluster_id)
             discovery.start()
+            sweeper.start()
             # Every rule's targets follow its scope's projects and links as they are now (waited
             # for at most 15 s), then the alert engine starts (nothing starts with
             # OMNIKRUX_ALERT_ENGINE=false).
@@ -156,6 +164,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             await discovery.close()
+            await sweeper.close()
             await jobs.close()  # first: a stopped drain still writes its audit record
             await forwards.close()  # likewise: every forward's record is finished
             await streams.close()

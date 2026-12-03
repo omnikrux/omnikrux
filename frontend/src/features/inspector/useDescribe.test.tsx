@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { describeBody } from "../../test/describe";
-import { useDescribe } from "./useDescribe";
+import { EVENTS_REFRESH_MS, useDescribe } from "./useDescribe";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -37,3 +37,21 @@ it.each([undefined, "old-uid"])(
     expect(fetch.mock.calls[1][0]).toBe(`${url}?expected_uid=current%2Fuid%2B1`);
   },
 );
+
+it("asks for the describe again while the same version is open, so new events show", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const fetch = vi.fn(() => Promise.resolve(Response.json(describeBody())));
+    vi.stubGlobal("fetch", fetch);
+    const client = new QueryClient();
+    const { result } = renderHook(() => useDescribe("c1", "payments", "payments-api-1", "1"), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(EVENTS_REFRESH_MS + 100);
+    expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

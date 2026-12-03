@@ -298,3 +298,9 @@ def test_ephemeral_and_unmatched_statuses_are_excluded():
     assert pod_row(p, "c1").columns["containers"] == [
         {"name": "app", "init": False, "state": "waiting", "reason": None, "restarts": 0}
     ]
+
+
+def test_pod_with_a_finished_container_and_a_running_one_is_running():
+    done = {"state": {"terminated": {"reason": "Completed", "exitCode": 0}}, "ready": False}
+    assert pod_status(pod("Running", [c(), done])) == ("Running", "ok")
+    assert pod_status(pod("Running", [done]))[0] == "Completed"

@@ -1,10 +1,12 @@
 import asyncio
+import contextlib
 import json
 import logging
 
 from fastapi import APIRouter, WebSocket
 from starlette.websockets import WebSocketDisconnect
 
+from omnikrux.watch.cache import Message
 from omnikrux.watch.hub import Subscription
 from omnikrux.web_security import is_cross_origin
 
@@ -29,7 +31,8 @@ async def watch(websocket: WebSocket, kind: str) -> None:
     try:
         sender = asyncio.create_task(_send_all(websocket, sub))
         receiver = asyncio.create_task(_until_disconnect(websocket))
-        tasks = (sender, receiver)
+        behind = asyncio.create_task(sub.overflowed.wait())
+        tasks = (sender, receiver, behind)
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
@@ -38,6 +41,9 @@ async def watch(websocket: WebSocket, kind: str) -> None:
             await asyncio.wait(
                 tasks
             )  # never raises the tasks' exceptions or swallows our cancellation
+        if sub.overflowed.is_set():  # too far behind: the browser reconnects for a fresh snapshot
+            with contextlib.suppress(Exception):
+                await websocket.close(code=1013, reason="Too slow, reconnect")
         for task in tasks:
             if (
                 not task.cancelled()
@@ -51,7 +57,7 @@ async def watch(websocket: WebSocket, kind: str) -> None:
 
 async def _send_all(websocket: WebSocket, sub: Subscription) -> None:
     async for msg in sub:
-        await websocket.send_text(json.dumps(msg))
+        await websocket.send_text(msg.text() if isinstance(msg, Message) else json.dumps(msg))
 
 
 async def _until_disconnect(websocket: WebSocket) -> None:

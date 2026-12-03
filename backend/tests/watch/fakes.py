@@ -42,10 +42,11 @@ class FakeSource:
     def to_row(self, obj: dict, cluster_id: str) -> ResourceRow:
         return self._to_row(obj, cluster_id)
 
-    async def list(self) -> tuple[list[dict], str]:
+    async def list(self, on_item=None) -> tuple[list, str]:
         if not self.lists:
             await self._never.wait()
-        return self.lists.pop(0)
+        items, rv = self.lists.pop(0)
+        return ([on_item(o) for o in items] if on_item else items), rv
 
     async def watch(self, resource_version: str) -> AsyncIterator[WatchEvent]:
         self.watched_from.append(resource_version)

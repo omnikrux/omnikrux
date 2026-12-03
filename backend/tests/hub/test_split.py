@@ -224,3 +224,28 @@ async def test_an_app_with_no_cluster_data_is_not_reported_as_unanswered(tmp_pat
         _, clusters = await get(f"{s.public}/api/clusters")
         status, body = await get(f"{s.public}/api/clusters/{clusters[0]['id']}/uses")
         assert status == 200 and body == {"uses": [], "unanswered": []}
+
+
+async def test_finishing_an_audit_record_is_tried_again_after_a_hub_hiccup(tmp_path, monkeypatch):
+    monkeypatch.setattr("omnikrux.appkit.FINISH_RETRY_SECONDS", (0.01, 0.01))
+    async with split(tmp_path, apps=()) as s:
+        hub = HubClient(s.internal, KEYS["monitoring"])
+        audit = RemoteAudit(hub, "monitoring")
+        entry = AppAuditEntry(
+            actor="local", app="monitoring", action="create", kind="Source", name="prom"
+        )
+        record = await audit.begin_app(entry)
+        real, calls = hub.call, []
+
+        async def flaky(method, path, body=None, **kw):
+            calls.append(path)
+            if len(calls) == 1:
+                raise RuntimeError("hub restarting")
+            return await real(method, path, body, **kw)
+
+        hub.call = flaky
+        assert await audit.finish(record, "succeeded")
+        assert len(calls) == 2
+        _, body = await get(f"{s.public}/api/audit")
+        assert [r["outcome"] for r in body["records"]] == ["succeeded"]
+        await hub.close()

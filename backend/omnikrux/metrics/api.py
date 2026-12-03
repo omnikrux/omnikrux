@@ -30,13 +30,27 @@ log = logging.getLogger(__name__)
 
 router = APIRouter()
 
+ANSWER_WAIT_SECONDS = 3
+STILL_READING = "This cluster is slow to answer. Its usage shows on the next refresh."
+
 
 @router.get("/api/metrics/{kind}")
 async def metrics(kind: Literal["pods", "nodes"], request: Request) -> MetricsOut:
     cache: MetricsCache = request.app.state.metrics
     clusters = await request.app.state.registry.list()
-    answers = await asyncio.gather(*(cache.get(c.id, kind) for c in clusters))
-    out: dict[str, ClusterMetrics] = {c.id: answer for c, answer in zip(clusters, answers)}
+    tasks = {c.id: asyncio.create_task(cache.get(c.id, kind)) for c in clusters}
+    # A slow cluster must not hold the others back: whoever is not ready in time is told so
+    # (its fetch goes on in the cache and the next refresh has it).
+    if tasks:
+        await asyncio.wait(tasks.values(), timeout=ANSWER_WAIT_SECONDS)
+    out: dict[str, ClusterMetrics] = {}
+    for cid, task in tasks.items():
+        if task.done() and not task.cancelled() and task.exception() is None:
+            out[cid] = task.result()
+            continue
+        if not task.done():
+            task.cancel()  # the cache shields its own fetch from this
+        out[cid] = ClusterMetrics(state="unavailable", message=STILL_READING)
     return MetricsOut(kind=kind, clusters=out)
 
 

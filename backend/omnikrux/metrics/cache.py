@@ -81,10 +81,6 @@ class MetricsCache:
         if (api := self._apis.pop(cluster_id, None)) is not None:
             await api.close()
 
-    async def forget(self, cluster_id: str) -> None:
-        """The cluster was removed: close its client."""
-        await self._drop_api(cluster_id)
-
     @property
     def in_flight(self) -> int:
         return len(self._tasks)
@@ -167,6 +163,17 @@ class MetricsCache:
             sizes.next_fetch = time.monotonic() + NODE_SIZES_TTL
         finally:
             sizes.task = None
+
+    async def forget(self, cluster_id: str) -> None:
+        """Drop what is held for a removed cluster, stop its reads in flight, close its client."""
+        for key in [k for k in self._entries if k[0] == cluster_id]:
+            entry = self._entries.pop(key)
+            if entry.task is not None:
+                entry.task.cancel()
+        if (sizes := self._node_sizes_cache.pop(cluster_id, None)) is not None and sizes.task:
+            sizes.task.cancel()
+        # After the cancels: a cancelled read can no longer store a fresh client.
+        await self._drop_api(cluster_id)
 
     async def close(self) -> None:
         tasks = list(self._tasks)

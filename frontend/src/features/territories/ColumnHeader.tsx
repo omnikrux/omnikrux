@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ColumnSpec } from "../../api/types";
 import { ColumnResizeHandle } from "../tables/ColumnResizeHandle";
 import { MAX_COLUMN_WIDTH } from "../tables/columnWidths";
@@ -33,6 +33,14 @@ export function ColumnHeader({ col, filter, sort, source, onFilter, onSort, onPr
   const sortable = !["cpu", "memory", "pods"].includes(col.type);
   const dir = sort?.key === col.key ? sort.dir : null;
   const close = () => { setOpen(false); trigger.current?.focus(); };
+  // A press or focus anywhere outside this header closes its menu, so only one is ever open.
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => { if (!header.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("focusin", outside);
+    return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("focusin", outside); };
+  }, [open]);
   return (
     <span ref={header} role="columnheader" aria-label={col.label}
       aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"} className={s.header}>

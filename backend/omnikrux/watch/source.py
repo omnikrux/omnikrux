@@ -1,6 +1,6 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from omnikrux.resources.rows import ResourceRow
 
@@ -20,8 +20,9 @@ class ResourceSource(Protocol):
         """The row for one of this source's objects (it may raise for a malformed object)."""
         ...
 
-    async def list(self) -> tuple[list[dict], str]:
-        """Return all items and the list's resourceVersion."""
+    async def list(self, on_item: Callable[[dict], Any] | None = None) -> tuple[list, str]:
+        """Return all items and the list's resourceVersion. With `on_item`, return what it
+        made of each item instead (so a source can drop raw pages as it goes)."""
         ...
 
     def watch(self, resource_version: str) -> AsyncIterator[WatchEvent]:

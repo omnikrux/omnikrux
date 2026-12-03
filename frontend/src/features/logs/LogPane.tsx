@@ -173,7 +173,13 @@ function targetOf(session: LogSession): string {
  * Retargeted in place (the follow log moving to another pod), it reads the new pod's container
  * from the start, following, and keeps the reader's search, wrap and timestamps (and the focus).
  */
-export function LogPane({ session, active = true, note = null }: { session: LogSession; active?: boolean; note?: string | null }) {
+export function LogPane({ session, active = true, visible = true, note = null }: {
+  session: LogSession;
+  active?: boolean;
+  /** False in a hidden dock tab: the buffer keeps filling but the pane does not re-render. */
+  visible?: boolean;
+  note?: string | null;
+}) {
   const [previous, setPrevious] = useState(session.previous ?? false);
   const [container, setContainer] = useState<string | null>(session.container ?? session.containers[0] ?? null);
   const [follow, setFollow] = useState(true);
@@ -201,6 +207,7 @@ export function LogPane({ session, active = true, note = null }: { session: LogS
     container,
     previous,
     follow: !previous, // a previous run has ended: there is nothing to follow
+    paused: !visible,
   });
   const version = buffer.version;
   const total = buffer.length;
@@ -438,12 +445,13 @@ export function LogPane({ session, active = true, note = null }: { session: LogS
             <span className={`${k.k} ${s.k}`} aria-hidden="true">{capsOf("searchLogs")[0]}</span>
           ) : (
             <>
-              <span className={s.hits}>{`${count(position)} of ${count(matches.length)}`}</span>
+              <span className={s.hits} role="status">{`${count(position)} of ${count(matches.length)}`}</span>
               <button
                 type="button"
                 className={s.case}
                 aria-pressed={caseSensitive}
                 title="Match case"
+                aria-label="Match case"
                 onClick={() => {
                   setCaseSensitive(!caseSensitive);
                   setCurrentSeq(null);

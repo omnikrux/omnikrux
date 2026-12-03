@@ -9,6 +9,7 @@ the audit record can't be written, the handler is never called. Every handler's 
 Kubernetes precondition, so an object that changed since the plan answers with the conflict
 copy instead of being changed."""
 
+import asyncio
 import copy
 import json
 import logging
@@ -50,7 +51,12 @@ from omnikrux.resources.kinds import (
     object_name_problem,
     target_problem,
 )
-from omnikrux.resources.yaml_out import diff_text, is_secret_resource, to_yaml
+from omnikrux.resources.yaml_out import (
+    diff_text,
+    is_secret_resource,
+    mask_env_values,
+    to_yaml,
+)
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +73,10 @@ OPEN_DELETES_LIMIT = (
     "other browser tabs, or wait 5 minutes for unused reviews to expire, then try again."
 )
 CONFLICT_STATUS = 409
+MAX_STORED_PLANS = 500  # open plans of every actor together
+TOO_MANY_PLANS = (
+    "Too many reviews are open. Wait 5 minutes for unused ones to expire, then try again."
+)
 
 EXPIRED = "This change expired or was already applied. Review it again."
 CONFLICT = "{kind} {name} changed since you reviewed this change. Review it again."
@@ -266,6 +276,13 @@ class PlanStore:
         self._id_prefix = id_prefix
         self._plans: dict[str, tuple[float, StoredPlan]] = {}  # id -> (deadline, plan)
         self._lock = threading.Lock()
+        self._taken: dict[str, float] = {}  # id -> deadline of a plan being applied
+
+    def _purge(self, now: float) -> None:
+        for old in [k for k, (deadline, _) in self._plans.items() if deadline <= now]:
+            del self._plans[old]
+        for old in [k for k, deadline in self._taken.items() if deadline <= now]:
+            del self._taken[old]
 
     def put(self, plan: StoredPlan, *, limit: int | None = None) -> str | None:
         """Keep the plan; None (nothing kept) when the actor already has `limit` open plans of
@@ -273,8 +290,9 @@ class PlanStore:
         plan_id = self._id_prefix + secrets.token_urlsafe(16)
         with self._lock:
             now = self._clock()
-            for old in [k for k, (deadline, _) in self._plans.items() if deadline <= now]:
-                del self._plans[old]
+            self._purge(now)
+            if len(self._plans) >= MAX_STORED_PLANS:
+                return None
             if limit is not None and self._open(plan.actor, plan.action) >= limit:
                 return None
             self._plans[plan_id] = (now + self.ttl, plan)
@@ -302,30 +320,51 @@ class PlanStore:
     def peek(self, plan_id: str) -> StoredPlan | None:
         """The plan, without using it up; None when missing or expired."""
         with self._lock:
+            self._purge(self._clock())
             entry = self._plans.get(plan_id)
-            return entry[1] if entry is not None and entry[0] > self._clock() else None
+            return entry[1] if entry is not None else None
 
     def take(self, plan_id: str) -> StoredPlan | None:
         """The plan, used up; None when missing, expired or already taken."""
         with self._lock:
+            self._purge(self._clock())
             entry = self._plans.pop(plan_id, None)
-            return entry[1] if entry is not None and entry[0] > self._clock() else None
+            if entry is not None:
+                self._taken[plan_id] = entry[0]
+            return entry[1] if entry is not None else None
+
+    def put_back(self, plan_id: str, plan: StoredPlan) -> None:
+        """Give a plan taken for an apply that never started back, for its remaining time."""
+        with self._lock:
+            deadline = self._taken.pop(plan_id, None)
+            if deadline is not None and deadline > self._clock():
+                self._plans[plan_id] = (deadline, plan)
 
 
 # --- diffs --------------------------------------------------------------------------------
 
 
-def render_diff(spec: KindSpec, planned: Planned) -> Diff | None:
+def render_diff(spec: KindSpec, planned: Planned, *, audit: bool = False) -> Diff | None:
     """Both sides of the change as the user reviews them; a Secret's values masked because the
-    kind's resource is secrets, even when the handler's dicts don't say they are Secrets."""
+    kind's resource is secrets, even when the handler's dicts don't say they are Secrets.
+    `audit`: the copy for the audit trail, which also hides secret-looking env values."""
     if planned.before is None and planned.after is None:
         return None
     secret = is_secret_resource(spec)
+    before, after = planned.before, planned.after
+    if audit:
+        before, after = mask_env_values(before, after)
 
     def side(obj: dict | None) -> str:
         return "" if obj is None else to_yaml(obj, secret=secret)
 
-    return Diff(before=side(planned.before), after=side(planned.after))
+    return Diff(before=side(before), after=side(after))
+
+
+def _audit_diff(spec: KindSpec, planned: Planned) -> str | None:
+    """The diff stored in the audit record (a thread: big objects are slow to dump and diff)."""
+    diff = render_diff(spec, planned, audit=True)
+    return diff_text(diff.before, diff.after) if diff else None
 
 
 # --- rules --------------------------------------------------------------------------------
@@ -542,14 +581,16 @@ async def make_plan(
         cluster=cluster,
         spec=spec,
         planned=planned,
-        diff=render_diff(spec, planned),
+        diff=await asyncio.to_thread(render_diff, spec, planned),
         confirm_text=target.name if typed else None,
         actor=actor,
     )
     plans: PlanStore = state.plans
     plan_id = plans.put(stored, limit=limit)
     if plan_id is None:  # other reviews filled the last places while this one was made
-        raise HTTPException(status_code=429, detail=OPEN_DELETES_LIMIT)
+        raise HTTPException(
+            status_code=429, detail=OPEN_DELETES_LIMIT if limit is not None else TOO_MANY_PLANS
+        )
     return PlanOut(
         plan_id=plan_id,
         action=action,
@@ -595,6 +636,7 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
 
     target, spec, planned = stored.target, stored.spec, stored.planned
     audit: AuditLog = state.audit
+    audit_diff = await asyncio.to_thread(_audit_diff, spec, planned) if stored.diff else None
     entry = AuditEntry(
         actor=actor,
         action=stored.action,
@@ -603,13 +645,15 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
         kind=target.kind_key,
         name=target.name,
         details={"title": planned.title, "summary": list(planned.summary)},
-        diff=diff_text(stored.diff.before, stored.diff.after) if stored.diff else None,
+        diff=audit_diff,
     )
     try:
         audit_id = await audit.begin(entry)
-    except AuditUnavailable as exc:  # no audit, no change
+    except AuditUnavailable as exc:  # no audit, no change: the review stays usable
+        plans.put_back(plan_id, stored)
         raise HTTPException(status_code=503, detail=no_audit_message(exc)) from exc
 
+    applied = None
     try:
         async with AsyncExitStack() as stack:
             api = await _open_api(stack, state.connections, target.cluster_id)
@@ -628,15 +672,23 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
     except HTTPException as exc:
         await audit.finish(audit_id, "failed", str(exc.detail))
         raise
-    except BaseException:  # cancelled mid-apply: whether the change landed isn't known
+    except asyncio.CancelledError:  # cancelled mid-apply: whether the change landed isn't known
         await finish_even_if_cancelled(audit.finish(audit_id, "unknown", CANCELLED))
         raise
+    except Exception as exc:  # a bug or a client error nobody mapped: not "may or may not"
+        if applied is not None:  # the change landed; only closing the client failed
+            log.warning("closing the client after %s failed: %s", stored.action, exc)
+        else:
+            log.exception("%s of %s %s failed", stored.action, target.kind_key, target.name)
+            message = f"The {stored.action} failed unexpectedly ({type(exc).__name__})."
+            await finish_even_if_cancelled(audit.finish(audit_id, "failed", message))
+            raise HTTPException(status_code=500, detail=message) from exc
 
     if applied.job_id is not None:  # the job finishes the record
         return ApplyOut(
             outcome="started", message=applied.message, job_id=applied.job_id, audit_id=audit_id
         )
-    await audit.finish(audit_id, "succeeded", applied.message)
+    await finish_even_if_cancelled(audit.finish(audit_id, "succeeded", applied.message))
     return ApplyOut(outcome="succeeded", message=applied.message, job_id=None, audit_id=audit_id)
 
 

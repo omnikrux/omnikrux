@@ -1,7 +1,7 @@
 import type { ClusterState, ResourceRow, WatchMessage } from "./types";
 
 export interface WatchState {
-  clusters: Record<string, { state: ClusterState; message: string | null }>;
+  clusters: Record<string, { state: ClusterState; message: string | null; capped?: number }>;
   rows: Record<string, Map<string, ResourceRow>>;
   pending: Record<string, ResourceRow[]>;
   snapshotReady: ReadonlySet<string>;
@@ -84,8 +84,8 @@ export function applyMessages(s: WatchState, ms: readonly WatchMessage[]): Watch
           setNextSnapshotPart(id, undefined);
         }
         const prev = Object.hasOwn(clusters, id) ? clusters[id] : undefined;
-        if (prev && prev.state === m.state && prev.message === m.message) break;
-        clustersW()[id] = { state: m.state, message: m.message };
+        if (prev && prev.state === m.state && prev.message === m.message && prev.capped === m.capped) break;
+        clustersW()[id] = m.capped === undefined ? { state: m.state, message: m.message } : { state: m.state, message: m.message, capped: m.capped };
         break;
       }
       case "snapshot": {

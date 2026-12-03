@@ -26,6 +26,7 @@ from omnikrux.exec.debug import (
     is_node_shell,
 )
 from omnikrux.exec.session import BROWSER_GONE, ExecBridge, KubeExecChannel, SessionEnd
+from omnikrux.exec.sweep import LIVE
 from omnikrux.kube.connections import ClusterConnections, kube_error_message
 from omnikrux.kube.http import KUBE_ERRORS
 from omnikrux.kube.pods import (
@@ -198,6 +199,7 @@ async def _exec_shell(
     actor = actor_of(websocket)
     cluster = session.cluster_id
     cleanup = session.cleanup_pod
+    live = (cluster, namespace, pod)
     try:
         try:
             await session.run(authz.authorize(actor, "shell", cluster, namespace, "pods", pod))
@@ -222,6 +224,8 @@ async def _exec_shell(
             await _fail(websocket, message, 1008)
             return
         command = command or (NSENTER if is_node_shell(found) else DEFAULT_COMMAND)
+        if cleanup:
+            LIVE.add(live)  # the sweep leaves a pod with an open session alone
         entry = AuditEntry(
             actor=actor,
             action="shell",
@@ -233,9 +237,12 @@ async def _exec_shell(
         await _session(websocket, session, connections, audit, entry, found, container, command)
     finally:
         if cleanup:  # whichever side closed, or if the session failed or was cancelled
-            await finish_even_if_cancelled(
-                _delete_node_shell(connections, audit, cluster, namespace, pod)
-            )
+            try:
+                await finish_even_if_cancelled(
+                    _delete_node_shell(connections, audit, cluster, namespace, pod)
+                )
+            finally:
+                LIVE.discard(live)
 
 
 async def _session(

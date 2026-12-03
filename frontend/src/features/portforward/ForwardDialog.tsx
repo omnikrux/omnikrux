@@ -185,6 +185,9 @@ function ForwardForm({
           ? "Opens a local port that reaches a TCP port shared by the pod’s containers. The start is written to the audit log."
           : "Opens a port on this computer that reaches the service. Nothing in the cluster changes; the start is written to the audit log."}
       </p>
+      <p className={s.note}>
+        While it runs, any program or web page on this computer can send requests to the port. Do not forward a service that has no login.
+      </p>
       {podContainers && podContainers.length > 0 && (
         <label className={s.container}>
           <span>Container</span>

@@ -77,6 +77,7 @@ export function useTools({
   const opener = useRef<Element | null>(null);
   /** The editor's text differs from the YAML editing began with. */
   const unsaved = useRef(false);
+  const shownYaml = useRef<string | undefined>(undefined);
   /** Esc asked to close the details over an unsaved edit: say why it didn't (Ruling R41). */
   const [unsavedNote, setUnsavedNote] = useState(false);
 
@@ -299,8 +300,12 @@ export function useTools({
     ) : null;
 
   /** The YAML tab while editing; null otherwise. */
-  const editor = (yaml: string | undefined): ReactNode =>
-    open === "edit" && yaml !== undefined ? (
+  const editor = (live: string | undefined): ReactNode => {
+    // A refetch that fails must not unmount the editor and throw the typing away: keep the last text.
+    if (open !== "edit") shownYaml.current = undefined;
+    else if (live !== undefined) shownYaml.current = live;
+    const yaml = shownYaml.current;
+    return open === "edit" && yaml !== undefined ? (
       <YamlEditor
         yaml={yaml}
         label={`Edit ${row.kind} YAML`}
@@ -317,6 +322,7 @@ export function useTools({
         }}
       />
     ) : null;
+  };
 
   return {
     buttons,

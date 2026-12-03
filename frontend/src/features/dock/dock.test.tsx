@@ -348,18 +348,27 @@ describe("Dock", () => {
     await waitFor(() => expect(document.activeElement).toBe(shown()[0].querySelector("textarea")));
   });
 
-  it("Tab from a shell tab keeps focus on its close button", async () => {
+  it("Tab from a shell tab skips the close buttons", async () => {
     const user = userEvent.setup();
     renderDock();
     await openShell(shell("a"));
     await openShell(shell("b", { pod: "redis-0" }));
     await user.click(screen.getAllByRole("tab")[1]);
     await user.tab();
-    expect(document.activeElement).toBe(screen.getAllByRole("button", { name: /^Close shell/ })[1]);
-    await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /side by side/i }));
     await user.tab();
     expect(document.activeElement).toBe(shown()[0].querySelector("textarea"));
+  });
+
+  it("arrow keys on a close button leave the tab focus alone", async () => {
+    const user = userEvent.setup();
+    renderDock();
+    await openShell(shell("a"));
+    await openShell(shell("b", { pod: "redis-0" }));
+    const close = screen.getAllByRole("button", { name: /^Close shell/ })[0];
+    close.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(close);
   });
 
   it("clicking the layout after shell tab navigation keeps focus on the control", async () => {
@@ -379,7 +388,6 @@ describe("Dock", () => {
     await openShell(shell("a"));
     await openShell(shell("b", { pod: "redis-0" }));
     await user.click(screen.getAllByRole("tab")[1]);
-    await user.tab({ shift: true }); // the background tab's close button
     await user.tab({ shift: true });
     expect(document.activeElement).toBe(screen.getByRole("separator", { name: "Resize the dock" }));
   });

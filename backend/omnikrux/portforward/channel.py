@@ -6,6 +6,7 @@ two channels: 0 carries the data both ways and 1 carries the kubelet's error tex
 with the port number (2 bytes, little endian), which is not data. The kubelet dials the pod's
 port once per stream, so every local connection gets a stream of its own."""
 
+import asyncio
 import contextlib
 import logging
 from contextlib import AsyncExitStack
@@ -23,6 +24,7 @@ DATA, ERROR = 0, 1
 PROTOCOL = "v4.channel.k8s.io"
 PORT_PREFIX = 2  # bytes of port number that open each channel
 CONNECT_SECONDS = 30  # for the WebSocket handshake
+CLOSE_SECONDS = 5  # for the stream to close before its transport is aborted
 MAX_LOGGED = 300  # characters of the kubelet's own text kept in the server log
 CLOSED = (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED)
 
@@ -145,4 +147,16 @@ class PortForwardChannel:
             return data
 
     async def close(self) -> None:
-        await self._resources.aclose()  # closes the socket, then the client; safe to repeat
+        """Close the socket and the client; abort the transport if the API side is stuck."""
+        try:
+            async with asyncio.timeout(CLOSE_SECONDS):
+                await self._resources.aclose()  # safe to repeat
+        except TimeoutError:
+            self._abort()
+        except asyncio.CancelledError:
+            self._abort()
+            raise
+
+    def _abort(self) -> None:
+        with contextlib.suppress(AttributeError):
+            self._ws._writer.transport.abort()

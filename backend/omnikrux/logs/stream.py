@@ -92,16 +92,25 @@ def _decode(raw: bytes) -> str:
 async def iter_lines(chunks: AsyncIterable[bytes]) -> AsyncIterator[str]:
     """Lines from a byte stream, whatever its chunking; a last line without a newline counts."""
     pending = b""
+    carry = ""  # the timestamp a cut line began with, owed to its later pieces
     async for chunk in chunks:
         pending += chunk
         *complete, pending = pending.split(b"\n")
         for raw in complete:
-            yield _decode(raw)
+            yield carry + _decode(raw)
+            carry = ""
         while len(pending) > MAX_LINE_BYTES:
-            yield _decode(pending[:MAX_LINE_BYTES])
+            yield carry + _decode(pending[:MAX_LINE_BYTES])
+            carry = carry or _stamp(pending)
             pending = pending[MAX_LINE_BYTES:]
     if pending:
-        yield _decode(pending)
+        yield carry + _decode(pending)
+
+
+def _stamp(raw: bytes) -> str:
+    """The "{RFC3339Nano} " a line begins with, or "" when it has none."""
+    head = raw[:64].split(b" ", 1)[0].decode("utf-8", "replace")
+    return head + " " if ts_key(head) is not None else ""
 
 
 class ResumePoint:

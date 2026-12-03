@@ -16,10 +16,13 @@ from omnikrux.actions import authz
 from omnikrux.actions.authz import NotAllowed
 from omnikrux.actions.pipeline import (
     ACTIONS,
+    MAX_STORED_PLANS,
     Applied,
     Planned,
     PlanStore,
+    StoredPlan,
 )
+from omnikrux.audit.store import AuditUnavailable
 from omnikrux.config import Settings
 from omnikrux.kube.http import read_json
 from omnikrux.main import create_app
@@ -688,3 +691,97 @@ async def test_json_patch_other_errors_pass_through_without_a_reread(monkeypatch
         await pipeline.json_patch(object(), "/api/v1/nodes/n1", [])
 
     assert caught.value is error and methods == ["PATCH"]
+
+
+# --- X22: audit masks env values, plan store, apply failures ------------------------------
+
+
+async def test_audit_diff_hides_secret_looking_env_values_but_marks_the_change(env, monkeypatch):
+    handler = FakeHandler()
+
+    async def plan_with_env(api, spec, target, params, *, cluster):
+        live = await get_object(api, spec, target)
+        live.setdefault("spec", {}).setdefault("template", {}).setdefault("spec", {})[
+            "containers"
+        ] = [
+            {
+                "name": "app",
+                "env": [
+                    {"name": "DB_PASSWORD", "value": "hunter2"},
+                    {"name": "REGION", "value": "eu-west"},
+                ],
+            }
+        ]
+        after = copy.deepcopy(live)
+        after["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"] = "hunter3"
+        return Planned(
+            title="t", summary=["s"], warnings=[], blocked=[], before=live, after=after,
+            apply_label="Apply", state={},
+        )  # fmt: skip
+
+    handler.plan = plan_with_env
+    monkeypatch.setitem(ACTIONS, "scale", handler)
+
+    r = await plan(env)
+    assert "hunter2" in r.json()["diff"]["before"]  # the review shows what the user changes
+    r = await apply(env, r.json()["plan_id"])
+    assert r.status_code == 200
+    [record] = await records(env)
+    assert "hunter2" not in record.diff and "hunter3" not in record.diff
+    assert "DB_PASSWORD" in record.diff and "eu-west" in record.diff
+    assert (
+        "(7 bytes, old value)" in record.diff and "(7 bytes, new value)" in record.diff
+    )  # the line is still marked as changed
+
+
+async def test_a_failed_audit_keeps_the_reviewed_plan_for_another_try(env, scale):
+    plan_id = (await plan(env)).json()["plan_id"]
+    audit = env.app.state.audit
+    real_begin, calls = audit.begin, []
+
+    async def begin(entry):
+        calls.append(1)
+        if len(calls) == 1:
+            raise AuditUnavailable("hub restarting")
+        return await real_begin(entry)
+
+    audit.begin = begin
+    assert (await apply(env, plan_id)).status_code == 503
+    assert (await apply(env, plan_id)).status_code == 200  # the same review still applies
+    assert (await apply(env, plan_id)).status_code == 404  # and is used up once
+
+
+async def test_an_unexpected_error_is_logged_and_recorded_as_failed(env, scale, caplog):
+    async def explode(ctx):
+        raise TimeoutError("client timeout")  # not an ApiException
+
+    scale.during_apply = explode
+    r = await apply(env, (await plan(env)).json()["plan_id"])
+    [record] = await records(env)
+    assert record.outcome == "failed"
+    assert "may or may not" not in (record.message or "")
+    assert r.status_code in (500, 502)
+
+
+def test_expired_plans_are_freed_by_any_call_and_the_store_is_bounded():
+    now = [0.0]
+    store = PlanStore(clock=lambda: now[0])
+
+    def stored(actor="a"):
+        return StoredPlan(
+            action="scale", handler=None, target=None, cluster=None, spec=None,
+            planned=None, diff=None, confirm_text=None, actor=actor,
+        )  # fmt: skip
+
+    ids = [store.put(stored()) for _ in range(3)]
+    now[0] += 301
+    assert store.take("other") is None
+    assert store._plans == {} and ids
+    taken_id = store.put(stored())
+    assert store.take(taken_id) is not None and len(store._taken) == 1
+    now[0] += 301
+    store.take("other")
+    assert store._taken == {}  # a used plan's record does not outlive its deadline
+    for _ in range(MAX_STORED_PLANS):
+        assert store.put(stored()) is not None
+    assert store.put(stored()) is None

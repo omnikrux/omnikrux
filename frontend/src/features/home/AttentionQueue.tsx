@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { ResourceRow } from "../../api/types";
 import type { TabNav } from "../shell/browserHistory";
 import { kindView, type KubeView } from "../shell/workspace";
@@ -18,17 +18,23 @@ export function AttentionQueue({ territories, nav, paneActive, searchRef, loadin
   const focused = useRef<HTMLElement | null>(null);
   const restored = useRef(false);
   const id = useId();
-  const ready = territories.filter(t => t.state === "ready");
-  const previews = ready.filter(t => t.failing > 0).map(t => {
-    const rows: ResourceRow[] = [];
-    for (const row of t.rows) {
-      if (isFailing(row)) rows.push(row);
-      if (rows.length === 5) break;
-    }
-    return { territory: t, rows };
-  });
-  const count = ready.reduce((n, t) => n + t.failing, 0);
-  const unavailable = territories.filter(t => connectionProblem(t));
+  const { ready, previews, count, unavailable } = useMemo(() => {
+    const ready = territories.filter(t => t.state === "ready");
+    const previews = ready.filter(t => t.failing > 0).map(t => {
+      const rows: ResourceRow[] = [];
+      for (const row of t.rows) {
+        if (isFailing(row)) rows.push(row);
+        if (rows.length === 5) break;
+      }
+      return { territory: t, rows };
+    });
+    return {
+      ready,
+      previews,
+      count: ready.reduce((n, t) => n + t.failing, 0),
+      unavailable: territories.filter(t => connectionProblem(t)),
+    };
+  }, [territories]);
   const partial = ready.length !== territories.length;
   const returning = useRef(false);
   useLayoutEffect(() => {

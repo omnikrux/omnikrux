@@ -395,7 +395,7 @@ export const Dock = memo(function Dock({
             onFocus={() => dispatch({ type: "focus", id: x.id })}
           >
             {x.kind === "logs" ? (
-              <LogPane key={x.id} session={toLogSession(x)} active={x.id === activeLogs}
+              <LogPane key={x.id} session={toLogSession(x)} active={x.id === activeLogs} visible={visible.includes(x)}
                 note={x.follow ? holdNote(x) : null} />
             ) : (
               <LazyShellPane

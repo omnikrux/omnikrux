@@ -84,7 +84,8 @@ async def test_forward_pod_port_relays_bytes(env):
     assert record.details == {"remote_port": 8080, "local_port": port}
 
 
-async def test_forward_service_resolves_ready_pod_and_named_port(env):
+async def test_forward_service_resolves_ready_pod_and_named_port(env, monkeypatch):
+    monkeypatch.setattr(manager, "RESOLVE_CACHE_SECONDS", 0)
     env.fake.objects["services"][("demo", "web")] = service(
         ports=[
             {"name": "http", "port": 80, "targetPort": "http"},
@@ -268,3 +269,47 @@ async def test_half_closed_connection_closes_once_the_pod_goes_quiet(env, monkey
     await hang_up(writer)
     await until(lambda: env.fake.forwards_open == 0)
     await until(lambda: env.forwards.list()[0].connections == 0)
+
+
+async def test_a_hub_that_is_down_refuses_the_start_with_503(env, monkeypatch):
+    from omnikrux.kube.tokens import ClusterUnavailable
+    from omnikrux.portforward.manager import ForwardRefused
+
+    async def down(cluster_id):
+        raise ClusterUnavailable("The hub is not reachable, try again.")
+
+    monkeypatch.setattr(env.app.state.registry, "get", down)
+    with pytest.raises(ForwardRefused) as refused_start:
+        await env.forwards.start(env.request(), "local")
+    assert refused_start.value.status == 503
+
+
+async def test_an_unusable_bind_address_is_not_reported_as_ports_in_use(env):
+    from omnikrux.portforward.manager import ForwardRefused
+
+    forwards = PortForwardManager(
+        env.app.state.connections,
+        env.app.state.registry,
+        env.app.state.audit,
+        ports=env.ports,
+        bind="203.0.113.77",  # not an address of this machine
+    )
+    with pytest.raises(ForwardRefused) as refused_start:
+        await forwards.start(env.request(), "local")
+    assert "203.0.113.77" in refused_start.value.message
+    assert "in use" not in refused_start.value.message
+
+
+async def test_connections_over_the_cap_are_closed_at_once(env, monkeypatch):
+    monkeypatch.setattr(manager, "MAX_CONNECTIONS", 2)
+    out = await env.forwards.start(env.request(), "local")
+    held = [await connect(out.local_port) for _ in range(2)]
+    for _, writer in held:
+        writer.write(b"x")
+        await writer.drain()
+    await until(lambda: len(forward_tasks()) == 2)
+    reader, writer = await connect(out.local_port)
+    assert await closed_by_peer(reader)
+    await hang_up(writer)
+    for _, w in held:
+        await hang_up(w)

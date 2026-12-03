@@ -196,3 +196,34 @@ async def test_edit_apply_puts_with_resource_version_and_audits_diff(env):
     [record] = await records(env)
     assert (record.action, record.outcome) == ("edit", "succeeded")
     assert "-  replicas: 2\n+  replicas: 4\n" in record.diff
+
+
+async def test_edit_refuses_a_document_over_2_mb_and_keeps_the_loop_free(env):
+    obj = await opened(env)
+    obj["metadata"]["annotations"] = {"big": "x" * (2 * 1024 * 1024 + 10)}
+    r = await plan_edit(env, yaml.safe_dump(obj, sort_keys=False))
+    assert r.status_code == 413 and "kubectl" in r.json()["detail"]
+
+
+async def test_edit_parse_does_not_block_other_tasks(env):
+    import asyncio
+    import time
+
+    obj = await opened(env)
+    obj["metadata"]["annotations"] = {f"k{i}": "v" * 200 for i in range(2500)}
+    text = yaml.safe_dump(obj, sort_keys=False)
+    gaps, stop = [], False
+
+    async def ticker():
+        last = time.monotonic()
+        while not stop:
+            await asyncio.sleep(0.01)
+            now = time.monotonic()
+            gaps.append(now - last)
+            last = now
+
+    task = asyncio.create_task(ticker())
+    await plan_edit(env, text)
+    stop = True
+    await task
+    assert max(gaps) < 0.5
