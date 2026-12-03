@@ -338,20 +338,12 @@ async def thread(
         raise fail(404, "not_found", "That conversation is no longer here.")
     subject = rows[-1].subject if rows else ""
 
-    async def read(provider):
-        raws = await asyncio.gather(*[provider.raw(m) for m in message_ids])
-        unread = [r.message_id for r in rows if r.unread] if mark_read else []
-        if unread:
-            try:
-                await provider.set_flags(list(dict.fromkeys(unread)), unread=False)
-            except ProviderError:
-                unread = []  # still unread on the server; the list keeps saying so
-        return raws, unread
-
-    raws, marked = await state.sync.use(account_id, read)
+    raws = await asyncio.gather(*[state.sync.raw(account_id, m) for m in message_ids])
     own = await address_of(request, account_id)
-    if marked:
+    marked = list(dict.fromkeys(r.message_id for r in rows if r.unread)) if mark_read else []
+    if marked:  # the server is told in the background; opening never waits for it
         await mail.update_cache(state.sessionmaker, account_id, marked, unread=False)
+        state.sync.mark_read(account_id, marked)
     messages = [
         mail.read_message(
             raw, account_id=account_id, message_id=m, allow_images=images == m, own_addr=own
@@ -388,7 +380,7 @@ async def thread(
 
 @router.get("/messages/{account_id}/{message_id:path}/parts/{part}")
 async def message_part(account_id: str, message_id: str, part: int, request: Request) -> Response:
-    raw = await request.app.state.sync.use(account_id, lambda p: p.raw(message_id))
+    raw = await request.app.state.sync.raw(account_id, message_id)
     found = mail.part_of(raw, part)
     if found is None:
         raise fail(404, "not_found", "That attachment is not in the message.")
@@ -769,7 +761,7 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
             "need_not_granted",
             "Sign in again in Settings to let Email answer invitations from this account.",
         )
-    raw = await state.sync.use(account_id, lambda p: p.raw(message_id))
+    raw = await state.sync.raw(account_id, message_id)
     message = mail.parse(raw)
     invite = invites.read_invite(message, account["address"])
     if invite is None or invite["cancelled"]:

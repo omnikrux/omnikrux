@@ -4,12 +4,14 @@ import { registerDialogRoot } from "../chrome/dialogLifecycle";
 import { focusables } from "../dock/ConfirmDialog";
 import s from "./HubSettings.module.css";
 
-/** A panel that slides in from the right over a dimmed page: a real dialog. Tab stays inside, Escape closes from anywhere, focus goes to the first field and comes back on close. */
+/** A panel that slides in from the right over a dimmed page: a real dialog. Tab stays inside, Escape closes from anywhere, a click outside closes only until something is typed or a link is opened, focus goes to the first field and comes back on close. */
 export function Drawer({ title, hint, wide, onClose, children }: { title: string; hint?: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  // Once something is typed or a provider page was opened from here, a click on the dimmed page (often the click that brings the browser tab back) keeps the drawer: Close and Escape still close it.
+  const held = useRef(false);
   useEffect(() => {
     const el = root.current!;
     const back = document.activeElement;
@@ -33,8 +35,9 @@ export function Drawer({ title, hint, wide, onClose, children }: { title: string
     if (edge || at === -1) { e.preventDefault(); all[e.shiftKey ? all.length - 1 : 0].focus(); }
   }
   return createPortal(<>
-    <div className={s.overlay} onClick={onClose} />
-    <div ref={root} className={s.drawer} data-wide={wide || undefined} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} tabIndex={-1} onKeyDown={onKey}>
+    <div className={s.overlay} onClick={() => { if (!held.current) onClose(); }} />
+    <div ref={root} className={s.drawer} data-wide={wide || undefined} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} tabIndex={-1} onKeyDown={onKey} onInput={() => { held.current = true; }}
+      onClick={e => { if ((e.target as Element).closest("a[href]")) held.current = true; }}>
       <button type="button" className={`${s.btn} ${s.close}`} onClick={onClose}>Close</button>
       <h2 id={`${id}-t`}>{title}</h2>
       {hint && <p className={s.sm}>{hint}</p>}

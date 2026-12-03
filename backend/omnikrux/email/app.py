@@ -52,8 +52,9 @@ def failure(status: int, code: str, message: str) -> JSONResponse:
 
 
 async def provider_failed(request: Request, error: ProviderError) -> JSONResponse:
-    code = "provider_unreachable" if error.code == "unreachable" else error.code
-    return failure(404 if error.code == "not_found" else 502, code, error.message)
+    code = {"unreachable": "provider_unreachable", "throttled": "provider_throttled"}
+    status = {"not_found": 404, "throttled": 503}.get(error.code, 502)
+    return failure(status, code.get(error.code, error.code), error.message)
 
 
 async def account_failed(request: Request, error: AccountProblem) -> JSONResponse:

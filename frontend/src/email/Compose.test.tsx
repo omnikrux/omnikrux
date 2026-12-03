@@ -6,10 +6,10 @@ import { account, installFakeEmailApi } from "./test/fakeEmailApi";
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const vpn = { id: 1, name: "VPN access, what we need", shortcut: "/vpn", body: "Please send your manager's name." };
 
-function open(onDone = vi.fn()) {
+function open(onDone = vi.fn(), onSending = vi.fn()) {
   const fake = installFakeEmailApi();
-  render(<Compose init={{ account_id: "acc_1", mode: "new", to: "a@x.test", subject: "Hi", body: "Hello  there" }} accounts={[account()]} templates={[vpn]} onClose={() => {}} onDone={onDone} />);
-  return { fake, onDone };
+  render(<Compose init={{ account_id: "acc_1", mode: "new", to: "a@x.test", subject: "Hi", body: "Hello  there" }} accounts={[account()]} templates={[vpn]} onClose={() => {}} onDone={onDone} onSending={onSending} />);
+  return { fake, onDone, onSending };
 }
 
 describe("Compose", () => {
@@ -23,10 +23,12 @@ describe("Compose", () => {
     expect(screen.getByText("Inserted: VPN access, what we need")).toBeTruthy();
   });
 
-  it("Send saves the draft, then sends it", async () => {
-    const { fake, onDone } = open();
+  it("Send saves the draft, then hands the sending over so the box can close", async () => {
+    const { fake, onSending } = open();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("Sent"));
+    expect(screen.getByRole("button", { name: "Sending…" })).toBeTruthy();
+    await waitFor(() => expect(onSending).toHaveBeenCalledTimes(1));
+    await expect(onSending.mock.calls[0][0]).resolves.toBe("Sent");
     const paths = fake.calls.map((c) => `${c.method} ${c.path}`);
     expect(paths.indexOf("POST /drafts")).toBeLessThan(paths.indexOf("POST /send"));
     expect(fake.calls.find((c) => c.path === "/send")!.body).toEqual({ account_id: "acc_1", draft_id: "d1" });

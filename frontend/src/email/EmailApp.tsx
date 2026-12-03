@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, EmailError, type Conversation, type MailAction, type MailMessage, type ScheduledJob } from "./api";
 import { AccountAlerts, isExpired, notGranted } from "./AccountAlerts";
 import { Compose, type ComposeInit } from "./Compose";
 import { ConversationList, keyOf } from "./ConversationList";
 import { FolderPane, type View } from "./FolderPane";
+import { ListResizer, useListWidth } from "./ListResizer";
 import { ReadingPane, type ReplyMode } from "./ReadingPane";
 import { WhenPicker } from "./WhenPicker";
 import { localZone, whenText } from "./when";
@@ -12,7 +13,7 @@ import { useNow } from "../hooks/useNow";
 import s from "./EmailApp.module.css";
 
 export interface EmailAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void; onOpenAppSettings?(): void }
-type Toast = { text: string; bad?: boolean; undo?: () => void };
+type Toast = { text: string; bad?: boolean; undo?: () => void; stay?: boolean };
 const UNDO_MS = 5000;
 type Tab = "all" | "unread" | "flagged";
 
@@ -47,6 +48,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   // Archive and Move are held for a few seconds so Undo needs no new ids from the provider
   const pending = useRef<{ key: string; timer: number; run: () => Promise<void> } | null>(null);
   const box = useRef<HTMLInputElement>(null);
+  const middle = useRef<HTMLElement>(null);
+  const [listWidth, setListWidth] = useListWidth();
 
   useEffect(() => {
     const onHash = () => { if (window.location.hash.startsWith("#/email/")) setView(initialView()); };
@@ -64,7 +67,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     return () => document.removeEventListener("keydown", onKey);
   }, []);
   useEffect(() => {
-    if (!toast) return;
+    if (!toast || toast.stay) return;
     const id = window.setTimeout(() => setToast(null), toast.undo ? UNDO_MS : 4000);
     return () => window.clearTimeout(id);
   }, [toast]);
@@ -163,7 +166,9 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const selectedAccount = selected ? accounts.find((a) => a.id === selected.account_id) : undefined;
   const folderRole = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.role : undefined;
   const working = accounts.filter((a) => !isExpired(a) && !notGranted(a));
-  const loading = working.length > 0 && rows.length === 0 && working.some((a) => a.status.phase !== "done");
+  // only a first sync is "fetching": later passes and failed ones never hold the list (a failure shows above it)
+  const fetching = working.filter((a) => !a.status.updated_at && !a.status.problem);
+  const loading = fetching.length > 0 && rows.length === 0 && fetching.some((a) => a.status.phase !== "done");
 
   const empty = () => {
     if (accountsQ.isSuccess && accounts.length === 0) return (
@@ -171,8 +176,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         <button type="button" className={s.primary} onClick={() => onOpenSettings("mail-accounts")}>Manage accounts in Settings</button></div>
     );
     if (loading) return (
-      <div className={s.empty} role="status"><h2>Fetching mail from {working.length} {working.length === 1 ? "account" : "accounts"}</h2>
-        <ul className={s.plain_list}>{working.map((a) => <li key={a.id}>{a.address}: {a.status.phase === "done" ? "done" : a.status.phase}</li>)}</ul></div>
+      <div className={s.empty} role="status"><h2>Fetching mail from {fetching.length} {fetching.length === 1 ? "account" : "accounts"}</h2>
+        <ul className={s.plain_list}>{fetching.map((a) => <li key={a.id}>{a.address}: {a.status.phase === "done" ? "done" : a.status.phase}</li>)}</ul></div>
     );
     if (accountsQ.isError) return <p className={s.error} role="alert">{accountsQ.error.message}</p>;
     if (list.isError) return <p className={s.error} role="alert">{list.error.message}</p>;
@@ -186,10 +191,10 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   };
 
   return (
-    <div className={s.app} data-testid="email-app" data-pane={selected ? "message" : "list"} data-drawer={drawer || undefined}>
+    <div className={s.app} data-testid="email-app" data-pane={selected ? "message" : "list"} data-drawer={drawer || undefined} style={{ "--list": `${listWidth}px` } as CSSProperties}>
       <FolderPane accounts={accounts} view={view} now={now} templates={templatesQ.data?.templates.length ?? 0}
         onView={change} onCompose={newMail} onTemplates={() => onOpenAppSettings?.()} onSettings={() => onOpenSettings("mail-accounts")} />
-      <section className={s.middle} aria-label="Mail">
+      <section ref={middle} className={s.middle} aria-label="Mail">
         <AccountAlerts accounts={accounts} now={now} onTry={(id) => { void api.refresh(id).then(refreshAll, (e) => say(problem(e), true)); }} onSettings={() => onOpenSettings("mail-accounts")} />
         {view.kind === "scheduled" ? (
           <div className={s.scheduled}>
@@ -239,6 +244,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
           </>
         )}
       </section>
+      <ListResizer list={middle} width={listWidth} onWidth={setListWidth} />
       <section className={s.right} aria-label="Reading pane">
         {current && selectedAccount ? (
           <ReadingPane key={keyOf(current)} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : undefined} onBack={() => setSelected(null)}
@@ -248,7 +254,11 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       </section>
       {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
       {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
-        onClose={() => { setCompose(null); refreshAll(); }} onDone={(t) => { setCompose(null); say(t); refreshAll(); }} />}
+        onClose={() => { setCompose(null); refreshAll(); }} onDone={(t) => { setCompose(null); say(t); refreshAll(); }}
+        onSending={(work) => {
+          setCompose(null); setToast({ text: "Sending…", stay: true }); refreshAll();
+          work.then((t) => { say(t); refreshAll(); }, (e: Error) => { say(e.message, true); refreshAll(); });
+        }} />}
       {snoozing && <WhenPicker kind="snooze" onCancel={() => setSnoozing(null)} onPick={async (at) => {
         try { await api.snooze(snoozing.account_id, snoozing.message_ids, at, localZone()); }
         catch (e) { throw new Error(problem(e)); }

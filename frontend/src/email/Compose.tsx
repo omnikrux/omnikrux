@@ -12,9 +12,11 @@ export interface ComposeInit {
 }
 const AUTOSAVE_MS = 3000;
 
-/** The writing box. The draft lives on the provider; every save replaces it. */
-export function Compose({ init, accounts, templates, onClose, onDone }: {
+/** The writing box. The draft lives on the provider; every save replaces it. Send hands the sending
+ * to `onSending` once the draft is saved, so the box closes while the provider sends. */
+export function Compose({ init, accounts, templates, onClose, onDone, onSending }: {
   init: ComposeInit; accounts: MailAccount[]; templates: Template[]; onClose(): void; onDone(text: string): void;
+  onSending(work: Promise<string>): void;
 }) {
   const [account, setAccount] = useState(init.account_id);
   const [to, setTo] = useState(init.to ?? "");
@@ -60,11 +62,12 @@ export function Compose({ init, accounts, templates, onClose, onDone }: {
   const words = (e: unknown) => (e instanceof EmailError ? e.message : "Something went wrong. Try again.");
   const send = async () => {
     setBusy(true); setError(null);
-    try {
-      const kept = await api.send(account, await save());
-      onDone(kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept.");
-    }
-    catch (e) { setError(words(e)); setBusy(false); }
+    let id: string;
+    try { id = await save(); } catch (e) { setError(words(e)); setBusy(false); return; } // nothing saved: the box stays open with the text
+    onSending(api.send(account, id).then(
+      (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),
+      (e) => { throw new Error(`Not sent: ${words(e)} The mail is kept in Drafts.`); },
+    ));
   };
   const discard = async () => {
     const filled = draft.current || [to, cc, bcc, subject, body].some((v) => v.trim()) || files.length > 0;
@@ -110,7 +113,7 @@ export function Compose({ init, accounts, templates, onClose, onDone }: {
         </div>
         <button type="button" className={s.ghost} disabled={busy} onClick={() => void discard()}>Discard</button>
         <button type="button" className={s.ghost} disabled={busy} onClick={() => setLater(true)}>Send later</button>
-        <button type="button" className={s.primary} disabled={busy} onClick={() => void send()}>Send</button>
+        <button type="button" className={s.primary} disabled={busy} onClick={() => void send()}>{busy ? "Sending…" : "Send"}</button>
       </div>
       {later && <WhenPicker kind="later" address={address} onCancel={() => setLater(false)} onPick={async (at) => {
         try { await api.schedule(account, await save(), at, localZone()); }

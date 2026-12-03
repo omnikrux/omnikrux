@@ -52,6 +52,13 @@ export function AccountAlerts({ accounts, now, onTry, onSettings }: {
             <span>{a.status.problem?.message ?? "The mail server could not be reached."} Trying again every minute.</span>
           </div>
         );
+        if (a.status.problem) return (
+          <div key={a.id} className={s.alert} role="alert">
+            <strong>{a.address}</strong>
+            <span>{a.status.problem.message} Last sync: {at ? clock(at) : "never"}.</span>
+            {a.status.problem.code === "auth_failed" && <button type="button" className={s.ghost} onClick={onSettings}>Sign in again in Settings</button>}
+          </div>
+        );
         return null;
       })}
     </div>

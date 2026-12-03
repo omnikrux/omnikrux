@@ -68,9 +68,10 @@ function lines(r: TestResult): { text: string; ok: boolean }[] {
 /**
  * IMAP and SMTP (mail) or CalDAV (calendar) with an app password. `provider` is a named provider: its servers are
  * filled in and hidden, and mail plus calendar connect with one save. `prefill` is an account being fixed: the password stays empty.
+ * `calendarUrl` is the calendar saved with that mailbox: a fix saves it again with the new password.
  */
-export function PasswordAccountForm({ mode, prefill, provider, address: first, onSaved, onDone }: {
-  mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string; onSaved?: () => void; onDone: (a: Account) => void;
+export function PasswordAccountForm({ mode, prefill, provider, address: first, calendarUrl, onSaved, onDone }: {
+  mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string; calendarUrl?: string; onSaved?: () => void; onDone: (a: Account) => void;
 }) {
   const srv = prefill?.server;
   const [address, setAddress] = useState(prefill?.address ?? first ?? "");
@@ -89,7 +90,7 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
   const run = useRef(0); // a Test answer that arrives after a field changed is for old values: dropped
   const bridge = !!provider?.bridge;
   const microsoft = mode === "imap" && (isMicrosoft(imap.host) || isMicrosoft(smtp.host));
-  const cal = provider?.caldav;
+  const cal = provider?.caldav ?? calendarUrl;
   const signIn = provider?.username === "local" && provider.domains.includes(domainOf(address) ?? "") ? address.split("@")[0] : (username || address);
 
   const base = () => ({ address: address.trim(), ...(name.trim() ? { name: name.trim() } : {}), username: signIn.trim(), password });
