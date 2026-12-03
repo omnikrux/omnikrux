@@ -1,7 +1,7 @@
-import type { CSSProperties } from "react";
-import type { EventOut, RotaWeekOut, TaskOut, WindowOut } from "../api/types";
+import type { CSSProperties, KeyboardEvent } from "react";
+import type { EventOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
-import { fromZoned, onCallAt, placeEvent, type Placed, zonedParts } from "../time";
+import { onCallOnDay, placeEvent, type Placed, zonedParts } from "../time";
 
 export interface ViewData {
   zone: string;
@@ -13,8 +13,14 @@ export interface ViewData {
   names: Record<string, string>;
   tasks: TaskOut[];
   windows: WindowOut[];
-  rota: RotaWeekOut[];
-  show: { tasks: boolean; windows: boolean; oncall: boolean };
+  rota: ShiftOut[];
+  /** Search text: tasks and windows are matched on their title (events are filtered before they get here). */
+  query: string;
+  show: { events: boolean; tasks: boolean; checklists: boolean; windows: boolean; oncall: boolean };
+  /** Calendars that take changes, by key: only their events can be dragged. */
+  writable: Record<string, boolean>;
+  /** Move or resize an event by whole days and minutes (a drag, or Alt with the arrow keys). */
+  onShift?(e: EventOut, days: number, minutes: number, resize: boolean): void;
   onEvent(e: EventOut): void;
   onTask(t: TaskOut): void;
   onWindow?(w: WindowOut): void;
@@ -32,12 +38,11 @@ export const weekdayIndex = (day: string) => (new Date(`${day}T00:00:00Z`).getUT
 
 export const isOverdue = (t: TaskOut, today: string) => t.column !== "done" && t.due_date !== null && t.due_date < today;
 
-export function onCallLine(d: ViewData, firstDay: string, covers: boolean): string | null {
+/** Who is on call during a day, or null when the rota is hidden or nobody is. */
+export function onCallLine(d: ViewData, day: string): string | null {
   if (!d.show.oncall) return null;
-  const [y, m, day] = firstDay.split("-").map(Number);
-  const at = covers ? d.now : fromZoned(y, m, day, 12, 0, d.zone);
-  const who = onCallAt(d.rota, at, d.zone);
-  return who ? who.name : null;
+  const names = onCallOnDay(d.rota, day, d.zone);
+  return names.length ? names.join(", then ") : null;
 }
 
 function windowParts(w: WindowOut, day: string, zone: string): Placed[] {
@@ -56,8 +61,10 @@ export function dayItems(d: ViewData, day: string): DayItems {
       else out.timed.push({ event, part });
     }
   }
-  if (d.show.tasks) out.tasks = d.tasks.filter(t => t.due_date === day);
-  if (d.show.windows) for (const w of d.windows) for (const part of windowParts(w, day, d.zone)) { if (w.kind === "freeze") out.freezes.push(w); else out.maint.push({ w, part }); }
+  const q = d.query.trim().toLowerCase();
+  const match = (title: string) => !q || title.toLowerCase().includes(q);
+  out.tasks = d.tasks.filter(t => t.due_date === day && (t.checklist ? d.show.checklists : d.show.tasks) && match(t.title));
+  if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (w.kind === "freeze") out.freezes.push(w); else out.maint.push({ w, part }); }
   return out;
 }
 
@@ -65,13 +72,30 @@ const colourOf = (d: ViewData, e: EventOut): CSSProperties => ({ "--c": d.colour
 
 const clock = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
-/** `detail` adds the end time, an "All day" label and the calendar's name (the agenda has the room). */
-export function EventChip({ d, e, timed, detail }: { d: ViewData; e: EventOut; timed?: boolean; detail?: boolean }) {
-  const meta = detail ? `${e.all_day ? "All day" : `${hhmm(new Date(e.start), d.zone)} to ${hhmm(new Date(e.end), d.zone)}`}${d.names[e.calendar] ? `, ${d.names[e.calendar]}` : ""}` : null;
+const range = (d: ViewData, e: EventOut) => (e.all_day ? "All day" : `${hhmm(new Date(e.start), d.zone)} to ${hhmm(new Date(e.end), d.zone)}`);
+
+/** `detail` adds the end time, an "All day" label and the calendar's name (the agenda has the room).
+ *  `keys` lets Alt and the arrow keys move the event: "grid" by 15 minutes and a day, "days" by a day and a week. */
+export function EventChip({ d, e, timed, detail, keys, drag }: { d: ViewData; e: EventOut; timed?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean }) {
+  const meta = detail ? `${range(d, e)}${d.names[e.calendar] ? `, ${d.names[e.calendar]}` : ""}` : null;
+  const movable = !!d.onShift && d.writable[e.calendar] === true;
+  const onKeyDown = (k: KeyboardEvent<HTMLButtonElement>) => {
+    if (!movable || !keys || !k.altKey || !d.onShift) return;
+    const dir = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -1, ArrowRight: 1 }[k.key];
+    if (!dir) return;
+    k.preventDefault();
+    const vertical = k.key === "ArrowUp" || k.key === "ArrowDown";
+    if (keys === "days") d.onShift(e, vertical ? dir * 7 : dir, 0, false);
+    else if (vertical) { if (!e.all_day) d.onShift(e, 0, dir * 15, k.shiftKey); }
+    else if (!k.shiftKey) d.onShift(e, dir, 0, false);
+  };
+  const hint = movable && keys ? (keys === "days" ? " Alt with the arrow keys moves it." : " Alt with the arrow keys moves it, and Alt with Shift and Up or Down changes its length.") : "";
   return (
-    <button type="button" className={styles.item} style={colourOf(d, e)} onClick={() => d.onEvent(e)}>
+    <button type="button" className={`${styles.item} ${e.status ? styles.faded : ""}`} style={colourOf(d, e)} data-ekey={e.key} draggable={movable && drag ? true : undefined}
+      title={`${e.title}, ${range(d, e)}${e.status ? `, ${e.status}` : ""}.${hint}`} onClick={() => d.onEvent(e)} onKeyDown={onKeyDown}>
       {timed && !detail && <time>{hhmm(new Date(e.start), d.zone)}</time>}
       {e.title}
+      {e.status && detail && <span className={styles.chipMeta}>{e.status === "declined" ? "Declined" : "Cancelled"}</span>}
       {meta && <span className={styles.chipMeta}>{meta}</span>}
     </button>
   );
@@ -92,18 +116,18 @@ export function WindowChip({ d, w, at }: { d: ViewData; w: WindowOut; at?: numbe
   return d.onWindow ? <button type="button" className={cls} onClick={() => d.onWindow?.(w)}>{label}</button> : <span className={cls}>{label}</span>;
 }
 
-/** The on-call name at the start of a week (Monday), for the views that have no row of their own for it. */
+/** The on-call name for a day, for the views that have no row of their own for it. */
 export function RotaNote({ d, day }: { d: ViewData; day: string }) {
-  const who = onCallLine(d, day, day === d.today);
+  const who = onCallLine(d, day);
   return who ? <span className={styles.rotaNote}>On call: {who}</span> : null;
 }
 
 /** Everything that has no time of day, for one day. `grid` leaves maintenance windows out: the hour grid draws them at their time. */
-export function AllDayCell({ d, items, grid, detail }: { d: ViewData; items: DayItems; grid?: boolean; detail?: boolean }) {
+export function AllDayCell({ d, items, grid, detail, keys, drag }: { d: ViewData; items: DayItems; grid?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean }) {
   return (
     <>
       {items.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />)}
-      {items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} />)}
+      {items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} keys={keys === "grid" ? "days" : keys} drag={drag} />)}
       {items.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />)}
       {!grid && items.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />)}
     </>

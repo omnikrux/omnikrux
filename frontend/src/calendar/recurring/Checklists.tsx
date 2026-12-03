@@ -7,10 +7,14 @@ import { focusField, invalidProps, type FormError } from "../Panel";
 import { longDay } from "../time";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const EVERY: ChecklistIn["schedule"]["every"][] = ["week", "month", "quarter"];
+const EVERY: [ChecklistIn["schedule"]["every"], string][] = [["day", "Daily"], ["week", "Weekly"], ["month", "Monthly"], ["quarter", "Every 3 months"], ["custom", "Custom"]];
+const SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const UNITS: [string, string][] = [["day", "days"], ["week", "weeks"], ["month", "months"], ["weekdays", "chosen weekdays"]];
 const blank = (): ChecklistIn => ({ title: "", label: null, steps: [], schedule: { every: "week", day: 0, due_after_days: 0 }, during_freeze: false });
 const repeatText = (s: ChecklistIn["schedule"]) =>
-  s.every === "week" ? `Weekly on ${DAYS[s.day] ?? DAYS[0]}` : s.every === "month" ? `Monthly on day ${s.day}` : `Every 3 months on day ${s.day}`;
+  s.every === "day" ? "Daily"
+  : s.every === "custom" ? (s.every_unit === "weekdays" ? `On ${[...(s.weekdays ?? [])].sort().map(i => SHORT[i]).join(", ")}` : `Every ${s.every_n === 1 ? "" : `${s.every_n} `}${s.every_unit === "week" ? "week" : s.every_unit === "month" ? "month" : "day"}${s.every_n === 1 ? "" : "s"}`)
+  : s.every === "week" ? `Weekly on ${DAYS[s.day] ?? DAYS[0]}` : s.every === "month" ? `Monthly on day ${s.day}` : `Every 3 months on day ${s.day}`;
 
 interface Props { checklists: ChecklistOut[]; onChanged(): void }
 
@@ -59,7 +63,9 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
     const problem = (field: string, text: string) => { setError({ field, text }); focusField(field); };
     if (!form.title.trim()) return problem("cl-title", "Give the checklist a name.");
     if (!Number.isInteger(s.due_after_days) || s.due_after_days < 0 || s.due_after_days > 90) return problem("cl-due", "Due after has to be a whole number from 0 to 90 days.");
-    if (s.every !== "week" && (!Number.isInteger(s.day) || s.day < 1 || s.day > 31)) return problem("cl-day", "The day of the month has to be from 1 to 31.");
+    if (s.every === "custom") {
+      if (s.every_unit === "weekdays" ? !s.weekdays?.length : !Number.isInteger(s.every_n) || (s.every_n ?? 0) < 1 || (s.every_n ?? 0) > 365) return problem("cl-n", s.every_unit === "weekdays" ? "Choose at least one weekday." : "Every has to be a whole number from 1 to 365.");
+    } else if (s.every !== "week" && s.every !== "day" && (!Number.isInteger(s.day) || s.day < 1 || s.day > 31)) return problem("cl-day", "The day of the month has to be from 1 to 31.");
     const empty = form.steps.findIndex(x => !x.text.trim());
     if (empty >= 0) return problem(`cl-step-${empty}`, `Step ${empty + 1} is empty. Type it or remove it.`);
     const body = { ...form, title: form.title.trim(), label: form.label?.trim() || null, steps: form.steps.filter(x => x.text.trim()).map(x => ({ text: x.text.trim(), done: false })) };
@@ -72,16 +78,35 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
       <div className={styles.field}>
         <label htmlFor="cl-every">Repeats</label>
         <div className={styles.row}>
-          <select id="cl-every" value={s.every} onChange={e => sched({ every: e.target.value as typeof s.every, day: e.target.value === "week" ? 0 : 1 })}>
-            {EVERY.map(v => <option key={v} value={v}>{v === "week" ? "Weekly" : v === "month" ? "Monthly" : "Every 3 months"}</option>)}
+          <select id="cl-every" value={s.every} onChange={e => { const every = e.target.value as typeof s.every; setForm(f => ({ ...f, schedule: every === "custom" ? { ...f.schedule, every, day: 0, every_n: 2, every_unit: "day", weekdays: null } : { every, day: every === "week" || every === "day" ? 0 : 1, due_after_days: f.schedule.due_after_days } })); }}>
+            {EVERY.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
           </select>
-          {s.every === "week" ? (
+          {s.every === "day" ? null : s.every === "custom" ? (
+            <>
+              {s.every_unit !== "weekdays" && <>Every <input id="cl-n" {...invalidProps(error, "cl-n")} aria-label="Every how many" type="number" min={1} max={365} style={{ width: 70 }} value={Number.isNaN(s.every_n) ? "" : s.every_n ?? ""} onChange={e => sched({ every_n: e.target.value === "" ? NaN : +e.target.value })} /></>}
+              <select aria-label="Unit" value={s.every_unit ?? "day"} onChange={e => { const u = e.target.value as NonNullable<typeof s.every_unit>; sched({ every_unit: u, weekdays: u === "weekdays" ? [0] : null, every_n: u === "weekdays" ? 1 : s.every_n ?? 2 }); }}>
+                {UNITS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+              </select>
+            </>
+          ) : s.every === "week" ? (
             <select aria-label="Day of the week" value={s.day} onChange={e => sched({ day: +e.target.value })}>{DAYS.map((d, i) => <option key={d} value={i}>on {d}</option>)}</select>
           ) : (
             <input id="cl-day" {...invalidProps(error, "cl-day")} aria-label="Day of the month" type="number" min={1} max={31} value={s.day} onChange={e => sched({ day: e.target.value === "" ? NaN : +e.target.value })} />
           )}
         </div>
       </div>
+      {s.every === "custom" && s.every_unit === "weekdays" && (
+        <div className={styles.field} role="group" aria-label="Weekdays" id="cl-n">
+          <span>Weekdays</span>
+          <div className={`${styles.row} ${styles.wrap}`}>
+            {DAYS.map((name, i) => (
+              <label key={name} className={styles.switch}>
+                <input type="checkbox" checked={s.weekdays?.includes(i) ?? false} aria-label={name} onChange={() => sched({ weekdays: s.weekdays?.includes(i) ? s.weekdays.filter(x => x !== i) : [...(s.weekdays ?? []), i] })} />{SHORT[i]}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
       <div className={styles.field}><label htmlFor="cl-due">Due after (days)</label><input id="cl-due" {...invalidProps(error, "cl-due")} type="number" min={0} max={90} value={Number.isNaN(s.due_after_days) ? "" : s.due_after_days} onChange={e => sched({ due_after_days: e.target.value === "" ? NaN : +e.target.value })} /></div>
       <div className={styles.field}><label htmlFor="cl-label">Label for the tasks it creates (optional)</label><input id="cl-label" maxLength={40} value={form.label ?? ""} onChange={e => patch({ label: e.target.value })} /></div>
       <div className={styles.field}>

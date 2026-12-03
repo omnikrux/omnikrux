@@ -7,7 +7,7 @@ import styles from "../Calendar.module.css";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import { NoteBox } from "../notes/DayNotes";
-import { addDays, fromZoned, zonedParts } from "../time";
+import { addDays, fromZoned, plusMinutes, zonedParts } from "../time";
 import { defaultReminder } from "../board/ReminderPicker";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -17,7 +17,6 @@ const utc = (value: string, zone: string) => {
   return fromZoned(y, m, d, h, min, zone).toISOString().replace(/\.\d{3}Z$/, "Z");
 };
 const REPEATS: [Repeat | "", string][] = [["", "None"], ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"], ["yearly", "Yearly"]];
-const endOf = (t: string) => { const [h, m] = t.split(":").map(Number); return h >= 23 ? "23:59" : `${two(h + 1)}:${two(m)}`; };
 const split = (key: string): [string, string] => { const i = key.indexOf("/"); return [key.slice(0, i), key.slice(i + 1)]; };
 
 interface Props {
@@ -36,7 +35,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   const [calendar, setCalendar] = useState(event?.calendar ?? writable[0]?.key ?? "");
   const [allDay, setAllDay] = useState(event?.all_day ?? false);
   const [start, setStart] = useState(event ? (event.all_day ? event.start : local(event.start, zone)) : `${day}T${time ?? "09:00"}`);
-  const [end, setEnd] = useState(event ? (event.all_day ? addDays(event.end, -1) : local(event.end, zone)) : `${day}T${time ? endOf(time) : "10:00"}`);
+  const [end, setEnd] = useState(event ? (event.all_day ? addDays(event.end, -1) : local(event.end, zone)) : (() => { const e = plusMinutes(day, time ?? "09:00", 60); return `${e.day}T${e.time}`; })());
   const [repeat, setRepeat] = useState<Repeat | "">("");
   const [description, setDescription] = useState(event?.description ?? "");
   const [error, setError] = useState<FormError | null>(null);

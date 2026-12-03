@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CalendarApp from "../CalendarApp";
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-let calls: { url: string; method: string }[];
+let calls: { url: string; method: string; body?: Record<string, unknown> }[];
 let windows: object[];
 let when = new Date("2026-12-22T12:00:00Z");
 
@@ -16,12 +16,12 @@ beforeEach(() => {
   calls = [];
   windows = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    calls.push({ url, method: init?.method ?? "GET" });
+    calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = (v: unknown) => ({ ok: true, status: 200, json: async () => v, text: async () => "" }) as Response;
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events: [] });
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
     if (url.startsWith("/api/calendar/windows")) return answer(windows);
-    if (url.startsWith("/api/calendar/oncall")) return answer([{ week_start: "2026-12-21", name: "Mira" }]);
+    if (url.startsWith("/api/calendar/oncall")) return answer([{ id: "o_1", name: "Mira", starts_at: "2026-12-21T09:00:00Z", ends_at: "2026-12-28T09:00:00Z", added_at: "2026-12-01T00:00:00Z" }]);
     if (url.startsWith("/api/calendar/checklists")) return answer([]);
     if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });
     if (url.startsWith("/api/calendar/channels")) return answer({ channels: [], default_id: null });
@@ -38,14 +38,29 @@ async function open() {
 }
 
 describe("On-call and windows", () => {
-  it("refuses a non-Monday rota week before sending", async () => {
+  it("adds a shift that starts on a Tuesday and lasts one day", async () => {
     const user = await open();
     await screen.findByText("Mira");
-    await user.type(screen.getByLabelText("Week starting"), "2026-12-23");
-    await user.type(screen.getByLabelText("Name on call"), "Ola");
-    await user.click(screen.getByRole("button", { name: "Add week" }));
-    expect(await screen.findByText(/Pick a Monday/)).toBeTruthy();
-    expect(calls.some(c => c.method === "PUT" && c.url.includes("/oncall/"))).toBe(false);
+    await user.type(screen.getByLabelText("Names on call"), "Ola");
+    fireEvent.change(screen.getByLabelText("Shift starts"), { target: { value: "2026-12-22T09:00" } });
+    await user.click(screen.getByRole("button", { name: "One day" }));
+    await user.click(screen.getByRole("button", { name: "Add shift" }));
+    await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === "/api/calendar/oncall")).toBe(true));
+    const sent = calls.find(c => c.method === "POST" && c.url === "/api/calendar/oncall")!.body!;
+    expect(sent.names).toEqual(["Ola"]);
+    expect(new Date(sent.ends_at as string).getTime() - new Date(sent.starts_at as string).getTime()).toBe(24 * 3600 * 1000);
+    expect(screen.queryByText(/Pick a Monday/)).toBeNull();
+  });
+
+  it("refuses a shift that ends before it starts", async () => {
+    const user = await open();
+    await screen.findByText("Mira");
+    await user.type(screen.getByLabelText("Names on call"), "Ola");
+    fireEvent.change(screen.getByLabelText("Shift starts"), { target: { value: "2026-12-22T09:00" } });
+    fireEvent.change(screen.getByLabelText("Shift ends"), { target: { value: "2026-12-21T09:00" } });
+    await user.click(screen.getByRole("button", { name: "Add shift" }));
+    expect(await screen.findByText(/end must be after the start/)).toBeTruthy();
+    expect(calls.some(c => c.method === "POST")).toBe(false);
   });
 
   it("labels a window by its time, not a stored status", async () => {
@@ -62,7 +77,7 @@ describe("On-call and windows", () => {
   it("marks the freeze week on the rota", async () => {
     windows = [{ id: "f1", kind: "freeze", title: "Year end", notes: "", start_date: "2026-12-21", end_date: "2027-01-03", applies_to: null, exceptions: null }];
     await open();
-    expect(await screen.findByText("Freeze week")).toBeTruthy();
+    expect(await screen.findByText("Freeze")).toBeTruthy();
     expect(screen.getByText("On call now")).toBeTruthy();
   });
 

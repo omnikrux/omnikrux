@@ -2,7 +2,7 @@ import { useState } from "react";
 import { failure } from "../../api/http";
 import { createWindow, removeWindow, setReminder, updateWindow } from "../api/client";
 import { useReminder } from "../api/hooks";
-import type { ChannelsOut, ReminderIn, RotaWeekOut, TaskOut, WindowIn, WindowOut } from "../api/types";
+import type { ChannelsOut, ReminderIn, ShiftOut, TaskOut, WindowIn, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
@@ -20,7 +20,7 @@ interface Props {
   kind: "maintenance" | "freeze";
   day: string;
   zone: string;
-  rota: RotaWeekOut[];
+  rota: ShiftOut[];
   tasks: TaskOut[];
   channels: ChannelsOut | undefined;
   onOpenChannels(): void;
@@ -51,7 +51,7 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
   const reminder = picked !== undefined ? picked : reminderIn(stored.data);
 
   const startAt = freeze ? null : start ? utc(start, zone) : null;
-  const then = startAt ? onCallAt(rota, new Date(startAt), zone) : f ? onCallAt(rota, fromZoned(...(f.start_date.split("-").map(Number) as [number, number, number]), 12, 0, zone), zone) : null;
+  const then = startAt ? onCallAt(rota, new Date(startAt)) : f ? onCallAt(rota, fromZoned(...(f.start_date.split("-").map(Number) as [number, number, number]), 12, 0, zone)) : null;
   const setSystem = (i: number, patch: Partial<{ name: string; impact: string }>) => setSystems(s => s.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
   const run = async (work: () => Promise<WindowOut | void>, withReminder = false) => {

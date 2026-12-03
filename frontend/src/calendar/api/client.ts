@@ -1,7 +1,7 @@
 import { deleteEmpty, getJson, postEmpty, postJson, putJson } from "../../api/http";
 import type {
   ChecklistIn, ChecklistOut, WindowIn,
-  ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotaWeekOut, Scope, StatusOut, TaskIn, TaskOut, TasksOut, Column, WindowOut,
+  ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotationIn, Scope, ShiftIn, ShiftOut, StatusOut, TaskIn, TaskOut, TasksOut, Column, WindowOut,
 } from "./types";
 
 const BASE = "/api/calendar";
@@ -9,8 +9,9 @@ const enc = encodeURIComponent;
 
 export const listEvents = (start: string, end: string) => getJson<EventsOut>(`${BASE}/events?start=${enc(start)}&end=${enc(end)}`);
 export const createEvent = (account_id: string, calendar_id: string, event: EventIn) => postJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event });
-export const editEvent = (account_id: string, calendar_id: string, event_id: string, event: EventIn, scope: Scope) =>
-  putJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event_id, event, scope });
+/** `seen` is the start and end the person saw: when the server has a different time now, the edit is refused (a conflict). */
+export const editEvent = (account_id: string, calendar_id: string, event_id: string, event: EventIn, scope: Scope, seen?: { start: string; end: string }) =>
+  putJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event_id, event, scope, ...(seen ? { seen } : {}) });
 export const removeEvent = (account_id: string, calendar_id: string, event_id: string, scope: Scope) =>
   postEmpty(`${BASE}/events/delete`, { account_id, calendar_id, event_id, scope });
 
@@ -28,7 +29,7 @@ export const setReminder = (target_kind: "task" | "event" | "window", target_key
 export const reminderSeen = (id: string) => postEmpty(`${BASE}/reminders/${enc(id)}/seen`);
 
 export const listWindows = (from: string, to: string) => getJson<WindowOut[]>(`${BASE}/windows?from=${enc(from)}&to=${enc(to)}`);
-export const listOncall = () => getJson<RotaWeekOut[]>(`${BASE}/oncall`);
+export const listOncall = () => getJson<ShiftOut[]>(`${BASE}/oncall`);
 export const getStatus = () => getJson<StatusOut>(`${BASE}/status`);
 export const dismissDropped = (id: string) => deleteEmpty(`${BASE}/status/dropped/${enc(id)}`);
 export const getChannels = () => getJson<ChannelsOut>(`${BASE}/channels`);
@@ -48,8 +49,9 @@ export const removeChecklist = (id: string) => deleteEmpty(`${BASE}/checklists/$
 export const createWindow = (body: WindowIn) => postJson<WindowOut>(`${BASE}/windows`, body);
 export const updateWindow = (id: string, body: WindowIn) => putJson<WindowOut>(`${BASE}/windows/${enc(id)}`, body);
 export const removeWindow = (id: string) => deleteEmpty(`${BASE}/windows/${enc(id)}`);
-export const setOncall = (week: string, name: string) => putJson<RotaWeekOut>(`${BASE}/oncall/${week}`, { name });
-export const removeOncall = (week: string) => deleteEmpty(`${BASE}/oncall/${week}`);
+export const addShifts = (body: RotationIn) => postJson<ShiftOut[]>(`${BASE}/oncall`, body);
+export const updateShift = (id: string, body: ShiftIn) => putJson<ShiftOut>(`${BASE}/oncall/${enc(id)}`, body);
+export const removeShift = (id: string) => deleteEmpty(`${BASE}/oncall/${enc(id)}`);
 
 export const getInviteCalendar = () => getJson<InviteCalendarOut>(`${BASE}/invite-calendar`);
 export const putInviteCalendar = (choice: { account_id: string; calendar_id: string } | null) =>

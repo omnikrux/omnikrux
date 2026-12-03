@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
-import { dismissDropped, reminderSeen } from "./api/client";
+import { dismissDropped, editEvent, reminderSeen } from "./api/client";
 import { browserZone, useChannels, useChecklists, useEvents, useOncall, useStatus, useTasks, useWindows, useZone } from "./api/hooks";
-import type { CalendarOut, Column, EventOut, TaskOut, WindowOut } from "./api/types";
+import type { CalendarOut, Column, EventOut, Scope, TaskOut, WindowOut } from "./api/types";
 import Board from "./board/Board";
 import TaskPanel from "./board/TaskPanel";
 import Checklists from "./recurring/Checklists";
@@ -13,10 +13,10 @@ import WindowPanel from "./rota/WindowPanel";
 import styles from "./Calendar.module.css";
 import EventPanel from "./events/EventPanel";
 import DayNotes from "./notes/DayNotes";
-import CalendarList, { type Kept, PROVIDER } from "./side/CalendarList";
+import CalendarList, { DEFAULT_KEPT, DEFAULT_OPTIONS, type Kept, type Options, PROVIDER } from "./side/CalendarList";
 import { parseCalendarHash } from "./route";
 import MiniMonth from "./side/MiniMonth";
-import { addDays, agoText, dayOf, fromZoned, monthGrid, weekStart } from "./time";
+import { addDays, agoText, dayOf, fromZoned, monthGrid, nextSlot, shiftedTimes, weekStart } from "./time";
 import AgendaView from "./views/AgendaView";
 import type { ViewData } from "./views/items";
 import MonthView from "./views/MonthView";
@@ -114,7 +114,12 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   }, [sideOpen]);
   const [anchor, setAnchor] = useState(today);
   const [hidden, setHidden] = useState(() => new Set(stored<string[]>("omnikrux.calendar.hidden", [])));
-  const [kept, setKept] = useState<Kept>(() => stored("omnikrux.calendar.kept", { tasks: true, windows: true, oncall: true }));
+  const [kept, setKept] = useState<Kept>(() => ({ ...DEFAULT_KEPT, ...stored<Partial<Kept>>("omnikrux.calendar.kept", {}) }));
+  const [options, setOptionsState] = useState<Options>(() => ({ ...DEFAULT_OPTIONS, ...stored<Partial<Options>>("omnikrux.calendar.options", {}) }));
+  const setOptions = (o: Options) => { keep("omnikrux.calendar.options", o); setOptionsState(o); };
+  const [notice, setNotice] = useState<{ text: string; tone?: "bad"; undo?: () => void } | null>(null);
+  const [pick, setPick] = useState<{ event: EventOut; days: number; minutes: number; resize: boolean } | null>(null);
+  const writing = useRef(false);
   const [panel, setPanel] = useState<{ event: EventOut | null; slot?: { day: string; time: string } } | null>(null);
   const [winPanel, setWinPanel] = useState<{ window: WindowOut | null; kind: "maintenance" | "freeze" } | null>(null);
   const [taskPanel, setTaskPanel] = useState<{ task: TaskOut | null; column: Column } | null>(null);
@@ -147,21 +152,46 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
 
   const refresh = () => client.invalidateQueries({ queryKey: ["calendar"] });
   const calendars = events.data?.calendars ?? [];
-  const visible = (events.data?.events ?? []).filter(e => !hidden.has(e.calendar));
+  const q = options.query.trim().toLowerCase();
+  const visible = (events.data?.events ?? []).filter(e => kept.events && !hidden.has(e.calendar) && !(options.hideDeclined && e.status) && (!q || e.title.toLowerCase().includes(q)));
+  const writable = Object.fromEntries(calendars.map(c => [c.key, c.writable && c.state === "ok"]));
   const colours = distinctColours(calendars);
   const names = Object.fromEntries(calendars.map(c => [c.key, c.name]));
   const toggle = (key: string) => setHidden(prev => { const n = new Set(prev); if (!n.delete(key)) n.add(key); keep("omnikrux.calendar.hidden", [...n]); return n; });
   const toggleKept = (k: keyof Kept) => setKept(prev => { const n = { ...prev, [k]: !prev[k] }; keep("omnikrux.calendar.kept", n); return n; });
   const overdue = (tasks.data?.tasks ?? []).filter(t => t.column !== "done" && t.due_date !== null && t.due_date < today).length;
 
+  // One write at a time: a second move would carry times the first has just changed.
+  const write = async (e: EventOut, scope: Scope, next: { start: string; end: string }, seen: { start: string; end: string }, back?: { start: string; end: string }) => {
+    if (writing.current) return;
+    writing.current = true;
+    const at = e.calendar.indexOf("/");
+    try {
+      await editEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), e.id, { title: e.title, all_day: e.all_day, start: next.start, end: next.end, description: e.description, repeat: null }, scope, seen);
+      setNotice({ text: back ? `Moved "${e.title}".` : `Put "${e.title}" back.`, undo: back ? () => void write(e, scope, back, next) : undefined });
+    } catch (err) {
+      // A conflict or any other refusal: nothing was written, so show what the calendar really has.
+      setNotice({ text: failure(err), tone: "bad" });
+    } finally {
+      writing.current = false;
+      void refresh();
+    }
+  };
+  const shift = (e: EventOut, days: number, minutes: number, resize: boolean, scope?: Scope) => {
+    if (writing.current) return;
+    if (e.series_id && !scope) return setPick({ event: e, days, minutes, resize });
+    const seen = { start: e.start, end: e.end };
+    void write(e, scope ?? "this", shiftedTimes(e, days, minutes, resize, zone), seen, seen);
+  };
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
   const data: ViewData = {
-    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.data ?? [], show: kept,
+    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.data ?? [], show: kept, query: options.query, writable, onShift: (e, days, minutes, resize) => shift(e, days, minutes, resize),
     onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: (day, time) => setPanel({ event: null, slot: { day, time } }),
   };
   const anyPanel = panel !== null || winPanel !== null || taskPanel !== null;
-  const latest = useRef({ step, setView, setAnchor, today, anyPanel, tab });
-  latest.current = { step, setView, setAnchor, today, anyPanel, tab };
+  const newSlot = () => nextSlot(now, zone);
+  const latest = useRef({ step, setView, setAnchor, today, anyPanel, tab, newSlot });
+  latest.current = { step, setView, setAnchor, today, anyPanel, tab, newSlot };
   // Calendar's own keys: w m d a for the views, t today, p and n for previous and next, c for a new event.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -174,7 +204,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       else if (e.key === "t") c.setAnchor(c.today);
       else if (e.key === "p") c.step(-1);
       else if (e.key === "n") c.step(1);
-      else if (e.key === "c") setPanel({ event: null });
+      else if (e.key === "c") setPanel({ event: null, slot: c.newSlot() });
       else return;
       e.preventDefault();
     };
@@ -195,14 +225,14 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
           ))}
         </div>
         <span className={styles.sp} />
-        {tab === "Calendar" && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => setPanel({ event: null })}>New event</button>}
+        {tab === "Calendar" && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => setPanel({ event: null, slot: newSlot() })}>New event</button>}
       </div>
       {tab === "Calendar" && (
         <div className={styles.body}>
           <aside className={styles.side} data-open={sideOpen} aria-label="Calendars and dates">
             <button type="button" className={`${styles.btn} ${styles.sideToggle}`} onClick={() => { setSideOpen(false); document.querySelector<HTMLElement>(`.${styles.sideToggle}[aria-expanded]`)?.focus(); }}>Close calendars</button>
             <MiniMonth anchor={anchor} today={today} onPick={(day, keyboard) => { setAnchor(day); if (!keyboard) setSideOpen(false); }} />
-            <CalendarList loading={events.isPending} colours={colours} calendars={calendars} hidden={hidden} now={now} kept={kept} onToggle={toggle} onKept={toggleKept} onOpenSettings={settings} />
+            <CalendarList loading={events.isPending} colours={colours} calendars={calendars} hidden={hidden} now={now} kept={kept} options={options} onToggle={toggle} onKept={toggleKept} onOptions={setOptions} onOpenSettings={settings} />
           </aside>
           <div className={`${styles.main} ${view === "day" ? styles.mainScroll : ""}`}>
             <div className={styles.alerts}>
@@ -262,6 +292,21 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
           <RotaAndWindows rota={data.rota} windows={allWindows.data ?? []} today={today} now={now} zone={zone} onWindow={w => setWinPanel({ window: w, kind: w.kind })} onNewWindow={kind => setWinPanel({ window: null, kind })} onChanged={() => void refresh()} />
         </div>
       )}
+      {pick && (
+        <div className={styles.notice} role="alertdialog" aria-label="Which events?">
+          <span>Move only this event, or all events in the series?</span>
+          <button type="button" className={styles.btn} onClick={() => { const p = pick; setPick(null); shift(p.event, p.days, p.minutes, p.resize, "this"); }}>This event</button>
+          <button type="button" className={styles.btn} onClick={() => { const p = pick; setPick(null); shift(p.event, p.days, p.minutes, p.resize, "all"); }}>All events</button>
+          <button type="button" className={styles.btn} autoFocus onClick={() => setPick(null)}>Cancel</button>
+        </div>
+      )}
+      {notice && !pick && (
+        <div className={styles.notice} role={notice.tone === "bad" ? "alert" : "status"} data-tone={notice.tone}>
+          <span>{notice.text}</span>
+          {notice.undo && <button type="button" className={styles.btn} onClick={() => { const u = notice.undo; setNotice(null); u?.(); }}>Undo</button>}
+          <button type="button" className={styles.btn} onClick={() => setNotice(null)}>Dismiss</button>
+        </div>
+      )}
       {panel && <EventPanel key={panel.event?.key ?? "new"} calendars={calendars} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onClose={() => setPanel(null)} onChanged={() => void refresh()} />}
       {winPanel && (
         <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} kind={winPanel.kind} day={today} zone={zone} rota={data.rota} tasks={data.tasks} channels={channels.data}
@@ -269,7 +314,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       )}
       {taskPanel && (
         <TaskPanel key={taskPanel.task?.id ?? `new-${taskPanel.column}`} task={taskPanel.task} column={taskPanel.column} labels={tasks.data?.labels ?? []} channels={channels.data}
-          checklists={checklists.data ?? []} zone={zone} onOpenSettings={onOpenSettings} onClose={() => { if (parseCalendarHash(window.location.hash)) window.history.replaceState(null, "", "#/calendar"); setTaskPanel(null); }} onChanged={() => void refresh()} />
+          checklists={checklists.data ?? []} zone={zone} today={today} onOpenSettings={onOpenSettings} onClose={() => { if (parseCalendarHash(window.location.hash)) window.history.replaceState(null, "", "#/calendar"); setTaskPanel(null); }} onChanged={() => void refresh()} />
       )}
     </section>
   );

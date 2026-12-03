@@ -5,7 +5,7 @@ import type { ChannelsOut, ChecklistOut, Column, ReminderIn, TaskOut } from "../
 import styles from "../Calendar.module.css";
 import { fromZoned } from "../time";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
-import ReminderPicker, { defaultReminder, reminderIn as asIn, reminderProblem } from "./ReminderPicker";
+import ReminderPicker, { reminderIn as asIn, reminderProblem } from "./ReminderPicker";
 import { COLUMNS } from "./Board";
 
 const sameReminder = (a: ReminderIn | null, b: ReminderIn | null) => JSON.stringify(a) === JSON.stringify(b);
@@ -19,20 +19,23 @@ interface Props {
   channels: ChannelsOut | undefined;
   checklists: ChecklistOut[];
   zone: string;
+  /** A new task is due today unless the person changes it. */
+  today: string;
   onOpenSettings(section: "channels"): void;
   onClose(): void;
   onChanged(): void;
 }
 
-export default function TaskPanel({ task, column, labels, channels, checklists, zone, onOpenSettings, onClose, onChanged }: Props) {
+export default function TaskPanel({ task, column, labels, channels, checklists, zone, today, onOpenSettings, onClose, onChanged }: Props) {
   const [id, setId] = useState(task?.id ?? null);
   const [title, setTitle] = useState(task?.title ?? "");
   const [col, setCol] = useState<Column>(task?.column ?? column);
-  const [due, setDue] = useState(task?.due_date ?? "");
+  const [due, setDue] = useState(task ? task.due_date ?? "" : today);
   const [label, setLabel] = useState(task?.label ?? "");
   const [notes, setNotes] = useState(task?.notes ?? "");
   const [steps, setSteps] = useState(task?.steps ?? []);
-  const initial = task ? asIn(task.reminder) : defaultReminder(channels);
+  // Reminders start off; the person turns one on.
+  const initial = task ? asIn(task.reminder) : null;
   const [reminder, setReminderValue] = useState<ReminderIn | null>(initial);
   const [touched, setTouched] = useState(false);
   // Counting back from a due date needs a due date; without one only a fixed time or no reminder makes sense.
