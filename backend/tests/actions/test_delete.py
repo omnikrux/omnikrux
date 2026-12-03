@@ -242,6 +242,8 @@ async def test_delete_plan_lists_every_cascade(env):
         "Delete Node worker on dev-a.",
         "Its 2 pods are removed once the node is gone.",
     ]
+    counted = [q for m, p, q in fake.requests if (m, p) == ("GET", "/api/v1/pods")]
+    assert counted and all(q.get("limit") == "1" for q in counted)  # counted, never listed whole
 
 
 async def test_delete_refuses_a_kind_without_the_delete_verb(env):

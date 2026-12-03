@@ -7,6 +7,7 @@ gone). The apply is the same PUT, carrying that `resourceVersion`: if the object
 the API server refuses with a 409 and the user reads the conflict copy. Secrets are never edited:
 their YAML reaches the browser masked."""
 
+import asyncio
 import copy
 
 import yaml
@@ -33,6 +34,8 @@ IDENTITY = (
 )
 NOTHING_CHANGES = "Nothing changes: the edited YAML matches the cluster."
 NOT_TEXT = "Send the edited YAML as text."
+MAX_YAML_BYTES = 2 * 1024 * 1024
+TOO_LARGE = "The edited YAML is over 2 MB, too large to review here. Use kubectl to change it."
 UNREADABLE = "The edited YAML can't be read: {problem}. Fix it and review again."
 NOT_ONE_OBJECT = "The edited YAML must hold one object, a mapping such as the YAML tab shows."
 NO_VERSION = (
@@ -97,7 +100,14 @@ class EditAction:
             raise ActionError(422, SECRET_EDIT)
         if "update" not in spec.verbs:
             raise ActionError(422, NOT_UPDATABLE.format(kind=spec.kind))
-        body = _parse(params.get("yaml"))
+        text = params.get("yaml")
+        if (
+            isinstance(text, str)
+            and len(text) > MAX_YAML_BYTES // 2
+            and (len(text.encode()) > MAX_YAML_BYTES)
+        ):
+            raise ActionError(413, TOO_LARGE)
+        body = await asyncio.to_thread(_parse, text)  # a large document takes seconds
         metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
         if (
             body.get("kind") != spec.kind

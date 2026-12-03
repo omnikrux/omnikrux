@@ -10,6 +10,7 @@ import base64
 import binascii
 import copy
 import difflib
+import re
 from typing import Any
 
 import yaml
@@ -22,6 +23,9 @@ DIFF_LIMIT = 64 * 1024  # bytes of unified diff kept in a plan or an audit recor
 DIFF_CUT = "… (diff cut at 64 KB)"
 # Set by the API server, so not part of what a user reviews or edits.
 SERVER_FIELDS = ("managedFields", "resourceVersion", "generation", "uid", "creationTimestamp")
+DIFF_INPUT_LIMIT = 2 * 1024 * 1024  # bytes: past this on either side no diff is built
+TOO_LARGE_TO_DIFF = "(too large to diff here: use kubectl diff)"
+SECRET_ENV_NAME = re.compile(r"PASS|TOKEN|SECRET|KEY|CRED|PWD|AUTH", re.IGNORECASE)
 
 
 def is_secret_resource(spec: KindSpec) -> bool:
@@ -84,9 +88,49 @@ def to_yaml(obj: dict, *, secret: bool = False) -> str:
     return dump_yaml(out, secret=secret)
 
 
+def _secret_envs(node: Any, path: tuple = ()) -> list[tuple[tuple, dict]]:
+    """Every `env` entry with a secret-looking name and a literal value, with its place."""
+    found: list[tuple[tuple, dict]] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "env" and isinstance(value, list):
+                for entry in value:
+                    if (
+                        isinstance(entry, dict)
+                        and isinstance(entry.get("name"), str)
+                        and isinstance(entry.get("value"), str)
+                        and SECRET_ENV_NAME.search(entry["name"])
+                    ):
+                        found.append(((*path, key, entry["name"]), entry))
+            found.extend(_secret_envs(value, (*path, key)))
+    elif isinstance(node, list):
+        for i, item in enumerate(node):
+            found.extend(_secret_envs(item, (*path, i)))
+    return found
+
+
+def mask_env_values(before: dict | None, after: dict | None) -> tuple[dict | None, dict | None]:
+    """Copies for the audit trail: literal `env[].value`s with secret-looking names (PASSWORD,
+    TOKEN, SECRET, KEY ...) replaced by their size. A value that differs between the two sides
+    says `changed`, so the diff still marks the line."""
+    before, after = copy.deepcopy(before), copy.deepcopy(after)
+    old = {path: entry["value"] for path, entry in _secret_envs(before)}
+    new = {path: entry["value"] for path, entry in _secret_envs(after)}
+    for side, other, word in ((before, new, "old"), (after, old, "new")):
+        for path, entry in _secret_envs(side):
+            changed = path in other and other[path] != entry["value"]
+            entry["value"] = MASK.format(n=len(entry["value"].encode())).replace(
+                ")", f", {word} value)" if changed else ")"
+            )
+    return before, after
+
+
 def diff_text(before: str, after: str) -> str:
     """A unified diff, cut at a line boundary once it passes 64 KB. Build both sides with
-    `to_yaml`/`dump_yaml`, so a Secret's values never reach it."""
+    `to_yaml`/`dump_yaml`, so a Secret's values never reach it. Too large an input (the diff
+    can take minutes) gets a note instead."""
+    if len(before) + len(after) > DIFF_INPUT_LIMIT:
+        return TOO_LARGE_TO_DIFF
     text = "".join(
         difflib.unified_diff(
             before.splitlines(keepends=True),

@@ -215,6 +215,9 @@ def _seg(value: str) -> str:
     return quote(value, safe="")
 
 
+FINISH_RETRY_SECONDS = (0.5, 2.0)  # waits between the tries to finish an audit record
+
+
 class RemoteAudit:
     """`AuditLog`'s writing half, through the hub: "no audit, no change" still holds, so a hub
     that can't be reached refuses the change (`AuditUnavailable`)."""
@@ -241,21 +244,28 @@ class RemoteAudit:
         return await self._begin({"by": self._app_id, "scope": "app", **asdict(entry)})
 
     async def finish(self, record_id: int, outcome: Outcome, message: str | None = None) -> bool:
-        try:
-            answer = await self._hub.call(
-                "POST",
-                f"/internal/audit/{record_id}/finish",
-                {"outcome": outcome, "message": message},
-            )
-            return bool(answer["finished"])
-        except Exception as exc:  # noqa: BLE001 (the change already happened; say so in the log)
-            log.warning(
-                "Could not finish audit record %s as %s (%s)",
-                record_id,
-                outcome,
-                type(exc).__name__,
-            )
-            return False
+        """A hub that restarts for a few seconds must not leave a change recorded as `started`
+        for ever, so a failed call is tried again after a short wait."""
+        for attempt, wait in enumerate((*FINISH_RETRY_SECONDS, None)):
+            try:
+                answer = await self._hub.call(
+                    "POST",
+                    f"/internal/audit/{record_id}/finish",
+                    {"outcome": outcome, "message": message},
+                )
+                return bool(answer["finished"])
+            except Exception as exc:  # noqa: BLE001 (the change already happened; say so in the log)
+                log.warning(
+                    "Could not finish audit record %s as %s (%s, attempt %d)",
+                    record_id,
+                    outcome,
+                    type(exc).__name__,
+                    attempt + 1,
+                )
+                if wait is None:
+                    return False
+                await asyncio.sleep(wait)
+        return False
 
     async def finish_open(self, **fields: Any) -> bool:
         try:

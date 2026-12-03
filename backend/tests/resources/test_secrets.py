@@ -332,3 +332,42 @@ async def test_helm_release_row_identity_opens_its_describe_and_yaml(env, fake_a
         params={"namespace": row.namespace},
     )
     assert (r.json()["kind"], r.json()["name"]) == ("HelmRelease", "sh.helm.release.v1.web.v3")
+
+
+def test_diff_text_over_the_input_cap_returns_a_note_quickly():
+    from omnikrux.resources.yaml_out import DIFF_INPUT_LIMIT, TOO_LARGE_TO_DIFF, diff_text
+
+    big = "a: b\n" * (DIFF_INPUT_LIMIT // 5)
+    assert diff_text(big, big + "c: d\n") == TOO_LARGE_TO_DIFF
+
+
+def test_mask_env_values_hides_secret_names_and_marks_changes():
+    from omnikrux.resources.yaml_out import mask_env_values
+
+    def deploy(password):
+        return {
+            "spec": {
+                "template": {
+                    "spec": {
+                        "containers": [
+                            {
+                                "env": [
+                                    {"name": "API_TOKEN", "value": password},
+                                    {"name": "MODE", "value": "fast"},
+                                    {"name": "DB_KEY", "valueFrom": {"secretKeyRef": {}}},
+                                ]
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+
+    before, after = mask_env_values(deploy("abc"), deploy("abcd"))
+    env = before["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert env[0]["value"] == "•••••• (3 bytes, old value)" and env[1]["value"] == "fast"
+    assert after["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"].endswith(
+        "(4 bytes, new value)"
+    )
+    same_before, same_after = mask_env_values(deploy("abc"), deploy("abc"))
+    assert same_before == same_after  # unchanged value: no marker, no diff line
