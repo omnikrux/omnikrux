@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 
 import aiohttp
 from fastapi import APIRouter, FastAPI, Request, Response
+from sqlalchemy import select
 
 from omnikrux.appkit import (
     AppIdentity,
@@ -22,7 +23,8 @@ from omnikrux.appkit import (
 from omnikrux.calendar import invites, notes, reminders
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.events import EventsService
-from omnikrux.calendar.providers import Endpoints
+from omnikrux.calendar.models import Note, Reminder
+from omnikrux.calendar.providers import Endpoints, ProviderError
 from omnikrux.calendar.reminders import Scheduler
 from omnikrux.calendar.router import router as calendar_router
 from omnikrux.config import Settings, load_settings
@@ -34,6 +36,8 @@ NEEDS_HUB = "0.2.0"
 PREFIXES = ["/api/calendar"]
 NEEDS = ["calendar"]
 
+HUB_RETRY_SECONDS = 10.0
+
 internal = APIRouter(prefix="/internal")
 
 
@@ -41,7 +45,11 @@ internal = APIRouter(prefix="/internal")
 async def forget(account_id: str, request: Request) -> Response:
     """The hub removed an account: drop what Calendar kept for it. Not audited (the hub audits
     the removal); each part that removed something says so in `calendar_dropped`."""
-    state = request.app.state
+    await forget_account(request.app.state, account_id)
+    return Response(status_code=204)
+
+
+async def forget_account(state, account_id: str) -> None:
     state.accounts.forget(account_id)
     state.events.forget(account_id)
     await invites.forget(state, account_id)
@@ -49,7 +57,34 @@ async def forget(account_id: str, request: Request) -> Response:
         await notes.forget(session, account_id)
         await reminders.forget(session, account_id)
         await session.commit()
-    return Response(status_code=204)
+
+
+async def held_accounts(state) -> set[str]:
+    """Every account Calendar keeps something for: event notes and reminders (keyed
+    `<account>/<event>`) and the invite calendar."""
+    async with state.sessionmaker() as session:
+        held = {
+            key.split("/", 1)[0]
+            for table in (Note, Reminder)
+            for key in await session.scalars(
+                select(table.target_key).where(table.target_kind == "event")
+            )
+        }
+        found = await invites.chosen(session)
+    return held | ({found["account_id"]} if found else set())
+
+
+async def forget_removed(state, held: set[str]) -> None:
+    """The hub asks once to forget a removed account; an app that was away then catches up
+    here at start. Nothing is dropped until the hub answers."""
+    while True:
+        try:
+            listed = {account["id"] for account in await state.accounts.list()}
+            break
+        except ProviderError:
+            await asyncio.sleep(HUB_RETRY_SECONDS)
+    for account_id in held - listed:
+        await forget_account(state, account_id)
 
 
 def create_app(
@@ -80,14 +115,18 @@ def create_app(
         state.events = EventsService(state.accounts, http, endpoints, lambda: state.clock())
         state.scheduler = Scheduler(state)
         runner = asyncio.create_task(state.scheduler.run()) if scheduler else None
+        held = await held_accounts(state)
+        catch_up = None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
+                catch_up = asyncio.create_task(forget_removed(state, held))
                 yield
         finally:
-            if runner is not None:
-                runner.cancel()
-                with suppress(asyncio.CancelledError):
-                    await runner
+            for task in (runner, catch_up):
+                if task is not None:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
             await state.events.close()
             await http.close()
             await hub_client.close()

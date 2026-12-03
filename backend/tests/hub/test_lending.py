@@ -259,3 +259,14 @@ def test_account_removed_during_a_refresh_leaves_no_cached_token(hub, monkeypatc
     error = hub.run(scenario())
     assert error.status == 404
     assert account not in service._tokens and account not in service._locks
+
+
+def test_an_app_not_registered_yet_gets_no_account_list(hub):
+    """An empty list would tell a starting app to forget every account it holds (CA-158)."""
+    _oauth_account(hub, "google", needs=["calendar"])
+    answer = hub.internal("GET", "/internal/accounts?app=calendar", app="calendar")
+    assert answer.status_code == 409
+    assert answer.json()["detail"]["code"] == "app_not_registered"
+    hub.register("calendar", ["calendar"])
+    listed = hub.internal("GET", "/internal/accounts?app=calendar", app="calendar")
+    assert len(listed.json()["accounts"]) == 1

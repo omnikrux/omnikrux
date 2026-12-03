@@ -665,7 +665,13 @@ def _as_caller(request: Request, app: str | None) -> str:
 async def internal_accounts(
     request: Request, app: Annotated[str | None, Query(pattern=r"^[a-z][a-z0-9-]{0,31}$")] = None
 ) -> dict[str, Any]:
-    return {"accounts": await _service(request).accounts_for(_as_caller(request, app))}
+    service = _service(request)
+    app_id = _as_caller(request, app)
+    if service.directory.get(app_id) is None:
+        # Its needs are unknown, so the list would be empty, and a starting app drops every
+        # account the hub no longer lists.
+        raise fail(409, "app_not_registered", "This app hasn't registered with the hub yet.")
+    return {"accounts": await service.accounts_for(app_id)}
 
 
 class LendIn(BaseModel):

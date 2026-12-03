@@ -21,6 +21,7 @@ from omnikrux.appkit import (
 )
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import EMAIL_CHAIN, init_db, make_engine, make_sessionmaker
+from omnikrux.email import cache
 from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.providers import DEFAULT_ENDPOINTS, Endpoints, ProviderError
 from omnikrux.email.router import router as email_router
@@ -31,6 +32,8 @@ NEEDS_HUB = "0.2.0"
 PREFIXES = ["/api/email"]
 NEEDS = ["mail.read", "mail.send", "calendar"]
 
+HUB_RETRY_SECONDS = 10.0
+
 internal = APIRouter(prefix="/internal")
 
 
@@ -40,11 +43,27 @@ def utcnow() -> datetime:
 
 @internal.post("/accounts/{account_id}/forget", status_code=204)
 async def forget(account_id: str, request: Request) -> Response:
-    state = request.app.state
+    await forget_account(request.app.state, account_id)
+    return Response(status_code=204)
+
+
+async def forget_account(state, account_id: str) -> None:
     state.accounts.drop(account_id)
     for part in state.forgetters:
         await part(account_id)
-    return Response(status_code=204)
+
+
+async def forget_removed(state, held: set[str]) -> None:
+    """The hub asks once to forget a removed account; an app that was away then catches up
+    here at start. Nothing is dropped until the hub answers."""
+    while True:
+        try:
+            listed = {account["id"] for account in await state.accounts.list()}
+            break
+        except AccountProblem:
+            await asyncio.sleep(HUB_RETRY_SECONDS)
+    for account_id in held - listed:
+        await forget_account(state, account_id)
 
 
 def failure(status: int, code: str, message: str) -> JSONResponse:
@@ -107,10 +126,15 @@ def create_app(
 
         # the jobs are counted before the sync forgets (and deletes) them
         app.state.forgetters = [forget_jobs, app.state.sync.forget]
+        async with app.state.sessionmaker() as session:
+            held = await cache.account_ids(session)
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 await app.state.sync.start()
                 await app.state.jobs.start()
+                catch_up = asyncio.create_task(forget_removed(app.state, held))
+                app.state.background.add(catch_up)
+                catch_up.add_done_callback(app.state.background.discard)
                 yield
         finally:
             await app.state.jobs.close()
