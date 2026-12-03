@@ -21,17 +21,38 @@ function Server({ label, value, onChange }: { label: string; value: Endpoint; on
   </div>;
 }
 
+/** A small "?" beside a field: a plain-words explanation, closed until asked for. */
+function Help({ topic, children }: { topic: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <div className={s.helped}>
+    {children}
+    <button type="button" className={s.help} aria-label={`Help: ${topic}`} aria-expanded={open} onClick={() => setOpen(o => !o)}>?</button>
+    {open && <p className={s.helptext} role="note">{HELP[topic]}</p>}
+  </div>;
+}
+const HELP: Record<string, string> = {
+  "email address": "Your full email address, like you@icloud.com. OmniKrux uses it to pick the provider and to name the account.",
+  "user name": "The name you sign in to the mail server with. Most providers use your email address, so you can leave this empty.",
+  "app password": "A code the provider makes only for OmniKrux. It is not your normal password. Create it with the button above and paste it here.",
+  "bridge password": "The password Proton Mail Bridge made for mail programs. It is not your Proton password. Find it in Bridge under Mailbox details.",
+  "receiving server": "The server OmniKrux reads your mail from (IMAP). Your provider's help page lists its name and port.",
+  "sending server": "The server OmniKrux sends your mail through (SMTP). Your provider's help page lists its name and port.",
+  "calendar address": "The CalDAV address of your calendar. Your provider's help page lists it.",
+};
+
 /** The note at the top of a provider's form: what to do first, a button to the provider's own page, and a link to copy for a phone. */
 function Guide({ provider }: { provider: MailProvider }) {
   const [copied, setCopied] = useState(false);
   async function copy() { try { await navigator.clipboard.writeText(provider.guide.link); setCopied(true); } catch { /* the link is also shown as a real link */ } }
   return <aside className={s.status} aria-label={`${provider.name} guide`}>
     <p><b>{provider.guide.title}</b></p>
+    <p className={s.sm}>{provider.guide.why}</p>
     <ol>{provider.guide.steps.map(t => <li key={t}>{t}</li>)}</ol>
     <div className={s.foot}>
-      <a className={s.btn} href={provider.guide.link} target="_blank" rel="noreferrer">Create app password</a>
+      <a className={s.btn} href={provider.guide.link} target="_blank" rel="noreferrer">{provider.bridge ? "Get Proton Mail Bridge" : "Create app password"}</a>
       <button type="button" className={s.btn} onClick={() => void copy()}>{copied ? "Copied" : "Copy link"}</button>
     </div>
+    <p className={s.sm}>{provider.guide.revoke.text} <a href={provider.guide.revoke.link} target="_blank" rel="noreferrer">Open the page</a></p>
     <ul>{provider.guide.limits.map(t => <li key={t} className={s.sm}>{t}</li>)}</ul>
   </aside>;
 }
@@ -108,15 +129,15 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
   return <form className={s.form} onSubmit={submit} onChange={changed}>
     {named && <Guide provider={provider} />}
     {error && <p className={s.err} role="alert">{error}</p>}
-    <label className={s.field}>Email address<input type="email" required value={address} placeholder={provider?.example} onChange={e => setAddress(e.target.value)} autoComplete="off" /><small>Your full email address goes here.</small></label>
+    <Help topic="email address"><label className={s.field}>Email address<input type="email" required value={address} placeholder={provider?.example} onChange={e => setAddress(e.target.value)} autoComplete="off" /></label></Help>
     <label className={s.field}>Account name (optional)<input value={name} maxLength={60} onChange={e => setName(e.target.value)} /></label>
     {mode === "imap" && (!named || bridge) && <>
-      <Server label="IMAP" value={imap} onChange={moved(setImap)} />
-      <Server label="SMTP" value={smtp} onChange={moved(setSmtp)} />
+      <Help topic="receiving server"><Server label="IMAP" value={imap} onChange={moved(setImap)} /></Help>
+      <Help topic="sending server"><Server label="SMTP" value={smtp} onChange={moved(setSmtp)} /></Help>
     </>}
-    {mode === "caldav" && <label className={s.field}>CalDAV URL<input className={s.mono} type="url" required value={url} placeholder="https://cloud.example.org/remote.php/dav" onChange={e => setUrl(e.target.value)} /></label>}
-    {!named && <label className={s.field}>User name<input value={username} placeholder={address} onChange={e => setUsername(e.target.value)} autoComplete="off" /><small>Leave empty to use the email address.</small></label>}
-    <label className={s.field}>{bridge ? "Bridge password" : "App password"}<input type="password" required value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" placeholder={prefill ? "Enter the password again" : undefined} /></label>
+    {mode === "caldav" && <Help topic="calendar address"><label className={s.field}>CalDAV URL<input className={s.mono} type="url" required value={url} placeholder="https://caldav.example.org/dav/" onChange={e => setUrl(e.target.value)} /></label></Help>}
+    {!named && <Help topic="user name"><label className={s.field}>User name<input value={username} placeholder={address} onChange={e => setUsername(e.target.value)} autoComplete="off" /><small>Leave empty to use the email address.</small></label></Help>}
+    <Help topic={bridge ? "bridge password" : "app password"}><label className={s.field}>{bridge ? "Bridge password" : "App password"}<input type="password" required value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" placeholder={prefill ? "Enter the password again" : undefined} /></label></Help>
     {bridge && <div className={s.status}>
       <p><b>Bridge's certificate</b></p>
       {print ? <>

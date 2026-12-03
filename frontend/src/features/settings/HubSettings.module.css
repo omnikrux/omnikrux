@@ -75,3 +75,10 @@
 .table .acts { display: flex; justify-content: flex-end; gap: 6px; }
 .table input[type="radio"] { accent-color: var(--focus); }
 
+.helped { position: relative; }
+.help { position: absolute; top: 0; right: 0; width: 20px; height: 20px; padding: 0; border: 1px solid var(--rule); border-radius: 50%; background: none; color: var(--ink-2); font-size: 11px; line-height: 1; cursor: pointer; }
+.help:hover { color: var(--ink); }
+.help:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.helptext { margin: 4px 0 0; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surf); color: var(--ink-2); font-size: 12px; line-height: 1.45; }
+.radios { display: grid; gap: 8px; margin: 0 0 14px; padding: 0; border: 0; }
+.radios label { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.45; }

@@ -7,10 +7,11 @@ import c from "../dock/ConfirmDialog.module.css";
 import { formatAgo } from "../territories/model";
 import {
   getAccounts, getMxHosts, getOauthClients, HubError, oauthStart, reconnectAccount, removeAccount, renameAccount, words,
-  type Account, type AccountProvider, type AppRef, type OauthClient, type Provider,
+  type Account, type AccountProvider, type AppRef, type NextcloudStart, type OauthClient, type Provider,
 } from "./api/hubAccounts";
 import { Drawer } from "./Drawer";
 import { domainOf, guessByDomain, guessByMx, PROVIDERS, type Guess, type MailProvider } from "./mailProviders";
+import { NextcloudSignIn } from "./NextcloudSignIn";
 import { PasswordAccountForm } from "./PasswordAccountForm";
 import { isSet, ProviderGuide } from "./ProviderGuide";
 import settings from "./SettingsView.module.css";
@@ -23,6 +24,7 @@ const KIND: Record<AccountProvider, { name: string; letter: string }> = {
   microsoft: { name: "Microsoft 365", letter: "M" }, google: { name: "Google", letter: "G" },
   imap: { name: "IMAP and SMTP", letter: "@" }, caldav: { name: "CalDAV", letter: "C" },
 };
+const HOW = { microsoft: "Signed in with Microsoft", google: "Signed in with Google", nextcloud: "Signed in with Nextcloud", password: "App password" } as const;
 const STATE = { connected: ["Connected", s.ok], sign_in_expired: ["Sign-in expired", s.warn], unreachable: ["Could not reach server", s.bad] } as const;
 const ERRORS: Record<string, string> = {
   access_denied: "Sign-in was cancelled. Nothing was connected.",
@@ -36,7 +38,7 @@ const ERRORS: Record<string, string> = {
 export const returnError = (code: string) => ERRORS[code] ?? "Sign-in did not finish. Nothing was connected.";
 const apps = (list: AppRef[]) => list.map(a => a.title).join(" and ");
 
-type Panel = { kind: "picker" } | { kind: "guide"; provider: Provider; notice?: string } | { kind: "password"; mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string };
+type Panel = { kind: "picker" } | { kind: "nextcloud"; again?: NextcloudStart } | { kind: "guide"; provider: Provider; notice?: string } | { kind: "password"; mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string };
 
 function RemoveDialog({ account, onClose, onRemoved }: { account: Account; onClose: () => void; onRemoved: (r: { forgotten_by: AppRef[]; unanswered: AppRef[] }) => void }) {
   const id = useId();
@@ -69,7 +71,7 @@ function Card({ account, now, onSignIn, onEdit, onRemove, onRenamed, focus }: {
   const kind = KIND[account.provider];
   const [stateText, tone] = STATE[account.state];
   const email = account.needs.some(n => n.startsWith("mail")), calendar = account.needs.includes("calendar");
-  const password = account.provider === "imap" || account.provider === "caldav";
+  const password = (account.provider === "imap" || account.provider === "caldav") && account.signin !== "nextcloud";
 
   async function rename(e: React.FormEvent) {
     e.preventDefault();
@@ -84,7 +86,7 @@ function Card({ account, now, onSignIn, onEdit, onRemove, onRenamed, focus }: {
       {email && <span className={s.chip}>Email</span>}{calendar && <span className={s.chip}>Calendar</span>}
       <span className={`${s.chip} ${tone}`}>{stateText}</span>
     </div>
-    <span className={s.sm}>{kind.name}. {account.used_by.length ? `Used by ${apps(account.used_by)}.` : "No app uses it yet."} {account.last_used_at ? `Last used ${formatAgo(account.last_used_at, now)}.` : ""}</span>
+    <span className={s.sm}>{kind.name}. {HOW[account.signin] ?? HOW.password}. {account.used_by.length ? `Used by ${apps(account.used_by)}.` : "No app uses it yet."} {account.last_used_at ? `Last used ${formatAgo(account.last_used_at, now)}.` : ""}</span>
     {account.last_error && account.state !== "connected" && <p className={s.err}>{account.last_error}</p>}
     {account.missing.map(m => <p key={m.id} className={s.note}>{m.title} cannot use this account yet. Sign in again to allow it.</p>)}
     {renaming && <form className={s.inline} onSubmit={rename}>
@@ -94,7 +96,7 @@ function Card({ account, now, onSignIn, onEdit, onRemove, onRenamed, focus }: {
     </form>}
     {error && <p className={s.err} role="alert">{error}</p>}
     <div className={s.foot}>
-      {(account.state === "sign_in_expired" || account.missing.length > 0) && <button type="button" className={s.primary} onClick={onSignIn}>Sign in again</button>}
+      {(account.state === "sign_in_expired" || account.missing.length > 0 || account.signin === "nextcloud") && <button type="button" className={s.primary} onClick={onSignIn}>Sign in again</button>}
       {password && <button type="button" className={s.btn} onClick={onEdit}>Edit connection</button>}
       <button type="button" className={s.btn} onClick={() => setRenaming(true)}>Rename</button>
       <button type="button" className={s.btn} aria-label={`Remove ${account.address}`} onClick={onRemove}>Remove</button>
@@ -158,7 +160,11 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
   }
   async function reconnect(a: Account) {
     setProblem(null);
-    try { leave.to((await reconnectAccount(a.id)).authorize_url); } catch (err) {
+    try {
+      const r = await reconnectAccount(a.id);
+      if (r.sign_in_id && r.login_url) return setPanel({ kind: "nextcloud", again: { sign_in_id: r.sign_in_id, login_url: r.login_url } });
+      leave.to(r.authorize_url!);
+    } catch (err) {
       if (err instanceof HubError && err.code === "use_password_form") setPanel({ kind: "password", mode: a.provider === "caldav" ? "caldav" : "imap", prefill: a });
       else setProblem(words(err));
     }
@@ -197,16 +203,21 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
             <span className={s.avatar} aria-hidden="true">{KIND[p].letter}</span><span><b>{t}</b><small>{d}{clientFor(p) && !isSet(clientFor(p)!) ? " Setup needed." : ""}</small></span></button>)}
         {PROVIDERS.map(p => <button key={p.id} type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "imap", provider: p })}>
           <span className={s.avatar} aria-hidden="true">{p.letter}</span><span><b>{p.name}</b><small>{p.caldav ? "Email and Calendar." : "Email only."} {p.bridge ? "Through Proton Mail Bridge." : "Uses an app password."}</small></span></button>)}
+        <button type="button" className={s.tile} onClick={() => show({ kind: "nextcloud" })}>
+          <span className={s.avatar} aria-hidden="true">N</span><span><b>Nextcloud</b><small>Calendar only. Signs in on your Nextcloud's own page, no password to copy.</small></span></button>
         <button type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "imap" })}>
           <span className={s.avatar} aria-hidden="true">@</span><span><b>Other (IMAP and SMTP)</b><small>Email only. Any server, with an app password.</small></span></button>
         <button type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "caldav" })}>
-          <span className={s.avatar} aria-hidden="true">C</span><span><b>Other calendar (CalDAV)</b><small>Calendar only. Nextcloud and others.</small></span></button>
+          <span className={s.avatar} aria-hidden="true">C</span><span><b>Other calendar (CalDAV)</b><small>Calendar only. Any CalDAV server, with an app password.</small></span></button>
       </div>
     </Drawer>}
     {panel?.kind === "guide" && <Drawer wide title={`Sign in with ${panel.provider === "google" ? "Google" : "Microsoft"}: setup`} onClose={() => setPanel(null)}>
       {guideClient ? <ProviderGuide key={panel.provider} client={guideClient} notice={panel.notice}
         onSaved={() => void client.invalidateQueries({ queryKey: ["hub", "oauth-clients"] })} onSignIn={() => void signIn(panel.provider)} />
         : <p className={s.err} role="alert">{oauth.isError ? words(oauth.error) : "Loading the setup guide…"}</p>}
+    </Drawer>}
+    {panel?.kind === "nextcloud" && <Drawer title="Nextcloud" hint="Calendar. Signs in on your Nextcloud's own page." onClose={() => setPanel(null)}>
+      <NextcloudSignIn key={panel.again?.sign_in_id ?? "new"} again={panel.again} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
     {panel?.kind === "password" && <Drawer title={panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
       <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} onSaved={() => void refresh()} onDone={() => { setPanel(null); void refresh(); }} />

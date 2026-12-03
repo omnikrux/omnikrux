@@ -190,3 +190,55 @@ it("a drawer takes focus on open, Escape closes it and focus returns to the butt
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(add);
 });
+
+it("the Google guide asks who will sign in and no choice leaves the app in Testing", async () => {
+  fakeHub(list([]));
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await screen.findByText(/No accounts yet/);
+  await user.click(screen.getByRole("button", { name: "Add an account" }));
+  await user.click(await screen.findByRole("button", { name: /Sign in with Google/ }));
+  const guide = within(await screen.findByRole("dialog", { name: /Google/ }));
+  expect(guide.getByText("Who will sign in?")).toBeTruthy();
+  const steps = () => guide.getByRole("list", { name: /setup steps/ }).textContent ?? "";
+  expect(steps()).toContain("Choose Personal");
+  await user.click(guide.getByRole("radio", { name: /Workspace/ }));
+  expect(steps()).toContain("Choose Internal");
+  await user.click(guide.getByRole("radio", { name: /Several/ }));
+  expect(steps()).toContain("Publish app");
+  for (const who of [/Only me/, /Workspace/, /Several/]) {
+    await user.click(guide.getByRole("radio", { name: who }));
+    expect(steps()).not.toMatch(/test user/i);
+  }
+});
+
+it("a gmail address goes to Sign in with Google, never to a password form", async () => {
+  const f = fakeHub({ ...list([]), "POST /accounts/oauth/start": { authorize_url: "https://accounts.google.example/auth" } });
+  const to = vi.spyOn(leave, "to").mockImplementation(() => {});
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await screen.findByText(/No accounts yet/);
+  await user.click(screen.getByRole("button", { name: "Add an account" }));
+  const start = within(await screen.findByRole("form", { name: "Start with your address" }));
+  await user.type(start.getByLabelText(/Email address/), "someone@gmail.com");
+  await user.click(start.getByRole("button", { name: "Continue" }));
+  expect(screen.queryByRole("dialog", { name: "IMAP and SMTP" })).toBeNull();
+  // No Google client is set up here, so Sign in with Google opens its setup guide.
+  expect(await screen.findByRole("dialog", { name: /Google/ })).toBeTruthy();
+  expect(calls(f, "POST /accounts/password")).toHaveLength(0);
+  expect(to).not.toHaveBeenCalled();
+});
+
+it("a provider form says why it needs an app password and links where to revoke it; fields have help", async () => {
+  fakeHub(list([]));
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await screen.findByText(/No accounts yet/);
+  await user.click(screen.getByRole("button", { name: "Add an account" }));
+  await user.click(await screen.findByRole("button", { name: /^Yahoo/ }));
+  const form = within(await screen.findByRole("dialog", { name: "Yahoo" }));
+  expect(form.getByText(/does not let self-hosted apps sign in with a token/i)).toBeTruthy();
+  expect(form.getByRole("link", { name: "Open the page" }).getAttribute("href")).toMatch(/^https:\/\//);
+  await user.click(form.getByRole("button", { name: "Help: app password" }));
+  expect(form.getByRole("note").textContent).toMatch(/not your normal password/i);
+});
