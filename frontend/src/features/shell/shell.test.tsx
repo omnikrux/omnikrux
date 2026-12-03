@@ -1120,7 +1120,7 @@ it("existing settings route shows global cloud sections and retains pinned kinds
   const browser = screen.getByRole("region", { name: "This browser" });
   expect(browser.id).toBe("this-browser");
   expect(within(browser).getByRole("alert").textContent).toContain("Your saved pinned kinds couldn't be read");
-  expect(screen.getByRole("heading", { name: "Encryption" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Security" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Clusters" })).toBeNull();
 });
 

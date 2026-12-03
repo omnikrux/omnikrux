@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { failure } from "../../api/http";
+import { HelpTip } from "../chrome/HelpTip";
 import { useNow } from "../../hooks/useNow";
 import { DialogShell } from "../dock/ConfirmDialog";
 import c from "../dock/ConfirmDialog.module.css";
@@ -13,9 +14,9 @@ import settings from "./SettingsView.module.css";
 const HubIcon = () => <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18M3 12h18" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>;
 
 const CHIP = {
-  running: { text: "Running", tone: a.ok },
-  not_responding: { text: "Not responding", tone: a.warn },
-  needs_newer_hub: { text: "Not loaded", tone: a.bad },
+  running: { text: "Running", tone: "okx-badge--success" },
+  not_responding: { text: "Not responding", tone: "okx-badge--warning" },
+  needs_newer_hub: { text: "Not loaded", tone: "okx-badge--danger" },
 } as const;
 
 function RemoveAppDialog({ app, onClose, focusAfterRemoval }: { app: HubApp; onClose: () => void; focusAfterRemoval: React.RefObject<HTMLElement | null> }) {
@@ -63,30 +64,25 @@ export function AppsSection() {
   const data = hub.data;
 
   return <section className={settings.section} id="apps" aria-labelledby="settings-apps-heading">
-    <h2 id="settings-apps-heading" ref={heading} tabIndex={-1}>Apps</h2>
-    <p className={settings.lede}>Each app runs in its own container next to the hub. The rail shows the apps the hub can reach.</p>
+    <div className={settings.sh}><h2 id="settings-apps-heading" ref={heading} tabIndex={-1}>Apps</h2><HelpTip label="About apps">Each app runs in its own container next to the hub. The rail shows the apps the hub can reach.</HelpTip></div>
     {hub.isPending && <p className={s.muted}>Loading apps…</p>}
     {hub.isError && <p className={s.warning} role="alert">{failure(hub.error)} <button type="button" onClick={() => void hub.refetch()}>Retry apps</button></p>}
     {data && <>
       <ul className={a.rows} aria-label="Hub and apps">
         <li className={a.row}>
-          <HubIcon />
+          <span className={a.top}><span className={a.icon}><HubIcon /></span><span className="okx-badge okx-badge--success">Running</span></span>
           <span className={a.name}>Hub</span>
           <span className={a.meta}><span className={a.mono}>hub-v{data.hub.version}</span><br />Shell, clusters, cloud accounts, audit</span>
-          <span className={`${a.chip} ${a.ok}`}>Running</span>
         </li>
         {data.apps.map(app => {
           const Icon = APPS.find(def => def.id === app.id)?.Icon;
           const chip = CHIP[app.state];
           return <li key={app.id} className={a.row}>
-            {Icon ? <Icon /> : <span />}
+            <span className={a.top}><span className={a.icon}>{Icon ? <Icon /> : null}</span><span className={`okx-badge ${chip.tone}`}>{chip.text}</span></span>
             <span className={a.name}>{app.title}</span>
             <span className={a.meta}><span className={a.mono}>{app.id}-v{app.version}</span><br />
               {app.state === "needs_newer_hub" ? `Needs hub ${app.needs_hub} or newer` : answerWords(app, now.getTime())}</span>
-            <span className={a.actions}>
-              <span className={`${a.chip} ${chip.tone}`}>{chip.text}</span>
-              {app.state === "not_responding" && <button type="button" aria-label={`Remove ${app.title} from the list`} onClick={() => setRemoving(app)}>Remove from list</button>}
-            </span>
+            {app.state === "not_responding" && <button type="button" aria-label={`Remove ${app.title} from the list`} onClick={() => setRemoving(app)}>Remove from list</button>}
             {app.state === "needs_newer_hub" && <span className={a.why}>This hub is {data.hub.version}. Update the hub image to load {app.title}; its data is safe in its own volume.</span>}
           </li>;
         })}

@@ -10,7 +10,8 @@ export function ThemeSection() {
   const [theme, setChoice] = useState(savedTheme);
   const choose = (id: ThemeChoice) => { setTheme(id); setChoice(id); };
   return <section id="look" aria-labelledby="look-heading" className={s.section}>
-    <h2><span id="look-heading">Look</span> <HelpTip label="About the theme">System follows your device. The choice is kept in this browser only.</HelpTip></h2>
+    <div className={s.sh}><h2 id="look-heading">Look</h2><HelpTip label="About the theme">System follows your device. The choice is kept in this browser only.</HelpTip></div>
+    <div className={s.group}><div className={s.line}><span className={s.lab}>Theme</span>
     <div className="okx-seg" role="radiogroup" aria-label="Theme">
       {CHOICES.map((c, i) => <button key={c.id} type="button" role="radio" aria-checked={theme === c.id} tabIndex={theme === c.id ? 0 : -1} onClick={() => choose(c.id)}
         onKeyDown={e => {
@@ -21,6 +22,6 @@ export function ThemeSection() {
           choose(CHOICES[j].id);
           (e.currentTarget.parentElement?.children[j] as HTMLElement | undefined)?.focus();
         }}>{c.label}</button>)}
-    </div>
+    </div></div></div>
   </section>;
 }
