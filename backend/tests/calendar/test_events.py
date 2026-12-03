@@ -1,3 +1,4 @@
+import asyncio
 import json
 import time
 from contextlib import AsyncExitStack
@@ -122,8 +123,11 @@ async def test_slow_provider_does_not_hold_the_others(cal_two):
 
 async def test_unreachable_keeps_last_good_with_its_time(cal_two):
     first = (await cal_two.client.get(RANGE)).json()
+    await cal_two.app.state.events.settled()
     cal_two.graph.down = True
     cal_two.app.state.clock = lambda: NOW + timedelta(seconds=200)
+    await cal_two.client.get(RANGE)  # served from memory, a sync starts
+    await cal_two.app.state.events.settled()
     again = (await cal_two.client.get(RANGE)).json()
     assert cal_of(again, "acc_m/cal1")["updated_at"] == cal_of(first, "acc_m/cal1")["updated_at"]
     assert cal_of(again, "acc_m/cal1")["message"] == "Could not reach Microsoft 365."
@@ -216,6 +220,7 @@ async def test_range_over_62_days_refused(cal_two):
 
 async def test_forget_drops_last_good(cal_two):
     await cal_two.client.get(RANGE)
+    await cal_two.app.state.events.settled()
     assert (await cal_two.client.post("/internal/accounts/acc_m/forget")).status_code == 204
     cal_two.graph.down = True
     body = (await cal_two.client.get(RANGE)).json()
@@ -247,3 +252,70 @@ async def test_declined_events_carry_a_status(cal_two):
     by_title = {e["title"]: e["status"] for e in body["events"]}
     assert by_title["Standup"] == "declined"
     assert by_title["Dentist"] == "declined"
+
+
+def listed(fake) -> int:
+    return len([c for c in fake.calls if c[0] == "GET" and c[1].endswith("/events")])
+
+
+async def settle_then_later(cal_two, seconds: int) -> None:
+    await cal_two.app.state.events.settled()
+    cal_two.app.state.clock = lambda: NOW + timedelta(seconds=seconds)
+
+
+async def test_second_open_comes_from_memory(cal_two):
+    await cal_two.client.get(RANGE)
+    await settle_then_later(cal_two, 10)
+    asked = listed(cal_two.google)
+    body = (await cal_two.client.get(RANGE)).json()
+    assert titles(body, "acc_g/ops") == ["Standup"]
+    assert listed(cal_two.google) == asked and body["syncing"] is False
+
+
+async def test_next_page_was_fetched_ahead(cal_two):
+    await cal_two.client.get(RANGE)
+    await settle_then_later(cal_two, 10)
+    asked = listed(cal_two.google)
+    later = "/api/calendar/events?start=2027-01-04T00:00:00Z&end=2027-01-11T00:00:00Z"
+    assert (await cal_two.client.get(later)).status_code == 200
+    assert listed(cal_two.google) == asked
+
+
+async def test_deleted_in_the_calendar_is_gone_after_the_next_sync(cal_two):
+    await cal_two.client.get(RANGE)
+    await settle_then_later(cal_two, 60)
+    del cal_two.google.events["standup_20261202T093000Z"]
+    stale = (await cal_two.client.get(RANGE)).json()
+    assert stale["syncing"] is True  # the browser asks again shortly
+    await cal_two.app.state.events.settled()
+    body = (await cal_two.client.get(RANGE)).json()
+    assert titles(body, "acc_g/ops") == []
+    assert cal_of(body, "acc_g/ops")["updated_at"] == "2026-12-02T10:01:00Z"
+
+
+async def test_a_move_made_here_shows_at_once(cal_two):
+    await cal_two.client.get(RANGE)
+    await settle_then_later(cal_two, 10)
+    body = edit("Standup", start="2026-12-02T12:00:00Z", end="2026-12-02T12:30:00Z")
+    assert (await cal_two.client.put("/api/calendar/events", json=body)).status_code == 200
+    asked = listed(cal_two.google)
+    after = (await cal_two.client.get(RANGE)).json()
+    (moved,) = [e for e in after["events"] if e["calendar"] == "acc_g/ops"]
+    assert (moved["start"], moved["end"]) == ("2026-12-02T12:00:00Z", "2026-12-02T12:30:00Z")
+    assert listed(cal_two.google) == asked
+
+
+async def test_an_answer_read_before_a_change_does_not_undo_it(cal_two):
+    service = cal_two.app.state.events
+    await cal_two.client.get(RANGE)
+    await settle_then_later(cal_two, 60)
+    cal_two.google.delay = 1
+    asked = listed(cal_two.google)
+    await cal_two.client.get(RANGE)  # a sync starts and reads the standup as it was
+    while listed(cal_two.google) == asked:
+        await asyncio.sleep(0.05)
+    service.changed("acc_g", "ops", gone="acc_g/ops/standup_20261202T093000Z")
+    await service.settled()
+    cal_two.google.delay = 0
+    body = (await cal_two.client.get(RANGE)).json()
+    assert titles(body, "acc_g/ops") == []

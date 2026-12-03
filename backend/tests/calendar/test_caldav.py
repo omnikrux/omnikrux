@@ -141,6 +141,13 @@ async def test_delete_all_removes_resource(dav):
     assert [e for e in await week(dav) if e.title == "Standup"] == []
 
 
+async def test_calendar_version_follows_its_events(dav):
+    (before,) = await dav.provider.calendars()
+    await dav.provider.create(dav.ops, timed(3, 14, "Review"))
+    (after,) = await dav.provider.calendars()
+    assert before.version and after.version and before.version != after.version
+
+
 async def test_create_and_get(dav):
     made = await dav.provider.create(dav.ops, timed(3, 14, "Review"))
     got = await dav.provider.get_event(dav.ops, made.id)

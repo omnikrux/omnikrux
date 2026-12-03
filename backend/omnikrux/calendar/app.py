@@ -1,5 +1,5 @@
 """The Calendar app on its own: its own database; accounts, credentials, channels and audit
-come from the hub (`omnikrux.appkit`). Provider events are never stored."""
+come from the hub (`omnikrux.appkit`). Provider events are kept in memory only (`events.py`)."""
 
 import asyncio
 import os
@@ -88,6 +88,7 @@ def create_app(
                 runner.cancel()
                 with suppress(asyncio.CancelledError):
                     await runner
+            await state.events.close()
             await http.close()
             await hub_client.close()
             await engine.dispose()
