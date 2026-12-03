@@ -100,6 +100,7 @@ Action = Literal[
     "calendar_oncall_set",
     "calendar_oncall_remove",
     "calendar_zone_set",
+    "calendar_invite_calendar_set",
     "account_connect",
     "account_reconnect",
     "account_rename",

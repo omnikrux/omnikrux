@@ -19,7 +19,7 @@ from omnikrux.appkit import (
     own_url,
     secure_app,
 )
-from omnikrux.calendar import notes, reminders
+from omnikrux.calendar import invites, notes, reminders
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.events import EventsService
 from omnikrux.calendar.providers import Endpoints
@@ -44,6 +44,7 @@ async def forget(account_id: str, request: Request) -> Response:
     state = request.app.state
     state.accounts.forget(account_id)
     state.events.forget(account_id)
+    await invites.forget(state, account_id)
     async with state.sessionmaker() as session:
         await notes.forget(session, account_id)
         await reminders.forget(session, account_id)
@@ -95,6 +96,7 @@ def create_app(
     app.state.settings = settings
     secure_app(app, settings)
     app.include_router(internal)
+    app.include_router(invites.internal)
     app.include_router(calendar_router)
     mount_ui(app, me.id, settings.static_dir)
     return app
