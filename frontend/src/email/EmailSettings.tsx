@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, EmailError, type MailAccount, type Template } from "./api";
-import { Dialog } from "./Dialog";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import s from "./EmailApp.module.css";
 
 const words = (e: unknown) => (e instanceof EmailError ? e.message : "That did not work. Try again.");
@@ -23,9 +23,14 @@ function SignatureEditor({ account }: { account: MailAccount }) {
   );
 }
 
-export function EmailSettings({ accounts, templates, onChanged, onClose }: {
-  accounts: MailAccount[]; templates: Template[]; onChanged(): void; onClose(): void;
-}) {
+/** Email's tab in Settings: reply templates and signatures. Mail accounts are shown below them. */
+export function EmailSettings() {
+  const client = useQueryClient();
+  const templatesQ = useQuery({ queryKey: ["email", "templates"], queryFn: () => api.templates(), retry: false });
+  const accountsQ = useQuery({ queryKey: ["email", "accounts"], queryFn: () => api.accounts(), retry: false });
+  const templates: Template[] = templatesQ.data?.templates ?? [];
+  const accounts: MailAccount[] = accountsQ.data?.accounts ?? [];
+  const onChanged = () => void client.invalidateQueries({ queryKey: ["email", "templates"] });
   const [editing, setEditing] = useState<Template | null>(null);
   const [name, setName] = useState("");
   const [shortcut, setShortcut] = useState("/");
@@ -43,8 +48,7 @@ export function EmailSettings({ accounts, templates, onChanged, onClose }: {
     try { await api.removeTemplate(t.id); onChanged(); } catch (e) { setError(words(e)); }
   };
   return (
-    <Dialog label="Email settings" onClose={onClose} wide>
-      <h2 className={s.dialogTitle}>Email settings</h2>
+    <div className={s.settingsTab}>
       <h3 className={s.section}>Reply templates</h3>
       <ul className={s.plain_list}>
         {templates.map((t) => (
@@ -67,7 +71,6 @@ export function EmailSettings({ accounts, templates, onChanged, onClose }: {
       {error && <p className={s.error} role="alert">{error}</p>}
       <h3 className={s.section}>Signatures</h3>
       {accounts.map((a) => <SignatureEditor key={a.id} account={a} />)}
-      <div className={s.actions}><button type="button" className={s.ghost} onClick={onClose}>Close</button></div>
-    </Dialog>
+    </div>
   );
 }

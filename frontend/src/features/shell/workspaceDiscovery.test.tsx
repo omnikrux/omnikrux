@@ -434,6 +434,7 @@ it.each(["watch", "Settings"] as const)("closes matching dock sockets and forwar
 
   if (source === "Settings") {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Kubernetes" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove East" }));
     const dialog = screen.getByRole("alertdialog", { name: "Remove East from OmniKrux?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
