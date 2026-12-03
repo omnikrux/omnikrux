@@ -5,7 +5,7 @@ import { addDays, monthGrid } from "../time";
 const NAMES = ["M", "T", "W", "T", "F", "S", "S"];
 const title = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 
-export default function MiniMonth({ anchor, today, onPick }: { anchor: string; today: string; onPick(day: string): void }) {
+export default function MiniMonth({ anchor, today, onPick }: { anchor: string; today: string; onPick(day: string, keyboard?: boolean): void }) {
   const month = anchor.slice(0, 7);
   const grid = useRef<HTMLDivElement>(null);
   // One tab stop for the whole month; the arrow keys move between days.
@@ -14,7 +14,7 @@ export default function MiniMonth({ anchor, today, onPick }: { anchor: string; t
     if (!by) return;
     e.preventDefault();
     const next = addDays(anchor, by);
-    onPick(next);
+    onPick(next, true);
     requestAnimationFrame(() => grid.current?.querySelector<HTMLElement>(`[data-day="${next}"]`)?.focus());
   };
   return (

@@ -17,7 +17,7 @@ const utc = (value: string, zone: string) => {
   return fromZoned(y, m, d, h, min, zone).toISOString().replace(/\.\d{3}Z$/, "Z");
 };
 const REPEATS: [Repeat | "", string][] = [["", "None"], ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"], ["yearly", "Yearly"]];
-const endOf = (t: string) => { const [h, m] = t.split(":").map(Number); return `${two(Math.min(23, h + 1))}:${two(m)}`; };
+const endOf = (t: string) => { const [h, m] = t.split(":").map(Number); return h >= 23 ? "23:59" : `${two(h + 1)}:${two(m)}`; };
 const split = (key: string): [string, string] => { const i = key.indexOf("/"); return [key.slice(0, i), key.slice(i + 1)]; };
 
 interface Props {
@@ -92,7 +92,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
     if (!start) return problem("ev-start", "Pick when the event starts.");
     if (!end) return problem("ev-end", "Pick when the event ends.");
     if (allDay ? end < start : utc(end, zone) <= utc(start, zone)) return problem("ev-end", "The event has to end after it starts.");
-    const bad = reminderProblem(reminder);
+    const bad = picked !== undefined ? reminderProblem(reminder) : null;
     if (bad) { setError(bad); focusField(bad.field!); return; }
     if (event?.series_id) setAsk("save"); else void save("this");
   };
@@ -106,7 +106,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
         </>
       )}>
         {event === null && writable.length === 0 && <p className={styles.err} role="alert">No connected calendar can take new events. Connect one in Settings.</p>}
-        <div className={styles.field}><label htmlFor="ev-title">Title</label><input id="ev-title" maxLength={200} {...invalidProps(error, "ev-title")} value={title} disabled={!editable} onChange={e => setTitle(e.target.value)} /></div>
+        <div className={styles.field}><label htmlFor="ev-title">Title</label><input id="ev-title" maxLength={300} {...invalidProps(error, "ev-title")} value={title} disabled={!editable} onChange={e => setTitle(e.target.value)} /></div>
         {event === null ? (
           <div className={styles.field}>
             <label htmlFor="ev-cal">Calendar</label>
@@ -124,7 +124,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
             <select id="ev-repeat" value={repeat} onChange={e => setRepeat(e.target.value as Repeat | "")}>{REPEATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
           </div>
         )}
-        <div className={styles.field}><label htmlFor="ev-desc">Description</label><textarea id="ev-desc" value={description} disabled={!editable} onChange={e => setDescription(e.target.value)} /></div>
+        <div className={styles.field}><label htmlFor="ev-desc">Description</label><textarea id="ev-desc" maxLength={20000} value={description} disabled={!editable} onChange={e => setDescription(e.target.value)} /></div>
         {editable && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} allDay={allDay} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />}
         {event && <NoteBox kind="event" noteKey={event.key} label="OmniKrux note" hint="Stays in OmniKrux. It is not sent to the calendar." />}
         {ask && (

@@ -36,7 +36,7 @@ function keep(key: string, value: unknown): void {
 }
 
 // A phone is too narrow for seven day columns, so it opens on the agenda unless a view was chosen before.
-const narrow = () => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 600px)").matches;
+const narrow = () => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches;
 const PALETTE = ["#4f7cff", "#e0773d", "#3fa66b", "#b055d1", "#d6a21d", "#2fb5c4", "#d9506f"];
 
 /** Calendars that report the same colour (a CalDAV server with none set) still get their own, so events can be told apart. */
@@ -183,7 +183,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
         <h1 className={styles.title}>Calendar</h1>
         <div className={styles.tabs} role="tablist" aria-label="Calendar sections">
           {TABS.map(t => (
-            <button key={t} role="tab" type="button" className={styles.tab} aria-selected={t === tab} onClick={() => setTab(t)}>
+            <button key={t} role="tab" type="button" className={styles.tab} aria-selected={t === tab} ref={el => { if (t === tab) el?.scrollIntoView?.({ inline: "nearest", block: "nearest" }); }} onClick={() => setTab(t)}>
               {t}{t === "Board" && overdue > 0 && <span className={styles.badge}>{overdue} overdue</span>}
             </button>
           ))}
@@ -194,7 +194,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {tab === "Calendar" && (
         <div className={styles.body}>
           <aside className={styles.side} data-open={sideOpen} aria-label="Calendars and dates">
-            <MiniMonth anchor={anchor} today={today} onPick={day => { setAnchor(day); setSideOpen(false); }} />
+            <MiniMonth anchor={anchor} today={today} onPick={(day, keyboard) => { setAnchor(day); if (!keyboard) setSideOpen(false); }} />
             <CalendarList loading={events.isPending} colours={colours} calendars={calendars} hidden={hidden} now={now} kept={kept} onToggle={toggle} onKept={toggleKept} onOpenSettings={settings} />
           </aside>
           <div className={`${styles.main} ${view === "day" ? styles.mainScroll : ""}`}>

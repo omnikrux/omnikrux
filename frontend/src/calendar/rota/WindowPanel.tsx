@@ -73,7 +73,7 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
     if (!start) return problem("w-start", "Pick when it starts.");
     if (!end) return problem("w-end", "Pick when it ends.");
     if (freeze ? end < start : utc(end, zone) <= utc(start, zone)) return problem("w-end", freeze ? "The freeze has to end on or after its first day." : "The window has to end after it starts.");
-    const bad = reminderProblem(reminder);
+    const bad = picked !== undefined ? reminderProblem(reminder) : null;
     if (bad) { setError(bad); focusField(bad.field!); return; }
     const body: WindowIn = freeze
       ? { kind, title: title.trim(), start_date: start, end_date: end, applies_to: appliesTo.trim() || null, exceptions: exceptions.trim() || null, notes }

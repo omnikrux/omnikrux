@@ -47,7 +47,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
 
   const save = async () => {
     if (!title.trim()) { setError({ field: "tk-title", text: "Give the task a title." }); focusField("tk-title"); return; }
-    const bad = reminderProblem(shown);
+    const bad = sameReminder(shown, id ? asIn(task?.reminder ?? null) : null) ? null : reminderProblem(shown);
     if (bad) { setError(bad); focusField(bad.field!); return; }
     setBusy(true);
     setError(null);

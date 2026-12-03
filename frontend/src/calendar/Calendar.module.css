@@ -117,9 +117,9 @@
 
 @container (max-width: 900px) {
   .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .scroll[data-shift="true"] { padding-right: 20px; }
 }
 @container (max-width: 760px) {
+  .scroll[data-shift="true"] { padding-right: 20px; }
   .top { flex-wrap: wrap; height: auto; padding: 0 12px; gap: 4px 12px; }
   .top .tabs { order: 3; width: 100%; }
   .tab { height: 40px; }

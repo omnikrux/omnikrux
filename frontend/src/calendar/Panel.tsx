@@ -41,7 +41,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
 
   useEffect(() => {
     const opener = document.activeElement;
-    root.current?.querySelector<HTMLElement>(FIELDS)?.focus();
+    (root.current?.querySelector<HTMLElement>(FIELDS) ?? root.current)?.focus();
     return () => {
       // When the opener is gone (a deleted card), fall back to the selected tab rather than the page body.
       const back = opener instanceof HTMLElement && opener.isConnected ? opener : document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
@@ -61,7 +61,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
   const submit = (e: FormEvent) => { e.preventDefault(); onSubmit(); };
 
   return (
-    <aside ref={root} className={styles.panel} role="dialog" aria-label={label} onKeyDown={keys}>
+    <aside ref={root} className={styles.panel} role="dialog" aria-label={label} tabIndex={-1} onKeyDown={keys}>
       <div className={styles.panelHead}>
         <h2>{title}</h2>
         <button type="button" className={styles.btn} onClick={close}>Close</button>
@@ -71,7 +71,6 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
         onClick={e => { if ((e.target as HTMLElement).closest(`.${styles.panelBody} button:not([data-keep])`) && !(e.target as HTMLElement).closest('[role="alertdialog"]')) setTouched(true); }}>
         <div className={styles.panelBody}>
           {children}
-          {error && <p id="panel-error" className={styles.err} role="alert">{error.text}</p>}
           {discard && (
             <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
               <span>Close without saving? Your changes will be lost.</span>
@@ -82,6 +81,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
             </div>
           )}
         </div>
+        {error && <p id="panel-error" className={styles.err} role="alert" style={{ margin: "0 16px" }}>{error.text}</p>}
         <div className={styles.panelFoot}>{footer}</div>
       </form>
     </aside>
