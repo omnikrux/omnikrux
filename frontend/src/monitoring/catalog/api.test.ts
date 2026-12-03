@@ -7,7 +7,7 @@ import { NETWORK_MESSAGE, QueryFailure } from "../api/query";
 import { installFakeMonitoringApi } from "../test/fakeMonitoringApi";
 import { refreshAfterDashboardChange } from "../dashboards/api";
 import { catalogOf, metric, projectOf, source } from "./fixtures";
-import { getCatalog, useProjectCatalog, useRefreshCatalog } from "./api";
+import { getCatalog } from "./api";
 import { useOwnerCatalog } from "./merge";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -50,16 +50,6 @@ describe("catalog hooks", () => {
       },
     });
 
-  it("reads a project's catalog once and keeps it", async () => {
-    const api = seed();
-    const client = newClient();
-    const { result } = renderHook(() => useProjectCatalog("a"), { wrapper: wrapper(client) });
-    await waitFor(() => expect(result.current.data?.project_id).toBe("a"));
-    const second = renderHook(() => useProjectCatalog("a"), { wrapper: wrapper(client) });
-    expect(second.result.current.data?.project_id).toBe("a");
-    expect(api.requests).toHaveLength(1);
-  });
-
   it("a group fetches each member separately and keeps project ids", async () => {
     const api = seed();
     const owner = {
@@ -87,20 +77,12 @@ describe("catalog hooks", () => {
     expect(result.current.catalog).toBeNull();
   });
 
-  it("useRefreshCatalog keeps the answer", async () => {
-    const api = seed();
-    const client = newClient();
-    const { result } = renderHook(() => useRefreshCatalog(), { wrapper: wrapper(client) });
-    await act(() => result.current("a"));
-    expect(client.getQueryData(["monitoring", "catalog", "a"])).toBeTruthy();
-    expect(api.requests[0].url).toContain("refresh=true");
-  });
-
   it("a dashboard save does not re-read catalogs", async () => {
     const api = seed();
     const client = newClient();
-    const { result } = renderHook(() => useProjectCatalog("a"), { wrapper: wrapper(client) });
-    await waitFor(() => expect(result.current.data).toBeTruthy());
+    const owner = { kind: "project" as const, project: projectOf("a", "Shop") };
+    const { result } = renderHook(() => useOwnerCatalog(owner), { wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.catalog).toBeTruthy());
     await refreshAfterDashboardChange(client);
     expect(client.getQueryState(["monitoring", "catalog", "a"])?.isInvalidated).toBe(false);
     expect(api.requests).toHaveLength(1);

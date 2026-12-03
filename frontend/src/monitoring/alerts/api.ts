@@ -612,9 +612,6 @@ export const useRules = (scope?: { kind: ScopeKind; id: string }): Result<RuleOu
 export const useRule = (id: string): Result<RuleOut> =>
   useQuery<RuleOut, AlertRequestError>({ queryKey: alertsKeys.rule(id), queryFn: ({ signal }) => getRule(id, signal), retry: false });
 
-export const useRuleHistory = (id: string): Result<HistoryOut[]> =>
-  useQuery<HistoryOut[], AlertRequestError>({ queryKey: alertsKeys.history(id), queryFn: ({ signal }) => ruleHistory(id, 50, signal), retry: false });
-
 export const usePanelStates = (dashboardId: string): Result<Record<string, PanelAlertStateOut>> =>
   useQuery<Record<string, PanelAlertStateOut>, AlertRequestError>({
     queryKey: alertsKeys.panelStates(dashboardId), queryFn: ({ signal }) => panelStates(dashboardId, signal),

@@ -3,7 +3,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AlertChangeOut } from "../alerts/api";
 import type { DiscoveryOut, FoundTool } from "../api/types";
-import { TOOLS } from "../install/toolsFixtures";
+import { TOOLS } from "../install/tools.testdata";
 import { installFakeMonitoringApi, type FakeMonitoringSeed } from "../test/fakeMonitoringApi";
 import { renderMonitoringApp, tabsWith } from "../test/renderMonitoringApp";
 import type { GrafanaDashboardsOut, GrafanaIn, ImportCommitIn, ImportPreviewIn, ImportPreviewOut, ImportResultOut, PreviewDashboardOut } from "../transfer/api";

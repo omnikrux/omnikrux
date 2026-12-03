@@ -2,6 +2,7 @@
 // the dry run's answer. Pure; imports types only (the chart chunk's unit table stays out, so the
 // unit words are kept here).
 
+import { clockText } from "../clockText";
 import type { Unit } from "../dashboards/schema";
 import type { DryRunOut, Engine, PeriodOut, TargetOut, TargetState, ToolKind } from "./api";
 import type { PanelAlert } from "../dashboards/schema";
@@ -92,8 +93,7 @@ export function durationWords(seconds: number): string {
 export const STATE_UNKNOWN = "Unknown";
 /** `Couldn't refresh. Last known: Firing at 14:02:11.` (`atMs`: when it was read, ms since the epoch). */
 export function notRefreshedWords(label: string, atMs: number): string {
-  const d = new Date(atMs);
-  return `Couldn't refresh. Last known: ${label} at ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.`;
+  return `Couldn't refresh. Last known: ${label} at ${clockText(atMs)}.`;
 }
 
 /** `45s`, `12m`, `3h`, `2d`: the largest whole unit, for a list. */

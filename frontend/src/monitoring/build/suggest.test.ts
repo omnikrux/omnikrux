@@ -6,7 +6,7 @@ import type { OwnerKind } from "../dashboards/schema";
 import { candidatePanel } from "./candidates";
 import { buildFinderIndex, findPanels } from "./finder";
 import { MAX_SUGGESTIONS, pickRequestCounter, suggestPanels, suggestionsHeading } from "./suggest";
-import { CAT, KIND, catalog, counter, family, gauge, streamOf } from "./testCatalogs";
+import { CAT, KIND, catalog, counter, family, gauge, streamOf } from "./catalogs.testdata";
 import { ERROR_LEVELS, ERROR_TEXT, SKIPPED_DESCRIPTION, SKIP_LOKI_QUERY_LOGS } from "./writeQuery";
 
 const LOGS_ONLY = (expr: string) => !/\{[^}]*\b(level|detected_level|severity|lvl)\s*=/.test(expr);

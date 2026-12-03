@@ -1,8 +1,8 @@
 import { deleteEmpty, getJson, patchJson, postJson, putJson } from "../../api/http";
 import type {
-  AlertingOut, DiscoveryOut, FieldCatalogOut, FilterCheckOut, FilterOrigin, GroupDeleteReviewOut, GroupIn, GroupOut, GroupPatch, HealthOut, LinkOut,
+  DiscoveryOut, FieldCatalogOut, FilterCheckOut, FilterOrigin, GroupDeleteReviewOut, GroupIn, GroupOut, GroupPatch, HealthOut, LinkOut,
   ProjectDeleteReviewOut, ProjectOut, SetupIn, SourceDeleteReviewOut, SourceIn, SourceOut, SourcePatch,
-  SuggestIn, SuggestOut, TestOut, TreeOut,
+  SuggestIn, SuggestOut, TestOut, TreeOut, UnlinkReviewOut,
 } from "./types";
 
 const BASE = "/api/monitoring";
@@ -24,7 +24,6 @@ export const sourceFields = (id: string, projectId: string) =>
 /** Whether anything in the source matches a filter (nothing is stored). */
 export const checkFilter = (id: string, filter: string, signal?: AbortSignal) =>
   postJson<FilterCheckOut>(`${BASE}/sources/${enc(id)}/filter-check`, { filter }, { signal });
-export const sourceAlerting = (id: string) => getJson<AlertingOut>(`${BASE}/sources/${enc(id)}/alerting`);
 
 // --- Discovery and suggestions ---------------------------------------------------------------
 

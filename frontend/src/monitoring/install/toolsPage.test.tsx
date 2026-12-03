@@ -11,7 +11,7 @@ import type { MonitoringView } from "../shell/tabState";
 import type { InstallPlanOut } from "./api";
 import { InstallReviewHost } from "./InstallReviewHost";
 import ToolsPage, { POLL_IDLE_MS, POLL_RUNNING_MS } from "./ToolsPage";
-import { CONTACTS, lokiRelease, record, release, SETTINGS, status, TOOLS } from "./toolsFixtures";
+import { CONTACTS, lokiRelease, record, release, SETTINGS, status, TOOLS } from "./tools.testdata";
 
 afterEach(() => {
   cleanup();

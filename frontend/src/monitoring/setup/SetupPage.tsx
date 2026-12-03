@@ -1,3 +1,4 @@
+import { keyboardIsFree } from "../pages/Gone";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
@@ -97,13 +98,6 @@ const sameClusterGrafana = (a: GrafanaIn, b: GrafanaIn) =>
 
 function hostOf(url: string | null | undefined): string {
   try { return new URL((url ?? "").trim()).hostname; } catch { return ""; }
-}
-
-/** Whether the page may take the keyboard as it appears: only when nothing else has it. */
-function keyboardIsFree(): boolean {
-  const active = document.activeElement;
-  if (active === null || active === document.body || active.tagName === "MAIN") return true;
-  return active.closest("[data-monitoring-page]") !== null;
 }
 
 /**

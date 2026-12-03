@@ -8,7 +8,7 @@ import { installFakeMonitoringApi } from "../test/fakeMonitoringApi";
 import { renderMonitoringApp, seedProject, tabsWith } from "../test/renderMonitoringApp";
 import { panel, seedDashboard, spec } from "../test/dashboardSeeds";
 import { editSessions } from "../dashboards/editor/useDashboardEditor";
-import { record, release, status, TOOLS } from "../install/toolsFixtures";
+import { record, release, status, TOOLS } from "../install/tools.testdata";
 
 beforeEach(() => { localStorage.clear(); editSessions.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });

@@ -12,6 +12,7 @@
 // the crosshair; the band stays drawn over the full range, and log line `marks` tick the bottom.
 // Without it no pointer handler is bound at all: dashboards get M2's chart unchanged.
 
+import { clockText } from "../clockText";
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type KeyboardEvent, type MouseEvent, type PointerEvent,
@@ -112,11 +113,7 @@ function sampleStep(samples: number[]): number {
   return gaps[gaps.length >> 1];
 }
 
-const two = (n: number) => String(n).padStart(2, "0");
-const clockTime = (s: number) => {
-  const d = new Date(s * 1000);
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
-};
+const clockTime = (s: number) => clockText(s * 1000);
 
 /** The same series in the same order (the axis may have changed width, so columns may differ). */
 function sameShape(a: TimeSeriesFrame, b: TimeSeriesFrame): boolean {

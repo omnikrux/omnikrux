@@ -2,6 +2,7 @@
 // the Only labels that Loki also has, values in double quotes through their escaping. A line's
 // tone comes from its level label when it has one, else from the words in it.
 
+import { clockText } from "../clockText";
 import { LEVEL_LABELS, type Only, UnwritableQuery, writeLogQuery } from "../build/writeQuery";
 import type { ChartLogLine } from "../dashboards/runPanel";
 
@@ -66,12 +67,8 @@ export function logMarks(lines: ChartLogLine[]): LineMark[] {
   return lines.map((l) => ({ t: lineSeconds(l.ts), tone: lineTone(l) }));
 }
 
-const two = (n: number) => String(n).padStart(2, "0");
 /** `HH:MM:SS` in the browser's time zone, from seconds. */
-export function clockTime(seconds: number): string {
-  const d = new Date(seconds * 1000);
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
-}
+export const clockTime = (seconds: number): string => clockText(seconds * 1000);
 
 /** The labels that say where a line comes from, best first. */
 export const TAG_KEYS = ["k8s_pod_name", "pod", "k8s_container_name", "container", "service_name", "app", "job"];

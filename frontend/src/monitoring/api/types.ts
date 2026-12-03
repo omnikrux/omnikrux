@@ -138,12 +138,6 @@ export interface FieldCatalogOut {
   truncated: boolean;
 }
 
-export interface AlertingOut {
-  omnikrux_engine: boolean;
-  tool_engine: "prometheus_rule" | "loki_ruler" | null;
-  reason: string | null;
-}
-
 /** A dashboard or alert rule a review names, with the project or group that owns it. */
 export interface UseRefOut {
   id: string;

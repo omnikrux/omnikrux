@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { InstallStatusOut } from "./api";
 import { canInstall, componentState, endedUninstall, readAt } from "./toolsModel";
-import { lokiRelease, record, release, status, TOOLS } from "./toolsFixtures";
+import { lokiRelease, record, release, status, TOOLS } from "./tools.testdata";
 
 const full = (over: Partial<Omit<InstallStatusOut, "tools">> = {}): InstallStatusOut => ({ ...status(over), tools: TOOLS });
 

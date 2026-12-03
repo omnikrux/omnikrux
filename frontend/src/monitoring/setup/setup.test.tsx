@@ -8,7 +8,7 @@ import { FAKE_TOOLS_MISSING, installFakeMonitoringApi, type FakeMonitoringSeed }
 import { renderMonitoringApp, seedProject, tabsWith } from "../test/renderMonitoringApp";
 import type { Plan } from "../../api/types";
 import type { InstallPlanOut } from "../install/api";
-import { SETTINGS, status, TOOLS } from "../install/toolsFixtures";
+import { SETTINGS, status, TOOLS } from "../install/tools.testdata";
 import { readSetupDraft, SECRET_NOT_KEPT, SETUP_DRAFT_PREFIX, writeSetupDraft } from "./setupDraftStore";
 import { alertFormMarks, clearAlertForms } from "../alerts/rules/formSessions";
 import { picksFromDiscovery, setupBody, type SetupDraft } from "./setupModel";
