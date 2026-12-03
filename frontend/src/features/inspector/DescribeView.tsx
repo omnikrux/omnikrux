@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import { useNow } from "../../hooks/useNow";
 import type { Condition, ContainerInfo, EnvVar, Link, OwnerRef, PodDescribe, Volume } from "../../api/types";
 import { LinkButton } from "../navigation/navigation";
 import { formatAge } from "../territories/model";
@@ -252,7 +253,7 @@ function ContainerCard({ c, kind, now, onLink }: { c: ContainerInfo; kind: Conta
  * `onLink` makes the owner, node, service account, env sources and volumes links.
  */
 export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink }: { data: PodDescribe } & Actions) {
-  const now = new Date();
+  const now = useNow(60_000);
   const containers: [ContainerInfo, ContainerKind][] = [
     ...data.init_containers.map((c): [ContainerInfo, ContainerKind] => [c, "init"]),
     ...data.containers.map((c): [ContainerInfo, ContainerKind] => [c, null]),

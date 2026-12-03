@@ -1341,6 +1341,28 @@ describe("an unsaved edit in the details", () => {
   }
   const yamlTab = () => screen.getByRole("tab", { name: "YAML" });
 
+  it("a failed refetch of the YAML under a new version keeps the editor and the typing", async () => {
+    let calls = 0;
+    serve({
+      [DESCRIBE]: [ok(resourceDescribe())],
+      [YAML]: () => (++calls === 1 ? { body: { yaml: "kind: Deployment\n" } } : { status: 500, body: { detail: "down" } }),
+    });
+    const inspector = (version: string) => (
+      <ActionsProvider>
+        <Inspector row={deployment({ columns: { resource_version: version } })} provider="aks" kindKey="deployments.apps" verbs={VERBS} onClose={vi.fn()} />
+      </ActionsProvider>
+    );
+    const view = wrap(inspector("100"));
+    fireEvent.click(button("Edit", tools()));
+    const area = (await screen.findByLabelText("Edit Deployment YAML")) as HTMLTextAreaElement;
+    fireEvent.input(area, { target: { value: EDITED } });
+    view.rerender(inspector("101"));
+    await waitFor(() => expect(calls).toBe(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByLabelText("Edit Deployment YAML")).toBe(area);
+    expect(area.value).toBe(EDITED);
+  });
+
   it.each([["End"], ["Home"], ["ArrowRight"], ["ArrowLeft"]])("%s on the YAML tab keeps the edit", async (key) => {
     const { area } = await editing();
     yamlTab().focus();

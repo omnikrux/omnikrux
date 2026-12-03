@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useClusters } from "../../api/useClusters";
 import { useKinds } from "../../api/useKinds";
 import { useWatch } from "../../api/useWatch";
@@ -69,7 +69,8 @@ export function KubernetesHome({ nav, closed, onReopen, loadProblem, onDismissLo
       discoveryHeading.current?.focus();
     }
   }, [section, paneActive]);
-  const results = useMemo(() => searchHome(query, { clusters: clusters.data ?? [], kinds: kinds.data?.kinds ?? [], pods: territories, pinned: pinned.pinned }), [query, clusters.data, kinds.data, territories, pinned.pinned]);
+  const deferredQuery = useDeferredValue(query);
+  const results = useMemo(() => searchHome(deferredQuery, { clusters: clusters.data ?? [], kinds: kinds.data?.kinds ?? [], pods: territories, pinned: pinned.pinned }), [deferredQuery, clusters.data, kinds.data, territories, pinned.pinned]);
   const selected = Math.min(active, Math.max(0, results.length - 1));
   const searching = query.trim() !== "";
   const catalogIncomplete = kinds.data === undefined || kinds.isError;

@@ -1,5 +1,6 @@
 import type { Cell, Condition, Link, ResourceDescribe, Section } from "../../api/types";
 import { LinkButton } from "../navigation/navigation";
+import { useNow } from "../../hooks/useNow";
 import { formatAge } from "../territories/model";
 import { Status } from "../territories/Status";
 import { EventsTable } from "./EventsTable";
@@ -126,7 +127,7 @@ export function ResourceDescribeView({
   onKeysFocused?: () => void;
   paneActive?: boolean;
 }) {
-  const now = new Date();
+  const now = useNow(60_000);
   const view = JSON.stringify([clusterId, data.kind_key, data.namespace, data.name]);
   const labels = Object.entries(data.labels);
   const annotations = Object.entries(data.annotations);

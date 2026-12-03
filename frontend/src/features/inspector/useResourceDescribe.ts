@@ -1,6 +1,7 @@
 import { useQuery, type Query, type UseQueryResult } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
 import type { ResourceDescribe, ResourceYaml } from "../../api/types";
+import { EVENTS_REFRESH_MS } from "./useDescribe";
 
 /** `/api/clusters/{id}/resources/{kind}/{name}/{what}`, with `?namespace=` for a namespaced object. */
 export function resourcePath(clusterId: string, kindKey: string, ns: string | null, name: string, what: "describe" | "yaml"): string {
@@ -35,6 +36,7 @@ export function useResourceDescribe(
     queryFn: () => getJson<ResourceDescribe>(resourcePath(clusterId, kindKey, ns, name, "describe")),
     placeholderData: sameObject<ResourceDescribe>(queryKey),
     retry: false,
+    refetchInterval: EVENTS_REFRESH_MS,
   });
 }
 
