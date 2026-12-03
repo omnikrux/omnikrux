@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.monitoring.alerts.sync import AlertChangeOut
 from omnikrux.monitoring.audit import begin_change, finish_change
+from omnikrux.monitoring.bodies import TOO_BIG, limited_body
 from omnikrux.monitoring.dashboards.loki_labels import LokiFacts, read_loki_facts
 from omnikrux.monitoring.dashboards.prometheus_pick import (
     PromLink,
@@ -61,6 +62,7 @@ from omnikrux.monitoring.dashboards.ready_update import (
     view_digest,
 )
 from omnikrux.monitoring.dashboards.schema import (
+    MAX_DOCUMENT_BYTES,
     MAX_VARIABLE_VALUES,
     OwnerKind,
     adapt_sources,
@@ -108,6 +110,7 @@ VERSION_GONE = "That version of the dashboard no longer exists."
 NOT_REMOVED = "The dashboard couldn't be removed. Try again."
 
 # What a body of the wrong shape is told, by field. Never the value sent.
+MAX_BODY_BYTES = 4 * MAX_DOCUMENT_BYTES
 NOT_JSON = "The request body isn't valid JSON. Correct it and try again."
 NOT_AN_OBJECT = "Send the request as a JSON object."
 SPEC_NOT_AN_OBJECT = "Send the dashboard as a JSON object."
@@ -268,7 +271,9 @@ def _schema(model: type[BaseModel]) -> dict:
 async def _body[Body: BaseModel](request: Request, model: type[Body]) -> Body:
     """The body as `model`; 422 in plain words when it isn't one: `invalid_dashboard` when the
     document isn't an object, `bad_request` for anything else."""
-    raw = await request.body()
+    raw = await limited_body(request, MAX_BODY_BYTES)
+    if raw is None:
+        raise dashboard_error(413, "bad_request", TOO_BIG)
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):  # RecursionError: nesting too deep to read

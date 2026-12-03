@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Literal, get_args
 from urllib.parse import urlsplit
 
+from omnikrux.monitoring import addresses as blocklist
 from omnikrux.monitoring.alerts.types import Severity
 
 ContactPointType = Literal["slack", "email", "teams", "pagerduty", "webhook"]
@@ -244,6 +245,8 @@ def checked_url(url: object) -> str:
         raise ContactPointInvalid(URL_RULE)
     if "@" in parts.netloc:
         raise ContactPointInvalid(URL_CREDENTIALS)
+    if blocklist.literal_blocked(url):
+        raise ContactPointInvalid(blocklist.BLOCKED)
     return url
 
 
@@ -277,6 +280,8 @@ def _email_settings(given: Mapping[str, object]) -> dict[str, object]:
     if not isinstance(host, str) or not host.strip():
         raise ContactPointInvalid(HOST_RULE)
     host = host.strip()
+    if blocklist.literal_blocked(f"//{host}"):
+        raise ContactPointInvalid(blocklist.BLOCKED)
     if len(host) > MAX_HOST or not _HOST.fullmatch(host):
         raise ContactPointInvalid(HOST_RULE)
 

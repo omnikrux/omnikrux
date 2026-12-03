@@ -30,6 +30,7 @@ from urllib.parse import quote, quote_plus, unquote, urlsplit
 import aiohttp
 from aiohttp.http_exceptions import HttpProcessingError
 
+from omnikrux.monitoring import addresses as blocklist
 from omnikrux.monitoring.alerts.contact_points.types import (
     REQUIRED_SECRET,
     SECRET_UNREADABLE,
@@ -588,6 +589,8 @@ class EmailSender:
         # Not abandoned on a timer: the thread keeps its own deadline (`_Bounded`), so no
         # attempt is still running when this one is reported and the next one starts.
         try:
+            if await blocklist.resolves_blocked(f"//{cp.settings['host']}"):
+                raise DeliveryFailed(DROPPED.format(name=cp.name), retry=False)
             refused = await asyncio.to_thread(_smtp_send, cp.settings, password, message, context)
         except (smtplib.SMTPException, OSError, TimeoutError, _NoStartTls, _NoLogin) as exc:
             raise _smtp_failure(exc, cp) from None
@@ -646,6 +649,8 @@ class SenderSet:
         sent = {"Content-Type": "application/json", **(headers or {})}
         secrets = [*cp.secrets.values(), *sent.values()]
         status, raw, cut, kind = 0, b"", False, ""
+        if await blocklist.resolves_blocked(url):
+            raise DeliveryFailed(DROPPED.format(name=name), retry=False)
         try:
             async with (
                 asyncio.timeout(SEND_SECONDS),

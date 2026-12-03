@@ -22,6 +22,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from omnikrux.monitoring.bodies import TOO_BIG, limited_body
 from omnikrux.monitoring.query.run import (
     DIRECTION_CHOICE,
     FIELD_INVALID,
@@ -187,6 +188,9 @@ _WHY_EMPTY_SCHEMA = {
 router = APIRouter()
 
 
+MAX_BODY_BYTES = 1024 * 1024
+
+
 def query_error(status: int, code: QueryErrorCode, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
@@ -202,7 +206,9 @@ def unreachable_error(exc: SourceUnreachable) -> HTTPException:
 
 async def _json_body(request: Request) -> object:
     """The decoded body; 422 `bad_request` when it isn't JSON."""
-    raw = await request.body()
+    raw = await limited_body(request, MAX_BODY_BYTES)
+    if raw is None:
+        raise query_error(413, "too_large", TOO_BIG)
     try:
         return json.loads(raw)
     except (ValueError, RecursionError):  # RecursionError: nesting too deep to read

@@ -35,11 +35,12 @@ from kubernetes_asyncio.client.exceptions import ApiException
 from omnikrux.clusters.registry import SOURCE_CLOUD, ClusterRegistry
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error, kube_error_message
 from omnikrux.kube.tokens import ClusterUnavailable
+from omnikrux.monitoring import addresses
 from omnikrux.monitoring.sources import messages
 from omnikrux.monitoring.sources.messages import cluster_words
 from omnikrux.monitoring.sources.types import SourceConfig
 
-MAX_ANSWER_BYTES = 32 * 1024 * 1024
+MAX_ANSWER_BYTES = 8 * 1024 * 1024
 
 Method = Literal["GET", "POST", "DELETE"]
 UnreachableCode = Literal[
@@ -121,12 +122,14 @@ def validate_url(url: str) -> str:
         raise ValueError(URL_RULE)
     if "@" in parts.netloc or "?" in url or "#" in url:
         raise ValueError(URL_PARTS)
+    if addresses.literal_blocked(url):
+        raise ValueError(addresses.BLOCKED)
     return url
 
 
 def validate_header(name: str, value: str) -> None:
     """ValueError when a custom header can't be sent as given. Never repeats the value."""
-    if not _TOKEN.match(name):
+    if not _TOKEN.fullmatch(name):
         raise ValueError(HEADER_NAME_RULE)
     if name.lower() in RESERVED_HEADERS:
         raise ValueError(f"OmniKrux sets the {name} header itself. Remove it.")
@@ -343,6 +346,8 @@ class DirectTransport:
             data = body
             headers["Content-Type"] = content_type or "application/octet-stream"
         url = self._base + path
+        if await addresses.resolves_blocked(url):
+            raise SourceUnreachable("unreachable", messages.BAD_ADDRESS.format(name=name))
         is_https = urlsplit(url).scheme.lower() == "https"
         context = self._factory.ssl_context(config) if is_https else None
         session = self._factory.session()
@@ -433,8 +438,8 @@ class ClusterServiceTransport:
         self._config = config
         self._target = target
         self._usable = (
-            all(_DNS_LABEL.match(part) for part in (target.namespace, target.service))
-            and _PORT.match(target.port) is not None
+            all(_DNS_LABEL.fullmatch(part) for part in (target.namespace, target.service))
+            and _PORT.fullmatch(target.port) is not None
             and safe_path(config.path_prefix)
         )
         # The proxy request carries the cluster's login, never the source's own credentials.

@@ -50,6 +50,7 @@ from omnikrux.monitoring.sources.rules import (
     cluster_target,
     config_from_in,
     details_of,
+    moved,
     new_source_of,
     refuse,
     source_details,
@@ -489,9 +490,18 @@ async def _change(registry: ClusterRegistry, old: SourceConfig, body: SourcePatc
         if body.headers is None and old.header_names:
             raise refuse(HEADER_VALUE.format(name=old.header_names[0]))
 
+    # A new address never receives what was saved for the old one: it is entered again.
+    moved_url = url is not None and moved(old.url, url)
+    if moved_url:
+        need = AUTH_SECRET.get(old.auth_type)
+        if need is not None and not getattr(secrets, need):
+            raise refuse(AUTH_NEEDS[old.auth_type])
+        if old.header_names and body.headers is None:
+            raise refuse(HEADER_VALUE.format(name=old.header_names[0]))
+
     header_names = None
     if body.headers is not None:
-        kept = () if old.secrets_unreadable else old.header_names
+        kept = () if old.secrets_unreadable or moved_url else old.header_names
         header_names, values = checked_headers(body.headers, kept=kept)
         secrets = replace(secrets, headers=values)
 

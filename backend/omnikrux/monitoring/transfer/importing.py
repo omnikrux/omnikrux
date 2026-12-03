@@ -1160,9 +1160,7 @@ router = APIRouter()
 async def _import_body[Body: BaseModel](request: Request, model: type[Body]) -> Body:
     """The body as `model`. A body far beyond what a 10 MB file can be, even written as JSON
     text, is refused before it is read (413)."""
-    if len(await request.body()) > 8 * MAX_IMPORT_BYTES:
-        raise transfer_error(TransferError(413, "too_large", TOO_LARGE))
-    return await read_body(request, model)
+    return await read_body(request, model, limit=8 * MAX_IMPORT_BYTES, too_big=TOO_LARGE)
 
 
 @router.post("/import/preview", openapi_extra=_schema(ImportPreviewIn))
