@@ -145,7 +145,7 @@ def test_unreachable_server(hub):
     assert answer.status_code == 422
     assert answer.json()["detail"] == {
         "code": "unreachable",
-        "message": f"127.0.0.1:{port} refused the connection. Check the port.",
+        "message": f"Couldn't connect to 127.0.0.1:{port}. Check the address and the port.",
     }
     assert _rows(hub) == []
 
@@ -382,3 +382,24 @@ def test_a_browser_opening_an_apps_address_lands_in_the_shell(hub):
     for app_id in ("email", "monitoring"):
         answer = hub.get(f"/apps/{app_id}/", headers=html, follow_redirects=False)
         assert answer.status_code == 307 and answer.headers["location"] == f"/#/{app_id}"
+
+
+def test_metadata_address_is_bad_server(hub):
+    body = _imap_body(993, 465)
+    body["imap"]["host"] = "169.254.169.254"
+    answer = hub.post("/api/hub/accounts/password", json=body)
+    assert answer.status_code == 422
+    assert answer.json()["detail"]["code"] == "bad_server"
+    assert _rows(hub) == []
+
+
+def test_refused_and_timeout_read_the_same(hub, monkeypatch):
+    from omnikrux.hub.accounts import checks
+
+    answers = set()
+    for error in (ConnectionRefusedError(), TimeoutError(), OSError("no route")):
+        failed = checks._connection_failed(error, "mail.example", 993)
+        answers.add((failed.code, failed.message))
+    assert answers == {
+        ("unreachable", "Couldn't connect to mail.example:993. Check the address and the port.")
+    }

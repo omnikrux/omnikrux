@@ -1,8 +1,11 @@
+import os
+import stat
+
 import pytest
 from cryptography.fernet import Fernet
 
 from omnikrux.config import Settings
-from omnikrux.security.secrets import SecretBox, SecretError
+from omnikrux.security.secrets import SecretBox, SecretError, write_private
 
 
 def test_round_trip(tmp_path):
@@ -21,3 +24,20 @@ def test_explicit_key_wins_and_wrong_key_fails(tmp_path):
     token = SecretBox.from_settings(Settings(data_dir=tmp_path, secret_key=k1)).encrypt(b"x")
     with pytest.raises(SecretError):
         SecretBox.from_settings(Settings(data_dir=tmp_path, secret_key=k2)).decrypt(token)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_a_new_key_file_is_never_readable_by_others(tmp_path):
+    old = os.umask(0)
+    try:
+        SecretBox.from_settings(Settings(data_dir=tmp_path))
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE((tmp_path / "secret.key").stat().st_mode) == 0o600
+
+
+def test_write_private_never_replaces_a_file(tmp_path):
+    (tmp_path / "k").write_bytes(b"old")
+    with pytest.raises(FileExistsError):
+        write_private(tmp_path / "k", b"new")
+    assert (tmp_path / "k").read_bytes() == b"old"

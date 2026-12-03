@@ -2,11 +2,16 @@
 internal one); `python -m omnikrux.hub`, `python -m omnikrux.kubernetes`, ...."""
 
 import asyncio
+import ipaddress
+import logging
 import os
 import socket
+from collections.abc import Mapping
 
 import uvicorn
 from fastapi import FastAPI
+
+log = logging.getLogger(__name__)
 
 
 def _listen(host: str, port: int) -> socket.socket:
@@ -18,8 +23,30 @@ def _listen(host: str, port: int) -> socket.socket:
     return sock
 
 
+def listen_host(environ: Mapping[str, str]) -> str:
+    """OMNIKRUX_LISTEN, else every interface in a container (its ports are published on
+    purpose) and only this machine outside one."""
+    default = "0.0.0.0" if environ.get("OMNIKRUX_IN_CONTAINER") else "127.0.0.1"
+    return environ.get("OMNIKRUX_LISTEN") or default
+
+
+def is_loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host.casefold() == "localhost"
+
+
 def serve(app: FastAPI, ports: list[int]) -> None:
-    host = os.environ.get("OMNIKRUX_LISTEN", "0.0.0.0")
+    host = listen_host(os.environ)
+    if not is_loopback(host):
+        log.warning(
+            "OmniKrux listens on %s, port %s. It has no login: anyone who can reach these "
+            "ports controls it. Keep them private (publish them only on 127.0.0.1, or put a "
+            "firewall and a login in front).",
+            host,
+            ", ".join(map(str, ports)),
+        )
     config = uvicorn.Config(app)  # the same defaults as the uvicorn command
     server = uvicorn.Server(config)
     sockets = [_listen(host, port) for port in ports]

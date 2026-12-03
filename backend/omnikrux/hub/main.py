@@ -46,7 +46,7 @@ from omnikrux.kube.connections import ClusterConnections
 from omnikrux.security.secrets import SecretBox
 from omnikrux.validation import validation_error
 from omnikrux.web import mount_spa
-from omnikrux.web_security import CrossOriginWriteGuard
+from omnikrux.web_security import CrossOriginWriteGuard, SecurityHeaders
 
 log = logging.getLogger(__name__)
 
@@ -163,6 +163,7 @@ def create_app(
     # Outermost: the internal port answers only /internal/* with the join key (apps reach it by
     # the hub's container name, so the trusted-host check doesn't apply there).
     app.add_middleware(InternalGate, key=settings.join_key, internal_port=internal_port)
+    app.add_middleware(SecurityHeaders)  # on every answer, refusals included
     app.include_router(internal_router)
     app.include_router(accounts_internal)
     app.include_router(notify_internal)
