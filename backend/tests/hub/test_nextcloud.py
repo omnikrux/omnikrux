@@ -193,3 +193,20 @@ def test_the_password_stays_out_of_listings_and_the_audit_log(hub):
     audit = hub.get("/api/audit")
     assert audit.status_code == 200 and "account_connect" in audit.text
     assert PASSWORD not in audit.text and "login/v2" not in audit.text
+
+
+def test_a_failed_save_takes_the_new_app_password_back(hub, monkeypatch):
+    cloud = Cloud(hub)
+    cloud.grant = True
+    store = hub.app.state.accounts.store
+
+    async def locked(*_args, **_kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(store, "upsert_password", locked)
+    sid = _start(hub).json()["sign_in_id"]
+    with pytest.raises(RuntimeError):
+        _status(hub, sid)
+    (call,) = cloud.deleted
+    assert call.headers["authorization"].startswith("Basic ")
+    assert hub.run(store.list()) == []

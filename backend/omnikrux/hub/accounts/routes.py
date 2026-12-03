@@ -505,23 +505,27 @@ async def _nextcloud_connect(request: Request, waiting, granted) -> dict[str, An
         "signin": "nextcloud",
         "nextcloud": {"url": base},
     }
-    existing = await service.store.find("caldav", address)
-    old_secret = (await service.store.secret(existing.id)) if existing else {}
-    record = await audited(
-        request,
-        "account_reconnect" if existing else "account_connect",
-        "Account",
-        address,
-        {"provider": "caldav", "address": address, "signin": "nextcloud"},
-    )
+    record = None
     try:
+        existing = await service.store.find("caldav", address)
+        old_secret = (await service.store.secret(existing.id)) if existing else {}
+        record = await audited(
+            request,
+            "account_reconnect" if existing else "account_connect",
+            "Account",
+            address,
+            {"provider": "caldav", "address": address, "signin": "nextcloud"},
+        )
         account = await service.store.upsert_password(
             "caldav", address, sorted(GRANTABLE["caldav"]), granted.app_password, server, None
         )
     except Exception as exc:
-        await request.app.state.audit.finish(
-            record, "failed", f"Couldn't save the account ({type(exc).__name__})."
-        )
+        # Nothing keeps the new app password: take it back off the server.
+        await _discard_nextcloud(service, base, granted)
+        if record is not None:
+            await request.app.state.audit.finish(
+                record, "failed", f"Couldn't save the account ({type(exc).__name__})."
+            )
         raise
     await request.app.state.audit.finish(record, "succeeded")
     old_base = _nextcloud_of(existing) if existing else None
