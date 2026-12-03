@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
+from omnikrux.hub.accounts.nextcloud import NextcloudSignIns
 from omnikrux.hub.accounts.oauth import OAuthError, SignIns, TokenSet, refresh
 from omnikrux.hub.accounts.providers import GRANTABLE, OAUTH_PROVIDERS, TITLES, ordered
 from omnikrux.hub.accounts.store import Account, AccountStore
@@ -44,6 +45,7 @@ class AccountService:
         self.directory = directory
         self.notices = notices
         self.signins = SignIns()
+        self.nextcloud = NextcloudSignIns()
         self._tokens: dict[str, TokenSet] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
@@ -80,6 +82,8 @@ class AccountService:
             "last_used_at": iso(account.last_used_at),
             "last_error": account.last_error,
             "server": account.server,
+            "signin": (account.server or {}).get("signin")
+            or (account.provider if account.provider in OAUTH_PROVIDERS else "password"),
         }
 
     async def accounts_for(self, app_id: str) -> list[dict]:
@@ -145,13 +149,18 @@ class AccountService:
             }
         else:
             server = account.server or {}
+            secret = await self.store.secret(account.id)
             answer = {
                 "kind": "password",
                 "provider": account.provider,
                 "address": account.address,
                 "username": server.get("username", account.address),
-                "password": (await self.store.secret(account.id))["password"],
+                "password": secret["password"],
             } | {key: server[key] for key in ("imap", "smtp", "caldav") if key in server}
+            if "cert_sha256" in secret:  # contract: the pin rides inside imap and smtp
+                for part in ("imap", "smtp"):
+                    if part in answer:
+                        answer[part] = answer[part] | {"fingerprint": secret["cert_sha256"]}
         await self.store.mark_used(account.id, app_id)
         return answer
 

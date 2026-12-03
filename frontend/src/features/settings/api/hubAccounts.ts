@@ -12,8 +12,15 @@ export interface Account {
   state: "connected" | "sign_in_expired" | "unreachable";
   needs: Need[]; missing: { id: string; title: string; needs: Need[] }[]; used_by: AppRef[];
   last_used_at: string | null; last_error: string | null;
-  server: null | { username: string; imap?: Endpoint; smtp?: Endpoint; caldav?: { url: string } };
+  server: null | { username: string; imap?: Endpoint; smtp?: Endpoint; caldav?: { url: string }; pinned?: boolean };
+  /** How the account signs in: shown on its card. */
+  signin: "microsoft" | "google" | "nextcloud" | "password";
 }
+export interface NextcloudStart { sign_in_id: string; login_url: string }
+export type NextcloudStatus =
+  | { status: "waiting" | "expired" | "cancelled"; message: string | null }
+  | { status: "failed"; message: string }
+  | { status: "connected"; message: null; account: Account };
 export interface Address { address: string | null; effective: string; needs_https: boolean }
 export interface OauthClient { provider: Provider; client_id: string | null; secret_set: boolean; redirect_url: string }
 export type ChannelKind = "omnikrux" | "email" | "slack" | "teams" | "ntfy" | "webhook";
@@ -29,7 +36,7 @@ export interface Notice {
   level: "info" | "warning"; created_at: string; read: boolean;
 }
 export type PasswordBody =
-  | { provider: "imap"; address: string; name?: string; username: string; password: string; imap: Endpoint; smtp: Endpoint }
+  | { provider: "imap"; address: string; name?: string; username: string; password: string; imap: Endpoint; smtp: Endpoint; cert_sha256?: string }
   | { provider: "caldav"; address: string; name?: string; username: string; password: string; caldav: { url: string } };
 
 /** A refusal with the hub's `{code, message}` detail: `message` is fit to show as it is. */
@@ -63,8 +70,16 @@ export const putOauthClient = (provider: Provider, body: { client_id: string; cl
 export const oauthStart = (provider: Provider, account_id?: string) => call<{ authorize_url: string }>("POST", "/accounts/oauth/start", { provider, account_id });
 export const getAccounts = () => call<{ accounts: Account[] }>("GET", "/accounts").then(r => { if (!Array.isArray(r?.accounts)) throw new Error("The hub's accounts came back in a form this page does not know."); return r.accounts; });
 export const addPasswordAccount = (body: PasswordBody) => call<Account>("POST", "/accounts/password", body);
+export interface HalfResult { ok: boolean; message: string | null }
+export interface TestResult { receiving?: HalfResult; sending?: HalfResult; calendar?: HalfResult }
+export const testPasswordAccount = (body: PasswordBody) => call<TestResult>("POST", "/accounts/password/test", body);
+export const getMxHosts = (domain: string) => call<{ hosts: string[] }>("GET", `/accounts/mx?domain=${encodeURIComponent(domain)}`).then(r => r.hosts);
+export const getCertFingerprint = (protocol: "imap" | "smtp", server: Endpoint) => call<{ sha256: string }>("POST", "/accounts/cert-fingerprint", { protocol, server }).then(r => r.sha256);
 export const renameAccount = (id: string, name: string) => call<Account>("PATCH", `/accounts/${encodeURIComponent(id)}`, { name });
-export const reconnectAccount = (id: string) => call<{ authorize_url: string }>("POST", `/accounts/${encodeURIComponent(id)}/reconnect`);
+export const reconnectAccount = (id: string) => call<{ authorize_url?: string } & Partial<NextcloudStart>>("POST", `/accounts/${encodeURIComponent(id)}/reconnect`);
+export const nextcloudStart = (server: string) => call<NextcloudStart>("POST", "/accounts/nextcloud/start", { server });
+export const nextcloudStatus = (id: string) => call<NextcloudStatus>("GET", `/accounts/nextcloud/${encodeURIComponent(id)}`);
+export const nextcloudCancel = (id: string) => call<unknown>("DELETE", `/accounts/nextcloud/${encodeURIComponent(id)}`);
 export const removeAccount = (id: string) => call<{ forgotten_by: AppRef[]; unanswered: AppRef[] }>("DELETE", `/accounts/${encodeURIComponent(id)}`);
 export const getChannels = () => call<{ channels: Channel[]; default_id: string }>("GET", "/channels").then(r => { if (!Array.isArray(r?.channels)) throw new Error("The hub's channels came back in a form this page does not know."); return r; });
 export const addChannel = (body: ChannelBody) => call<Channel>("POST", "/channels", body);

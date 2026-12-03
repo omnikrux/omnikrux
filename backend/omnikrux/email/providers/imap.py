@@ -12,6 +12,7 @@ from email.message import EmailMessage
 from email.utils import make_msgid, parseaddr, parsedate_to_datetime
 from typing import Literal as Lit
 
+from omnikrux import tlspin
 from omnikrux.email.providers import Changes, Endpoints, Folder, Header, ProviderError, Query
 from omnikrux.email.providers.imapclient import (
     AuthError,
@@ -166,7 +167,9 @@ class ImapProvider:
 
     async def _new(self) -> ImapConnection:
         setup = self._creds["imap"]
-        conn = ImapConnection(setup["host"], int(setup["port"]), setup["security"])
+        conn = ImapConnection(
+            setup["host"], int(setup["port"]), setup["security"], setup.get("fingerprint")
+        )
         try:
             await conn.open(self._creds["username"], self._creds["password"])
         except BaseException:
@@ -192,7 +195,12 @@ class ImapProvider:
             except ImapError as error:
                 if error.status == "BYE":
                     await self._reset()
-                    raise ProviderError("unreachable") from None
+                    changed = (
+                        error.text == "certificate"
+                    )  # the pinned certificate is not the one presented
+                    raise ProviderError(
+                        "unreachable", tlspin.CHANGED if changed else None
+                    ) from None
                 raise ProviderError("rejected") from None
 
     async def _select(self, conn: ImapConnection, name: str) -> tuple[int, int]:

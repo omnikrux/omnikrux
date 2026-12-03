@@ -156,10 +156,10 @@ class AccountStore:
         password: str,
         server: dict,
         name: str | None,
+        cert_sha256: str | None = None,
     ) -> Account:
-        return await self._upsert(
-            provider, address, needs, {"password": password}, name=name, server=server
-        )
+        secret = {"password": password} | ({"cert_sha256": cert_sha256} if cert_sha256 else {})
+        return await self._upsert(provider, address, needs, secret, name=name, server=server)
 
     async def get(self, account_id: str) -> Account | None:
         async with self._sessionmaker() as session:

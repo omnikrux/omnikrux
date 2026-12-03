@@ -2,10 +2,14 @@
 
 import asyncio
 import imaplib
+import re
 import smtplib
+import socket
 import ssl
 
 import httpx
+
+from omnikrux import tlspin
 
 CHECK_SECONDS = 10
 MICROSOFT_DOMAINS = ("outlook.com", "office365.com", "hotmail.com", "live.com")
@@ -15,7 +19,7 @@ _PROPFIND = (
 
 
 class CheckFailed(Exception):
-    """`code` is `auth_failed`, `unreachable`, `tls_failed` or `bad_server`."""
+    """`code` is `auth_failed`, `unreachable`, `tls_failed`, `cert_changed` or `bad_server`."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -30,18 +34,44 @@ def is_microsoft(host: str) -> bool:
     return any(host == domain or host.endswith("." + domain) for domain in MICROSOFT_DOMAINS)
 
 
+def _reason(raw: object) -> str:
+    """The server's short reason for a refusal: no addresses, one short line."""
+    text = raw.decode(errors="replace") if isinstance(raw, bytes) else str(raw)
+    text = re.sub(r"\S+@\S+", "", text).strip().strip("[]")
+    return text.splitlines()[0][:100] if text else ""
+
+
+def _refused(reason: object) -> CheckFailed:
+    short = _reason(reason)
+    return CheckFailed(
+        "auth_failed", f"{AUTH_FAILED} The server said: {short}" if short else AUTH_FAILED
+    )
+
+
 def _connection_failed(exc: BaseException, host: str, port: int) -> CheckFailed:
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return CheckFailed(
+            "tls_failed", f"The certificate of {host} could not be verified, so OmniKrux stopped."
+        )
     if isinstance(exc, ssl.SSLError):  # before OSError: it is one
         return CheckFailed(
             "tls_failed",
             f"Couldn't make a secure connection to {host}:{port}. Check the security setting.",
         )
+    if isinstance(exc, socket.gaierror):
+        return CheckFailed(
+            "unreachable", f"Couldn't find a server named {host}. Check the spelling."
+        )
+    if isinstance(exc, ConnectionRefusedError):
+        return CheckFailed("unreachable", f"{host}:{port} refused the connection. Check the port.")
+    if isinstance(exc, TimeoutError):
+        return CheckFailed("unreachable", f"{host}:{port} did not answer in time.")
     return CheckFailed("unreachable", f"Couldn't reach {host}:{port}.")
 
 
-def _imap(server: dict, username: str, password: str) -> None:
+def _imap(server: dict, username: str, password: str, pin: str | None = None) -> None:
     host, port, security = server["host"], server["port"], server["security"]
-    context = ssl.create_default_context()
+    context = tlspin.context(pin)
     try:
         if security == "tls":
             conn = imaplib.IMAP4_SSL(host, port, ssl_context=context, timeout=CHECK_SECONDS)
@@ -50,9 +80,11 @@ def _imap(server: dict, username: str, password: str) -> None:
             if security == "starttls":
                 conn.starttls(ssl_context=context)
         try:
+            if security != "none":
+                tlspin.check(conn.sock, pin)
             conn.login(username, password)
-        except imaplib.IMAP4.error:
-            raise CheckFailed("auth_failed", AUTH_FAILED) from None
+        except imaplib.IMAP4.error as exc:
+            raise _refused(exc.args[0] if exc.args else "") from None
         finally:
             try:
                 conn.logout()
@@ -60,13 +92,15 @@ def _imap(server: dict, username: str, password: str) -> None:
                 pass
     except CheckFailed:
         raise
+    except tlspin.CertChanged:
+        raise CheckFailed("cert_changed", tlspin.CHANGED) from None
     except (OSError, imaplib.IMAP4.error) as exc:
         raise _connection_failed(exc, host, port) from None
 
 
-def _smtp(server: dict, username: str, password: str) -> None:
+def _smtp(server: dict, username: str, password: str, pin: str | None = None) -> None:
     host, port, security = server["host"], server["port"], server["security"]
-    context = ssl.create_default_context()
+    context = tlspin.context(pin)
     try:
         if security == "tls":
             conn = smtplib.SMTP_SSL(host, port, timeout=CHECK_SECONDS, context=context)
@@ -75,9 +109,11 @@ def _smtp(server: dict, username: str, password: str) -> None:
             if security == "starttls":
                 conn.starttls(context=context)
         try:
+            if security != "none":
+                tlspin.check(conn.sock, pin)
             conn.login(username, password)
-        except smtplib.SMTPAuthenticationError:
-            raise CheckFailed("auth_failed", AUTH_FAILED) from None
+        except smtplib.SMTPAuthenticationError as exc:
+            raise _refused(exc.smtp_error) from None
         except smtplib.SMTPNotSupportedError:
             raise CheckFailed(
                 "auth_failed",
@@ -91,16 +127,28 @@ def _smtp(server: dict, username: str, password: str) -> None:
                 pass
     except CheckFailed:
         raise
+    except tlspin.CertChanged:
+        raise CheckFailed("cert_changed", tlspin.CHANGED) from None
     except (OSError, smtplib.SMTPException) as exc:
         raise _connection_failed(exc, host, port) from None
 
 
-async def check_imap(server: dict, username: str, password: str) -> None:
-    await asyncio.to_thread(_imap, server, username, password)
+async def check_imap(server: dict, username: str, password: str, pin: str | None = None) -> None:
+    await asyncio.to_thread(_imap, server, username, password, pin)
 
 
-async def check_smtp(server: dict, username: str, password: str) -> None:
-    await asyncio.to_thread(_smtp, server, username, password)
+async def check_smtp(server: dict, username: str, password: str, pin: str | None = None) -> None:
+    await asyncio.to_thread(_smtp, server, username, password, pin)
+
+
+async def fetch_fingerprint(protocol: str, server: dict) -> str:
+    host, port = server["host"], server["port"]
+    try:
+        return await asyncio.to_thread(
+            tlspin.fetch, protocol, host, port, server["security"], CHECK_SECONDS
+        )
+    except (OSError, imaplib.IMAP4.error, smtplib.SMTPException) as exc:
+        raise _connection_failed(exc, host, port) from None
 
 
 async def check_caldav(http: httpx.AsyncClient, url: str, username: str, password: str) -> None:
