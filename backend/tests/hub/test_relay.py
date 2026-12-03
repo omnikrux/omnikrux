@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from yarl import URL
 
 from omnikrux.joinkey import HEADER
@@ -29,6 +29,14 @@ def fake_calendar() -> tuple[FastAPI, list]:
     @api.post("/internal/invites/cancel")
     async def cancel():
         return JSONResponse({"detail": {"code": "x", "message": "no"}}, status_code=404)
+
+    @api.post("/internal/invites/garbage")
+    async def garbage():
+        return PlainTextResponse("Internal Server Error", status_code=500)
+
+    @api.post("/internal/accounts/forget")
+    async def forget():
+        return {"forgotten": True}
 
     return api, seen
 
@@ -95,3 +103,18 @@ async def test_relay_only_get_and_post(tmp_path, method):
             method, f"{s.internal}/internal/relay/calendar/invites", headers={HEADER: KEY}
         )
         assert status == 405
+
+
+async def test_relay_reaches_only_what_an_app_offers_and_survives_bad_answers(tmp_path):
+    api, _ = fake_calendar()
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await register(s, "calendar", f"http://127.0.0.1:{sock.getsockname()[1]}")
+        status, body = await relay(s, "calendar/accounts/forget", json={})  # a hub-only route
+        assert (status, body["detail"]["code"]) == (400, "bad_relay_path")
+        status, body = await relay(s, "calendar/invites", data="not json")
+        assert (status, body["detail"]["code"]) == (400, "bad_relay_body")
+        status, body = await relay(s, "calendar/invites/garbage", json={})  # answers with text
+        assert (status, body["detail"]["code"]) == (503, "app_not_responding")
+        status, body = await relay(s, "calendar/invites", data="x" * 1_500_001)
+        assert (status, body["detail"]["code"]) == (413, "relay_too_large")

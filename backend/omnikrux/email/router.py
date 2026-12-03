@@ -337,10 +337,11 @@ async def thread(
         for m, raw in zip(message_ids, raws, strict=True)
     ]
     cancelled = [m["invite"] for m in messages if m["invite"] and m["invite"]["cancelled"]]
-    if cancelled:  # "Remove from Calendar" is offered only when Calendar is installed
-        installed = (await invites.calendar_call(state.hub, "GET", "invites/ready"))[0] == "ok"
+    if cancelled:  # "Remove from Calendar" is offered only when an invite calendar is chosen
+        outcome, got = await invites.calendar_call(state.hub, "GET", "invites/ready")
+        offered = outcome == "ok" and bool(got and got.get("calendar_name"))
         for invite in cancelled:
-            invite["calendar"] = installed
+            invite["calendar"] = offered
     return {"subject": subject, "messages": messages}
 
 

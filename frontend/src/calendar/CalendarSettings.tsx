@@ -37,7 +37,7 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
             {q.data.choices.map((c) => <option key={`${c.account_id}|${c.calendar_id}`} value={`${c.account_id}|${c.calendar_id}`}>{c.name} ({c.account})</option>)}
           </select>
         </label>
-        {q.data.unavailable && <p role="status">The chosen calendar is not available right now.</p>}
+        {q.data.unavailable.length > 0 && <p role="status">Could not reach {q.data.unavailable.join(", ")}, so its calendars are not listed.</p>}
         {q.data.choices.length === 0 && <p>No CalDAV calendar is connected yet. {link("Connect one in Mail accounts", "mail-accounts")}.</p>}
         <span role="status">{note}</span>
       </>}

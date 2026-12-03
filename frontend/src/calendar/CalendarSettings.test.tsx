@@ -13,7 +13,7 @@ describe("Calendar settings", () => {
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
       const answer = (v: unknown) => ({ ok: true, status: 200, json: async () => v, text: async () => JSON.stringify(v) }) as Response;
       if (init?.method === "PUT") { const b = JSON.parse(String(init.body)); puts.push(b); current = b.account_id ? { ...b, name: "Work" } : null; return answer({}); }
-      return answer({ current, choices: [{ account_id: "a1", calendar_id: "work", name: "Work", account: "me@x.test" }], unavailable: false });
+      return answer({ current, choices: [{ account_id: "a1", calendar_id: "work", name: "Work", account: "me@x.test" }], unavailable: [] });
     }));
     render(<QueryClientProvider client={new QueryClient()}><CalendarSettings onOpenGeneral={() => {}} /></QueryClientProvider>);
     const select = await screen.findByLabelText(/Calendar for email invites/);

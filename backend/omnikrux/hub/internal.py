@@ -1,6 +1,7 @@
 """The hub's internal routes (its internal port only, with the join key): apps register, read
 the clusters, borrow a cluster's credentials and write the audit log here."""
 
+import json
 import logging
 import re
 from typing import Any, Literal
@@ -185,7 +186,11 @@ async def audit_finish_open(body: FinishOpenIn, request: Request) -> dict[str, b
     return {"found": await audit.finish_open(**body.model_dump())}
 
 
-RELAY_SECONDS = 10
+RELAY_SECONDS = 8  # under the callers' own 10 s, so the hub's clean 503 arrives first
+RELAY_MAX_BODY = 1_500_000
+# What one app may ask of another: only these first path segments, so a relay never reaches
+# an app's hub-only routes (forget, removed streams).
+RELAY_ALLOWED = {"calendar": ("invites",)}
 _RELAY_PATH = re.compile(r"^[A-Za-z0-9_\-]+(/[A-Za-z0-9_\-]+)*$")
 
 
@@ -202,6 +207,8 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
         raise _relay_error(400, "bad_relay_path", "That app can't be called this way.")
     if not _RELAY_PATH.fullmatch(path) or ".." in path.split("/"):
         raise _relay_error(400, "bad_relay_path", "That path can't be relayed.")
+    if path.split("/")[0] not in RELAY_ALLOWED.get(app_id, ()):
+        raise _relay_error(400, "bad_relay_path", "That path can't be relayed.")
     directory: AppDirectory = request.app.state.directory
     app = directory.get(app_id)
     if app is None:
@@ -209,12 +216,17 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
     if app.state(directory.now()) != "running":
         raise _relay_error(503, "app_not_responding", f"{app.title} is not responding.")
     raw = await request.body()
-    body = await request.json() if raw else None
+    if len(raw) > RELAY_MAX_BODY:
+        raise _relay_error(413, "relay_too_large", "That call is too large to relay.")
+    try:
+        body = json.loads(raw) if raw else None
+    except ValueError:
+        raise _relay_error(400, "bad_relay_body", "The call body is not JSON.") from None
     try:
         status, answer = await directory.relay(
             app, request.method, f"/internal/{path}", body, RELAY_SECONDS
         )
-    except (aiohttp.ClientError, TimeoutError):
+    except (aiohttp.ClientError, TimeoutError, ValueError):  # ValueError: not JSON back
         raise _relay_error(503, "app_not_responding", f"{app.title} is not responding.") from None
     if answer is None:
         return Response(status_code=status)

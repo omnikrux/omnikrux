@@ -64,7 +64,7 @@ export function InviteCard({ invite, onAnswer, onRemove }: { invite: Invite; onA
           <button type="button" className={s.ghost} disabled={busy} onClick={() => void answer("decline")}>Decline</button>
         </div>
       )}
-      {calendar && !changing && <p className={s.answered}>{calendarLine(calendar, said)}</p>}
+      {calendar && !changing && <p className={s.answered} role="status">{calendarLine(calendar, said)}</p>}
       {error && <p className={s.error} role="alert">{error}</p>}
     </section>
   );

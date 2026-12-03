@@ -151,6 +151,8 @@ async def calendar_call(hub: HubClient, method: str, path: str, body: dict | Non
                 "not_found": "gone",
             }[code], None
         return ("down" if code == "app_not_responding" else "failed"), None
+    except Exception:  # noqa: BLE001 (the answer to the organizer has gone out; nothing here may fail it)
+        return "failed", None
 
 
 async def add_to_calendar(
