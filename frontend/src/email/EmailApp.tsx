@@ -4,7 +4,6 @@ import { api, EmailError, type Conversation, type MailAction, type MailMessage, 
 import { AccountAlerts, isExpired, notGranted } from "./AccountAlerts";
 import { Compose, type ComposeInit } from "./Compose";
 import { ConversationList, keyOf } from "./ConversationList";
-import { EmailSettings } from "./EmailSettings";
 import { FolderPane, type View } from "./FolderPane";
 import { ReadingPane, type ReplyMode } from "./ReadingPane";
 import { WhenPicker } from "./WhenPicker";
@@ -12,7 +11,7 @@ import { localZone, whenText } from "./when";
 import { useNow } from "../hooks/useNow";
 import s from "./EmailApp.module.css";
 
-export interface EmailAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void }
+export interface EmailAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void; onOpenAppSettings?(): void }
 type Toast = { text: string; bad?: boolean };
 type Tab = "all" | "unread" | "flagged";
 
@@ -32,7 +31,7 @@ function dueText(job: ScheduledJob): string {
   }
 }
 
-export default function EmailApp({ onOpenSettings }: EmailAppProps) {
+export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailAppProps) {
   const client = useQueryClient();
   const now = useNow(1000);
   const [view, setView] = useState<View>(initialView);
@@ -42,7 +41,6 @@ export default function EmailApp({ onOpenSettings }: EmailAppProps) {
   const [selected, setSelected] = useState<Conversation | null>(null);
   const [compose, setCompose] = useState<ComposeInit | null>(null);
   const [snoozing, setSnoozing] = useState<Conversation | null>(null);
-  const [settings, setSettings] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const box = useRef<HTMLInputElement>(null);
 
@@ -155,7 +153,7 @@ export default function EmailApp({ onOpenSettings }: EmailAppProps) {
   return (
     <div className={s.app} data-testid="email-app">
       <FolderPane accounts={accounts} view={view} now={now} templates={templatesQ.data?.templates.length ?? 0}
-        onView={change} onCompose={newMail} onTemplates={() => setSettings(true)} onSettings={() => onOpenSettings("mail-accounts")} />
+        onView={change} onCompose={newMail} onTemplates={() => onOpenAppSettings?.()} onSettings={() => onOpenSettings("mail-accounts")} />
       <section className={s.middle} aria-label="Mail">
         <AccountAlerts accounts={accounts} now={now} onTry={(id) => { void api.refresh(id).then(refreshAll, (e) => say(problem(e), true)); }} onSettings={() => onOpenSettings("mail-accounts")} />
         {view.kind === "scheduled" ? (
@@ -219,7 +217,6 @@ export default function EmailApp({ onOpenSettings }: EmailAppProps) {
         catch (e) { throw new Error(problem(e)); }
         setSnoozing(null); setSelected(null); say(`Snoozed until ${whenText(at)}`); refreshAll();
       }} />}
-      {settings && <EmailSettings accounts={working} templates={templatesQ.data?.templates ?? []} onChanged={() => void client.invalidateQueries({ queryKey: ["email", "templates"] })} onClose={() => setSettings(false)} />}
     </div>
   );
 }

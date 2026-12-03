@@ -40,11 +40,13 @@ export function TopBar({
   bell,
   onAudit,
   auditOpen = false,
-  onPalette, appName, nav,
+  onPalette, appName, nav, onAppSettings,
   hint = "pods, deploy, svc, helm…", label = PALETTE_LABEL, prompt = capsOf("kinds")[0], keys = "Control+K :",
 }: {
   clusters: ScopeCluster[];
   appName?: string;
+  /** Opens this app's tab in Settings; without it there is no button. */
+  onAppSettings?: () => void;
   nav?: { back:()=>void; forward:()=>void; canBack:boolean; canForward:boolean };
   /** The port-forwards control, drawn while any forward exists. */
   forwards?: ReactNode;
@@ -92,6 +94,7 @@ export function TopBar({
         </div>
       )}
       <div className={s.tools}>
+        {onAppSettings && <button type="button" className={s.audit} aria-label={`${appName} settings`} onClick={onAppSettings}>Settings</button>}
         {bell}
         {forwards}
         {onAudit && (

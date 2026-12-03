@@ -1,0 +1,76 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { SettingsView } from "./SettingsView";
+import { KINDS } from "../../test/kinds";
+import { hubApp, hubFixture } from "../../test/hubApps";
+
+const app = (id: "kubernetes" | "monitoring" | "calendar", state: "running" | "not_responding" = "running") => hubApp(id, { state });
+let apps = [app("kubernetes"), app("monitoring"), app("calendar")];
+const view = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SettingsView kinds={KINDS.kinds} /></QueryClientProvider>);
+
+beforeEach(() => {
+  history.replaceState(null, "", "/#/settings");
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("[]", { status: 200, headers: { "content-type": "application/json" } }))));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); apps = [app("kubernetes"), app("monitoring"), app("calendar")]; });
+
+const hub = () => { hubFixture.current = { hub: { version: "0.1.0" }, apps, available: [] }; };
+const names = () => screen.getAllByRole("tab").map(t => t.textContent);
+
+it("shows General first, then one tab per installed app in rail order", async () => {
+  hub(); view();
+  await waitFor(() => expect(names()).toEqual(["General", "Kubernetes", "Monitoring", "Calendar"]));
+  expect(screen.getByRole("tab", { name: "General", selected: true })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Encryption" })).toBeTruthy();
+});
+
+it("arrow keys move between tabs, and each tab has its own address", async () => {
+  hub(); view();
+  await waitFor(() => expect(names()).toHaveLength(4));
+  fireEvent.keyDown(screen.getByRole("tab", { name: "General" }), { key: "ArrowRight" });
+  expect(screen.getByRole("tab", { name: "Kubernetes", selected: true })).toBeTruthy();
+  expect(location.hash).toBe("#/settings/kubernetes");
+  expect(screen.queryByRole("heading", { name: "Encryption" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("tab", { name: "Kubernetes" }), { key: "ArrowLeft" });
+  expect(location.hash).toBe("#/settings");
+});
+
+it("Back returns to the earlier tab", async () => {
+  hub(); view();
+  await waitFor(() => expect(names()).toHaveLength(4));
+  fireEvent.click(screen.getByRole("tab", { name: "Kubernetes" }));
+  history.replaceState(null, "", "/#/settings");
+  fireEvent(window, new PopStateEvent("popstate"));
+  await waitFor(() => expect(screen.getByRole("tab", { name: "General", selected: true })).toBeTruthy());
+});
+
+it("a stopped app keeps its tab with a note and no settings", async () => {
+  apps = [app("kubernetes"), app("monitoring", "not_responding")];
+  hub(); view();
+  await waitFor(() => expect(names()).toContain("Monitoring"));
+  fireEvent.click(screen.getByRole("tab", { name: "Monitoring" }));
+  expect((await screen.findByRole("status")).textContent).toContain("Monitoring is not responding. Start it in General, Apps");
+});
+
+it("an app that is not installed has no tab", async () => {
+  apps = [app("kubernetes")];
+  hub(); view();
+  await waitFor(() => expect(names()).toEqual(["General", "Kubernetes"]));
+});
+
+it("an open form with edits asks before a tab switch", async () => {
+  hub(); view();
+  await waitFor(() => expect(names()).toHaveLength(4));
+  const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog");
+  const input = document.createElement("input"); dialog.append(input); document.body.append(dialog);
+  fireEvent.input(input, { target: { value: "x" } });
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  fireEvent.click(screen.getByRole("tab", { name: "Kubernetes" }));
+  expect(ask).toHaveBeenCalled();
+  expect(screen.getByRole("tab", { name: "General", selected: true })).toBeTruthy();
+  ask.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("tab", { name: "Kubernetes" }));
+  expect(screen.getByRole("tab", { name: "Kubernetes", selected: true })).toBeTruthy();
+  dialog.remove();
+});

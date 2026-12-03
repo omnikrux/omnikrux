@@ -15,7 +15,7 @@ import { Dock, type DockHandle } from "../dock/Dock";
 import { useDock } from "../dock/useDock";
 import type { KubernetesTabProps } from "../kubernetes/KubernetesTab";
 import { CommandPalette, usePaletteKeys, type PaletteMode } from "../palette/CommandPalette";
-import { parseHash } from "../../route";
+import { parseHash, settingsHash, type SettingsTab } from "../../route";
 import { ForwardsMenu } from "../portforward/ForwardsMenu";
 import { forgetClusterForwards, usePortForwards } from "../portforward/usePortForwards";
 import { StorageSaveNotices } from "../settings/StorageSaveNotices";
@@ -36,7 +36,7 @@ import { monitoringLeaveHeld, type MonitoringTabAction } from "../../monitoring/
 import s from "./Shell.module.css";
 import dockStyles from "../dock/Dock.module.css";
 
-type SettingsTarget = { section: NonNullable<ComponentProps<typeof SettingsView>["section"]>; mailReturn?: { connected?: string; error?: string } };
+type SettingsTarget = { section?: ComponentProps<typeof SettingsView>["section"]; tab?: SettingsTab; mailReturn?: { connected?: string; error?: string } };
 
 interface PaneProps extends Omit<KubernetesTabProps, "nav" | "paneActive"> {
   Entry: ComponentType<KubernetesTabProps>;
@@ -106,6 +106,7 @@ export function Shell() {
   // A provider's sign-in lands on #/settings/<section>?connected= or ?error=; read once, before the hash is rewritten.
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | undefined>(() => {
     const t = parseHash(location.hash);
+    if (t && "app" in t && t.settingsTab) return { tab: t.settingsTab };
     return t && "app" in t && t.section ? { section: t.section, mailReturn: { connected: t.query?.connected, error: t.query?.error } } : undefined;
   });
   const settingsSection = settingsTarget?.section;
@@ -210,7 +211,13 @@ export function Shell() {
   const monitoringProps: MonitoringAppProps = {
     tabs: ws.monitoring, nav: monitoringNav, dispatchTabs: dispatchMonitoring, onOpenSettings: openSettings, onOpenKubernetes: openKubernetes,
   };
-  const editPinned = useCallback(() => { switchApp("settings"); setSettingsTarget({ section: "pinned-kinds" }); }, [switchApp]);
+  // An app's Settings tab has its own address, written first so the shell keeps it.
+  const openAppSettings = useCallback((id: SettingsTab) => {
+    try { window.history.pushState(window.history.state, "", settingsHash(id)); } catch { /* throttled: the tab still opens */ }
+    switchApp("settings");
+    setSettingsTarget({ tab: id });
+  }, [switchApp]);
+  const editPinned = useCallback(() => { openAppSettings("kubernetes"); setSettingsTarget({ section: "pinned-kinds" }); }, [openAppSettings]);
   const openView = useCallback((view: KubeView, split?: boolean) => {
     dispatch({ type: "newTab", view, split });
     focusView();
@@ -315,6 +322,7 @@ export function Shell() {
         <div className={s.content}>
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} />}
+            onAppSettings={kube || monitoring || email || calendar ? () => openAppSettings(current as SettingsTab) : undefined}
             onPalette={monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} />
           {!monitoring && !email && !calendar && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
@@ -341,7 +349,7 @@ export function Shell() {
                         ))}
                       </div>
                     </>
-                  ) : calendar ? (() => { const Calendar = Entry as ComponentType<{ onOpenSettings(section?: "mail-accounts" | "channels"): void }>; return <Calendar onOpenSettings={openSettings} />; })() : monitoring ? (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })() : (() => { const Email = Entry as ComponentType<{ onOpenSettings(section?: string): void }>; return <Email onOpenSettings={openSettings} />; })()} />
+                  ) : calendar ? (() => { const Calendar = Entry as ComponentType<{ onOpenSettings(section?: "mail-accounts" | "channels"): void }>; return <Calendar onOpenSettings={openSettings} />; })() : monitoring ? (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })() : (() => { const Email = Entry as ComponentType<{ onOpenSettings(section?: string): void; onOpenAppSettings(): void }>; return <Email onOpenSettings={openSettings} onOpenAppSettings={() => openAppSettings("email")} />; })()} />
               )
             ) : current === "audit" ? (
               <ViewBoundary key="audit" label="the audit log">
@@ -349,7 +357,7 @@ export function Shell() {
               </ViewBoundary>
             ) : (
               <ViewBoundary key="settings" label="settings">
-                <SettingsView kinds={kinds} saveProblem={saveProblem} section={settingsSection} mailReturn={settingsTarget?.mailReturn} />
+                <SettingsView kinds={kinds} saveProblem={saveProblem} section={settingsSection} tab={settingsTarget?.tab} mailReturn={settingsTarget?.mailReturn} />
               </ViewBoundary>
             )}
           </main>

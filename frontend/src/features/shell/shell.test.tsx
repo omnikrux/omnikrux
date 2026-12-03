@@ -1103,21 +1103,25 @@ it("existing settings route shows global cloud sections and retains pinned kinds
   ws.kubernetes.tabs[0].view = kindView(HOME, 'pods', ['c1']);
   localStorage.setItem("omnikrux.workspace", JSON.stringify(ws));
   localStorage.setItem("omnikrux.pinnedKinds", "invalid-json");
-  history.replaceState(null, "", "/#/settings");
+  history.replaceState(null, "", "/#/settings/kubernetes");
   renderShell();
 
   expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeTruthy();
-  expect(location.hash).toBe("#/settings");
+  expect(location.hash).toBe("#/settings/kubernetes");
+  expect(screen.getByRole("tab", { name: "Kubernetes", selected: true })).toBeTruthy();
   const pins = screen.getByRole("region", { name: "Pinned kinds" });
   expect(pins.id).toBe("pinned-kinds");
   expect(within(pins).getByRole("button", { name: "Actions for Pods" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Cloud accounts" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Clusters" })).toBeTruthy();
+  expect(await screen.findByText("West")).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "General" }));
+  expect(location.hash).toBe("#/settings");
   const browser = screen.getByRole("region", { name: "This browser" });
   expect(browser.id).toBe("this-browser");
   expect(within(browser).getByRole("alert").textContent).toContain("Your saved pinned kinds couldn't be read");
-  expect(screen.getByRole("heading", { name: "Cloud accounts" })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Clusters" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Encryption" })).toBeTruthy();
-  expect(await screen.findByText("West")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Clusters" })).toBeNull();
 });
 
 it("switching from a scoped split to Settings and back restores both panes and the active tab's history", async () => {

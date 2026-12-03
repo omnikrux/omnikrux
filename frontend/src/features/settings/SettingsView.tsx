@@ -1,5 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { KindInfo } from "../../api/types";
+import { parseHash, settingsHash, SETTINGS_TABS, type SettingsTab } from "../../route";
+import { useHubApps } from "../shell/hubApps";
 import { PinnedKindsSection } from "./PinnedKindsSection";
 import { usePinnedKinds } from "./pinnedKinds";
 import { StorageSaveNotices } from "./StorageSaveNotices";
@@ -10,33 +12,116 @@ import { EncryptionSection } from "./EncryptionSection";
 import { AddressSection } from "./AddressSection";
 import { MailAccountsSection } from "./MailAccountsSection";
 import { ChannelsSection } from "./ChannelsSection";
+import { AppSettingsEntry } from "../shell/AppEntry";
 import s from "./SettingsView.module.css";
 
-export function SettingsView({ kinds, saveProblem = null, section, mailReturn }: {
-  kinds: readonly KindInfo[] | undefined;
-  saveProblem?: string | null;
-  section?: "pinned-kinds" | "this-browser" | "address" | "mail-accounts" | "channels";
-  /** What the provider's sign-in sent back in the address: `connected` (an account id) or `error` (a code). */
-  mailReturn?: { connected?: string; error?: string };
-}) {
-  const root = useRef<HTMLDivElement>(null);
+type Section = "pinned-kinds" | "this-browser" | "address" | "mail-accounts" | "channels";
+const TITLES: Record<SettingsTab, string> = { general: "General", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar" };
+/** The tab that holds a section (the sections are in General unless listed). */
+export const tabOf = (section?: Section): SettingsTab => section === "pinned-kinds" ? "kubernetes" : "general";
+const LEAVE = "Leave without saving? What you typed in the open form will be lost.";
+
+function General({ saveProblem, mailReturn }: { saveProblem: string | null; mailReturn?: { connected?: string; error?: string } }) {
   const pinned = usePinnedKinds();
-  useEffect(() => { if (section) root.current?.querySelector(`#${section}`)?.scrollIntoView?.({ block: "start" }); }, [section]);
-  return <div className={s.viewport} ref={root}><div className={s.page}>
-    <h1>Settings</h1>
+  return <>
     <AppsSection />
-    <AccountsSection />
     <AddressSection />
     <MailAccountsSection ret={mailReturn} />
     <ChannelsSection />
-    <ClustersSection />
     <EncryptionSection />
-    <PinnedKindsSection kinds={kinds}/>
     <section id="this-browser" aria-labelledby="browser-heading" className={s.section}>
       <h2 id="browser-heading">This browser</h2>
       <p className={s.lede}>Tabs and pinned kinds are saved in this browser only, not shared with anyone.</p>
       {pinned.loadProblem && <div role="alert" className={s.problem}>{pinned.loadProblem} <button type="button" aria-label="Dismiss pinned kinds notice" onClick={pinned.dismissLoadProblem}>Dismiss</button></div>}
       <StorageSaveNotices workspaceProblem={saveProblem} className={s.problem}/>
     </section>
+  </>;
+}
+
+/** An app's own settings from its image, under the hub's own sections for it. A stopped app says so: no old values. */
+function AppSettings({ id, onOpenGeneral }: { id: Exclude<SettingsTab, "general">; onOpenGeneral(section?: "mail-accounts" | "channels"): void }) {
+  const hub = useHubApps();
+  const app = hub.data?.apps.find(a => a.id === id);
+  if (!app) return null;
+  if (app.state !== "running") return <p className={s.lede} role="status">{app.title} is {app.state === "not_responding" ? "not responding" : "not loaded"}. {app.state === "not_responding" ? "Start it in General, Apps," : "Update the hub in General, Apps,"} to change its settings.</p>;
+  return <AppSettingsEntry app={app} render={Settings => {
+    const Panel = Settings as React.ComponentType<{ onOpenGeneral(section?: "mail-accounts" | "channels"): void }>;
+    return <Panel onOpenGeneral={onOpenGeneral} />;
+  }} />;
+}
+
+export function SettingsView({ kinds, saveProblem = null, section, tab, mailReturn }: {
+  kinds: readonly KindInfo[] | undefined;
+  saveProblem?: string | null;
+  section?: Section;
+  /** The tab asked for; without one, the section's tab, else General. */
+  tab?: SettingsTab;
+  /** What the provider's sign-in sent back in the address: `connected` (an account id) or `error` (a code). */
+  mailReturn?: { connected?: string; error?: string };
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const hub = useHubApps();
+  const [asked, setAsked] = useState<SettingsTab>(tab ?? tabOf(section));
+  const dirty = useRef<Element | null>(null); // the open panel that has input in it
+  const installed = hub.data?.apps.map(a => a.id);
+  // Until the hub's list is known the asked-for tab is trusted; after it, an app that is not installed has no tab.
+  const tabs: SettingsTab[] = ["general", ...SETTINGS_TABS.filter(t => installed ? installed.includes(t) : t === asked)];
+  const current = tabs.includes(asked) ? asked : "general";
+
+  // A reload or a link lands with the shell's own address; this tab's address replaces it.
+  useEffect(() => {
+    if (!tab && !section) return;
+    try { if (location.hash !== settingsHash(current)) history.replaceState(history.state, "", settingsHash(current)); } catch { /* throttled: the old address stays */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => { if (tab) setAsked(tab); }, [tab]);
+  useEffect(() => { if (section) setAsked(tabOf(section)); }, [section]);
+  useEffect(() => { if (section && asked === tabOf(section)) root.current?.querySelector(`#${section}`)?.scrollIntoView?.({ block: "start" }); }, [section, asked]);
+  // Back and Forward between tabs: the address is the truth.
+  useEffect(() => {
+    const onPop = () => { const t = parseHash(location.hash); if (t && "app" in t && t.app === "settings") setAsked(t.settingsTab ?? "general"); };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  // shortcut: "typed in a form" is any edit made inside an open panel, and the Back button is not guarded; a form-by-form check is not worth it yet.
+  useEffect(() => {
+    const note = (e: Event) => { const d = (e.target as Element | null)?.closest?.('[role="dialog"]'); if (d) dirty.current = d; };
+    document.addEventListener("input", note);
+    return () => document.removeEventListener("input", note);
+  }, []);
+
+  function go(next: SettingsTab, section?: "mail-accounts" | "channels") {
+    if (next !== current) {
+      if (dirty.current && document.contains(dirty.current) && !window.confirm(LEAVE)) return;
+      dirty.current = null;
+      try { history.pushState(history.state, "", settingsHash(next)); } catch { /* throttled: the tab still switches */ }
+      setAsked(next);
+    }
+    if (section) requestAnimationFrame(() => root.current?.querySelector(`#${section}`)?.scrollIntoView?.({ block: "start" }));
+  }
+  function onKey(e: KeyboardEvent) {
+    const i = tabs.indexOf(current);
+    const to = e.key === "ArrowRight" ? tabs[(i + 1) % tabs.length] : e.key === "ArrowLeft" ? tabs[(i - 1 + tabs.length) % tabs.length] : e.key === "Home" ? tabs[0] : e.key === "End" ? tabs[tabs.length - 1] : null;
+    if (!to) return;
+    e.preventDefault();
+    go(to);
+    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`#settings-tab-${to}`)?.focus());
+  }
+
+  return <div className={s.viewport} ref={root}><div className={s.page}>
+    <h1>Settings</h1>
+    <div className={s.tabsScroll}><div className={s.tabs} role="tablist" aria-label="Settings" onKeyDown={onKey}>
+      {tabs.map(t => <button key={t} id={`settings-tab-${t}`} type="button" role="tab" className={s.tab} aria-selected={t === current} aria-controls="settings-panel"
+        tabIndex={t === current ? 0 : -1} onClick={() => go(t)}>{TITLES[t]}</button>)}
+    </div></div>
+    <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${current}`} className={s.panel}>
+      {current === "general" && <General saveProblem={saveProblem} mailReturn={mailReturn} />}
+      {current === "kubernetes" && <>
+        <ClustersSection />
+        <AccountsSection />
+        <PinnedKindsSection kinds={kinds}/>
+      </>}
+      {current !== "general" && current !== "kubernetes" && <AppSettings id={current} onOpenGeneral={sec => go("general", sec)} />}
+    </div>
   </div></div>;
 }

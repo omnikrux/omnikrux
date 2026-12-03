@@ -95,7 +95,7 @@ export function AppsSection() {
         <summary>Add an app</summary>
         <div className={a.addBody}>
           {data.apps.length === 0 && <p><strong>No apps are running yet.</strong> Start one next to the hub, then reload this page.</p>}
-          {data.available.length === 0 && data.apps.length > 0 && <p>Every released app is running. Email and Calendar will appear here when they are released.</p>}
+          {data.available.length === 0 && data.apps.length > 0 && <p>Every released app is running.</p>}
           {data.available.map(app => <div key={app.id}>
             {data.apps.length > 0 && <p>{app.title} is not running. Start it next to the hub, then reload this page.</p>}
             {data.apps.length === 0 && <p>{app.title}</p>}

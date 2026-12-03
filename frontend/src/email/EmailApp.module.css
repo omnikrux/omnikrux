@@ -89,3 +89,4 @@
 .pop .plain_list { max-height: 180px; overflow: auto; margin: 6px 0; }
 .templateRow { display: flex; justify-content: space-between; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
 .templateRow:hover { background: var(--surf); }
+.settingsTab { max-width: 640px; }
