@@ -135,6 +135,8 @@ class Sync:
         self._open: dict[str, str | None] = {}  # None: the inbox
         self._inbox: dict[str, str] = {}  # each account's inbox folder id, once known
         self._asked: dict[str, float] = {}  # when a folder view last asked for its watch
+        self._kind: dict[str, str | None] = {}  # each account's provider ("imap", "google", ...)
+        self._polled: dict[str, float] = {}  # when a folder view last started a pass (no IDLE)
         # local changes per (account, message): how many run now, and when the last one ended
         self._busy: dict[tuple[str, str], int] = {}
         self._ended: dict[tuple[str, str], float] = {}
@@ -254,7 +256,10 @@ class Sync:
             else:
                 if not track.lock.locked() and (track.retry is None or track.retry.done()):
                     self._spawn(self.sync_account(account["id"]))  # a planned retry is the pass
-                if (watch := self._idle.get(account["id"])) is None or watch.done():
+                self._kind[account["id"]] = account["provider"]
+                # only IMAP has IDLE: the others sync on the minute tick and on folder polls
+                watch = self._idle.get(account["id"])
+                if account["provider"] == "imap" and (watch is None or watch.done()):
                     self._idle[account["id"]] = self._spawn(self._watch(account["id"]))
 
     def refresh(self, account_id: str) -> None:
@@ -285,6 +290,9 @@ class Sync:
                 return
             except (TimeoutError, AccountProblem, ProviderError) as error:
                 self._failed(account_id, track, error)
+            except Exception as error:  # noqa: BLE001 (a bad body or a line too long: show it)
+                log.warning("Email sync broke: %s", type(error).__name__)  # never the text
+                self._failed(account_id, track, ProviderError("unreachable"))
             finally:
                 self._tasks.pop(account_id, None)
                 if self._generation.get(account_id, 0) == generation:
@@ -322,6 +330,7 @@ class Sync:
         self._alive(account_id, generation)
         for attempt in (1, 2):
             creds = await self.accounts.creds(account_id, "mail.read")
+            self._kind[account_id] = creds.get("provider")
             provider, owned = self._provider(account_id, "sync", creds, generation)
             try:
                 folders = await provider.folders()
@@ -365,19 +374,22 @@ class Sync:
             try:
                 self.bodies.put((account_id, message_id), await provider.raw(message_id))
             except ProviderError as error:
-                if error.code != "not_found":
-                    raise
+                # only an optimisation: the headers are written, so a message that can't be read
+                # now is skipped (opening it will say why); a lost connection ends the read-ahead
+                log.info("Email prefetch skipped: %s", error.code)
+                if error.code in ("unreachable", "throttled", "auth_failed"):
+                    return
 
     async def _folder(self, provider, account_id: str, folder: Folder, generation: int) -> None:
         async with self.sessions() as session:
             row = await session.get(SyncRow, (account_id, folder.folder_id))
             cursor = row.cursor if row else None
-            rows = await session.scalars(
-                select(HeaderRow).where(
+            rows = await session.execute(  # three columns, not whole rows: a folder can be huge
+                select(HeaderRow.message_id, HeaderRow.unread, HeaderRow.flagged).where(
                     HeaderRow.account_id == account_id, HeaderRow.folder_id == folder.folder_id
                 )
             )
-            known = {h.message_id: (h.unread, h.flagged) for h in rows}
+            known = {m: (u, f) for m, u, f in rows}
         for _ in range(PAGES):
             started = time.monotonic()
             changes = await provider.changes(folder, cursor, known)
@@ -528,6 +540,17 @@ class Sync:
             self._asked[account_id] = now
         elif now - self._asked.get(account_id, -HOLD) < HOLD:
             return  # shortcut: two views on two different folders still take turns, rare
+        if self._kind.get(account_id, "imap") != "imap":
+            # no watch to start; a poll of the folder already open needs a pass only now and then
+            fresh = (
+                self._open.get(account_id) == folder_id
+                and now - self._polled.get(account_id, -POLL) < POLL
+            )
+            self._open[account_id] = folder_id
+            if folder_id is not None and not fresh:
+                self._polled[account_id] = now
+                self.refresh(account_id)
+            return
         watch = self._idle.get(account_id)
         if self._open.get(account_id) == folder_id and watch is not None and not watch.done():
             return
@@ -560,6 +583,7 @@ class Sync:
             try:
                 creds = await self.accounts.creds(account_id, "mail.read")
                 if creds.get("provider") != "imap":
+                    self._kind[account_id] = creds.get("provider")
                     return  # Microsoft and Google accounts sync on the minute tick
                 folder = await self._watched(account_id)
                 if folder is None:  # the first pass has not listed the folders yet
@@ -594,6 +618,8 @@ class Sync:
         self._generation[account_id] = self._generation.get(account_id, 0) + 1
         self._open.pop(account_id, None)
         self._asked.pop(account_id, None)
+        self._kind.pop(account_id, None)
+        self._polled.pop(account_id, None)
         for task in (self._tasks.get(account_id), self._idle.pop(account_id, None)):
             if task and task is not asyncio.current_task():
                 task.cancel()

@@ -73,7 +73,8 @@ async def test_send_now_after_missed_sends(app, clock):
     _, job = await schedule(app)
     clock.t = NINE + timedelta(hours=2)
     await app.email.state.jobs.run_due()
-    assert (await app.post(f"/api/email/scheduled/{job}/send-now")).status_code == 204
+    answer = await app.post(f"/api/email/scheduled/{job}/send-now")
+    assert answer.status_code == 200 and answer.json() == {"result": "sent"}
     assert len(app.graph.sent) == 1 and not await listed(app)
 
 
@@ -87,7 +88,8 @@ async def test_send_now_and_tick_send_once(app, clock):
 
 async def test_discard_deletes_the_draft(app):
     did, job = await schedule(app)
-    assert (await app.delete(f"/api/email/scheduled/{job}")).status_code == 204
+    answer = await app.delete(f"/api/email/scheduled/{job}")
+    assert answer.status_code == 200 and answer.json() == {"result": "discarded"}
     assert did not in app.graph.messages and not await listed(app)
 
 
@@ -146,8 +148,13 @@ async def test_snooze_moves_and_returns_unread_on_top(app, clock):
     inbox = [m for m in app.graph.messages.values() if m["_folder"] == "f-inbox"]
     back = [m for m in inbox if m["id"] != old]
     assert len(back) == 1 and back[0]["isRead"] is False
-    rows = (await app.get("/api/email/conversations")).json()["conversations"]
-    assert rows[0]["back_at"] and rows[0]["unread"]
+
+    async def marked():  # the pass that marks it runs in the background
+        rows = (await app.get("/api/email/conversations")).json()["conversations"]
+        return rows[0] if rows[0]["back_at"] else None
+
+    row = await until(marked)
+    assert row["unread"]
 
 
 async def test_snooze_return_failure_notifies(app, clock, fake_hub):
@@ -200,3 +207,144 @@ async def test_a_snoozed_conversation_says_when_it_comes_back(app, clock):
     assert [c["wake_at"] for c in rows["conversations"]] == [
         NINE.isoformat().replace("+00:00", "Z")
     ]
+
+
+@pytest.fixture
+async def google_app(start_email, fake_hub, clock):
+    from tests.email.fakegmail import FakeGmail
+
+    clock.t = NINE - timedelta(hours=1)
+    async with (
+        FakeGmail().serving() as gmail,
+        start_email(
+            endpoints=Endpoints(gmail=gmail.url, gcal=gmail.url + "/calendar/v3")
+        ) as client,
+    ):
+        fake_hub.accounts.append(account("acc_1", "google", ADDRESS))
+        fake_hub.credentials["acc_1"] = oauth_creds("google", ADDRESS)
+        client.gmail = gmail
+        yield client
+
+
+async def test_gmail_snooze_round_trip_leaves_only_the_inbox_label(google_app, clock):
+    mid = google_app.gmail.add(labels=("INBOX",))
+    await google_app.email.state.sync.sync_account("acc_1")
+    answer = await google_app.post(
+        "/api/email/snooze",
+        json={"account_id": "acc_1", "message_ids": [mid], "until": NINE.isoformat(), "tz": "UTC"},
+    )
+    assert answer.status_code == 200, answer.text
+    label = next(i for i, v in google_app.gmail.labels.items() if v["name"] == "Snoozed")
+    assert label in google_app.gmail.messages[mid]["labelIds"]
+    clock.t = NINE
+    await google_app.email.state.jobs.run_due()
+    labels = google_app.gmail.messages[mid]["labelIds"]
+    assert "INBOX" in labels and label not in labels
+
+
+async def test_a_failed_flag_step_does_not_move_the_mail_twice(app, clock, monkeypatch):
+    await snoozed(app, clock)
+    clock.t = NINE
+    from omnikrux.email.providers.graph import GraphProvider
+
+    real = GraphProvider.set_flags
+    calls = []
+
+    async def flaky(self, ids, **kw):
+        calls.append(ids)
+        if len(calls) == 1:
+            raise TimeoutError
+        await real(self, ids, **kw)
+
+    monkeypatch.setattr(GraphProvider, "set_flags", flaky)
+    jobs = app.email.state.jobs
+    await jobs.run_due()
+    await jobs.run_due()
+    inbox = [m for m in app.graph.messages.values() if m["_folder"] == "f-inbox"]
+    # the fake adds "-moved" to an id at each move: into Snoozed and back, once each
+    assert len(inbox) == 1 and inbox[0]["id"].endswith("-moved-moved")
+    assert not inbox[0]["id"].endswith("-moved-moved-moved") and inbox[0]["isRead"] is False
+    async with jobs.sessions() as session:
+        from sqlalchemy import select
+
+        from omnikrux.email.models import JobRow
+
+        assert (await session.scalars(select(JobRow))).all() == []
+
+
+async def test_a_snooze_that_cannot_be_recorded_puts_the_mail_back(app, clock, monkeypatch):
+    mid = app.graph.add(isRead=True)
+    await app.email.state.sync.sync_account("acc_1")
+    jobs = app.email.state.jobs
+
+    async def broken(*a, **k):
+        raise RuntimeError("db")
+
+    monkeypatch.setattr(jobs, "_add", broken)
+    with pytest.raises(RuntimeError):
+        await jobs.snooze("acc_1", [mid], NINE, "UTC")
+    assert [m["_folder"] for m in app.graph.messages.values()] == ["f-inbox"]
+
+
+async def test_a_due_send_does_not_wait_for_a_slow_sync(app, clock, monkeypatch):
+    await snoozed(app, clock)
+    await schedule(app)
+    clock.t = NINE
+    release = asyncio.Event()
+    sync = app.email.state.sync
+    real = sync.sync_account
+
+    async def slow(account_id):
+        await release.wait()
+        await real(account_id)
+
+    monkeypatch.setattr(sync, "sync_account", slow)
+    await asyncio.wait_for(app.email.state.jobs.run_due(), 5)
+    assert len(app.graph.sent) == 1
+    release.set()
+
+
+async def test_a_mail_that_went_out_is_never_sent_again(app, clock, monkeypatch):
+    await schedule(app)
+    clock.t = NINE
+    from omnikrux.email.providers.graph import GraphProvider
+
+    async def broken(self, draft_id):
+        raise TimeoutError
+
+    monkeypatch.setattr(GraphProvider, "delete_draft", broken)
+    jobs = app.email.state.jobs
+    await jobs.run_due()
+    await jobs.run_due()
+    assert len(app.graph.sent) == 1 and not await listed(app)
+
+
+async def test_a_job_whose_draft_is_gone_fails_at_once(app, clock, fake_hub):
+    did, _ = await schedule(app)
+    app.graph.delete(did)
+    clock.t = NINE
+    await app.email.state.jobs.run_due()
+    assert not app.graph.sent and not await listed(app)
+    (notice,) = fake_hub.notices
+    assert "is gone" in notice["title"]
+    calls = len(app.graph.requests)
+    await app.email.state.jobs.run_due()
+    assert len(app.graph.requests) == calls
+
+
+async def test_discard_and_send_now_say_what_happened(app, clock):
+    _, job = await schedule(app)
+    jobs = app.email.state.jobs
+    from omnikrux.email.models import JobRow
+
+    async with jobs.sessions() as session, session.begin():
+        (await session.get(JobRow, job)).state = "running"
+    answer = await app.delete(f"/api/email/scheduled/{job}")
+    assert answer.json() == {"result": "running"}
+    answer = await app.post(f"/api/email/scheduled/{job}/send-now")
+    assert answer.json() == {"result": "running"} and not app.graph.sent
+    async with jobs.sessions() as session, session.begin():
+        (await session.get(JobRow, job)).state = "pending"
+    assert (await app.delete(f"/api/email/scheduled/{job}")).json() == {"result": "discarded"}
+    assert (await app.delete(f"/api/email/scheduled/{job}")).json() == {"result": "gone"}
+    assert (await app.post(f"/api/email/scheduled/{job}/send-now")).json() == {"result": "gone"}

@@ -235,3 +235,94 @@ async def test_the_unified_inbox_does_not_take_the_watch_from_an_open_folder(sta
         await asyncio.sleep(0)
         sync.open_folder("acc_i", "Sent")
         assert sync._idle["acc_i"] is not watch  # a watch that ended is started again
+
+
+async def test_folder_polls_on_a_graph_account_do_not_repeat_the_pass(graph_app, fake_hub):
+    graph_app.graph.add()
+    sync = graph_app.sync
+    await sync.sync_account("acc_1")
+    deltas = lambda: sum("/delta" in path for _, path in graph_app.graph.requests)
+    before = deltas()
+    await sync.sync_account("acc_1")
+    one_pass = deltas() - before
+    before, creds = deltas(), len(fake_hub.credential_calls)
+    for _ in range(5):
+        sync.open_folder("acc_1", "inbox")
+        await asyncio.sleep(0.05)
+    await asyncio.sleep(0.3)
+    assert deltas() - before <= one_pass
+    assert len(fake_hub.credential_calls) - creds <= 1
+    assert not sync._idle  # no watch for an account without IDLE
+
+
+async def test_a_message_the_server_refuses_does_not_fail_the_pass(
+    start_email, fake_hub, monkeypatch
+):
+    from omnikrux.email.providers import ProviderError
+    from omnikrux.email.providers.imap import ImapProvider
+
+    async def refuse(self, message_id):
+        raise ProviderError("rejected")
+
+    monkeypatch.setattr(ImapProvider, "raw", refuse)
+    async with FakeImap().serving() as imap:
+        imap.add()
+        async with start_email() as client:
+            fake_hub.accounts.append(account("acc_i", "imap", ADDRESS))
+            fake_hub.credentials["acc_i"] = {**password_creds(), **imap.creds()}
+            sync = client.email.state.sync
+            await sync.sync_account("acc_i")
+            assert await header_count(client) == 1
+            assert sync.status("acc_i").problem is None and sync.status("acc_i").updated_at
+
+
+async def test_an_unexpected_error_in_a_pass_shows_as_a_problem(graph_app, monkeypatch, clock):
+    sync = graph_app.sync
+
+    async def broken(account_id, generation):
+        raise ValueError("not json")
+
+    monkeypatch.setattr(sync, "_pass", broken)
+    await sync.sync_account("acc_1")
+    clock.advance(seconds=121)  # a short failure is retried quietly, as for a dropped network
+    await sync.sync_account("acc_1")
+    assert sync.status("acc_1").problem["code"] == "provider_unreachable"
+    assert sync._loop is not None and not sync._loop.done()
+
+
+async def test_a_big_cache_never_makes_a_long_imap_command(start_email, fake_hub, monkeypatch):
+    from datetime import datetime
+
+    from omnikrux.email.providers.imapclient import ImapConnection
+
+    async with FakeImap().serving() as imap:
+        imap.add()
+        async with start_email() as client:
+            fake_hub.accounts.append(account("acc_i", "imap", ADDRESS))
+            fake_hub.credentials["acc_i"] = {**password_creds(), **imap.creds()}
+            sync = client.email.state.sync
+            await sync.sync_account("acc_i")
+            now = datetime(2026, 12, 2, 10, 0)
+            rows = [
+                HeaderRow(
+                    account_id="acc_i", folder_id="INBOX", message_id=f"INBOX|{uid}",
+                    thread_id=f"t{uid}", from_name="a", from_addr="a@x", to_count=1, subject="s",
+                    sent_at=now, unread=True, flagged=False, has_attachment=False, invite=False,
+                    labels=[], to_name="",
+                )
+                for uid in range(1000, 41000, 2)  # 20,000 rows, every other UID: the worst case
+            ]  # fmt: skip
+            async with client.email.state.sessionmaker() as session, session.begin():
+                session.add_all(rows)
+            longest = 0
+            run = ImapConnection.run
+
+            async def watch(self, *parts, **kw):
+                nonlocal longest
+                longest = max(longest, sum(len(p) for p in parts if isinstance(p, str)))
+                return await run(self, *parts, **kw)
+
+            monkeypatch.setattr(ImapConnection, "run", watch)
+            await sync.sync_account("acc_i")
+            assert sync.status("acc_i").problem is None
+            assert 0 < longest < 8192

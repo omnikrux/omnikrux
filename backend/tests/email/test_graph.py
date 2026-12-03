@@ -95,3 +95,53 @@ async def test_draft_roundtrip(graph):
     assert b"Draft one" in await graph.provider.draft(draft)
     newer = await graph.provider.save_draft(message, draft)
     assert draft not in graph.messages and newer in graph.messages
+
+
+async def test_a_busy_folder_is_read_over_several_passes(graph):
+    for _ in range(650):
+        graph.add("inbox")
+    graph.page_size = 100
+    inbox = next(f for f in await graph.provider.folders() if f.role == "inbox")
+    first = await graph.provider.changes(inbox, None)
+    assert len(first.upserts) == 500 and first.cursor
+    second = await graph.provider.changes(inbox, first.cursor)
+    assert len(second.upserts) == 150 and second.cursor != first.cursor
+    third = await graph.provider.changes(inbox, second.cursor)
+    assert third.upserts == []
+
+
+async def test_all_child_folders_are_listed_and_the_list_is_reused(graph):
+    for n in range(120):
+        graph.folders[f"f-x{n}"] = {"id": f"f-x{n}", "displayName": f"Box {n}"}
+    names = {f.name for f in await graph.provider.folders()}
+    assert {"Box 0", "Box 119", "Inbox"} <= names
+    calls = len(graph.requests)
+    await graph.provider.folders()
+    assert len(graph.requests) == calls
+
+
+async def test_flags_moves_and_deletes_go_through_batches(graph):
+    ids = [graph.add("inbox") for _ in range(45)]
+    await graph.provider.set_flags(ids, unread=False)
+    assert graph.batches == [20, 20, 5]
+    assert all(graph.messages[i]["isRead"] for i in ids)
+    inbox = next(f for f in await graph.provider.folders() if f.role == "archive")
+    moved = await graph.provider.move(ids[:3], inbox)
+    assert len(moved) == 3 and all(graph.messages[m]["_folder"] == inbox.folder_id for m in moved)
+    await graph.provider.delete_forever(ids[3:6])
+    assert not any(i in graph.messages for i in ids[3:6])
+    with pytest.raises(ProviderError) as caught:
+        await graph.provider.set_flags(["nope"], unread=False)
+    assert caught.value.code == "not_found"
+
+
+async def test_replacing_something_that_is_not_a_draft_is_refused(graph):
+    from email.message import EmailMessage
+
+    mid = graph.add("inbox")
+    message = EmailMessage()
+    message.set_content("hi")
+    with pytest.raises(ProviderError) as caught:
+        await graph.provider.save_draft(message, mid)
+    assert caught.value.code == "not_found" and mid in graph.messages
+    assert not any(m.get("isDraft") for m in graph.messages.values())

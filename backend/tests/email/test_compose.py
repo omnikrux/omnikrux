@@ -85,3 +85,26 @@ def test_display_name_cannot_add_recipients():
     assert [a for _, a in getaddresses([str(message["Cc"])])] == ["ben@example.com"]
     typed = build("new", draft=DraftIn(to='"a, evil@attacker.com" <real@x.com>', body="x"))
     assert [a for _, a in getaddresses([str(typed["To"])])] == ["real@x.com"]
+
+
+def test_plain_text_of_html_only_mail_keeps_line_breaks():
+    raw = (
+        f"From: Ana <ana@example.com>\r\nTo: {ME}\r\nSubject: Hi\r\n"
+        "Date: Wed, 02 Dec 2026 09:00:00 +0000\r\nContent-Type: text/html\r\n\r\n"
+        "<p>Hello</p><p>World</p><div>a</div><div>b</div>line<br>two\r\n"
+    ).encode()
+    from omnikrux.email.compose import plain
+
+    assert (
+        plain(BytesParser(policy=policy.default).parsebytes(raw)) == "Hello\nWorld\na\nb\nline\ntwo"
+    )
+
+
+def test_reply_to_a_mail_you_sent_goes_to_its_recipients():
+    raw = (
+        f"From: {ME}\r\nTo: Ana <ana@example.com>\r\nSubject: Sent\r\n"
+        "Message-ID: <s1@example.com>\r\nDate: Wed, 02 Dec 2026 09:00:00 +0000\r\n"
+        "Content-Type: text/plain\r\n\r\nHi\r\n"
+    ).encode()
+    message = build("reply", BytesParser(policy=policy.default).parsebytes(raw))
+    assert [a for _, a in getaddresses([message["To"]])] == ["ana@example.com"]

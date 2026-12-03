@@ -92,6 +92,7 @@ def read_message(
             "from_addr": "",
             "to": [],
             "cc": [],
+            "bcc": [],
             "sent_at": None,
             "html": None,
             "text": None,
@@ -100,6 +101,16 @@ def read_message(
             "invite": None,
             "error": TOO_COMPLEX,
         }
+
+
+def size_of(part: EmailMessage) -> int:
+    """The size of an attachment; base64 is measured from its text, not decoded."""
+    if str(part.get("Content-Transfer-Encoding") or "").strip().lower() == "base64":
+        text = part.get_payload()
+        if isinstance(text, str):
+            letters = "".join(text.split())
+            return max(len(letters) * 3 // 4 - letters[-2:].count("="), 0)
+    return len(part.get_payload(decode=True) or b"")
 
 
 def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_addr: str) -> dict:
@@ -121,12 +132,11 @@ def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_
         if cid and cid.lower() in referenced:
             continue  # an inline picture, not a file
         if part.get_filename() or part.get_content_disposition() == "attachment":
-            payload = part.get_payload(decode=True) or b""
             attachments.append(
                 {
                     "part": number,
                     "filename": part.get_filename() or "attachment",
-                    "size": len(payload),
+                    "size": size_of(part),
                     "content_type": part.get_content_type(),
                 }
             )
@@ -141,6 +151,7 @@ def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_
         "from_addr": address,
         "to": addresses(msg, "To"),
         "cc": addresses(msg, "Cc"),
+        "bcc": addresses(msg, "Bcc"),
         "sent_at": sent_at,
         "html": safe.html if html_part is not None else None,
         "text": text_of(text_part) if text_part is not None else None,

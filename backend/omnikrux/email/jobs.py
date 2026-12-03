@@ -7,14 +7,14 @@ import logging
 from datetime import UTC, datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from omnikrux.audit.store import LOCAL_ACTOR, AuditUnavailable
 from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.mail import parse, update_cache
 from omnikrux.email.models import FolderRow, HeaderRow, JobRow, utc
 from omnikrux.email.providers import Folder, ProviderError
-from omnikrux.email.send import NoRecipient, send_draft
+from omnikrux.email.send import NoRecipient, SendBusy, send_draft
 from omnikrux.mailsend import MailSendError
 
 log = logging.getLogger(__name__)
@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 LATE_LIMIT = timedelta(hours=1)
 NOTICE_AFTER = timedelta(seconds=60)
 SCHEDULED_LINK = "/#/email/scheduled"
+MOVED = "moved"  # a snooze job whose mail is already back in the Inbox
 GIVE_UP = ("sign_in_expired", "need_not_granted", "account_not_found")
 
 
@@ -47,6 +48,7 @@ class Jobs:
         self.state = state
         self.tick = tick
         self._task: asyncio.Task | None = None
+        self._later: set[asyncio.Task] = set()  # background work after a job, kept alive here
 
     @property
     def sessions(self):
@@ -118,6 +120,17 @@ class Jobs:
             if row:
                 await session.delete(row)
 
+    async def _sent(self, job_id: int) -> None:
+        """The mail is out: whatever fails now, the job must never run again."""
+        try:
+            await self._drop(job_id)
+        except Exception:
+            log.exception("A sent mail's job could not be removed")
+            try:
+                await self._set(job_id, "sent")
+            except Exception:
+                log.exception("A sent mail's job could not be closed")
+
     async def _address(self, account_id: str) -> str:
         return (await self.state.accounts.creds(account_id, "mail.read"))["address"]
 
@@ -135,11 +148,32 @@ class Jobs:
             return folder, await provider.move(ids, folder)
 
         folder, moved = await self.state.sync.use(account_id, move)
-        for new_id in moved:
-            await self._add("snooze", account_id, new_id, folder.folder_id, due, tz)
+        try:
+            for new_id in moved:
+                await self._add("snooze", account_id, new_id, folder.folder_id, due, tz)
+        except Exception:
+            await self._undo_snooze(account_id, moved)
+            raise
         await update_cache(self.sessions, account_id, ids)
         self.state.sync.refresh(account_id)
         return len(moved)
+
+    async def _undo_snooze(self, account_id: str, moved: list[str]) -> None:
+        """No wake-up job could be kept: put the mails back, or they would be hidden for good."""
+        async with self.sessions() as session, session.begin():
+            await session.execute(
+                delete(JobRow).where(
+                    JobRow.account_id == account_id,
+                    JobRow.kind == "snooze",
+                    JobRow.message_id.in_(moved),
+                )
+            )
+        try:
+            target = await self._inbox(account_id)
+            await self.state.sync.use(account_id, lambda p: p.move(moved, target))
+        except Exception:
+            log.exception("Snoozed mail could not be put back after a failure")
+        self.state.sync.refresh(account_id)
 
     async def unsnooze(self, job_id: int) -> None:
         job = await self._claim(job_id, ("pending",))
@@ -155,32 +189,53 @@ class Jobs:
             raise
         await self._drop(job_id)
 
-    async def _bring_back(self, job: JobRow) -> None:
+    async def _inbox(self, account_id: str) -> Folder:
         async with self.sessions() as session:
             inbox = (
                 await session.scalars(
                     select(FolderRow).where(
-                        FolderRow.account_id == job.account_id, FolderRow.role == "inbox"
+                        FolderRow.account_id == account_id, FolderRow.role == "inbox"
                     )
                 )
             ).first()
         if inbox is None:
             raise ProviderError("not_found", "This account has no Inbox folder.")
-        target = Folder(inbox.folder_id, inbox.name, inbox.role, inbox.parent)
+        return Folder(inbox.folder_id, inbox.name, inbox.role, inbox.parent)
+
+    async def _bring_back(self, job: JobRow) -> None:
+        target = await self._inbox(job.account_id)
 
         async def back(provider) -> list[str]:
-            moved = await provider.move([job.message_id], target)
+            if job.note == MOVED:  # an earlier try moved it and then failed: carry on from there
+                moved = [job.message_id]
+            else:
+                moved = await provider.move([job.message_id], target)
+                async with self.sessions() as session, session.begin():
+                    await session.execute(
+                        update(JobRow)
+                        .where(JobRow.id == job.id)
+                        .values(message_id=moved[0], note=MOVED)
+                    )
             await provider.set_flags(moved, unread=True)
             return moved
 
         moved = await self.state.sync.use(job.account_id, back)
-        await self.state.sync.sync_account(job.account_id)
-        async with self.sessions() as session, session.begin():
-            await session.execute(
-                update(HeaderRow)
-                .where(HeaderRow.account_id == job.account_id, HeaderRow.message_id.in_(moved))
-                .values(back_at=self.state.now())
-            )
+        # the pass that lists it in the Inbox runs in the background, so other jobs never wait
+        task = asyncio.create_task(self._mark_back(job.account_id, moved))
+        self._later.add(task)
+        task.add_done_callback(self._later.discard)
+
+    async def _mark_back(self, account_id: str, moved: list[str]) -> None:
+        try:
+            await self.state.sync.sync_account(account_id)
+            async with self.sessions() as session, session.begin():
+                await session.execute(
+                    update(HeaderRow)
+                    .where(HeaderRow.account_id == account_id, HeaderRow.message_id.in_(moved))
+                    .values(back_at=self.state.now())
+                )
+        except Exception:  # noqa: BLE001 (the mail is back; only its highlight is missing)
+            log.warning("A mail brought back from snooze could not be marked")
 
     # send later
 
@@ -194,31 +249,42 @@ class Jobs:
             pass
         return await self._add("send_later", account_id, draft_id, None, due, tz, note)
 
-    async def send_now(self, job_id: int) -> None:
+    async def send_now(self, job_id: int) -> str:
+        """`sent`, `gone` (no such job) or `running` (it is being sent already)."""
         job = await self._claim(job_id)
         if job is None:
-            return
+            async with self.sessions() as session:
+                row = await session.get(JobRow, job_id)
+            return "running" if row is not None and row.state == "running" else "gone"
         if job.kind != "send_later":
             await self._set(job_id, "missed" if job.state == "missed" else "pending")
-            return
+            return "gone"
         try:
             await send_draft(self.state, job.account_id, job.message_id, actor=LOCAL_ACTOR)
+        except SendBusy:
+            await self._set(job_id, "pending")
+            return "running"
         except BaseException:
             await self._set(job_id, "missed" if self._late(job) > LATE_LIMIT else "pending")
             raise
-        await self._drop(job_id)
+        await self._sent(job_id)
+        return "sent"
 
-    async def discard(self, job_id: int) -> None:
+    async def discard(self, job_id: int) -> str:
+        """`discarded`, `gone` (no such job) or `running` (being sent: not discarded)."""
         async with self.sessions() as session:
             job = await session.get(JobRow, job_id)
-        if job is None or job.kind != "send_later" or job.state == "running":
-            return
+        if job is None or job.kind != "send_later":
+            return "gone"
+        if job.state == "running":
+            return "running"
         try:
             await self.state.sync.use(job.account_id, lambda p: p.delete_draft(job.message_id))
         except ProviderError as error:
             if error.code != "not_found":
                 raise
         await self._drop(job_id)
+        return "discarded"
 
     def _late(self, job: JobRow) -> timedelta:
         return self.state.now() - utc(job.due_at)
@@ -255,6 +321,9 @@ class Jobs:
             return
         try:
             await send_draft(self.state, job.account_id, job.message_id, actor=LOCAL_ACTOR)
+        except SendBusy:  # a manual send of this draft is under way
+            await self._set(job.id, "pending")
+            return
         except NoRecipient:
             await self._set(job.id, "missed")
             await self._say(
@@ -264,7 +333,14 @@ class Jobs:
             )
             return
         except (MailSendError, ProviderError, AccountProblem) as error:
-            if getattr(error, "code", "") in ("auth_failed", "rejected", *GIVE_UP):
+            if getattr(error, "code", "") == "not_found":  # the draft was deleted elsewhere
+                await self._set(job.id, "failed")
+                await self._say(
+                    f"Not sent: the draft of the mail due at {at} is gone",
+                    level="warning",
+                    link=SCHEDULED_LINK,
+                )
+            elif getattr(error, "code", "") in ("auth_failed", "rejected", *GIVE_UP):
                 await self._set(job.id, "missed")
                 await self._say(
                     f"Not sent: it was due at {at}", level="warning", link=SCHEDULED_LINK
@@ -276,14 +352,17 @@ class Jobs:
             log.warning("A scheduled mail could not be sent yet")
             await self._set(job.id, "pending")
             return
-        await self._drop(job.id)
-        if late > NOTICE_AFTER:
-            address = await self._address(job.account_id)
-            await self._say(
-                f"Sent late: a scheduled mail from {address}, due at {at}",
-                link=SCHEDULED_LINK,
-                late=True,
-            )
+        await self._sent(job.id)
+        if late > NOTICE_AFTER:  # the mail is out: a failed notice must not send it again
+            try:
+                address = await self._address(job.account_id)
+                await self._say(
+                    f"Sent late: a scheduled mail from {address}, due at {at}",
+                    link=SCHEDULED_LINK,
+                    late=True,
+                )
+            except Exception:  # noqa: BLE001
+                log.warning("The late notice of a sent mail could not be given")
 
     async def _run_snooze(self, job: JobRow) -> None:
         try:

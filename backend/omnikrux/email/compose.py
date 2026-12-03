@@ -14,6 +14,7 @@ from omnikrux.email.mail import parts_of, text_of
 
 ADDRESS = re.compile(r"[^@\s<>,;]+@[^@\s<>,;]+")
 Mode = Literal["new", "reply", "reply_all", "forward"]
+BREAKS = re.compile(r"<br\s*/?>|</(?:p|div|li|tr|h[1-6]|blockquote|pre|table)\s*>", re.IGNORECASE)
 LIMIT = 25 * 1024 * 1024
 
 
@@ -53,7 +54,11 @@ def plain(message: EmailMessage) -> str:
     if text is not None:
         return text_of(text)
     page = message.get_body(("html",))
-    return htmllib.unescape(nh3.clean(text_of(page), tags=set())) if page is not None else ""
+    if page is None:
+        return ""
+    breaks = BREAKS.sub("\n", text_of(page))  # tags would otherwise glue the lines together
+    stripped = htmllib.unescape(nh3.clean(breaks, tags=set()))
+    return re.sub(r"\n{3,}", "\n\n", stripped).strip()
 
 
 def once(prefix: str, subject: str) -> str:
@@ -102,6 +107,8 @@ def recipients(draft: DraftIn, from_addr: str, original, mode: Mode) -> tuple[li
     if to or original is None or mode not in ("reply", "reply_all"):
         return to, cc
     reply_to = original["Reply-To"] or original["From"]
+    if getaddresses([str(original["From"] or "")])[0][1].lower() == from_addr.lower():
+        reply_to = original["To"]  # answering a mail you sent goes to its recipients
     to = addresses(str(reply_to or ""))
     if mode == "reply_all":
         others = addresses(f"{original['To'] or ''}, {original['Cc'] or ''}")

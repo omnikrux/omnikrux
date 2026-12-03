@@ -77,3 +77,14 @@ def test_allowed_images_never_reach_the_console_or_the_lan():
     html = "".join(f'<img src="{u}">' for u in local) + '<img src="https://cdn.example.com/a.png">'
     shown = clean(html, allow_images=True)
     assert shown.html.count("src=") == 1 and "https://cdn.example.com/a.png" in shown.html
+
+
+def test_image_functions_in_styles_are_dropped():
+    for value in (
+        "background:image-set('https://t.example/p.png' 1x)",
+        "background:-webkit-image-set('https://t.example/p.png' 1x)",
+        "background:image('https://t.example/p.png')",
+        "background:cross-fade('https://t.example/p.png', red, 50%)",
+    ):
+        out = clean(f'<div style="{value};color:red">x</div>').html
+        assert "t.example" not in out and "color:red" in out

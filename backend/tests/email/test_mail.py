@@ -202,3 +202,31 @@ async def test_thread_with_a_crafted_mail_still_opens(graph_app):
             assert bool(message["error"]) == (message["message_id"] == bad)
     part = await graph_app.get(f"/api/email/messages/acc_1/{bad}/parts/1")
     assert part.status_code == 404
+
+
+def test_attachment_size_comes_from_the_base64_text():
+    shown = mail.read_message(
+        HTML_MAIL, account_id="a", message_id="m", allow_images=False, own_addr=""
+    )
+    assert shown["attachments"][0]["size"] == 5 and shown["bcc"] == []
+    unreadable = mail.read_message(
+        b"Content-Type: multipart/mixed; boundary=B\r\n\r\n" + b"--B\r\n" * 2000,
+        account_id="a",
+        message_id="m",
+        allow_images=False,
+    )
+    assert unreadable["bcc"] == []
+
+
+async def test_a_thread_lists_bcc_and_shows_images_of_every_listed_message(graph_app):
+    raw = HTML_MAIL.replace(b"Subject: Quote", b"Subject: Quote\r\nBcc: boss@example.com")
+    a = graph_app.graph.add(_raw=raw, conversationId="c1")
+    b = graph_app.graph.add(_raw=raw, conversationId="c1")
+    await synced(graph_app)
+    plain = await graph_app.get("/api/email/threads/acc_1/c1")
+    assert [m["blocked_images"] for m in plain.json()["messages"]] == [1, 1]
+    assert plain.json()["messages"][0]["bcc"] == ["boss@example.com"]
+    both = await graph_app.get("/api/email/threads/acc_1/c1", params=[("images", a), ("images", b)])
+    assert [m["blocked_images"] for m in both.json()["messages"]] == [0, 0]
+    one = await graph_app.get("/api/email/threads/acc_1/c1", params={"images": a})
+    assert sorted(m["blocked_images"] for m in one.json()["messages"]) == [0, 1]

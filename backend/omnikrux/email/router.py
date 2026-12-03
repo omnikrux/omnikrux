@@ -8,9 +8,10 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import Query as QueryParam
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, tuple_, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
 from omnikrux.email import audit, compose, invites, mail, templates
@@ -27,7 +28,7 @@ from omnikrux.email.models import (
 )
 from omnikrux.email.providers import Folder, ProviderError, Query
 from omnikrux.email.search import parse_query
-from omnikrux.email.send import NoRecipient, send_draft
+from omnikrux.email.send import NoRecipient, SendBusy, send_draft
 from omnikrux.email.sync import PENDING
 from omnikrux.mailsend import MailSendError
 
@@ -118,7 +119,10 @@ async def refresh(account_id: str, request: Request) -> dict:
     return {"started": True}
 
 
-async def visible_rows(request, view, account, folder, filter_):
+async def visible_rows(request, view, account, folder, filter_, before=None):
+    """The visible account ids and the rows of one page of conversations (PAGE + 1, so the
+    caller can tell there is more): the threads are picked and ordered in SQL, so a big cache
+    costs one grouped scan of the index and PAGE + 1 threads of rows, never every row."""
     state = request.app.state
     accounts = await hub_accounts(request)
     visible = {
@@ -126,21 +130,40 @@ async def visible_rows(request, view, account, folder, filter_):
         for a in accounts
         if not hidden(a, state.sync.status(a["id"])) and account in (None, a["id"])
     }
-    query = select(HeaderRow).where(HeaderRow.account_id.in_(visible))
-    if folder:
-        query = query.where(HeaderRow.folder_id == folder)
-    else:
-        query = query.join(
-            FolderRow,
-            (FolderRow.account_id == HeaderRow.account_id)
-            & (FolderRow.folder_id == HeaderRow.folder_id),
-        ).where(FolderRow.role == ROLE_OF_VIEW[view])
-    if filter_ == "unread":
-        query = query.where(HeaderRow.unread)
-    elif filter_ == "flagged":
-        query = query.where(HeaderRow.flagged)
+
+    def scoped(query):
+        query = query.select_from(HeaderRow).where(HeaderRow.account_id.in_(visible))
+        if folder:
+            query = query.where(HeaderRow.folder_id == folder)
+        else:
+            query = query.join(
+                FolderRow,
+                (FolderRow.account_id == HeaderRow.account_id)
+                & (FolderRow.folder_id == HeaderRow.folder_id),
+            ).where(FolderRow.role == ROLE_OF_VIEW[view])
+        if filter_ == "unread":
+            query = query.where(HeaderRow.unread)
+        elif filter_ == "flagged":
+            query = query.where(HeaderRow.flagged)
+        return query
+
+    newest, back = func.max(HeaderRow.sent_at), func.max(HeaderRow.back_at)
+    threads = (
+        scoped(select(HeaderRow.account_id, HeaderRow.thread_id))
+        .group_by(HeaderRow.account_id, HeaderRow.thread_id)
+        .order_by(back.is_(None), back.desc(), newest.desc())  # back from snooze first
+        .limit(PAGE + 1)
+    )
+    if before is not None:  # a later page: no snoozed returns, only older conversations
+        threads = threads.having(
+            back.is_(None), newest < before.astimezone(UTC).replace(tzinfo=None)
+        )
     async with state.sessionmaker() as session:
-        return visible, (await session.scalars(query)).all()
+        keys = [tuple(k) for k in (await session.execute(threads)).all()]
+        if not keys:
+            return visible, []
+        pick = tuple_(HeaderRow.account_id, HeaderRow.thread_id).in_(keys)
+        return visible, (await session.scalars(scoped(select(HeaderRow)).where(pick))).all()
 
 
 def group(rows) -> list[dict]:
@@ -208,7 +231,7 @@ async def conversations(
         state.sync.open_folder(account, folder)
     if before is not None and before.tzinfo is None:
         before = before.replace(tzinfo=UTC)
-    visible, rows = await visible_rows(request, view, account, folder, filter)
+    visible, rows = await visible_rows(request, view, account, folder, filter, before)
     if not folder:
         for account_id in visible:  # new mail in the inbox shows within seconds
             state.sync.open_folder(account_id, None)
@@ -218,7 +241,7 @@ async def conversations(
         and len(page) < PAGE
         and await older(request, visible, view, folder, before)
     ):
-        visible, rows = await visible_rows(request, view, account, folder, filter)
+        visible, rows = await visible_rows(request, view, account, folder, filter, before)
         page, more = page_of(group(rows), before)
     shown = [present(c) for c in page]
     if view == "snoozed":
@@ -322,7 +345,7 @@ async def thread(
     account_id: str,
     thread_id: str,
     request: Request,
-    images: str | None = None,
+    images: Annotated[list[str] | None, QueryParam()] = None,
     ids: str | None = None,
 ) -> dict:
     """`ids` lists the thread's message ids for a thread that is not in the cache (a search hit).
@@ -353,10 +376,12 @@ async def thread(
     raws = await asyncio.gather(*[state.sync.raw(account_id, m) for m in message_ids])
     own = await address_of(request, account_id)
 
+    shown = set(images or [])  # `images` may be repeated: every listed message shows its images
+
     def read_all() -> list[dict]:
         return [
             mail.read_message(
-                raw, account_id=account_id, message_id=m, allow_images=images == m, own_addr=own
+                raw, account_id=account_id, message_id=m, allow_images=m in shown, own_addr=own
             )
             for m, raw in zip(message_ids, raws, strict=True)
         ]
@@ -514,6 +539,20 @@ async def actions(body: ActionIn, request: Request) -> dict:
     return {"done": len(ids)}
 
 
+_draft_locks: dict[tuple[str, str], asyncio.Lock] = {}  # saves of one draft run one at a time
+
+
+async def read_upload(upload, left: int) -> bytes:
+    """The file in chunks; refused as soon as the attachments together pass the limit."""
+    chunks: list[bytes] = []
+    while chunk := await upload.read(1024 * 1024):
+        left -= len(chunk)
+        if left < 0:
+            raise fail(413, "too_large", "Attachments are larger than 25 MB.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.post("/drafts")
 async def save_draft(
     request: Request,
@@ -533,11 +572,12 @@ async def save_draft(
     make autosave slow."""
     state = request.app.state
     address = await address_of(request, account_id)
-    uploads = [
-        compose.Upload(f.filename or "", f.content_type or "", await f.read()) for f in files or []
-    ]
-    if sum(len(u.data) for u in uploads) > compose.LIMIT:
-        raise fail(413, "too_large", "Attachments are larger than 25 MB.")
+    uploads: list[compose.Upload] = []
+    left = compose.LIMIT
+    for f in files or []:
+        data = await read_upload(f, left)
+        left -= len(data)
+        uploads.append(compose.Upload(f.filename or "", f.content_type or "", data))
     async with state.sessionmaker() as session:
         signature = await session.get(SignatureRow, account_id)
 
@@ -560,7 +600,14 @@ async def save_draft(
         return await provider.save_draft(message, draft_id)
 
     try:
-        saved = await state.sync.use(account_id, save)
+        if draft_id:  # overlapping autosaves of one draft would leave copies
+            if len(_draft_locks) > 500:
+                for key in [k for k, v in _draft_locks.items() if not v.locked()]:
+                    del _draft_locks[key]
+            async with _draft_locks.setdefault((account_id, draft_id), asyncio.Lock()):
+                saved = await state.sync.use(account_id, save)
+        else:
+            saved = await state.sync.use(account_id, save)
     except compose.BadAddress as error:
         raise fail(422, "invalid_address", f"{error} is not a mail address.") from None
     except mail.Unreadable as error:
@@ -594,6 +641,8 @@ async def send(body: SendIn, request: Request) -> Response:
             actor=actor_of(request),
             thread_id=body.thread_id,
         )
+    except SendBusy:
+        raise fail(409, "already_sending", "This mail is already being sent.") from None
     except NoRecipient:
         raise fail(422, "no_recipient", "Add at least one recipient before sending.") from None
     except AuditUnavailable:
@@ -768,10 +817,11 @@ async def scheduled(request: Request) -> dict:
     }
 
 
-@router.post("/scheduled/{job_id}/send-now", status_code=204)
-async def send_now(job_id: int, request: Request) -> Response:
+@router.post("/scheduled/{job_id}/send-now")
+async def send_now(job_id: int, request: Request) -> dict:
+    """`{"result": "sent" | "gone" | "running"}`: what really happened to the job."""
     try:
-        await request.app.state.jobs.send_now(job_id)
+        result = await request.app.state.jobs.send_now(job_id)
     except NoRecipient:
         raise fail(422, "no_recipient", "Add at least one recipient before sending.") from None
     except AuditUnavailable:
@@ -782,13 +832,13 @@ async def send_now(job_id: int, request: Request) -> Response:
         ) from None
     except MailSendError as error:
         raise fail(413 if error.code == "too_large" else 502, error.code, error.message) from None
-    return Response(status_code=204)
+    return {"result": result}
 
 
-@router.delete("/scheduled/{job_id}", status_code=204)
-async def discard(job_id: int, request: Request) -> Response:
-    await request.app.state.jobs.discard(job_id)
-    return Response(status_code=204)
+@router.delete("/scheduled/{job_id}")
+async def discard(job_id: int, request: Request) -> dict:
+    """`{"result": "discarded" | "gone" | "running"}`; a mail being sent is not discarded."""
+    return {"result": await request.app.state.jobs.discard(job_id)}
 
 
 class AnswerIn(BaseModel):

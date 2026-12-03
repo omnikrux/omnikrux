@@ -84,3 +84,47 @@ async def test_trash_and_delete_forever(gmail):
     await gmail.provider.move([mid], gmail.folders["TRASH"])
     assert "TRASH" in gmail.messages[mid]["labelIds"]
     assert gmail.provider.supports_delete_forever is False
+
+
+async def test_flags_and_moves_use_batch_modify(gmail):
+    ids = [gmail.add() for _ in range(3)]
+    await gmail.provider.set_flags(ids, unread=False)
+    assert all("UNREAD" not in gmail.messages[i]["labelIds"] for i in ids)
+    await gmail.provider.move(ids, gmail.folders["ALL"])
+    batches = [p for m, p in gmail.requests if p.endswith("/messages/batchModify")]
+    assert len(batches) == 2 and not any("/modify" in p for _, p in gmail.requests)
+
+
+async def test_a_new_provider_still_takes_the_snoozed_label_off(gmail):
+    snoozed = await gmail.provider.ensure_folder("snoozed")
+    mid = gmail.add()
+    await gmail.provider.move([mid], snoozed)
+    assert snoozed.folder_id in gmail.messages[mid]["labelIds"]
+    fresh = type(gmail.provider)(
+        oauth_creds("google", "ops@northwind.example.com"),
+        Endpoints(gmail=gmail.url, gcal=gmail.url + "/calendar/v3"),
+        gmail.provider._session,
+    )
+    await fresh.move([mid], gmail.folders["INBOX"])
+    labels = gmail.messages[mid]["labelIds"]
+    assert "INBOX" in labels and snoozed.folder_id not in labels
+
+
+async def test_a_long_history_is_read_in_steps_that_save_progress(gmail, monkeypatch):
+    from omnikrux.email.providers import gmail as module
+
+    monkeypatch.setattr(module, "HISTORY_PAGES", 3)
+    inbox = gmail.folders["INBOX"]
+    first = await gmail.provider.changes(inbox, None)
+    gmail.history_page = 10
+    ids = [gmail.add() for _ in range(100)]
+    seen: set[str] = set()
+    cursor = first.cursor
+    for _ in range(10):
+        step = await gmail.provider.changes(inbox, cursor)
+        seen |= {h.message_id for h in step.upserts}
+        assert len(step.upserts) <= 30 and step.cursor != cursor
+        cursor = step.cursor
+        if seen == set(ids):
+            break
+    assert seen == set(ids)
