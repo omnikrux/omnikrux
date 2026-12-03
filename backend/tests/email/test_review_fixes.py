@@ -64,7 +64,7 @@ async def test_scheduled_job_is_not_a_snooze(graph_app):
     _, job = await schedule(graph_app, NINE)
     await graph_app.email.state.jobs.unsnooze(job)
     jobs = (await graph_app.get("/api/email/scheduled")).json()["jobs"]
-    assert jobs and jobs[0]["state"] == "pending"
+    assert jobs and jobs[0]["state"] == "pending" and "subject" in jobs[0]
 
 
 def test_reply_all_keeps_look_alike_addresses():
@@ -75,3 +75,39 @@ def test_reply_all_keeps_look_alike_addresses():
     original = Original({"From": "x@example.com", "To": "ana@example.com, joana@example.com"})
     _, cc = recipients(DraftIn("", "", "", ""), "ana@example.com", original, "reply_all")
     assert cc == ["joana@example.com"]
+
+
+def test_addresses_refuse_a_double_at_sign():
+    from omnikrux.email.compose import BadAddress, addresses
+
+    assert addresses("zed@mail.test, Ana <ana@mail.test>") == [
+        "zed@mail.test",
+        "Ana <ana@mail.test>",
+    ]
+    with pytest.raises(BadAddress):
+        addresses("bad@@x")
+
+
+async def test_an_account_that_cannot_carry_mail_is_not_listed(graph_app, fake_hub):
+    fake_hub.accounts.append(
+        account("acc_2", "caldav", ADDRESS, needs=["calendar"], missing=["calendar"])
+    )
+    got = await graph_app.get("/api/email/accounts")
+    assert [a["id"] for a in got.json()["accounts"]] == ["acc_1"]
+
+
+async def test_trash_without_a_trash_folder_has_its_own_code(graph_app):
+    graph_app.graph.folders.clear()  # no Trash on this account
+    mid = graph_app.graph.add()
+    await synced(graph_app)
+    got = await graph_app.post(
+        "/api/email/messages/actions",
+        json={"account_id": "acc_1", "message_ids": [mid], "action": "trash"},
+    )
+    assert got.status_code == 409 and got.json()["detail"]["code"] == "no_trash_folder"
+
+
+async def test_a_read_only_account_cannot_answer_an_invite(graph_app, fake_hub):
+    fake_hub.accounts[0]["missing"] = ["mail.send"]
+    got = await graph_app.post("/api/email/invites/acc_1/x", json={"answer": "accept"})
+    assert got.status_code == 403 and "read only" in got.json()["detail"]["message"]

@@ -90,3 +90,17 @@
 .templateRow { display: flex; justify-content: space-between; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
 .templateRow:hover { background: var(--surf); }
 .settingsTab { max-width: 640px; }
+.back, .drawerBtn { display: none; }
+/* Below 900px one pane shows at a time: the list or the message (Back), the folders in a drawer. */
+@media (max-width: 900px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .folders { display: none; }
+  .app[data-drawer] .folders { display: flex; position: absolute; inset: 0 auto 0 0; z-index: 20; width: min(280px, 88%); box-shadow: 4px 0 18px rgba(0, 0, 0, 0.35); }
+  .app[data-pane="message"] .middle, .app[data-pane="list"] .right { display: none; }
+  .back, .drawerBtn { display: inline-block; }
+  .bar { flex-wrap: wrap; }
+  .search { flex: 1 1 100%; }
+  .nav, .tabs button, .ghost, .primary, .toolbar select { min-height: 36px; }
+  .link { display: inline-block; min-height: 32px; }
+  .reading { padding: 12px 12px 24px; }
+}

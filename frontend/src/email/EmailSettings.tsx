@@ -38,6 +38,7 @@ export function EmailSettings() {
   const [error, setError] = useState<string | null>(null);
   const edit = (t: Template | null) => { setEditing(t); setName(t?.name ?? ""); setShortcut(t?.shortcut ?? "/"); setBody(t?.body ?? ""); setError(null); };
   const save = async () => {
+    if (!/^\/[a-z0-9-]{1,20}$/.test(shortcut)) { setError("A shortcut starts with / and then 1 to 20 letters, digits or dashes, for example /thanks."); return; }
     try {
       const fields = { name, shortcut, body };
       if (editing) await api.changeTemplate(editing.id, fields); else await api.addTemplate(fields);
@@ -45,6 +46,7 @@ export function EmailSettings() {
     } catch (e) { setError(words(e)); }
   };
   const remove = async (t: Template) => {
+    if (!window.confirm(`Remove the template ${t.name}?`)) return;
     try { await api.removeTemplate(t.id); onChanged(); } catch (e) { setError(words(e)); }
   };
   return (

@@ -169,7 +169,7 @@ describe("EmailApp", () => {
     installFakeEmailApi({ jobs: [{ id: 7, account_id: "acc_1", draft_id: "d1", due_at: "2026-12-10T09:00:00Z", tz: "UTC", state: "missed", subject: "Quarterly numbers" }] });
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
-    expect(await screen.findByText("Not sent: it was due at 09:00")).toBeTruthy();
+    expect(await screen.findByText("Not sent: it was due at Thu 10 Dec 09:00")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send now" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
   });
@@ -180,5 +180,15 @@ describe("EmailApp", () => {
     await screen.findByText("Subject 1");
     fireEvent.keyDown(document.body, { key: "/" });
     expect(document.activeElement).toBe(screen.getByLabelText("Search mail"));
+  });
+
+  it("an account without mail.send is read only: badge, Reply and invite answers disabled", async () => {
+    installFakeEmailApi({ accounts: [account({ provider: "google", missing: ["mail.send"] })], messages: [message("m1", { invite: invite() })] });
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    const card = await screen.findByLabelText("Invitation");
+    expect(within(card).getByRole("button", { name: "Accept" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Reply" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getAllByText("Read only").length).toBeGreaterThan(0);
   });
 });

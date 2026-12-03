@@ -108,6 +108,10 @@ async def test_cancellation_card_and_remove(imap_app, fake_hub):
     assert invite["cancelled"] is True and invite["calendar"] is False  # not installed
     fake_hub.relay_answers["GET invites/ready"] = (200, {"calendar_name": "Work"})
     (invite,) = await thread_invites(imap_app, imap_app.cancel_mid)
+    assert invite["calendar"] is False  # Email never added this event
+    fake_hub.relay_answers[ADD] = ADDED
+    await answer(imap_app)  # accepting the request puts uid-1 into Calendar
+    (invite,) = await thread_invites(imap_app, imap_app.cancel_mid)
     assert invite["calendar"] is True
     got, _ = await answer(
         imap_app, mid=imap_app.cancel_mid
@@ -123,3 +127,17 @@ async def test_cancellation_card_and_remove(imap_app, fake_hub):
     )
     missing = await imap_app.post("/api/email/invites-remove", json={"uid": "uid-1"})
     assert missing.status_code == 404
+
+
+async def test_answer_is_remembered_and_decline_removes_the_event(imap_app, fake_hub):
+    fake_hub.relay_answers[ADD] = ADDED
+    await answer(imap_app)
+    (invite,) = await thread_invites(imap_app, imap_app.mid)
+    assert invite["answer"] == "accepted"
+    fake_hub.relay_answers["POST invites/cancel"] = (204, None)
+    await answer(imap_app, "decline")
+    assert fake_hub.relay_calls[-1] == ("POST", "invites/cancel", {"uid": "uid-1"})
+    (invite,) = await thread_invites(imap_app, imap_app.mid)
+    assert invite["answer"] == "declined"
+    (cancel,) = await thread_invites(imap_app, imap_app.cancel_mid)
+    assert cancel["calendar"] is False  # the event is gone again

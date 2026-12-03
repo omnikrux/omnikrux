@@ -23,14 +23,14 @@ export interface MailMessage {
   html: string | null; text: string | null; blocked_images: number; attachments: Attachment[]; invite: Invite | null;
 }
 export interface Template { id: number; name: string; shortcut: string; body: string }
-export interface ScheduledJob { id: number; account_id: string; draft_id: string; due_at: string; tz: string; state: "pending" | "missed"; subject: string }
+export interface ScheduledJob { id: number; account_id: string; draft_id: string; due_at: string; tz: string; state: "pending" | "missed"; subject?: string; to?: string }
 export type MailAction = "read" | "unread" | "flag" | "unflag" | "archive" | "move" | "trash" | "delete";
 
 export class EmailError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, seen?: (h: Headers) => void): Promise<T> {
   const form = body instanceof FormData;
   let res: Response;
   try {
@@ -48,9 +48,11 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
       const { detail } = await res.json();
       if (detail && typeof detail === "object" && typeof detail.message === "string") { code = String(detail.code ?? code); message = detail.message; }
       else if (typeof detail === "string") message = detail;
+      else if (Array.isArray(detail) && typeof detail[0]?.msg === "string") message = `That value is not valid: ${detail[0].msg}.`;
     } catch { /* not JSON */ }
     throw new EmailError(res.status, code, message);
   }
+  seen?.(res.headers);
   return res.status === 204 || res.status === 202 && !res.headers.get("content-length") ? (undefined as T) : ((await res.json()) as T);
 }
 
@@ -71,8 +73,8 @@ export const api = {
   conversations: (q: ListQuery) => call<{ conversations: Conversation[]; next: string | null }>("GET", `/conversations${query({ ...q })}`),
   search: (q: string, account?: string) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/search${query({ q, account })}`),
   flagged: (account?: string) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/flagged${query({ account })}`),
-  thread: (account: string, thread: string, o: { images?: string; ids?: string[] } = {}) =>
-    call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids?.join(",") })}`),
+  thread: (account: string, thread: string, o: { images?: string; ids?: string[]; keepUnread?: boolean } = {}) =>
+    call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids?.join(","), mark_read: o.keepUnread ? "false" : undefined })}`),
   act: (account_id: string, message_ids: string[], action: MailAction, folder_id?: string) => call<{ done: number }>("POST", "/messages/actions", { account_id, message_ids, action, folder_id }),
   answer: (account: string, message: string, answer: "accept" | "tentative" | "decline") => call<{ answer: string; calendar: CalendarSaid | null }>("POST", `/invites/${enc(account)}/${enc(message)}`, { answer }),
   removeFromCalendar: (uid: string) => call<{ removed: boolean }>("POST", "/invites-remove", { uid }),
@@ -86,7 +88,12 @@ export const api = {
     return call<{ account_id: string; draft_id: string; saved_at: string }>("POST", "/drafts", form);
   },
   deleteDraft: (account: string, draft: string) => call<void>("DELETE", `/drafts/${enc(account)}/${enc(draft)}`),
-  send: (account_id: string, draft_id: string) => call<void>("POST", "/send", { account_id, draft_id }),
+  /** Resolves to false when the mail went out but no copy could be filed in the Sent folder. */
+  send: async (account_id: string, draft_id: string) => {
+    let kept = true;
+    await call<void>("POST", "/send", { account_id, draft_id }, (h) => { kept = h.get("X-Sent-Copy") !== "missing"; });
+    return kept;
+  },
   signature: (account: string) => call<{ text: string }>("GET", `/signatures/${enc(account)}`),
   setSignature: (account: string, text: string) => call<{ text: string }>("PUT", `/signatures/${enc(account)}`, { text }),
   templates: () => call<{ templates: Template[] }>("GET", "/templates"),

@@ -1,6 +1,7 @@
 """Every route under /api/email. Feature routes are added to this one router."""
 
 import asyncio
+import json
 from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -9,7 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
 from omnikrux.email import audit, compose, invites, mail, templates
@@ -18,6 +19,7 @@ from omnikrux.email.jobs import TimeInPast
 from omnikrux.email.models import (
     FolderRow,
     HeaderRow,
+    InviteAnswerRow,
     JobRow,
     SignatureRow,
     TemplateRow,
@@ -31,6 +33,7 @@ from omnikrux.mailsend import MailSendError
 router = APIRouter(prefix="/api/email")
 PAGE = 50
 HIDDEN_STATES = ("sign_in_expired", "unreachable")
+GRANTS = {"caldav": ()}  # a provider that cannot carry mail is not listed to Email
 ROLE_OF_VIEW = {"inbox": "inbox", "drafts": "drafts", "snoozed": "snoozed"}
 
 
@@ -40,9 +43,10 @@ def fail(status: int, code: str, message: str) -> HTTPException:
 
 async def hub_accounts(request: Request) -> list[dict]:
     try:
-        return await request.app.state.accounts.list()
+        found = await request.app.state.accounts.list()
     except AccountProblem as error:
         raise fail(502, error.code, error.message) from None
+    return [a for a in found if "mail.read" in GRANTS.get(a["provider"], ("mail.read",))]
 
 
 async def address_of(request: Request, account_id: str) -> str:
@@ -299,6 +303,7 @@ async def thread(
     request: Request,
     images: str | None = None,
     ids: str | None = None,
+    mark_read: bool = True,
 ) -> dict:
     """`ids` lists the thread's message ids for a thread that is not in the cache (a search hit)."""
     state = request.app.state
@@ -318,7 +323,7 @@ async def thread(
 
     async def read(provider):
         raws = await asyncio.gather(*[provider.raw(m) for m in message_ids])
-        unread = [r.message_id for r in rows if r.unread]
+        unread = [r.message_id for r in rows if r.unread] if mark_read else []
         if unread:
             try:
                 await provider.set_flags(list(dict.fromkeys(unread)), unread=False)
@@ -336,12 +341,31 @@ async def thread(
         )
         for m, raw in zip(message_ids, raws, strict=True)
     ]
-    cancelled = [m["invite"] for m in messages if m["invite"] and m["invite"]["cancelled"]]
-    if cancelled:  # "Remove from Calendar" is offered only when an invite calendar is chosen
-        outcome, got = await invites.calendar_call(state.hub, "GET", "invites/ready")
-        offered = outcome == "ok" and bool(got and got.get("calendar_name"))
-        for invite in cancelled:
-            invite["calendar"] = offered
+    async with state.sessionmaker() as session:
+        saved = {
+            r.message_id: r
+            for r in await session.scalars(
+                select(InviteAnswerRow).where(
+                    InviteAnswerRow.account_id == account_id,
+                    InviteAnswerRow.message_id.in_(message_ids),
+                )
+            )
+        }
+        added = set(
+            await session.scalars(
+                select(InviteAnswerRow.uid).where(
+                    InviteAnswerRow.account_id == account_id, InviteAnswerRow.in_calendar
+                )
+            )
+        )
+    for message in messages:
+        invite = message["invite"]
+        if not invite:
+            continue
+        if (row := saved.get(message["message_id"])) is not None and not invite["cancelled"]:
+            invite["answer"] = row.answer  # what the user answered here beats the mail's own
+        # "Remove from Calendar" only for an event Email itself put there
+        invite["calendar"] = invite["cancelled"] and invite["uid"] in added
     return {"subject": subject, "messages": messages}
 
 
@@ -399,10 +423,13 @@ async def actions(body: ActionIn, request: Request) -> dict:
         if target is None:
             raise fail(
                 409,
-                "no_archive_folder" if body.action == "archive" else "no_target_folder",
-                "This account has no Archive folder."
-                if body.action == "archive"
-                else "That folder is not in this account.",
+                {"archive": "no_archive_folder", "trash": "no_trash_folder"}.get(
+                    body.action, "no_target_folder"
+                ),
+                {
+                    "archive": "This account has no Archive folder.",
+                    "trash": "This account has no Trash folder.",
+                }.get(body.action, "That folder is not in this account."),
             )
     record: int | None = None
     kind = "trash" if target is not None and target.role == "trash" else body.action
@@ -503,7 +530,9 @@ class SendIn(BaseModel):
 @router.post("/send", status_code=204)
 async def send(body: SendIn, request: Request) -> Response:
     try:
-        await send_draft(request.app.state, body.account_id, body.draft_id, actor=actor_of(request))
+        kept = await send_draft(
+            request.app.state, body.account_id, body.draft_id, actor=actor_of(request)
+        )
     except NoRecipient:
         raise fail(422, "no_recipient", "Add at least one recipient before sending.") from None
     except AuditUnavailable:
@@ -514,7 +543,8 @@ async def send(body: SendIn, request: Request) -> Response:
         ) from None
     except MailSendError as error:
         raise fail(413 if error.code == "too_large" else 502, error.code, error.message) from None
-    return Response(status_code=204)
+    # 204 with a header: the mail went out, but its copy could not be filed in Sent
+    return Response(status_code=204, headers={} if kept else {"X-Sent-Copy": "missing"})
 
 
 class SignatureIn(BaseModel):
@@ -661,14 +691,6 @@ async def scheduled(request: Request) -> dict:
                 .order_by(JobRow.due_at)
             )
         ).all()
-        subjects = {}
-        for row in rows:
-            found = await session.scalars(
-                select(HeaderRow.subject).where(
-                    HeaderRow.account_id == row.account_id, HeaderRow.message_id == row.message_id
-                )
-            )
-            subjects[row.id] = found.first() or ""
     return {
         "jobs": [
             {
@@ -678,7 +700,7 @@ async def scheduled(request: Request) -> dict:
                 "due_at": iso(r.due_at.replace(tzinfo=UTC)),
                 "tz": r.tz,
                 "state": "missed" if r.state == "missed" else "pending",
-                "subject": subjects[r.id],
+                **json.loads(r.note or "{}"),
             }
             for r in rows
         ]
@@ -718,6 +740,12 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
     account = next((a for a in await hub_accounts(request) if a["id"] == account_id), None)
     if account is None:
         raise fail(404, "account_not_found", "This account is no longer in OmniKrux.")
+    if "mail.send" in account["missing"]:
+        raise fail(
+            403,
+            "need_not_granted",
+            "This account is read only. Sign in again in Settings to let Email send from it.",
+        )
     if account["provider"] != "imap" and "calendar" in account["missing"]:
         raise fail(
             403,
@@ -755,6 +783,10 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
         await audit.finish(request, record, False, getattr(error, "message", None))
         raise
     await audit.finish(request, record, True)
+    in_calendar = False
+    if body.answer == "decline" and invite["uid"] in await added_uids(state):
+        # declining an event Email added takes it back out of Calendar
+        await invites.calendar_call(state.hub, "POST", "invites/cancel", {"uid": invite["uid"]})
     calendar = await invites.add_to_calendar(
         state.hub,
         account["provider"],
@@ -762,7 +794,28 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
         body.answer,
         account["address"],
     )
+    if body.answer != "decline":
+        in_calendar = (
+            account["provider"] == "imap" and bool(calendar) and calendar["state"] == "added"
+        )
+    async with state.sessionmaker() as session, session.begin():
+        await session.merge(
+            InviteAnswerRow(
+                account_id=account_id,
+                message_id=message_id,
+                uid=invite["uid"],
+                answer=invites.DONE[body.answer],
+                in_calendar=in_calendar,
+            )
+        )
     return {"answer": invites.DONE[body.answer], "calendar": calendar}
+
+
+async def added_uids(state) -> set[str]:
+    async with state.sessionmaker() as session:
+        return set(
+            await session.scalars(select(InviteAnswerRow.uid).where(InviteAnswerRow.in_calendar))
+        )
 
 
 class RemoveIn(BaseModel):
@@ -775,6 +828,13 @@ async def remove_from_calendar(body: RemoveIn, request: Request) -> dict:
     outcome, _ = await invites.calendar_call(
         request.app.state.hub, "POST", "invites/cancel", {"uid": body.uid}
     )
+    if outcome in ("ok", "gone"):
+        async with request.app.state.sessionmaker() as session, session.begin():
+            await session.execute(
+                update(InviteAnswerRow)
+                .where(InviteAnswerRow.uid == body.uid)
+                .values(in_calendar=False)
+            )
     if outcome == "ok":
         return {"removed": True}
     words = {

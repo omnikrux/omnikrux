@@ -2,6 +2,7 @@
 caller acts on a job."""
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -10,7 +11,7 @@ from sqlalchemy import select, update
 
 from omnikrux.audit.store import LOCAL_ACTOR, AuditUnavailable
 from omnikrux.email.accounts import AccountProblem
-from omnikrux.email.mail import update_cache
+from omnikrux.email.mail import parse, update_cache
 from omnikrux.email.models import FolderRow, HeaderRow, JobRow, utc
 from omnikrux.email.providers import Folder, ProviderError
 from omnikrux.email.send import NoRecipient, send_draft
@@ -80,7 +81,7 @@ class Jobs:
             raise TimeInPast
         return at.replace(tzinfo=None)
 
-    async def _add(self, kind, account_id, message_id, folder_id, due, tz) -> int:
+    async def _add(self, kind, account_id, message_id, folder_id, due, tz, note=None) -> int:
         row = JobRow(
             kind=kind,
             account_id=account_id,
@@ -89,6 +90,7 @@ class Jobs:
             due_at=due,
             tz=tz,
             state="pending",
+            note=note,
             created_at=self.state.now(),
         )
         async with self.sessions() as session, session.begin():
@@ -183,7 +185,14 @@ class Jobs:
     # send later
 
     async def schedule(self, account_id: str, draft_id: str, due_at: datetime, tz: str) -> int:
-        return await self._add("send_later", account_id, draft_id, None, self._due(due_at, tz), tz)
+        due = self._due(due_at, tz)
+        note = None
+        try:  # the list shows what is waiting: subject and who it goes to
+            head = parse(await self.state.sync.use(account_id, lambda p: p.draft(draft_id)))
+            note = json.dumps({"subject": str(head["Subject"] or ""), "to": str(head["To"] or "")})
+        except (ProviderError, AccountProblem):
+            pass
+        return await self._add("send_later", account_id, draft_id, None, due, tz, note)
 
     async def send_now(self, job_id: int) -> None:
         job = await self._claim(job_id)

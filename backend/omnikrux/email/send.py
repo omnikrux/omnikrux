@@ -16,10 +16,11 @@ class NoRecipient(Exception):
     pass
 
 
-async def send_draft(state, account_id: str, draft_id: str, *, actor: str) -> None:
+async def send_draft(state, account_id: str, draft_id: str, *, actor: str) -> bool:
     """Sends the draft exactly as saved (the scheduler uses this too). Raises `NoRecipient`,
     `audit.AuditUnavailable`, `MailSendError`, `ProviderError` or `AccountProblem`; on any of
-    them nothing went out and the draft is still on the provider."""
+    them nothing went out and the draft is still on the provider. Returns False when the mail
+    went out but no copy could be filed in the account's Sent folder."""
     creds = await state.accounts.creds(account_id, "mail.read")
     raw = await state.sync.use(account_id, lambda p: p.draft(draft_id))
     message = parse(raw)
@@ -50,8 +51,16 @@ async def send_draft(state, account_id: str, draft_id: str, *, actor: str) -> No
         await audit.finish_state(state, record, False, getattr(error, "message", None))
         raise
     await audit.finish_state(state, record, True)
+    kept = True
+    if send_creds["kind"] == "password":
+        # an SMTP send leaves no copy behind; Microsoft and Google keep their own
+        try:
+            await state.sync.use(account_id, lambda p: p.save_sent(message))
+        except (ProviderError, AccountProblem):
+            kept = False
+            log.warning("The mail went out but could not be filed in Sent")
     try:
         await state.sync.use(account_id, lambda p: p.delete_draft(draft_id))
     except (ProviderError, AccountProblem):
         log.warning("The mail went out but its draft could not be removed")
-    # shortcut: SMTP sends are not copied to the account's Sent folder; upgrade with an IMAP APPEND.
+    return kept
