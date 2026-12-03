@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { MailMessage } from "./api";
 import s from "./EmailApp.module.css";
 
@@ -13,7 +13,7 @@ export function bodyDocument(html: string, origin: string, images: boolean): str
     + `<base target="_blank"><style>html{overflow-y:hidden}body{display:flow-root;margin:0;padding:12px;font:14px/1.5 system-ui,sans-serif;color:#1b1b24;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>${html}`;
 }
 
-function Frame({ message, images }: { message: MailMessage; images: boolean }) {
+const Frame = memo(function Frame({ message, images }: { message: MailMessage; images: boolean }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number | undefined>(undefined);
   useEffect(() => {
@@ -26,14 +26,16 @@ function Frame({ message, images }: { message: MailMessage; images: boolean }) {
     frame.addEventListener("load", measure);
     return () => { seen?.disconnect(); frame.removeEventListener("load", measure); };
   }, []);
+  // built once per message, not on every render of the app
+  const srcDoc = useMemo(() => bodyDocument(message.html ?? "", window.location.origin, images), [message.html, images]);
   return (
     <iframe ref={ref} title={`Message from ${message.from_name || message.from_addr}`} className={s.frame} style={height ? { height } : undefined}
       sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer"
-      srcDoc={bodyDocument(message.html ?? "", window.location.origin, images)} />
+      srcDoc={srcDoc} />
   );
-}
+});
 
-export function MessageBody({ message, imagesShown, onShowImages }: { message: MailMessage; imagesShown: boolean; onShowImages(id: string): void }) {
+export const MessageBody = memo(function MessageBody({ message, imagesShown, onShowImages }: { message: MailMessage; imagesShown: boolean; onShowImages(id: string): void }) {
   return (
     <div className={s.body}>
       {message.blocked_images > 0 && !imagesShown && (
@@ -45,4 +47,4 @@ export function MessageBody({ message, imagesShown, onShowImages }: { message: M
       {message.html !== null ? <Frame message={message} images={imagesShown} /> : <pre className={s.plain}>{message.text ?? ""}</pre>}
     </div>
   );
-}
+});

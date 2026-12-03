@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { CalendarSaid, Invite } from "./api";
-import { EmailError } from "./api";
+import { words } from "./api";
 import { clock, whenText } from "./when";
 import s from "./EmailApp.module.css";
 
@@ -33,13 +33,13 @@ export function InviteCard({ invite, readOnly, onAnswer, onRemove }: { invite: I
   const answer = async (a: Answer) => {
     setBusy(true); setError(null);
     try { const got = await onAnswer(a); setSaid(DONE[a]); setChanging(false); setCalendar(got?.calendar ?? null); }
-    catch (e) { setError(e instanceof EmailError ? e.message : "The answer could not be sent. Try again."); }
+    catch (e) { setError(words(e, "The answer could not be sent. Try again.")); }
     finally { setBusy(false); }
   };
   const remove = async () => {
     setBusy(true); setError(null);
     try { await onRemove(); setRemoved(true); }
-    catch (e) { setError(e instanceof EmailError ? e.message : "The event could not be removed. Try again."); }
+    catch (e) { setError(words(e, "The event could not be removed. Try again.")); }
     finally { setBusy(false); }
   };
   return (

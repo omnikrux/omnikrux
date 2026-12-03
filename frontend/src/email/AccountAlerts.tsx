@@ -40,8 +40,10 @@ export function AccountAlerts({ accounts, now, onTry, onSettings }: {
         if (a.status.stale) {
           const minutes = at ? Math.max(1, Math.floor((now.getTime() - at.getTime()) / 60000)) : null;
           return (
-            <div key={a.id} className={s.alert} role="alert">
-              <strong>No update from {a.address}{minutes ? ` for ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : ""}: {a.status.problem?.message ?? "the server has not answered."}</strong>
+            <div key={a.id} className={s.alert}>
+              {/* the minute count changes every minute, so it stays out of the alert and is not announced */}
+              <strong role="alert">No update from {a.address}: {a.status.problem?.message ?? "the server has not answered."}</strong>
+              {minutes && <span role="status" aria-live="off">For {minutes} {minutes === 1 ? "minute" : "minutes"}.</span>}
               <button type="button" className={s.ghost} onClick={() => onTry(a.id)}>Try now</button>
             </div>
           );

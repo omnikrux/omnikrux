@@ -20,7 +20,7 @@ export interface Invite {
 export interface CalendarSaid { state: "added" | "choose" | "down" | "failed"; name: string | null }
 export interface Attachment { part: number; filename: string; size: number; content_type: string }
 export interface MailMessage {
-  message_id: string; from_name: string; from_addr: string; to: string[]; cc: string[]; sent_at: string | null;
+  message_id: string; from_name: string; from_addr: string; to: string[]; cc: string[]; bcc: string[]; sent_at: string | null;
   html: string | null; text: string | null; blocked_images: number; attachments: Attachment[]; invite: Invite | null;
   error: string | null; // set when Email can't read this message safely; the rest is empty
 }
@@ -32,12 +32,12 @@ export class EmailError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
 }
 
-async function call<T>(method: string, path: string, body?: unknown, seen?: (h: Headers) => void): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, seen?: (h: Headers) => void, signal?: AbortSignal, keepalive?: boolean): Promise<T> {
   const form = body instanceof FormData;
   let res: Response;
   try {
     res = await fetch(`/api/email${path}`, {
-      method,
+      method, signal, keepalive,
       ...(body === undefined ? {} : form ? { body } : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     });
   } catch {
@@ -55,13 +55,18 @@ async function call<T>(method: string, path: string, body?: unknown, seen?: (h: 
     throw new EmailError(res.status, code, message);
   }
   seen?.(res.headers);
-  return res.status === 204 || res.status === 202 && !res.headers.get("content-length") ? (undefined as T) : ((await res.json()) as T);
+  if (res.status === 204 || res.status === 202 && !res.headers.get("content-length")) return undefined as T;
+  try { return (await res.json()) as T; }
+  catch { throw new EmailError(res.status, "bad_answer", "The server sent an answer that could not be read. Try again."); }
 }
 
+/** The words to show for a failure: only an EmailError's own message, never a raw error text. */
+export const words = (e: unknown, fallback = "That did not work. Try again.") => (e instanceof EmailError ? e.message : fallback);
+
 const enc = encodeURIComponent;
-const query = (params: Record<string, string | undefined>) => {
+const query = (params: Record<string, string | string[] | undefined>) => {
   const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v) q.set(k, v);
+  for (const [k, v] of Object.entries(params)) for (const one of Array.isArray(v) ? v : [v]) if (one) q.append(k, one);
   const text = q.toString();
   return text ? `?${text}` : "";
 };
@@ -72,13 +77,14 @@ export interface Draft { account_id: string; mode: "new" | "reply" | "reply_all"
 export const api = {
   accounts: () => call<{ accounts: MailAccount[] }>("GET", "/accounts"),
   refresh: (id: string) => call<void>("POST", `/accounts/${enc(id)}/refresh`),
-  conversations: (q: ListQuery) => call<{ conversations: Conversation[]; next: string | null }>("GET", `/conversations${query({ ...q })}`),
-  search: (q: string, account?: string) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/search${query({ q, account })}`),
-  flagged: (account?: string) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/flagged${query({ account })}`),
-  thread: (account: string, thread: string, o: { images?: string; ids?: string[] } = {}) =>
-    call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids?.join(",") })}`),
+  conversations: (q: ListQuery, signal?: AbortSignal) => call<{ conversations: Conversation[]; next: string | null }>("GET", `/conversations${query({ ...q })}`, undefined, undefined, signal),
+  search: (q: string, account?: string, signal?: AbortSignal) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/search${query({ q, account })}`, undefined, undefined, signal),
+  flagged: (account?: string, signal?: AbortSignal) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/flagged${query({ account })}`, undefined, undefined, signal),
+  thread: (account: string, thread: string, o: { images?: string[]; ids?: string[] } = {}, signal?: AbortSignal) =>
+    call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids?.join(",") })}`, undefined, undefined, signal),
   markRead: (account_id: string, thread_id: string) => call<{ done: number }>("POST", "/threads-read", { account_id, thread_id }),
-  act: (account_id: string, message_ids: string[], action: MailAction, folder_id?: string) => call<{ done: number }>("POST", "/messages/actions", { account_id, message_ids, action, folder_id }),
+  // keepalive lets a change started as the page closes still reach the server
+  act: (account_id: string, message_ids: string[], action: MailAction, folder_id?: string, keepalive?: boolean) => call<{ done: number }>("POST", "/messages/actions", { account_id, message_ids, action, folder_id }, undefined, undefined, keepalive),
   answer: (account: string, message: string, answer: "accept" | "tentative" | "decline") => call<{ answer: string; calendar: CalendarSaid | null }>("POST", `/invites/${enc(account)}/${enc(message)}`, { answer }),
   removeFromCalendar: (uid: string) => call<{ removed: boolean }>("POST", "/invites-remove", { uid }),
   saveDraft: (d: Draft) => {
@@ -106,6 +112,6 @@ export const api = {
   snooze: (account_id: string, message_ids: string[], until: Date, tz: string) => call<{ snoozed: number }>("POST", "/snooze", { account_id, message_ids, until: until.toISOString(), tz }),
   schedule: (account_id: string, draft_id: string, due: Date, tz: string) => call<{ id: number }>("POST", "/scheduled", { account_id, draft_id, due_at: due.toISOString(), tz }),
   scheduled: () => call<{ jobs: ScheduledJob[] }>("GET", "/scheduled"),
-  sendNow: (id: number) => call<void>("POST", `/scheduled/${id}/send-now`),
-  discard: (id: number) => call<void>("DELETE", `/scheduled/${id}`),
+  sendNow: (id: number) => call<{ result: "sent" | "gone" | "running" }>("POST", `/scheduled/${id}/send-now`),
+  discard: (id: number) => call<{ result: "discarded" | "gone" | "running" }>("DELETE", `/scheduled/${id}`),
 };
