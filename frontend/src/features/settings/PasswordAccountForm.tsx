@@ -49,7 +49,7 @@ function Guide({ provider }: { provider: MailProvider }) {
     <p className={s.sm}>{provider.guide.why}</p>
     <ol>{provider.guide.steps.map(t => <li key={t}>{t}</li>)}</ol>
     <div className={s.foot}>
-      <a className={s.btn} href={provider.guide.link} target="_blank" rel="noreferrer">{provider.bridge ? "Get Proton Mail Bridge" : "Create app password"}</a>
+      <a className={s.btn} href={provider.guide.link} target="_blank" rel="noreferrer">{provider.bridge ? "Get Proton Mail Bridge" : ["gmx", "maildotcom"].includes(provider.id) ? "Open the setup page" : "Create app password"}</a>
       <button type="button" className={s.btn} onClick={() => void copy()}>{copied ? "Copied" : "Copy link"}</button>
     </div>
     <p className={s.sm}>{provider.guide.revoke.text} <a href={provider.guide.revoke.link} target="_blank" rel="noreferrer">Open the page</a></p>
@@ -93,7 +93,10 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
   const base = () => ({ address: address.trim(), ...(name.trim() ? { name: name.trim() } : {}), username: signIn.trim(), password });
   const mailBody = (): PasswordBody => ({ provider: "imap", ...base(), imap, smtp, ...(bridge && print ? { cert_sha256: print } : {}) });
   const calBody = (u: string): PasswordBody => ({ provider: "caldav", ...base(), caldav: { url: u.trim() } });
-  const changed = () => { run.current++; setError(null); setTested(null); setMailSaved(null); };
+  const changed = (e: React.FormEvent) => {
+    run.current++; setError(null); setTested(null);
+    if ((e.target as HTMLElement).dataset.keepsaved === undefined) setMailSaved(null); // renaming does not change what was saved
+  };
   const moved = (set: (e: Endpoint) => void) => (e: Endpoint) => { set(e); setPrint(null); setConfirmed(false); };
 
   async function show() {
@@ -130,7 +133,7 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
     {named && <Guide provider={provider} />}
     {error && <p className={s.err} role="alert">{error}</p>}
     <Help topic="email address"><label className={s.field}>Email address<input type="email" required value={address} placeholder={provider?.example} onChange={e => setAddress(e.target.value)} autoComplete="off" /></label></Help>
-    <label className={s.field}>Account name (optional)<input value={name} maxLength={60} onChange={e => setName(e.target.value)} /></label>
+    <label className={s.field}>Account name (optional)<input data-keepsaved value={name} maxLength={60} onChange={e => setName(e.target.value)} /></label>
     {mode === "imap" && (!named || bridge) && <>
       <Help topic="receiving server"><Server label="IMAP" value={imap} onChange={moved(setImap)} /></Help>
       <Help topic="sending server"><Server label="SMTP" value={smtp} onChange={moved(setSmtp)} /></Help>
@@ -149,7 +152,7 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, o
     {microsoft && <p className={s.note} role="alert">{MICROSOFT_WORDS}</p>}
     {results.length > 0 && <ul aria-label="Test result" role="status">{results.map(r => <li key={r.text} className={r.ok ? s.sm : s.err}>{r.text}</li>)}</ul>}
     <div className={s.foot}>
-      <button type="button" className={s.btn} disabled={busy || microsoft || !password || (bridge && !(print && confirmed))} onClick={() => void test()}>Test</button>
+      <button type="button" className={s.btn} disabled={busy || microsoft || !password || !address.trim() || (mode === "caldav" && !url.trim()) || (bridge && !(print && confirmed))} onClick={() => void test()}>Test</button>
       <button type="submit" className={s.primary} disabled={busy || microsoft || (bridge && !(print && confirmed))}>{busy ? "Connecting…" : mailSaved ? "Try the calendar again" : "Connect account"}</button>
     </div>
   </form>;

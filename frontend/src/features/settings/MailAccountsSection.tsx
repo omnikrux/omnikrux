@@ -217,7 +217,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
         : <p className={s.err} role="alert">{oauth.isError ? words(oauth.error) : "Loading the setup guide…"}</p>}
     </Drawer>}
     {panel?.kind === "nextcloud" && <Drawer title="Nextcloud" hint="Calendar. Signs in on your Nextcloud's own page." onClose={() => setPanel(null)}>
-      <NextcloudSignIn key={panel.again?.sign_in_id ?? "new"} again={panel.again} onDone={() => { setPanel(null); void refresh(); }} />
+      <NextcloudSignIn key={panel.again?.sign_in_id ?? "new"} again={panel.again} onCancel={() => setPanel(null)} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
     {panel?.kind === "password" && <Drawer title={panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
       <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} onSaved={() => void refresh()} onDone={() => { setPanel(null); void refresh(); }} />

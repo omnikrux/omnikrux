@@ -11,7 +11,7 @@ export const POLL_MS = 3000;
  * app password made for OmniKrux. This page only waits and asks the hub how it went; it never sees the password.
  * `again` is a sign-in already started by the hub for an existing account.
  */
-export function NextcloudSignIn({ again, onDone }: { again?: NextcloudStart; onDone: (a: Account) => void }) {
+export function NextcloudSignIn({ again, onDone, onCancel }: { again?: NextcloudStart; onDone: (a: Account) => void; onCancel?: () => void }) {
   const [server, setServer] = useState("");
   const [started, setStarted] = useState<NextcloudStart | null>(again ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -25,20 +25,25 @@ export function NextcloudSignIn({ again, onDone }: { again?: NextcloudStart; onD
   useEffect(() => {
     if (!started) return;
     let timer: ReturnType<typeof setTimeout>;
+    let stale = false; // this sign-in was cancelled or replaced while a request was out
+    let blips = 0;
     const ask = async () => {
       try {
         const r = await nextcloudStatus(started.sign_in_id);
-        if (!live.current) return;
+        if (!live.current || stale) return;
+        blips = 0;
         if (r.status === "connected") return done.current(r.account);
         if (r.status === "waiting") { timer = setTimeout(() => void ask(), POLL_MS); return; }
         setError(r.message ?? "The sign-in did not finish. Start again.");
         setStarted(null);
       } catch (err) {
-        if (live.current) { setError(words(err)); setStarted(null); }
+        if (!live.current || stale) return;
+        if (++blips < 3) { timer = setTimeout(() => void ask(), POLL_MS); return; } // a short hub restart must not lose a grant
+        setError(words(err)); setStarted(null);
       }
     };
     timer = setTimeout(() => void ask(), POLL_MS);
-    return () => clearTimeout(timer);
+    return () => { stale = true; clearTimeout(timer); };
   }, [started]);
 
   async function start(e: React.FormEvent) {
@@ -53,6 +58,7 @@ export function NextcloudSignIn({ again, onDone }: { again?: NextcloudStart; onD
   async function cancel() {
     if (started) { try { await nextcloudCancel(started.sign_in_id); } catch { /* it expires by itself */ } }
     setStarted(null);
+    if (again) onCancel?.();
   }
 
   if (started) return <div className={s.form}>
