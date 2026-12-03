@@ -726,6 +726,31 @@ async def link_source(id: str, source_id: str, body: LinkIn, request: Request) -
     return _link_out(id, link, source)
 
 
+class UseRefOut(BaseModel):
+    id: str
+    name: str
+    owner: str
+
+
+class UnlinkReviewOut(BaseModel):
+    dashboards: list[UseRefOut]
+    alert_rules: list[UseRefOut]
+
+
+@router.get("/projects/{id}/sources/{source_id}/unlink-review")
+async def unlink_review(id: str, source_id: str, request: Request) -> UnlinkReviewOut:
+    """What stops getting data if the source is unlinked. It doesn't block the unlink."""
+    services = _services(request)
+    project = await _project(services, id)
+    if not any(link.source_id == source_id for link in project.links):
+        raise _gone(NOT_LINKED)
+    dashboards, rules = await services.projects.unlink_review(id, source_id)
+    return UnlinkReviewOut(
+        dashboards=[UseRefOut(id=d.id, name=d.name, owner=d.owner) for d in dashboards],
+        alert_rules=[UseRefOut(id=r.id, name=r.name, owner=r.owner) for r in rules],
+    )
+
+
 @router.delete("/projects/{id}/sources/{source_id}", status_code=204)
 async def unlink_source(id: str, source_id: str, request: Request) -> Response:
     """Take the source from the project; the source itself stays."""

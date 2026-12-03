@@ -722,3 +722,15 @@ async def test_restore_refuses_a_version_naming_a_source_no_longer_linked(
     r = await http.post(f"{url}/versions/1/restore", json={"base_version": 2})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_dashboard"
     assert (await http.get(url)).json()["version"] == 2
+
+
+async def test_unlink_review_lists_what_stops_getting_data(monitoring_app, linked_project):
+    http, _ = monitoring_app
+    pid, sid = linked_project.project_id, linked_project.source_id
+    d = await create(http, pid, doc("API latency", source_id=sid))
+    url = f"/api/monitoring/projects/{pid}/sources/{sid}/unlink-review"
+    got = (await http.get(url)).json()
+    assert [x["id"] for x in got["dashboards"]] == [d["id"]]
+    assert (
+        await http.get(f"/api/monitoring/projects/{pid}/sources/nope/unlink-review")
+    ).status_code == 404

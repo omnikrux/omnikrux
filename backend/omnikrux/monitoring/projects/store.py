@@ -594,6 +594,14 @@ class ProjectStore:
             )
         )
 
+    async def unlink_review(
+        self, project_id: str, source_id: str
+    ) -> tuple[tuple[UseRef, ...], tuple[UseRef, ...]]:
+        """The dashboards and alert rules of this project that stop getting data when the source
+        is unlinked from it (the same read as a source's delete review, for one project)."""
+        async with self._sessionmaker() as session:
+            return await _reading(session, source_id, [project_id])
+
     async def delete_source(
         self, source_id: str, token: str, sources: SourceStore
     ) -> SourceDeleteReview:
