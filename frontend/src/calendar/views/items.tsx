@@ -1,7 +1,7 @@
 import type { CSSProperties, KeyboardEvent } from "react";
 import type { EventOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
-import { onCallOnDay, placeEvent, type Placed, zonedParts } from "../time";
+import { clocksOf, onCallOnDay, placeEvent, type Placed, snapResize, snapStep, zonedParts } from "../time";
 
 export interface ViewData {
   zone: string;
@@ -75,7 +75,7 @@ const clock = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padS
 const range = (d: ViewData, e: EventOut) => (e.all_day ? "All day" : `${hhmm(new Date(e.start), d.zone)} to ${hhmm(new Date(e.end), d.zone)}`);
 
 /** `detail` adds the end time, an "All day" label and the calendar's name (the agenda has the room).
- *  `keys` lets Alt and the arrow keys move the event: "grid" by 15 minutes and a day, "days" by a day and a week. */
+ *  `keys` lets Alt and the arrow keys move the event: "grid" to the next :00 or :30 and by a day, "days" by a day and a week. */
 export function EventChip({ d, e, timed, detail, keys, drag }: { d: ViewData; e: EventOut; timed?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean }) {
   const meta = detail ? `${range(d, e)}${d.names[e.calendar] ? `, ${d.names[e.calendar]}` : ""}` : null;
   const movable = !!d.onShift && d.writable[e.calendar] === true;
@@ -86,7 +86,12 @@ export function EventChip({ d, e, timed, detail, keys, drag }: { d: ViewData; e:
     k.preventDefault();
     const vertical = k.key === "ArrowUp" || k.key === "ArrowDown";
     if (keys === "days") d.onShift(e, vertical ? dir * 7 : dir, 0, false);
-    else if (vertical) { if (!e.all_day) d.onShift(e, 0, dir * 15, k.shiftKey); }
+    else if (vertical) {
+      if (e.all_day) return;
+      const c = clocksOf(e, d.zone);
+      const minutes = k.shiftKey ? snapResize(c.start, c.end, snapStep(c.end, dir as 1 | -1)) : snapStep(c.start, dir as 1 | -1);
+      if (minutes) d.onShift(e, 0, minutes, k.shiftKey);
+    }
     else if (!k.shiftKey) d.onShift(e, dir, 0, false);
   };
   const hint = movable && keys ? (keys === "days" ? " Alt with the arrow keys moves it." : " Alt with the arrow keys moves it, and Alt with Shift and Up or Down changes its length.") : "";

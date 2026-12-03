@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserZone } from "./api/hooks";
@@ -65,15 +65,18 @@ describe("Calendar tab", () => {
     expect(await screen.findByRole("button", { name: /Task: Patch the gateway/ })).toBeTruthy();
   });
 
-  it("refetches events when the view range changes", async () => {
+  it("fetches the weeks either side ahead, so Next shows a week already loaded", async () => {
     serve({ events: { calendars: [cal()], events: [] }, tasks: { tasks: [], labels: [] } });
     show();
     await screen.findByRole("group", { name: "View" });
-    await waitFor(() => expect(calls.filter(c => c.url.startsWith("/api/calendar/events?")).length).toBe(1));
+    const loads = () => calls.filter(c => c.url.startsWith("/api/calendar/events?")).map(c => c.url);
+    await waitFor(() => expect(new Set(loads()).size).toBe(3));
+    const [shown, ...near] = loads();
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await waitFor(() => expect(calls.filter(c => c.url.startsWith("/api/calendar/events?")).length).toBe(2));
-    const [a, b] = calls.filter(c => c.url.startsWith("/api/calendar/events?")).map(c => c.url);
-    expect(a).not.toBe(b);
+    // Only the week after the new one is new; the one shown was loaded before the click.
+    await waitFor(() => expect(new Set(loads()).size).toBe(4));
+    expect(near).not.toContain(shown);
+    expect(loads().filter(u => near.includes(u))).toHaveLength(2);
   });
 
   it("asks this or all for a recurring occurrence", async () => {
@@ -170,19 +173,51 @@ describe("Calendar defaults, filters and moving", () => {
     expect(calls.some(c => c.method === "PUT")).toBe(false);
   });
 
-  it("says so and reloads when the calendar refuses a move as a conflict", async () => {
+  it("lands a drag on the time under the pointer when the grid scrolls during it", async () => {
+    serve({ events: { calendars: [cal()], events: [ev()] }, tasks: { tasks: [], labels: [] } });
+    show();
+    const chip = await screen.findByRole("button", { name: /Standup/ });
+    const lane = chip.parentElement!;
+    const scroller = lane.parentElement!.parentElement!.parentElement!;
+    let top = 416;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => top, set: v => { top = v; } });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 100, height: 0, top: 0, left: 0, right: 100, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerDown(lane, { button: 0, clientX: 50, clientY: 200, pointerId: 1 });
+    fireEvent.pointerMove(lane, { clientX: 50, clientY: 226, pointerId: 1 }); // half an hour down
+    top += 52; // the wheel scrolls the grid an hour while the pointer stays still
+    fireEvent.scroll(scroller);
+    fireEvent.pointerUp(lane, { clientX: 50, clientY: 226, pointerId: 1 });
+    await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
+    const sent = calls.find(c => c.method === "PUT")!.body as { event: { start: string; end: string } };
+    const e = ev();
+    expect(new Date(sent.event.start).getTime() - new Date(e.start).getTime()).toBe(90 * 60_000);
+    expect(new Date(sent.event.end).getTime() - new Date(e.end).getTime()).toBe(90 * 60_000);
+    vi.restoreAllMocks();
+  });
+
+  it("moves at once, then puts the event back and says why when the calendar refuses", async () => {
     serve({ events: { calendars: [cal()], events: [ev()] }, tasks: { tasks: [], labels: [] } });
     const real = globalThis.fetch;
+    let refuse!: () => void;
+    const refused = new Promise<Response>(done => { refuse = () => done({ ok: false, status: 409, json: async () => ({ detail: { code: "conflict", message: "This event changed in the calendar since it was loaded." } }), text: async () => "" } as Response); });
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === "PUT" && url === "/api/calendar/events") return ({ ok: false, status: 409, json: async () => ({ detail: { code: "conflict", message: "This event changed in the calendar since you opened it. Showing the current version." } }), text: async () => "" }) as Response;
+      if (init?.method === "PUT" && url === "/api/calendar/events") { calls.push({ url, method: "PUT" }); return refused; }
       return real(url, init);
     }));
     show();
     const chip = await screen.findByRole("button", { name: /Standup/ });
+    expect(chip.title).toContain("11:00 to 12:00");
     chip.focus();
-    await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
-    expect(await screen.findByRole("alert")).toBeTruthy();
-    await waitFor(() => expect(calls.filter(c => c.url.startsWith("/api/calendar/events?")).length).toBeGreaterThan(1));
+    await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
+    // Shown at its new place, on the next :30, before the calendar has answered.
+    expect(await screen.findByTitle(/11:30 to 12:30/)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain('Moved "Standup"');
+    await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
+    const loads = calls.filter(c => c.url.startsWith("/api/calendar/events?")).length;
+    refuse();
+    expect((await screen.findByRole("alert")).textContent).toContain("was not moved. This event changed in the calendar");
+    expect(await screen.findByTitle(/11:00 to 12:00/)).toBeTruthy();
+    await waitFor(() => expect(calls.filter(c => c.url.startsWith("/api/calendar/events?")).length).toBeGreaterThan(loads));
   });
 });
 

@@ -9,7 +9,7 @@ export interface EventOut {
   key: string; calendar: string; id: string; series_id: string | null; title: string;
   start: string; end: string; all_day: boolean; description: string | null; status?: "declined" | "cancelled" | null;
 }
-export interface EventsOut { calendars: CalendarOut[]; events: EventOut[] }
+export interface EventsOut { calendars: CalendarOut[]; events: EventOut[]; syncing?: boolean }
 export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
 export type Scope = "this" | "all";
 export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null; keep_text?: boolean }

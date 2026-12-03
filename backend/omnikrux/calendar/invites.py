@@ -119,6 +119,8 @@ async def add(body: InviteIn, request: Request, session: Session) -> dict:
     except ProviderError as exc:
         await finish_change(request, record, False, exc.message)
         raise refused(exc) from None
+    finally:
+        request.app.state.events.changed(found["account_id"], calendar_id, whole=True)
     await finish_change(request, record, True)
     return {"event_id": event_id, "calendar_id": calendar_id, "calendar_name": name}
 
@@ -148,6 +150,8 @@ async def cancel(body: CancelIn, request: Request, session: Session) -> Response
     except ProviderError as exc:
         await finish_change(request, record, False, exc.message)
         raise refused(exc) from None
+    finally:
+        request.app.state.events.changed(found["account_id"], found["calendar_id"], whole=True)
     await finish_change(request, record, True)
     return Response(status_code=204)
 

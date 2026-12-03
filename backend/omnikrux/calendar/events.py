@@ -1,10 +1,14 @@
-"""Events from every connected account, fetched live on each request. Provider events are never
-stored; the last good answer per range is kept in memory so a calendar that is down still shows
-what it showed, with "Updated N ago"."""
+"""Events from every connected account. What each calendar answered is kept in memory per UTC
+month and served at once; a sync in the background asks the provider again once that is older
+than FRESH (a CalDAV calendar whose ctag has not changed is not read again). A calendar that is
+down still shows what it showed, with "Updated N ago"; an event deleted in the provider is gone
+after the next sync. Changes made here are written into what is kept."""
 
 import asyncio
+import logging
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 import aiohttp
@@ -29,7 +33,12 @@ from omnikrux.calendar.providers import (
 from omnikrux.calendar.web import fail
 
 MAX_DAYS = 62
-KEEP_RANGES = 64  # shortcut: in-memory, lost on restart and capped at 64 ranges; move to a table if users ask for offline viewing
+FRESH = timedelta(seconds=30)
+DAY = timedelta(days=1)
+# shortcut: kept in memory, so the first open after a restart waits for the provider, and capped
+# at 400 calendar months; move to a table if users ask for offline viewing.
+KEEP_MONTHS = 400
+log = logging.getLogger(__name__)
 NEED_MISSING = "Sign in again in Settings to let Calendar use this account."
 NAMES = {"google": "Google Calendar", "microsoft": "Microsoft 365", "caldav": "the CalDAV server"}
 STATUS = {
@@ -69,6 +78,44 @@ def failure_state(code: str) -> str:
     return code if code in ("sign_in_expired", "need_missing") else "unreachable"
 
 
+@dataclass
+class Chunk:
+    """One calendar's events in one UTC month, as the provider last confirmed them."""
+
+    events: list[dict]
+    at: datetime
+    version: str | None
+
+
+def next_month(month: datetime) -> datetime:
+    return (month + timedelta(days=32)).replace(day=1)
+
+
+def months_of(start: datetime, end: datetime) -> list[datetime]:
+    """The UTC months a range touches, with a day to spare each side for all-day events."""
+    first = as_utc(start - DAY)
+    month = first.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    out = []
+    while month < end + DAY:
+        out.append(month)
+        month = next_month(month)
+    return out
+
+
+def around(months: list[datetime]) -> list[datetime]:
+    """The months shown and one more each side, fetched ahead so the next page is ready."""
+    return [(months[0] - DAY).replace(day=1), *months, next_month(months[-1])]
+
+
+def overlaps(event: dict, start: datetime, end: datetime) -> bool:
+    if event["all_day"]:  # dates carry no zone: a day to spare each side
+        return event["end"] > stamp((start - DAY).date()) and event["start"] < stamp(
+            (end + DAY).date()
+        )
+    begins, ends = stamp(start), stamp(end)
+    return event["start"] < ends and (event["end"] > begins or event["start"] >= begins)
+
+
 class EventsService:
     def __init__(
         self,
@@ -81,8 +128,13 @@ class EventsService:
         self._http = http
         self._endpoints = endpoints
         self._clock = clock
-        self._last: OrderedDict[tuple, tuple[list[dict], datetime]] = OrderedDict()
+        self._chunks: OrderedDict[tuple[str, str, datetime], Chunk] = OrderedDict()
         self._known: dict[str, list[CalendarInfo]] = {}
+        self._failed: dict[str, tuple[str, str]] = {}  # by account id or calendar key
+        self._writes: dict[str, int] = {}  # by calendar key, one more for each change made here
+        self._forgotten: dict[str, int] = {}  # by account id, one more for each `forget`
+        self._syncing: dict[str, asyncio.Task] = {}
+        self._failed_at: dict[str, datetime] = {}  # by account id, when its last sync failed
 
     def provider(self, account: dict) -> Provider:
         return provider_for(account, self.accounts, self._http, self._endpoints)
@@ -100,17 +152,59 @@ class EventsService:
         raise ProviderError("not_found", "This calendar is no longer available.")
 
     def forget(self, account_id: str) -> int:
-        gone = [key for key in self._last if key[0] == account_id]
+        gone = [key for key in self._chunks if key[0] == account_id]
         for key in gone:
-            del self._last[key]
+            del self._chunks[key]
         self._known.pop(account_id, None)
+        self._failed_at.pop(account_id, None)
+        for key in [k for k in self._failed if k.split("/", 1)[0] == account_id]:
+            del self._failed[key]
+        self._forgotten[account_id] = self._forgotten.get(account_id, 0) + 1
+        task = self._syncing.pop(account_id, None)
+        if task is not None:
+            task.cancel()
         return len(gone)
 
-    def _remember(self, key: tuple, events: list[dict]) -> None:
-        self._last[key] = (events, self._clock())
-        self._last.move_to_end(key)
-        while len(self._last) > KEEP_RANGES:
-            self._last.popitem(last=False)
+    def changed(
+        self,
+        account_id: str,
+        calendar_id: str,
+        *,
+        gone: str | None = None,
+        event: dict | None = None,
+        whole: bool = False,
+        unsure: bool = False,
+    ) -> None:
+        """A change made here: what is kept follows it at once, and no answer read before it
+        may overwrite it. `whole` (a series, a repeat) drops the calendar's months, so the next
+        read asks the provider. `unsure` (a change that failed) keeps them but has the next
+        read sync them."""
+        key = f"{account_id}/{calendar_id}"
+        self._writes[key] = self._writes.get(key, 0) + 1
+        for (aid, cid, month), chunk in list(self._chunks.items()):
+            if (aid, cid) != (account_id, calendar_id):
+                continue
+            if whole:
+                del self._chunks[(aid, cid, month)]
+                continue
+            if unsure:
+                chunk.at, chunk.version = datetime.min.replace(tzinfo=UTC), None
+                continue
+            chunk.events = [
+                e for e in chunk.events if e["key"] not in (gone, event and event["key"])
+            ]
+            if event is not None and overlaps(event, month, next_month(month)):
+                chunk.events.append(event)
+
+    async def close(self) -> None:
+        tasks = list(self._syncing.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def settled(self) -> None:
+        """Wait for the syncs running now (tests)."""
+        await asyncio.gather(*self._syncing.values(), return_exceptions=True)
 
     def _calendar_out(
         self, account: dict, info: CalendarInfo, state: str, message: str | None, at
@@ -128,10 +222,8 @@ class EventsService:
             "updated_at": stamp(at) if at else None,
         }
 
-    def _problem(
-        self, account: dict, start: datetime, end: datetime, state: str, message: str
-    ) -> tuple[list[dict], list[dict]]:
-        """Calendars with a reason and no events (or, when unreachable, the last good ones)."""
+    def _problem(self, account: dict, state: str, message: str) -> tuple[list[dict], list[dict]]:
+        """Calendars with a reason and no events."""
         known = self._known.get(account["id"]) or [
             CalendarInfo(
                 "",
@@ -140,68 +232,184 @@ class EventsService:
                 False,
             )
         ]
-        calendars, events = [], []
-        for info in known:
-            kept = (
-                self._last.get((account["id"], info.id, start, end))
-                if state == "unreachable"
-                else None
-            )
-            calendars.append(
-                self._calendar_out(account, info, state, message, kept[1] if kept else None)
-            )
-            events.extend(kept[0] if kept else [])
-        return calendars, events
+        return [self._calendar_out(account, info, state, message, None) for info in known], []
 
-    async def _fetch_account(self, account: dict, start: datetime, end: datetime):
+    def _keep(self, key: tuple[str, str, datetime], chunk: Chunk) -> None:
+        self._chunks[key] = chunk
+        self._chunks.move_to_end(key)
+        while len(self._chunks) > KEEP_MONTHS:
+            self._chunks.popitem(last=False)
+
+    def _fail(self, key: str, exc: ProviderError) -> None:
+        state = failure_state(exc.code)
+        self._failed[key] = (state, exc.message)
+        if state != "unreachable":  # hidden, not kept: what is shown is never out of date
+            for k in [k for k in self._chunks if key in (k[0], f"{k[0]}/{k[1]}")]:
+                del self._chunks[k]
+
+    def _complete(self, account_id: str, months: list[datetime]) -> bool:
+        """Every month is kept for each calendar that answered last time."""
+        if account_id not in self._known:
+            return False
+        if account_id in self._failed:
+            return True
+        return all(
+            (account_id, info.id, month) in self._chunks
+            for info in self._known[account_id]
+            if f"{account_id}/{info.id}" not in self._failed
+            for month in months
+        )
+
+    async def _refresh(self, account: dict, months: list[datetime]) -> None:
+        """Ask the provider for the calendars, and for the months of each not confirmed by an
+        unchanged version; keep the answers. A failure is kept to be shown, never raised."""
+        aid = account["id"]
         name = NAMES.get(account["provider"], "the calendar")
-        if account.get("state") == "sign_in_expired":
-            message = f"{name} sign-in expired. Sign in again in Settings."
-            return self._problem(account, start, end, "sign_in_expired", message)
-        if "calendar" in (account.get("missing") or []):
-            return self._problem(account, start, end, "need_missing", NEED_MISSING)
+        forgotten = self._forgotten.get(aid, 0)
         provider = self.provider(account)
         try:
             async with asyncio.timeout(PROVIDER_SECONDS):
                 infos = await provider.calendars()
-                self._known[account["id"]] = infos
+                if self._forgotten.get(aid, 0) != forgotten:
+                    return
+                self._known[aid] = infos
+                self._failed.pop(aid, None)
+                ids = {info.id for info in infos}
+                for key in [k for k in self._chunks if k[0] == aid and k[1] not in ids]:
+                    del self._chunks[key]
+                now = self._clock()
+                wanted: dict[str, list[datetime]] = {}
+                for info in infos:
+                    wanted[info.id] = []
+                    for month in months:
+                        chunk = self._chunks.get((aid, info.id, month))
+                        if chunk is not None and info.version and chunk.version == info.version:
+                            chunk.at = now
+                        else:
+                            wanted[info.id].append(month)
+                asks = [info for info in infos if wanted[info.id]]
+                writes = {info.id: self._writes.get(f"{aid}/{info.id}", 0) for info in asks}
                 answers = await asyncio.gather(
-                    *(provider.events(info.id, start, end) for info in infos),
+                    *(
+                        provider.events(
+                            info.id, wanted[info.id][0], next_month(wanted[info.id][-1])
+                        )
+                        for info in asks
+                    ),
                     return_exceptions=True,
                 )
         except TimeoutError:
-            return self._problem(account, start, end, "unreachable", f"Could not reach {name}.")
+            self._failed[aid] = ("unreachable", f"Could not reach {name}.")
+            return
         except ProviderError as exc:
-            return self._problem(account, start, end, failure_state(exc.code), exc.message)
-        calendars, events = [], []
-        for info, answer in zip(infos, answers, strict=True):
-            key = (account["id"], info.id, start, end)
+            self._fail(aid, exc)
+            return
+        now = self._clock()
+        for info in infos:
+            if not wanted[info.id]:
+                self._failed.pop(f"{aid}/{info.id}", None)
+        for info, answer in zip(asks, answers, strict=True):
+            key = f"{aid}/{info.id}"
             if isinstance(answer, ProviderError):
-                state = failure_state(answer.code)
-                kept = self._last.get(key) if state == "unreachable" else None
-                calendars.append(
-                    self._calendar_out(
-                        account, info, state, answer.message, kept[1] if kept else None
-                    )
-                )
-                events.extend(kept[0] if kept else [])
-            elif isinstance(answer, BaseException):
+                self._fail(key, answer)
+                continue
+            if isinstance(answer, BaseException):
                 raise answer
-            else:
-                out = [event_out(account["id"], info.id, e) for e in answer]
-                self._remember(key, out)
-                calendars.append(self._calendar_out(account, info, "ok", None, self._clock()))
-                events.extend(out)
+            self._failed.pop(key, None)
+            if (
+                self._forgotten.get(aid, 0) != forgotten
+                or self._writes.get(key, 0) != writes[info.id]
+            ):
+                continue  # a change was made here meanwhile: this answer may be from before it
+            out = [event_out(aid, info.id, e) for e in answer]
+            for month in wanted[info.id]:
+                events = [e for e in out if overlaps(e, month, next_month(month))]
+                self._keep((aid, info.id, month), Chunk(events, now, info.version))
+
+    def _sync(self, account: dict, months: list[datetime]) -> None:
+        """Refresh in the background, one sync per account at a time."""
+        aid = account["id"]
+        if aid in self._syncing:
+            return
+
+        async def run() -> None:
+            try:
+                await self._refresh(account, months)
+            except Exception:  # a sync that breaks must not stop the next one
+                log.exception("calendar sync failed")
+                self._failed[aid] = ("unreachable", "Could not reach the calendar.")
+            finally:
+                failed = any(k == aid or k.startswith(f"{aid}/") for k in self._failed)
+                if failed:
+                    self._failed_at[aid] = self._clock()
+                else:
+                    self._failed_at.pop(aid, None)
+                if self._syncing.get(aid) is task:
+                    del self._syncing[aid]
+
+        task = asyncio.create_task(run())
+        self._syncing[aid] = task
+
+    def _served(
+        self, account: dict, months: list[datetime], start: datetime, end: datetime
+    ) -> tuple[list[dict], list[dict], bool]:
+        """What is kept for this range, and whether the provider is due to be asked again."""
+        aid = account["id"]
+        old = self._clock() - FRESH
+        calendars, events, due = [], [], False
+        for info in self._known[aid]:
+            key = f"{aid}/{info.id}"
+            kept = [self._chunks.get((aid, info.id, month)) for month in months]
+            have = [chunk for chunk in kept if chunk is not None]
+            due = due or len(have) < len(kept) or any(chunk.at < old for chunk in have)
+            state, message = self._failed.get(aid) or self._failed.get(key) or ("ok", None)
+            at = min((chunk.at for chunk in have), default=None)
+            calendars.append(self._calendar_out(account, info, state, message, at))
+            if state not in ("ok", "unreachable"):
+                continue
+            found: dict[str, dict] = {}
+            for month, chunk in zip(months, kept, strict=True):
+                if chunk is None:
+                    continue
+                self._chunks.move_to_end((aid, info.id, month))
+                found.update((e["key"], e) for e in chunk.events if overlaps(e, start, end))
+            events.extend(found.values())
+        return calendars, events, due
+
+    async def _account(self, account: dict, start: datetime, end: datetime):
+        aid = account["id"]
+        name = NAMES.get(account["provider"], "the calendar")
+        if account.get("state") == "sign_in_expired":
+            message = f"{name} sign-in expired. Sign in again in Settings."
+            return self._problem(account, "sign_in_expired", message)
+        if "calendar" in (account.get("missing") or []):
+            return self._problem(account, "need_missing", NEED_MISSING)
+        months = months_of(start, end)
+        for attempt in range(2):  # a change made here meanwhile can leave a refresh keeping nothing
+            if self._complete(aid, months) or (attempt and aid in self._failed):
+                break
+            self._sync(account, months)  # or join the one running: one reader per account
+            await asyncio.wait([self._syncing[aid]])
+        if aid not in self._known:  # it has never answered
+            state, message = self._failed.get(aid) or ("unreachable", f"Could not reach {name}.")
+            return self._problem(account, state, message)
+        calendars, events, due = self._served(account, months, start, end)
+        failed_at = self._failed_at.get(aid)
+        resting = failed_at is not None and self._clock() - failed_at < FRESH
+        if (due or not self._complete(aid, around(months))) and not resting:
+            self._sync(account, around(months))
         return calendars, events
 
     async def range(self, start: datetime, end: datetime) -> dict:
         accounts = await self.accounts.list()
-        parts = await asyncio.gather(*(self._fetch_account(a, start, end) for a in accounts))
+        parts = await asyncio.gather(*(self._account(a, start, end) for a in accounts))
         return {
             "calendars": [c for calendars, _ in parts for c in calendars],
             "events": sorted(
                 (e for _, events in parts for e in events), key=lambda e: (e["start"], e["key"])
             ),
+            # A sync is running: the browser asks again shortly for its answer.
+            "syncing": any(a["id"] in self._syncing for a in accounts),
         }
 
 
@@ -268,9 +476,11 @@ async def _change(request: Request, account_id: str, calendar_id: str, action, d
     try:
         result = await work(provider)
     except ProviderError as exc:
+        service.changed(account_id, calendar_id, unsure=True)
         await finish_change(request, record, False, exc.message)
         raise refused(exc) from None
-    except Exception:
+    except BaseException:  # cancelled too: the write may have reached the calendar
+        service.changed(account_id, calendar_id, unsure=True)
         await finish_change(request, record, False, "The change failed.")
         raise
     await finish_change(request, record, True)
@@ -287,7 +497,10 @@ async def create_event(body: CreateIn, request: Request) -> dict:
         {"account": body.account_id, "repeat": body.event.repeat},
         lambda p: p.create(body.calendar_id, body.event),
     )
-    return event_out(body.account_id, body.calendar_id, event)
+    out = event_out(body.account_id, body.calendar_id, event)
+    whole = body.event.repeat is not None
+    request.app.state.events.changed(body.account_id, body.calendar_id, event=out, whole=whole)
+    return out
 
 
 CHANGED = "This event changed in the calendar since it was loaded. Reload and try again."
@@ -314,7 +527,15 @@ async def edit_event(body: EditIn, request: Request) -> dict:
         {"account": body.account_id, "scope": body.scope},
         lambda p: _checked_update(p, body),
     )
-    return event_out(body.account_id, body.calendar_id, event)
+    out = event_out(body.account_id, body.calendar_id, event)
+    request.app.state.events.changed(
+        body.account_id,
+        body.calendar_id,
+        gone=f"{body.account_id}/{body.calendar_id}/{body.event_id}",
+        event=out,
+        whole=body.scope != "this" or body.event.repeat is not None or event.series_id is not None,
+    )
+    return out
 
 
 @router.post("/events/delete", status_code=204)
@@ -326,4 +547,10 @@ async def delete_event(body: DeleteIn, request: Request) -> None:
         "calendar_event_remove",
         {"account": body.account_id, "scope": body.scope},
         lambda p: p.delete(body.calendar_id, body.event_id, body.scope),
+    )
+    request.app.state.events.changed(
+        body.account_id,
+        body.calendar_id,
+        gone=f"{body.account_id}/{body.calendar_id}/{body.event_id}",
+        whole=body.scope != "this",
     )

@@ -192,3 +192,28 @@ export function shiftedTimes(e: { start: string; end: string; all_day: boolean }
   }
   return { start: z(moveBy(e.start, days, minutes, zone)), end: z(moveBy(e.end, days, minutes, zone)) };
 }
+
+/** Events land on the clock's :00 and :30. */
+export const SNAP_MINUTES = 30;
+
+/** Minutes to move a time at `clock` (minutes into its day) by about `delta`, so it lands on :00 or :30. */
+export const snapDelta = (clock: number, delta: number) => Math.round((clock + delta) / SNAP_MINUTES) * SNAP_MINUTES - clock;
+
+/** Minutes to the next (dir 1) or previous (dir -1) :00 or :30 from `clock`. */
+export const snapStep = (clock: number, dir: 1 | -1) =>
+  (dir > 0 ? Math.floor(clock / SNAP_MINUTES + 1) : Math.ceil(clock / SNAP_MINUTES - 1)) * SNAP_MINUTES - clock;
+
+/** The earliest :00 or :30 an event starting at `start` (minutes into its day) can be resized to end at. */
+export const snapEndAfter = (start: number) => Math.ceil((start + MIN_MINUTES) / SNAP_MINUTES) * SNAP_MINUTES;
+
+/** Minutes into the local day of an instant. */
+export const clockOf = (at: string, zone: string) => { const p = zonedParts(new Date(at), zone); return p.h * 60 + p.min; };
+
+/** Minutes to add to an event's end (`end`, minutes into its start day) so it lands on :00 or :30 near `delta`, never too short. */
+export const snapResize = (start: number, end: number, delta: number) => Math.max(snapEndAfter(start), end + snapDelta(end, delta)) - end;
+
+/** An event's start and end as minutes into its start day. */
+export function clocksOf(e: { start: string; end: string }, zone: string): { start: number; end: number } {
+  const start = clockOf(e.start, zone);
+  return { start, end: start + Math.round((new Date(e.end).getTime() - new Date(e.start).getTime()) / 60000) };
+}
