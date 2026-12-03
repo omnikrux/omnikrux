@@ -85,7 +85,7 @@ log = logging.getLogger(__name__)
 KIND_KEY = f"prometheusrules.{GROUP}"
 API_VERSION = f"{GROUP}/v1"
 MAX_SLUG = 40
-# The alert labels OmniKrux sets itself start with this (and `severity`); a channel can't set them.
+# The alert labels OmniKrux sets itself start with this (and `severity`); a channel needing one is unusable.
 OWN_LABEL_PREFIX = "omnikrux_"
 
 Mode = Literal["upsert", "delete"]
@@ -131,6 +131,10 @@ UNKNOWN_OUTCOME = (
 CREATED = "Created PrometheusRule {namespace}/{name}."
 UPDATED = "Updated PrometheusRule {namespace}/{name}."
 DELETED = "Deleted PrometheusRule {namespace}/{name}."
+LEFT_BEHIND = (
+    " The earlier PrometheusRule {namespace}/{name} on another cluster is still there: "
+    "delete it so the rule doesn't fire twice."
+)
 ALREADY_GONE = "PrometheusRule {namespace}/{name} was already gone."
 DEFAULT_SUMMARY = "{name} is {op} {threshold}"
 
@@ -618,6 +622,14 @@ class PrometheusRuleAction:
             return Applied(template.format(namespace=target.namespace, name=target.name))
         template = UPDATED if state["exists"] else CREATED
         message = template.format(namespace=target.namespace, name=target.name)
+        old = record.tool_object
+        if old is not None and (old.cluster_id, old.namespace, old.name) != (
+            where.cluster_id,
+            where.namespace,
+            where.name,
+        ):
+            # shortcut: the old object is named, not removed (a delete needs its own review).
+            message += LEFT_BEHIND.format(namespace=old.namespace, name=old.name)
         try:
             # The rule may have been saved while the cluster wrote: then what is there is the
             # reviewed version, and the target needs a review of the newer one.

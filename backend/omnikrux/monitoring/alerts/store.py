@@ -22,6 +22,8 @@ from typing import Any, Literal
 from sqlalchemy import Select, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from omnikrux.monitoring.alerts.owed import load as load_notice
+from omnikrux.monitoring.alerts.owed import next_try, owe, owe_closing
 from omnikrux.monitoring.alerts.rule_expr import same_query_text
 from omnikrux.monitoring.alerts.types import (
     ChannelPick,
@@ -38,6 +40,7 @@ from omnikrux.monitoring.alerts.types import (
 from omnikrux.monitoring.models import (
     AlertHistoryRow,
     AlertInstanceRow,
+    AlertOwedRow,
     AlertRuleRow,
     AlertTargetRow,
     DashboardRow,
@@ -224,6 +227,18 @@ class InstanceRecord:
     value: float | None
     last_notified_at: datetime | None
     silenced: bool = False
+    # When each contact point took the firing notice (by contact point id).
+    told_to: Mapping[str, datetime] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class OwedRecord:
+    id: int
+    target_id: str
+    contact_point_id: str
+    notice: Any  # a Notice
+    created_at: datetime
+    attempts: int
 
 
 @dataclass(frozen=True)
@@ -404,6 +419,7 @@ def _instance(row: AlertInstanceRow) -> InstanceRecord:
         value=row.value,
         last_notified_at=utc(row.last_notified_at),
         silenced=bool(row.silenced),
+        told_to={k: datetime.fromisoformat(v) for k, v in json.loads(row.told_to).items()},
     )
 
 
@@ -472,10 +488,14 @@ async def _target_row(session: AsyncSession, id: str) -> AlertTargetRow:
     return row
 
 
-async def _delete_targets(session: AsyncSession, ids: Sequence[str]) -> None:
-    """Targets and their instances; their history stays until `prune` (or the rule) takes it."""
+async def _delete_targets(
+    session: AsyncSession, ids: Sequence[str], reason: str = "The rule was deleted."
+) -> None:
+    """Targets and their instances; their history stays until `prune` (or the rule) takes it.
+    A firing instance somebody was told about leaves a "resolved" owed to its contact points."""
     if not ids:
         return
+    await owe_closing(session, ids, now(), reason)
     await session.execute(delete(AlertInstanceRow).where(AlertInstanceRow.target_id.in_(ids)))
     await session.execute(delete(AlertTargetRow).where(AlertTargetRow.id.in_(ids)))
 
@@ -794,6 +814,9 @@ class AlertStore:
                     row.updated_at = moment
                 leaving.append(row.id)
             if restarted:
+                await owe_closing(
+                    s, restarted, moment, "The rule now runs in another engine or source."
+                )
                 await s.execute(
                     delete(AlertInstanceRow).where(AlertInstanceRow.target_id.in_(restarted))
                 )
@@ -910,10 +933,61 @@ class AlertStore:
                     value=item.value,
                     last_notified_at=item.last_notified_at,
                     silenced=item.silenced,
+                    told_to=json.dumps({k: v.isoformat() for k, v in item.told_to.items()}),
                 )
                 for item in items
             )
             await s.flush()
+
+    # -- notices owed -------------------------------------------------------------------------
+
+    async def owe_notice(
+        self, target_id: str, cp_id: str, notice: Any, at: datetime, *, attempts: int = 0
+    ) -> None:
+        async with writing(self._sessionmaker, None) as s:
+            await owe(s, target_id, [cp_id], notice, at, attempts)
+
+    async def owed(self, at: datetime, limit: int = 100) -> list[OwedRecord]:
+        """Owed notices whose time to try has come."""
+        async with self._sessionmaker() as session:
+            rows = await session.scalars(
+                select(AlertOwedRow)
+                .where(AlertOwedRow.next_at <= at)
+                .order_by(AlertOwedRow.id)
+                .limit(limit)
+            )
+            return [
+                OwedRecord(
+                    id=r.id,
+                    target_id=r.target_id,
+                    contact_point_id=r.contact_point_id,
+                    notice=load_notice(r.notice),
+                    created_at=utc(r.created_at),
+                    attempts=r.attempts,
+                )
+                for r in rows
+            ]
+
+    async def owed_done(self, id: int) -> None:
+        async with writing(self._sessionmaker, None) as s:
+            await s.execute(delete(AlertOwedRow).where(AlertOwedRow.id == id))
+
+    async def owed_failed(self, id: int, at: datetime) -> None:
+        async with writing(self._sessionmaker, None) as s:
+            row = await s.get(AlertOwedRow, id)
+            if row is not None:
+                row.attempts += 1
+                row.next_at = next_try(at, row.attempts)
+
+    async def drop_owed(self, target_id: str, cp_id: str, dedup_key: str) -> None:
+        async with writing(self._sessionmaker, None) as s:
+            await s.execute(
+                delete(AlertOwedRow).where(
+                    AlertOwedRow.target_id == target_id,
+                    AlertOwedRow.contact_point_id == cp_id,
+                    AlertOwedRow.dedup_key == dedup_key,
+                )
+            )
 
     async def add_history(
         self, entries: Sequence[HistoryRecord], *, session: AsyncSession | None = None
@@ -940,10 +1014,17 @@ class AlertStore:
             await s.flush()
 
     async def history(
-        self, *, rule_id: str, project_id: str | None = None, limit: int = 50
+        self,
+        *,
+        rule_id: str,
+        project_id: str | None = None,
+        limit: int = 50,
+        kind: HistoryKind | None = None,
     ) -> list[HistoryRecord]:
-        """The rule's history, or its history in one project, newest first."""
+        """The rule's history, or its history in one project, newest first (of one `kind`)."""
         query = select(AlertHistoryRow).where(AlertHistoryRow.rule_id == rule_id)
+        if kind is not None:
+            query = query.where(AlertHistoryRow.kind == kind)
         if project_id is not None:
             query = query.where(AlertHistoryRow.project_id == project_id)
         async with self._sessionmaker() as session:

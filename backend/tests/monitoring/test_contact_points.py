@@ -761,3 +761,37 @@ async def test_a_stored_slack_address_that_isnt_slack_is_said(monitoring_app, mo
     renamed = await http.patch(f"{BASE}/{old.id}", json={"name": "Old Slack 2"})
     assert renamed.status_code == 200, renamed.text
     assert renamed.json()["problem"] == types_module.SLACK_ADDRESS
+
+
+async def test_deleting_a_contact_point_takes_its_delivery_history(monitoring_app, fake_webhook):
+    http, app = monitoring_app
+    created = await add(
+        http, {"name": "Ops", "type": "teams", "secrets": {"webhook_url": f"{fake_webhook.url}/s"}}
+    )
+    assert (await http.post(f"{BASE}/{created['id']}/test")).status_code == 200
+    store = app.state.monitoring.contact_points
+    assert await store.deliveries()
+    review = (await http.get(f"{BASE}/{created['id']}/delete-review")).json()
+    gone = await http.delete(f"{BASE}/{created['id']}", params={"token": review["token"]})
+    assert gone.status_code == 200, gone.text
+    assert await store.deliveries() == []
+
+
+async def test_a_cancelled_test_still_finishes_its_audit_record(monkeypatch):
+    import asyncio
+
+    from omnikrux.monitoring.alerts.contact_points import api
+
+    finished = []
+
+    async def cancelled(request, cp):
+        raise asyncio.CancelledError
+
+    async def finish(request, record, ok, message=None):
+        finished.append((record, ok))
+
+    monkeypatch.setattr(api, "_send_test", cancelled)
+    monkeypatch.setattr(api, "finish_change", finish)
+    with pytest.raises(asyncio.CancelledError):
+        await api._tested(None, None, "record")
+    assert finished == [("record", False)]

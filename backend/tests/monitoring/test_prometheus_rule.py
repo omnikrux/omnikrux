@@ -664,3 +664,30 @@ async def test_unknown_target_is_refused(monitoring_app):
     r = await http.post(f"{API}/alerts/targets/nope/sync")
     assert r.status_code == 404
     assert r.json()["detail"]["message"] == "That alert rule no longer exists."
+
+
+async def test_a_write_after_a_move_names_the_object_left_behind(
+    monitoring_app, fake_api, tool_rule
+):
+    http, app = monitoring_app
+    first = await review(http, tool_rule)
+    assert (await apply(http, first)).status_code == 200
+    alerts = app.state.monitoring.alerts
+    [record] = await alerts.targets(rule_id=tool_rule.rule_id)
+    elsewhere = record.tool_object.__class__(
+        kind="prometheus_rule",
+        source_id=record.tool_object.source_id,
+        cluster_id="another-cluster",
+        namespace="old-ns",
+        name="old-name",
+    )
+    await alerts.set_tool(
+        tool_rule.target_id, tool_state="needs_review", tool_message=None, tool_object=elsewhere
+    )
+    await save_rule(
+        http, tool_rule, condition={"op": "above", "threshold": 0.9, "for": "0s", "every": "5m"}
+    )
+    plan = await review(http, tool_rule)
+    out = await apply(http, plan)
+    assert out.status_code == 200, out.text
+    assert "old-ns/old-name" in out.json()["message"]

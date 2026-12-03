@@ -21,6 +21,7 @@ import time
 import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
@@ -715,6 +716,7 @@ async def deliver(
     notice: Notice,
     *,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+    slot: AbstractAsyncContextManager | None = None,
 ) -> None:
     """Send with retries: an attempt after each of RETRY_DELAYS (0, 5 and 30 s), each bounded
     by SEND_SECONDS. DeliveryFailed with the last attempt's copy when none arrived; at once for a
@@ -726,7 +728,8 @@ async def deliver(
         if delay:
             await sleep(delay)
         try:
-            await senders.send(cp, notice)
+            async with slot or nullcontext():  # the wait above holds no slot
+                await senders.send(cp, notice)
             return
         except DeliveryFailed as exc:
             failure = exc

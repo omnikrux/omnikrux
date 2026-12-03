@@ -269,6 +269,7 @@ class ContactPointStore:
                 rule.contact_point_ids = json.dumps([each for each in ids if each != id])
                 rule.version = rule.version + 1
                 rule.updated_at = moment
+            await session.execute(delete(DeliveryRow).where(DeliveryRow.contact_point_id == id))
             await session.execute(delete(ContactPointRow).where(ContactPointRow.id == id))
             return list(review.used_by)
 

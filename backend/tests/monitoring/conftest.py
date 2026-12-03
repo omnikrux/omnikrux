@@ -577,3 +577,14 @@ async def tool_rule_with_contacts(
         project_id=project_id,
         cluster_id=installed_cluster.cluster_id,
     )
+
+
+@pytest.fixture(autouse=True)
+def no_name_lookups(monkeypatch):
+    """Names never resolve in tests (the address check treats that as "not blocked"), so the
+    network guard sees no lookup. A test that needs an answer patches this itself."""
+
+    async def refuse(self, host, port, **kwargs):
+        raise OSError("no name lookups in tests")
+
+    monkeypatch.setattr("asyncio.BaseEventLoop.getaddrinfo", refuse)

@@ -467,3 +467,15 @@ async def test_late_checks_keep_the_pending_timer(engine_env):
     [instance] = await env.instances(rule)
     assert instance.state == "firing" and instance.fired_at == T0 + 2 * late
     assert [b["status"] for b in env.webhook.bodies()] == ["firing"]
+
+
+async def test_series_that_differ_only_in_a_reserved_label_stay_apart(engine_env):
+    env = engine_env
+    env.prom.results[SENT] = vector(({"severity": "high"}, 5.0), ({"severity": "low"}, 9.0))
+    rule, _ = await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    instances = await env.instances(rule)
+    assert sorted(i.labels["severity"] for i in instances) == ["high", "low"]
+    assert {i.labels["omnikrux_severity"] for i in instances} == {"warning"}
+    [body] = env.webhook.bodies()
+    assert len(body["alerts"]) == 2

@@ -259,6 +259,7 @@ class AlertEngine:
         started, skipped, behind = await self._launch(moment, now)
         if started:
             await asyncio.wait(started)
+        await self._services.notifier.send_owed(moment)
         return TickReport(evaluated=len(started), skipped_running=skipped, behind=behind)
 
     async def _launch(
@@ -441,8 +442,20 @@ class AlertEngine:
             "project": project.name,
             "omnikrux_rule": rule.id,
         }
+        # A series' own `alertname`, `severity` or `project` keeps its value, so series that
+        # differ only in it stay apart; the rule's value then goes under `omnikrux_<name>`. The
+        # rule id is ours alone.
         return [
-            Sample(labels={**s.labels, **ours}, value=s.points[-1][1] if s.points else None)
+            Sample(
+                labels={
+                    **{
+                        (f"omnikrux_{k}" if k in s.labels and k != "omnikrux_rule" else k): v
+                        for k, v in ours.items()
+                    },
+                    **{k: v for k, v in s.labels.items() if k != "omnikrux_rule"},
+                },
+                value=s.points[-1][1] if s.points else None,
+            )
             for s in answer.series
         ]
 
@@ -458,12 +471,11 @@ class AlertEngine:
         last = self._cant_check_at.get(target.id)
         if last is None:
             entries = await self._services.alerts.history(
-                rule_id=target.rule_id, project_id=target.project_id, limit=200
+                rule_id=target.rule_id, project_id=target.project_id, kind="cant_check", limit=1
             )
-            last = next(
-                (e.at for e in entries if e.target_id == target.id and e.kind == "cant_check"),
-                None,
-            )
+            last = entries[0].at if entries else None
+            if last is not None:
+                self._cant_check_at[target.id] = last  # not asked again until a check succeeds
         return last is None or (now - last).total_seconds() >= REPEAT_SECONDS
 
     async def _write(

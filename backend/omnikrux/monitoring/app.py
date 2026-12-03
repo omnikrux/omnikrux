@@ -25,7 +25,7 @@ from omnikrux.db import MONITORING_CHAIN, init_db, make_engine, make_sessionmake
 from omnikrux.kube.connections import ClusterConnections
 from omnikrux.monitoring.projects.cluster_uses import cluster_uses
 from omnikrux.monitoring.router import router as monitoring_router
-from omnikrux.monitoring.services import build_services
+from omnikrux.monitoring.services import build_services, close_all
 from omnikrux.resources.catalog import KindCatalog
 from omnikrux.security.secrets import SecretBox
 
@@ -78,7 +78,11 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = make_engine(settings.db_url)
-        await init_db(engine, (MONITORING_CHAIN,))
+        try:
+            await init_db(engine, (MONITORING_CHAIN,))
+        except BaseException:
+            await engine.dispose()
+            raise
         sessionmaker = make_sessionmaker(engine)
         box = SecretBox.from_settings(settings)
         hub_client = HubClient(settings.hub_url, settings.join_key or "")
@@ -110,11 +114,9 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
                 await monitoring.start_alerts()
                 yield
         finally:
-            await jobs.close()
-            await monitoring.close()
-            await catalog.close()
-            await hub_client.close()
-            await engine.dispose()
+            await close_all(
+                jobs.close, monitoring.close, catalog.close, hub_client.close, engine.dispose
+            )
 
     app = FastAPI(title="OmniKrux Monitoring", lifespan=lifespan)
     app.state.settings = settings

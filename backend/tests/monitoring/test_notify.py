@@ -1,11 +1,14 @@
 """The notifier: one grouped message per rule and check, repeats, silences, failed and slow
 deliveries, and incident keys that pair up."""
 
+import asyncio
+from datetime import UTC, datetime
+
 from omnikrux.monitoring.alerts.contact_points.senders import email_message
 from omnikrux.monitoring.alerts.contact_points.types import ContactPoint, Notice
 from omnikrux.monitoring.alerts.notify import REPEAT_SECONDS, Notifier, dedup_key
 from omnikrux.monitoring.projects.types import Matcher
-from tests.monitoring.alert_env import HOUR, MIN, NAME, SENT, T0, until, vector
+from tests.monitoring.alert_env import HOUR, MIN, NAME, SENT, T0, closed_port_url, until, vector
 
 ROUTING_KEY = "R0utingKeySECRET8abcdefghijklmno"
 
@@ -136,7 +139,7 @@ async def test_a_failed_delivery_is_recorded_and_sent_again(engine_env):
     assert cp.last_delivery_ok is True and cp.last_delivery_message is None
 
 
-async def test_one_contact_point_reached_is_enough(engine_env):
+async def test_a_failed_contact_point_is_tried_again_and_the_working_one_is_not(engine_env):
     env = engine_env
     # The fake Prometheus answers 404 to a webhook: that contact point always fails.
     broken = await env.add_contact_point(
@@ -148,7 +151,113 @@ async def test_one_contact_point_reached_is_enough(engine_env):
     deliveries = await env.services.contact_points.deliveries()
     assert sorted(d.ok for d in deliveries) == [False, True]
     [instance] = await env.instances(rule)
-    assert instance.last_notified_at == T0
+    assert instance.last_notified_at == T0 and set(instance.told_to) == {env.cp_id}
+
+    await env.tick(T0 + 2 * MIN)  # past the back-off of the first failure
+    assert statuses(env) == ["firing"]  # the working one is not sent it twice
+    deliveries = await env.services.contact_points.deliveries()
+    assert sorted((d.contact_point_id == broken, d.ok) for d in deliveries) == [
+        (False, True),
+        (True, False),
+        (True, False),
+    ]
+
+
+async def test_a_dead_contact_point_is_not_tried_on_every_check(engine_env):
+    env = engine_env
+    env.webhook.mode = "error500"
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    await env.add_rule(for_seconds=0)
+    for minute in range(5):
+        await env.tick(T0 + minute * MIN)
+    # Tried at 0, 1 and 3 minutes (the wait doubles); 5 checks, 3 groups of 3 attempts.
+    assert len(env.webhook.requests) == 9
+    assert len(await env.services.contact_points.deliveries()) == 3
+
+
+async def test_a_failed_resolve_is_sent_again(engine_env):
+    env = engine_env
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    env.webhook.mode = "error500"
+    env.prom.results[SENT] = vector()
+    await env.tick(T0 + MIN)
+    assert len(env.webhook.requests) == 4  # the resolve failed three times
+    env.webhook.mode = "ok"
+    await env.tick(T0 + 5 * MIN)
+    assert statuses(env)[-1] == "resolved" and len(env.webhook.requests) == 5
+    await env.tick(T0 + 10 * MIN)
+    assert len(env.webhook.requests) == 5  # taken: not sent again
+
+
+async def test_a_failed_cant_check_is_sent_again_at_the_next_failing_check(engine_env):
+    env = engine_env
+    env.webhook.mode = "error500"
+    await env.add_rule(for_seconds=0)
+    await env.move_source(closed_port_url())
+    for minute in range(3):  # the third failing check says "can't check"
+        await env.tick(T0 + minute * MIN)
+    assert len(env.webhook.requests) == 3
+    env.webhook.mode = "ok"
+    await env.tick(T0 + 5 * MIN)
+    assert len(env.webhook.requests) == 4 and statuses(env)[-1] == "cant_check"
+    await env.tick(T0 + 6 * MIN)
+    assert len(env.webhook.requests) == 4  # taken: not sent again
+
+
+async def test_deleting_a_firing_rule_resolves_its_incident(engine_env):
+    env = engine_env
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    _rule, target = await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    await env.services.alerts.delete_target(target.id)
+    await env.tick(datetime.now(UTC) + MIN)  # the store stamps the owed notice with the real clock
+    assert statuses(env) == ["firing", "resolved"]
+    last = env.webhook.bodies()[-1]
+    assert "The rule was deleted." in last["summary"]
+
+
+async def test_dead_contact_points_do_not_hold_up_a_healthy_one(engine_env):
+    env = engine_env
+    gate = asyncio.Event()
+    slept = 0
+
+    async def waiting(_seconds: float) -> None:
+        nonlocal slept
+        slept += 1
+        await gate.wait()
+
+    env.notifier._sleep = waiting
+    dead = [
+        await env.add_contact_point(
+            {"name": f"Dead {n}", "type": "webhook", "secrets": {"url": f"{env.prom.url}/hook"}}
+        )
+        for n in range(5)
+    ]
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    await env.add_rule(for_seconds=0, contact_points=(*dead, env.cp_id))
+    await env.engine.tick(T0)
+    await until(lambda: slept >= 5 and len(env.webhook.requests) == 1)
+    assert statuses(env) == ["firing"]  # delivered while the others wait to retry
+    gate.set()
+    assert await env.notifier.drain(10)
+
+
+async def test_a_resolve_waits_for_the_firing_still_in_flight(engine_env):
+    env = engine_env
+    env.webhook.mode = "hang"
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    await env.add_rule(for_seconds=0)
+    await env.engine.tick(T0)
+    await until(lambda: len(env.webhook.requests) == 1)
+    env.prom.results[SENT] = vector()
+    await env.engine.tick(T0 + MIN)
+    await asyncio.sleep(0.1)
+    assert len(env.webhook.requests) == 1  # the resolve has not gone ahead of the firing
+    env.webhook.release.set()
+    assert await env.notifier.drain(10)
+    assert statuses(env) == ["firing", "resolved"]
 
 
 async def test_nothing_to_tell_without_contact_points(engine_env):
