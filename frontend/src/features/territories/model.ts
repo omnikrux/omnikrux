@@ -28,6 +28,8 @@ export interface Territory {
   total: number;
   failing: number;
   pending: number;
+  /** The server keeps only this many of the newest rows (Events). */
+  capped?: number;
   /**
    * Set on an absent territory when the cluster's discovery couldn't read the kind's API group:
    * the kind may well be there, so the band says that, not "doesn't serve" (Ruling R36).
@@ -329,6 +331,7 @@ function buildTerritory(
     total: all.length,
     failing,
     pending,
+    ...(live?.capped !== undefined ? { capped: live.capped } : {}),
   };
 }
 
