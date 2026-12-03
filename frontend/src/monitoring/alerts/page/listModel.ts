@@ -17,6 +17,10 @@ export interface ListRow {
   /** The words on the right: how long it has fired (pinned), or its state in lower case. */
   right?: string;
   tone?: RowTone;
+  /** The state as a screen reader says it: "firing for 12m" on a pinned row, else the same as `right`. */
+  say?: string;
+  /** Whose rule it is, for a screen reader (the heading is not read): a project's name, or "group {name}". */
+  group?: string;
   /** Pinned rows draw a dot in their severity's colour. */
   dot?: boolean;
   /** Firing, with every firing alert silenced: the row carries a muted "Silenced" tag. */
@@ -51,6 +55,7 @@ export function listRows(rules: RuleOut[], overview: OverviewOut | undefined, no
   const known = new Map(rules.map((r) => [r.id, r]));
 
   // Pinned: what fires now, once per rule (a group rule fires per project; the longest counts).
+  const whose = (r: RuleOut) => (r.scope.kind === "group" ? `group ${r.scope.name}` : r.scope.name);
   const pinned = new Map<string, { name: string; severity: Severity; since: number }>();
   for (const f of overview?.firing ?? []) {
     if (!known.has(f.rule_id)) continue;
@@ -68,9 +73,10 @@ export function listRows(rules: RuleOut[], overview: OverviewOut | undefined, no
   if (pinned.size > 0) {
     rows.push({ key: "heading:firing", kind: "heading", label: "Firing" });
     for (const [id, p] of pinned) {
+      const age = Number.isFinite(p.since) ? sinceShort((now - p.since) / 1000) : null;
       rows.push({
         key: `firing:${id}`, kind: "rule", label: p.name, ruleId: id, state: "firing",
-        right: Number.isFinite(p.since) ? sinceShort((now - p.since) / 1000) : "firing", tone: SEVERITY_TONE[p.severity], dot: true,
+        right: age ?? "firing", say: age ? `firing for ${age}` : "firing", group: whose(known.get(id)!), tone: SEVERITY_TONE[p.severity], dot: true,
         silenced: silenced.get(id) || undefined,
       });
     }
@@ -90,7 +96,7 @@ export function listRows(rules: RuleOut[], overview: OverviewOut | undefined, no
     for (const r of [...owner.rules].sort((a, b) => byName(a.name, b.name) || byName(a.id, b.id))) {
       const state: TargetState = r.paused ? "paused" : r.state;
       const quiet = state === "firing" && silenced.get(r.id) ? true : undefined;
-      rows.push({ key: `rule:${key}:${r.id}`, kind: "rule", label: r.name, ruleId: r.id, state, right: LIST_STATE[state], tone: stateTone(state), silenced: quiet });
+      rows.push({ key: `rule:${key}:${r.id}`, kind: "rule", label: r.name, ruleId: r.id, state, right: LIST_STATE[state], say: LIST_STATE[state], group: whose(r), tone: stateTone(state), silenced: quiet });
     }
   }
   return rows;

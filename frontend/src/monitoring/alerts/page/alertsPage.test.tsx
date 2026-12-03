@@ -101,7 +101,7 @@ describe("the Alerts page", () => {
     expect(create.getAttribute("title")).toBeNull();
     // Firing pinned on top; the first rule is shown.
     await waitFor(() => expect(options().map((o) => o.getAttribute("aria-label"))).toEqual([
-      "PodCrashLooping, 12m", "NodeNotReady, ok", "PodCrashLooping, firing", "LatencyHigh, ok",
+      "PodCrashLooping, firing for 12m, in kind-omnikrux-dev", "NodeNotReady, ok, in kind-omnikrux-dev", "PodCrashLooping, firing, in kind-omnikrux-dev", "LatencyHigh, ok, in prod-east",
     ]));
     expect(details().textContent).toBe("PodCrashLooping");
     const facts = document.querySelector("dl")!;
@@ -117,7 +117,7 @@ describe("the Alerts page", () => {
     const muted = { ...crash, targets: [{ ...crash.targets[0], instances: [one(true, "a"), one(true, "b")] }] };
     open({ rules: [muted, nodes, latency], overview: overview([{ ...firing(muted, 12), instances: 2, silenced: 2 }]) });
     await waitFor(() => expect(options().map((o) => o.getAttribute("aria-label"))).toEqual([
-      "PodCrashLooping, 12m, silenced", "NodeNotReady, ok", "PodCrashLooping, firing, silenced", "LatencyHigh, ok",
+      "PodCrashLooping, firing for 12m, in kind-omnikrux-dev, silenced", "NodeNotReady, ok, in kind-omnikrux-dev", "PodCrashLooping, firing, in kind-omnikrux-dev, silenced", "LatencyHigh, ok, in prod-east",
     ]));
     expect(within(options()[0]).getByText("Silenced")).toBeTruthy();
     const facts = document.querySelector("dl")!;
@@ -127,7 +127,7 @@ describe("the Alerts page", () => {
     // Some of them: the details count them, the list row carries no tag.
     const some = { ...crash, targets: [{ ...crash.targets[0], instances: [one(true, "a"), one(false, "b")] }] };
     open({ rules: [some, nodes, latency], overview: overview([{ ...firing(some, 12), instances: 2, silenced: 1 }]) });
-    await waitFor(() => expect(options()[0].getAttribute("aria-label")).toBe("PodCrashLooping, 12m"));
+    await waitFor(() => expect(options()[0].getAttribute("aria-label")).toBe("PodCrashLooping, firing for 12m, in kind-omnikrux-dev"));
     expect(within(options()[0]).queryByText("Silenced")).toBeNull();
     expect(document.querySelector("dl")!.textContent).toMatch(/· 1 of 2 silenced/);
   });
@@ -508,7 +508,7 @@ describe("the Alerts page", () => {
     expect(engine.textContent).toMatch(/Last check 10:15:30\. Couldn't refresh: showing the state from \d\d:\d\d:\d\d\.$/);
     expect(screen.getByLabelText(/^1 firing at \d\d:\d\d:\d\d$/)).toBeTruthy();
     // The pins stay shown.
-    expect(options()[0].getAttribute("aria-label")).toMatch(/^PodCrashLooping, 1\dm$/);
+    expect(options()[0].getAttribute("aria-label")).toMatch(/^PodCrashLooping, firing for 1\dm, in kind-omnikrux-dev$/);
 
     down = false;
     await app.client.refetchQueries({ queryKey: alertsKeys.overview });
@@ -591,7 +591,7 @@ describe("the Alerts page", () => {
     });
     open({ rules: [fresh], overview: overview([]) });
     await waitFor(() => expect(details().textContent).toBe("Fresh"));
-    expect(options().map((o) => o.getAttribute("aria-label"))).toEqual(["Fresh, not checked yet"]);
+    expect(options().map((o) => o.getAttribute("aria-label"))).toEqual(["Fresh, not checked yet, in kind-omnikrux-dev"]);
     const facts = document.querySelector("dl")!.textContent!;
     expect(facts).toContain("StateNot checked yet: the first check runs within 1 min.");
     expect(facts).not.toMatch(/OK/);

@@ -656,8 +656,12 @@ export const useDryRun = (body: DryRunIn | null): Result<DryRunOut> =>
  * didn't touch, and asking again would only replace an answer that is still current.
  */
 export async function refreshAlerts(client: QueryClient): Promise<void> {
+  const notDryRun = (q: { queryKey: readonly unknown[] }) => !(q.queryKey[1] === "alerts" && q.queryKey[2] === "dryRun");
+  // The rest of Monitoring (a chart's range query, say) is read again without being waited for: the
+  // change is already done, and a slow query must not keep a form on "Saving…".
+  void client.invalidateQueries({ queryKey: ["monitoring"], predicate: (q) => notDryRun(q) && q.queryKey[1] !== "alerts" });
   await Promise.all([
-    client.invalidateQueries({ queryKey: ["monitoring"], predicate: (q) => !(q.queryKey[1] === "alerts" && q.queryKey[2] === "dryRun") }),
+    client.invalidateQueries({ queryKey: ALERTS, predicate: notDryRun }),
     client.invalidateQueries({ queryKey: ["audit"] }),
   ]);
 }
