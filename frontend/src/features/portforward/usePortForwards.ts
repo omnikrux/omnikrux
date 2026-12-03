@@ -7,6 +7,7 @@ import { CLUSTERS_QUERY_KEY } from "../../api/useClusters";
 
 export const PORT_FORWARDS_KEY = ["port-forwards"] as const;
 export const FORWARDS_POLL_MS = 5000;
+const IDLE_POLL_MS = 30000;
 
 export async function forgetClusterForwards(client: QueryClient, id: string): Promise<void> {
   await client.cancelQueries({ queryKey: PORT_FORWARDS_KEY });
@@ -36,7 +37,7 @@ export function usePortForwards(): PortForwards {
         !lifecycle.isRemoved(cluster_id) && !lifecycle.wasRemovedSince(cluster_id, started) &&
         (!lifecycle.wasRemovedSince(cluster_id, 0) || registry?.some(cluster => cluster.id === cluster_id)));
     },
-    refetchInterval: FORWARDS_POLL_MS,
+    refetchInterval: (q) => (q.state.data?.length ? FORWARDS_POLL_MS : IDLE_POLL_MS), // nothing forwarded: a start refreshes at once
     retry: false,
   });
   const refresh = useCallback(() => {

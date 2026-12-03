@@ -238,7 +238,7 @@ it("a provider form says why it needs an app password and links where to revoke 
   await user.click(await screen.findByRole("button", { name: /^Yahoo/ }));
   const form = within(await screen.findByRole("dialog", { name: "Yahoo" }));
   expect(form.getByText(/does not let self-hosted apps sign in with a token/i)).toBeTruthy();
-  expect(form.getByRole("link", { name: "Open the page" }).getAttribute("href")).toMatch(/^https:\/\//);
+  expect(form.getByRole("link", { name: "Create app password" }).getAttribute("href")).toMatch(/^https:\/\//);
   await user.click(form.getByRole("button", { name: "Help: app password" }));
   expect(form.getByRole("note").textContent).toMatch(/not your normal password/i);
 });

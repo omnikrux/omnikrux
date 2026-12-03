@@ -1,22 +1,42 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { registerDialogRoot } from "../chrome/dialogLifecycle";
+import { focusables } from "../dock/ConfirmDialog";
 import s from "./HubSettings.module.css";
 
-/** A panel that slides in from the right over a dimmed page; Escape and the Close button leave it. */
+/** A panel that slides in from the right over a dimmed page: a real dialog. Tab stays inside, Escape closes from anywhere, focus goes to the first field and comes back on close. */
 export function Drawer({ title, hint, wide, onClose, children }: { title: string; hint?: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
+  const id = useId();
   const root = useRef<HTMLDivElement>(null);
-  const back = useRef<Element | null>(document.activeElement);
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const target = back.current;
-    (root.current?.querySelector<HTMLElement>("input:not([readonly]), select") ?? root.current)?.focus();
-    return () => { if (target instanceof HTMLElement && target.isConnected) target.focus(); };
+    const el = root.current!;
+    const back = document.activeElement;
+    const release = registerDialogRoot(el);
+    (el.querySelector<HTMLElement>("input:not([readonly]):not([disabled]), select:not([disabled]), textarea:not([disabled])") ?? el.querySelector<HTMLElement>("button:not([disabled])") ?? el).focus();
+    // Escape works wherever focus is (a busy button drops it to the page).
+    const onDoc = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close.current(); } };
+    document.addEventListener("keydown", onDoc);
+    return () => {
+      document.removeEventListener("keydown", onDoc);
+      release();
+      if (back instanceof HTMLElement && back.isConnected) back.focus();
+    };
   }, []);
+  function onKey(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "Tab") return;
+    const all = focusables(root.current!);
+    if (all.length === 0) { e.preventDefault(); return; }
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const edge = e.shiftKey ? at <= 0 : at === all.length - 1;
+    if (edge || at === -1) { e.preventDefault(); all[e.shiftKey ? all.length - 1 : 0].focus(); }
+  }
   return createPortal(<>
     <div className={s.overlay} onClick={onClose} />
-    <div ref={root} className={s.drawer} data-wide={wide || undefined} role="dialog" aria-label={title} tabIndex={-1}
-      onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+    <div ref={root} className={s.drawer} data-wide={wide || undefined} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} tabIndex={-1} onKeyDown={onKey}>
       <button type="button" className={`${s.btn} ${s.close}`} onClick={onClose}>Close</button>
-      <h2>{title}</h2>
+      <h2 id={`${id}-t`}>{title}</h2>
       {hint && <p className={s.sm}>{hint}</p>}
       {children}
     </div>

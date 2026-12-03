@@ -345,3 +345,40 @@ def test_a_refusal_keeps_the_servers_short_reason_but_no_addresses():
         "AUTHENTICATIONFAILED] Invalid credentials"
     )
     assert _refused(b"").message == "The server refused the user name or password."
+
+
+def test_a_server_with_no_sign_in_is_accepted_and_says_so(hub):
+    with fake_imap() as imap, _smtp(hub) as smtp:
+        smtp.offer_auth = False
+        body = _imap_body(imap.server_address[1], smtp.port)
+        tested = hub.post("/api/hub/accounts/password/test", json=body).json()
+        created = hub.post("/api/hub/accounts/password", json=body)
+    assert tested["sending"] == {"ok": True, "message": "This server sends without sign-in."}
+    assert created.status_code == 201, created.text
+
+
+def test_http_is_allowed_only_for_the_hubs_own_machine(hub):
+    body = {
+        "provider": "caldav",
+        "address": "ana@example.com",
+        "username": "ana",
+        "password": "x",
+    }
+    hub.outside.on("PROPFIND", "http://host.docker.internal:5232/", lambda r: httpx.Response(207))
+    ok = hub.post(
+        "/api/hub/accounts/password/test",
+        json=body | {"caldav": {"url": "http://host.docker.internal:5232/"}},
+    )
+    assert ok.json()["calendar"]["ok"] is True
+    lan = hub.post(
+        "/api/hub/accounts/password/test",
+        json=body | {"caldav": {"url": "http://192.168.1.5:5232/"}},
+    )
+    assert lan.status_code == 422 and "host.docker.internal" in lan.json()["detail"]["message"]
+
+
+def test_a_browser_opening_an_apps_address_lands_in_the_shell(hub):
+    html = {"accept": "text/html"}
+    for app_id in ("email", "monitoring"):
+        answer = hub.get(f"/apps/{app_id}/", headers=html, follow_redirects=False)
+        assert answer.status_code == 307 and answer.headers["location"] == f"/#/{app_id}"

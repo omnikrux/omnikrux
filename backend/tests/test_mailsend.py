@@ -112,6 +112,13 @@ async def test_smtp_sends_with_login():
     assert message["Message-ID"].encode() in mail.data
 
 
+async def test_smtp_without_sign_in_sends_without_login():
+    async with serve_fake_smtp() as smtp:
+        smtp.offer_auth = False
+        await send_mail(_password(smtp.port), _message())
+    assert len(smtp.messages) == 1
+
+
 async def test_smtp_wrong_password():
     async with serve_fake_smtp() as smtp:
         smtp.reject_auth = True

@@ -1,4 +1,5 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { onDialogOpened } from "../chrome/dialogLifecycle";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
 import { importKubeconfig } from "../../api/useClusters";
@@ -13,6 +14,9 @@ export function ImportKubeconfig() {
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // A dialog opening over the page (Connect an account) leaves no old import error behind it.
+  useEffect(() => onDialogOpened(() => setError(null)), []);
 
   async function read(file: File) {
     const readingId = ++readId.current;
