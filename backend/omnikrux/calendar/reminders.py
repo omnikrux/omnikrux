@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
@@ -27,9 +28,14 @@ from omnikrux.calendar.zones import get_zone, local_to_utc
 log = logging.getLogger(__name__)
 TICK_SECONDS = 30
 LATE_AFTER = timedelta(minutes=2)
+RESOLVE_SECONDS = 10  # a dead calendar server must not hold back the other reminders
+HUB_TRIES = 5  # hub 5xx answers before a reminder is marked failed
 DEFAULT_TIME = "09:00"
 WHENS = ("day_before", "hour_before", "15_min_before", "at_due", "at")
 STOPPED = "OmniKrux stopped while sending this reminder, so it may not have gone out."
+GONE = "The event was removed or moved in the calendar."
+HUB_FAILED = "The hub kept failing, so this reminder was not sent."
+SENDING = "This reminder is being sent right now. Try again in a moment."
 HUB_DOWN = "OmniKrux's hub can't be reached, so the channels can't be listed."
 
 
@@ -160,7 +166,10 @@ async def resolve(state, session: AsyncSession, kind: str, key: str) -> Target:
         raise fail(404 if exc.code == "not_found" else 502, exc.code, exc.message) from None
     if event is None:
         raise fail(404, "not_found", "This event is no longer in the calendar.")
-    link = f"/#/calendar/event/{quote(key, safe='')}"
+    day = event.start
+    if not event.all_day:
+        day = event.start.astimezone(await get_zone(session)).date()
+    link = f"/#/calendar/event/{quote(key, safe='')}?day={day.isoformat()}"
     if event.all_day:
         return Target(event.title, link, name, anchor_day=event.start)
     return Target(event.title, link, name, anchor=event.start, when=iso(event.start))
@@ -188,7 +197,7 @@ async def put_reminder(body: PutIn, request: Request, session: Session) -> dict 
     target = await resolve(state, session, body.target_kind, body.target_key)
     existing = await reminder_of(session, body.target_kind, body.target_key)
     if existing is not None and existing.state == "sending":
-        raise fail(409, "sending", "This reminder is being sent right now. Try again in a moment.")
+        raise fail(409, "sending", SENDING)
     new = body.reminder
     if new is not None:
         if new.when != "at" and target.anchor is None and target.anchor_day is None:
@@ -206,29 +215,54 @@ async def put_reminder(body: PutIn, request: Request, session: Session) -> dict 
             if existing is not None:
                 await session.delete(existing)
             return None
-        row = existing or Reminder(
-            id=new_id("r"), target_kind=body.target_kind, target_key=body.target_key
-        )
-        row.when_kind, row.time_of_day, row.at = (
-            new.when,
-            new.time,
-            as_utc(new.at) if new.at else None,
-        )
-        row.channels, row.fire_at, row.state = new.channels, when, "pending"
-        row.late, row.message, row.sent_at, row.seen = False, None, None, False
-        session.add(row)
+        values = {
+            "when_kind": new.when,
+            "time_of_day": new.time,
+            "at": as_utc(new.at) if new.at else None,
+            "channels": new.channels,
+            "fire_at": when,
+            "state": "pending",
+            "late": False,
+            "message": None,
+            "sent_at": None,
+            "seen": False,
+        }
+        if existing is None:
+            row = Reminder(
+                id=new_id("r"), target_kind=body.target_kind, target_key=body.target_key, **values
+            )
+            session.add(row)
+        else:
+            # the scheduler may have claimed it since it was read: never overwrite "sending"
+            done = await session.execute(
+                update(Reminder)
+                .where(Reminder.id == existing.id, Reminder.state != "sending")
+                .values(**values)
+            )
+            if done.rowcount == 0:
+                raise fail(409, "sending", SENDING)
+            row = existing
         await session.flush()
+        await session.refresh(row)
         return reminder_out(row)
 
-    return await run_audited(
-        request,
-        session,
-        "calendar_reminder_set",
-        "reminder",
-        target.name,
-        None if new else {"cleared": True},
-        work,
-    )
+    async def audited() -> dict | None:
+        return await run_audited(
+            request,
+            session,
+            "calendar_reminder_set",
+            "reminder",
+            target.name,
+            None if new else {"cleared": True},
+            work,
+        )
+
+    try:
+        return await audited()
+    except IntegrityError:
+        # a twin request inserted the reminder first: change that one instead
+        existing = await reminder_of(session, body.target_kind, body.target_key)
+        return await audited()
 
 
 @router.post("/reminders/{reminder_id}/seen", status_code=204)
@@ -303,6 +337,7 @@ async def forget(session: AsyncSession, account_id: str) -> int:
 class Scheduler:
     def __init__(self, state) -> None:
         self._state = state
+        self._hub_failures: dict[str, int] = {}
 
     async def recover(self) -> None:
         """A reminder left "sending" by a stop may or may not have gone out: say so, never resend."""
@@ -340,47 +375,89 @@ class Scheduler:
                     .order_by(Reminder.fire_at)
                 )
             ).all()
+            # ones that need no calendar server first: a hanging server cannot hold them back
+            due = sorted(due, key=lambda r: r.target_kind == "event")
             names: dict[str, str] | None = None
             for r in due:
                 names = await self._send(session, r, moment, names)
 
     async def _target(self, session: AsyncSession, r: Reminder, zone: ZoneInfo):
-        """The reminder's target now, or a reason it should not go out."""
+        """The reminder's target now, a reason it should not go out, and a new time when the
+        event moved."""
         state = self._state
         if r.target_kind == "event":
             try:
-                target = await resolve(state, session, "event", r.target_key)
+                target = await asyncio.wait_for(
+                    resolve(state, session, "event", r.target_key), RESOLVE_SECONDS
+                )
             except Exception as exc:  # noqa: BLE001 - a provider problem: fire on the stored time
                 gone = getattr(exc, "status_code", None) == 404
                 if gone:
-                    return None, "The event was removed from the calendar."
-                return Target(
-                    "Event reminder", f"/#/calendar/event/{quote(r.target_key, safe='')}", ""
-                ), None
+                    return None, GONE, None
+                return (
+                    Target(
+                        "Event reminder", f"/#/calendar/event/{quote(r.target_key, safe='')}", ""
+                    ),
+                    None,
+                    None,
+                )
             if r.when_kind != "at":
                 moved = when_of(r, target, zone)
-                if moved != utc(r.fire_at):
-                    r.fire_at = moved
-                    if moved > state.clock():
-                        return None, ""
-            return target, None
+                if moved != utc(r.fire_at) and moved > state.clock():
+                    return None, "", moved
+            return target, None, None
         try:
-            return await resolve(state, session, r.target_kind, r.target_key), None
+            return await resolve(state, session, r.target_kind, r.target_key), None, None
         except Exception:  # noqa: BLE001 - deleted since
-            return None, "This item was removed."
+            return None, "This item was removed.", None
+
+    async def _claim(self, session: AsyncSession, r: Reminder, seen, **values) -> bool:
+        """Change the row only if it is still pending for the time that was read: a person's
+        edit in the meantime wins."""
+        done = await session.execute(
+            update(Reminder)
+            .where(Reminder.id == r.id, Reminder.state == "pending", Reminder.fire_at == seen)
+            .values(**values)
+        )
+        await session.commit()
+        if done.rowcount == 0:
+            return False
+        await session.refresh(r)
+        return True
+
+    async def _finish(self, session: AsyncSession, r: Reminder) -> None:
+        """Save how the send ended; if that fails say so in a fresh session, never stay "sending"."""
+        rid = r.id
+        for _ in range(3):
+            try:
+                await session.commit()
+                return
+            except Exception:
+                log.exception("Could not save the outcome of reminder %s", r.id)
+                await session.rollback()
+        async with self._state.sessionmaker() as fresh:
+            await fresh.execute(
+                update(Reminder)
+                .where(Reminder.id == rid, Reminder.state == "sending")
+                .values(state="failed", message=STOPPED)
+            )
+            await fresh.commit()
+        raise RuntimeError("reminder outcome not saved")  # rows of this tick are stale: next tick
 
     async def _send(self, session, r: Reminder, moment: datetime, names) -> dict | None:
         state = self._state
+        seen = r.fire_at
         zone = await get_zone(session)
-        target, reason = await self._target(session, r, zone)
+        target, reason, moved = await self._target(session, r, zone)
         if target is None:
-            if reason:
-                r.state, r.message = "cancelled", reason
-            await session.commit()
+            if moved is not None:
+                await self._claim(session, r, seen, fire_at=moved)
+            elif reason:
+                await self._claim(session, r, seen, state="cancelled", message=reason)
             return names
-        late = moment - utc(r.fire_at) > LATE_AFTER
-        r.state, r.late = "sending", late
-        await session.commit()
+        late = moment - utc(seen) > LATE_AFTER
+        if not await self._claim(session, r, seen, state="sending", late=late):
+            return names
         body = {
             "app": "calendar",
             "title": target.title,
@@ -400,7 +477,12 @@ class Scheduler:
                 r.state, r.message = "failed", STOPPED
         except HubAnswered as exc:
             if exc.status >= 500:
-                r.state = "pending"
+                # the hub may add a notice before it fails, so the retries are limited
+                tries = self._hub_failures[r.id] = self._hub_failures.get(r.id, 0) + 1
+                if tries >= HUB_TRIES:
+                    r.state, r.message = "failed", HUB_FAILED
+                else:
+                    r.state = "pending"
             else:
                 detail = exc.detail if isinstance(exc.detail, dict) else {}
                 r.state, r.message = "failed", str(detail.get("message") or "The hub refused it.")
@@ -414,7 +496,9 @@ class Scheduler:
                 r.state = "sent"
             if r.state == "sent" or bad:
                 r.sent_at = moment
-        await session.commit()
+        if r.state != "pending":
+            self._hub_failures.pop(r.id, None)
+        await self._finish(session, r)
         return names
 
     async def _channel_names(self) -> dict[str, str]:

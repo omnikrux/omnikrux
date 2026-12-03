@@ -177,3 +177,31 @@ async def test_provider_error_body_never_surfaces(google):
         await provider.calendars()
     assert err.value.code == "unreachable"
     assert "secret" not in err.value.message
+
+
+async def test_a_repeating_event_is_created_with_its_zone(google):
+    """CA-8: Google repeats it at the same local time all year; CA-267: a retry reuses the id."""
+    provider, fake, _ = google
+    data = EventIn(
+        title="Daily",
+        start=datetime(2026, 7, 6, 7, 0, tzinfo=UTC),
+        end=datetime(2026, 7, 6, 8, 0, tzinfo=UTC),
+        all_day=False,
+        repeat="daily",
+        zone="Europe/Berlin",
+        uid="c" * 32,
+    )
+    await provider.create("a", data)
+    body = [c for c in fake.calls if c[0] == "POST"][-1][3]
+    assert body["start"] == {"dateTime": "2026-07-06T07:00:00Z", "timeZone": "Europe/Berlin"}
+    assert body["end"]["timeZone"] == "Europe/Berlin" and body["id"] == "c" * 32
+
+
+async def test_an_event_that_can_not_be_read_does_not_hide_the_others(google):
+    provider, fake, _ = google
+    fake.events["bad"] = {"id": "bad", "summary": "No times"}
+    fake.events["ok"] = raw("ok", 9)
+    # the fake sorts by start, so the broken one is kept out of its list
+    fake.events["bad"]["start"] = {"dateTime": "not a time"}
+    fake.events["bad"]["end"] = {"dateTime": "not a time"}
+    assert [e.id for e in await provider.events("a", WEEK - timedelta(days=9), WEEK)] == ["ok"]

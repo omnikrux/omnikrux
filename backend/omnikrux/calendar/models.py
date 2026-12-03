@@ -2,6 +2,7 @@
 `migrations/versions/c0001_baseline.py`; a later change is a new migration file."""
 
 from datetime import UTC, date, datetime
+from typing import ClassVar
 
 from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -39,6 +40,9 @@ class Task(Base):
     checklist_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    # goes up by one with every saved change; a form that saw an older one is refused
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    __mapper_args__: ClassVar[dict] = {"version_id_col": version}
 
 
 class Note(Base):

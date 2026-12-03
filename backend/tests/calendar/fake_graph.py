@@ -77,7 +77,12 @@ class FakeGraph:
                 return refused
             if eid not in fake.events:
                 return JSONResponse({"error": "gone"}, status_code=404)
-            return fake.events[eid]
+            raw = fake.events[eid]
+            # "_views": the start and end as the event's own zone shows them (the Prefer header)
+            for zone, view in (raw.get("_views") or {}).items():
+                if f'"{zone}"' in request.headers.get("prefer", ""):
+                    return {**raw, **view}
+            return raw
 
         @api.post("/me/calendars/{cid}/events")
         async def create(cid: str, request: Request):

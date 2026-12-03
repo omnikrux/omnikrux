@@ -68,3 +68,14 @@ def test_local_to_utc_across_dst():
     assert local_to_utc(date(2027, 3, 28), "09:00", berlin) == datetime(
         2027, 3, 28, 7, 0, tzinfo=UTC
     )
+
+
+async def test_two_saves_of_a_new_note_both_answer_200(cal):
+    import asyncio
+
+    body = {"kind": "day", "key": "2026-12-04", "text": "hello"}
+    answers = await asyncio.gather(
+        cal.client.put("/api/calendar/notes", json=body),
+        cal.client.put("/api/calendar/notes", json=body),
+    )
+    assert [a.status_code for a in answers] == [200, 200]

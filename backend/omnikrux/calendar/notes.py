@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.calendar.audit import run_audited
@@ -64,7 +65,12 @@ async def save_note(body: NoteIn, request: Request, session: Session) -> dict:
         return {"text": note.text, "updated_at": iso(utc(note.updated_at))}
 
     name = body.key if body.kind == "day" else "event"
-    return await run_audited(request, session, "calendar_note_save", "note", name, None, work)
+    try:
+        return await run_audited(request, session, "calendar_note_save", "note", name, None, work)
+    except IntegrityError:
+        # a twin request inserted the note first: save over it
+        note = await note_of(session, body.kind, body.key)
+        return await run_audited(request, session, "calendar_note_save", "note", name, None, work)
 
 
 async def forget(session: AsyncSession, account_id: str) -> int:

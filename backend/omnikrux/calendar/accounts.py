@@ -1,7 +1,9 @@
 """The hub's accounts, and the credentials it lends. Tokens and passwords stay in memory:
-OAuth tokens until 60 s before `expires_at`, a CalDAV password until `forget`. Nothing the hub
-lends is logged."""
+OAuth tokens until 60 s before `expires_at`, a CalDAV password for a few minutes (so a password
+changed in the hub is picked up) or until `forget`. Callers asking at once share one call to the
+hub. Nothing the hub lends is logged."""
 
+import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from urllib.parse import quote
@@ -12,6 +14,7 @@ from omnikrux.calendar.providers import ProviderError
 APP = "calendar"
 NEED = "calendar"
 EARLY = timedelta(seconds=60)
+PASSWORD_TTL = timedelta(minutes=5)
 HUB_DOWN = "OmniKrux's hub can't be reached, so this account isn't available."
 
 
@@ -19,7 +22,8 @@ class HubAccounts:
     def __init__(self, hub: HubClient, clock: Callable[[], datetime]) -> None:
         self._hub = hub
         self._clock = clock
-        self._cache: dict[str, tuple[dict, datetime | None]] = {}
+        self._cache: dict[str, tuple[dict, datetime]] = {}  # lent, valid until
+        self._flights: dict[str, asyncio.Future] = {}
 
     async def list(self) -> list[dict]:
         try:
@@ -32,8 +36,20 @@ class HubAccounts:
 
     async def creds(self, account_id: str) -> dict:
         cached = self._cache.get(account_id)
-        if cached is not None and (cached[1] is None or self._clock() < cached[1] - EARLY):
+        if cached is not None and self._clock() < cached[1]:
             return cached[0]
+        flight = self._flights.get(account_id)
+        if flight is None:
+            flight = self._flights[account_id] = asyncio.ensure_future(self._lend(account_id))
+            flight.add_done_callback(
+                lambda done: (
+                    self._flights.pop(account_id, None),
+                    done.cancelled() or done.exception(),  # read it: no "never retrieved" noise
+                )
+            )
+        return await asyncio.shield(flight)  # one waiter leaving must not stop the others' call
+
+    async def _lend(self, account_id: str) -> dict:
         try:
             lent = await self._hub.call(
                 "POST",
@@ -45,10 +61,8 @@ class HubAccounts:
         except HubAnswered as exc:
             raise _refused(exc) from None
         expires = lent.get("expires_at") if lent.get("kind") == "oauth" else None
-        self._cache[account_id] = (
-            lent,
-            datetime.fromisoformat(expires) if expires else None,
-        )
+        until = datetime.fromisoformat(expires) - EARLY if expires else self._clock() + PASSWORD_TTL
+        self._cache[account_id] = (lent, until)
         return lent
 
     def drop(self, account_id: str) -> None:

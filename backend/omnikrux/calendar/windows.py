@@ -15,7 +15,7 @@ from omnikrux.calendar.models import Reminder, Shift, Window, utc
 from omnikrux.calendar.reminders import recompute
 from omnikrux.calendar.status import iso
 from omnikrux.calendar.web import Session, fail, new_id
-from omnikrux.calendar.zones import get_zone
+from omnikrux.calendar.zones import get_zone, local_to_utc
 
 router = APIRouter()
 BAD_RANGE = "The end must be after the start."
@@ -246,8 +246,33 @@ async def find_shift(session: AsyncSession, shift_id: str) -> Shift:
 
 
 @router.get("/oncall")
-async def list_oncall(session: Session) -> list[dict]:
-    rows = (await session.scalars(select(Shift).order_by(Shift.starts_at, Shift.added_at))).all()
+async def list_oncall(
+    request: Request,
+    session: Session,
+    start: Annotated[date | None, Query(alias="from")] = None,
+    end: Annotated[date | None, Query(alias="to")] = None,
+) -> list[dict]:
+    """Shifts overlapping the days from..to (dates, read in the saved zone), by default 60 days back to 190 days ahead of
+    now; ask with another range for more. At most 2000 rows."""
+    moment = request.app.state.clock()
+    zone = await get_zone(session)
+    start = local_to_utc(start, "00:00", zone) if start else moment - timedelta(days=60)
+    end = (
+        local_to_utc(end + timedelta(days=1), "00:00", zone)
+        if end
+        else moment + timedelta(days=190)
+    )
+    rows = (
+        await session.scalars(
+            select(Shift)
+            .where(
+                Shift.starts_at <= end.replace(tzinfo=None),
+                Shift.ends_at >= start.replace(tzinfo=None),
+            )
+            .order_by(Shift.starts_at, Shift.added_at)
+            .limit(2000)
+        )
+    ).all()
     return [shift_out(r) for r in rows]
 
 

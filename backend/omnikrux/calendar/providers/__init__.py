@@ -4,6 +4,7 @@ adapters (Google, Microsoft Graph, CalDAV) implement."""
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Literal, Protocol
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -21,6 +22,7 @@ ErrorCode = Literal[
     "conflict",
     "rejected",
     "series_move",
+    "event_changed",
 ]
 PROVIDER_SECONDS = 15
 DEFAULT_COLOUR = "#4f7cff"
@@ -71,6 +73,21 @@ class EventIn(BaseModel):
     repeat: Literal["daily", "weekly", "monthly", "yearly"] | None = None
     # A move or resize writes the times only: the title and body in the browser may be stale or partial.
     keep_text: bool = False
+    # The zone name of a repeating event ("Europe/Berlin"): it repeats at the same local time all
+    # year. Calendar fills it from the saved zone when the request has none.
+    zone: str | None = Field(default=None, max_length=64)
+    # Reused by a retry of a create that failed, so the provider keeps one event, not two.
+    uid: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$", exclude=True)
+
+    @field_validator("zone")
+    @classmethod
+    def _known_zone(cls, value):
+        if value is not None:
+            try:
+                ZoneInfo(value)
+            except (ZoneInfoNotFoundError, ValueError, OSError):
+                raise ValueError("That time zone is not known.") from None
+        return value
 
     @field_validator("start", "end", mode="before")
     @classmethod

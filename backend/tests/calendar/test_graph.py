@@ -180,3 +180,86 @@ async def test_provider_error_body_never_surfaces(graph):
         await provider.calendars()
     assert err.value.code == "unreachable"
     assert "secret" not in err.value.message
+
+
+def berlin_series(fake: FakeGraph) -> None:
+    def local(hour: int) -> dict:
+        return {"dateTime": f"2026-07-06T{hour:02d}:00:00.0000000", "timeZone": "Europe/Berlin"}
+
+    def utc(day: int) -> dict:
+        return {"dateTime": f"2026-07-{day:02d}T07:00:00.0000000", "timeZone": "UTC"}
+
+    fake.events["m1"] = {
+        "id": "m1",
+        "subject": "Standup",
+        "isAllDay": False,
+        "_master": True,
+        "originalStartTimeZone": "Europe/Berlin",
+        "start": utc(6),
+        "end": {**utc(6), "dateTime": "2026-07-06T08:00:00.0000000"},
+        "_views": {"Europe/Berlin": {"start": local(9), "end": local(10)}},
+    }
+    fake.events["m1_13"] = {
+        "id": "m1_13",
+        "subject": "Standup",
+        "isAllDay": False,
+        "seriesMasterId": "m1",
+        "start": utc(13),
+        "end": {**utc(13), "dateTime": "2026-07-13T08:00:00.0000000"},
+    }
+
+
+def occurrence(title: str, minutes: int = 0) -> EventIn:
+    start = datetime(2026, 7, 13, 7, 0, tzinfo=UTC) + timedelta(minutes=minutes)
+    return EventIn(title=title, start=start, end=start + timedelta(hours=1), all_day=False)
+
+
+async def test_renaming_a_series_does_not_rewrite_its_times(graph):
+    """CA-7: only the text goes to Graph, so the series keeps its zone and its local time."""
+    provider, fake, _ = graph
+    berlin_series(fake)
+    await provider.update("a", "m1_13", occurrence("Renamed"), "all")
+    patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
+    assert patch[3]["subject"] == "Renamed" and "start" not in patch[3] and "end" not in patch[3]
+
+
+async def test_moving_a_series_keeps_the_zone_it_was_made_in(graph):
+    provider, fake, _ = graph
+    berlin_series(fake)
+    await provider.update("a", "m1_13", occurrence("Standup", 30), "all")
+    assert fake.events["m1"]["start"] == {
+        "dateTime": "2026-07-06T09:30:00",
+        "timeZone": "Europe/Berlin",
+    }
+    assert fake.events["m1"]["end"] == {
+        "dateTime": "2026-07-06T10:30:00",
+        "timeZone": "Europe/Berlin",
+    }
+
+
+async def test_a_repeating_event_is_created_in_its_zone(graph):
+    """CA-8: Monday 00:30 in Berlin is Sunday in UTC, but the series is a Monday series."""
+    provider, fake, _ = graph
+    data = EventIn(
+        title="Early",
+        start=datetime(2026, 7, 5, 22, 30, tzinfo=UTC),
+        end=datetime(2026, 7, 5, 23, 30, tzinfo=UTC),
+        all_day=False,
+        repeat="weekly",
+        zone="Europe/Berlin",
+        uid="b" * 32,
+    )
+    await provider.create("a", data)
+    body = [c for c in fake.calls if c[0] == "POST"][-1][3]
+    assert body["start"] == {"dateTime": "2026-07-06T00:30:00", "timeZone": "Europe/Berlin"}
+    assert body["recurrence"]["pattern"]["daysOfWeek"] == ["monday"]
+    assert body["recurrence"]["range"]["startDate"] == "2026-07-06"
+    assert body["recurrence"]["range"]["recurrenceTimeZone"] == "Europe/Berlin"
+    assert body["transactionId"] == "b" * 32
+
+
+async def test_an_event_that_can_not_be_read_does_not_hide_the_others(graph):
+    provider, fake, _ = graph
+    fake.events["bad"] = {"id": "bad", "subject": "No times"}
+    fake.events["ok"] = raw("ok", 9)
+    assert [e.id for e in await provider.events("a", WEEK - timedelta(days=9), WEEK)] == ["ok"]

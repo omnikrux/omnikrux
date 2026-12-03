@@ -117,3 +117,17 @@ def test_old_rota_weeks_become_week_long_shifts(tmp_path):
         ("Ana", "2026-12-07 08:00", "2026-12-14 08:00")
     ]
     assert old == 0
+
+
+async def test_oncall_list_is_a_window_around_today_and_can_be_widened(cal):
+    for day in ("2026-01-05", "2026-12-04"):
+        body = {
+            "names": ["Ana"],
+            "starts_at": f"{day}T08:00:00Z",
+            "ends_at": f"{day[:8]}{int(day[8:]) + 1:02}T08:00:00Z",
+        }
+        assert (await cal.client.post("/api/calendar/oncall", json=body)).status_code == 200
+    near = (await cal.client.get("/api/calendar/oncall")).json()
+    assert [s["starts_at"][:10] for s in near] == ["2026-12-04"]
+    wide = (await cal.client.get("/api/calendar/oncall?from=2025-12-01&to=2027-01-01")).json()
+    assert len(wide) == 2

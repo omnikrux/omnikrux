@@ -11,10 +11,13 @@ server-side expansion work too.
   delete: add an EXDATE to the master and drop any override. Scope "all" edit changes the
   master (same `series_move` rule as the other providers). Scope "all" delete deletes the
   resource.
-- Saves carry the loaded ETag (If-Match); a changed resource is `conflict`.
+- Saves carry the loaded ETag (If-Match); a changed resource is `conflict`. The ETag the person
+  saw is compared before the save (events.py), so an edit made meanwhile elsewhere is `conflict`.
+- A master edit leaves DTSTART and DTEND alone unless the times changed, and then writes them in
+  the zone the series already has (TZID, or floating), so a series keeps its time across
+  daylight saving. A repeating event is created with TZID when the request names a zone.
 
-shortcut: floating times are read as UTC and edits are written in UTC, not in the series' own
-zone; fine for single events, upgrade if series must keep their TZID across daylight saving.
+shortcut: a floating time is read as UTC when shown.
 """
 
 import asyncio
@@ -25,11 +28,13 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from itertools import islice
 from typing import Any
+from urllib.parse import unquote
+from zoneinfo import ZoneInfo
 
 import icalendar
 from caldav import DAVClient
 from caldav.elements.base import ValuedBaseElement
-from caldav.elements.dav import SyncToken
+from caldav.elements.dav import DisplayName, SyncToken
 from caldav.elements.ical import CalendarColor
 from caldav.lib import error
 from caldav.search import filter_search_results
@@ -126,15 +131,23 @@ def _status_of(comp: icalendar.Event, me: str | None) -> str | None:
     return None
 
 
-def _event_of(url: str, comp: icalendar.Event, me: str | None = None) -> Event:
-    start_raw, end_raw = comp.decoded("DTSTART"), None
-    all_day = not isinstance(start_raw, datetime)
+def _end_of(comp: icalendar.Event):
+    start = comp.decoded("DTSTART")
     if "DTEND" in comp:
-        end_raw = comp.decoded("DTEND")
-    elif "DURATION" in comp:
-        end_raw = start_raw + comp.decoded("DURATION")
-    else:
-        end_raw = start_raw + (timedelta(days=1) if all_day else timedelta())
+        return comp.decoded("DTEND")
+    if "DURATION" in comp:
+        return start + comp.decoded("DURATION")
+    return start + (timedelta(days=1) if not isinstance(start, datetime) else timedelta())
+
+
+def _etag_of(obj) -> str | None:
+    return (getattr(obj, "props", None) or {}).get("{DAV:}getetag")
+
+
+def _event_of(url: str, comp: icalendar.Event, me: str | None = None, etag: str | None = None):
+    start_raw = comp.decoded("DTSTART")
+    all_day = not isinstance(start_raw, datetime)
+    end_raw = _end_of(comp)
     rec = comp.decoded("RECURRENCE-ID") if "RECURRENCE-ID" in comp else None
     description = str(comp["DESCRIPTION"]) if "DESCRIPTION" in comp else None
     return Event(
@@ -145,7 +158,7 @@ def _event_of(url: str, comp: icalendar.Event, me: str | None = None) -> Event:
         end=_utc(end_raw),
         all_day=all_day,
         description=description or None,
-        etag=None,
+        etag=etag,
         status=_status_of(comp, me),
     )
 
@@ -157,13 +170,28 @@ def _set(comp: icalendar.Event, name: str, value: Any) -> None:
         comp.add(name, value)
 
 
-def _fill(comp: icalendar.Event, data: EventIn, start, end) -> None:
+def _text(comp: icalendar.Event, data: EventIn) -> None:
     if not data.keep_text:
         _set(comp, "SUMMARY", data.title)
         _set(comp, "DESCRIPTION", data.description or None)
-    _set(comp, "DTSTART", _utc(start))
+
+
+def _times(comp: icalendar.Event, start, end) -> None:
+    """Write the times only when they changed, in the zone the event has: its TZID, or floating."""
+    old = comp.decoded("DTSTART")
+    if _utc(old) == _utc(start) and _utc(_end_of(comp)) == _utc(end):
+        return
+    start, end = _utc(start), _utc(end)
+    if isinstance(old, datetime) and isinstance(start, datetime):
+        zone = old.tzinfo
+        start, end = (
+            (start.astimezone(zone), end.astimezone(zone))
+            if zone
+            else (start.replace(tzinfo=None), end.replace(tzinfo=None))
+        )
+    _set(comp, "DTSTART", start)
     _set(comp, "DURATION", None)
-    _set(comp, "DTEND", _utc(end))
+    _set(comp, "DTEND", end)
 
 
 def rules_of(comp: icalendar.Event) -> list:
@@ -245,7 +273,12 @@ def _expanded(cal, start: datetime, end: datetime) -> list:
             continue
         kept.append(obj)
     searcher = cal.searcher(start=start, end=end, event=True, expand=True)
-    return filter_search_results(kept, searcher, post_filter=True)
+    tags = {str(obj.url): _etag_of(obj) for obj in kept}
+    found = filter_search_results(kept, searcher, post_filter=True)
+    for obj in found:  # an expanded occurrence keeps the etag of the resource it came from
+        if not _etag_of(obj) and tags.get(str(obj.url)):
+            obj.props = {**(getattr(obj, "props", None) or {}), "{DAV:}getetag": tags[str(obj.url)]}
+    return found
 
 
 def _master_of(cal: icalendar.Calendar) -> icalendar.Event:
@@ -260,6 +293,29 @@ def _override_of(cal: icalendar.Calendar, recid: datetime | date) -> icalendar.E
         if "RECURRENCE-ID" in comp and _utc(comp.decoded("RECURRENCE-ID")) == recid:
             return comp
     return None
+
+
+def _merged(old: icalendar.Calendar, text: str) -> str:
+    """`text` is the new content of a stored event. When it holds only changed occurrences, they
+    replace those of the stored series and its master stays; otherwise it replaces everything."""
+    new = icalendar.Calendar.from_ical(text)
+    parts = list(new.walk("VEVENT"))
+    if not parts or any("RECURRENCE-ID" not in part for part in parts):
+        return text
+    merged = copy.deepcopy(old)
+    for part in parts:
+        when = _utc(part.decoded("RECURRENCE-ID"))
+        mine = _override_of(merged, when)
+        if mine is not None:
+            if int(part.get("SEQUENCE", 0)) < int(mine.get("SEQUENCE", 0)):
+                continue  # the stored change is newer
+            merged.subcomponents.remove(mine)
+        merged.add_component(copy.deepcopy(part))
+    have = {str(z.get("TZID")) for z in merged.walk("VTIMEZONE")}
+    for zone in new.walk("VTIMEZONE"):
+        if str(zone.get("TZID")) not in have:
+            merged.add_component(copy.deepcopy(zone))
+    return merged.to_ical().decode()
 
 
 class GetCTag(ValuedBaseElement):
@@ -300,15 +356,26 @@ class CalDavCalendar:
 
     async def calendars(self) -> list[CalendarInfo]:
         def work(client: DAVClient) -> list[CalendarInfo]:
+            principal = client.principal()
+            props = [DisplayName(), CalendarColor(), GetCTag(), SyncToken()]
+            try:  # one request for every calendar's name, colour and ctag
+                every = principal.calendar_home_set._query_properties(props, 1).expand_simple_props(
+                    props
+                )
+            except Exception:  # noqa: BLE001 (a server that won't: one request per calendar below)
+                every = {}
             found = []
-            for cal in client.principal().calendars():
-                props = cal.get_properties([CalendarColor(), GetCTag(), SyncToken()]) or {}
-                colour = props.get(CalendarColor.tag)
-                version = props.get(GetCTag.tag) or props.get(SyncToken.tag)
+            for cal in principal.calendars():
+                got = every.get(unquote(cal.url.path)) or every.get(cal.url.path)
+                if got is None:
+                    got = cal.get_properties(props) or {}
+                colour = got.get(CalendarColor.tag)
+                version = got.get(GetCTag.tag) or got.get(SyncToken.tag)
                 found.append(
                     CalendarInfo(
                         id=str(cal.url),
-                        name=cal.get_display_name() or str(cal.url).rstrip("/").rsplit("/", 1)[-1],
+                        name=got.get(DisplayName.tag)
+                        or str(cal.url).rstrip("/").rsplit("/", 1)[-1],
                         colour=(colour or DEFAULT_COLOUR)[:7],
                         # shortcut: every calendar is offered as writable; a read-only share is
                         # refused by the server on save, upgrade when users hit that.
@@ -327,11 +394,13 @@ class CalDavCalendar:
 
         def work(client: DAVClient) -> list[Event]:
             found = _expanded(client.calendar(url=calendar_id), start, end)
-            out = [
-                _event_of(str(obj.url), comp, me)
-                for obj in found
-                for comp in obj.icalendar_instance.walk("VEVENT")
-            ]
+            out = []
+            for obj in found:
+                for comp in obj.icalendar_instance.walk("VEVENT"):
+                    try:
+                        out.append(_event_of(str(obj.url), comp, me, _etag_of(obj)))
+                    except Exception:  # noqa: BLE001 (one unreadable event must not hide the rest)
+                        log.warning("left out an event of %s: it can't be read", obj.url)
             out.sort(
                 key=lambda e: (
                     _utc(e.start)
@@ -356,13 +425,12 @@ class CalDavCalendar:
             try:
                 if recid is None:
                     obj = self._load(client, calendar_id, href)
-                    return _event_of(href, _master_of(obj.icalendar_instance))
+                    return _event_of(href, _master_of(obj.icalendar_instance), None, _etag_of(obj))
                 # A moved occurrence is no longer at its original time: its own override has the times.
-                override = _override_of(
-                    self._load(client, calendar_id, href).icalendar_instance, recid
-                )
+                obj = self._load(client, calendar_id, href)
+                override = _override_of(obj.icalendar_instance, recid)
                 if override is not None:
-                    return _event_of(href, override)
+                    return _event_of(href, override, None, _etag_of(obj))
                 moment = (
                     recid
                     if isinstance(recid, datetime)
@@ -377,7 +445,7 @@ class CalDavCalendar:
                 return None
             for obj in found:
                 for comp in obj.icalendar_instance.walk("VEVENT"):
-                    event = _event_of(str(obj.url), comp)
+                    event = _event_of(str(obj.url), comp, None, _etag_of(obj))
                     if event.id == event_id:
                         return event
             return None
@@ -391,24 +459,43 @@ class CalDavCalendar:
 
     async def create(self, calendar_id: str, data: EventIn) -> Event:
         def work(client: DAVClient) -> Event:
-            cal = icalendar.Calendar()
-            cal.add("PRODID", "-//OmniKrux//Calendar//EN")
-            cal.add("VERSION", "2.0")
+            cal = client.calendar(url=calendar_id)
+            if data.uid:  # a retry of a create that may have reached the server
+                try:
+                    old = cal.event_by_uid(data.uid)
+                except error.NotFoundError:
+                    pass
+                else:
+                    return self._made(str(old.url), _master_of(old.icalendar_instance), data)
+            ics = icalendar.Calendar()
+            ics.add("PRODID", "-//OmniKrux//Calendar//EN")
+            ics.add("VERSION", "2.0")
             comp = icalendar.Event()
-            comp.add("UID", str(uuid.uuid4()))
+            comp.add("UID", data.uid or str(uuid.uuid4()))
             comp.add("DTSTAMP", datetime.now(UTC))
-            _fill(comp, data, data.start, data.end)
+            _text(comp, data)
+            start, end = _utc(data.start), _utc(data.end)
             if data.repeat:
                 comp.add("RRULE", {"FREQ": RULE[data.repeat]})
-            cal.add_component(comp)
-            saved = client.calendar(url=calendar_id).save_event(cal.to_ical().decode())
-            event = _event_of(str(saved.url), comp)
-            if data.repeat:
-                event.id += recurrence_id(data.start)
-                event.series_id = str(saved.url)
-            return event
+                if data.zone and isinstance(start, datetime):  # a series keeps its local time
+                    zone = ZoneInfo(data.zone)
+                    start, end = start.astimezone(zone), end.astimezone(zone)
+            comp.add("DTSTART", start)
+            comp.add("DTEND", end)
+            ics.add_component(comp)
+            ics.add_missing_timezones()
+            saved = cal.save_event(ics.to_ical().decode())
+            return self._made(str(saved.url), comp, data, _etag_of(saved))
 
         return await self._run(work)
+
+    @staticmethod
+    def _made(url: str, comp: icalendar.Event, data: EventIn, etag: str | None = None) -> Event:
+        event = _event_of(url, comp, None, etag)
+        if data.repeat:
+            event.id += recurrence_id(event.start)
+            event.series_id = url
+        return event
 
     async def find_uid(self, calendar_id: str, uid: str) -> tuple[str, int, str] | None:
         """The resource url, SEQUENCE and ORGANIZER of the event with this UID, or None."""
@@ -434,11 +521,13 @@ class CalDavCalendar:
         def work(client: DAVClient) -> str:
             cal = client.calendar(url=calendar_id)
             try:
-                href = str(cal.event_by_uid(uid).url)
+                found = cal.event_by_uid(uid)
+                href = str(found.url)
+                ics_text = _merged(found.icalendar_instance, ics)
             except error.NotFoundError:
-                href = f"{str(cal.url).rstrip('/')}/{uuid.uuid4()}.ics"
+                href, ics_text = f"{str(cal.url).rstrip('/')}/{uuid.uuid4()}.ics", ics
             # a raw PUT: the library would raise SEQUENCE on save, and the invite's own must stay
-            answer = client.put(href, ics, {"Content-Type": 'text/calendar; charset="utf-8"'})
+            answer = client.put(href, ics_text, {"Content-Type": 'text/calendar; charset="utf-8"'})
             if answer.status not in (200, 201, 204):
                 raise error.PutError(f"HTTP {answer.status}")
             return f"{href}|"
@@ -462,7 +551,6 @@ class CalDavCalendar:
                     start, end = data.start, data.end
                 else:
                     start, end = shifted_series(recid or master_start, master_start, data)
-                _fill(master, data, start, end)
                 target = master
             else:
                 target = _override_of(cal, recid)
@@ -472,9 +560,11 @@ class CalDavCalendar:
                         _set(target, name, None)
                     _set(target, "RECURRENCE-ID", recid)
                     cal.add_component(target)
-                _fill(target, data, data.start, data.end)
+                start, end = data.start, data.end
+            _text(target, data)
+            _times(target, start, end)
             obj.save(precondition="etag", increase_seqno=False)
-            return _event_of(href, target)
+            return _event_of(href, target, None, _etag_of(obj))
 
         return await self._run(work)
 
