@@ -280,7 +280,7 @@ def _email_settings(given: Mapping[str, object]) -> dict[str, object]:
     if not isinstance(host, str) or not host.strip():
         raise ContactPointInvalid(HOST_RULE)
     host = host.strip()
-    if blocklist.literal_blocked(f"//{host}"):
+    if blocklist.literal_blocked(blocklist.bare_host_url(host)):
         raise ContactPointInvalid(blocklist.BLOCKED)
     if len(host) > MAX_HOST or not _HOST.fullmatch(host):
         raise ContactPointInvalid(HOST_RULE)

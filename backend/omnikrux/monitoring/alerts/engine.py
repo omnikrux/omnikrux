@@ -426,17 +426,18 @@ class AlertEngine:
             "project": project.name,
             "omnikrux_rule": rule.id,
         }
-        # A series' own `alertname`, `severity` or `project` keeps its value, so series that
-        # differ only in it stay apart; the rule's value then goes under `omnikrux_<name>`. The
-        # rule id is ours alone.
+        # The rule's `alertname`, `severity` and `project` stay as they are (silences and routes
+        # match on them); a series' own value of one goes under `exported_<name>`, so series
+        # that differ only in it stay apart. The rule id is ours alone.
         return [
             Sample(
                 labels={
                     **{
-                        (f"omnikrux_{k}" if k in s.labels and k != "omnikrux_rule" else k): v
-                        for k, v in ours.items()
+                        (f"exported_{k}" if k in ours else k): v
+                        for k, v in s.labels.items()
+                        if k != "omnikrux_rule"
                     },
-                    **{k: v for k, v in s.labels.items() if k != "omnikrux_rule"},
+                    **ours,
                 },
                 value=s.points[-1][1] if s.points else None,
             )

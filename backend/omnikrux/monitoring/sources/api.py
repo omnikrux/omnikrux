@@ -500,7 +500,8 @@ async def _change(registry: ClusterRegistry, old: SourceConfig, body: SourcePatc
     # A new address never receives what was saved for the old one: it is entered again.
     moved_url = url is not None and moved(old.url, url)
     if moved_url:
-        need = AUTH_SECRET.get(old.auth_type)
+        # A new sign-in type brings its own secret (checked above); only the old one is re-asked.
+        need = AUTH_SECRET.get(old.auth_type) if auth_type in (None, old.auth_type) else None
         if need is not None and not getattr(secrets, need):
             raise refuse(AUTH_NEEDS[old.auth_type])
         if old.header_names and body.headers is None:

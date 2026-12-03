@@ -469,11 +469,12 @@ async def _lease(connections: ClusterConnections, cluster_id: str) -> _Lease:
             raise
         _never_follow_redirects(api)
         lease = _Lease(stack, api)
-        if cluster_id in held:  # another request built one while this one waited
+        existing = held.get(cluster_id)
+        if existing is not None:  # another request built one while this one waited
+            existing.users += 1  # taken before the await, so it can't be retired meanwhile
             await stack.aclose()
-            lease = held[cluster_id]
-        else:
-            held[cluster_id] = lease
+            return existing
+        held[cluster_id] = lease
     lease.users += 1
     return lease
 

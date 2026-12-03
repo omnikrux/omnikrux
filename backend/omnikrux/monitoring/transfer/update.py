@@ -78,6 +78,7 @@ from omnikrux.monitoring.transfer.origins import (
     OriginKind,
     OriginRecord,
     OriginVia,
+    mapping_json,
 )
 from omnikrux.monitoring.transfer.types import (
     AlertDraft,
@@ -672,8 +673,8 @@ async def update_from_source(id: str, request: Request) -> DashboardOut:
     if u.same:
         # No new dashboard version, but the origin keeps the source as it is now, so the next
         # review does not offer the same version bump again. Versions stay as they were.
-        kept = (origin.digest, origin.grafana_version, origin.mapping, origin.panels)
-        if kept != (u.source_digest, source_version, u.mapping, u.panels):
+        kept = (origin.digest, origin.grafana_version, mapping_json(origin.mapping), origin.panels)
+        if kept != (u.source_digest, source_version, mapping_json(u.mapping), u.panels):
             await services.origins.mark_updated(
                 record.id,
                 version=(

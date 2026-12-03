@@ -20,6 +20,12 @@ def _blocked_ip(text: str) -> bool:
     return ip.is_link_local or ip == _METADATA
 
 
+def bare_host_url(host: str) -> str:
+    """A host as written in an email setting (an IPv6 literal may come without brackets) as a
+    URL the checks below can read."""
+    return f"//[{host}]" if ":" in host and not host.startswith("[") else f"//{host}"
+
+
 def host_of(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()
 

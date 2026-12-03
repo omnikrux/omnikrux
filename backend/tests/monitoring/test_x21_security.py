@@ -96,3 +96,9 @@ async def test_an_oversized_body_is_refused_before_it_is_read(monitoring_app):
     for path in ("/api/monitoring/query", "/api/monitoring/grafana/test"):
         got = await http.post(path, content=big, headers={"Content-Type": "application/json"})
         assert got.status_code == 413, (path, got.status_code)
+
+
+@pytest.mark.parametrize("host", ["::ffff:169.254.169.254", "fd00:ec2::254", "fe80::1"])
+def test_email_hosts_written_as_bare_ipv6_are_refused(host):
+    assert addresses.literal_blocked(addresses.bare_host_url(host))
+    assert not addresses.literal_blocked(addresses.bare_host_url("2001:db8::1"))

@@ -475,7 +475,7 @@ async def test_series_that_differ_only_in_a_reserved_label_stay_apart(engine_env
     rule, _ = await env.add_rule(for_seconds=0)
     await env.tick(T0)
     instances = await env.instances(rule)
-    assert sorted(i.labels["severity"] for i in instances) == ["high", "low"]
-    assert {i.labels["omnikrux_severity"] for i in instances} == {"warning"}
+    assert sorted(i.labels["exported_severity"] for i in instances) == ["high", "low"]
+    assert {i.labels["severity"] for i in instances} == {"warning"}
     [body] = env.webhook.bodies()
     assert len(body["alerts"]) == 2

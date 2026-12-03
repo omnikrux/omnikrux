@@ -590,7 +590,7 @@ class EmailSender:
         # Not abandoned on a timer: the thread keeps its own deadline (`_Bounded`), so no
         # attempt is still running when this one is reported and the next one starts.
         try:
-            if await blocklist.resolves_blocked(f"//{cp.settings['host']}"):
+            if await blocklist.resolves_blocked(blocklist.bare_host_url(str(cp.settings["host"]))):
                 raise DeliveryFailed(DROPPED.format(name=cp.name), retry=False)
             refused = await asyncio.to_thread(_smtp_send, cp.settings, password, message, context)
         except (smtplib.SMTPException, OSError, TimeoutError, _NoStartTls, _NoLogin) as exc:
