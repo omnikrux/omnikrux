@@ -6,6 +6,7 @@ need. It speaks only what the Email app uses."""
 import asyncio
 import re
 import ssl
+import time
 from dataclasses import dataclass, field
 
 from omnikrux import tlspin
@@ -26,7 +27,18 @@ class ImapError(Exception):
 
 
 class AuthError(ImapError):
-    """The server refused the login."""
+    """The server refused the login. `busy` is True when its answer says to come back later
+    (Yahoo and others refuse logins this way when an account opens too many)."""
+
+    def __init__(self, status: str, text: str = "") -> None:
+        super().__init__(status, text)
+        self.busy = bool(_BUSY.search(text))
+
+
+_BUSY = re.compile(
+    r"\[(UNAVAILABLE|LIMIT|INUSE|SERVERBUG)\]|try again|too many|later|busy|temporar", re.IGNORECASE
+)
+_CAPS = re.compile(r"\[CAPABILITY ([^\]]*)\]", re.IGNORECASE)
 
 
 @dataclass
@@ -106,6 +118,8 @@ class ImapConnection:
         self._n = 0
         self.caps: set[str] = set()
         self.lock = asyncio.Lock()
+        self.selected: str | None = None  # the mailbox the last SELECT opened
+        self.used = time.monotonic()
 
     async def open(self, username: str, password: str) -> None:
         context = tlspin.context(self._pin)
@@ -130,16 +144,20 @@ class ImapConnection:
                 tlspin.check(self._writer.get_extra_info("ssl_object"), self._pin)
             except tlspin.CertChanged:
                 raise ImapError("BYE", "certificate") from None
+        self.caps = set()
         try:
             await self.run("LOGIN", quote(username), quote(password))
         except ImapError as error:
             if error.status == "BYE":
                 raise
-            raise AuthError(error.status, "login") from None
-        await self.run("CAPABILITY")
+            raise AuthError(error.status, error.text) from None
+        if not self.caps:  # servers that put no [CAPABILITY] code on the login answer
+            await self.run("CAPABILITY")
 
     async def _read_greeting(self) -> None:
         text, _ = await self._read_logical(TIMEOUT)
+        if text.upper().startswith("* BYE"):  # a server that is busy says so before the login
+            raise AuthError("BYE", text) if _BUSY.search(text) else ImapError("BYE", "greeting")
         if not text.startswith("* "):
             raise ImapError("BYE", "greeting")
 
@@ -193,6 +211,7 @@ class ImapConnection:
         self, *parts: "str | Literal", timeout: float = TIMEOUT
     ) -> tuple[list[Resp], str]:
         """One command; returns its untagged answers and the tagged OK's text. NO and BAD raise."""
+        self.used = time.monotonic()
         self._n += 1
         tag = f"A{self._n}"
         pending = tag + " "
@@ -217,10 +236,10 @@ class ImapConnection:
                 for item in untagged:
                     if item.kind == "CAPABILITY":
                         self.caps = {c.upper() for c in item.text.split()}
-                if "CAPABILITY" in note.upper():
-                    self.caps = {
-                        c.upper() for c in note.partition("CAPABILITY")[2].split("]")[0].split()
-                    }
+                # only a [CAPABILITY ...] code lists them: Yahoo ends with "OK CAPABILITY completed"
+                found = _CAPS.match(note)
+                if found:
+                    self.caps = {c.upper() for c in found.group(1).split()}
                 return untagged, note
             if text.startswith("* "):
                 untagged.append(self._resp(text, literals))
@@ -248,6 +267,19 @@ class ImapConnection:
             text, _ = await self._read_logical(TIMEOUT)
             if text.startswith(tag + " "):
                 return changed
+
+    def gone(self) -> bool:
+        """Whether the server closed the connection or said BYE while it sat unused: between
+        commands a server sends nothing else. Seen without a round trip."""
+        reader = self._reader
+        # shortcut: reads StreamReader's buffer, the only way to see a BYE without reading it
+        return reader is None or reader.at_eof() or bool(getattr(reader, "_buffer", b""))
+
+    def abort(self) -> None:
+        """Drops the connection at once, without waiting: safe while being cancelled."""
+        if self._writer is not None:
+            self._writer.close()
+            self._writer = None
 
     async def close(self) -> None:
         if self._writer is None:

@@ -117,3 +117,56 @@ async def test_idle_refreshes_open_folder(start_email, fake_hub):
                 return await header_count(client) == 2
 
             await until(two, 3)
+
+
+async def test_imap_connections_are_kept_per_account(start_email, fake_hub):
+    async with FakeImap().serving() as imap:
+        imap.yahoo = True
+        uid = imap.add()
+        async with start_email() as client:
+            fake_hub.accounts.append(account("acc_i", "imap", ADDRESS))
+            fake_hub.credentials["acc_i"] = {**password_creds(), **imap.creds()}
+            sync = client.email.state.sync
+            await sync.sync_account("acc_i")
+            await sync.sync_account("acc_i")
+            for _ in range(3):
+                await sync.use("acc_i", lambda p: p.set_flags([f"INBOX|{uid}"], flagged=True))
+            assert imap.logins == 2  # one for passes, one for what the user clicks
+            opened = await client.get(f"/api/email/threads/acc_i/{(await thread_of(client))}")
+            assert opened.status_code == 200
+            assert imap.commands.count("UID FETCH") >= 1 and imap.logins == 2
+            fetches = imap.commands.count("UID FETCH")
+            again = await client.get(f"/api/email/threads/acc_i/{(await thread_of(client))}")
+            assert again.status_code == 200 and imap.commands.count("UID FETCH") == fetches
+            moved = {**imap.creds(), "imap": {**imap.creds()["imap"], "host": "localhost"}}
+            fake_hub.credentials["acc_i"] = {**password_creds(), **moved}  # edited in Settings
+            sync.accounts.reject("acc_i")  # the lent password is kept a while: as if that ran out
+            await sync.use("acc_i", lambda p: p.set_flags([f"INBOX|{uid}"], flagged=False))
+            kept = [held[0] for (a, _), held in sync._pool.items() if a == "acc_i"]
+            assert all("localhost" in key for key in kept)  # no lane keeps the old connection
+            assert not [k for k in sync.bodies._items if k[0] == "acc_i"]
+
+
+async def test_a_busy_server_is_said_and_retried(start_email, fake_hub):
+    async with FakeImap().serving() as imap:
+        imap.add()
+        async with start_email() as client:
+            fake_hub.accounts.append(account("acc_i", "imap", ADDRESS))
+            fake_hub.credentials["acc_i"] = {**password_creds(), **imap.creds()}
+            sync = client.email.state.sync
+            await sync.sync_account("acc_i")
+            await sync._drop_pool("acc_i")
+            imap.refuse = 1
+            await sync.sync_account("acc_i")
+            problem = sync.status("acc_i").problem
+            assert problem["code"] == "provider_throttled"
+            assert problem["message"].startswith("The mail server is limiting connections.")
+            new = imap.add()  # not read ahead, so it needs the server
+            answer = await client.get(f"/api/email/messages/acc_i/INBOX|{new}/parts/1")
+            assert answer.status_code == 503
+            assert answer.json()["detail"]["code"] == "provider_throttled"
+
+
+async def thread_of(client) -> str:
+    async with client.email.state.sessionmaker() as session:
+        return (await session.scalars(select(HeaderRow.thread_id))).first()

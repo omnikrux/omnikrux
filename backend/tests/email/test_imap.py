@@ -6,7 +6,8 @@ from datetime import UTC, datetime
 import pytest
 
 from omnikrux.email.providers import Endpoints, ProviderError, Query
-from omnikrux.email.providers.imap import ImapProvider
+from omnikrux.email.providers.imap import ImapProvider, LoginGate
+from omnikrux.email.providers.imapclient import AuthError
 from tests.email.fakeimap import FakeImap, mail
 
 
@@ -149,3 +150,103 @@ async def test_login_and_connection_errors(imap):
     with pytest.raises(ProviderError) as down:
         await ImapProvider(gone, Endpoints(), None).folders()
     assert down.value.code == "unreachable"
+
+
+async def test_yahoo_wording_keeps_the_capabilities(imap):
+    # Yahoo ends CAPABILITY with "OK CAPABILITY completed", which once read as the whole list
+    imap.yahoo = True
+    uid = imap.add()
+    found = await folders(imap)
+    assert imap.provider.supports_idle
+    moved = await imap.provider.move([f"INBOX|{uid}"], found["Sent"])
+    assert moved[0].startswith("Sent|") and "UID MOVE" in imap.commands
+
+
+async def test_move_without_move_uses_copy_and_uid_expunge(imap):
+    imap.yahoo = True
+    imap.caps.discard("MOVE")
+    keep, gone = imap.add(), imap.add()
+    found = await folders(imap)
+    imap.boxes["INBOX"].msgs[keep][1].add("\\Deleted")  # another client's choice, left alone
+    await imap.provider.move([f"INBOX|{gone}"], found["Sent"])
+    assert "UID COPY" in imap.commands and "UID EXPUNGE" in imap.commands
+    assert "EXPUNGE" not in imap.commands and list(imap.boxes["INBOX"].msgs) == [keep]
+
+
+async def test_one_connection_is_kept_and_reopened_when_dropped(imap):
+    uid = imap.add()
+    await folders(imap)
+    await imap.provider.raw(f"INBOX|{uid}")
+    await imap.provider.set_flags([f"INBOX|{uid}"], flagged=True)
+    await imap.provider.set_flags([f"INBOX|{uid}"], flagged=False)
+    assert imap.logins == 1 and imap.commands.count("SELECT") == 1
+    assert imap.boxes["INBOX"].msgs[uid][1] == set()
+    imap.drop_all()
+    imap.provider._conn.used -= 120  # quiet for two minutes: checked with NOOP first
+    await imap.provider.raw(f"INBOX|{uid}")
+    assert imap.logins == 2
+    imap.drop_all()  # closed after a few seconds: seen without a NOOP, never a failed click
+    await asyncio.sleep(0.05)
+    await imap.provider.set_flags([f"INBOX|{uid}"], flagged=True)
+    assert imap.logins == 3 and "NOOP" not in imap.commands[-4:]
+
+
+async def test_a_cancelled_command_does_not_leave_its_answer_for_the_next(imap):
+    first, second = imap.add(raw=mail("one")), imap.add(raw=mail("two"))
+    await folders(imap)
+    imap.stall = "UID FETCH"
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(imap.provider.raw(f"INBOX|{first}"), 0.2)
+    imap.stall = None
+    assert b"Subject: two" in await imap.provider.raw(f"INBOX|{second}")
+    assert imap.logins == 2  # the half answered connection was dropped, not reused
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+async def test_a_refused_login_waits_then_recovers(imap):
+    clock = Clock()
+    provider = ImapProvider(imap.creds(), Endpoints(), None)
+    provider.gate = LoginGate("Yahoo", trusted=True, clock=clock)
+    imap.refuse = 1
+    with pytest.raises(ProviderError) as busy:
+        await provider.folders()
+    assert busy.value.code == "throttled"
+    assert busy.value.message == "Yahoo is limiting connections. Retrying in 30 s."
+    with pytest.raises(ProviderError):  # no new login while the wait runs
+        await provider.folders()
+    assert imap.logins == 1
+    clock.t += 31
+    assert await provider.folders()
+    assert imap.logins == 2 and provider.gate.strikes == 0
+    await provider.close()
+
+
+async def test_a_password_that_keeps_failing_says_sign_in_again(imap):
+    clock = Clock()
+    provider = ImapProvider({**imap.creds(), "password": "wrong"}, Endpoints(), None)
+    provider.gate = LoginGate(trusted=True, clock=clock)
+    codes = []
+    for _ in range(4):
+        with pytest.raises(ProviderError) as refused:
+            await provider.folders()
+        codes.append(refused.value.code)
+        clock.t += 400
+    assert codes == ["throttled", "throttled", "throttled", "auth_failed"]
+    assert "Sign in again in Settings" in refused.value.message
+    fresh = ImapProvider({**imap.creds(), "password": "wrong"}, Endpoints(), None)
+    with pytest.raises(ProviderError) as untrusted:  # never worked: said at once
+        await fresh.folders()
+    assert untrusted.value.code == "auth_failed"
+
+
+async def test_busy_words_count_as_busy_even_for_a_new_password():
+    assert AuthError("NO", "[UNAVAILABLE] Server busy, try again later").busy
+    assert AuthError("BYE", "* BYE Too many connections").busy
+    assert not AuthError("NO", "[AUTHENTICATIONFAILED] LOGIN Invalid credentials").busy

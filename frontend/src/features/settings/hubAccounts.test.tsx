@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AddressSection } from "./AddressSection";
-import { leave, MailAccountsSection } from "./MailAccountsSection";
+import { grouped, leave, MailAccountsSection } from "./MailAccountsSection";
 import type { Account, OauthClient } from "./api/hubAccounts";
 import { calls, fakeHub, refusal } from "../../test/fakeHub";
 
@@ -241,4 +241,58 @@ it("a provider form says why it needs an app password and links where to revoke 
   expect(form.getByRole("link", { name: "Create app password" }).getAttribute("href")).toMatch(/^https:\/\//);
   await user.click(form.getByRole("button", { name: "Help: app password" }));
   expect(form.getByRole("note").textContent).toMatch(/not your normal password/i);
+});
+
+it("a mailbox and its calendar saved with one app password are one card: rename, edit and remove reach both", async () => {
+  const server = { username: "ana@yahoo.com", imap: { host: "imap.mail.yahoo.com", port: 993, security: "tls" as const }, smtp: { host: "smtp.mail.yahoo.com", port: 465, security: "tls" as const } };
+  const mail = account({ id: "acc_m", provider: "imap", address: "ana@yahoo.com", name: "ana@yahoo.com", signin: "password", server });
+  const cal = account({ id: "acc_c", provider: "caldav", address: "Ana@yahoo.com", name: "ana@yahoo.com", signin: "password", needs: ["calendar"], used_by: [{ id: "calendar", title: "Calendar" }],
+    server: { username: "ana@yahoo.com", caldav: { url: "https://caldav.calendar.yahoo.com" } } });
+  const other = account({ id: "acc_o", provider: "caldav", address: "team@example.org", name: "team@example.org", signin: "password", needs: ["calendar"] });
+  const f = fakeHub({
+    ...list([cal, mail, other]),
+    "PATCH /accounts/acc_m": mail, "PATCH /accounts/acc_c": cal,
+    "POST /accounts/password": (b: object) => ({ ...mail, ...b }),
+    "DELETE /accounts/acc_m": { forgotten_by: [{ id: "email", title: "Email" }], unanswered: [] },
+    "DELETE /accounts/acc_c": { forgotten_by: [{ id: "calendar", title: "Calendar" }], unanswered: [] },
+  });
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  const cards = await screen.findAllByRole("listitem");
+  expect(cards).toHaveLength(2);
+  const card = within(cards[0]);
+  expect(card.getByText("Email")).toBeTruthy();
+  expect(card.getByText("Calendar")).toBeTruthy();
+  expect(card.getByText(/Used by Email and Calendar/)).toBeTruthy();
+
+  await user.click(card.getByRole("button", { name: "Rename" }));
+  await user.clear(card.getByLabelText("Account name"));
+  await user.type(card.getByLabelText("Account name"), "Yahoo");
+  await user.click(card.getByRole("button", { name: "Save name" }));
+  await waitFor(() => expect(calls(f, "PATCH /accounts/acc_c")).toHaveLength(1));
+  expect(calls(f, "PATCH /accounts/acc_m")).toHaveLength(1);
+
+  await user.click(card.getByRole("button", { name: "Edit connection" }));
+  const form = within(await screen.findByRole("dialog"));
+  await user.type(form.getByLabelText("App password"), "new-one");
+  await user.click(form.getByRole("button", { name: "Connect account" }));
+  await waitFor(() => expect(calls(f, "POST /accounts/password")).toHaveLength(2));
+  expect(JSON.parse(String(calls(f, "POST /accounts/password")[1][1]!.body))).toMatchObject({ provider: "caldav", password: "new-one", caldav: { url: "https://caldav.calendar.yahoo.com" } });
+
+  await user.click(card.getByRole("button", { name: "Remove ana@yahoo.com" }));
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove account" }));
+  expect((await screen.findByText(/Email and Calendar dropped its data/)).textContent).toBeTruthy();
+  expect(calls(f, "DELETE /accounts/acc_m")).toHaveLength(1);
+  expect(calls(f, "DELETE /accounts/acc_c")).toHaveLength(1);
+});
+
+it("only a mailbox and calendar from one named provider connect are paired, never a calendar added by hand", () => {
+  const imap = { host: "imap.mail.yahoo.com", port: 993, security: "tls" as const };
+  const mail = account({ id: "m", provider: "imap", address: "ana@yahoo.com", signin: "password", server: { username: "ana@yahoo.com", imap } });
+  const own = account({ id: "c", provider: "caldav", address: "ana@yahoo.com", signin: "password", server: { username: "ana@yahoo.com", caldav: { url: "https://caldav.calendar.yahoo.com/dav/ana" } } });
+  const hand = account({ id: "h", provider: "caldav", address: "ana@yahoo.com", signin: "password", server: { username: "ana", caldav: { url: "https://dav.example.org" } } });
+  expect(grouped([mail, hand]).map(g => g.map(a => a?.id))).toEqual([["m"], ["h"]]);
+  expect(grouped([hand, mail, own]).map(g => g.map(a => a?.id))).toEqual([["h"], ["m", "c"]]);
+  const elsewhere = { ...mail, server: { username: "ana", imap: { ...imap, host: "mail.example.org" } } };
+  expect(grouped([elsewhere, own])).toHaveLength(2);
 });

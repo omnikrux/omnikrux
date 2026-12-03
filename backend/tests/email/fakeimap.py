@@ -107,6 +107,16 @@ class FakeImap:
         }
         self.caps = {"IMAP4rev1", "UIDPLUS", "IDLE", "MOVE"}
         self.hang = False
+        self.stall: str | None = (
+            None  # a command answered only after a pause, as a slow server does
+        )
+        # Yahoo's habits: tagged answers read "OK <COMMAND> completed", and a busy account has
+        # its logins refused with the same words as a wrong password
+        self.yahoo = False
+        self.refuse = 0  # how many of the next good logins are refused
+        self.logins = 0
+        self.commands: list[str] = []
+        self._writers: list = []
         self.port = 0
         self._idlers: list[tuple[str, asyncio.Queue]] = []
         self._server = None
@@ -120,6 +130,11 @@ class FakeImap:
             if name == folder:
                 queue.put_nowait(f"* {len(box.msgs)} EXISTS")
         return uid
+
+    def drop_all(self) -> None:
+        """Closes every open connection, as a server does with ones it thinks are idle."""
+        for writer in self._writers:
+            writer.close()
 
     def restart_validity(self, folder: str) -> None:
         box = self.boxes[folder]
@@ -165,6 +180,7 @@ class FakeImap:
             writer.close()
             return
         writer.write(b"* OK ready\r\n")
+        self._writers.append(writer)
         selected = None
         try:
             while True:
@@ -173,13 +189,18 @@ class FakeImap:
                     break
                 words = tokens(rest)
                 command = words[0].upper()
+                self.commands.append(command if command != "UID" else f"UID {words[1].upper()}")
+                if self.stall == self.commands[-1]:
+                    await asyncio.sleep(0.5)
                 out: list[str] = []
-                done = "OK done"
+                done = f"OK {command} completed" if self.yahoo else "OK done"
                 if command == "CAPABILITY":
                     out.append("* CAPABILITY " + " ".join(sorted(self.caps)))
                 elif command == "LOGIN":
-                    if words[1:3] != ["ops", "pw"]:
-                        done = "NO [AUTHENTICATIONFAILED] bad login"
+                    self.logins += 1
+                    if words[1:3] != ["ops", "pw"] or self.refuse:
+                        self.refuse = max(0, self.refuse - 1)
+                        done = "NO [AUTHENTICATIONFAILED] LOGIN Invalid credentials"
                 elif command == "LIST":
                     for name, box in self.boxes.items():
                         attrs = " ".join(box.attrs)
@@ -225,9 +246,10 @@ class FakeImap:
                     writer.write(b"\r\n")
                 writer.write(f"{tag} {done}\r\n".encode())
                 await writer.drain()
-        except (ConnectionError, asyncio.IncompleteReadError):
+        except (ConnectionError, asyncio.IncompleteReadError, OSError):
             pass
         finally:
+            self._writers.remove(writer)
             writer.close()
 
     def _uid(self, words, box, selected):

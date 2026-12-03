@@ -291,6 +291,7 @@ class Jobs:
         except (ProviderError, AccountProblem) as error:
             if getattr(error, "code", "") in (
                 "unreachable",
+                "throttled",
                 "provider_unreachable",
                 "hub_unreachable",
             ):

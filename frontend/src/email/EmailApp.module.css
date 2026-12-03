@@ -1,5 +1,5 @@
 /* The Email app: folders, the list, and the reading pane, in the Territories style. */
-.app { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(300px, 400px) minmax(0, 1fr); font-size: 13px; line-height: 1.45; color: var(--ink); background: var(--bg); }
+.app { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 232px var(--list-track) minmax(0, 1fr); --list-track: clamp(260px, var(--list, 360px), max(260px, 100% - 552px)); font-size: 13px; line-height: 1.45; color: var(--ink); background: var(--bg); }
 .folders { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; overflow: auto; background: var(--surf); border-right: 1px solid var(--rule); }
 .appTitle { margin: 0 6px 10px; font-size: 16px; font-weight: 600; }
 .section { margin: 14px 6px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
@@ -22,13 +22,16 @@
 .primary:focus-visible, .ghost:focus-visible, .nav:focus-visible, .link:focus-visible, .rowBtn:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, .option:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .middle { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--rule); }
 .right { min-width: 0; min-height: 0; overflow: auto; }
+/* The drag line sits on the list's right edge; the same clamp keeps both inside the window (552px = folders + the reading pane's minimum). */
+.resize { position: absolute; top: 0; bottom: 0; left: calc(232px + var(--list-track) - 3px); z-index: 2; width: 6px; cursor: col-resize; touch-action: none; }
+.resize:hover, .resize:focus-visible { outline: none; background: color-mix(in srgb, var(--focus) 55%, transparent); }
 .alerts { display: flex; flex-direction: column; }
 .alert { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 14px; border-bottom: 1px solid var(--rule); border-left: 3px solid var(--warn); background: var(--surf); }
-.bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
 .tabs { display: flex; gap: 2px; }
 .tabs button { padding: 4px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); font: inherit; cursor: pointer; }
 .tabs button[aria-selected="true"] { background: var(--surf-2); color: var(--ink); }
-.search { position: relative; flex: 1; min-width: 0; }
+.search { position: relative; flex: 1 1 140px; min-width: 0; }
 .search input { width: 100%; box-sizing: border-box; padding: 6px 28px 6px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--surf); color: var(--ink); font: inherit; }
 .search kbd { position: absolute; right: 8px; top: 6px; color: var(--ink-3); font-size: 11px; }
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px; }
@@ -95,6 +98,7 @@
 @media (max-width: 900px) {
   .app { grid-template-columns: minmax(0, 1fr); }
   .folders { display: none; }
+  .resize { display: none; }
   .app[data-drawer] .folders { display: flex; position: absolute; inset: 0 auto 0 0; z-index: 20; width: min(280px, 88%); box-shadow: 4px 0 18px rgba(0, 0, 0, 0.35); }
   .app[data-pane="message"] .middle, .app[data-pane="list"] .right { display: none; }
   .back, .drawerBtn { display: inline-block; }

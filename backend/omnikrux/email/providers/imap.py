@@ -3,7 +3,9 @@
 import asyncio
 import email
 import email.policy
+import math
 import re
+import time
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -49,6 +51,10 @@ NAMES = {
     "spam": "junk",
     "snoozed": "snoozed",
 }
+WAITS = (30.0, 60.0, 120.0, 300.0)
+TRUSTED_STRIKES = 3
+CHECK_AFTER = 60.0  # a connection quiet this long gets a NOOP before it is used again
+BUSY_NAMES = {"yahoo": "Yahoo", "aol": "AOL"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
@@ -158,6 +164,55 @@ def fetch_items(responses) -> list[dict]:
     return out
 
 
+def server_name(host: str) -> str:
+    return next((n for k, n in BUSY_NAMES.items() if k in host.lower()), "The mail server")
+
+
+class LoginGate:
+    """The logins of one account: one at a time, and none while a refusal's wait runs, so a
+    server that refuses logins when an account opens too many (Yahoo does) is not hammered.
+
+    Yahoo refuses such logins with the same words as a wrong password, so a refusal for a
+    password that already worked counts as busy for a few tries before Email says to sign in
+    again. `trusted` is that the password worked before."""
+
+    def __init__(self, who: str = "The mail server", *, trusted: bool = False, clock=None):
+        self.who, self.trusted = who, trusted
+        self.clock = clock or time.monotonic
+        self.lock = asyncio.Lock()
+        self.until = 0.0
+        self.strikes = 0
+        self.denied = False
+
+    def wait(self) -> int:
+        return max(0, math.ceil(self.until - self.clock()))
+
+    def message(self) -> str:
+        n = self.wait()
+        then = f"Retrying in {n} s." if n else "Retrying now."
+        return f"{self.who} is limiting connections. {then}"
+
+    def error(self) -> ProviderError:
+        return (
+            ProviderError("auth_failed")
+            if self.denied
+            else ProviderError("throttled", self.message())
+        )
+
+    def check(self) -> None:
+        if self.wait():
+            raise self.error()
+
+    def passed(self) -> None:
+        self.until, self.strikes, self.trusted, self.denied = 0.0, 0, True, False
+
+    def refused(self, busy: bool) -> ProviderError:
+        self.until = self.clock() + WAITS[min(self.strikes, len(WAITS) - 1)]
+        self.strikes += 1
+        self.denied = not busy and not (self.trusted and self.strikes <= TRUSTED_STRIKES)
+        return self.error()
+
+
 class ImapProvider:
     supports_delete_forever = True
 
@@ -166,6 +221,8 @@ class ImapProvider:
         self._conn: ImapConnection | None = None
         self._lock = asyncio.Lock()
         self._folders: list[Folder] | None = None
+        # Sync shares one gate between the connections of an account
+        self.gate = LoginGate(server_name(creds["imap"]["host"]))
 
     @property
     def supports_idle(self) -> bool:
@@ -173,14 +230,21 @@ class ImapProvider:
 
     async def _new(self) -> ImapConnection:
         setup = self._creds["imap"]
-        conn = ImapConnection(
-            setup["host"], int(setup["port"]), setup["security"], setup.get("fingerprint")
-        )
-        try:
-            await conn.open(self._creds["username"], self._creds["password"])
-        except BaseException:
-            await conn.close()
-            raise
+        gate = self.gate
+        async with gate.lock:
+            gate.check()
+            conn = ImapConnection(
+                setup["host"], int(setup["port"]), setup["security"], setup.get("fingerprint")
+            )
+            try:
+                await conn.open(self._creds["username"], self._creds["password"])
+            except AuthError as error:
+                await conn.close()
+                raise gate.refused(error.busy) from None
+            except BaseException:
+                await conn.close()
+                raise
+            gate.passed()
         return conn
 
     async def _reset(self) -> None:
@@ -191,13 +255,17 @@ class ImapProvider:
     @asynccontextmanager
     async def _locked(self):
         async with self._lock:
+            if self._conn is not None and self._conn.gone():  # Yahoo closes quiet ones early
+                await self._reset()
+            if self._conn is not None and time.monotonic() - self._conn.used > CHECK_AFTER:
+                try:  # a kept connection the server may have dropped while it sat unused
+                    await self._conn.run("NOOP")
+                except ImapError:
+                    await self._reset()
             try:
                 if self._conn is None:
                     self._conn = await self._new()
                 yield self._conn
-            except AuthError:
-                await self._reset()
-                raise ProviderError("auth_failed") from None
             except ImapError as error:
                 if error.status == "BYE":
                     await self._reset()
@@ -208,15 +276,30 @@ class ImapProvider:
                         "unreachable", tlspin.CHANGED if changed else None
                     ) from None
                 raise ProviderError("rejected") from None
+            except ProviderError:
+                raise
+            except BaseException:  # cancelled mid command: its answer may still be unread
+                conn, self._conn = self._conn, None
+                if conn is not None:
+                    conn.abort()
+                raise
 
     async def _select(self, conn: ImapConnection, name: str) -> tuple[int, int]:
+        conn.selected = None
         answers, _ = await conn.run("SELECT", quote(name))
+        conn.selected = name
         text = " ".join(a.text for a in answers if a.kind == "OK")
         validity = re.search(r"UIDVALIDITY (\d+)", text)
         uidnext = re.search(r"UIDNEXT (\d+)", text)
         if not (validity and uidnext):
             raise ProviderError("rejected")
         return int(validity.group(1)), int(uidnext.group(1))
+
+    async def _enter(self, conn: ImapConnection, name: str) -> None:
+        """Selects the mailbox unless the connection already has it open (UID commands need no
+        fresh counts, and each SELECT costs a round trip)."""
+        if conn.selected != name:
+            await self._select(conn, name)
 
     async def _search(self, conn: ImapConnection, *criteria) -> list[int]:
         answers, _ = await conn.run("UID", "SEARCH", *criteria)
@@ -297,9 +380,11 @@ class ImapProvider:
     async def raw(self, message_id: str) -> bytes:
         folder, uid = split_id(message_id)
         async with self._locked() as conn:
-            await self._select(conn, folder)
+            await self._enter(conn, folder)
             answers, _ = await conn.run("UID", "FETCH", str(uid), "(BODY.PEEK[])")
         for item in fetch_items(answers):
+            if str(item.get("UID", "")) != str(uid):  # a leftover answer for another message
+                continue
             body = next((v for k, v in item.items() if k.startswith("BODY[")), None)
             if isinstance(body, bytes):
                 return body
@@ -340,7 +425,7 @@ class ImapProvider:
             changes.append(("\\Flagged", flagged))
         async with self._locked() as conn:
             for folder, uids in by_folder(ids).items():
-                await self._select(conn, folder)
+                await self._enter(conn, folder)
                 for flag, on in changes:
                     sign = "+" if on else "-"
                     await conn.run(
@@ -360,7 +445,7 @@ class ImapProvider:
             if "MOVE" not in conn.caps and "UIDPLUS" not in conn.caps:
                 raise ProviderError("rejected", "This server cannot move messages safely.")
             for folder, uids in by_folder(ids).items():
-                await self._select(conn, folder)
+                await self._enter(conn, folder)
                 target = quote(to.folder_id)
                 if "MOVE" in conn.caps:
                     answers, note = await conn.run("UID", "MOVE", uid_set(uids), target)
@@ -387,7 +472,7 @@ class ImapProvider:
     async def delete_forever(self, ids: list[str]) -> None:
         async with self._locked() as conn:
             for folder, uids in by_folder(ids).items():
-                await self._select(conn, folder)
+                await self._enter(conn, folder)
                 await conn.run("UID", "STORE", uid_set(uids), "+FLAGS.SILENT", "(\\Deleted)")
                 await self._expunge(conn, uids)
 
@@ -448,8 +533,6 @@ class ImapProvider:
     async def idle(self, folder: Folder) -> AsyncIterator[None]:
         try:
             conn = await self._new()
-        except AuthError:
-            raise ProviderError("auth_failed") from None
         except ImapError:
             raise ProviderError("unreachable") from None
         try:

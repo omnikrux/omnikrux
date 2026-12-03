@@ -3,6 +3,8 @@
 One account never waits for another: each pass is its own task with its own time limit."""
 
 import asyncio
+import json
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -13,11 +15,16 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from omnikrux.email import cache
 from omnikrux.email.accounts import AccountProblem, HubAccounts
+from omnikrux.email.mail import update_cache
 from omnikrux.email.models import FolderRow, HeaderRow, SyncRow, utc
 from omnikrux.email.providers import Endpoints, Folder, ProviderError, provider_for
+from omnikrux.email.providers.imap import LoginGate, server_name
 
 PASS_LIMIT = 120.0
 PAGES = 20
+BODIES_MAX = 64 * 2**20  # bytes of whole messages kept in memory, all accounts together
+BODY_MAX = 5 * 2**20  # a bigger message is not kept
+PREFETCH = 20  # newest inbox messages read ahead after each pass
 SYNCED_ROLES = ("inbox", "drafts", "snoozed")
 NOT_GRANTED = "Sign in again in Settings to let Email read mail from this account."
 PROVIDER_DOWN = "The mail server could not be reached."
@@ -48,10 +55,43 @@ def problem_of(error: Exception) -> dict:
     if isinstance(error, AccountProblem):
         return {"code": error.code, "message": error.message}
     assert isinstance(error, ProviderError)
-    code = {"unreachable": "provider_unreachable", "auth_failed": "auth_failed"}.get(
-        error.code, "provider_unreachable"
-    )
+    code = {
+        "unreachable": "provider_unreachable",
+        "auth_failed": "auth_failed",
+        "throttled": "provider_throttled",
+    }.get(error.code, "provider_unreachable")
     return {"code": code, "message": error.message}
+
+
+def _key(creds: dict) -> str:
+    """What a kept connection was opened with; any change means a new connection."""
+    return json.dumps([creds.get("username"), creds.get("password"), creds.get("imap")])
+
+
+class Bodies:
+    """Whole messages by (account, message id), newest use kept, up to BODIES_MAX bytes. Only
+    for IMAP, where a message id (folder and UID) always names the same bytes."""
+
+    def __init__(self, limit: int = BODIES_MAX) -> None:
+        self._items: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+        self._size, self._limit = 0, limit
+
+    def get(self, key: tuple[str, str]) -> bytes | None:
+        if (data := self._items.get(key)) is not None:
+            self._items.move_to_end(key)
+        return data
+
+    def put(self, key: tuple[str, str], data: bytes) -> None:
+        if len(data) > BODY_MAX or key in self._items:
+            return
+        self._items[key] = data
+        self._size += len(data)
+        while self._size > self._limit:
+            self._size -= len(self._items.popitem(last=False)[1])
+
+    def forget(self, account_id: str) -> None:
+        for key in [k for k in self._items if k[0] == account_id]:
+            self._size -= len(self._items.pop(key))
 
 
 class Sync:
@@ -75,6 +115,11 @@ class Sync:
         self._open: dict[str, str] = {}
         self._background: set[asyncio.Task] = set()
         self._loop: asyncio.Task | None = None
+        # IMAP accounts keep one signed-in connection per lane ("user" for what a person
+        # clicks, "sync" for passes), plus the IDLE one: at most three per account
+        self._pool: dict[tuple[str, str], tuple[str, object]] = {}
+        self._gates: dict[str, tuple[str, LoginGate]] = {}
+        self.bodies = Bodies()
 
     async def start(self) -> None:
         self._http = aiohttp.ClientSession()
@@ -94,8 +139,45 @@ class Sync:
             if task:
                 task.cancel()
         await asyncio.gather(*[t for t in tasks if t], return_exceptions=True)
+        await self._drop_pool(None)
         if self._http:
             await self._http.close()
+
+    async def _drop_pool(self, account_id: str | None) -> None:
+        held = [k for k in self._pool if account_id is None or k[0] == account_id]
+        for key in held:
+            _, provider = self._pool.pop(key)
+            await provider.close()
+
+    def _gate(self, account_id: str, key: str, host: str) -> LoginGate:
+        held = self._gates.get(account_id)
+        if held is None or held[0] != key:
+            # a password that already synced here is trusted; a new one is not
+            trusted = held is None and self._track(account_id).updated_at is not None
+            held = (key, LoginGate(server_name(host), trusted=trusted))
+            self._gates[account_id] = held
+        return held[1]
+
+    def _provider(
+        self, account_id: str, lane: str, creds: dict, generation: int, **extra
+    ) -> tuple[object, bool]:
+        """The provider for one call and whether the caller closes it after: IMAP connections
+        are kept per lane while the credentials stay the same, other providers are per call."""
+        if creds.get("provider") != "imap" or self._generation.get(account_id, 0) != generation:
+            # not IMAP, or the account was removed while its credentials were fetched
+            return provider_for(creds, self.endpoints, self._http, **extra), True
+        key = _key(creds)
+        held = self._pool.get((account_id, lane))
+        if held and held[0] == key:
+            return held[1], False
+        if held:  # new password or server: every kept connection and cached body is stale
+            self.bodies.forget(account_id)
+            for old in [k for k, (k2, _) in self._pool.items() if k[0] == account_id and k2 != key]:
+                self._spawn(self._pool.pop(old)[1].close())
+        provider = provider_for(creds, self.endpoints, self._http)
+        provider.gate = self._gate(account_id, key, creds["imap"]["host"])
+        self._pool[(account_id, lane)] = (key, provider)
+        return provider, False
 
     def _track(self, account_id: str) -> _Track:
         if account_id not in self._tracks:
@@ -105,9 +187,11 @@ class Sync:
     def status(self, account_id: str) -> AccountStatus:
         track = self._track(account_id)
         waited = (self.now() - (track.updated_at or track.since)).total_seconds()
-        return AccountStatus(
-            track.phase, track.updated_at, waited > self.stale_after, track.problem
-        )
+        problem = track.problem
+        held = self._gates.get(account_id)
+        if problem and problem["code"] == "provider_throttled" and held:
+            problem = {**problem, "message": held[1].message()}  # the wait counts down
+        return AccountStatus(track.phase, track.updated_at, waited > self.stale_after, problem)
 
     def _spawn(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
@@ -157,10 +241,19 @@ class Sync:
                 track.problem = {"code": "provider_unreachable", "message": PROVIDER_DOWN}
             except (AccountProblem, ProviderError) as error:
                 track.problem = problem_of(error)
+                if isinstance(error, ProviderError) and error.code == "throttled":
+                    self._spawn(self._retry(account_id))
             finally:
                 self._tasks.pop(account_id, None)
                 if self._generation.get(account_id, 0) == generation:
                     track.phase = "done"
+
+    async def _retry(self, account_id: str) -> None:
+        """Syncs again as soon as the login wait is over, not at the next minute tick."""
+        held = self._gates.get(account_id)
+        await asyncio.sleep((held[1].wait() if held else 0) + 1)
+        if account_id in self._tracks:
+            self.refresh(account_id)
 
     def _alive(self, account_id: str, generation: int) -> None:
         if self._generation.get(account_id, 0) != generation:
@@ -170,7 +263,7 @@ class Sync:
         self._alive(account_id, generation)
         for attempt in (1, 2):
             creds = await self.accounts.creds(account_id, "mail.read")
-            provider = provider_for(creds, self.endpoints, self._http)
+            provider, owned = self._provider(account_id, "sync", creds, generation)
             try:
                 folders = await provider.folders()
                 self._alive(account_id, generation)
@@ -180,6 +273,8 @@ class Sync:
                 wanted += [f for f in folders if f.folder_id == self._open.get(account_id)]
                 for folder in {f.folder_id: f for f in wanted}.values():
                     await self._folder(provider, account_id, folder, generation)
+                if not owned:
+                    await self._prefetch(provider, account_id, folders)
                 return
             except ProviderError as error:
                 if error.code == "auth_failed" and creds["kind"] == "oauth" and attempt == 1:
@@ -187,7 +282,32 @@ class Sync:
                     continue
                 raise
             finally:
-                await provider.close()
+                if owned:
+                    await provider.close()
+
+    async def _prefetch(self, provider, account_id: str, folders: list[Folder]) -> None:
+        """Reads the newest inbox mails ahead, so opening one needs no round trip to the server."""
+        inbox = next((f for f in folders if f.role == "inbox"), None)
+        if inbox is None:
+            return
+        async with self.sessions() as session:
+            ids = await session.scalars(
+                select(HeaderRow.message_id)
+                .where(
+                    HeaderRow.account_id == account_id,
+                    HeaderRow.folder_id == inbox.folder_id,
+                    HeaderRow.has_attachment.is_(False),
+                )
+                .order_by(HeaderRow.sent_at.desc())
+                .limit(PREFETCH)
+            )
+            wanted = [m for m in ids if self.bodies.get((account_id, m)) is None]
+        for message_id in wanted:
+            try:
+                self.bodies.put((account_id, message_id), await provider.raw(message_id))
+            except ProviderError as error:
+                if error.code != "not_found":
+                    raise
 
     async def _folder(self, provider, account_id: str, folder: Folder, generation: int) -> None:
         async with self.sessions() as session:
@@ -206,13 +326,15 @@ class Sync:
                 await cache.apply(session, account_id, folder.folder_id, changes, self.now())
             cursor = changes.cursor
             if changes.reset:
+                self.bodies.forget(account_id)  # UIDs now name other messages
                 known = {}
             if not changes.more:
                 break
 
-    async def use(self, account_id: str, work, need="mail.read"):
+    async def use(self, account_id: str, work, need="mail.read", lane="user"):
         """Run `work(provider)` with a provider for the account; one retry with a fresh token
         when an OAuth token is refused."""
+        generation = self._generation.get(account_id, 0)
         for attempt in (1, 2):
             creds = await self.accounts.creds(account_id, need)
             calendar_token = None
@@ -220,8 +342,8 @@ class Sync:
                 # Google lends a separate token per service: mail for the adapter, this for events
                 calendar_token = creds["access_token"]
                 creds = await self.accounts.creds(account_id, "mail.read")
-            provider = provider_for(
-                creds, self.endpoints, self._http, calendar_token=calendar_token
+            provider, owned = self._provider(
+                account_id, lane, creds, generation, calendar_token=calendar_token
             )
             try:
                 return await work(provider)
@@ -231,15 +353,39 @@ class Sync:
                     continue
                 raise
             finally:
-                await provider.close()
+                if owned:
+                    await provider.close()
+
+    async def raw(self, account_id: str, message_id: str) -> bytes:
+        """A whole message, from memory when it was read before."""
+        if (data := self.bodies.get((account_id, message_id))) is not None:
+            return data
+
+        async def fetch(provider):
+            return await provider.raw(message_id), provider in self._held(account_id)
+
+        data, keep = await self.use(account_id, fetch)
+        if keep:
+            self.bodies.put((account_id, message_id), data)
+        return data
+
+    def _held(self, account_id: str) -> list:
+        return [p for (a, _), (_, p) in self._pool.items() if a == account_id]
+
+    def mark_read(self, account_id: str, message_ids: list[str]) -> None:
+        """Marks read on the server in the background; the cache says read at once and goes back
+        to unread when the server refuses."""
+
+        async def run() -> None:
+            try:
+                await self.use(account_id, lambda p: p.set_flags(message_ids, unread=False))
+            except (AccountProblem, ProviderError):
+                await update_cache(self.sessions, account_id, message_ids, unread=True)
+
+        self._spawn(run())
 
     async def older(self, account_id: str, folder: Folder, before: datetime) -> int:
-        creds = await self.accounts.creds(account_id, "mail.read")
-        provider = provider_for(creds, self.endpoints, self._http)
-        try:
-            headers = await provider.older(folder, before, 50)
-        finally:
-            await provider.close()
+        headers = await self.use(account_id, lambda p: p.older(folder, before, 50))
         async with self.sessions() as session, session.begin():
             await cache.put_headers(session, account_id, folder.folder_id, headers)
         return len(headers)
@@ -265,6 +411,7 @@ class Sync:
             if row is None:
                 return
             provider = provider_for(creds, self.endpoints, self._http)
+            provider.gate = self._gate(account_id, _key(creds), creds["imap"]["host"])
             try:
                 folder = Folder(row.folder_id, row.name, row.role, row.parent)
                 async for _ in provider.idle(folder):
@@ -284,3 +431,6 @@ class Sync:
         async with self.sessions() as session, session.begin():
             await cache.forget(session, account_id)
         self._tracks.pop(account_id, None)
+        self._gates.pop(account_id, None)
+        self.bodies.forget(account_id)
+        await self._drop_pool(account_id)

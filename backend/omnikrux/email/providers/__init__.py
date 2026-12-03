@@ -73,7 +73,7 @@ class Query:
 
 
 class ProviderError(Exception):
-    """`code`: auth_failed, unreachable, not_found or rejected; `message` is plain words and
+    """`code`: auth_failed, throttled, unreachable, not_found or rejected; `message` is plain words and
     never the provider's own answer."""
 
     def __init__(self, code: str, message: str | None = None) -> None:
@@ -83,7 +83,8 @@ class ProviderError(Exception):
 
 
 MESSAGES = {
-    "auth_failed": "The mail server did not accept the sign-in.",
+    "auth_failed": "The mail server did not accept the sign-in. Sign in again in Settings.",
+    "throttled": "The mail server is limiting connections. Retrying soon.",
     "unreachable": "The mail server could not be reached.",
     "not_found": "That message is no longer on the server.",
     "rejected": "The mail server refused the request.",

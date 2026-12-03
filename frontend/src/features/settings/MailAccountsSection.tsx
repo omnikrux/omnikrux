@@ -38,20 +38,48 @@ const ERRORS: Record<string, string> = {
 export const returnError = (code: string) => ERRORS[code] ?? "Sign-in did not finish. Nothing was connected.";
 const apps = (list: AppRef[]) => list.map(a => a.title).join(" and ");
 
-type Panel = { kind: "picker" } | { kind: "nextcloud"; again?: NextcloudStart } | { kind: "guide"; provider: Provider; notice?: string } | { kind: "password"; mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string };
+type Panel = { kind: "picker" } | { kind: "nextcloud"; again?: NextcloudStart } | { kind: "guide"; provider: Provider; notice?: string } | { kind: "password"; mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string; calendarUrl?: string };
 
-function RemoveDialog({ account, onClose, onRemoved }: { account: Account; onClose: () => void; onRemoved: (r: { forgotten_by: AppRef[]; unanswered: AppRef[] }) => void }) {
+const domain = (url?: string) => { try { return url ? new URL(url).hostname.split(".").slice(-2).join(".") : ""; } catch { return ""; } };
+/** Whether a mailbox and a calendar came from one connect to a named provider (the only way one app password saves both). */
+const oneConnect = (mail: Account, cal: Account) => cal.provider === "caldav" && cal.signin === "password"
+  && mail.address.toLowerCase() === cal.address.toLowerCase()
+  && PROVIDERS.some(p => !!p.caldav && p.imap.host === mail.server?.imap?.host && domain(p.caldav) === domain(cal.server?.caldav?.url));
+
+/** One connect with an app password saves a mailbox and its calendar as two hub accounts with one address: they show as one card. */
+export function grouped(list: Account[]): [Account, Account?][] {
+  const paired = new Set<string>();
+  const cards: [Account, Account?][] = list.map(a => {
+    const cal = a.provider === "imap" ? list.find(b => !paired.has(b.id) && oneConnect(a, b)) : undefined;
+    if (cal) paired.add(cal.id);
+    return cal ? [a, cal] : [a];
+  });
+  return cards.filter(([a]) => !paired.has(a.id));
+}
+const uniq = (list: AppRef[]) => list.filter((a, i) => list.findIndex(b => b.id === a.id) === i);
+
+function RemoveDialog({ accounts, onClose, onRemoved, onChanged }: { accounts: Account[]; onClose: () => void; onRemoved: (r: { forgotten_by: AppRef[]; unanswered: AppRef[] }) => void; onChanged: () => void }) {
+  const account = accounts[0];
+  const usedBy = uniq(accounts.flatMap(a => a.used_by));
   const id = useId();
   const cancel = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function confirm() {
     setBusy(true); setError(null);
-    try { onRemoved(await removeAccount(account.id)); onClose(); } catch (err) { setError(words(err)); } finally { setBusy(false); }
+    try {
+      const done = [];
+      for (const a of accounts) {
+        try { done.push(await removeAccount(a.id)); }
+        catch (err) { if (!(err instanceof HubError && err.status === 404)) throw err; } // removed by an earlier try
+      }
+      onRemoved({ forgotten_by: uniq(done.flatMap(r => r.forgotten_by)), unanswered: uniq(done.flatMap(r => r.unanswered)) });
+      onClose();
+    } catch (err) { setError(words(err)); onChanged(); } finally { setBusy(false); }
   }
   return createPortal(<DialogShell provider="hub" busy={busy} onCancel={onClose} first={cancel} labelledBy={`${id}-t`} describedBy={`${id}-b`}>
     <h2 className={c.title} id={`${id}-t`}>Remove {account.address}?</h2>
-    <div id={`${id}-b`}><p>{account.used_by.length ? `${apps(account.used_by)} will forget this account and its synced data.` : "Email and Calendar, where they use it, will forget its synced data."} The mailbox itself is not touched.</p></div>
+    <div id={`${id}-b`}><p>{usedBy.length ? `${apps(usedBy)} will forget this account and its synced data.` : "Email and Calendar, where they use it, will forget its synced data."} The mailbox itself is not touched.</p></div>
     {error && <p className={c.error} role="alert">{error}</p>}
     <div className={c.actions}>
       <button type="button" className={c.btn} ref={cancel} disabled={busy} onClick={onClose}>Cancel</button>
@@ -60,22 +88,26 @@ function RemoveDialog({ account, onClose, onRemoved }: { account: Account; onClo
   </DialogShell>, document.body);
 }
 
-function Card({ account, now, onSignIn, onEdit, onRemove, onRenamed, focus }: {
-  account: Account; now: Date; onSignIn: () => void; onEdit: () => void; onRemove: () => void; onRenamed: () => void; focus: boolean;
+function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, focus }: {
+  account: Account; also?: Account; now: Date; onSignIn: () => void; onEdit: () => void; onRemove: () => void; onRenamed: () => void; focus: boolean;
 }) {
   const ref = useRef<HTMLLIElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(account.name);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { if (focus) ref.current?.focus(); }, [focus]);
-  const kind = KIND[account.provider];
-  const [stateText, tone] = STATE[account.state];
-  const email = account.needs.some(n => n.startsWith("mail")), calendar = account.needs.includes("calendar");
+  const both = also ? [account, also] : [account];
+  const shown = both.find(a => a.state !== "connected") ?? account; // the half that needs attention speaks for the card
+  const kind = also ? { name: "IMAP, SMTP and CalDAV", letter: KIND.imap.letter } : KIND[account.provider];
+  const [stateText, tone] = STATE[shown.state];
+  const needs = both.flatMap(a => a.needs), usedBy = uniq(both.flatMap(a => a.used_by)), missing = both.flatMap(a => a.missing);
+  const email = needs.some(n => n.startsWith("mail")), calendar = needs.includes("calendar");
   const password = (account.provider === "imap" || account.provider === "caldav") && account.signin !== "nextcloud";
+  const lastUsed = both.map(a => a.last_used_at).filter((x): x is string => !!x).sort().pop();
 
   async function rename(e: React.FormEvent) {
     e.preventDefault();
-    try { await renameAccount(account.id, name.trim()); setRenaming(false); setError(null); onRenamed(); } catch (err) { setError(words(err)); }
+    try { for (const a of both) await renameAccount(a.id, name.trim()); setRenaming(false); setError(null); onRenamed(); } catch (err) { setError(words(err)); onRenamed(); }
   }
   return <li className={s.card} ref={ref} tabIndex={-1} data-state={account.state} data-account={account.id} aria-label={`${account.name}, ${account.address}`}>
     <div className={s.top}>
@@ -86,9 +118,9 @@ function Card({ account, now, onSignIn, onEdit, onRemove, onRenamed, focus }: {
       {email && <span className={s.chip}>Email</span>}{calendar && <span className={s.chip}>Calendar</span>}
       <span className={`${s.chip} ${tone}`}>{stateText}</span>
     </div>
-    <span className={s.sm}>{kind.name}. {HOW[account.signin] ?? HOW.password}. {account.used_by.length ? `Used by ${apps(account.used_by)}. ` : ""}{account.last_used_at ? `Last used ${formatAgo(account.last_used_at, now)}.` : ""}</span>
-    {account.last_error && account.state !== "connected" && <p className={s.err}>{account.last_error}</p>}
-    {account.missing.map(m => <p key={m.id} className={s.note}>{m.title} cannot use this account yet. Sign in again to allow it.</p>)}
+    <span className={s.sm}>{kind.name}. {HOW[account.signin] ?? HOW.password}. {usedBy.length ? `Used by ${apps(usedBy)}. ` : ""}{lastUsed ? `Last used ${formatAgo(lastUsed, now)}.` : ""}</span>
+    {shown.last_error && shown.state !== "connected" && <p className={s.err}>{shown.last_error}</p>}
+    {missing.map(m => <p key={m.id} className={s.note}>{m.title} cannot use this account yet. Sign in again to allow it.</p>)}
     {renaming && <form className={s.inline} onSubmit={rename}>
       <label className={s.field}>Account name<input value={name} maxLength={60} required onChange={e => setName(e.target.value)} autoFocus /></label>
       <button type="submit" className={s.primary}>Save name</button>
@@ -96,7 +128,7 @@ function Card({ account, now, onSignIn, onEdit, onRemove, onRenamed, focus }: {
     </form>}
     {error && <p className={s.err} role="alert">{error}</p>}
     <div className={s.foot}>
-      {(account.state === "sign_in_expired" || account.missing.length > 0 || account.signin === "nextcloud") && <button type="button" className={s.primary} onClick={onSignIn}>Sign in again</button>}
+      {(shown.state === "sign_in_expired" || missing.length > 0 || account.signin === "nextcloud") && <button type="button" className={s.primary} onClick={onSignIn}>Sign in again</button>}
       {password && <button type="button" className={s.btn} onClick={onEdit}>Edit connection</button>}
       <button type="button" className={s.btn} onClick={() => setRenaming(true)}>Rename</button>
       <button type="button" className={s.btn} aria-label={`Remove ${account.address}`} onClick={onRemove}>Remove</button>
@@ -139,7 +171,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
   const accounts = useQuery({ queryKey: ["hub", "accounts"], queryFn: getAccounts, retry: false });
   const oauth = useQuery({ queryKey: ["hub", "oauth-clients"], queryFn: getOauthClients, retry: false });
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [removing, setRemoving] = useState<Account | null>(null);
+  const [removing, setRemoving] = useState<Account[] | null>(null);
   const [outcome, setOutcome] = useState<{ forgotten_by: AppRef[]; unanswered: AppRef[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(ret?.error ? returnError(ret.error) : null);
   const refresh = () => {
@@ -163,14 +195,15 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
       else setProblem(words(err));
     }
   }
-  async function reconnect(a: Account) {
+  const edit = (a: Account, also?: Account): Panel => ({ kind: "password", mode: a.provider === "caldav" ? "caldav" : "imap", prefill: a, provider: a.server?.pinned ? PROVIDERS.find(p => p.bridge) : undefined, calendarUrl: also?.server?.caldav?.url });
+  async function reconnect(a: Account, also?: Account) {
     setProblem(null);
     try {
       const r = await reconnectAccount(a.id);
       if (r.sign_in_id && r.login_url) return setPanel({ kind: "nextcloud", again: { sign_in_id: r.sign_in_id, login_url: r.login_url } });
       leave.to(r.authorize_url!);
     } catch (err) {
-      if (err instanceof HubError && err.code === "use_password_form") setPanel({ kind: "password", mode: a.provider === "caldav" ? "caldav" : "imap", prefill: a });
+      if (err instanceof HubError && err.code === "use_password_form") setPanel(edit(a, also));
       else setProblem(words(err));
     }
   }
@@ -194,10 +227,10 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     {accounts.isError && <p className={s.err} role="alert">{words(accounts.error)} <button type="button" className={s.btn} onClick={() => void accounts.refetch()}>Retry accounts</button></p>}
     {list && list.length === 0 && <p className={s.empty}>No accounts yet. Connect a mailbox or calendar once, and Email and Calendar can both use it.</p>}
     {list && list.length > 0 && <ul className={s.cards} aria-label="Mail and calendar accounts">
-      {list.map(a => <Card key={a.id} account={a} now={now} focus={ret?.connected === a.id}
-        onSignIn={() => a.provider === "microsoft" || a.provider === "google" ? void signIn(a.provider, a.id) : void reconnect(a)}
-        onEdit={() => show({ kind: "password", mode: a.provider === "caldav" ? "caldav" : "imap", prefill: a, provider: a.server?.pinned ? PROVIDERS.find(p => p.bridge) : undefined })}
-        onRemove={() => setRemoving(a)} onRenamed={() => void refresh()} />)}
+      {grouped(list).map(([a, also]) => <Card key={a.id} account={a} also={also} now={now} focus={ret?.connected === a.id || ret?.connected === also?.id}
+        onSignIn={() => a.provider === "microsoft" || a.provider === "google" ? void signIn(a.provider, a.id) : void reconnect(a, also)}
+        onEdit={() => show(edit(a, also))}
+        onRemove={() => setRemoving(also ? [a, also] : [a])} onRenamed={() => void refresh()} />)}
     </ul>}
 
     {panel?.kind === "picker" && <Drawer title="Connect an account" hint="Where does the mailbox or calendar live?" onClose={() => setPanel(null)}>
@@ -225,8 +258,8 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
       <NextcloudSignIn key={panel.again?.sign_in_id ?? "new"} again={panel.again} onCancel={() => setPanel(null)} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
     {panel?.kind === "password" && <Drawer title={panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
-      <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} onSaved={() => void refresh()} onDone={() => { setPanel(null); void refresh(); }} />
+      <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} calendarUrl={panel.calendarUrl} onSaved={() => void refresh()} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
-    {removing && <RemoveDialog account={removing} onClose={() => setRemoving(null)} onRemoved={r => { setOutcome(r); void refresh(); }} />}
+    {removing && <RemoveDialog accounts={removing} onClose={() => setRemoving(null)} onChanged={() => void refresh()} onRemoved={r => { setOutcome(r); void refresh(); }} />}
   </section>;
 }

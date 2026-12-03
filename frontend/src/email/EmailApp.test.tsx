@@ -60,6 +60,22 @@ describe("EmailApp", () => {
     expect(screen.getByText(/b@x.test: waiting/)).toBeTruthy();
   });
 
+  it("a busy or refusing server is said with the last sync, and never holds the list as fetching", async () => {
+    installFakeEmailApi({
+      conversations: [],
+      accounts: [
+        account({ status: { phase: "syncing", updated_at: ago(300), stale: false, problem: { code: "provider_throttled", message: "Yahoo is limiting connections. Retrying in 30 s." } } }),
+        account({ id: "acc_2", address: "b@x.test", status: { phase: "done", updated_at: null, stale: false, problem: { code: "auth_failed", message: "The mail server did not accept the sign-in. Sign in again in Settings." } } }),
+      ],
+    });
+    const settings = show();
+    expect(await screen.findByText(/Yahoo is limiting connections\. Retrying in 30 s\. Last sync: \d\d:\d\d\./)).toBeTruthy();
+    expect(screen.getByText(/did not accept the sign-in\. Sign in again in Settings\. Last sync: never\./)).toBeTruthy();
+    expect(screen.queryByText(/Fetching mail/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in again in Settings" }));
+    expect(settings).toHaveBeenCalledWith("mail-accounts");
+  });
+
   it("no accounts says so", async () => {
     installFakeEmailApi({ accounts: [], conversations: [] });
     show();

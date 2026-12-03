@@ -101,7 +101,7 @@ class FakeHub:
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        server = uvicorn.Server(uvicorn.Config(self.app, log_level="warning"))
+        server = uvicorn.Server(uvicorn.Config(self.app, log_level="warning", log_config=None))
         task = asyncio.create_task(server.serve(sockets=[sock]))
         while not server.started:
             if task.done():
