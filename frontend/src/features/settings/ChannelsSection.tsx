@@ -5,6 +5,7 @@ import { DialogShell } from "../dock/ConfirmDialog";
 import c from "../dock/ConfirmDialog.module.css";
 import { getChannels, removeChannel, setDefaultChannel, testChannel, words, type Channel, type ChannelResult } from "./api/hubAccounts";
 import { ChannelForm, KIND_NAMES } from "./ChannelForm";
+import { HelpTip } from "../chrome/HelpTip";
 import { Drawer } from "./Drawer";
 import settings from "./SettingsView.module.css";
 import s from "./HubSettings.module.css";
@@ -63,30 +64,28 @@ export function ChannelsSection() {
   }
 
   return <section className={settings.section} id="channels" aria-labelledby={`${hid}-h`}>
-    <div className={s.head}>
-      <div><h2 id={`${hid}-h`} ref={heading} tabIndex={-1}>Channels</h2><p className={settings.lede}>Where OmniKrux sends reminders and alerts. The default channel is used unless an app asks for another.</p></div>
-      <button type="button" className={s.primary} onClick={() => setPanel({})}>Add a channel</button>
+    <div className={settings.sh}>
+      <h2 id={`${hid}-h`} ref={heading} tabIndex={-1}>Channels</h2>
+      <HelpTip label="About channels">Where OmniKrux sends reminders and alerts. The default channel is used unless an app asks for another.</HelpTip>
+      <button type="button" className={`${s.btn} ${settings.push}`} onClick={() => setPanel({})}>Add a channel</button>
     </div>
     {problem && <p className={s.err} role="alert">{problem}</p>}
     {q.isPending && <p className={s.sm}>Loading channels…</p>}
     {q.isError && <p className={s.err} role="alert">{words(q.error)} <button type="button" className={s.btn} onClick={() => void q.refetch()}>Retry channels</button></p>}
-    {q.data && <div className={s.tableWrap}><table className={s.table}>
-      <caption className="sr-only" style={{ position: "absolute", left: -9999 }}>Channels</caption>
-      <thead><tr><th scope="col">Default</th><th scope="col">Name</th><th scope="col">Kind</th><th scope="col">Last test</th><th scope="col"><span style={{ position: "absolute", left: -9999 }}>Actions</span></th></tr></thead>
-      <tbody>{q.data.channels.map(ch => <tr key={ch.id}>
-        <td><input type="radio" name="default-channel" checked={ch.id === q.data.default_id} aria-label={`Make ${channelName(ch)} the default`} onChange={() => void makeDefault(ch.id)} /></td>
-        <td>{channelName(ch)}{ch.kind === "ntfy" && ch.settings.topic && <div className={s.sm}>{ch.settings.server}/{ch.settings.topic}</div>}</td>
-        <td>{KIND_NAMES[ch.kind]}</td>
-        <td><LastTest ch={ch} fresh={fresh[ch.id]} /></td>
-        <td><div className={s.acts}>
-          <button type="button" className={s.btn} disabled={testing === ch.id} aria-label={`Send test to ${channelName(ch)}`} onClick={() => void test(ch)}>{testing === ch.id ? "Sending…" : "Send test"}</button>
-          {!ch.builtin && <>
-            <button type="button" className={s.btn} aria-label={`Edit ${ch.name}`} onClick={() => setPanel({ edit: ch })}>Edit</button>
-            <button type="button" className={s.btn} aria-label={`Remove ${ch.name}`} onClick={() => setRemoving(ch)}>Remove</button>
-          </>}
-        </div></td>
-      </tr>)}</tbody>
-    </table></div>}
+    {q.data && <ul className={`${settings.group} ${settings.list}`} aria-label="Channels">{q.data.channels.map(ch => <li key={ch.id} className={settings.line}>
+      <span className={settings.lab}>{channelName(ch)}
+        <small>{KIND_NAMES[ch.kind]}{ch.kind === "ntfy" && ch.settings.topic ? ` · ${ch.settings.server}/${ch.settings.topic}` : ""}</small>
+        <small><LastTest ch={ch} fresh={fresh[ch.id]} /></small></span>
+      {ch.id === q.data.default_id ? <span className="okx-badge okx-badge--plain">Default</span>
+        : <button type="button" className={s.btn} aria-label={`Make ${channelName(ch)} the default`} onClick={() => void makeDefault(ch.id)}>Make default</button>}
+      <span className={settings.acts}>
+        <button type="button" className={s.btn} disabled={testing === ch.id} aria-label={`Send test to ${channelName(ch)}`} onClick={() => void test(ch)}>{testing === ch.id ? "Sending…" : "Send test"}</button>
+        {!ch.builtin && <>
+          <button type="button" className={s.btn} aria-label={`Edit ${ch.name}`} onClick={() => setPanel({ edit: ch })}>Edit</button>
+          <button type="button" className={s.btn} aria-label={`Remove ${ch.name}`} onClick={() => setRemoving(ch)}>Remove</button>
+        </>}
+      </span>
+    </li>)}</ul>}
     {panel && <Drawer title={panel.edit ? `Edit ${panel.edit.name}` : "Add a channel"} onClose={() => setPanel(null)}>
       <ChannelForm channel={panel.edit} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}

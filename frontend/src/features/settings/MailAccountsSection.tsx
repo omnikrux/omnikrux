@@ -9,6 +9,7 @@ import {
   getAccounts, getMxHosts, getOauthClients, HubError, oauthStart, reconnectAccount, removeAccount, renameAccount, words,
   type Account, type AccountProvider, type AppRef, type NextcloudStart, type OauthClient, type Provider,
 } from "./api/hubAccounts";
+import { HelpTip } from "../chrome/HelpTip";
 import { Drawer } from "./Drawer";
 import { domainOf, guessByDomain, guessByMx, PROVIDERS, type Guess, type MailProvider } from "./mailProviders";
 import { NextcloudSignIn } from "./NextcloudSignIn";
@@ -114,9 +115,9 @@ function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, focus
       <span className={s.avatar} aria-hidden="true">{kind.letter}</span>
       <div className={s.who}><strong>{account.name}</strong>{account.name !== account.address && <span>{account.address}</span>}</div>
     </div>
-    <div className={s.chips}>
-      {email && <span className={s.chip}>Email</span>}{calendar && <span className={s.chip}>Calendar</span>}
-      <span className={`${s.chip} ${tone}`}>{stateText}</span>
+    <div className={s.toggles}>
+      <span className={s.tg}><span>Email</span>{both.some(a => a.provider !== "caldav") ? <span className={s.sm}>{email ? "In use" : "Available"}</span> : <span className={s.sm}>Not offered</span>}</span>
+      <span className={s.tg}><span>Calendar</span>{both.some(a => a.provider !== "imap") ? <span className={s.sm}>{calendar ? "In use" : "Available"}</span> : <span className={s.sm}>Not offered</span>}</span>
     </div>
     <span className={s.sm}>{kind.name}. {HOW[account.signin] ?? HOW.password}. {usedBy.length ? `Used by ${apps(usedBy)}. ` : ""}{lastUsed ? `Last used ${formatAgo(lastUsed, now)}.` : ""}</span>
     {shown.last_error && shown.state !== "connected" && <p className={s.err}>{shown.last_error}</p>}
@@ -128,6 +129,7 @@ function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, focus
     </form>}
     {error && <p className={s.err} role="alert">{error}</p>}
     <div className={s.foot}>
+      <span className={`${s.chip} ${tone}`}>{stateText}</span>
       {(shown.state === "sign_in_expired" || missing.length > 0 || account.signin === "nextcloud") && <button type="button" className={s.primary} onClick={onSignIn}>Sign in again</button>}
       {password && <button type="button" className={s.btn} onClick={onEdit}>Edit connection</button>}
       <button type="button" className={s.btn} onClick={() => setRenaming(true)}>Rename</button>
@@ -211,10 +213,10 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
   const list = accounts.data;
   const guideClient = panel?.kind === "guide" ? clientFor(panel.provider) : undefined;
   return <section className={settings.section} id="mail-accounts" aria-labelledby={`${hid}-h`}>
-    <div className={s.head}>
-      <div><h2 id={`${hid}-h`}>Mail and calendar accounts</h2>
-        <p className={settings.lede}>Each account is connected once. The apps listed on it share it.</p></div>
-      <button type="button" className={s.primary} onClick={() => show({ kind: "picker" })}>Add an account</button>
+    <div className={settings.sh}>
+      <h2 id={`${hid}-h`}>Mail and calendar accounts</h2>
+      <HelpTip label="About accounts">Each account is connected once. The apps listed on it share it.</HelpTip>
+      <button type="button" className={`${s.primary} ${settings.push}`} onClick={() => show({ kind: "picker" })}>Add an account</button>
     </div>
     {problem && <p className={s.err} role="alert">{problem}</p>}
     {ret?.connected && !problem && <p className={s.sm} role="status">Account connected.</p>}
@@ -235,14 +237,20 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
 
     {panel?.kind === "picker" && <Drawer title="Connect an account" hint="Where does the mailbox or calendar live?" onClose={() => setPanel(null)}>
       <StartWithAddress onSignIn={p => void signIn(p)} onProvider={(provider, address) => show({ kind: "password", mode: "imap", provider, address })} />
+      <div className={s.pgrp}>Sign in with<HelpTip label="How sign-in works">You sign in on the provider's own page. OmniKrux never sees your password.</HelpTip></div>
       <div className={s.tiles}>
         {([["microsoft", "Sign in with Microsoft", "Microsoft 365 or Outlook.com. Email and Calendar."], ["google", "Sign in with Google", "Gmail or Workspace. Email and Calendar."]] as const).map(([p, t, d]) =>
           <button key={p} type="button" className={s.tile} onClick={() => void signIn(p)}>
             <span className={s.avatar} aria-hidden="true">{KIND[p].letter}</span><span><b>{t}</b><small>{d}{clientFor(p) && !isSet(clientFor(p)!) ? " Setup needed." : ""}</small></span></button>)}
-        {PROVIDERS.map(p => <button key={p.id} type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "imap", provider: p })}>
-          <span className={s.avatar} aria-hidden="true">{p.letter}</span><span><b>{p.name}</b><small>{p.caldav ? "Email and Calendar." : "Email only."} {p.bridge ? "Through Proton Mail Bridge." : "Uses an app password."}</small></span></button>)}
         <button type="button" className={s.tile} onClick={() => show({ kind: "nextcloud" })}>
           <span className={s.avatar} aria-hidden="true">N</span><span><b>Nextcloud</b><small>Calendar only. Signs in on your Nextcloud's own page, no password to copy.</small></span></button>
+      </div>
+      <div className={s.pgrp}>With an app password<HelpTip label="What an app password is">A separate password your provider creates for one app, so your main password stays private. Make one in your provider's security settings.</HelpTip></div>
+      <div className={s.tiles}>
+        {PROVIDERS.map(p => <button key={p.id} type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "imap", provider: p })}>
+          <span className={s.avatar} aria-hidden="true">{p.letter}</span><span><b>{p.name}</b><small>{p.caldav ? "Email and Calendar." : "Email only."} {p.bridge ? "Through Proton Mail Bridge." : "Uses an app password."}</small></span></button>)}
+      </div>
+      <div className={s.others}>
         <button type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "imap" })}>
           <span className={s.avatar} aria-hidden="true">@</span><span><b>Other (IMAP and SMTP)</b><small>Email only. Any server, with an app password.</small></span></button>
         <button type="button" className={s.tile} onClick={() => show({ kind: "password", mode: "caldav" })}>

@@ -8,12 +8,12 @@ export function isKindKey(key: string): boolean {
 export const HUB_SECTIONS = ["address", "mail-accounts", "channels"] as const;
 export type HubSection = (typeof HUB_SECTIONS)[number];
 export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar"] as const;
-export type SettingsTab = "general" | (typeof SETTINGS_TABS)[number];
+export type SettingsTab = "general" | "accounts" | (typeof SETTINGS_TABS)[number];
 export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; query?: Record<string, string> } | { legacyKind: string } | null;
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };
   if (hash === "#/settings") return { app: "settings" };
-  const settingsTab = /^#\/settings\/(general|kubernetes|monitoring|email|calendar)$/.exec(hash);
+  const settingsTab = /^#\/settings\/(general|accounts|kubernetes|monitoring|email|calendar)$/.exec(hash);
   if (settingsTab) return { app: "settings", settingsTab: settingsTab[1] as SettingsTab };
   const section = /^#\/settings\/(address|mail-accounts|channels)(?:\?(.*))?$/.exec(hash);
   if (section) return { app: "settings", section: section[1] as HubSection, query: Object.fromEntries(new URLSearchParams(section[2] ?? "")) };

@@ -20,25 +20,28 @@ const names = () => screen.getAllByRole("tab").map(t => t.textContent);
 
 it("shows General first, then one tab per installed app in rail order", async () => {
   hub(); view();
-  await waitFor(() => expect(names()).toEqual(["General", "Kubernetes", "Monitoring", "Calendar"]));
+  await waitFor(() => expect(names()).toEqual(["General", "Accounts", "Kubernetes", "Monitoring", "Calendar"]));
   expect(screen.getByRole("tab", { name: "General", selected: true })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Encryption" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Security" })).toBeTruthy();
 });
 
 it("arrow keys move between tabs, and each tab has its own address", async () => {
   hub(); view();
-  await waitFor(() => expect(names()).toHaveLength(4));
+  await waitFor(() => expect(names()).toHaveLength(5));
   fireEvent.keyDown(screen.getByRole("tab", { name: "General" }), { key: "ArrowRight" });
+  expect(screen.getByRole("tab", { name: "Accounts", selected: true })).toBeTruthy();
+  expect(location.hash).toBe("#/settings/accounts");
+  fireEvent.keyDown(screen.getByRole("tab", { name: "Accounts" }), { key: "ArrowRight" });
   expect(screen.getByRole("tab", { name: "Kubernetes", selected: true })).toBeTruthy();
   expect(location.hash).toBe("#/settings/kubernetes");
-  expect(screen.queryByRole("heading", { name: "Encryption" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Security" })).toBeNull();
   fireEvent.keyDown(screen.getByRole("tab", { name: "Kubernetes" }), { key: "ArrowLeft" });
-  expect(location.hash).toBe("#/settings");
+  expect(location.hash).toBe("#/settings/accounts");
 });
 
 it("Back returns to the earlier tab", async () => {
   hub(); view();
-  await waitFor(() => expect(names()).toHaveLength(4));
+  await waitFor(() => expect(names()).toHaveLength(5));
   fireEvent.click(screen.getByRole("tab", { name: "Kubernetes" }));
   history.replaceState(null, "", "/#/settings");
   fireEvent(window, new PopStateEvent("popstate"));
@@ -56,12 +59,12 @@ it("a stopped app keeps its tab with a note and no settings", async () => {
 it("an app that is not installed has no tab", async () => {
   apps = [app("kubernetes")];
   hub(); view();
-  await waitFor(() => expect(names()).toEqual(["General", "Kubernetes"]));
+  await waitFor(() => expect(names()).toEqual(["General", "Accounts", "Kubernetes"]));
 });
 
 it("an open form with edits asks before a tab switch", async () => {
   hub(); view();
-  await waitFor(() => expect(names()).toHaveLength(4));
+  await waitFor(() => expect(names()).toHaveLength(5));
   const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog");
   const input = document.createElement("input"); dialog.append(input); document.body.append(dialog);
   fireEvent.input(input, { target: { value: "x" } });
@@ -75,12 +78,12 @@ it("an open form with edits asks before a tab switch", async () => {
   dialog.remove();
 });
 
-it("mail accounts are in the Calendar tab (not General), and channels are in Monitoring and General", async () => {
+it("mail accounts have their own Accounts tab (not General), and channels are in Monitoring and General", async () => {
   hub(); view();
-  await waitFor(() => expect(names()).toHaveLength(4));
+  await waitFor(() => expect(names()).toHaveLength(5));
   expect(screen.queryByRole("heading", { name: "Mail and calendar accounts" })).toBeNull();
   expect(screen.getByRole("heading", { name: "Channels" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("tab", { name: "Calendar" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Accounts" }));
   expect(await screen.findByRole("heading", { name: "Mail and calendar accounts" })).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Monitoring" }));
   expect(await screen.findByRole("heading", { name: "Channels" })).toBeTruthy();
