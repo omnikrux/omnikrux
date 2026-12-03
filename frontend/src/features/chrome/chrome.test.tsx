@@ -4,12 +4,14 @@ import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import type { Cluster } from "../../api/types";
-import { ShortcutBar } from "./ShortcutBar";
+import userEvent from "@testing-library/user-event";
+import { useState, type ComponentProps } from "react";
+import { AllShortcuts, ShortcutBar as Bar } from "./ShortcutBar";
 import { FilterBar } from "./FilterBar";
 import { TopBar } from "./TopBar";
 import { KindTabs } from "./KindTabs";
 import { DEFAULT_PINNED, usePinnedKinds } from "../settings/pinnedKinds";
-import { pressed, SHORTCUTS, type Shortcut } from "./shortcuts";
+import { allGroups, pressed, SHORTCUTS, type Shortcut } from "./shortcuts";
 import { focusTableRow, keyboardZone, routesPageKeys } from "./pageKeys";
 import { chipsFor } from "../territories/model";
 import { DEPLOYMENTS, EVENTS, KINDS, NODES, PODS, SECRETS } from "../../test/kinds";
@@ -352,6 +354,12 @@ describe("FilterBar counts", () => {
   });
 });
 
+/** What the shell does around the bar: it owns the "?" sheet. */
+function ShortcutBar(props: Omit<ComponentProps<typeof Bar>, "onOpen">) {
+  const [help, setHelp] = useState(false);
+  return <><Bar {...props} onOpen={() => setHelp(true)} />{help && <AllShortcuts groups={allGroups(props.kind)} onClose={() => setHelp(false)} />}</>;
+}
+
 describe("ShortcutBar per kind", () => {
   const strip = () => Array.from(within(screen.getByRole("navigation", { name: /^Keyboard shortcuts/ })).getAllByRole("listitem")).map((li) => li.textContent);
   it("shortcut bar follows the active kind", () => {
@@ -385,6 +393,17 @@ describe("ShortcutBar per kind", () => {
     expect(anywhere).toContain("Ctrl K");
     expect(within(sheet).getByRole("region", { name: "Logs" }).textContent).toContain("Jump to live");
     expect(within(sheet).getByRole("region", { name: "Dock" }).textContent).toContain("Ctrl \\");
+  });
+
+  it("the sheet keeps Escape and Tab after a click on plain text inside it", async () => {
+    render(<ShortcutBar kind="pods" />);
+    fireEvent.click(screen.getByRole("button", { name: /all shortcuts/ }));
+    const sheet = screen.getByRole("dialog", { name: "All shortcuts" });
+    await userEvent.click(within(sheet).getByRole("heading", { name: "Table" }));
+    // The click lands on text: focus must stay in the dialog, not fall to the body.
+    expect(sheet.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("the bar shows the logs keys in the logs zone", () => {

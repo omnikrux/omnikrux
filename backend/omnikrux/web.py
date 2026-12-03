@@ -13,6 +13,8 @@ def mount_spa(app: FastAPI, static_dir: Path) -> None:
     async def spa(path: str) -> FileResponse:
         if path == "api" or path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not Found")
+        if "\0" in path:  # resolve() raises on a NUL byte
+            return FileResponse(index)
         candidate = (root / path).resolve()
         if candidate.is_relative_to(root) and candidate.is_file():
             return FileResponse(candidate)

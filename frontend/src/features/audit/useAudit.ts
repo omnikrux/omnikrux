@@ -16,6 +16,8 @@ export interface AuditFilters {
 export const NO_AUDIT_FILTER: AuditFilters = { cluster: "", action: "", text: "", outcome: "" };
 
 export const AUDIT_PAGE_SIZE = 100;
+/** The list keeps the newest 20 pages (2000 records) in memory; an invalidation refetches no more than that. */
+export const AUDIT_MAX_PAGES = 20;
 
 export function auditQueryKey(filters: AuditFilters) {
   return ["audit", filters.cluster, filters.action, filters.text.trim(), filters.outcome] as const;
@@ -42,7 +44,7 @@ export function useAudit(filters: AuditFilters) {
     queryKey: auditQueryKey(filters),
     queryFn: ({ pageParam, signal }) => getJson<AuditPage>(path(filters, pageParam), signal),
     initialPageParam: undefined as number | undefined,
-    getNextPageParam: (last) => last.next_before ?? undefined,
+    getNextPageParam: (last, all) => (all.length >= AUDIT_MAX_PAGES ? undefined : last.next_before ?? undefined),
     retry: false,
   });
 }

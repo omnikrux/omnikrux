@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from yarl import URL
 
 from omnikrux.joinkey import HEADER
-from tests.hub.split import KEY, bind, serving
+from tests.hub.split import KEYS, bind, serving
 from tests.hub.split import split as split_hub
 from tests.hub.test_split import call, heartbeat
 
@@ -46,7 +46,7 @@ async def register(s, app_id: str, base: str) -> None:
         "POST",
         f"{s.internal}/internal/apps/heartbeat",
         json=heartbeat(app_id, base),
-        headers={HEADER: KEY},
+        headers={HEADER: KEYS[app_id]},
     )
     assert status == 200
 
@@ -55,7 +55,7 @@ def relay(s, path: str, **kwargs):
     return call(
         "POST",
         URL(f"{s.internal}/internal/relay/{path}", encoded=True),
-        headers={HEADER: KEY},
+        headers={HEADER: KEYS["email"]},  # Email asks Calendar
         **kwargs,
     )
 
@@ -66,9 +66,11 @@ async def test_relay_forwards_status_body_and_key(tmp_path):
     async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
         await register(s, "calendar", f"http://127.0.0.1:{sock.getsockname()[1]}")
         assert await relay(s, "calendar/invites", json={"ics": "x"}) == (201, {"event_id": "e1"})
-        assert seen == [({"ics": "x"}, KEY)]
+        assert seen == [({"ics": "x"}, KEYS["calendar"])]  # Calendar's own key
         status, body = await call(
-            "GET", f"{s.internal}/internal/relay/calendar/invites/ready", headers={HEADER: KEY}
+            "GET",
+            f"{s.internal}/internal/relay/calendar/invites/ready",
+            headers={HEADER: KEYS["email"]},
         )
         assert (status, body) == (200, {"calendar_name": None})
         status, body = await relay(s, "calendar/invites/cancel", json={"uid": "u"})
@@ -100,7 +102,7 @@ async def test_relay_needs_the_join_key(tmp_path):
 async def test_relay_only_get_and_post(tmp_path, method):
     async with split_hub(tmp_path, apps=()) as s:
         status, _ = await call(
-            method, f"{s.internal}/internal/relay/calendar/invites", headers={HEADER: KEY}
+            method, f"{s.internal}/internal/relay/calendar/invites", headers={HEADER: KEYS["email"]}
         )
         assert status == 405
 

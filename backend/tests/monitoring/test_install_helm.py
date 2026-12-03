@@ -233,7 +233,12 @@ async def test_helm_kubeconfig_is_removed_on_failure_and_cancel(
     assert not any(folder.exists() for folder in seen)
 
 
-async def test_kubeconfig_from_an_exec_cluster_carries_a_token_not_the_plugin(fake_api, tmp_path):
+async def test_kubeconfig_from_an_exec_cluster_carries_a_token_not_the_plugin(
+    fake_api, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        "omnikrux.kube.plugins.refusal", lambda exec_cfg, server: None
+    )  # Python by path
     config = kubeconfig_for(fake_api)
     config["users"][0]["user"] = {
         "exec": {

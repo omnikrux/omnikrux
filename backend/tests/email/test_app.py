@@ -63,3 +63,41 @@ async def test_forget_answers_204_fast(email_app):
 
 def test_hub_knows_email():
     assert KNOWN_APPS["email"] == "Email"
+
+
+async def _signatures(app) -> set[str]:
+    from sqlalchemy import select
+
+    from omnikrux.email.models import SignatureRow
+
+    async with app.email.state.sessionmaker() as session:
+        return set((await session.execute(select(SignatureRow.account_id))).scalars())
+
+
+async def test_start_forgets_accounts_the_hub_removed_while_away(
+    start_email, fake_hub, monkeypatch
+):
+    """The hub asks once; an app that was down then catches up from the hub's list (CA-158)."""
+    from omnikrux.email import app as email_app
+    from omnikrux.email.models import SignatureRow
+    from tests.email.fakehub import account
+
+    monkeypatch.setattr(email_app, "HUB_RETRY_SECONDS", 0.05)
+    fake_hub.accounts += [
+        account("acc_kept", "microsoft", "ana@example.com"),
+        account("acc_gone", "google", "bo@example.com"),
+    ]
+    async with start_email() as first, first.email.state.sessionmaker() as session:
+        session.add_all([SignatureRow(account_id=i, text="Hi") for i in ("acc_kept", "acc_gone")])
+        await session.commit()
+    del fake_hub.accounts[1]
+    fake_hub.down = True  # the hub can't answer yet: nothing is dropped on a guess
+    async with start_email() as second:
+        await asyncio.sleep(0.2)
+        assert await _signatures(second) == {"acc_kept", "acc_gone"}
+        fake_hub.down = False
+        for _ in range(100):
+            if await _signatures(second) == {"acc_kept"}:
+                break
+            await asyncio.sleep(0.05)
+        assert await _signatures(second) == {"acc_kept"}

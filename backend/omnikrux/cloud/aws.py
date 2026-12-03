@@ -69,6 +69,10 @@ for _name in ("auth", "credentials", "endpoint", "parsers"):
 
 EKS_TOKEN_SECONDS = 840
 _AWS_CLI = "AWS CLI"
+# AWS calls in flight per adapter: each one holds a thread of the shared default pool.
+# shortcut: each call still builds its own SDK client (its error text is bound to the action),
+# which costs CPU per call; cache clients per region and action if big accounts still time out.
+_CALL_SLOTS = 8
 _CLUSTER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 # SDK clients authenticate only with explicit credentials (or unsigned SSO). Drop
 # session environment overrides so custom profiles, model paths and auth stay local.
@@ -411,6 +415,7 @@ class AwsAdapter(PartialDiscoveryAdapter):
     def __init__(self, endpoints: CloudEndpoints, directory: Path):
         self._endpoints = endpoints
         self._dir = directory
+        self._slots = asyncio.Semaphore(_CALL_SLOTS)
 
     async def cli_login(self) -> CliLoginInfo:
         def inspect_login():
@@ -465,9 +470,10 @@ class AwsAdapter(PartialDiscoveryAdapter):
         return login, list(dict.fromkeys(_region(region) for region in regions))
 
     async def _read(self, service, operation, action, region, keys, **params):
-        return await asyncio.to_thread(
-            _call, service, operation, action, region, self._endpoints, keys, **params
-        )
+        async with self._slots:
+            return await asyncio.to_thread(
+                _call, service, operation, action, region, self._endpoints, keys, **params
+            )
 
     async def verify(self, account: AccountConfig) -> AccountIdentity:
         login, regions = await self._credentials(account)
@@ -537,11 +543,33 @@ class AwsAdapter(PartialDiscoveryAdapter):
         return cluster
 
     async def _discover_region(self, region, keys, found):
-        async for name in self._names(
-            "list_clusters", "list EKS clusters", "clusters", region, keys
-        ):
-            cluster = await self._describe(name, region, keys)
-            pools = []
+        # Describe clusters while later pages are listed; _read bounds the calls in flight.
+        tasks: list[asyncio.Task[DiscoveredCluster]] = []
+        error: Exception | None = None
+        try:
+            try:
+                async for name in self._names(
+                    "list_clusters", "list EKS clusters", "clusters", region, keys
+                ):
+                    tasks.append(asyncio.create_task(self._cluster(name, region, keys)))
+            except Exception as exc:  # noqa: BLE001 (keep the clusters already being described)
+                error = exc
+            if tasks:
+                await asyncio.wait(tasks)
+        finally:
+            for task in tasks:
+                if task.done() and not task.cancelled() and task.exception() is None:
+                    found.append(task.result())
+                else:
+                    task.cancel()
+        error = error or next((task.exception() for task in tasks if task.exception()), None)
+        if error is not None:
+            raise error
+
+    async def _cluster(self, name, region, keys) -> DiscoveredCluster:
+        cluster = await self._describe(name, region, keys)
+        groups = [
+            group
             async for group in self._names(
                 "list_nodegroups",
                 "list EKS node groups",
@@ -549,8 +577,11 @@ class AwsAdapter(PartialDiscoveryAdapter):
                 region,
                 keys,
                 clusterName=name,
-            ):
-                response = await self._read(
+            )
+        ]
+        responses = await asyncio.gather(
+            *(
+                self._read(
                     "eks",
                     "describe_nodegroup",
                     "describe the EKS node group",
@@ -559,41 +590,44 @@ class AwsAdapter(PartialDiscoveryAdapter):
                     clusterName=name,
                     nodegroupName=_cluster_name(group),
                 )
-                pool = response["nodegroup"]
-                pools.append(
-                    NodePool(
-                        pool["nodegroupName"],
-                        pool.get("scalingConfig", {}).get("desiredSize"),
-                        next(iter(pool.get("instanceTypes", ())), None),
-                        pool.get("version"),
-                    )
-                )
-            private = not cluster.get("resourcesVpcConfig", {}).get("endpointPublicAccess", False)
-            count = (
-                sum(pool.count for pool in pools)
-                if pools and all(pool.count is not None for pool in pools)
-                else None
+                for group in groups
             )
-            found.append(
-                DiscoveredCluster(
-                    cluster["arn"],
-                    name,
-                    region,
-                    cluster.get("version"),
-                    # EKS lists managed node groups only; none doesn't mean the cluster has no
-                    # nodes (self-managed, Fargate), so an empty list is unknown.
-                    tuple(pools) or None,
-                    count,
-                    cluster.get("tags", {}),
-                    private,
-                    messages.PRIVATE if private else None,
-                    {
-                        "region": region,
-                        "endpoint": cluster["endpoint"],
-                        "ca": cluster.get("certificateAuthority", {}).get("data"),
-                    },
+        )
+        pools = []
+        for response in responses:
+            pool = response["nodegroup"]
+            pools.append(
+                NodePool(
+                    pool["nodegroupName"],
+                    pool.get("scalingConfig", {}).get("desiredSize"),
+                    next(iter(pool.get("instanceTypes", ())), None),
+                    pool.get("version"),
                 )
             )
+        private = not cluster.get("resourcesVpcConfig", {}).get("endpointPublicAccess", False)
+        count = (
+            sum(pool.count for pool in pools)
+            if pools and all(pool.count is not None for pool in pools)
+            else None
+        )
+        return DiscoveredCluster(
+            cluster["arn"],
+            name,
+            region,
+            cluster.get("version"),
+            # EKS lists managed node groups only; none doesn't mean the cluster has no
+            # nodes (self-managed, Fargate), so an empty list is unknown.
+            tuple(pools) or None,
+            count,
+            cluster.get("tags", {}),
+            private,
+            messages.PRIVATE if private else None,
+            {
+                "region": region,
+                "endpoint": cluster["endpoint"],
+                "ca": cluster.get("certificateAuthority", {}).get("data"),
+            },
+        )
 
     async def access(self, account: AccountConfig, found: DiscoveredCluster) -> ClusterAccess:
         login, _ = await self._credentials(account)

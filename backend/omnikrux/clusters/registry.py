@@ -21,15 +21,31 @@ from omnikrux.cloud.types import (
     pools_from_json,
     pools_json,
 )
-from omnikrux.clusters.kubeconfig import ParsedContext, parse_kubeconfig
+from omnikrux.clusters.kubeconfig import (
+    CLUSTER_FILES,
+    USER_FILES,
+    ParsedContext,
+    parse_kubeconfig,
+)
 from omnikrux.clusters.models import ClusterRecord, Environment, Provider
-from omnikrux.kube.tokens import CloudClusterUnavailable
+from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable
 from omnikrux.security.secrets import SecretBox
 
 Source = Literal["file", "upload", "cloud"]
 SOURCE_FILE: Source = "file"
 SOURCE_UPLOAD: Source = "upload"
 SOURCE_CLOUD: Source = "cloud"
+
+
+def _names_files(config: dict) -> bool:
+    """An upload stored before uploads were refused file paths may still name a hub file."""
+    users = [(entry or {}).get("user") or {} for entry in config.get("users") or []]
+    clusters = [(entry or {}).get("cluster") or {} for entry in config.get("clusters") or []]
+    return any(key in user for user in users for key in (*USER_FILES, "auth-provider")) or any(
+        key in cluster for cluster in clusters for key in CLUSTER_FILES
+    )
+
+
 _ENV_ORDER = {Environment.PRODUCTION: 0, Environment.DEVELOPMENT: 1, Environment.UNKNOWN: 2}
 
 log = logging.getLogger(__name__)
@@ -333,6 +349,11 @@ class ClusterRegistry:
                     )
                 except (KeyError, IndexError, TypeError, InvalidClusterEndpoint):
                     raise CloudClusterUnavailable(CLOUD_CLUSTER_ENDPOINT_INVALID) from None
+            if row.source == SOURCE_UPLOAD and _names_files(config):
+                raise ClusterUnavailable(
+                    "OmniKrux won't use this cluster: its kubeconfig names local files. "
+                    "Remove it and add it again with the contents in the -data fields."
+                )
             return config
 
 

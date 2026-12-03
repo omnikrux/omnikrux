@@ -2,6 +2,7 @@
 miss a need, and lending short-lived sign-ins to apps (contract section 2)."""
 
 import asyncio
+import contextlib
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -174,6 +175,7 @@ class AccountService:
             title = TITLES[account.provider]
             current = await self.store.get(account.id)
             if current is None:
+                self.drop(account.id)
                 raise LendError(404, "account_not_found", "This account isn't connected any more.")
             expired = LendError(
                 409,
@@ -216,6 +218,11 @@ class AccountService:
             if tokens.refresh_token and tokens.refresh_token != secret["refresh_token"]:
                 await self.store.save_refresh_token(account.id, tokens.refresh_token)
             if current.state != "connected":
-                await self.store.set_state(account.id, "connected")
+                with contextlib.suppress(KeyError):
+                    await self.store.set_state(account.id, "connected")
+            # Removed while the refresh ran: caching now would bring back what drop() cleared.
+            if await self.store.get(account.id) is None:
+                self.drop(account.id)
+                raise LendError(404, "account_not_found", "This account isn't connected any more.")
             self._tokens[account.id] = tokens
             return tokens

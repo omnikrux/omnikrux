@@ -14,13 +14,13 @@ const DEFERRED = [
 
 /**
  * A fake build: the hub (entry + one shared module + React + a lazy chunk), the Kubernetes bundle
- * (its entry imports the shared module and React through the import map) and the Monitoring bundle.
+ * (its entry imports the shared module and React through the import map) and the Monitoring, Email and Calendar bundles.
  */
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "omnikrux-startup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "node_modules/.cache/omnikrux"), { recursive: true });
-  for (const build of ["hub", "kubernetes", "monitoring"]) mkdirSync(join(dir, "dist", build, "assets"), { recursive: true });
+  for (const build of ["hub", "kubernetes", "monitoring", "email", "calendar"]) mkdirSync(join(dir, "dist", build, "assets"), { recursive: true });
   const chunk = (file, over = {}) => ({ file, entry: false, imports: [], modules: [], ...over });
   const graphs = {
     hub: [
@@ -31,6 +31,8 @@ function fixture(t) {
     ],
     kubernetes: [chunk("entry.js", { entry: true, imports: ["@hub/x", "react"], modules: ["/src/apps/kubernetes/entry.tsx"] })],
     monitoring: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/monitoring/entry.tsx", "/src/monitoring/MonitoringApp.tsx"] })],
+    email: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/email/entry.tsx", "/src/email/EmailApp.tsx"] })],
+    calendar: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/calendar/entry.tsx", "/src/calendar/CalendarApp.tsx"] })],
   };
   const state = { graphs, preload: "/assets/shared-x.js" };
   const write = () => {
@@ -52,8 +54,8 @@ test("measures the hub's initial files plus the Kubernetes entry and what it imp
   const { run, size } = fixture(t);
   // index, shared-x (preloaded and imported), shared-react (only through the Kubernetes entry), kubernetes/entry.js: 4 files of 1 byte.
   assert.match(run(), /Initial JavaScript \(raw\/gzip\) 4 84/);
-  size("kubernetes", "entry.js", 540000);
-  fails(run, /540000/);
+  size("kubernetes", "entry.js", 545000);
+  fails(run, /is over 545000/);
 });
 
 test("a preload or import the build did not emit fails the check", t => {
@@ -92,4 +94,18 @@ test("a source module built into two bundles fails; a stateless package may repe
   run();
   graphs.kubernetes[0].modules.push("/src/features/shared/x.ts");
   fails(run, /\/src\/features\/shared\/x\.ts in hub and kubernetes/);
+});
+
+test("a build that wrote no graph fails with a clear message", t => {
+  const { run, dir } = fixture(t);
+  run();
+  rmSync(join(dir, "node_modules/.cache/omnikrux/startup-graph-email.json"));
+  assert.throws(() => execFileSync(process.execPath, [checker], { cwd: dir, encoding: "utf8", stdio: "pipe" }),
+    error => { assert.match(String(error.stderr), /Build email did not write its graph.*run the build first/); return true; });
+});
+
+test("an Email or Calendar module in the hub fails the check", t => {
+  const { run, graphs } = fixture(t);
+  graphs.hub[1].modules.push("/src/email/EmailApp.tsx");
+  fails(run, /app modules in the hub: \/src\/email\/EmailApp\.tsx/);
 });

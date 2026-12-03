@@ -318,3 +318,22 @@ async def test_app_shutdown_closes_the_catalog(fake_api, tmp_path):
     assert inflight.done() and app.state.catalog._inflight == {}
     with pytest.raises(KeyError):
         await waiter
+
+
+async def test_a_rediscovery_hands_back_the_crd_columns_it_read(fake_api, monkeypatch):
+    """CA-41: the catalog passes the last CRD columns, so unchanged schemas aren't read again."""
+    real = catalog_mod.discover
+    given = []
+
+    async def discover(api, **kwargs):
+        given.append(kwargs.get("crds"))
+        return await real(api, **kwargs)
+
+    monkeypatch.setattr(catalog_mod, "discover", discover)
+    catalog = catalog_for({"c1": fake_api})
+    await catalog.cluster("c1")
+    await catalog.cluster("c1", refresh=True)
+    assert given[0] is None and given[1] is not None
+    catalog.forget("c1")
+    await catalog.cluster("c1")
+    assert given[2] is None

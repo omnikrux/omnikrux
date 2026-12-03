@@ -62,6 +62,15 @@ it("an app that is not installed has no tab", async () => {
   await waitFor(() => expect(names()).toEqual(["General", "Accounts", "Kubernetes"]));
 });
 
+it("the address follows the tab shown when the asked-for app is not installed", async () => {
+  apps = [app("kubernetes")];
+  hub();
+  history.replaceState(null, "", "/#/settings/calendar");
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SettingsView kinds={KINDS.kinds} tab="calendar" /></QueryClientProvider>);
+  await waitFor(() => expect(names()).toEqual(["General", "Accounts", "Kubernetes"]));
+  await waitFor(() => expect(location.hash).toBe("#/settings"));
+});
+
 it("an open form with edits asks before a tab switch", async () => {
   hub(); view();
   await waitFor(() => expect(names()).toHaveLength(5));

@@ -9,7 +9,7 @@ import ssl
 
 import httpx
 
-from omnikrux import tlspin
+from omnikrux import blocked_hosts, tlspin
 
 CHECK_SECONDS = 10
 MICROSOFT_DOMAINS = ("outlook.com", "office365.com", "hotmail.com", "live.com")
@@ -62,11 +62,15 @@ def _connection_failed(exc: BaseException, host: str, port: int) -> CheckFailed:
         return CheckFailed(
             "unreachable", f"Couldn't find a server named {host}. Check the spelling."
         )
-    if isinstance(exc, ConnectionRefusedError):
-        return CheckFailed("unreachable", f"{host}:{port} refused the connection. Check the port.")
-    if isinstance(exc, TimeoutError):
-        return CheckFailed("unreachable", f"{host}:{port} did not answer in time.")
-    return CheckFailed("unreachable", f"Couldn't reach {host}:{port}.")
+    # One answer for a closed port, a timeout and anything else: the check is no port scanner.
+    return CheckFailed(
+        "unreachable", f"Couldn't connect to {host}:{port}. Check the address and the port."
+    )
+
+
+async def _allowed(host: str) -> None:
+    if await blocked_hosts.is_blocked(host):
+        raise CheckFailed("bad_server", blocked_hosts.REFUSED)
 
 
 def _imap(server: dict, username: str, password: str, pin: str | None = None) -> None:
@@ -143,15 +147,18 @@ def _smtp(server: dict, username: str, password: str, pin: str | None = None) ->
 
 
 async def check_imap(server: dict, username: str, password: str, pin: str | None = None) -> None:
+    await _allowed(server["host"])
     await asyncio.to_thread(_imap, server, username, password, pin)
 
 
 async def check_smtp(server: dict, username: str, password: str, pin: str | None = None) -> bool:
+    await _allowed(server["host"])
     return await asyncio.to_thread(_smtp, server, username, password, pin)
 
 
 async def fetch_fingerprint(protocol: str, server: dict) -> str:
     host, port = server["host"], server["port"]
+    await _allowed(host)
     try:
         return await asyncio.to_thread(
             tlspin.fetch, protocol, host, port, server["security"], CHECK_SECONDS
@@ -162,6 +169,7 @@ async def fetch_fingerprint(protocol: str, server: dict) -> str:
 
 async def check_caldav(http: httpx.AsyncClient, url: str, username: str, password: str) -> None:
     host = httpx.URL(url).host
+    await _allowed(host)
     try:
         answer = await http.request(
             "PROPFIND",

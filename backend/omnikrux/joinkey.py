@@ -1,11 +1,13 @@
-"""The join key: what the hub and the apps show each other on their internal routes.
+"""The join keys: what the hub and the apps show each other on their internal routes.
 
 Every internal request carries `X-OmniKrux-Join-Key`; a wrong or missing key answers 401 and is
-logged without the key."""
+logged without the key. Each app has its own key, so the hub knows which app is calling."""
 
 import hmac
 import logging
+from collections.abc import Mapping
 
+from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -15,11 +17,34 @@ log = logging.getLogger(__name__)
 NO_KEY = {"detail": {"code": "join_key", "message": "This needs OmniKrux's join key."}}
 
 
-def key_matches(scope: Scope, key: str) -> bool:
+CALLER = "omnikrux.app"  # the scope entry where the hub's gate puts the calling app's id
+
+
+def _sent(scope: Scope) -> bytes | None:
     for name, value in scope.get("headers", ()):
         if name == HEADER.encode():
-            return hmac.compare_digest(value, key.encode())
-    return False
+            return value
+    return None
+
+
+def key_matches(scope: Scope, key: str) -> bool:
+    sent = _sent(scope)
+    return sent is not None and hmac.compare_digest(sent, key.encode())
+
+
+def key_owner(scope: Scope, keys: Mapping[str, str]) -> str | None:
+    """The app whose key the request carries; every key is compared, so timing says nothing."""
+    sent = _sent(scope)
+    owner = None
+    for app_id, key in keys.items():
+        if sent is not None and hmac.compare_digest(sent, key.encode()):
+            owner = app_id
+    return owner
+
+
+def caller(conn: HTTPConnection) -> str:
+    """The app calling an internal route, from its key (set by `InternalGate`)."""
+    return conn.scope[CALLER]
 
 
 async def refuse(scope: Scope, receive: Receive, send: Send) -> None:
@@ -38,11 +63,12 @@ async def refuse(scope: Scope, receive: Receive, send: Send) -> None:
 
 class InternalGate:
     """The hub's gate: one process, two ports. The internal port answers only `/internal/*`,
-    and only with the join key; the public port never answers `/internal/*`."""
+    and only with an app's join key, which names the caller; the public port never answers
+    `/internal/*`."""
 
-    def __init__(self, app: ASGIApp, *, key: str, internal_port: int) -> None:
+    def __init__(self, app: ASGIApp, *, keys: Mapping[str, str], internal_port: int) -> None:
         self.app = app
-        self.key = key
+        self.keys = dict(keys)
         self.internal_port = internal_port
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -59,9 +85,12 @@ class InternalGate:
                 return
             await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
             return
-        if internal and not key_matches(scope, self.key):
-            await refuse(scope, receive, send)
-            return
+        if internal:
+            owner = key_owner(scope, self.keys)
+            if owner is None:
+                await refuse(scope, receive, send)
+                return
+            scope[CALLER] = owner
         await self.app(scope, receive, send)
 
 

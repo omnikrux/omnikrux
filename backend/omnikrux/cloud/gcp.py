@@ -202,6 +202,7 @@ class GcpAdcLogin(_GcpLogin):
         self._dir = dir
         self._credential = None
         self._principal: str | None = None
+        self._stamp: tuple[int, int] | None = None
 
     def default_project(self) -> str | None:
         try:
@@ -248,8 +249,17 @@ class GcpAdcLogin(_GcpLogin):
             raise CloudError(_BAD_ADC) from None
         return info
 
+    def _file_stamp(self) -> tuple[int, int] | None:
+        try:
+            stat = (self._dir / _ADC_FILE).stat()
+        except OSError:
+            return None
+        return stat.st_mtime_ns, stat.st_size
+
     def _load(self):
-        if self._credential is not None:
+        # Read the file again when it changed: the user may have signed in again on this machine.
+        stamp = self._file_stamp()
+        if self._credential is not None and stamp == self._stamp:
             return self._credential
         info = self._read_info()
         kind = info.get("type")
@@ -270,6 +280,7 @@ class GcpAdcLogin(_GcpLogin):
             raise CloudError(messages.WORKLOAD)
         self._principal = principal
         self._credential = credential
+        self._stamp = stamp
         return self._credential
 
 
@@ -421,21 +432,26 @@ class GcpAdapter:
                 raise CloudError(messages.gke_api_disabled(project), status=403) from None
             raise
         try:
-            clusters = [
-                _discovered(project, cluster) for cluster in _array(response.get("clusters", []))
-            ]
+            rows = _array(response.get("clusters", []))
             zones = _array(response.get("missingZones", []))
             if not all(isinstance(zone, str) and _LOCATION.fullmatch(zone) for zone in zones):
                 raise ValueError
         except (ValueError, TypeError):
             raise CloudError(_BAD_CLUSTERS) from None
-        return DiscoveryResult(
-            clusters,
+        result = DiscoveryResult(
+            [],
             [
                 messages.region_problem(zone, "Google Cloud didn't answer for this zone.")
                 for zone in zones
             ],
         )
+        for row in rows:
+            # One bad row (a cluster still being created) must not hide the others.
+            try:
+                result.clusters.append(_discovered(project, row))
+            except (ValueError, TypeError):
+                result.problems.append(messages.unreadable_cluster(_CLOUD, row))
+        return result
 
     async def verify(self, account: AccountConfig) -> AccountIdentity:
         project = self._project(account)

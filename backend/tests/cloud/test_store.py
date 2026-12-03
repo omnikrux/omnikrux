@@ -213,3 +213,20 @@ async def test_delete_account_removes_its_clusters_only(cloud_db):
 )
 def test_environment_from_tags(tags, name, provider, expected):
     assert environment_from_tags(tags, name, provider) == expected
+
+
+async def test_vanished_rows_are_pruned_after_30_days_unless_added(cloud_db):
+    store, registry, _ = cloud_db
+    owner = await account(store)
+    saved = await store.save_discovery(owner.id, [found("gone"), found("kept")], NOW)
+    info = await add(registry, owner, found("kept"))
+    await store.set_state([saved.new_ids[1]], "added", info.id)
+    await store.save_discovery(owner.id, [], NOW)
+
+    await store.save_discovery(owner.id, [], NOW + timedelta(days=30))
+    assert {row.cluster.resource_id for row in await store.discovered(owner.id)} == {
+        "gone",
+        "kept",
+    }
+    await store.save_discovery(owner.id, [], NOW + timedelta(days=31))
+    assert [row.cluster.resource_id for row in await store.discovered(owner.id)] == ["kept"]

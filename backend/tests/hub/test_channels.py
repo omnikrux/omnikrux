@@ -114,3 +114,25 @@ def test_unsaved_test(hub):
     )
     assert answer.json() == {"ok": False, "message": "The receiver answered 404."}
     assert hub.get("/api/hub/channels").json()["channels"][1:] == []
+
+
+def test_metadata_addresses_are_refused(hub, monkeypatch):
+    for body in (
+        {"kind": "webhook", "secrets": {"url": "https://169.254.169.254/latest/meta-data/"}},
+        {"kind": "teams", "secrets": {"webhook_url": "https://169.254.169.254/x"}},
+        {"kind": "ntfy", "settings": {"server": "https://[fe80::1]", "topic": "t"}},
+        {"kind": "webhook", "secrets": {"url": "https://[::ffff:169.254.169.254]/"}},
+    ):
+        answer = _add(hub, name="X", **body)
+        assert answer.status_code == 422, body
+        assert "metadata" in answer.json()["detail"]["message"]
+
+    async def metadata(host):
+        return ["169.254.169.254"]
+
+    monkeypatch.setattr("omnikrux.blocked_hosts._addresses", metadata)  # a name that points there
+    answer = hub.post(
+        "/api/hub/channels/test",
+        json={"kind": "webhook", "name": "W", "secrets": {"url": "https://rebind.example/h"}},
+    )
+    assert answer.json()["ok"] is False and "metadata" in answer.json()["message"]

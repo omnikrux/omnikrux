@@ -68,9 +68,10 @@ def run_chain() -> None:
     from omnikrux.db import Base  # the metadata the env.py imported its models into
 
     chain = Path(context.config.get_main_option("script_location") or "").resolve()
+    tables = {path.resolve(): table for path, table in _VERSION_TABLES.items()}
     options = {
         "target_metadata": Base.metadata,
-        "version_table": _VERSION_TABLES.get(chain, "alembic_version"),
+        "version_table": tables.get(chain, "alembic_version"),
     }
     connection = context.config.attributes.get("connection")
     if connection is not None:

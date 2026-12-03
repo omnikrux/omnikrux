@@ -145,6 +145,12 @@ def region_problem(region: str, message: str) -> str:
     return f"Couldn't list clusters in {region}: {message}"
 
 
+def unreadable_cluster(cloud: str, row: object) -> str:
+    name = row.get("name") if isinstance(row, dict) else None
+    which = f"cluster {name}" if isinstance(name, str) and name.strip() else "a cluster"
+    return f"Skipped {which}: {cloud} sent unreadable details for it. Try again in a minute."
+
+
 def missing_from_cloud(account: str) -> str:
     return (
         f"Not found in {account} any more: it may have been deleted. "

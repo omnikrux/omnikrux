@@ -262,7 +262,7 @@ export function PinnedKindsSection({ kinds }: { kinds: readonly KindInfo[] | und
         <input ref={input} role="combobox" aria-label="Add a kind" placeholder="Add a kind…" autoComplete="off"
           aria-expanded={open} aria-controls={`${id}-options`} aria-autocomplete="list"
           aria-activedescendant={open && at >= 0 ? `${id}-option-${at}` : undefined}
-          value={query} disabled={pinned.length >= 40} onFocus={() => setOpen(true)}
+          value={query} disabled={pinned.length >= 40} aria-describedby={pinned.length >= 40 ? `${id}-limit` : undefined} onFocus={() => setOpen(true)}
           onChange={e => { setQuery(e.target.value); setActive(0); setOpen(true); }}
           onKeyDown={e => {
             if (e.key === "Escape") { e.stopPropagation(); setOpen(false); }
@@ -272,6 +272,7 @@ export function PinnedKindsSection({ kinds }: { kinds: readonly KindInfo[] | und
             }
             if (e.key === "Enter" && open && at >= 0) { e.preventDefault(); add(options[at].key); }
           }}/>
+        {pinned.length >= 40 && <p id={`${id}-limit`} className={s.hidden}>Limit of 40 pins reached, remove one to add another.</p>}
         {open && <div id={`${id}-options`} role="listbox" aria-label="Add a kind" className={s.options}>
           {options.length === 0 ? <p>No kind matches</p> : options.map((k, i) => <div key={k.key} id={`${id}-option-${i}`}
             role="option" aria-selected={i === at} onMouseDown={e => e.preventDefault()} onClick={() => add(k.key)}>{kindTitle(k)}{options.some(o => o !== k && kindTitle(o) === kindTitle(k)) && <small> {k.key}</small>}</div>)}

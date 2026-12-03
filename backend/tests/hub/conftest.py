@@ -14,8 +14,9 @@ from fastapi.testclient import TestClient
 from omnikrux.config import Settings
 from omnikrux.hub.main import create_app
 from omnikrux.joinkey import HEADER
+from tests.hub.split import HUB_KEYS, KEYS
 
-KEY = "k" * 40
+DEFAULT = object()
 INTERNAL = "http://hub:8081"
 MS_TOKEN = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
 GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
@@ -43,7 +44,11 @@ class FakeOutside:
 class HubClient(TestClient):
     outside: FakeOutside
 
-    def internal(self, method: str, path: str, *, key: str | None = KEY, **options):
+    def internal(
+        self, method: str, path: str, *, app: str = "email", key: object = DEFAULT, **options
+    ):
+        """A call from `app` with its own join key (or `key`: None sends none)."""
+        key = KEYS[app] if key is DEFAULT else key
         headers = {HEADER: key} if key else {}
         return self.request(method, INTERNAL + path, headers=headers, **options)
 
@@ -53,7 +58,9 @@ class HubClient(TestClient):
 
     def register(self, app_id: str, needs: list[str] | None = None) -> None:
         extra = {"needs": needs} if needs is not None else {}
-        answer = self.internal("POST", "/internal/apps/heartbeat", json=beat(app_id, **extra))
+        answer = self.internal(
+            "POST", "/internal/apps/heartbeat", app=app_id, json=beat(app_id, **extra)
+        )
         assert answer.status_code == 200, answer.text
 
 
@@ -97,7 +104,7 @@ def token_answer(
 
 @pytest.fixture
 def hub(tmp_path):
-    settings = Settings(data_dir=tmp_path, kubeconfig="", in_container=False, join_key=KEY)
+    settings = Settings(data_dir=tmp_path, kubeconfig="", in_container=False, **HUB_KEYS)
     outside = FakeOutside()
     client = httpx.AsyncClient(transport=httpx.MockTransport(outside.handle))
     with HubClient(create_app(settings, internal_port=8081, outside_http=client)) as test_client:

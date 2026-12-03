@@ -28,23 +28,25 @@ Everything works from the keyboard: `Ctrl K` opens commands, `:` jumps to a kind
 
 You need Docker with Compose and a kubeconfig (usually `~/.kube/config`).
 
-**1. Get the code and make a join key**
+**1. Get the code and make the join keys**
 
-The key is a shared secret the hub and the apps use between themselves. It stays in a `.env` file next to `docker-compose.yml`.
+Each app has its own join key, a secret it shares only with the hub, so the hub knows which app is calling. The keys stay in a `.env` file next to `docker-compose.yml`.
 
 Linux and macOS:
 
 ```bash
 git clone https://github.com/omnikrux/omnikrux.git && cd omnikrux
-echo OMNIKRUX_JOIN_KEY=$(openssl rand -hex 32) > .env
+for app in KUBERNETES MONITORING EMAIL CALENDAR; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
 ```
 
 Windows PowerShell:
 
 ```powershell
 git clone https://github.com/omnikrux/omnikrux.git; cd omnikrux
-"OMNIKRUX_JOIN_KEY=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" | Out-File -Encoding ascii .env
+"KUBERNETES","MONITORING","EMAIL","CALENDAR" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
 ```
+
+Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace it with these four lines. The hub stops with this hint until you do.
 
 **2. Build and start it**
 

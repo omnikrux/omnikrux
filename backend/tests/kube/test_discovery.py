@@ -199,3 +199,55 @@ async def test_crd_items_that_are_not_a_list_keep_generic_columns(api, monkeypat
     discovery = await discover(api)
     assert discovery.printer_columns == {}
     assert ("example.omnikrux.dev", "widgets") in by_key(discovery)
+
+
+async def test_crd_schemas_are_read_again_only_when_a_crd_changed(api, monkeypatch):
+    """CA-41: later discoveries read only the CRDs' metadata unless one of them changed."""
+    from omnikrux.kube import discovery as discovery_mod
+
+    real = discovery_mod._get
+    calls = []
+    bump = {"rv": None}
+
+    async def get(api, path, timeout=30, *, cloud=False, accept="application/json"):
+        body = await real(api, path, timeout, cloud=cloud)
+        if path != discovery_mod.CRDS_PATH:
+            return body
+        if bump["rv"]:
+            body["items"][0]["metadata"]["resourceVersion"] = bump["rv"]
+        metadata_only = "PartialObjectMetadataList" in accept
+        calls.append("metadata" if metadata_only else "full")
+        if metadata_only:  # what a real API server answers: no spec, no schema
+            body["items"] = [{"metadata": crd["metadata"]} for crd in body["items"]]
+        return body
+
+    monkeypatch.setattr(discovery_mod, "_get", get)
+    first = await discover(api)
+    assert calls == ["full"]
+    second = await discover(api, crds=first.crds)
+    assert calls == ["full", "metadata"]
+    assert second.printer_columns == first.printer_columns != {}
+    bump["rv"] = "99999"
+    third = await discover(api, crds=second.crds)
+    assert calls == ["full", "metadata", "metadata", "full"]
+    assert third.printer_columns == first.printer_columns
+
+
+async def test_a_large_api_answer_is_parsed_off_the_event_loop(api, monkeypatch):
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from omnikrux.kube import discovery as discovery_mod
+
+    threads = []
+    real_loads = discovery_mod.json.loads
+
+    def loads(body):
+        threads.append(threading.current_thread() is threading.main_thread())
+        return real_loads(body)
+
+    monkeypatch.setattr(discovery_mod, "BIG_BODY_BYTES", 0)
+    monkeypatch.setattr(discovery_mod, "json", SimpleNamespace(loads=loads))
+    await asyncio.wait_for(discover(api), 30)
+    assert threads and not any(threads)

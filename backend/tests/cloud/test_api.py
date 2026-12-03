@@ -653,3 +653,30 @@ async def test_failed_access_releases_credentials_recreated_after_account_remova
     assert result.status_code == 200 and result.json()["added"] == []
     assert not cached
     assert [row["action"] for row in await _audit_rows(state)] == ["cloud_account_remove"]
+
+
+async def test_add_runs_slow_provider_lookups_concurrently_and_keeps_order(cloud_http):
+    client, state, fakes = cloud_http
+    names = [f"cluster-{index}" for index in range(20)]
+    _, ids = await _seed_clusters(state, *(replace(found(name), name=name) for name in names))
+    in_flight = peak = 0
+
+    async def slow_access(_config, _found):
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        try:
+            await asyncio.sleep(0.05)
+            return ClusterAccess(PRIVATE_SERVER, None)
+        finally:
+            in_flight -= 1
+
+    fakes["azure"].access.side_effect = slow_access
+    response = await client.post("/api/cloud/discovered/add", json={"ids": ids})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["failed"] == []
+    assert [cluster["name"] for cluster in body["added"]] == names
+    assert {row["state"] for row in (await client.get("/api/cloud/discovered")).json()} == {"added"}
+    assert 2 <= peak <= 5

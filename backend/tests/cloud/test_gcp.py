@@ -426,7 +426,6 @@ async def test_gke_omitted_repeated_fields_are_empty(adapter, cli_account, cli_f
     [
         {"clusters": None},
         {"clusters": {"secret": "upstream detail"}},
-        {"clusters": [None]},
         {"missingZones": "upstream detail"},
         {"missingZones": [None]},
     ],
@@ -671,3 +670,36 @@ async def test_missing_node_pool_list_is_unknown(adapter, cli_account, cli_folde
     gcp_cloud.gcp.projects[PROJECT][0].pop("nodePools", None)
     (found,) = (await adapter.discover(cli_account)).clusters
     assert found.node_pools is None
+
+
+async def test_adc_file_rewritten_after_login_is_read_again(cli_folder, gcp_cloud, adc):
+    login = GcpAdcLogin(cli_folder, gcp_cloud.endpoints())
+    await login.token()
+    other = "other-user@example.test"
+    # The user signs in again as someone else and the old refresh token is revoked.
+    del gcp_cloud.gcp.refresh_tokens[REFRESH_TOKEN]
+    gcp_cloud.gcp.refresh_tokens["synthetic-new-refresh-token"] = other
+    write_gcloud_login(
+        cli_folder,
+        adc={**adc, "account": other, "refresh_token": "synthetic-new-refresh-token"},
+        project=PROJECT,
+    )
+
+    await login.token()
+
+    assert gcp_cloud.requests[-1].body["refresh_token"] == "synthetic-new-refresh-token"
+    assert login.account() == other
+
+
+async def test_one_malformed_cluster_is_skipped_with_a_problem(
+    adapter, cli_account, cli_folder, gcp_cloud
+):
+    gcp_cloud.gcp.add_gke(PROJECT, "good", server=KUBE_SERVER)
+    gcp_cloud.gcp.add_gke(PROJECT, "creating", server=KUBE_SERVER)
+    del gcp_cloud.gcp.projects[PROJECT][1]["location"]
+
+    result = await adapter.discover(cli_account)
+
+    assert [cluster.name for cluster in result.clusters] == ["good"]
+    problem = "Skipped cluster creating: Google Cloud sent unreadable details for it."
+    assert result.problems == [f"{problem} Try again in a minute."]

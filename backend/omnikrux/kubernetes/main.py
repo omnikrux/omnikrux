@@ -192,6 +192,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
                 forwards.stop_cluster(cluster_id),
                 streams.stop_cluster(cluster_id),
                 jobs.stop_cluster(cluster_id),
+                metrics.forget(cluster_id),
             )
 
         hub = WatchHub(clusters, source_for, on_forget=on_forget)

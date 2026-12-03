@@ -71,10 +71,10 @@ def test_internal_public_address(hub):
 
 def test_heartbeat_keeps_needs(hub):
     hub.register("calendar", ["calendar"])
-    hub.register("old")
+    hub.register("kubernetes")  # an app that asks nothing of accounts
     directory = hub.app.state.directory
     assert directory.get("calendar").needs == ("calendar",)
-    assert directory.get("old").needs == ()
+    assert directory.get("kubernetes").needs == ()
     assert hub.get("/api/hub/apps").json()["hub"]["version"] == "0.2.0"
     bad = hub.internal("POST", "/internal/apps/heartbeat", json=beat("x", needs=["mail.delete"]))
     assert bad.status_code == 422
