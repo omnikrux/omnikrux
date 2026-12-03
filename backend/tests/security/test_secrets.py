@@ -41,3 +41,24 @@ def test_write_private_never_replaces_a_file(tmp_path):
     with pytest.raises(FileExistsError):
         write_private(tmp_path / "k", b"new")
     assert (tmp_path / "k").read_bytes() == b"old"
+
+
+def test_the_key_file_is_created_private_even_where_chmod_fails(tmp_path, monkeypatch, caplog):
+    """SA-22: the file is born 0o600; a volume that refuses chmod only costs a warning."""
+    modes = []
+    real_open = os.open
+
+    def recording_open(path, flags, mode=0o777):
+        modes.append(mode)
+        return real_open(path, flags, mode)
+
+    def refuse(*args, **kwargs):
+        raise PermissionError("not supported")
+
+    monkeypatch.setattr(os, "open", recording_open)
+    monkeypatch.setattr(os, "chmod", refuse)
+    with caplog.at_level("WARNING"):
+        SecretBox.from_settings(Settings(data_dir=tmp_path))
+    assert modes == [0o600]
+    assert (tmp_path / "secret.key").read_bytes()
+    assert "secret.key readable by its owner only" in caplog.text
