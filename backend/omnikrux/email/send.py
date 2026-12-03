@@ -56,7 +56,7 @@ async def send_draft(state, account_id: str, draft_id: str, *, actor: str) -> bo
         # an SMTP send leaves no copy behind; Microsoft and Google keep their own
         try:
             await state.sync.use(account_id, lambda p: p.save_sent(message))
-        except (ProviderError, AccountProblem):
+        except Exception:  # noqa: BLE001 (the mail is already out; nothing here may fail the send)
             kept = False
             log.warning("The mail went out but could not be filed in Sent")
     try:

@@ -785,8 +785,11 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
     await audit.finish(request, record, True)
     in_calendar = False
     if body.answer == "decline" and invite["uid"] in await added_uids(state):
-        # declining an event Email added takes it back out of Calendar
-        await invites.calendar_call(state.hub, "POST", "invites/cancel", {"uid": invite["uid"]})
+        # declining an event Email added takes it back out of Calendar; if that fails it stays ours
+        outcome, _ = await invites.calendar_call(
+            state.hub, "POST", "invites/cancel", {"uid": invite["uid"]}
+        )
+        in_calendar = outcome not in ("ok", "gone")
     calendar = await invites.add_to_calendar(
         state.hub,
         account["provider"],
