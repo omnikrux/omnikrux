@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.hub.accounts.oauth import TokenSet
@@ -114,31 +115,39 @@ class AccountStore:
         server: dict | None = None,
         merge_secret: bool = False,
     ) -> Account:
-        """The same provider and address is one account: it is updated, never duplicated."""
-        async with self._sessionmaker() as session:
-            row = await self._row(session, provider, address)
-            if row is None:
-                row = AccountRecord(
-                    id=f"acc_{secrets.token_hex(6)}",
-                    provider=provider,
-                    address=address,
-                    name=name or address,
-                    used_by=[],
-                    needs=[],
-                    created_at=datetime.now(UTC),
-                )
-                session.add(row)
-            elif merge_secret:
-                secret = json.loads(self._box.decrypt(row.secret_enc)) | secret
-            row.needs = ordered([*row.needs, *needs])
-            row.secret_enc = self._seal(secret)
-            row.state, row.last_error = "connected", None
-            if name:
-                row.name = name
-            if server is not None:
-                row.server = server
-            await session.commit()
-            return _account(row)
+        """The same provider and address is one account: it is updated, never duplicated. Its
+        needs are the latest grant's, so a sign-in that grants less takes the rest away."""
+        for attempt in range(2):
+            async with self._sessionmaker() as session:
+                row = await self._row(session, provider, address)
+                if row is None:
+                    row = AccountRecord(
+                        id=f"acc_{secrets.token_hex(6)}",
+                        provider=provider,
+                        address=address,
+                        name=name or address,
+                        used_by=[],
+                        needs=[],
+                        created_at=datetime.now(UTC),
+                    )
+                    session.add(row)
+                elif merge_secret:
+                    secret = json.loads(self._box.decrypt(row.secret_enc)) | secret
+                row.needs = ordered(needs)
+                row.secret_enc = self._seal(secret)
+                row.state, row.last_error = "connected", None
+                if name:
+                    row.name = name
+                if server is not None:
+                    row.server = server
+                try:
+                    await session.commit()
+                except IntegrityError:
+                    if attempt:
+                        raise
+                    continue  # another sign-in saved this address first: update its row
+                return _account(row)
+        raise AssertionError("unreachable")
 
     async def upsert_oauth(
         self, provider: str, address: str, needs: list[str], tokens: TokenSet
