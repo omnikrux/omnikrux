@@ -152,6 +152,11 @@ async def test_snoozed_folder_and_drafts(imap):
     )
     assert list(imap.boxes["Drafts"].msgs) == [int(second.split("|")[1])]
     assert b"v2" in await imap.provider.draft(second)
+    with pytest.raises(ProviderError):  # a draft save never deletes a mail outside Drafts
+        await imap.provider.save_draft(
+            email.message_from_bytes(mail("v3"), policy=email.policy.default), "INBOX|1"
+        )
+    assert list(imap.boxes["Drafts"].msgs) == [int(second.split("|")[1])]
 
 
 async def test_login_and_connection_errors(imap):
@@ -263,3 +268,67 @@ async def test_busy_words_count_as_busy_even_for_a_new_password():
     assert AuthError("NO", "[UNAVAILABLE] Server busy, try again later").busy
     assert AuthError("BYE", "* BYE Too many connections").busy
     assert not AuthError("NO", "[AUTHENTICATIONFAILED] LOGIN Invalid credentials").busy
+
+
+def day_mail(subject, hour, **extra):
+    return mail(subject, when=datetime(2026, 12, 2, hour, 0, tzinfo=UTC), **extra)
+
+
+async def test_uid_sets_use_ranges_and_short_pieces():
+    from omnikrux.email.providers.imapclient import uid_set, uid_sets
+
+    assert uid_set([5, 1, 2, 3, 9, 10, 3]) == "1:3,5,9:10"
+    assert uid_sets(list(range(1, 20001))) == ["1:20000"]
+    pieces = uid_sets(list(range(2, 40000, 2)))
+    assert len(pieces) > 1 and max(map(len, pieces)) <= 2000
+    assert ",".join(pieces) == uid_set(list(range(2, 40000, 2)))
+
+
+async def test_older_returns_earlier_mail_of_the_cutoff_day(imap):
+    for hour in (9, 11, 14):
+        imap.add(raw=day_mail(f"At {hour}", hour))
+    inbox = (await folders(imap))["INBOX"]
+    got = await imap.provider.older(inbox, datetime(2026, 12, 2, 13, 0, tzinfo=UTC))
+    assert [h.subject for h in got] == ["At 9", "At 11"]
+
+
+async def test_has_attachment_looks_past_the_newest_hundred(imap):
+    imap.add(raw=mail("Has file", attach=True))
+    for n in range(150):
+        imap.add(raw=mail(f"Plain {n}"))
+    hits = await imap.provider.search(Query(has_attachment=True))
+    assert [h.subject for h in hits] == ["Has file"]
+
+
+async def test_move_without_copyuid_finds_the_mail_in_the_target(imap):
+    imap.caps.discard("UIDPLUS")
+    imap.copyuid = False
+    uid = imap.add(raw=mail("Moving", msgid="<m1@example.com>"))
+    found = await folders(imap)
+    new = await imap.provider.move([f"INBOX|{uid}"], found["Sent"])
+    assert new == [f"Sent|{next(iter(imap.boxes['Sent'].msgs))}"]
+    assert not imap.boxes["INBOX"].msgs
+
+
+async def test_move_with_uidplus_but_no_copyuid_finds_the_copy_by_message_id(imap):
+    imap.copyuid = False
+    uid = imap.add(raw=mail("Moving", msgid="<m2@example.com>"))
+    found = await folders(imap)
+    new = await imap.provider.move([f"INBOX|{uid}"], found["Sent"])
+    assert len(new) == 1 and new[0].startswith("Sent|")
+    assert not imap.boxes["INBOX"].msgs and len(imap.boxes["Sent"].msgs) == 1
+
+
+async def test_a_big_backlog_is_read_in_steps_and_the_cursor_moves_each_time(imap):
+    inbox = (await folders(imap))["INBOX"]
+    first = await imap.provider.changes(inbox, None)
+    for _ in range(1200):
+        imap.add()
+    seen, cursor, steps = 0, first.cursor, 0
+    while True:
+        step = await imap.provider.changes(inbox, cursor)
+        seen += len(step.upserts)
+        cursor, steps = step.cursor, steps + 1
+        if not step.more:
+            break
+    assert seen == 1200 and steps == 3

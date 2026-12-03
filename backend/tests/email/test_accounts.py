@@ -85,3 +85,11 @@ async def test_notify_sends_no_content(accounts, fake_hub):
 async def test_notify_swallows_failure(accounts, fake_hub):
     fake_hub.down = True
     await accounts.notify("x", link=None, when=datetime.now(UTC))
+
+
+async def test_forgetting_an_account_drops_its_locks(accounts, fake_hub):
+    fake_hub.credentials["acc_1"] = password_creds()
+    await accounts.creds("acc_1", "mail.read")
+    assert accounts._locks
+    accounts.drop("acc_1")
+    assert not accounts._locks

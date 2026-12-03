@@ -1,14 +1,22 @@
 import { useEffect, useState } from "react";
-import { api, EmailError, type MailAccount, type Template } from "./api";
+import { api, words, type MailAccount, type Template } from "./api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import s from "./EmailApp.module.css";
-
-const words = (e: unknown) => (e instanceof EmailError ? e.message : "That did not work. Try again.");
 
 function SignatureEditor({ account }: { account: MailAccount }) {
   const [text, setText] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  useEffect(() => { void api.signature(account.id).then((r) => setText(r.text), () => setText("")); }, [account.id]);
+  const [failed, setFailed] = useState(false);
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setFailed(false); setText(null);
+    void api.signature(account.id).then((r) => { if (live) setText(r.text); }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [account.id, again]);
+  if (failed) {
+    return <p className={s.dim} role="alert">Could not load the signature for {account.address}. <button type="button" className={s.link} onClick={() => setAgain(again + 1)}>Try again</button></p>;
+  }
   if (text === null) {
     return <p className={s.dim}>Loading…</p>;
   }
@@ -17,7 +25,7 @@ function SignatureEditor({ account }: { account: MailAccount }) {
       <label htmlFor={`sig-${account.id}`}>Signature for {account.address}</label>
       <textarea id={`sig-${account.id}`} value={text} maxLength={2000} onChange={(e) => { setText(e.target.value); setNote(""); }} />
       <span className={s.row}>
-        <button type="button" className={s.ghost} aria-label={`Save signature for ${account.address}`} onClick={() => api.setSignature(account.id, text).then(() => setNote("Saved"), (e) => setNote(words(e)))}>Save signature</button>
+        <button type="button" className={s.ghost} aria-label={`Save signature for ${account.address}`} onClick={() => api.setSignature(account.id, text).then(() => setNote("Saved"), (e) => setNote(words(e, "That did not work. Try again.")))}>Save signature</button>
         <span className={s.dim} role="status">{note}</span>
       </span>
     </div>

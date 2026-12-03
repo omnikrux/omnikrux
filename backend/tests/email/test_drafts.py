@@ -1,0 +1,84 @@
+import asyncio
+
+import pytest
+
+from omnikrux.email.providers import Endpoints
+from omnikrux.email.providers.graph import GraphProvider
+from omnikrux.email.router import read_upload
+from tests.email.fakegraph import FakeGraph
+from tests.email.fakehub import account, oauth_creds
+from tests.email.test_send import ADDRESS, draft
+
+
+@pytest.fixture
+async def graph_app(start_email, fake_hub):
+    async with (
+        FakeGraph().serving() as graph,
+        start_email(endpoints=Endpoints(graph=graph.url)) as client,
+    ):
+        fake_hub.accounts.append(account("acc_1", "microsoft", ADDRESS))
+        fake_hub.credentials["acc_1"] = oauth_creds("microsoft", ADDRESS)
+        client.graph = graph
+        yield client
+
+
+def drafts(client):
+    return [m for m in client.graph.messages.values() if m["_folder"] == "f-drafts"]
+
+
+async def test_a_failed_delete_of_the_old_draft_still_answers_with_the_new_one(
+    graph_app, monkeypatch
+):
+    did = await draft(graph_app)
+
+    async def broken(self, draft_id):
+        from omnikrux.email.providers import ProviderError
+
+        raise ProviderError("unreachable")
+
+    monkeypatch.setattr(GraphProvider, "delete_draft", broken)
+    answer = await graph_app.post(
+        "/api/email/drafts", data={"account_id": "acc_1", "draft_id": did, "body": "More"}
+    )
+    assert answer.status_code == 200 and answer.json()["draft_id"] != did
+
+
+async def test_replacing_a_message_that_is_not_a_draft_is_refused(graph_app):
+    mid = graph_app.graph.add("inbox")
+    answer = await graph_app.post(
+        "/api/email/drafts", data={"account_id": "acc_1", "draft_id": mid, "body": "x"}
+    )
+    assert answer.status_code == 404
+    assert answer.json()["detail"]["message"] == "That draft does not exist."
+    assert mid in graph_app.graph.messages and not drafts(graph_app)
+
+
+async def test_overlapping_saves_of_one_draft_leave_one_copy(graph_app):
+    did = await draft(graph_app)
+    graph_app.graph.delay = 0.05
+
+    async def save(text):
+        return await graph_app.post(
+            "/api/email/drafts", data={"account_id": "acc_1", "draft_id": did, "body": text}
+        )
+
+    first, second = await asyncio.gather(save("one"), save("two"))
+    # the second save names a draft the first already replaced: refused, never duplicated
+    assert sorted([first.status_code, second.status_code]) == [200, 404]
+    assert len(drafts(graph_app)) == 1
+
+
+async def test_an_upload_over_the_limit_is_refused_without_reading_it_all():
+    class Spy:
+        def __init__(self):
+            self.total = 0
+
+        async def read(self, size):
+            self.total += size
+            return b"x" * size
+
+    spy = Spy()
+    with pytest.raises(Exception) as caught:
+        await read_upload(spy, 3 * 1024 * 1024)
+    assert caught.value.status_code == 413
+    assert spy.total == 4 * 1024 * 1024

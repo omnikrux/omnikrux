@@ -1,6 +1,7 @@
 import type { MailAccount } from "./api";
 import { isExpired } from "./AccountAlerts";
 import { updatedText } from "./AccountAlerts";
+import { useNow } from "../hooks/useNow";
 import s from "./EmailApp.module.css";
 
 export interface View { kind: "inbox" | "flagged" | "snoozed" | "scheduled" | "drafts" | "folder"; account?: string; folder?: string }
@@ -8,10 +9,11 @@ export interface View { kind: "inbox" | "flagged" | "snoozed" | "scheduled" | "d
 export const accountColour = (accounts: MailAccount[], id: string) => `okx-c${(Math.max(0, accounts.findIndex((a) => a.id === id)) % 5) + 1}`;
 export const sameView = (a: View, b: View) => a.kind === b.kind && a.account === b.account && a.folder === b.folder;
 
-export function FolderPane({ accounts, view, now, templates, onView, onCompose, onTemplates, onSettings }: {
-  accounts: MailAccount[]; view: View; now: Date; templates: number;
+export function FolderPane({ accounts, view, templates, onView, onCompose, onTemplates, onSettings }: {
+  accounts: MailAccount[]; view: View; templates: number;
   onView(v: View): void; onCompose(): void; onTemplates(): void; onSettings(): void;
 }) {
+  const now = useNow(1000);  // "Updated N s ago" ticks here only, so the list and the reader do not re-render each second
   const unread = accounts.reduce((n, a) => n + (a.folders.find((f) => f.role === "inbox")?.unread ?? 0), 0);
   const item = (label: string, v: View, count?: number) => (
     <button type="button" className={s.nav} aria-current={sameView(view, v) ? "page" : undefined} onClick={() => onView(v)}>

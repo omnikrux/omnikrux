@@ -29,3 +29,15 @@ it("a template shortcut without the slash is explained before anything is sent",
   expect((await screen.findByRole("alert")).textContent).toMatch(/starts with \//);
   expect(fetchMock.mock.calls.some(([, init]: unknown[]) => (init as RequestInit | undefined)?.method === "POST")).toBe(false);
 });
+
+it("a signature that could not be loaded is not editable and offers Try again", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/signatures/")) return { ok: false, status: 502, statusText: "Bad Gateway", json: async () => ({}) } as Response;
+    const body = url.endsWith("/templates") ? { templates: [] } : url.endsWith("/accounts") ? { accounts: [{ id: "a1", provider: "imap", address: "me@x.test", name: "me", state: "connected", needs: [], missing: [], folders: [], status: { phase: "done", updated_at: null, stale: false, problem: null } }] } : {};
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) } as Response;
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><EmailSettings /></QueryClientProvider>);
+  expect(await screen.findByText(/Could not load the signature/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Save signature/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});

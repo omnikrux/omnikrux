@@ -3,13 +3,14 @@
 import asyncio
 import email
 import email.policy
+import logging
 import math
 import re
 import time
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import getaddresses, make_msgid, parseaddr, parsedate_to_datetime
 from typing import Literal as Lit
@@ -23,10 +24,15 @@ from omnikrux.email.providers.imapclient import (
     Literal,
     quote,
     uid_set,
+    uid_sets,
 )
 
 FIRST_SYNC = 500
+BACKLOG = (
+    500  # new mail read in one step; the rest follows in the next steps, the cursor saved each time
+)
 CHUNK = 100
+ATTACHMENT_SCAN = 1000  # has:attachment looks at this many newest matches per folder
 FIELDS = "FROM TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO"
 FETCH = f"(UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({FIELDS})])"
 SPECIAL = {
@@ -60,6 +66,8 @@ CHECK_TIMEOUT = 5.0  # a dead connection must not hold a click for the full comm
 WATCH = 5.0
 BUSY_NAMES = {"yahoo": "Yahoo", "aol": "AOL"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+log = logging.getLogger(__name__)
 
 
 def split_id(message_id: str) -> tuple[str, int]:
@@ -359,27 +367,41 @@ class ImapProvider:
                 return Changes(headers, [], now, reset=cursor is not None)
             old_next = int(cursor.split(":")[1])
             fresh = [u for u in await self._search(conn, "UID", f"{old_next}:*") if u >= old_next]
+            more = len(fresh) > BACKLOG
+            if more:
+                fresh = fresh[:BACKLOG]
+                now = f"{validity}:{fresh[-1] + 1}"
             upserts = await self._headers(conn, folder.folder_id, fresh)
             removed: list[str] = []
             if known:
                 ids = {split_id(m)[1]: m for m in known}
-                answers, _ = await conn.run("UID", "FETCH", uid_set(sorted(ids)), "(UID FLAGS)")
                 seen: dict[int, tuple[bool, bool]] = {}
-                for item in fetch_items(answers):
-                    flags = {f.lower() for f in item.get("FLAGS") or []}
-                    seen[int(item["UID"])] = ("\\seen" not in flags, "\\flagged" in flags)
+                for piece in uid_sets(list(ids)):  # short commands: servers cap the line
+                    answers, _ = await conn.run("UID", "FETCH", piece, "(UID FLAGS)")
+                    for item in fetch_items(answers):
+                        flags = {f.lower() for f in item.get("FLAGS") or []}
+                        seen[int(item["UID"])] = ("\\seen" not in flags, "\\flagged" in flags)
                 removed = [m for u, m in ids.items() if u not in seen]
                 changed = [u for u, state in seen.items() if known[ids[u]] != state]
                 upserts += await self._headers(conn, folder.folder_id, changed)
-            return Changes(upserts, removed, now)
+            return Changes(upserts, removed, now, more=more)
 
     async def older(self, folder: Folder, before: datetime, limit: int = 200) -> list[Header]:
-        day = f"{before.day}-{MONTHS[before.month - 1]}-{before.year}"
+        # BEFORE compares the day only: ask up to the end of the cutoff's day, then cut exactly
+        end = before + timedelta(days=1)
+        day = f"{end.day}-{MONTHS[end.month - 1]}-{end.year}"
+        found: list[Header] = []
         async with self._locked() as conn:
             await self._select(conn, folder.folder_id)
-            uids = (await self._search(conn, "BEFORE", day))[-limit:]
-            headers = await self._headers(conn, folder.folder_id, uids)
-        return sorted((h for h in headers if h.sent_at < before), key=lambda h: h.sent_at)
+            uids = await self._search(conn, "BEFORE", day)
+            # newest first in chunks: mail later the same day must not crowd out the older ones
+            for _ in range(10):
+                if not uids or len(found) >= limit:
+                    break
+                chunk, uids = uids[-limit:], uids[:-limit]
+                headers = await self._headers(conn, folder.folder_id, chunk)
+                found += [h for h in headers if h.sent_at < before]
+        return sorted(found, key=lambda h: h.sent_at)
 
     async def raw(self, message_id: str) -> bytes:
         folder, uid = split_id(message_id)
@@ -413,10 +435,20 @@ class ImapProvider:
         async with self._locked() as conn:
             for folder in scope:
                 await self._select(conn, folder.folder_id)
-                uids = (await self._search(conn, *(criteria or ["ALL"])))[-limit:]
-                found += await self._headers(conn, folder.folder_id, uids)
-        if query.has_attachment:
-            found = [h for h in found if h.has_attachment]
+                uids = await self._search(conn, *(criteria or ["ALL"]))
+                if not query.has_attachment:
+                    found += await self._headers(conn, folder.folder_id, uids[-limit:])
+                    continue
+                # no server criterion for attachments: read the newest first, chunk by chunk
+                uids, hits = uids[-ATTACHMENT_SCAN:], 0
+                while uids and hits < limit:
+                    chunk, uids = uids[-CHUNK:], uids[:-CHUNK]
+                    more = [
+                        h
+                        for h in await self._headers(conn, folder.folder_id, chunk)
+                        if h.has_attachment
+                    ]
+                    found, hits = found + more, hits + len(more)
         return sorted(found, key=lambda h: h.sent_at, reverse=True)[:limit]
 
     async def set_flags(
@@ -451,6 +483,9 @@ class ImapProvider:
             for folder, uids in by_folder(ids).items():
                 await self._enter(conn, folder)
                 target = quote(to.folder_id)
+                # without UIDPLUS no COPYUID comes back: remember the Message-IDs to find the
+                # mail in the target afterwards
+                wanted = await self._message_ids(conn, uids)
                 if "MOVE" in conn.caps:
                     answers, note = await conn.run("UID", "MOVE", uid_set(uids), target)
                     text = note + " ".join(a.text for a in answers)
@@ -468,10 +503,29 @@ class ImapProvider:
                             )
                         }
                     )
+                for uid, message_id in wanted.items():
+                    if (folder, uid) not in new:
+                        await self._select(conn, to.folder_id)
+                        there = await self._search(conn, "HEADER", "Message-ID", quote(message_id))
+                        if there:
+                            new[(folder, uid)] = there[-1]
         moved = [f"{to.folder_id}|{new[(f, u)]}" for f, u in map(split_id, ids) if (f, u) in new]
         if ids and not moved:  # without COPYUID the new place is unknown and jobs could not find it
             raise ProviderError("rejected", "This server did not say where the mail went.")
         return moved
+
+    async def _message_ids(self, conn: ImapConnection, uids: list[int]) -> dict[int, str]:
+        out: dict[int, str] = {}
+        for piece in uid_sets(uids):
+            answers, _ = await conn.run(
+                "UID", "FETCH", piece, "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"
+            )
+            for item in fetch_items(answers):
+                raw = next((v for k, v in item.items() if k.startswith("BODY[HEADER")), b"")
+                found = first_id(email.message_from_bytes(raw or b"")["Message-ID"])
+                if found and "UID" in item:
+                    out[int(item["UID"])] = found
+        return out
 
     async def delete_forever(self, ids: list[str]) -> None:
         async with self._locked() as conn:
@@ -507,9 +561,14 @@ class ImapProvider:
 
     async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str:
         drafts = await self._role("drafts")
+        if replace_id:
+            await self._own_draft(replace_id)  # never delete another mail through a draft save
         uid = await self._append(drafts, "(\\Draft \\Seen)", message)
         if replace_id:
-            await self.delete_forever([replace_id])
+            try:
+                await self.delete_forever([replace_id])
+            except ProviderError:
+                log.warning("the old copy of a draft could not be removed")  # the new one is saved
         return f"{drafts.folder_id}|{uid}"
 
     async def save_sent(self, message: EmailMessage) -> tuple[str, Header | None]:

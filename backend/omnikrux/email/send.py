@@ -4,9 +4,7 @@ import logging
 from email.utils import getaddresses
 
 from omnikrux.email import audit
-from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.mail import parse
-from omnikrux.email.providers import ProviderError
 from omnikrux.mailsend import MailSendError, send_mail
 
 log = logging.getLogger(__name__)
@@ -16,9 +14,27 @@ class NoRecipient(Exception):
     pass
 
 
+class SendBusy(Exception):
+    """This draft is being sent by another call right now."""
+
+
+_sending: set[tuple[str, str]] = set()  # (account, draft) being sent: a second call is refused
+
+
 async def send_draft(
     state, account_id: str, draft_id: str, *, actor: str, thread_id: str | None = None
 ) -> bool:
+    key = (account_id, draft_id)
+    if key in _sending:
+        raise SendBusy
+    _sending.add(key)
+    try:
+        return await _send(state, account_id, draft_id, actor, thread_id)
+    finally:
+        _sending.discard(key)
+
+
+async def _send(state, account_id: str, draft_id: str, actor: str, thread_id) -> bool:
     """Sends the draft exactly as saved (the scheduler uses this too). Raises `NoRecipient`,
     `audit.AuditUnavailable`, `MailSendError`, `ProviderError` or `AccountProblem`; on any of
     them nothing went out and the draft is still on the provider. Returns False when the mail
@@ -53,7 +69,10 @@ async def send_draft(
     except BaseException as error:
         await audit.finish_state(state, record, False, getattr(error, "message", None))
         raise
-    await audit.finish_state(state, record, True)
+    try:
+        await audit.finish_state(state, record, True)
+    except Exception:  # noqa: BLE001 (the mail is out; nothing after it may fail the send)
+        log.warning("The mail went out but its audit record could not be closed")
     kept = True
     filed = None
     if send_creds["kind"] == "password":
@@ -69,7 +88,10 @@ async def send_draft(
         log.warning("The sent mail could not be shown before the next sync")
     try:
         await state.sync.use(account_id, lambda p: p.delete_draft(draft_id))
-    except (ProviderError, AccountProblem):
+    except Exception:  # noqa: BLE001 (a leftover draft is better than a second send)
         log.warning("The mail went out but its draft could not be removed")
-    state.sync.refresh(account_id)
+    try:
+        state.sync.refresh(account_id)
+    except Exception:  # noqa: BLE001
+        log.warning("The mail went out but the account could not be refreshed")
     return kept

@@ -31,6 +31,8 @@ SNOOZED = "Snoozed"
 HEADERS = ["From", "To", "Cc", "Subject", "Date", "Content-Type"]
 FIRST_PAGE = 100
 CONCURRENCY = 10
+BATCH_MODIFY = 1000  # Gmail's limit of messages in one batchModify
+HISTORY_PAGES = 20  # pages of history one pass reads before it saves its place
 ANSWERS = {"accept": "accepted", "tentative": "tentative", "decline": "declined"}
 
 
@@ -137,10 +139,11 @@ class GmailProvider:
         changed: set[str] = set()
         gone: set[str] = set()
         newest = cursor
-        while True:
+        more = False
+        for _ in range(HISTORY_PAGES):
             page = await self._call("GET", "/history", params=params)
-            newest = str(page.get("historyId", newest))
-            for record in page.get("history", []):
+            records = page.get("history", [])
+            for record in records:
                 for key in ("messagesAdded", "labelsAdded"):
                     for entry in record.get(key, []):
                         changed.add(entry["message"]["id"])
@@ -151,13 +154,18 @@ class GmailProvider:
                         gone.add(entry["message"]["id"])
                     else:
                         changed.add(entry["message"]["id"])
+            if records:
+                newest = str(records[-1]["id"])  # if the pages run out here, go on from this record
             token = page.get("nextPageToken")
-            if not token:
+            if not token:  # only the last page's id is the mailbox's current one
+                newest = str(page.get("historyId", newest))
                 break
             params = [p for p in params if p[0] != "pageToken"] + [("pageToken", token)]
+        else:
+            more = True
         upserts = await self._headers(sorted(changed - gone))
         missing = {i for i in changed - gone} - {h.message_id for h in upserts}
-        return Changes(upserts, sorted(gone | missing), newest)
+        return Changes(upserts, sorted(gone | missing), newest, more=more)
 
     async def older(self, folder: Folder, before: datetime, limit: int = 200) -> list[Header]:
         q = f"before:{int(before.timestamp())}"
@@ -185,12 +193,17 @@ class GmailProvider:
             parts.append(query.text)
         return await self._headers(await self._list(None, limit, " ".join(parts)))
 
-    async def _modify(self, message_id: str, add: list[str], remove: list[str]) -> None:
-        await self._call(
-            "POST",
-            f"/messages/{message_id}/modify",
-            json={"addLabelIds": add, "removeLabelIds": remove},
-        )
+    async def _modify(self, ids: list[str], add: list[str], remove: list[str]) -> None:
+        for start in range(0, len(ids), BATCH_MODIFY):
+            await self._call(
+                "POST",
+                "/messages/batchModify",
+                json={
+                    "ids": ids[start : start + BATCH_MODIFY],
+                    "addLabelIds": add,
+                    "removeLabelIds": remove,
+                },
+            )
 
     async def set_flags(
         self, ids: list[str], *, unread: bool | None = None, flagged: bool | None = None
@@ -199,20 +212,21 @@ class GmailProvider:
         for label, on in (("UNREAD", unread), ("STARRED", flagged)):
             if on is not None:
                 (add if on else remove).append(label)
-        for message_id in ids:
-            await self._modify(message_id, add, remove)
+        await self._modify(ids, add, remove)
 
     async def move(self, ids: list[str], to: Folder) -> list[str]:
-        for message_id in ids:
-            if to.role == "trash":
+        if to.role == "trash":
+            for message_id in ids:
                 await self._call("POST", f"/messages/{message_id}/trash")
-            elif to.role == "inbox":  # back from Snoozed
-                gone = [self._snoozed.folder_id] if self._snoozed else []
-                await self._modify(message_id, ["INBOX", "UNREAD"], gone)
-            elif to.folder_id == ALL_MAIL:  # archive
-                await self._modify(message_id, [], ["INBOX"])
-            else:
-                await self._modify(message_id, [to.folder_id], ["INBOX"])
+        elif to.role == "inbox":  # back from Snoozed: this provider may be new, so look it up
+            if self._snoozed is None:
+                self._snoozed = next((f for f in await self.folders() if f.role == "snoozed"), None)
+            gone = [self._snoozed.folder_id] if self._snoozed else []
+            await self._modify(ids, ["INBOX"], [*gone, "TRASH"])
+        elif to.folder_id == ALL_MAIL:  # archive
+            await self._modify(ids, [], ["INBOX"])
+        else:
+            await self._modify(ids, [to.folder_id], ["INBOX"])
         return list(ids)
 
     async def delete_forever(self, ids: list[str]) -> None:
@@ -233,8 +247,13 @@ class GmailProvider:
         # shortcut: reopening a draft from the Drafts view passes a message id, but Gmail wants a draft id; map them with drafts.list.
         raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
         body = {"message": {"raw": raw}}
-        if replace_id:
-            item = await self._call("PUT", f"/drafts/{replace_id}", json=body)
+        if replace_id:  # replaced in place: never two copies
+            try:
+                item = await self._call("PUT", f"/drafts/{replace_id}", json=body)
+            except ProviderError as exc:
+                if exc.code == "not_found":
+                    raise ProviderError("not_found", "That draft does not exist.") from None
+                raise
         else:
             item = await self._call("POST", "/drafts", json=body)
         return item["id"]

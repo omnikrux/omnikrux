@@ -8,6 +8,12 @@ export interface FakeState {
   calendar?: CalendarSaid | null;
   failNext?: { status: number; code: string; message: string };
   hold?: Promise<void>;  // actions wait for it, as a slow server would
+  more?: Conversation[];  // a second page of /conversations
+  holdThread?: Promise<void>; holdRead?: Promise<void>; holdList?: Promise<void>; holdSearch?: Promise<void>;  // those answers wait for it
+  sendFails?: boolean;  // POST /send is refused
+  down?: boolean;  // accounts and lists answer 502
+  sendResult?: "sent" | "gone" | "running"; discardResult?: "discarded" | "gone" | "running";
+  signals: { path: string; signal?: AbortSignal | null }[];
   calls: Call[]; draftCount: number;
 }
 
@@ -28,12 +34,12 @@ export const conversation = (n: number, over: Partial<Conversation> = {}): Conve
 });
 
 export const message = (id: string, over: Partial<MailMessage> = {}): MailMessage => ({
-  message_id: id, from_name: "Sender 1", from_addr: "s1@x.test", to: ["ops@northwind.example.com"], cc: [], sent_at: new Date().toISOString(),
+  message_id: id, from_name: "Sender 1", from_addr: "s1@x.test", to: ["ops@northwind.example.com"], cc: [], bcc: [], sent_at: new Date().toISOString(),
   html: null, text: "Hello there", blocked_images: 0, attachments: [], invite: null, error: null, ...over,
 });
 
 export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
-  const state: FakeState = { accounts: [account()], conversations: [conversation(1), conversation(2)], messages: [message("m1")], templates: [], jobs: [], calls: [], draftCount: 0, ...over };
+  const state: FakeState = { accounts: [account()], conversations: [conversation(1), conversation(2)], messages: [message("m1")], templates: [], jobs: [], calls: [], signals: [], draftCount: 0, ...over };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
@@ -41,22 +47,36 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
     const method = init?.method ?? "GET";
     const body = init?.body instanceof FormData ? Object.fromEntries(init.body.entries()) : init?.body ? JSON.parse(String(init.body)) : undefined;
     state.calls.push({ method, path: path + url.search, body });
+    state.signals.push({ path, signal: init?.signal });
+    if (state.down && method === "GET" && (path === "/accounts" || path === "/conversations")) return json({ detail: { code: "hub_unreachable", message: "The mail server did not answer." } }, 502);
+    if (state.holdThread && path.startsWith("/threads/")) await state.holdThread;
+    if (state.holdRead && path === "/threads-read") await state.holdRead;
+    if (state.holdList && path === "/conversations") await state.holdList;
+    if (state.holdSearch && path === "/search") await state.holdSearch;
     if (state.hold && path === "/messages/actions") await state.hold;
     if (state.failNext && method !== "GET") { const f = state.failNext; state.failNext = undefined; return json({ detail: { code: f.code, message: f.message } }, f.status); }
     if (path === "/accounts") return json({ accounts: state.accounts });
+    if (path === "/conversations" && state.more) return url.searchParams.get("before") ? json({ conversations: state.more, next: null }) : json({ conversations: state.conversations, next: "p2" });
     if (path === "/conversations") return json({ conversations: state.conversations, next: null });
     if (path === "/search") return json({ conversations: state.conversations.slice(0, 2), problems: [] });
     if (path === "/templates") return json({ templates: state.templates });
     if (path === "/scheduled" && method === "GET") return json({ jobs: state.jobs });
+    if (path.endsWith("/send-now")) return json({ result: state.sendResult ?? "sent" });
+    if (path.startsWith("/scheduled/")) return json({ result: state.discardResult ?? "discarded" });
     if (path === "/scheduled") return json({ id: 1 });
     if (path === "/threads-read") return json({ done: 1 });
     if (path.startsWith("/threads/")) return json({ subject: "Subject 1", messages: state.messages });
     if (path.startsWith("/signatures/")) return json({ text: "" });
     if (path === "/drafts") return json({ account_id: "acc_1", draft_id: `d${++state.draftCount}`, saved_at: new Date().toISOString() });
-    if (path === "/messages/actions") return json({ done: 1 });
+    if (path === "/messages/actions") {
+      const { message_ids, action } = body as { message_ids: string[]; action: string };
+      // a mail that left the folder is gone from the next answer, as on a real server
+      if (["archive", "move", "trash", "delete"].includes(action)) state.conversations = state.conversations.filter((c) => !c.message_ids.some((m) => message_ids.includes(m)));
+      return json({ done: 1 });
+    }
     if (path.startsWith("/invites/")) return json({ answer: (body as { answer: string }).answer, calendar: state.calendar ?? null });
     if (path === "/invites-remove") return json({ removed: true });
-    if (path === "/send") return new Response(null, { status: 204 });
+    if (path === "/send") return state.sendFails ? json({ detail: { code: "provider_unreachable", message: "The mail server did not answer." } }, 502) : new Response(null, { status: 204 });
     return json({ detail: { code: "not_found", message: `no fake for ${method} ${path}` } }, 404);
   }));
   return state;

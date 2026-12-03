@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, EmailError, type Draft, type MailAccount, type Template } from "./api";
+import { api, words, type Draft, type MailAccount, type Template } from "./api";
 import { Dialog } from "./Dialog";
 import { TemplatePicker } from "./TemplatePicker";
 import { WhenPicker } from "./WhenPicker";
@@ -9,6 +9,7 @@ import s from "./EmailApp.module.css";
 export interface ComposeInit {
   account_id: string; mode: Draft["mode"]; reply_to?: string; to?: string; cc?: string; subject?: string; body?: string;
   draft_id?: string; replyName?: string; thread_id?: string; bcc?: string; files?: File[];
+  note?: string;  // said above the text, for what a reopened draft cannot carry
 }
 /** A mail on its way out, shown at once in its conversation and in Sent. */
 export interface OutgoingMail { account_id: string; thread_id?: string; to: string; subject: string; text: string }
@@ -16,6 +17,9 @@ export type Outgoing = OutgoingMail & { id: number; at: string };
 // "/" then a template's shortcut or name, typed at the start of the text or after a space
 const SLASH = /(^|\s)\/([\p{L}\p{N}-]*)$/u;
 const AUTOSAVE_MS = 3000;
+// shortcut: the client sends its attachments again with every save, so with files attached the autosave
+// waits 30 s; upgrade when the backend can keep parts it already has
+const AUTOSAVE_FILES_MS = 30000;
 
 /** The writing box. The draft lives on the provider; every save replaces it. Send hands the sending
  * to `onSending` once the draft is saved, so the box closes while the provider sends. */
@@ -42,7 +46,9 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   const draft = useRef<string | undefined>(init.draft_id);
   const area = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<number | undefined>(undefined);
-  const dirty = useRef(false);
+  const edits = useRef(0);
+  const savedEdits = useRef(0);
+  const [saveFailed, setSaveFailed] = useState(false);
   const latest = useRef({ account, to, cc, bcc, subject, body, files });
   latest.current = { account, to, cc, bcc, subject, body, files };
   const chain = useRef<Promise<unknown>>(Promise.resolve());
@@ -52,8 +58,9 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
     window.clearTimeout(timer.current);
     const run = chain.current.catch(() => {}).then(async () => {
       const v = latest.current;
+      const at = edits.current;
       const out = await api.saveDraft({ ...v, account_id: v.account, mode: init.mode, reply_to: init.reply_to, draft_id: draft.current });
-      draft.current = out.draft_id; dirty.current = false;
+      draft.current = out.draft_id; savedEdits.current = at; setSaveFailed(false);
       setSaved(clock(new Date(out.saved_at)));
       return out.draft_id;
     });
@@ -61,13 +68,22 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
     return run;
   };
   const touch = () => {
-    dirty.current = true;
+    edits.current++;
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => { save().catch(() => {}); }, AUTOSAVE_MS);
+    timer.current = window.setTimeout(() => { save().catch(() => setSaveFailed(true)); }, latest.current.files.length ? AUTOSAVE_FILES_MS : AUTOSAVE_MS);
   };
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const words = (e: unknown) => (e instanceof EmailError ? e.message : "Something went wrong. Try again.");
+  // closing waits for the save and only closes when it worked, so a failed save never throws the text away
+  const close = async () => {
+    if (busy) return;
+    if (edits.current !== savedEdits.current) {
+      // keystrokes typed while a save was in flight need another round
+      try { while (edits.current !== savedEdits.current) await save(); }
+      catch (e) { setSaveFailed(true); setError(`Draft not saved: ${words(e, "Something went wrong.")} Try again, or copy your text first.`); return; }
+    }
+    onClose();
+  };
   // the box hands the mail over at once and the draft saves meanwhile; if that save fails, nothing
   // went out and `reopen` brings the box back with everything that was in it
   const send = () => {
@@ -77,7 +93,7 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
     onSending(save().then(
       (id) => api.send(v.account, id, init.thread_id).then(
         (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),
-        (e) => { throw new Error(`Not sent: ${words(e)} The mail is kept in Drafts.`); },
+        (e) => { throw Object.assign(new Error(`Not sent: ${words(e)} It is back in the box and kept in Drafts.`), { reopen: { ...reopen, draft_id: id } }); },
       ),
       (e) => { throw Object.assign(new Error(`Not sent: ${words(e)}`), { reopen }); },
     ), { account_id: v.account, thread_id: init.thread_id, to: v.to, subject: v.subject, text: v.body });
@@ -86,6 +102,7 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
     const filled = draft.current || [to, cc, bcc, subject, body].some((v) => v.trim()) || files.length > 0;
     if (filled && !window.confirm("Discard this draft?")) return;
     window.clearTimeout(timer.current);
+    await chain.current.catch(() => {});  // a running save would otherwise create the draft after the delete
     if (draft.current) await api.deleteDraft(account, draft.current).catch(() => {});
     onClose();
   };
@@ -120,8 +137,8 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   };
   const title = init.mode === "new" ? "New mail" : init.mode === "forward" ? "Forward" : init.mode === "reply_all" ? `Reply all to ${init.replyName ?? to}` : `Reply to ${init.replyName ?? to}`;
   return (
-    <Dialog label={title} onSubmit={() => { if (!busy) send(); }} onClose={() => { if (!busy) void (dirty.current ? save().catch(() => {}) : Promise.resolve()).then(onClose); }} wide>
-      <h2 className={s.dialogTitle}>{title}{saved && <span className={s.dim}> Draft saved {saved}</span>}</h2>
+    <Dialog label={title} onSubmit={() => { if (!busy) send(); }} onClose={() => void close()} wide>
+      <h2 className={s.dialogTitle}>{title}{saveFailed ? <span className={s.dim} role="status"> Draft not saved</span> : saved && <span className={s.dim}> Draft saved {saved}</span>}</h2>
       <div className={s.form}>
         <label className={s.field}>From
           <select value={account} disabled={Boolean(draft.current)} onChange={(e) => { setAccount(e.target.value); touch(); }}>
@@ -132,6 +149,7 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
         <label className={s.field}>Cc<input value={cc} onChange={(e) => { setCc(e.target.value); touch(); }} /></label>
         <label className={s.field}>Bcc<input value={bcc} onChange={(e) => { setBcc(e.target.value); touch(); }} /></label>
         <label className={s.field}>Subject<input value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} /></label>
+        {init.note && <p className={s.dim} role="note">{init.note}</p>}
         <div className={s.writeBox}>
           <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" ? undefined : ""} value={body}
             aria-autocomplete="list" aria-controls={menu ? "compose-slash" : undefined}

@@ -12,7 +12,7 @@ const HINT = {
 export function WhenPicker({ kind, address, onPick, onCancel, now = new Date() }: {
   kind: WhenKind; address?: string; onPick(at: Date): Promise<void>; onCancel(): void; now?: Date;
 }) {
-  const options = whenOptions(now, kind);
+  const [options] = useState(() => whenOptions(now, kind));
   const [chosen, setChosen] = useState<Date | null>(null);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("09:00");

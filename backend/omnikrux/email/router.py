@@ -3,14 +3,15 @@
 import asyncio
 import json
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import Query as QueryParam
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
 from omnikrux.email import audit, compose, invites, mail, templates
@@ -27,7 +28,7 @@ from omnikrux.email.models import (
 )
 from omnikrux.email.providers import Folder, ProviderError, Query
 from omnikrux.email.search import parse_query
-from omnikrux.email.send import NoRecipient, send_draft
+from omnikrux.email.send import NoRecipient, SendBusy, send_draft
 from omnikrux.email.sync import PENDING
 from omnikrux.mailsend import MailSendError
 
@@ -62,6 +63,39 @@ def hidden(account: dict, status) -> bool:
     return account["state"] in HIDDEN_STATES or problem.get("code") in (
         "sign_in_expired",
         "need_not_granted",
+    )
+
+
+THREAD_AT_ONCE = 4  # raw messages held in memory together while a conversation is read
+BACK_FOR = timedelta(days=1)  # how long a mail brought back from snooze stays on top
+
+
+def cursor_of(moment: datetime, account_id: str, thread_id: str) -> str:
+    """Where the next page starts: after this conversation in (time, account, thread) order, so
+    conversations with equal times are never skipped at a page edge."""
+    return f"{moment.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%S.%fZ')}|{account_id}|{thread_id}"
+
+
+Cursor = tuple[datetime, str, str] | None
+
+
+def parse_cursor(before: str | None) -> Cursor:
+    if before is None:
+        return None
+    moment, _, rest = before.partition("|")
+    account_id, _, thread_id = rest.partition("|")
+    if not rest:  # a bare time: strictly older only
+        account_id = thread_id = "􏿿"
+    try:
+        at = datetime.fromisoformat(moment)
+    except ValueError:
+        raise fail(422, "bad_cursor", "That page position is not valid.") from None
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)), account_id, thread_id
+
+
+def after_cursor(c: dict, before: Cursor) -> bool:
+    return c["sent_at"] < before[0] or (
+        c["sent_at"] == before[0] and (c["account_id"], c["thread_id"]) > (before[1], before[2])
     )
 
 
@@ -118,7 +152,10 @@ async def refresh(account_id: str, request: Request) -> dict:
     return {"started": True}
 
 
-async def visible_rows(request, view, account, folder, filter_):
+async def visible_rows(request, view, account, folder, filter_, before: Cursor = None):
+    """The visible account ids, the rows of one page of conversations (PAGE + 1 threads, so
+    there is more when the first pick found that many): the threads are picked and ordered in SQL, so a big cache
+    costs one grouped scan of the index and PAGE + 1 threads of rows, never every row."""
     state = request.app.state
     accounts = await hub_accounts(request)
     visible = {
@@ -126,24 +163,63 @@ async def visible_rows(request, view, account, folder, filter_):
         for a in accounts
         if not hidden(a, state.sync.status(a["id"])) and account in (None, a["id"])
     }
-    query = select(HeaderRow).where(HeaderRow.account_id.in_(visible))
-    if folder:
-        query = query.where(HeaderRow.folder_id == folder)
-    else:
-        query = query.join(
-            FolderRow,
-            (FolderRow.account_id == HeaderRow.account_id)
-            & (FolderRow.folder_id == HeaderRow.folder_id),
-        ).where(FolderRow.role == ROLE_OF_VIEW[view])
-    if filter_ == "unread":
-        query = query.where(HeaderRow.unread)
-    elif filter_ == "flagged":
-        query = query.where(HeaderRow.flagged)
+
+    def scoped(query):
+        query = query.select_from(HeaderRow).where(HeaderRow.account_id.in_(visible))
+        if folder:
+            query = query.where(HeaderRow.folder_id == folder)
+        else:
+            query = query.join(
+                FolderRow,
+                (FolderRow.account_id == HeaderRow.account_id)
+                & (FolderRow.folder_id == HeaderRow.folder_id),
+            ).where(FolderRow.role == ROLE_OF_VIEW[view])
+        if filter_ == "unread":
+            query = query.where(HeaderRow.unread)
+        elif filter_ == "flagged":
+            query = query.where(HeaderRow.flagged)
+        return query
+
+    recent = (state.now() - BACK_FOR).astimezone(UTC).replace(tzinfo=None)
+    newest = func.max(HeaderRow.sent_at)
+    back = func.max(case((HeaderRow.back_at >= recent, HeaderRow.back_at)))
+    threads = (
+        scoped(select(HeaderRow.account_id, HeaderRow.thread_id))
+        .group_by(HeaderRow.account_id, HeaderRow.thread_id)
+        .order_by(  # back from snooze first; a tie keeps one order, so no page skips a thread
+            back.is_(None),
+            back.desc(),
+            newest.desc(),
+            HeaderRow.account_id,
+            HeaderRow.thread_id,
+        )
+        .limit(PAGE + 1)
+    )
+    if before is not None:  # a later page: no snoozed returns, only older conversations
+        moment = before[0].astimezone(UTC).replace(tzinfo=None)
+        threads = threads.having(
+            back.is_(None),
+            or_(
+                newest < moment,
+                and_(
+                    newest == moment,
+                    or_(
+                        HeaderRow.account_id > before[1],
+                        and_(HeaderRow.account_id == before[1], HeaderRow.thread_id > before[2]),
+                    ),
+                ),
+            ),
+        )
     async with state.sessionmaker() as session:
-        return visible, (await session.scalars(query)).all()
+        keys = [tuple(k) for k in (await session.execute(threads)).all()]
+        if not keys:
+            return visible, [], False
+        pick = tuple_(HeaderRow.account_id, HeaderRow.thread_id).in_(keys)
+        rows = (await session.scalars(scoped(select(HeaderRow)).where(pick))).all()
+        return visible, rows, len(keys) > PAGE
 
 
-def group(rows) -> list[dict]:
+def group(rows, recent: datetime | None = None) -> list[dict]:
     threads: dict[tuple[str, str], list] = defaultdict(list)
     for row in rows:
         threads[(row.account_id, row.thread_id)].append(row)
@@ -151,7 +227,11 @@ def group(rows) -> list[dict]:
     for (account_id, thread_id), members in threads.items():
         members.sort(key=lambda r: utc(r.sent_at))
         last = members[-1]
-        back = [utc(r.back_at) for r in members if r.back_at]
+        back = [
+            utc(r.back_at)
+            for r in members
+            if r.back_at and (recent is None or utc(r.back_at) >= recent)
+        ]
         out.append(
             {
                 "account_id": account_id,
@@ -179,7 +259,8 @@ def present(c: dict) -> dict:
     return {**c, "sent_at": iso(c["sent_at"]), "back_at": iso(c["back_at"])}
 
 
-def page_of(conversations: list[dict], before: datetime | None) -> tuple[list[dict], bool]:
+def page_of(conversations: list[dict], before: Cursor) -> list[dict]:
+    conversations = sorted(conversations, key=lambda c: (c["account_id"], c["thread_id"]))
     back = sorted(
         (c for c in conversations if c["back_at"]), key=lambda c: c["back_at"], reverse=True
     )
@@ -187,9 +268,8 @@ def page_of(conversations: list[dict], before: datetime | None) -> tuple[list[di
         (c for c in conversations if not c["back_at"]), key=lambda c: c["sent_at"], reverse=True
     )
     if before is not None:
-        back, rest = [], [c for c in rest if c["sent_at"] < before]
-    both = back + rest
-    return both[:PAGE], len(both) > PAGE
+        back, rest = [], [c for c in rest if after_cursor(c, before)]
+    return (back + rest)[:PAGE]
 
 
 @router.get("/conversations")
@@ -199,31 +279,38 @@ async def conversations(
     account: str | None = None,
     folder: str | None = None,
     filter: Literal["all", "unread", "flagged"] = "all",
-    before: datetime | None = None,
+    before: str | None = None,
 ) -> dict:
     state = request.app.state
     if folder and not account:
         raise fail(422, "account_required", "Pick an account to open one of its folders.")
     if folder:
         state.sync.open_folder(account, folder)
-    if before is not None and before.tzinfo is None:
-        before = before.replace(tzinfo=UTC)
-    visible, rows = await visible_rows(request, view, account, folder, filter)
+    cursor = parse_cursor(before)
+    visible, rows, more = await visible_rows(request, view, account, folder, filter, cursor)
+    recent = state.now() - BACK_FOR
     if not folder:
         for account_id in visible:  # new mail in the inbox shows within seconds
             state.sync.open_folder(account_id, None)
-    page, more = page_of(group(rows), before)
+    page = page_of(group(rows, recent), cursor)
     if (
-        before is not None
+        cursor is not None
         and len(page) < PAGE
-        and await older(request, visible, view, folder, before)
+        and await older(request, visible, view, folder, cursor[0])
     ):
-        visible, rows = await visible_rows(request, view, account, folder, filter)
-        page, more = page_of(group(rows), before)
+        visible, rows, more = await visible_rows(request, view, account, folder, filter, cursor)
+        page = page_of(group(rows, recent), cursor)
     shown = [present(c) for c in page]
     if view == "snoozed":
         await add_wake_times(state, shown)
-    return {"conversations": shown, "next": iso(page[-1]["sent_at"]) if more and page else None}
+    # a page of brought back threads only: the next one starts from the newest, so none is lost
+    last = next((c for c in reversed(page) if not c["back_at"]), None)
+    after = (
+        cursor_of(last["sent_at"], last["account_id"], last["thread_id"])
+        if last
+        else cursor_of(datetime.max.replace(tzinfo=UTC), "", "")
+    )
+    return {"conversations": shown, "next": after if more and page else None}
 
 
 async def add_wake_times(state, shown: list[dict]) -> None:
@@ -322,7 +409,7 @@ async def thread(
     account_id: str,
     thread_id: str,
     request: Request,
-    images: str | None = None,
+    images: Annotated[list[str] | None, QueryParam()] = None,
     ids: str | None = None,
 ) -> dict:
     """`ids` lists the thread's message ids for a thread that is not in the cache (a search hit).
@@ -350,18 +437,22 @@ async def thread(
         raise fail(404, "not_found", "That conversation is no longer here.")
     subject = rows[-1].subject if rows else ""
 
-    raws = await asyncio.gather(*[state.sync.raw(account_id, m) for m in message_ids])
     own = await address_of(request, account_id)
 
-    def read_all() -> list[dict]:
-        return [
-            mail.read_message(
-                raw, account_id=account_id, message_id=m, allow_images=images == m, own_addr=own
-            )
-            for m, raw in zip(message_ids, raws, strict=True)
-        ]
+    shown = set(images or [])  # `images` may be repeated: every listed message shows its images
 
-    messages = await asyncio.to_thread(read_all)  # a large mail never stalls everyone else
+    def read_one(raw: bytes, m: str) -> dict:
+        return mail.read_message(
+            raw, account_id=account_id, message_id=m, allow_images=m in shown, own_addr=own
+        )
+
+    messages = []  # a few raw mails at a time, never the whole thread; a large mail never stalls others
+    for at in range(0, len(message_ids), THREAD_AT_ONCE):
+        chunk = message_ids[at : at + THREAD_AT_ONCE]
+        raws = await asyncio.gather(*[state.sync.raw(account_id, m) for m in chunk])
+        pairs = list(zip(chunk, raws, strict=True))
+        del raws
+        messages += await asyncio.to_thread(lambda p=pairs: [read_one(r, m) for m, r in p])
     async with state.sessionmaker() as session:
         saved = {
             r.message_id: r
@@ -514,6 +605,20 @@ async def actions(body: ActionIn, request: Request) -> dict:
     return {"done": len(ids)}
 
 
+_draft_locks: dict[tuple[str, str], asyncio.Lock] = {}  # saves of one draft run one at a time
+
+
+async def read_upload(upload, left: int) -> bytes:
+    """The file in chunks; refused as soon as the attachments together pass the limit."""
+    chunks: list[bytes] = []
+    while chunk := await upload.read(1024 * 1024):
+        left -= len(chunk)
+        if left < 0:
+            raise fail(413, "too_large", "Attachments are larger than 25 MB.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.post("/drafts")
 async def save_draft(
     request: Request,
@@ -533,11 +638,12 @@ async def save_draft(
     make autosave slow."""
     state = request.app.state
     address = await address_of(request, account_id)
-    uploads = [
-        compose.Upload(f.filename or "", f.content_type or "", await f.read()) for f in files or []
-    ]
-    if sum(len(u.data) for u in uploads) > compose.LIMIT:
-        raise fail(413, "too_large", "Attachments are larger than 25 MB.")
+    uploads: list[compose.Upload] = []
+    left = compose.LIMIT
+    for f in files or []:
+        data = await read_upload(f, left)
+        left -= len(data)
+        uploads.append(compose.Upload(f.filename or "", f.content_type or "", data))
     async with state.sessionmaker() as session:
         signature = await session.get(SignatureRow, account_id)
 
@@ -560,7 +666,14 @@ async def save_draft(
         return await provider.save_draft(message, draft_id)
 
     try:
-        saved = await state.sync.use(account_id, save)
+        if draft_id:  # overlapping autosaves of one draft would leave copies
+            if len(_draft_locks) > 500:
+                for key in [k for k, v in _draft_locks.items() if not v.locked()]:
+                    del _draft_locks[key]
+            async with _draft_locks.setdefault((account_id, draft_id), asyncio.Lock()):
+                saved = await state.sync.use(account_id, save)
+        else:
+            saved = await state.sync.use(account_id, save)
     except compose.BadAddress as error:
         raise fail(422, "invalid_address", f"{error} is not a mail address.") from None
     except mail.Unreadable as error:
@@ -594,6 +707,8 @@ async def send(body: SendIn, request: Request) -> Response:
             actor=actor_of(request),
             thread_id=body.thread_id,
         )
+    except SendBusy:
+        raise fail(409, "already_sending", "This mail is already being sent.") from None
     except NoRecipient:
         raise fail(422, "no_recipient", "Add at least one recipient before sending.") from None
     except AuditUnavailable:
@@ -768,10 +883,11 @@ async def scheduled(request: Request) -> dict:
     }
 
 
-@router.post("/scheduled/{job_id}/send-now", status_code=204)
-async def send_now(job_id: int, request: Request) -> Response:
+@router.post("/scheduled/{job_id}/send-now")
+async def send_now(job_id: int, request: Request) -> dict:
+    """`{"result": "sent" | "gone" | "running"}`: what really happened to the job."""
     try:
-        await request.app.state.jobs.send_now(job_id)
+        result = await request.app.state.jobs.send_now(job_id)
     except NoRecipient:
         raise fail(422, "no_recipient", "Add at least one recipient before sending.") from None
     except AuditUnavailable:
@@ -782,13 +898,13 @@ async def send_now(job_id: int, request: Request) -> Response:
         ) from None
     except MailSendError as error:
         raise fail(413 if error.code == "too_large" else 502, error.code, error.message) from None
-    return Response(status_code=204)
+    return {"result": result}
 
 
-@router.delete("/scheduled/{job_id}", status_code=204)
-async def discard(job_id: int, request: Request) -> Response:
-    await request.app.state.jobs.discard(job_id)
-    return Response(status_code=204)
+@router.delete("/scheduled/{job_id}")
+async def discard(job_id: int, request: Request) -> dict:
+    """`{"result": "discarded" | "gone" | "running"}`; a mail being sent is not discarded."""
+    return {"result": await request.app.state.jobs.discard(job_id)}
 
 
 class AnswerIn(BaseModel):

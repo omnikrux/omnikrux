@@ -107,6 +107,7 @@ class FakeImap:
         }
         self.caps = {"IMAP4rev1", "UIDPLUS", "IDLE", "MOVE"}
         self.hang = False
+        self.copyuid = True  # False: COPY and MOVE do not say where the mail went
         self.stall: str | None = (
             None  # a command answered only after a pause, as a slow server does
         )
@@ -306,6 +307,7 @@ class FakeImap:
             note = (
                 f"[COPYUID {target.validity} {','.join(map(str, uids))} {','.join(map(str, new))}]"
             )
+            note = note if self.copyuid else ""
             if verb == "MOVE":
                 out.append(f"* OK {note} moved")
             else:

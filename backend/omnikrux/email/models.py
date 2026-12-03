@@ -27,7 +27,12 @@ class FolderRow(Base):
 
 class HeaderRow(Base):
     __tablename__ = "email_header"
-    __table_args__ = (Index("ix_email_header_sent_at", "sent_at"),)
+    __table_args__ = (
+        Index("ix_email_header_sent_at", "sent_at"),
+        Index("ix_email_header_folder_sent", "account_id", "folder_id", "sent_at"),
+        Index("ix_email_header_thread", "account_id", "thread_id"),
+        Index("ix_email_header_unread", "unread", "account_id", "folder_id"),
+    )
 
     account_id: Mapped[str] = mapped_column(String, primary_key=True)
     folder_id: Mapped[str] = mapped_column(String, primary_key=True)

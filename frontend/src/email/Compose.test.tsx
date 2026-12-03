@@ -71,4 +71,74 @@ describe("Compose", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Schedule for / }));
     expect(await screen.findByText("Pick a time in the future.")).toBeTruthy();
   });
+
+  // holds POST /drafts until `release()` is called, as a slow provider would
+  function slowDrafts() {
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/drafts") && init?.method === "POST") await gate;
+      return inner(input, init);
+    }));
+    return release;
+  }
+
+  it("Escape after a failed save keeps the box open and says the draft was not saved", async () => {
+    const onClose = vi.fn();
+    const fake = installFakeEmailApi();
+    render(<Compose init={{ account_id: "acc_1", mode: "new" }} accounts={[account()]} templates={[]} onClose={onClose} onDone={() => {}} onSending={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Long text" } });
+    fake.failNext = { status: 502, code: "provider_unreachable", message: "The mail server could not be reached." };
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Draft not saved/);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("words typed while a save is running are saved before the box closes", async () => {
+    const onClose = vi.fn();
+    const fake = installFakeEmailApi();
+    const release = slowDrafts();
+    render(<Compose init={{ account_id: "acc_1", mode: "new" }} accounts={[account()]} templates={[]} onClose={onClose} onDone={() => {}} onSending={() => {}} />);
+    const area = screen.getByLabelText("Message");
+    fireEvent.change(area, { target: { value: "one" } });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await new Promise((r) => setTimeout(r, 30));  // the first save is now held in flight
+    fireEvent.change(area, { target: { value: "one two" } });
+    release();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const saves = fake.calls.filter((c) => c.method === "POST" && c.path === "/drafts");
+    expect(saves.map((c) => (c.body as { body: string }).body)).toEqual(["one", "one two"]);
+  });
+
+  it("Discard waits for a running save, then deletes the draft it made", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.stubGlobal("confirm", () => true);
+    try {
+      const onClose = vi.fn();
+      const fake = installFakeEmailApi();
+      const release = slowDrafts();
+      render(<Compose init={{ account_id: "acc_1", mode: "new" }} accounts={[account()]} templates={[]} onClose={onClose} onDone={() => {}} onSending={() => {}} />);
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value: "text" } });
+      await vi.advanceTimersByTimeAsync(3100);
+      fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+      release();
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(fake.calls.some((c) => c.method === "DELETE" && c.path === "/drafts/acc_1/d1")).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("with a file attached the autosave waits 30 s", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fake = installFakeEmailApi();
+      render(<Compose init={{ account_id: "acc_1", mode: "new", files: [new File(["x"], "big.bin")] }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={() => {}} onSending={() => {}} />);
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value: "text" } });
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(fake.calls.filter((c) => c.path === "/drafts")).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(27000);
+      expect(fake.calls.filter((c) => c.path === "/drafts")).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
 });

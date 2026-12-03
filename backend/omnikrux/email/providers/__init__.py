@@ -178,5 +178,5 @@ async def api(
             if raw:
                 return await response.read()
             return await response.json(content_type=None)
-    except (aiohttp.ClientError, TimeoutError):
+    except (aiohttp.ClientError, TimeoutError, ValueError):  # ValueError: a body that is no JSON
         raise ProviderError("unreachable") from None

@@ -51,6 +51,7 @@ class FakeGmail:
         self.patches: list[dict] = []
         self.ids = itertools.count(1)
         self.fail_with: int | None = None
+        self.history_page: int | None = None  # history records per page; None answers all
 
     def add(self, labels=("INBOX", "UNREAD"), **fields) -> str:
         mid = fields.pop("id", f"g{next(self.ids)}")
@@ -96,6 +97,7 @@ class FakeGmail:
         r.add_get(P + "/messages", self.list_messages)
         r.add_get(P + "/messages/{mid}", self.get_message)
         r.add_post(P + "/messages/{mid}/modify", self.modify)
+        r.add_post(P + "/messages/batchModify", self.batch_modify)
         r.add_post(P + "/messages/{mid}/trash", self.trash)
         r.add_get(P + "/history", self.history_list)
         r.add_post(P + "/drafts", self.create_draft)
@@ -159,16 +161,24 @@ class FakeGmail:
             }
         )
 
+    async def batch_modify(self, request):
+        body = await request.json()
+        for mid in body["ids"]:
+            self._modify(self.messages[mid], body)
+        return web.Response(status=204)
+
     async def modify(self, request):
         message = self.messages[request.match_info["mid"]]
-        body = await request.json()
+        self._modify(message, await request.json())
+        return web.json_response({"id": message["id"]})
+
+    def _modify(self, message, body):
         for label in body.get("addLabelIds", []):
             if label not in message["labelIds"]:
                 message["labelIds"].append(label)
         for label in body.get("removeLabelIds", []):
             if label in message["labelIds"]:
                 self.remove_label(message["id"], label)
-        return web.json_response({"id": message["id"]})
 
     async def trash(self, request):
         message = self.messages[request.match_info["mid"]]
@@ -191,6 +201,13 @@ class FakeGmail:
             if label and removed and label not in removed[0]["labelIds"]:
                 continue
             out.append({"id": str(hid), **record})
+        if self.history_page:
+            skip = int(request.query.get("pageToken", "0"))
+            answer = {"history": out[skip : skip + self.history_page]}
+            answer["historyId"] = str(self.history_id)
+            if skip + self.history_page < len(out):
+                answer["nextPageToken"] = str(skip + self.history_page)
+            return web.json_response(answer)
         return web.json_response({"history": out, "historyId": str(self.history_id)})
 
     async def create_draft(self, request):

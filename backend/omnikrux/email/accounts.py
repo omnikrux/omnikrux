@@ -102,6 +102,8 @@ class HubAccounts:
         self._generation[account_id] = self._generation.get(account_id, 0) + 1
         for key in [k for k in self._cache if k[0] == account_id]:
             del self._cache[key]
+        for key in [k for k in self._locks if k[0] == account_id]:
+            del self._locks[key]  # a forgotten account keeps no lock
 
     def reject(self, account_id: str) -> None:
         """The provider refused a token: fetch a fresh one next time (the caller retries once)."""

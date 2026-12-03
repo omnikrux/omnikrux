@@ -4,8 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import EmailApp from "./EmailApp";
 import type { CalendarSaid } from "./api";
 import { account, conversation, installFakeEmailApi, message } from "./test/fakeEmailApi";
+import { ReadingPane } from "./ReadingPane";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
 
 function show(onOpenSettings = vi.fn()) {
@@ -34,7 +35,7 @@ describe("EmailApp", () => {
   it("warns when an account has been silent for 3 minutes, and Try now refreshes it", async () => {
     const fake = installFakeEmailApi({ accounts: [account({ status: { phase: "done", updated_at: ago(181), stale: true, problem: { code: "provider_unreachable", message: "The mail server could not be reached." } } })] });
     show();
-    expect(await screen.findByText("No update from ops@northwind.example.com for 3 minutes: The mail server could not be reached.")).toBeTruthy();
+    expect(await screen.findByText("No update from ops@northwind.example.com: The mail server could not be reached.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try now" }));
     await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && c.path === "/accounts/acc_1/refresh")).toBe(true));
   });
@@ -232,8 +233,8 @@ describe("EmailApp", () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
     expect(await screen.findByText("Not sent: it was due at Thu 10 Dec 09:00")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Send now" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send now: Quarterly numbers" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Discard: Quarterly numbers" })).toBeTruthy();
   });
 
   it("/ focuses the search box", async () => {
@@ -278,5 +279,203 @@ describe("EmailApp", () => {
     fireEvent.click(button);
     fireEvent.click(screen.getByRole("button", { name: "Close folders" }));
     expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+  const row = (name: string) => screen.getByRole("button", { name: new RegExp(name) });
+  const openFirst = async () => { fireEvent.click(await screen.findByText("Subject 1")); await screen.findByLabelText("Conversation"); };
+
+  it("a reopened draft carries its Bcc, says its attachments are not kept, and Send posts the Bcc", async () => {
+    const fake = installFakeEmailApi({ messages: [message("d1", { to: ["a@x.test"], bcc: ["hidden@x.test"], attachments: [{ part: 1, filename: "plan.pdf", size: 10, content_type: "application/pdf" }] })] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
+    fireEvent.click(await screen.findByText("Subject 1"));
+    expect(((await screen.findByLabelText("Bcc")) as HTMLInputElement).value).toBe("hidden@x.test");
+    expect(screen.getByRole("note").textContent).toContain("plan.pdf");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.path === "/drafts" && (c.body as { bcc: string }).bcc === "hidden@x.test")).toBe(true));
+  });
+
+  it("a failed send brings the writing box back with everything in it", async () => {
+    const fake = installFakeEmailApi({ messages: [message("d1", { to: ["a@x.test"], bcc: ["hidden@x.test"] })] });
+    fake.sendFails = true;
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
+    fireEvent.click(await screen.findByText("Subject 1"));
+    await screen.findByLabelText("Bcc");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/Not sent: .*back in the box/)).toBeTruthy();
+    expect(((await screen.findByLabelText("Bcc")) as HTMLInputElement).value).toBe("hidden@x.test");
+  });
+
+  it("Reply to a mail you wrote goes to the people it was sent to, not to yourself", async () => {
+    installFakeEmailApi({ messages: [message("m1", { from_addr: "ops@northwind.example.com", to: ["lee@x.test"] })] });
+    show();
+    await openFirst();
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(((await screen.findByLabelText("To")) as HTMLInputElement).value).toBe("lee@x.test");
+  });
+
+  it("when the refresh fails the old mail stays, with a warning and the time of that copy", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fake = installFakeEmailApi();
+    show();
+    await screen.findByText("Subject 1");
+    fake.down = true;
+    await vi.advanceTimersByTimeAsync(16000);
+    expect((await screen.findAllByRole("alert")).some((a) => /could not be refreshed since \d\d:\d\d/.test(a.textContent ?? ""))).toBe(true);
+    expect(screen.getByText("Subject 1")).toBeTruthy();
+  });
+
+  it("Send now and Discard say what the server did, and name their row", async () => {
+    const fake = installFakeEmailApi({ sendResult: "gone", discardResult: "running", jobs: [{ id: 7, account_id: "acc_1", draft_id: "d1", due_at: "2026-12-10T09:00:00Z", tz: "UTC", state: "pending", subject: "Quarterly numbers" }] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard: Quarterly numbers" }));
+    expect(await screen.findByText("Already sent or being sent")).toBeTruthy();
+    fake.discardResult = "gone";
+    fireEvent.click(screen.getByRole("button", { name: "Discard: Quarterly numbers" }));
+    expect(await screen.findByText("That mail is gone")).toBeTruthy();
+    expect(screen.queryByText("Discarded")).toBeNull();
+  });
+
+  it("the 15 s poll fetches the first page only, however many pages are loaded", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fake = installFakeEmailApi({ more: [conversation(3), conversation(4)] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await screen.findByText("Subject 3");
+    const before = fake.calls.filter((c) => c.path.startsWith("/conversations")).length;
+    await vi.advanceTimersByTimeAsync(15500);
+    const after = fake.calls.filter((c) => c.path.startsWith("/conversations")).slice(before);
+    expect(after.length).toBe(1);
+    expect(after[0].path).not.toContain("before=");
+  });
+
+  it("the filter tabs filter search results on the client and never start another search", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    await screen.findByText("Subject 1");
+    fireEvent.change(screen.getByLabelText("Search mail"), { target: { value: "invoice" } });
+    fireEvent.submit(screen.getByRole("search"));
+    await screen.findByText("2 conversations match");
+    fireEvent.click(within(screen.getByRole("group", { name: "Filter" })).getByRole("button", { name: /^Unread/ }));
+    expect(await screen.findByText("1 conversation matches")).toBeTruthy();
+    expect(screen.queryByText("Subject 2")).toBeNull();
+    window.dispatchEvent(new Event("focus"));
+    expect(fake.calls.filter((c) => c.path.startsWith("/search")).length).toBe(1);
+  });
+
+  it("leaving a search cancels its request", async () => {
+    let release = () => {};
+    const fake = installFakeEmailApi({ holdSearch: new Promise<void>((r) => { release = r; }) });
+    show();
+    await screen.findByText("Subject 1");
+    fireEvent.change(screen.getByLabelText("Search mail"), { target: { value: "invoice" } });
+    fireEvent.submit(screen.getByRole("search"));
+    await waitFor(() => expect(fake.signals.some((x) => x.path === "/search")).toBe(true));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Folders" })).getByRole("button", { name: "Flagged" }));
+    await waitFor(() => expect(fake.signals.find((x) => x.path === "/search")!.signal!.aborted).toBe(true));
+    release();
+  });
+
+  it("showing images for a second message asks for both, so the first keeps its pictures", async () => {
+    const fake = installFakeEmailApi({ messages: [message("m1", { html: "<p>a</p>", text: null, blocked_images: 1 }), message("m2", { html: "<p>b</p>", text: null, blocked_images: 1 })] });
+    show();
+    await openFirst();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Show images" }))[0]);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Show images" }).length).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: "Show images" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.path.includes("images=m1&images=m2"))).toBe(true));
+    expect(screen.queryByText(/blocked to protect/)).toBeNull();
+  });
+
+  it("an unread row says so in its name, and only one row is a tab stop", async () => {
+    installFakeEmailApi();
+    show();
+    await screen.findByText("Subject 1");
+    expect(row("Unread,\s?Sender 1")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Sender 2/ })).toBeTruthy();
+    expect(document.querySelectorAll('button[data-row][tabindex="0"]').length).toBe(1);
+  });
+
+  it("opening a conversation moves focus into the reader", async () => {
+    installFakeEmailApi();
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    await waitFor(() => expect(screen.getByLabelText("Reading pane").contains(document.activeElement)).toBe(true));
+  });
+
+  it("the Unread tab and the heading count the same mail", async () => {
+    installFakeEmailApi({ accounts: [account(), account({ id: "acc_2", address: "b@x.test", folders: [{ folder_id: "i2", name: "Inbox", role: "inbox", parent: null, unread: 5 }] })] });
+    show();
+    await screen.findByText("Subject 1");
+    fireEvent.click(screen.getByRole("button", { name: "ops@northwind.example.com" }));
+    expect(await screen.findByText("2 unread")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Unread 2" })).toBeTruthy();
+  });
+
+  it("z undoes an Archive, and focus goes to the list", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    await openFirst();
+    fireEvent.click(within(screen.getByLabelText("Reading pane")).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(screen.queryByText("Subject 1")).toBeNull());
+    await waitFor(() => expect(document.activeElement?.hasAttribute("data-row")).toBe(true));
+    fireEvent.keyDown(document.body, { key: "z" });
+    expect(await screen.findByText("Subject 1")).toBeTruthy();
+    expect(fake.calls.some((c) => c.path === "/messages/actions")).toBe(false);
+  });
+
+  it("closing the tab inside the Undo window still sends the Archive", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    await openFirst();
+    fireEvent.click(within(screen.getByLabelText("Reading pane")).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(screen.queryByText("Subject 1")).toBeNull());
+    window.dispatchEvent(new Event("pagehide"));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && c.path === "/messages/actions")).toBe(true));
+  });
+
+  it("a conversation left behind stays read until the server answers its mark-read", async () => {
+    let answer = () => {};
+    installFakeEmailApi({ holdRead: new Promise<void>((r) => { answer = r; }) });
+    show();
+    await openFirst();
+    fireEvent.click(screen.getByText("Subject 2"));
+    await screen.findByLabelText("Conversation");
+    expect(document.querySelector('button[data-row][data-unread]')).toBeNull();
+    answer();
+  });
+
+  it("an archived mail is gone from other cached lists before their refetch lands", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    await screen.findByText("Subject 2");
+    fireEvent.click(screen.getByRole("button", { name: "ops@northwind.example.com" }));
+    await screen.findByText("Subject 2");
+    fireEvent.click(screen.getByRole("button", { name: /^All inboxes/ }));
+    fireEvent.click(await screen.findByText("Subject 2"));
+    fireEvent.click(await within(screen.getByLabelText("Reading pane")).findByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.path === "/messages/actions")).toBe(true), { timeout: 8000 });
+    await waitFor(() => expect(fake.calls.filter((c) => c.path.startsWith("/conversations")).length).toBeGreaterThan(3), { timeout: 4000 });
+    fake.holdList = new Promise<void>(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "ops@northwind.example.com" }));
+    await screen.findByText("Subject 1");
+    expect(screen.queryByText("Subject 2")).toBeNull();
+  }, 20000);
+
+  it("the reader keeps what it shows while a changed conversation is fetched again", async () => {
+    let release = () => {};
+    const fake = installFakeEmailApi();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const props = { accounts: [account()], account: account(), inTrash: false, onBack() {}, onAct() {}, onSnooze() {}, onReply() {}, onError() {} };
+    const view = (ids: string[]) => <QueryClientProvider client={client}><ReadingPane {...props} conversation={conversation(1, { message_ids: ids })} /></QueryClientProvider>;
+    const { rerender } = render(view(["m1"]));
+    await screen.findByText("Hello there");
+    fake.holdThread = new Promise<void>((r) => { release = r; });
+    rerender(view(["m1", "m9"]));
+    await waitFor(() => expect(fake.calls.filter((c) => c.path.startsWith("/threads/")).length).toBe(2));
+    expect(screen.getByText("Hello there")).toBeTruthy();
+    expect(screen.queryByText("Opening the conversation…")).toBeNull();
+    release();
   });
 });

@@ -22,6 +22,14 @@ class Clock:
         self.t += timedelta(**delta)
 
 
+@pytest.fixture(autouse=True)
+def fresh_folder_lists():
+    """Graph folder lists are reused for minutes; a test never inherits another's."""
+    from omnikrux.email.providers import graph
+
+    graph._folders.clear()
+
+
 @pytest.fixture
 def clock() -> Clock:
     return Clock()

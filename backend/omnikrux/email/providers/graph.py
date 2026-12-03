@@ -1,6 +1,8 @@
 """Microsoft 365 and Outlook.com mail through Microsoft Graph."""
 
 import base64
+import logging
+import time
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import Literal
@@ -28,10 +30,15 @@ WELL_KNOWN = {
 }
 ANSWERS = {"accept": "accept", "tentative": "tentativelyAccept", "decline": "decline"}
 SNOOZED = "Snoozed"
-# shortcut: delta starts from the last 60 days and follows at most 5 pages, older mail loads on
-# scroll through `older`; upgrade when users need the full folder cached.
+# shortcut: delta starts from the last 60 days; a pass follows at most 5 pages and keeps the next
+# link as its cursor, so the next pass continues; older mail loads on scroll through `older`.
 FIRST_WINDOW_DAYS = 60
 MAX_PAGES = 5
+BATCH = 20  # Graph's limit of calls in one $batch
+FOLDERS_KEPT = 300.0  # seconds a folder list is reused
+# (graph url, token) -> (time read, folders); providers are made per call, so this lives here
+_folders: dict[tuple[str, str], tuple[float, list[Folder]]] = {}
+log = logging.getLogger(__name__)
 
 
 def header_of(item: dict) -> Header:
@@ -75,6 +82,17 @@ class GraphProvider:
         return await api(self._session, method, url, self._token, **kw)
 
     async def folders(self) -> list[Folder]:
+        key = (self._base, self._token)
+        kept = _folders.get(key)
+        if kept is not None and time.monotonic() - kept[0] < FOLDERS_KEPT:
+            return list(kept[1])
+        found = await self._read_folders()
+        for old in [k for k, (at, _) in _folders.items() if time.monotonic() - at >= FOLDERS_KEPT]:
+            del _folders[old]
+        _folders[key] = (time.monotonic(), found)
+        return list(found)
+
+    async def _read_folders(self) -> list[Folder]:
         found: dict[str, Folder] = {}
         for alias, role in WELL_KNOWN.items():
             try:
@@ -84,11 +102,15 @@ class GraphProvider:
                     continue
                 raise
             found[item["id"]] = Folder(item["id"], item["displayName"], role, None)
-        for item in (await self._call("GET", "/me/mailFolders", params={"$top": "100"}))["value"]:
-            if item["id"] not in found:
-                role = "snoozed" if item["displayName"] == SNOOZED else "other"
-                found[item["id"]] = Folder(item["id"], item["displayName"], role, None)
-        return list(found.values())
+        page = await self._call("GET", "/me/mailFolders", params={"$top": "100"})
+        while True:
+            for item in page["value"]:
+                if item["id"] not in found:
+                    role = "snoozed" if item["displayName"] == SNOOZED else "other"
+                    found[item["id"]] = Folder(item["id"], item["displayName"], role, None)
+            if not page.get("@odata.nextLink"):
+                return list(found.values())
+            page = await self._call("GET", page["@odata.nextLink"])
 
     async def changes(
         self, folder: Folder, cursor: str | None, known: dict | None = None
@@ -102,11 +124,16 @@ class GraphProvider:
             moment = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             url = f"/me/mailFolders/{folder.folder_id}/messages/delta"
             params = {"$select": SELECT, "$filter": f"receivedDateTime ge {moment}"}
-        delta = cursor or ""
+        delta, more = cursor or "", False
         for _ in range(MAX_PAGES if not cursor else 50):
-            page = await self._call(
-                "GET", url, params=params, headers={"Prefer": "odata.maxpagesize=100"}
-            )
+            try:
+                page = await self._call(
+                    "GET", url, params=params, headers={"Prefer": "odata.maxpagesize=100"}
+                )
+            except ProviderError as exc:
+                if exc.code == "not_found":  # the folder list kept may name a deleted folder
+                    _folders.pop((self._base, self._token), None)
+                raise
             for item in page.get("value", []):
                 if "@removed" in item:
                     removed.add(item["id"])
@@ -118,9 +145,9 @@ class GraphProvider:
                 delta = page["@odata.deltaLink"]
                 break
             url, params = page["@odata.nextLink"], None
-        else:
-            raise ProviderError("unreachable", "The mailbox is too large to read at once.")
-        return Changes(list(upserts.values()), sorted(removed), delta)
+        else:  # keep what was read; the next link is where the next pass goes on
+            delta, more = url, True
+        return Changes(list(upserts.values()), sorted(removed), delta, more=more)
 
     async def older(self, folder: Folder, before: datetime, limit: int = 200) -> list[Header]:
         moment = before.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -171,21 +198,62 @@ class GraphProvider:
             body["isRead"] = not unread
         if flagged is not None:
             body["flag"] = {"flagStatus": "flagged" if flagged else "notFlagged"}
-        for message_id in ids:  # shortcut: one call per message, use $batch when lists get long
-            await self._call("PATCH", f"/me/messages/{message_id}", json=body)
+        await self._batch([("PATCH", f"/me/messages/{i}", body) for i in ids])
 
     async def move(self, ids: list[str], to: Folder) -> list[str]:
-        moved = []
-        for message_id in ids:
-            answer = await self._call(
-                "POST", f"/me/messages/{message_id}/move", json={"destinationId": to.folder_id}
-            )
-            moved.append(answer["id"])
+        """The new ids of the mails that moved; raises only when none did (the calls run together,
+        so the ones that worked must still be reported)."""
+        answers = await self._batch(
+            [("POST", f"/me/messages/{i}/move", {"destinationId": to.folder_id}) for i in ids],
+            partial=True,
+        )
+        moved = [a["id"] for a in answers if isinstance(a, dict)]
+        if not moved and answers:
+            raise next(a for a in answers if isinstance(a, ProviderError))
         return moved
 
     async def delete_forever(self, ids: list[str]) -> None:
-        for message_id in ids:
-            await self._call("POST", f"/me/messages/{message_id}/permanentDelete", json={})
+        await self._batch([("POST", f"/me/messages/{i}/permanentDelete", {}) for i in ids])
+
+    async def _batch(
+        self, calls: list[tuple[str, str, dict]], partial: bool = False
+    ) -> list[dict | ProviderError]:
+        """The calls through `$batch`, 20 at a time; the first failed one raises as a single call
+        would, or with `partial` it stands in its place. In the order of `calls`."""
+        out: list[dict | ProviderError] = []
+        for start in range(0, len(calls), BATCH):
+            chunk = calls[start : start + BATCH]
+            body = {
+                "requests": [
+                    {
+                        "id": str(n),
+                        "method": method,
+                        "url": url,
+                        "body": payload,
+                        "headers": {"Content-Type": "application/json"},
+                    }
+                    for n, (method, url, payload) in enumerate(chunk)
+                ]
+            }
+            answer = await self._call("POST", "/$batch", json=body)
+            by_id = {r["id"]: r for r in answer.get("responses", [])}
+            for n in range(len(chunk)):
+                response = by_id.get(str(n)) or {"status": 500}
+                status = response["status"]
+                error = None
+                if status == 401:
+                    error = ProviderError("auth_failed")
+                elif status in (404, 410):
+                    error = ProviderError("not_found")
+                    _folders.pop((self._base, self._token), None)
+                elif status in (408, 429) or status >= 500:
+                    error = ProviderError("unreachable")
+                elif status >= 400:
+                    error = ProviderError("rejected")
+                if error and not partial:
+                    raise error
+                out.append(error or response.get("body") or {})
+        return out
 
     async def ensure_folder(self, role: Literal["snoozed"]) -> Folder:
         if self._snoozed is None:
@@ -196,6 +264,7 @@ class GraphProvider:
             else:
                 item = await self._call("POST", "/me/mailFolders", json={"displayName": SNOOZED})
                 self._snoozed = Folder(item["id"], SNOOZED, "snoozed", None)
+                _folders.pop((self._base, self._token), None)
         return self._snoozed
 
     async def _own_draft(self, message_id: str) -> None:
@@ -205,6 +274,8 @@ class GraphProvider:
             raise ProviderError("not_found", "That draft does not exist.")
 
     async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str:
+        if replace_id:  # a draft of this account, or nothing is saved and nothing is deleted
+            await self._own_draft(replace_id)
         item = await self._call(
             "POST",
             "/me/messages",
@@ -212,7 +283,10 @@ class GraphProvider:
             headers={"Content-Type": "text/plain"},
         )
         if replace_id:  # the old copy goes only once the new one exists
-            await self.delete_draft(replace_id)
+            try:
+                await self.delete_draft(replace_id)
+            except ProviderError:  # the new draft exists: a leftover copy is only a warning
+                log.warning("The old copy of a saved draft could not be removed")
         return item["id"]
 
     async def draft(self, draft_id: str) -> bytes:

@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, type Conversation, type MailAccount, type MailAction, type MailMessage } from "./api";
 import { accountColour } from "./FolderPane";
 import type { Outgoing } from "./Compose";
@@ -11,47 +11,54 @@ import s from "./EmailApp.module.css";
 export type ReplyMode = "reply" | "reply_all" | "forward";
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
-export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, onAct, onSnooze, onReply, onError, onOpened, sending = [], accounts }: {
+export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, onAct, onSnooze, onReply, onError, onOpened, markRead, sending = [], accounts }: {
   accounts: MailAccount[]; conversation: Conversation; account: MailAccount; inTrash: boolean; inFolder?: string; onBack(): void;
   onAct(action: MailAction, done: string, folder?: string): void; onSnooze(): void;
   onReply(mode: ReplyMode, message: MailMessage, subject: string): void; onError(text: string): void;
   onOpened?(ok: boolean): void; sending?: Outgoing[];
+  markRead?(): Promise<unknown>;  // the mark-read call, queued with the other changes; the plain call when absent
 }) {
-  const [images, setImages] = useState<string | undefined>(undefined);
+  const [images, setImages] = useState<ReadonlySet<string>>(new Set());  // every message whose images were asked for
   const first = useRef(true); // only the first read marks the mail read, so "Mark unread" sticks
   const readOnly = account.missing.includes("mail.send");
   const why = "This account is read only. Sign in again in Settings to let Email send from it.";
-  const key = ["email", "thread", conversation.account_id, conversation.thread_id, conversation.message_ids.join(","), images];
+  // the ids stay out of the key: a reply that arrives refetches below and the reader keeps what it shows meanwhile
+  const ids = conversation.message_ids.join(",");
+  const key = ["email", "thread", conversation.account_id, conversation.thread_id, [...images].sort().join(",")];
   const thread = useQuery({
     queryKey: key,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const opening = first.current;
-      first.current = false;
       try {
-        const out = await api.thread(conversation.account_id, conversation.thread_id, { images, ids: conversation.message_ids });
-        if (opening) void api.markRead(conversation.account_id, conversation.thread_id).then(() => onOpened?.(true), () => onOpened?.(false));
+        const out = await api.thread(conversation.account_id, conversation.thread_id, { images: [...images], ids: conversation.message_ids }, signal);
+        if (opening) { first.current = false; void (markRead ?? (() => api.markRead(conversation.account_id, conversation.thread_id)))().then(() => onOpened?.(true), () => onOpened?.(false)); }
         return out;
       } catch (e) {
         if (opening) onOpened?.(false);
         throw e;
       }
     },
+    placeholderData: keepPreviousData,
     retry: false,
   });
-  const [shown, setShown] = useState<Set<string>>(new Set());
-  if (thread.isPending) return <p className={s.empty} role="status">Opening the conversation…</p>;
-  if (thread.isError) return <p className={s.error} role="alert">{thread.error.message}</p>;
+  const seen = useRef(ids);
+  useEffect(() => { if (seen.current !== ids) { seen.current = ids; void thread.refetch(); } }, [ids]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const title = useRef<HTMLHeadingElement>(null);
+  const focused = useRef(false);
+  // opening a conversation moves focus into the reader, once, when it has loaded
+  useEffect(() => { if (thread.data && !focused.current) { focused.current = true; title.current?.focus(); } }, [thread.data]);
+  const showImages = useCallback((id: string) => setImages((cur) => new Set(cur).add(id)), []);
+  if (!thread.data) return !thread.isError ? <p className={s.empty} role="status">Opening the conversation…</p> : <div className={s.error} role="alert"><p>{thread.error.message}</p><button type="button" className={s.ghost} onClick={() => void thread.refetch()}>Try again</button></div>;
   const { messages, subject } = thread.data;
   const last = messages.at(-1)!;
   const others = account.folders.filter((f) => f.role !== "label" && f.role !== "snoozed" && f.role !== "drafts" && !(inFolder && f.folder_id === inFolder));
-  const showImages = (id: string) => { setShown(new Set(shown).add(id)); setImages(id); };
   const del = () => {
     if (inTrash) { if (window.confirm("Delete for good? This cannot be undone.")) onAct("delete", "Deleted for good"); }
     else onAct("trash", "Moved to Trash");
   };
   return (
     <article className={s.reading} aria-label="Conversation">
-      <div className={s.toolbar} role="toolbar" aria-label="Actions">
+      <div className={s.toolbar} role="group" aria-label="Actions">
         <button type="button" className={`${s.ghost} ${s.back}`} onClick={onBack}>Back</button>
         <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply", last, subject)}>Reply</button>
         <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply_all", last, subject)}>Reply all</button>
@@ -68,7 +75,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
         <button type="button" className={s.ghost} onClick={() => onAct("unread", "Marked unread")}>Mark unread</button>
       </div>
       {readOnly && <p className={s.answered}><span className={s.badge} data-tone="neutral">Read only</span> {why}</p>}
-      <h2 className={s.threadTitle}>{subject || "(no subject)"}</h2>
+      <h2 ref={title} tabIndex={-1} className={s.threadTitle}>{subject || "(no subject)"}</h2>
       <p className={`${s.meta} ${accountColour(accounts, conversation.account_id)}`}><i className={s.dot} aria-hidden="true" />{account.address}, {messages.length} {messages.length === 1 ? "message" : "messages"}</p>
       {messages.map((m) => (
         <section key={m.message_id} className={s.message} aria-label={`Message from ${m.from_name || m.from_addr}`}>
@@ -78,7 +85,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
             <div className={s.dim}>To {m.to.join(", ") || "no one"}{m.cc.length ? `. Cc ${m.cc.join(", ")}` : ""}</div>
           </header>
           {m.invite && <InviteCard key={`${m.message_id}:${m.invite.answer ?? ""}:${m.invite.cancelled}`} invite={m.invite} readOnly={readOnly ? why : undefined} onAnswer={(a) => api.answer(conversation.account_id, m.message_id, a).catch((e) => { onError(e.message); throw e; })} onRemove={() => api.removeFromCalendar(m.invite!.uid)} />}
-          {m.error ? <p className={s.error} role="alert">{m.error}</p> : <MessageBody message={m} imagesShown={shown.has(m.message_id)} onShowImages={showImages} />}
+          {m.error ? <p className={s.error} role="alert">{m.error}</p> : <MessageBody message={m} imagesShown={images.has(m.message_id)} onShowImages={showImages} />}
           {m.attachments.length > 0 && (
             <ul className={s.attachments} aria-label="Attachments">
               {m.attachments.map((a) => (

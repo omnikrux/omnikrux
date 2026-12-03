@@ -110,8 +110,38 @@ def parse(text: str, literals: list[bytes]) -> list:
     return sequence(False)
 
 
+def _ranges(uids: list[int]) -> list[str]:
+    """Sorted unique UIDs as IMAP pieces: runs become `low:high`."""
+    out: list[str] = []
+    ordered = sorted(set(uids))
+    start = 0
+    for i, uid in enumerate(ordered):
+        if i + 1 == len(ordered) or ordered[i + 1] != uid + 1:
+            low = ordered[start]
+            out.append(str(low) if low == uid else f"{low}:{uid}")
+            start = i + 1
+    return out
+
+
 def uid_set(uids: list[int]) -> str:
-    return ",".join(str(u) for u in uids)
+    return ",".join(_ranges(uids))
+
+
+def uid_sets(uids: list[int], limit: int = 2000) -> list[str]:
+    """`uid_set` split so that no piece is longer than `limit` characters (servers cap a
+    command line; Dovecot's default is about 64 KB)."""
+    out: list[str] = []
+    current: list[str] = []
+    size = 0
+    for piece in _ranges(uids):
+        if current and size + len(piece) + 1 > limit:
+            out.append(",".join(current))
+            current, size = [], 0
+        current.append(piece)
+        size += len(piece) + 1
+    if current:
+        out.append(",".join(current))
+    return out
 
 
 def keepalive(sock) -> None:
@@ -184,7 +214,13 @@ class ImapConnection:
         while True:
             try:
                 line = await asyncio.wait_for(self._reader.readline(), timeout)
-            except (TimeoutError, ssl.SSLError, ConnectionError, asyncio.IncompleteReadError):
+            except (
+                TimeoutError,
+                ssl.SSLError,
+                ConnectionError,
+                asyncio.IncompleteReadError,
+                ValueError,  # a line over the reader limit: the stream cannot be trusted any more
+            ):
                 raise ImapError("BYE", "read") from None
             if not line:
                 raise ImapError("BYE", "closed")
@@ -239,7 +275,7 @@ class ImapConnection:
                 if not text.startswith("+"):
                     raise ImapError("NO", "literal refused")
                 await self._send(part.data)
-                pending = ""
+                pending = " "  # the next part is a new token, not a continuation of the literal
             else:
                 pending += part + " "
         await self._send((pending.rstrip(" ") if pending else "").encode() + b"\r\n")

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, EmailError, type Conversation, type MailAction, type MailMessage, type ScheduledJob } from "./api";
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { api, EmailError, words, type Conversation, type MailAction, type MailMessage, type ScheduledJob } from "./api";
 import { AccountAlerts, isExpired, notGranted } from "./AccountAlerts";
 import { Compose, type ComposeInit, type Outgoing } from "./Compose";
 import { ConversationList, keyOf } from "./ConversationList";
@@ -8,7 +8,7 @@ import { FolderPane, type View } from "./FolderPane";
 import { ListResizer, useListWidth } from "./ListResizer";
 import { ReadingPane, type ReplyMode } from "./ReadingPane";
 import { WhenPicker } from "./WhenPicker";
-import { localZone, whenText } from "./when";
+import { clock, localZone, whenText } from "./when";
 import { useNow } from "../hooks/useNow";
 import s from "./EmailApp.module.css";
 
@@ -26,7 +26,8 @@ const initialView = (): View => {
 };
 const prefix = (p: string, subject: string) => `${p} ${subject.replace(/^((re|fwd?):\s*)+/i, "").trim()}`.trim();
 const chips = (q: string) => [...q.matchAll(/\b(from|to|subject|has):("[^"]+"|\S+)/gi)].map((m) => `${m[1].toLowerCase()}: ${m[2].replace(/"/g, "")}`);
-const problem = (e: unknown) => (e instanceof EmailError || e instanceof Error ? e.message : "That did not work. Try again.");
+type Page = { conversations: Conversation[]; next: string | null; problems: { account_id: string; code: string; message: string }[] };
+type ListData = InfiniteData<Page, string | undefined>;
 
 function dueText(job: ScheduledJob): string {
   const at = (timeZone: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone }).format(new Date(job.due_at)).replace(",", "");
@@ -35,7 +36,7 @@ function dueText(job: ScheduledJob): string {
 
 export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailAppProps) {
   const client = useQueryClient();
-  const now = useNow(1000);
+  const now = useNow(60000);  // the list and the alerts only need the minute; FolderPane keeps its own second clock
   const [view, setView] = useState<View>(initialView);
   const [tab, setTab] = useState<Tab>("all");
   const [typed, setTyped] = useState("");
@@ -52,18 +53,25 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     document.addEventListener("keydown", onEsc);
     return () => document.removeEventListener("keydown", onEsc);
   }, [drawer]);
-  const opened = useRef(Date.now());  // a folder just opened may still be syncing for a few seconds
-  useEffect(() => { opened.current = Date.now(); }, [view]);
+  // a folder just opened may still be syncing: age 0 says so for 8 s, and an empty one is polled fast until age 2 (20 s)
+  const [age, setAge] = useState(0);
+  useEffect(() => {
+    setAge(0);
+    const a = window.setTimeout(() => setAge(1), 8000), b = window.setTimeout(() => setAge(2), 20000);
+    return () => { window.clearTimeout(a); window.clearTimeout(b); };
+  }, [view]);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [hold, setHold] = useState(false);  // the toast has focus or the pointer: it stays
+  useEffect(() => setHold(false), [toast]);
   const [hidden, setHidden] = useState<string[]>([]);
   // Archive and Move are held for a few seconds so Undo needs no new ids from the provider
-  const pending = useRef<{ key: string; timer: number; run: () => Promise<void> } | null>(null);
+  const pending = useRef<{ key: string; timer: number; run: () => Promise<void>; c: Conversation; action: MailAction; folder?: string } | null>(null);
   // every change goes to the provider one after another, in the order it was clicked
   const work = useRef<Promise<unknown>>(Promise.resolve());
   const queue = (job: () => Promise<unknown>) => { const run = work.current.then(job); work.current = run.catch(() => {}); return run; };
   const [marks, setMarks] = useState<Marks>({});
   const markSeq = useRef<Record<string, number>>({});
-  const reading = useRef<{ key: string; settle(ok: boolean): Promise<void> } | null>(null);
+  const reading = useRef(new Map<string, (ok: boolean) => Promise<void>>());  // open conversations still to be marked read, by key
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const outSeq = useRef(0);
   const box = useRef<HTMLInputElement>(null);
@@ -75,43 +83,91 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+  const undo = useRef<(() => void) | undefined>(undefined);
+  undo.current = toast?.undo;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName ?? "") && !t?.isContentEditable && !document.querySelector('[aria-modal="true"]')) {
-        e.preventDefault(); box.current?.focus();
+      if ((e.key === "/" || e.key === "z") && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName ?? "") && !t?.isContentEditable && !document.querySelector('[aria-modal="true"]')) {
+        if (e.key === "/") { e.preventDefault(); box.current?.focus(); }
+        else if (undo.current) { e.preventDefault(); undo.current(); }  // z undoes an Archive or Move, as in Gmail
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
   useEffect(() => {
-    if (!toast || toast.stay) return;
+    if (!toast || toast.stay || hold) return;
     const id = window.setTimeout(() => setToast(null), toast.undo ? UNDO_MS : 4000);
     return () => window.clearTimeout(id);
-  }, [toast]);
+  }, [toast, hold]);
+  // an Archive or Move waits for Undo, and keeps waiting while the toast is held
+  useEffect(() => {
+    const p = pending.current;
+    if (!p || (hold && toast?.undo)) return;
+    p.timer = window.setTimeout(() => { void flush(); }, UNDO_MS);
+    return () => window.clearTimeout(p.timer);
+  }, [toast, hold]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // closing the tab inside the Undo window still sends the change
+  useEffect(() => {
+    const onHide = () => {
+      const p = pending.current; if (!p) return;
+      pending.current = null; window.clearTimeout(p.timer);
+      void api.act(p.c.account_id, p.c.message_ids, p.action, p.folder, true);
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, []);
 
   const accountsQ = useQuery({ queryKey: ["email", "accounts"], queryFn: () => api.accounts(), refetchInterval: 5000, retry: false });
   const templatesQ = useQuery({ queryKey: ["email", "templates"], queryFn: () => api.templates(), retry: false });
   const accounts = accountsQ.data?.accounts ?? [];
   const searching = search.trim() !== "" && view.kind !== "scheduled";
-  const listKey = ["email", "list", view, tab, search];
+  // a search ignores the tabs on the server (they filter its answer below), so they stay out of its key
+  const listKey = ["email", "list", view, searching ? "search" : tab, search];
+  const page = async (before: string | undefined, signal?: AbortSignal): Promise<Page> => {
+    if (searching) return { ...(await api.search(search, view.account, signal)), next: null };
+    if (view.kind === "flagged") return { ...(await api.flagged(view.account, signal)), next: null };
+    const kind = view.kind === "folder" ? "inbox" : view.kind;
+    return { problems: [], ...(await api.conversations({ view: kind as "inbox", account: view.account, folder: view.folder, filter: tab, before }, signal)) };
+  };
   const list = useInfiniteQuery({
     queryKey: listKey,
     enabled: accountsQ.isSuccess && view.kind !== "scheduled",
     initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last: { next: string | null }) => last.next ?? undefined,
-    queryFn: async ({ pageParam }) => {
-      if (searching) return { ...(await api.search(search, view.account)), next: null };
-      if (view.kind === "flagged") return { ...(await api.flagged(view.account)), next: null };
-      const kind = view.kind === "folder" ? "inbox" : view.kind;
-      return { problems: [], ...(await api.conversations({ view: kind as "inbox", account: view.account, folder: view.folder, filter: tab, before: pageParam })) };
-    },
-    // a search asks the server each time and holds the connection clicks need: it never repeats on its own
-    refetchInterval: (q) => (searching ? false : view.kind === "folder" && q.state.data?.pages.every((p) => p.conversations.length === 0) ? 3000 : 15000),
+    getNextPageParam: (last: Page) => last.next ?? undefined,
+    queryFn: ({ pageParam, signal }) => page(pageParam, signal),
+    // the poll below refreshes the first page only; focus and reconnect never repeat a search or every loaded page
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
-  const scheduled = useQuery({ queryKey: ["email", "scheduled"], queryFn: () => api.scheduled(), enabled: view.kind === "scheduled", retry: false });
+  const [pollError, setPollError] = useState(false);
+  const keyText = JSON.stringify(listKey);
+  useEffect(() => setPollError(false), [keyText]);
+  // shortcut: only the first page is polled; a shifted cursor (new mail) falls back to refetching every loaded page
+  const pollFirst = async () => {
+    if (searching || view.kind === "scheduled" || !accountsQ.isSuccess || client.isFetching({ queryKey: listKey, exact: true }) > 0) return;
+    const old = client.getQueryData<ListData>(listKey);
+    if (!old) { await list.refetch(); return; }
+    try {
+      const fresh = await page(undefined);
+      setPollError(false);
+      if (old.pages.length > 1 && old.pages[0].next !== fresh.next) await client.invalidateQueries({ queryKey: listKey, exact: true, refetchType: "active" });
+      else client.setQueryData<ListData>(listKey, (cur) => cur && { ...cur, pages: [fresh, ...cur.pages.slice(1)] });
+    } catch { setPollError(true); }
+  };
+  const poll = useRef(pollFirst);
+  poll.current = pollFirst;
+  const emptyFolder = view.kind === "folder" && !!list.data && list.data.pages.every((p) => p.conversations.length === 0);
+  const delay = emptyFolder && age < 2 ? 3000 : 15000;
+  const polling = accountsQ.isSuccess && view.kind !== "scheduled" && !searching;
+  useEffect(() => {
+    if (!polling) return;
+    const id = window.setInterval(() => { void poll.current(); }, delay);
+    return () => window.clearInterval(id);
+  }, [polling, delay, keyText]);
+  const scheduled = useQuery({ queryKey: ["email", "scheduled"], queryFn: () => api.scheduled(), enabled: view.kind === "scheduled", refetchInterval: 10000, retry: false });
   const marked = (c: Conversation): Conversation => (marks[keyOf(c)] ? { ...c, ...marks[keyOf(c)] } : c);
   const folderRole = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.role : undefined;
   // a mail on its way out tops its Sent folder until the server has the copy
@@ -119,10 +175,17 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     account_id: m.account_id, thread_id: `sending:${m.id}`, message_ids: [], from_name: "", from_addr: "", to_name: m.to || "no one", subject: m.subject,
     sent_at: m.at, count: 1, unread: false, flagged: false, has_attachment: false, invite: false, labels: [], back_from_snooze: false, back_at: null, sending: true,
   })) : [];
-  const rows = [...leaving, ...(list.data?.pages.flatMap((p) => p.conversations) ?? []).filter((c) => !hidden.includes(keyOf(c))).map(marked)];
+  const seen = new Set<string>();  // a page boundary can repeat a conversation after a first-page refresh
+  const fromServer = (list.data?.pages.flatMap((p) => p.conversations) ?? []).filter((c) => !hidden.includes(keyOf(c)) && !seen.has(keyOf(c)) && !!seen.add(keyOf(c))).map(marked);
+  const rows = [...leaving, ...(searching && tab !== "all" ? fromServer.filter((c) => (tab === "unread" ? c.unread : c.flagged)) : fromServer)];
   const failedSearch = list.data?.pages.flatMap((p) => p.problems ?? []) ?? [];
 
-  const refreshAll = () => { void client.invalidateQueries({ queryKey: ["email"] }); };
+  // only what is on screen is fetched again, and the open list only for its first page
+  const patchLists = (fn: (c: Conversation) => Conversation | null) =>
+    client.setQueriesData<ListData>({ queryKey: ["email", "list"] }, (old) => old && { ...old, pages: old.pages.map((p) => ({ ...p, conversations: p.conversations.flatMap((c) => fn(c) ?? []) })) });
+  const refreshAccounts = () => client.invalidateQueries({ queryKey: ["email", "accounts"], exact: true, refetchType: "active" });
+  const refreshLists = () => { void client.invalidateQueries({ queryKey: ["email", "list"], refetchType: "none" }); return poll.current(); };
+  const refreshAll = () => Promise.all([refreshAccounts(), refreshLists(), client.invalidateQueries({ queryKey: ["email", "thread"], refetchType: "active" }), client.invalidateQueries({ queryKey: ["email", "scheduled"], exact: true, refetchType: "active" })]);
   const say = (text: string, bad = false) => setToast({ text, bad });
   const change = (v: View) => { setDrawer(false); setView(v); setSelected(null); setSearch(""); setTyped(""); setTab("all"); };
 
@@ -132,91 +195,100 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     markSeq.current[id] = n;
     setMarks((m) => ({ ...m, [key]: { ...m[key], [field]: value } }));
     return async (ok: boolean) => {
-      if (ok) await client.invalidateQueries({ queryKey: ["email", "list"] });
+      if (ok) { patchLists((x) => (keyOf(x) === key ? { ...x, [field]: value } : x)); void refreshAccounts(); void refreshLists(); }
       if (markSeq.current[id] !== n) return;  // a later click owns this field now
       setMarks((m) => {
         const { [key]: one, ...others } = m;
         const rest = { ...one }; delete rest[field];
         return Object.keys(rest).length ? { ...others, [key]: rest } : others;
       });
-      if (!ok) void client.invalidateQueries({ queryKey: ["email", "list"] });
+      if (!ok) void refreshLists();
     };
   };
   // opening an unread conversation shows it read at once; the reader says when the server has it
   const select = (c: Conversation) => {
     if (selected && keyOf(selected) === keyOf(c)) { if (c.unread) void act(c, "read", ""); return; }  // the open one: no new fetch marks it
-    void reading.current?.settle(true);
-    reading.current = c.unread ? { key: keyOf(c), settle: mark(c, "unread", false) } : null;
+    // the row of the one left behind stays read until the server's own answer to its mark-read comes (readDone)
+    if (c.unread && !reading.current.has(keyOf(c))) reading.current.set(keyOf(c), mark(c, "unread", false));
     setSelected(c);
   };
   const readDone = (c: Conversation, ok: boolean) => {
-    const r = reading.current;
-    if (r?.key === keyOf(c)) { reading.current = null; void r.settle(ok); }
+    const settle = reading.current.get(keyOf(c));
+    if (settle) { reading.current.delete(keyOf(c)); void settle(ok); }
   };
   // a pass that changed anything moves an account's time: the list follows without waiting for its own poll
   const passes = accounts.map((a) => a.status.updated_at ?? "").join();
   const lastPasses = useRef<string | null>(null);
   useEffect(() => {
-    if (lastPasses.current !== null && lastPasses.current !== passes && !searching) void client.invalidateQueries({ queryKey: ["email", "list"] });
+    if (lastPasses.current !== null && lastPasses.current !== passes && !searching) void refreshLists();
     lastPasses.current = passes;
-  }, [passes, client, searching]);
+  }, [passes, client, searching]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const flush = async () => {
     const p = pending.current; if (!p) return;
     pending.current = null; window.clearTimeout(p.timer); await p.run();
   };
   useEffect(() => () => { void flush(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+  // the list gets the focus back after a row went away (or on Back), on the given row when it is there
+  const focusRow = (key?: string) => window.setTimeout(() => {
+    const all = [...(middle.current?.querySelectorAll<HTMLElement>("button[data-row]") ?? [])];
+    (all.find((b) => b.dataset.row === key) ?? all.find((b) => b.tabIndex === 0) ?? all[0])?.focus();
+  }, 30);
   const act = async (c: Conversation, action: MailAction, done: string, folder?: string): Promise<void> => {
     const field = FIELD[action];
     if (field) {
       const settle = mark(c, ...field);
       if (done) say(done);
       try { await queue(() => api.act(c.account_id, c.message_ids, action, folder)); }
-      catch (e) { say(problem(e), true); return settle(false); }
+      catch (e) { say(words(e), true); return settle(false); }
       return settle(true);
     }
     await flush();
     const key = keyOf(c);
     const unhide = () => setHidden((h) => h.filter((k) => k !== key));
+    // out of every cached list at once, so a view opened next never shows it while its refetch is on the way
+    const gone = () => { patchLists((x) => (keyOf(x) === key ? null : x)); void refreshAccounts(); void refreshLists(); };
     if (action === "archive" || action === "move") {
       const run = async () => {
-        try { await queue(() => api.act(c.account_id, c.message_ids, action, folder)); await client.invalidateQueries({ queryKey: ["email"] }); }
-        catch (e) { say(problem(e), true); }
+        try { await queue(() => api.act(c.account_id, c.message_ids, action, folder)); gone(); }
+        catch (e) { say(words(e), true); }
         unhide();
       };
-      setHidden((h) => [...h, key]); setSelected(null);
-      pending.current = { key, run, timer: window.setTimeout(() => { void flush(); }, UNDO_MS) };
+      setHidden((h) => [...h, key]); setSelected(null); focusRow();
+      pending.current = { key, run, timer: 0, c, action, folder };
       setToast({ text: done, undo: () => {
         const p = pending.current; if (!p) return;
         pending.current = null; window.clearTimeout(p.timer);
-        setHidden((h) => h.filter((k) => k !== key)); setToast(null);
+        setHidden((h) => h.filter((k) => k !== key)); setToast(null); focusRow(key);
       } });
       return;
     }
     // Trash and Delete: gone at once, back with a notice if the server says no
-    setHidden((h) => [...h, key]); setSelected(null); say(done);
+    setHidden((h) => [...h, key]); setSelected(null); focusRow(); say(done);
     try {
       await queue(() => api.act(c.account_id, c.message_ids, action, folder));
-      await client.invalidateQueries({ queryKey: ["email"] });
+      gone();
     } catch (e) {
       unhide();
       if (e instanceof EmailError && e.code === "no_trash_folder" && window.confirm("This account has no Trash folder. Delete permanently?")) return act(c, "delete", "Deleted for good");
-      say(problem(e), true); setSelected((cur) => cur ?? c);
+      say(words(e), true); setSelected((cur) => cur ?? c);
       return;
     }
     unhide();
   };
   const open = (mode: ReplyMode, message: MailMessage, subject: string, c: Conversation) => {
     const own = accounts.find((a) => a.id === c.account_id)?.address.toLowerCase();
-    const others = [...message.to, ...message.cc].filter((a) => a.toLowerCase() !== own && a.toLowerCase() !== message.from_addr.toLowerCase());
+    // the last message may be the user's own (Sent folder): then the answer goes to who it was sent to
+    const mine = message.from_addr.toLowerCase() === own;
+    const others = mine ? message.cc.filter((a) => a.toLowerCase() !== own) : [...message.to, ...message.cc].filter((a) => a.toLowerCase() !== own && a.toLowerCase() !== message.from_addr.toLowerCase());
     setCompose({
       // shortcut: Reply goes to the From address, not Reply-To; return reply_to from read_message and use it here.
-      account_id: c.account_id, mode, reply_to: message.message_id, replyName: message.from_name || message.from_addr, thread_id: mode === "forward" ? undefined : c.thread_id,
-      to: mode === "forward" ? "" : message.from_addr, cc: mode === "reply_all" ? others.join(", ") : "",
+      account_id: c.account_id, mode, reply_to: message.message_id, replyName: mine ? message.to[0] ?? message.from_addr : message.from_name || message.from_addr, thread_id: mode === "forward" ? undefined : c.thread_id,
+      to: mode === "forward" ? "" : mine ? message.to.join(", ") : message.from_addr, cc: mode === "reply_all" ? others.join(", ") : "",
       subject: prefix(mode === "forward" ? "Fwd:" : "Re:", subject),
     });
   };
-  // shortcut: a reopened draft is rebuilt without its attachments and thread headers; carry them over when drafts matter more.
+  // shortcut: a reopened draft carries Bcc but not its attachments or thread headers (the box says so); carry them over when drafts matter more.
   const openDraft = async (c: Conversation) => {
     try {
       const [{ messages, subject }, signature] = await Promise.all([api.thread(c.account_id, c.thread_id, { ids: c.message_ids }), api.signature(c.account_id)]);
@@ -226,8 +298,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       if (cut >= 0 && signature.text && body.slice(cut + 5).trimEnd() === signature.text.trimEnd()) body = body.slice(0, cut);
       else if (signature.text && body.endsWith(signature.text)) body = body.slice(0, -signature.text.length);
       body = body.trimEnd();
-      setCompose({ account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), subject, body });
-    } catch (e) { say(problem(e), true); }
+      setCompose({ account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject, body, note: m.attachments.length ? `This draft has ${m.attachments.length === 1 ? "an attachment" : `${m.attachments.length} attachments`} (${m.attachments.map((a) => a.filename).join(", ")}) that is not kept if you save or send it here. Add ${m.attachments.length === 1 ? "it" : "them"} again.` : undefined });
+    } catch (e) { say(words(e), true); }
   };
   const newMail = () => {
     const first = accounts.find((a) => !isExpired(a) && !notGranted(a) && !a.missing.includes("mail.send"));
@@ -246,6 +318,23 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const listTitle = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.name ?? "Folder" : view.kind === "inbox" ? (view.account ? "Inbox" : "All inboxes") : view.kind === "drafts" ? "Drafts" : view.kind === "flagged" ? "Flagged" : view.kind === "snoozed" ? "Snoozed" : "Scheduled";
   const unreadTotal = accounts.filter((a) => !view.account || a.id === view.account).reduce((n, a) => n + (a.folders.find((f) => f.role === "inbox")?.unread ?? 0), 0);
 
+  // a refresh that failed while an older copy is on screen: say so, with the time of that copy
+  const stale = [
+    accountsQ.isError && accountsQ.data ? accountsQ.dataUpdatedAt : 0,
+    ((list.isRefetchError && !list.isFetchNextPageError) || pollError) && list.data && view.kind !== "scheduled" ? list.dataUpdatedAt : 0,
+  ].filter(Boolean);
+  const since = stale.length ? Math.min(...stale) : 0;
+  
+  const [jobsBusy, setJobsBusy] = useState<number[]>([]);
+  // the toast says what the server did, not what was asked: a mail may have gone out already
+  const settleJob = async (id: number, run: () => Promise<{ result: string } | undefined>, text: Record<string, string>) => {
+    setJobsBusy((w) => [...w, id]);
+    try { const out = await run(); say(text[out?.result ?? ""] ?? "Done"); }
+    catch (e) { say(words(e), true); }
+    setJobsBusy((w) => w.filter((x) => x !== id));
+    void refreshAll();
+  };
+
   const empty = () => {
     if (accountsQ.isSuccess && accounts.length === 0) return (
       <div className={s.empty}><h2>No mail accounts yet</h2><p>Connect an account in Settings to read your mail here.</p>
@@ -262,17 +351,18 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       <div className={s.empty}><h2>Nothing is snoozed</h2><p>Snooze a conversation and it waits here until it comes back to the top of your inbox.</p></div>
     );
     const name = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.name ?? "this folder" : view.kind === "inbox" ? "your inbox" : view.kind === "drafts" ? "Drafts" : view.kind === "flagged" ? "Flagged" : view.kind;
-    if (!searching && view.kind === "folder" && now.getTime() - opened.current < 8000) return <div className={s.empty} role="status"><p>Syncing {name}…</p></div>;
+    if (!searching && view.kind === "folder" && age === 0) return <div className={s.empty} role="status"><p>Syncing {name}…</p></div>;
     return <div className={s.empty}><p>{searching ? "No conversation matches." : `No mail in ${name}`}</p></div>;
   };
 
   return (
     <div className={s.app} data-testid="email-app" data-pane={selected ? "message" : "list"} data-drawer={drawer || undefined} style={{ "--list": `${listWidth}px` } as CSSProperties}>
-      <FolderPane accounts={accounts} view={view} now={now} templates={templatesQ.data?.templates.length ?? 0}
+      <FolderPane accounts={accounts} view={view} templates={templatesQ.data?.templates.length ?? 0}
         onView={change} onCompose={newMail} onTemplates={() => onOpenAppSettings?.()} onSettings={() => onOpenSettings("mail-accounts")} />
       {drawer && <button type="button" className={s.drawerScrim} aria-label="Close folders" tabIndex={-1} onClick={closeDrawer} />}
       <section ref={middle} className={s.middle} aria-label="Mail">
-        <AccountAlerts accounts={accounts} now={now} onTry={(id) => { void api.refresh(id).then(refreshAll, (e) => say(problem(e), true)); }} onSettings={() => onOpenSettings("mail-accounts")} />
+        <AccountAlerts accounts={accounts} now={now} onTry={(id) => { void api.refresh(id).then(() => refreshAll(), (e) => say(words(e), true)); }} onSettings={() => onOpenSettings("mail-accounts")} />
+        {since > 0 && <p className={s.error} role="alert">Mail could not be refreshed since {clock(new Date(since))}. This is the last copy.</p>}
         {view.kind === "scheduled" ? (
           <div className={s.scheduled}>
             <button type="button" ref={drawerBtn} className={`${s.ghost} ${s.drawerBtn}`} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>Folders</button>
@@ -283,8 +373,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
               {scheduled.data?.jobs.map((j) => (
                 <li key={j.id} className={s.job}>
                   <div><strong>{j.subject || "(no subject)"}</strong>{j.to && <div className={s.dim}>To {j.to}</div>}<div className={s.dim}>{j.state === "missed" ? `Not sent: it was due at ${dueText(j)}` : `Due at ${dueText(j)}`}</div></div>
-                  <button type="button" className={s.ghost} onClick={() => api.sendNow(j.id).then(() => { say("Sent"); refreshAll(); }, (e) => say(problem(e), true))}>Send now</button>
-                  <button type="button" className={s.ghost} onClick={() => api.discard(j.id).then(() => { say("Discarded"); refreshAll(); }, (e) => say(problem(e), true))}>Discard</button>
+                  <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Send now: ${j.subject || "(no subject)"}`} onClick={() => void settleJob(j.id, () => api.sendNow(j.id), { sent: "Sent", gone: "Already sent or being sent", running: "Already sent or being sent" })}>Send now</button>
+                  <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Discard: ${j.subject || "(no subject)"}`} onClick={() => void settleJob(j.id, () => api.discard(j.id), { discarded: "Discarded", gone: "That mail is gone", running: "Already sent or being sent" })}>Discard</button>
                 </li>
               ))}
             </ul>
@@ -296,10 +386,10 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
               <h2>{listTitle}</h2>{unreadTotal > 0 && <small>{unreadTotal} unread</small>}
             </div>
             <div className={s.bar}>
-              <div role="tablist" aria-label="Filter" className={s.tabs}>
+              <div role="group" aria-label="Filter" className={s.tabs}>
                 {(["all", "unread", "flagged"] as const).filter((t) => view.kind !== "flagged" || t === "all").map((t) => {
-                  const n = t === "unread" ? accounts.reduce((c, a) => c + (a.folders.find((f) => f.role === "inbox")?.unread ?? 0), 0) : 0;
-                  return <button key={t} role="tab" type="button" aria-selected={tab === t} onClick={() => setTab(t)}>{t === "all" ? "All" : t === "unread" ? `Unread${n ? ` ${n}` : ""}` : "Flagged"}</button>;
+                  const n = t === "unread" ? unreadTotal : 0;
+                  return <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)}>{t === "all" ? "All" : t === "unread" ? `Unread${n ? ` ${n}` : ""}` : "Flagged"}</button>;
                 })}
               </div>
               <form role="search" className={s.search} onSubmit={(e) => { e.preventDefault(); setSearch(typed.trim()); setSelected(null); }}>
@@ -319,7 +409,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             {rows.length === 0 ? empty() : (
               <ConversationList accounts={accounts} toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
                 onSelect={(c) => (view.kind === "drafts" ? void openDraft(c) : select(c))}
-                onMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined} />
+                onMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined} moreLoading={list.isFetchingNextPage} moreError={list.isFetchNextPageError ? words(list.error) : null} />
             )}
           </>
         )}
@@ -327,23 +417,23 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       <ListResizer list={middle} width={listWidth} onWidth={setListWidth} />
       <section className={s.right} aria-label="Reading pane">
         {current && selectedAccount ? (
-          <ReadingPane key={keyOf(current)} accounts={accounts} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : undefined} onBack={() => setSelected(null)}
+          <ReadingPane key={keyOf(current)} accounts={accounts} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : undefined} onBack={() => { const k = keyOf(current); setSelected(null); focusRow(k); }}
             onAct={(a, d, f) => void act(current, a, d, f)} onSnooze={() => setSnoozing(current)} onError={(t) => say(t, true)}
-            onOpened={(ok) => readDone(current, ok)} sending={outgoing.filter((m) => m.account_id === current.account_id && m.thread_id === current.thread_id)}
+            onOpened={(ok) => readDone(current, ok)} markRead={() => queue(() => api.markRead(current.account_id, current.thread_id))} sending={outgoing.filter((m) => m.account_id === current.account_id && m.thread_id === current.thread_id)}
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
         ) : <p className={s.empty}>Select a conversation to read it here.</p>}
       </section>
       {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} onClick={newMail}>Write</button>}
-      {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
+      {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
       {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
-        onClose={() => { setCompose(null); refreshAll(); }} onDone={(t) => { setCompose(null); say(t); refreshAll(); }}
+        onClose={() => { setCompose(null); void refreshAll(); }} onDone={(t) => { setCompose(null); say(t); void refreshAll(); }}
         onSending={(work, mail) => {
           const id = ++outSeq.current;
-          setCompose(null); setToast({ text: "Sending…", stay: true }); refreshAll();
+          setCompose(null); setToast({ text: "Sending…", stay: true }); void refreshAll();
           setOutgoing((o) => [...o, { ...mail, id, at: new Date().toISOString() }]);
           // the mail stays shown until the list and the conversation have the server's copy, so it never blinks out
-          work.then(async (t) => { say(t); await client.invalidateQueries({ queryKey: ["email"] }); }, (e: Error & { reopen?: ComposeInit }) => {
-            say(e.message, true); refreshAll();
+          work.then(async (t) => { say(t); await refreshAll(); }, (e: Error & { reopen?: ComposeInit }) => {
+            say(e.message, true); void refreshAll();
             // shortcut: a box opened since then keeps its place and this text stays only in Drafts if it was saved, rare enough for now
             if (e.reopen) setCompose((cur) => cur ?? e.reopen!);
           })
@@ -351,8 +441,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         }} />}
       {snoozing && <WhenPicker kind="snooze" onCancel={() => setSnoozing(null)} onPick={async (at) => {
         try { await api.snooze(snoozing.account_id, snoozing.message_ids, at, localZone()); }
-        catch (e) { throw new Error(problem(e)); }
-        setSnoozing(null); setSelected(null); say(`Snoozed until ${whenText(at)}`); refreshAll();
+        catch (e) { throw new Error(words(e)); }
+        setSnoozing(null); setSelected(null); say(`Snoozed until ${whenText(at)}`); void refreshAll();
       }} />}
     </div>
   );

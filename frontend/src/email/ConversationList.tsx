@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Conversation, MailAccount } from "./api";
 import { accountColour } from "./FolderPane";
 import { clock, dayText, whenText } from "./when";
@@ -14,9 +15,14 @@ function dayLabel(d: Date, now: Date): string {
 
 const initials = (name: string) => name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 
-export function ConversationList({ rows, accounts, selected, now, onSelect, onMore, toColumn }: {
+export function ConversationList({ rows, accounts, selected, now, onSelect, onMore, moreLoading, moreError, toColumn }: {
   accounts: MailAccount[]; toColumn?: boolean; rows: Conversation[]; selected: string | null; now: Date; onSelect(c: Conversation): void; onMore?: () => void;
+  moreLoading?: boolean; moreError?: string | null;
 }) {
+  // one row is the tab stop; the arrow keys move it, so a long list is not a long run of Tab presses
+  const [roving, setRoving] = useState<string | null>(null);
+  const keys = rows.map(keyOf);
+  const stop = roving && keys.includes(roving) ? roving : selected && keys.includes(selected) ? selected : keys[0];
   const groups: { label: string; rows: Conversation[] }[] = [];
   for (const c of rows) {
     // a conversation back from snooze sits on top, with no day heading
@@ -39,9 +45,9 @@ export function ConversationList({ rows, accounts, selected, now, onSelect, onMo
           <ul className={s.rows}>
             {g.rows.map((c) => (
               <li key={keyOf(c)}>
-                <button type="button" data-row className={`${s.rowBtn} ${accountColour(accounts, c.account_id)}`} data-unread={c.unread || undefined} aria-current={selected === keyOf(c) ? "true" : undefined} disabled={c.sending} onClick={() => onSelect(c)}>
+                <button type="button" data-row={keyOf(c)} tabIndex={keyOf(c) === stop ? 0 : -1} onFocus={() => setRoving(keyOf(c))} className={`${s.rowBtn} ${accountColour(accounts, c.account_id)}`} data-unread={c.unread || undefined} aria-current={selected === keyOf(c) ? "true" : undefined} disabled={c.sending} onClick={() => onSelect(c)}>
                   <span className={s.avatar} aria-hidden="true">{initials(toColumn && c.to_name ? c.to_name : c.from_name || c.from_addr)}</span>
-                  <span className={s.from}>{toColumn && c.to_name ? `To ${c.to_name}` : c.from_name || c.from_addr}{c.count > 1 ? <span className={s.dim}> {c.count}</span> : null}</span>
+                  <span className={s.from}>{c.unread && <span className={s.sr}>Unread, </span>}{toColumn && c.to_name ? `To ${c.to_name}` : c.from_name || c.from_addr}{c.count > 1 ? <span className={s.dim}> {c.count}</span> : null}</span>
                   <span className={s.time}>{clock(new Date(c.sent_at))}</span>
                   <span className={s.subject}>{c.subject || "(no subject)"}</span>
                   <span className={s.badges}>
@@ -58,7 +64,7 @@ export function ConversationList({ rows, accounts, selected, now, onSelect, onMo
           </ul>
         </li>
       ))}
-      {onMore && <li><button type="button" className={s.ghost} onClick={onMore}>Load more</button></li>}
+      {onMore && <li>{moreError && <p className={s.error} role="alert">{moreError}</p>}<button type="button" className={s.ghost} disabled={moreLoading} onClick={onMore}>{moreLoading ? "Loading…" : moreError ? "Try again" : "Load more"}</button></li>}
     </ul>
   );
 }

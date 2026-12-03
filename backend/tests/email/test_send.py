@@ -151,3 +151,25 @@ async def test_imap_send_without_sent_folder_says_so(start_email, fake_hub):
         sent = await send(client, await draft(client, to="dest@example.test", cc=""))
     assert sent.status_code == 204 and sent.headers["X-Sent-Copy"] == "missing"
     assert len(smtp.mails) == 1
+
+
+async def test_nothing_after_the_send_can_fail_it(graph_app, monkeypatch):
+    from omnikrux.email.providers.graph import GraphProvider
+
+    async def broken(self, draft_id):
+        raise TimeoutError
+
+    monkeypatch.setattr(GraphProvider, "delete_draft", broken)
+    did = await draft(graph_app)
+    assert (await send(graph_app, did)).status_code == 204
+    assert len(graph_app.graph.sent) == 1
+
+
+async def test_two_sends_of_one_draft_send_once(graph_app):
+    import asyncio
+
+    did = await draft(graph_app)
+    graph_app.graph.delay = 0.1
+    first, second = await asyncio.gather(send(graph_app, did), send(graph_app, did))
+    assert sorted([first.status_code, second.status_code]) == [204, 409]
+    assert len(graph_app.graph.sent) == 1

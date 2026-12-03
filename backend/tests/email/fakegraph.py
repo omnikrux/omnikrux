@@ -46,6 +46,9 @@ class FakeGraph:
         self.fail_with: int | None = None
         self.delay: float = 0.0
         self.send_fails: int | None = None
+        self.unpaged_folders = False
+        self.batches: list[int] = []  # calls in each $batch
+        self.page_size: int | None = None  # delta items per page; None answers all at once
 
     def add(self, folder="inbox", **fields) -> str:
         mid = fields.pop("id", f"m{next(self.ids)}")
@@ -108,6 +111,7 @@ class FakeGraph:
         r.add_delete("/me/messages/{mid}", self.delete_message)
         r.add_post("/me/messages/{mid}/move", self.move)
         r.add_post("/me/messages/{mid}/permanentDelete", self.permanent)
+        r.add_post("/$batch", self.batch)
         r.add_post("/me/sendMail", self.send_mail)
         r.add_post("/me/events/{eid}/{answer}", self.answer_event)
         return app
@@ -127,7 +131,15 @@ class FakeGraph:
         return f"f-{fid}" if f"f-{fid}" in self.folders else fid
 
     async def list_folders(self, request):
-        return web.json_response({"value": [self._folder_json(f) for f in self.folders.values()]})
+        rows = [self._folder_json(f) for f in self.folders.values()]
+        top = int(request.query.get("$top", "0"))
+        if not top or self.unpaged_folders:
+            return web.json_response({"value": rows})
+        skip = int(request.query.get("skip", "0"))
+        answer: dict = {"value": rows[skip : skip + top]}
+        if skip + top < len(rows):
+            answer["@odata.nextLink"] = f"{self.url}/me/mailFolders?$top={top}&skip={skip + top}"
+        return web.json_response(answer)
 
     def _folder_json(self, folder: dict) -> dict:
         return {"id": folder["id"], "displayName": folder["displayName"], "parentFolderId": "root"}
@@ -161,8 +173,18 @@ class FakeGraph:
                     entries[mid] = {"id": mid, "@removed": {"reason": "deleted"}}
                 else:
                     entries[mid] = self._public(self.messages[mid])
+        values = list(entries.values())
+        if self.page_size:
+            skip = int(request.query.get("skip", "0"))
+            if skip + self.page_size < len(values):
+                more = f"{self.url}/me/mailFolders/{fid}/messages/delta?since={since}"
+                more += f"&skip={skip + self.page_size}&stamp={request.query.get('stamp', len(self.log))}"
+                return web.json_response(
+                    {"value": values[skip : skip + self.page_size], "@odata.nextLink": more}
+                )
+            values = values[skip:]
         link = f"{self.url}/me/mailFolders/{fid}/messages/delta?since={len(self.log)}"
-        return web.json_response({"value": list(entries.values()), "@odata.deltaLink": link})
+        return web.json_response({"value": values, "@odata.deltaLink": link})
 
     async def folder_messages(self, request):
         fid = self._folder_id(request.match_info["fid"])
@@ -194,15 +216,39 @@ class FakeGraph:
             out["event"] = message["event"]
         return web.json_response(out)
 
-    async def patch_message(self, request):
-        mid = request.match_info["mid"]
-        body = await request.json()
+    async def batch(self, request):
+        """Each call answers as its own route would: PATCH, move and permanentDelete."""
+        sent = (await request.json())["requests"]
+        self.batches.append(len(sent))
+        answers = []
+        for call in sent:
+            parts = call["url"].split("/")  # /me/messages/{id}[/action]
+            mid, action = parts[3], parts[4] if len(parts) > 4 else ""
+            if mid not in self.messages:
+                answers.append({"id": call["id"], "status": 404, "body": {}})
+            elif call["method"] == "PATCH":
+                self._patch(mid, call["body"])
+                answers.append({"id": call["id"], "status": 200, "body": {}})
+            elif action == "move":
+                answers.append(
+                    {"id": call["id"], "status": 201, "body": self._move(mid, call["body"])}
+                )
+            else:
+                self.delete(mid)
+                answers.append({"id": call["id"], "status": 204, "body": None})
+        return web.json_response({"responses": answers})
+
+    def _patch(self, mid, body):
         fields = {}
         if "isRead" in body:
             fields["isRead"] = body["isRead"]
         if "flag" in body:
             fields["flag"] = body["flag"]
         self.update(mid, **fields)
+
+    async def patch_message(self, request):
+        mid = request.match_info["mid"]
+        self._patch(mid, await request.json())
         return web.json_response(self._public(self.messages[mid]))
 
     async def delete_message(self, request):
@@ -216,8 +262,11 @@ class FakeGraph:
         return web.json_response({"id": mid}, status=201)
 
     async def move(self, request):
-        mid = request.match_info["mid"]
-        body = await request.json()
+        return web.json_response(
+            self._move(request.match_info["mid"], await request.json()), status=201
+        )
+
+    def _move(self, mid, body):
         message = self.messages.pop(mid)
         self.log.append((message["_folder"], mid, "removed"))
         new = f"{mid}-moved"
@@ -225,7 +274,7 @@ class FakeGraph:
         message["_folder"] = body["destinationId"]
         self.messages[new] = message
         self.log.append((message["_folder"], new, "upsert"))
-        return web.json_response({"id": new})
+        return {"id": new}
 
     async def permanent(self, request):
         self.delete(request.match_info["mid"])
