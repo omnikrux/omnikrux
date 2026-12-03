@@ -12,6 +12,9 @@ import uvicorn
 from fastapi import FastAPI
 
 log = logging.getLogger(__name__)
+# A stop gives open requests (log and event streams never end on their own) this long, then
+# cancels them so the lifespan shutdown still runs before Docker's 10 s SIGKILL.
+GRACE_SECONDS = 8
 
 
 def _listen(host: str, port: int) -> socket.socket:
@@ -47,7 +50,11 @@ def serve(app: FastAPI, ports: list[int]) -> None:
             host,
             ", ".join(map(str, ports)),
         )
-    config = uvicorn.Config(app)  # the same defaults as the uvicorn command
-    server = uvicorn.Server(config)
+    server = uvicorn.Server(server_config(app))
     sockets = [_listen(host, port) for port in ports]
     asyncio.run(server.serve(sockets=sockets))
+
+
+def server_config(app: FastAPI) -> uvicorn.Config:
+    """The uvicorn command's defaults, with a limit on how long a stop waits for requests."""
+    return uvicorn.Config(app, timeout_graceful_shutdown=GRACE_SECONDS)

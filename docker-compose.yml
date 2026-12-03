@@ -60,6 +60,8 @@ services:
     build: {context: ., target: kubernetes}
     image: omnikrux-kubernetes:dev
     profiles: [kubernetes, all]
+    # 8 s for open streams to end, then up to 30 s of cleanup (node shell pods).
+    stop_grace_period: 40s
     ports:
       - 127.0.0.1:30000-30019:30000-30019  # port-forwards, on this machine only
     networks: [kubernetes]
