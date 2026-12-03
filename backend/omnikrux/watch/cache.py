@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal
@@ -13,6 +14,21 @@ logger = logging.getLogger(__name__)
 State = Literal["syncing", "ready", "error", "absent"]
 
 SNAPSHOT_PART_SIZE = 500
+# Watch restarts from the last resourceVersion before a full relist is tried (a dropped
+# connection or a 5xx should not cost a list of the whole kind and a snapshot to every tab).
+WATCH_RESTARTS = 3
+
+
+class Message(dict):
+    """A message shared by every subscriber: encoded to JSON once, not once per socket."""
+
+    _text: str | None = None
+
+    def text(self) -> str:
+        if self._text is None:
+            self._text = json.dumps(self)
+        return self._text
+
 # How often to ask again whether a cluster that doesn't serve the kind serves it now.
 ABSENT_RECHECK_SECONDS = 300
 
@@ -40,6 +56,7 @@ class WatchCache:
         stable_seconds: float = 30,
         min_watch_interval: float = 1,
         describe_error: Callable[[Exception], Awaitable[str]] | None = None,
+        max_rows: int | None = None,
     ):
         """`backoff` steps reset only once a watch proved stable: it delivered an event or stayed
         up for `stable_seconds`. Watches restart at most once per `min_watch_interval` seconds."""
@@ -50,6 +67,9 @@ class WatchCache:
         self._stable_seconds = stable_seconds
         self._min_watch_interval = min_watch_interval
         self._stable = False  # the current attempt's watch has proved stable
+        self._rv = ""  # the newest resourceVersion the current watch delivered
+        self.max_rows = max_rows  # keep only the newest rows of a kind that can be huge (events)
+        self.capped = False  # rows older than the newest `max_rows` were left out
         self.state: State = "syncing"
         self.message: str | None = None
         self.rows: dict[str, dict] = {}  # uid -> JSON-ready row
@@ -116,6 +136,7 @@ class WatchCache:
                     self._set_state("syncing", None)
                 rv = await self._relist(source)
                 last_start: float | None = None
+                restarts = 0
                 while True:
                     if (
                         last_start is not None
@@ -123,10 +144,26 @@ class WatchCache:
                     ):
                         await asyncio.sleep(wait)
                     last_start = loop.time()
+                    before = rv
                     try:
                         rv = await self._watch(source, rv)
                     except Expired:
                         rv = await self._relist(source)
+                    except Exception as exc:
+                        if isinstance(exc, ClusterUnavailable):
+                            raise
+                        # A dropped connection or a 5xx: watch again from the last version.
+                        rv = self._rv or rv
+                        restarts = 0 if rv != before else restarts + 1
+                        if restarts > WATCH_RESTARTS:
+                            raise
+                        logger.info(
+                            "watch of cluster %s restarts from %s: %s",
+                            self.cluster_id,
+                            rv,
+                            exc,
+                        )
+                        await self._wait_backoff(self._backoff[min(max(restarts, 1), len(self._backoff)) - 1])
             except Exception as exc:
                 await self._discard_source()
                 if self._stable:
@@ -153,12 +190,10 @@ class WatchCache:
         return default_watch_error(exc)
 
     async def _relist(self, source: ResourceSource) -> str:
-        items, rv = await source.list()
-        rows = {}
-        for obj in items:
-            if (row := self._row(source, obj)) is not None:
-                rows[row["uid"]] = row
-        self.rows = rows
+        # The source converts each page as it arrives, so raw objects are not all held at once.
+        built, rv = await source.list(on_item=lambda obj: self._row(source, obj))
+        self.rows = {row["uid"]: row for row in built if row is not None}
+        self._cap()
         self._set_state("ready", None)
         for msg in self._snapshot_messages():
             self._broadcast(msg)
@@ -170,11 +205,12 @@ class WatchCache:
         Marks the attempt stable once the watch delivers an event or stays up `stable_seconds`.
         """
         started = asyncio.get_running_loop().time()
+        self._rv = rv
         events = source.watch(rv)
         try:
             async for event in events:
                 self._stable = True
-                rv = ((event.object.get("metadata") or {}).get("resourceVersion")) or rv
+                rv = self._rv = ((event.object.get("metadata") or {}).get("resourceVersion")) or rv
                 self._apply(source, event)
         finally:
             if asyncio.get_running_loop().time() - started >= self._stable_seconds:
@@ -193,6 +229,23 @@ class WatchCache:
         if (row := self._row(source, event.object)) is not None:
             self.rows[row["uid"]] = row
             self._broadcast({"type": "upsert", "cluster_id": self.cluster_id, "row": row})
+            for uid in self._cap():
+                self._broadcast({"type": "delete", "cluster_id": self.cluster_id, "uid": uid})
+        elif (uid := (event.object.get("metadata") or {}).get("uid", "")) in self.rows:
+            # The new state can't be read: never keep showing the old row as if it were current.
+            del self.rows[uid]
+            self._broadcast({"type": "delete", "cluster_id": self.cluster_id, "uid": uid})
+
+    def _cap(self) -> list[str]:
+        """Drop the oldest rows beyond `max_rows`; return the uids dropped."""
+        if self.max_rows is None or len(self.rows) <= self.max_rows:
+            return []
+        newest = sorted(self.rows.values(), key=_age_key, reverse=True)
+        gone = [r["uid"] for r in newest[self.max_rows :]]
+        for uid in gone:
+            del self.rows[uid]
+        self.capped = True
+        return gone
 
     async def _discard_source(self) -> None:
         """Release the current source's resources (its API client), if it has any."""
@@ -233,12 +286,15 @@ class WatchCache:
         self._broadcast(self._status_message())
 
     def _status_message(self) -> dict:
-        return {
+        msg = {
             "type": "cluster_status",
             "cluster_id": self.cluster_id,
             "state": self.state,
             "message": self.message,
         }
+        if self.capped:
+            msg["capped"] = self.max_rows
+        return msg
 
     def _snapshot_messages(self) -> list[dict]:
         rows = list(self.rows.values())
@@ -257,5 +313,10 @@ class WatchCache:
         ]
 
     def _broadcast(self, msg: dict) -> None:
+        msg = Message(msg)
         for q in self._subscribers:
             q.put_nowait(msg)
+
+
+def _age_key(row: dict) -> str:
+    return str((row.get("columns") or {}).get("last_seen") or row.get("created_at") or "")

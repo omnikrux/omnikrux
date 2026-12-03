@@ -55,11 +55,14 @@ class KubeResourceSource(ResourceSource):
         self._handed_out_rv: str | None = None
         self._latest_rv: str | None = None
 
-    async def list(self) -> tuple[list[dict], str]:
+    async def list(self, on_item=None) -> tuple[list, str]:
+        """All items and the list's resourceVersion. With `on_item`, each item is converted as
+        its page arrives (the raw page is dropped, and the loop gets a turn between pages), so
+        the result holds the converted items instead of every raw object."""
         with self._cloud_errors("list cluster resources"):
             for attempt in range(1, LIST_ATTEMPTS + 1):
                 try:
-                    return await self._list_once()
+                    return await self._list_once(on_item)
                 except Expired as exc:  # the continue token expired: start over
                     if attempt == LIST_ATTEMPTS:
                         if self._cloud:
@@ -68,9 +71,9 @@ class KubeResourceSource(ResourceSource):
                     logger.debug("list of %s expired mid-paging, restarting", self._spec.plural)
         raise AssertionError("unreachable")
 
-    async def _list_once(self) -> tuple[list[dict], str]:
+    async def _list_once(self, on_item=None) -> tuple[list, str]:
         await self._ensure_probed()
-        items: list[dict] = []
+        items: list = []
         token = None
         while True:
             params: list[tuple[str, object]] = [("limit", LIST_PAGE_SIZE)]
@@ -82,7 +85,10 @@ class KubeResourceSource(ResourceSource):
                 body = json.loads(await resp.read())
             finally:
                 resp.release()
-            items.extend(body.get("items") or [])
+            page = [self._scrub(o) for o in body.get("items") or []]
+            items.extend(map(on_item, page) if on_item else page)
+            if on_item:
+                await asyncio.sleep(0)
             metadata = body.get("metadata") or {}
             token = metadata.get("continue")
             if not token:
@@ -132,6 +138,17 @@ class KubeResourceSource(ResourceSource):
 
     def to_row(self, obj: dict, cluster_id: str) -> ResourceRow:
         return self._spec.to_row(obj, cluster_id)
+
+    def _scrub(self, obj: dict) -> dict:
+        """Secret values are never kept: the rows read only the key names (SA-15)."""
+        if self._spec.plural == "secrets" and not self._spec.group and isinstance(obj, dict):
+            for field in ("data", "stringData"):
+                if isinstance(obj.get(field), dict):
+                    obj[field] = dict.fromkeys(obj[field], "")
+            ann = (obj.get("metadata") or {}).get("annotations")
+            if isinstance(ann, dict):
+                ann.pop("kubectl.kubernetes.io/last-applied-configuration", None)
+        return obj
 
     async def aclose(self) -> None:
         if not self._closed:
@@ -232,4 +249,4 @@ class KubeResourceSource(ResourceSource):
             return None
         if rv:
             self._handed_out_rv = self._latest_rv = rv
-        return WatchEvent(kind, obj)
+        return WatchEvent(kind, self._scrub(obj))

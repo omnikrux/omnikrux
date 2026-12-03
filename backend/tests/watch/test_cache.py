@@ -169,7 +169,8 @@ async def test_watch_resumes_from_latest_resource_version():
     await cache.stop()
 
 
-async def test_generic_error_message_and_backoff_resets_after_a_watch_delivers_an_event():
+async def test_generic_error_message_and_backoff_resets_after_a_watch_delivers_an_event(monkeypatch):
+    monkeypatch.setattr("omnikrux.watch.cache.WATCH_RESTARTS", 0)  # a failed watch relists
     # backoff (0, 60): the first wait is 0s; a second wait of 60s would stall the test,
     # so reaching "ready" twice proves the step counter reset once the watch delivered an event.
     src = FakeSource(
@@ -236,7 +237,8 @@ async def test_retry_keeps_the_last_error_visible_until_the_next_outcome():
     await cache.stop()
 
 
-async def test_backoff_keeps_growing_when_list_works_but_watch_fails_at_once():
+async def test_backoff_keeps_growing_when_list_works_but_watch_fails_at_once(monkeypatch):
+    monkeypatch.setattr("omnikrux.watch.cache.WATCH_RESTARTS", 0)  # a failed watch relists
     # LIST is allowed but WATCH is not: a successful list alone must not reset the backoff.
     src = FakeSource(
         lists=[([p("a")], "1"), ([p("a")], "2"), ([p("a")], "3")],
@@ -261,7 +263,8 @@ async def test_backoff_keeps_growing_when_list_works_but_watch_fails_at_once():
     await cache.stop()
 
 
-async def test_backoff_resets_after_the_watch_stayed_up_long_enough():
+async def test_backoff_resets_after_the_watch_stayed_up_long_enough(monkeypatch):
+    monkeypatch.setattr("omnikrux.watch.cache.WATCH_RESTARTS", 0)  # a failed watch relists
     src = FakeSource(
         factory_errors=[RuntimeError("dns lookup failed")],
         lists=[([p("a")], "1"), ([p("a")], "2")],
@@ -363,7 +366,8 @@ class ClosingSource(FakeSource):
             raise self.aclose_error
 
 
-async def test_discarded_sources_are_closed_on_retry_and_stop():
+async def test_discarded_sources_are_closed_on_retry_and_stop(monkeypatch):
+    monkeypatch.setattr("omnikrux.watch.cache.WATCH_RESTARTS", 0)  # a failed watch relists
     src = ClosingSource(
         lists=[([p("a")], "1"), ([p("a")], "2")], watches=[RuntimeError("connection reset")]
     )
@@ -385,7 +389,8 @@ async def test_discarded_sources_are_closed_on_retry_and_stop():
     assert src.acloses == 2
 
 
-async def test_source_aclose_errors_are_swallowed(caplog):
+async def test_source_aclose_errors_are_swallowed(caplog, monkeypatch):
+    monkeypatch.setattr("omnikrux.watch.cache.WATCH_RESTARTS", 0)  # a failed watch relists
     src = ClosingSource(
         lists=[([p("a")], "1"), ([p("a")], "2")],
         watches=[RuntimeError("connection reset")],
@@ -465,7 +470,8 @@ async def test_rows_come_from_the_current_sources_to_row():
     await cache.stop()
 
 
-async def test_a_kind_that_goes_absent_clears_subscribers_rows():
+async def test_a_kind_that_goes_absent_clears_subscribers_rows(monkeypatch):
+    monkeypatch.setattr("omnikrux.watch.cache.WATCH_RESTARTS", 0)  # a failed watch relists
     # Watched and ready, then the CRD is deleted: the watch fails and the factory says absent.
     from omnikrux.resources.catalog import KindNotServed
 
@@ -496,4 +502,59 @@ async def test_a_kind_that_goes_absent_clears_subscribers_rows():
     assert [r["uid"] for r in msgs[2]["rows"]] == ["a"]
     assert msgs[6]["rows"] == [] and msgs[6]["last"] is True  # never stale rows
     assert cache.rows == {}
+    await cache.stop()
+
+
+async def test_a_dropped_watch_restarts_from_the_last_version_without_a_relist():
+    ev = WatchEvent("ADDED", {**p("b"), "metadata": {**p("b")["metadata"], "resourceVersion": "7"}})
+    src = FakeSource(lists=[([p("a")], "1")], watches=[[ev], ConnectionError("reset"), []])
+    cache = WatchCache("cl", src.factory, backoff=(0,), min_watch_interval=0)
+    q = cache.subscribe()
+    await cache.start()
+    for _ in range(100):
+        if len(src.watched_from) >= 3:
+            break
+        await asyncio.sleep(0.01)
+    assert src.watched_from[:3] == ["1", "7", "7"]
+    assert src.lists == [] and cache.state == "ready"
+    while not q.empty():
+        assert q.get_nowait().get("state") != "error"
+    await cache.stop()
+
+
+async def test_a_row_that_stops_building_is_removed_not_kept_stale():
+    def flaky(obj, cluster_id):
+        if obj["metadata"].get("name") == "bad":
+            raise ValueError("malformed")
+        return pod_row(obj, cluster_id)
+
+    src = FakeSource(
+        lists=[([p("a")], "1")],
+        watches=[[WatchEvent("MODIFIED", p("a", name="bad"))]],
+        to_row=flaky,
+    )
+    cache = WatchCache("cl", src.factory, backoff=(0,))
+    q = cache.subscribe()
+    await cache.start()
+    msgs = await drain(q, 4)
+    assert msgs[-1] == {"type": "delete", "cluster_id": "cl", "uid": "a"}
+    assert cache.rows == {}
+    await cache.stop()
+
+
+async def test_max_rows_keeps_the_newest_and_says_so():
+    def row_for(i):
+        o = p(f"u{i}")
+        o["metadata"]["creationTimestamp"] = f"2026-01-01T00:00:{i:02d}Z"
+        return o
+
+    src = FakeSource(lists=[([row_for(i) for i in range(5)], "1")], watches=[[]])
+    cache = WatchCache("cl", src.factory, backoff=(0,), max_rows=3)
+    await cache.start()
+    for _ in range(100):
+        if cache.state == "ready":
+            break
+        await asyncio.sleep(0.01)
+    assert set(cache.rows) == {"u2", "u3", "u4"}
+    assert cache._status_message()["capped"] == 3
     await cache.stop()
