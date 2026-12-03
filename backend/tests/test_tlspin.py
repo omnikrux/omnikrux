@@ -29,9 +29,10 @@ def _creds(port: int, pin: str | None) -> dict:
         "kind": "password",
         "username": "ana",
         "password": "pw",
-        "smtp": {"host": "127.0.0.1", "port": port, "security": "starttls"},
+        "smtp": {"host": "127.0.0.1", "port": port, "security": "starttls"}
+        | ({"fingerprint": pin} if pin else {}),
     }
-    return creds | ({"cert_sha256": pin} if pin else {})
+    return creds
 
 
 async def _server():

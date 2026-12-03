@@ -271,6 +271,9 @@ def test_a_confirmed_certificate_connects_and_is_kept_encrypted(hub):
     assert PIN.encode() not in row.secret_enc
     secret = hub.run(hub.app.state.accounts.store.secret(row.id))
     assert secret["cert_sha256"] == PIN
+    lent = hub.run(hub.app.state.accounts.lend(row.id, "hub", "mail.send"))
+    assert lent["smtp"]["fingerprint"] == PIN and lent["imap"]["fingerprint"] == PIN
+    assert "cert_sha256" not in lent
 
 
 def test_a_different_certificate_is_refused_and_nothing_is_stored(hub):

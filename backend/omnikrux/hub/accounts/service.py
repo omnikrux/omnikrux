@@ -153,8 +153,10 @@ class AccountService:
                 "username": server.get("username", account.address),
                 "password": secret["password"],
             } | {key: server[key] for key in ("imap", "smtp", "caldav") if key in server}
-            if "cert_sha256" in secret:
-                answer["cert_sha256"] = secret["cert_sha256"]
+            if "cert_sha256" in secret:  # contract: the pin rides inside imap and smtp
+                for part in ("imap", "smtp"):
+                    if part in answer:
+                        answer[part] = answer[part] | {"fingerprint": secret["cert_sha256"]}
         await self.store.mark_used(account.id, app_id)
         return answer
 

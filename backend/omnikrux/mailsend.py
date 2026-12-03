@@ -130,7 +130,7 @@ def refused(code: int, text: bytes | str) -> MailSendError:
 def _smtp(creds: dict, message: EmailMessage) -> SentMail:
     server = creds["smtp"]
     host, port, security = server["host"], server["port"], server["security"]
-    pin = creds.get("cert_sha256")
+    pin = server.get("fingerprint")
     context = tlspin.context(pin)
     try:
         if security == "tls":
