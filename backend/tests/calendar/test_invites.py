@@ -152,3 +152,17 @@ async def test_choice_lists_and_clears_and_follows_the_account(dav):
     await dav.choose(dav.url)
     await dav.choose(None)
     assert (await dav.cal.client.get("/internal/invites/ready")).json() == {"calendar_name": None}
+
+
+async def test_two_quick_accepts_make_one_event(dav):
+    await dav.choose(dav.url)
+    answers = await asyncio.gather(
+        dav.add(invite(uid="uid-race"), "accepted"), dav.add(invite(uid="uid-race"), "accepted")
+    )
+    assert [a.status_code for a in answers] == [201, 201]
+    assert len(dav.stored()) == 1
+
+
+async def test_choice_counts_connected_accounts(dav):
+    listed = (await dav.cal.client.get("/api/calendar/invite-calendar")).json()
+    assert listed["connected"] == 1 and listed["unavailable"] == []

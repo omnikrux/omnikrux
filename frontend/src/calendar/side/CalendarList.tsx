@@ -9,6 +9,9 @@ export const PROVIDER: Record<string, string> = { google: "Google", microsoft: "
 
 interface Props {
   calendars: CalendarOut[];
+  loading?: boolean;
+  /** Colours as drawn in the views (calendars that share one are told apart). */
+  colours?: Record<string, string | null | undefined>;
   hidden: Set<string>;
   now: Date;
   kept: Kept;
@@ -17,19 +20,19 @@ interface Props {
   onOpenSettings(): void;
 }
 
-export default function CalendarList({ calendars, hidden, now, kept, onToggle, onKept, onOpenSettings }: Props) {
+export default function CalendarList({ loading, colours, calendars, hidden, now, kept, onToggle, onKept, onOpenSettings }: Props) {
   return (
     <div className={styles.stack}>
       <div className={styles.stack} style={{ gap: 8 }}>
         <span className={styles.label}>Calendars</span>
-        {calendars.length === 0 && <p className={styles.hint} style={{ margin: 0 }}>No calendars connected.</p>}
+        {calendars.length === 0 && <p className={styles.hint} style={{ margin: 0 }}>{loading ? "Loading calendars..." : "No calendars connected."}</p>}
         {calendars.map(c => {
           const usable = c.state === "ok";
           const age = c.updated_at ? Math.max(0, (now.getTime() - new Date(c.updated_at).getTime()) / 1000) : null;
           return (
             <label key={c.key} className={styles.switch}>
               <input type="checkbox" checked={usable && !hidden.has(c.key)} disabled={!usable} onChange={() => onToggle(c.key)} aria-label={`Show ${c.name}`} />
-              <span className={styles.dot} style={{ "--c": c.colour ?? undefined } as CSSProperties} />
+              <span className={styles.dot} style={{ "--c": colours?.[c.key] ?? c.colour ?? undefined } as CSSProperties} />
               <span style={{ flex: 1, minWidth: 0 }}>
                 {c.name}<br />
                 <span className={styles.hint}>{PROVIDER[c.provider] ?? c.provider}</span>

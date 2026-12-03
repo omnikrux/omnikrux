@@ -1,5 +1,5 @@
 import styles from "../Calendar.module.css";
-import { AllDayCell, dayItems, EventChip, type ViewData } from "./items";
+import { AllDayCell, dayItems, EventChip, RotaNote, weekdayIndex, type ViewData } from "./items";
 
 const label = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 
@@ -12,8 +12,9 @@ export default function AgendaView({ d, days }: { d: ViewData; days: string[] })
       {filled.map(({ day, it }) => (
         <section key={day} className={styles.agendaDay} aria-label={label(day)}>
           <h3>{label(day)}</h3>
-          <AllDayCell d={d} items={it} />
-          {it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed />)}
+          {(day === days[0] || weekdayIndex(day) === 0) && <RotaNote d={d} day={day} />}
+          <AllDayCell d={d} items={it} detail />
+          {it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed detail />)}
         </section>
       ))}
     </div>

@@ -16,6 +16,11 @@ async function rejection(p: Promise<unknown>): Promise<HttpError> {
 }
 
 describe("http errors", () => {
+  it("a detail with a message (code and message) is the error's words", async () => {
+    vi.stubGlobal("fetch", answer({ detail: { code: "provider_down", message: "The calendar server did not answer." } }, 502, "Bad Gateway"));
+    await expect(getJson("/x")).rejects.toThrow("The calendar server did not answer.");
+  });
+
   it("a string detail is the error's words", async () => {
     vi.stubGlobal("fetch", answer({ detail: "Unknown cluster" }, 404, "Not Found"));
     const err = await rejection(getJson("/api/x"));

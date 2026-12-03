@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { failure } from "../../api/http";
 import { createChecklist, removeChecklist, updateChecklist } from "../api/client";
 import type { ChecklistIn, ChecklistOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import { focusField, invalidProps, type FormError } from "../Panel";
 import { longDay } from "../time";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -19,11 +20,11 @@ export default function Checklists({ checklists, onChanged }: Props) {
   return (
     <div className={styles.scroll}>
       <p className={styles.hint} style={{ marginTop: 0 }}>A recurring checklist creates a task on the board each time it comes due, with its steps already filled in.</p>
-      <div style={{ display: "grid", gridTemplateColumns: "280px minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
+      <div className={styles.split}>
         <div className={styles.stack}>
           <div className={styles.row}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={styles.btn} onClick={() => setSelected("")}>New</button></div>
           {checklists.map(c => (
-            <button key={c.id} type="button" className={styles.btn} style={{ textAlign: "left", height: "auto", padding: "8px 10px" }} aria-current={selected === c.id} onClick={() => setSelected(c.id)}>
+            <button key={c.id} type="button" className={styles.btn} style={{ textAlign: "left", height: "auto", padding: "8px 10px", overflowWrap: "anywhere" }} aria-label={`${c.title}, ${repeatText(c.schedule)}`} aria-current={selected === c.id} onClick={() => setSelected(c.id)}>
               <b>{c.title}</b><br /><span className={styles.hint}>{repeatText(c.schedule)}</span>
             </button>
           ))}
@@ -37,7 +38,10 @@ export default function Checklists({ checklists, onChanged }: Props) {
 
 function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null; onChanged(): void; onDone(): void }) {
   const [form, setForm] = useState<ChecklistIn>(existing ? { title: existing.title, label: existing.label, steps: existing.steps, schedule: existing.schedule, during_freeze: existing.during_freeze } : blank());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError | null>(null);
+  const top = useRef<HTMLFormElement>(null);
+  // On a narrow screen the form sits below the list: bring it into view.
+  useEffect(() => { top.current?.scrollIntoView?.({ block: "nearest" }); }, []);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const { schedule: s } = form;
@@ -49,17 +53,22 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
   const run = async (work: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
-    try { await work(); onChanged(); onDone(); } catch (err) { setError(failure(err)); setConfirm(false); } finally { setBusy(false); }
+    try { await work(); onChanged(); onDone(); } catch (err) { setError({ text: failure(err) }); setConfirm(false); } finally { setBusy(false); }
   };
   const save = () => {
-    if (!form.title.trim()) return setError("Give the checklist a name.");
+    const problem = (field: string, text: string) => { setError({ field, text }); focusField(field); };
+    if (!form.title.trim()) return problem("cl-title", "Give the checklist a name.");
+    if (!Number.isInteger(s.due_after_days) || s.due_after_days < 0 || s.due_after_days > 90) return problem("cl-due", "Due after has to be a whole number from 0 to 90 days.");
+    if (s.every !== "week" && (!Number.isInteger(s.day) || s.day < 1 || s.day > 31)) return problem("cl-day", "The day of the month has to be from 1 to 31.");
+    const empty = form.steps.findIndex(x => !x.text.trim());
+    if (empty >= 0) return problem(`cl-step-${empty}`, `Step ${empty + 1} is empty. Type it or remove it.`);
     const body = { ...form, title: form.title.trim(), label: form.label?.trim() || null, steps: form.steps.filter(x => x.text.trim()).map(x => ({ text: x.text.trim(), done: false })) };
     return run(() => (existing ? updateChecklist(existing.id, body) : createChecklist(body)));
   };
 
   return (
-    <section className={styles.dialog} aria-label="Checklist">
-      <div className={styles.field}><label htmlFor="cl-title">Checklist name</label><input id="cl-title" value={form.title} onChange={e => patch({ title: e.target.value })} /></div>
+    <form ref={top} className={styles.dialog} aria-label="Checklist" noValidate onChange={() => setError(null)} onSubmit={e => { e.preventDefault(); void save(); }}>
+      <div className={styles.field}><label htmlFor="cl-title">Checklist name</label><input id="cl-title" maxLength={200} {...invalidProps(error, "cl-title")} value={form.title} onChange={e => patch({ title: e.target.value })} /></div>
       <div className={styles.field}>
         <label htmlFor="cl-every">Repeats</label>
         <div className={styles.row}>
@@ -69,17 +78,17 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
           {s.every === "week" ? (
             <select aria-label="Day of the week" value={s.day} onChange={e => sched({ day: +e.target.value })}>{DAYS.map((d, i) => <option key={d} value={i}>on {d}</option>)}</select>
           ) : (
-            <input aria-label="Day of the month" type="number" min={1} max={31} value={s.day} onChange={e => sched({ day: Math.min(31, Math.max(1, +e.target.value || 1)) })} />
+            <input id="cl-day" {...invalidProps(error, "cl-day")} aria-label="Day of the month" type="number" min={1} max={31} value={s.day} onChange={e => sched({ day: e.target.value === "" ? NaN : +e.target.value })} />
           )}
         </div>
       </div>
-      <div className={styles.field}><label htmlFor="cl-due">Due after (days)</label><input id="cl-due" type="number" min={0} max={90} value={s.due_after_days} onChange={e => sched({ due_after_days: Math.min(90, Math.max(0, +e.target.value || 0)) })} /></div>
-      <div className={styles.field}><label htmlFor="cl-label">Label</label><input id="cl-label" value={form.label ?? ""} onChange={e => patch({ label: e.target.value })} /></div>
+      <div className={styles.field}><label htmlFor="cl-due">Due after (days)</label><input id="cl-due" {...invalidProps(error, "cl-due")} type="number" min={0} max={90} value={Number.isNaN(s.due_after_days) ? "" : s.due_after_days} onChange={e => sched({ due_after_days: e.target.value === "" ? NaN : +e.target.value })} /></div>
+      <div className={styles.field}><label htmlFor="cl-label">Label for the tasks it creates (optional)</label><input id="cl-label" maxLength={40} value={form.label ?? ""} onChange={e => patch({ label: e.target.value })} /></div>
       <div className={styles.field}>
         <span>Steps, copied into every new task</span>
         {form.steps.map((st, i) => (
           <div key={i} className={styles.row}>
-            <input style={{ flex: 1 }} aria-label={`Step ${i + 1}`} value={st.text} onChange={e => setStep(i, e.target.value)} />
+            <input id={`cl-step-${i}`} {...invalidProps(error, `cl-step-${i}`)} style={{ flex: 1 }} maxLength={300} aria-label={`Step ${i + 1}`} value={st.text} onChange={e => setStep(i, e.target.value)} />
             <button type="button" className={styles.btn} disabled={i === 0} aria-label={`Move step ${i + 1} up`} onClick={() => swap(i, -1)}>Up</button>
             <button type="button" className={styles.btn} disabled={i === form.steps.length - 1} aria-label={`Move step ${i + 1} down`} onClick={() => swap(i, 1)}>Down</button>
             <button type="button" className={styles.btn} aria-label={`Remove step ${i + 1}`} onClick={() => patch({ steps: form.steps.filter((_, j) => j !== i) })}>Remove</button>
@@ -95,21 +104,21 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
         </div>
       )}
       <p className={styles.hint} style={{ margin: 0 }}>New tasks start in To do, reminder 1 day before, 09:00</p>
-      {error && <p className={styles.err} role="alert">{error}</p>}
+      {error && <p id="panel-error" className={styles.err} role="alert">{error.text}</p>}
       {confirm && (
         <div className={styles.dialog} role="alertdialog" aria-label="Delete template">
           <span>Delete this template? Tasks it already made stay on the board.</span>
           <div className={styles.row}>
-            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void run(() => removeChecklist(existing!.id))}>Delete template</button>
+            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void run(() => removeChecklist(existing!.id))}>Yes, delete template</button>
             <button type="button" className={styles.btn} autoFocus onClick={() => setConfirm(false)}>Cancel</button>
           </div>
         </div>
       )}
-      <div className={styles.row}>
-        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy} onClick={() => void save()}>Save template</button>
+      <div className={`${styles.row} ${styles.wrap}`}>
+        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>Save template</button>
         {existing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>Delete template</button>}
         <button type="button" className={styles.btn} onClick={onDone}>Close</button>
       </div>
-    </section>
+    </form>
   );
 }

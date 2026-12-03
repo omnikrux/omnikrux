@@ -114,3 +114,30 @@ export function longDay(day: string): string {
   const d = utcDate(day);
   return `${WEEKDAYS[(d.getUTCDay() + 6) % 7]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
+
+/** The shortest a timed block is drawn, in minutes: enough for one line of text. */
+export const MIN_BLOCK = 33;
+
+export interface Lane { lane: number; lanes: number }
+
+/** Side by side columns for blocks that overlap in time; each block gets its column and how many its group has. */
+export function layoutLanes(blocks: { top: number; height: number }[]): Lane[] {
+  const end = (b: { top: number; height: number }) => b.top + Math.max(b.height, MIN_BLOCK);
+  const order = blocks.map((_, i) => i).sort((a, b) => blocks[a].top - blocks[b].top || end(blocks[b]) - end(blocks[a]));
+  const out: Lane[] = blocks.map(() => ({ lane: 0, lanes: 1 }));
+  let group: number[] = [];
+  let groupEnd = -1;
+  let ends: number[] = [];
+  const close = () => { for (const i of group) out[i].lanes = ends.length; group = []; ends = []; };
+  for (const i of order) {
+    if (blocks[i].top >= groupEnd) close();
+    let lane = ends.findIndex(e => e <= blocks[i].top);
+    if (lane < 0) lane = ends.length;
+    ends[lane] = end(blocks[i]);
+    out[i].lane = lane;
+    group.push(i);
+    groupEnd = Math.max(groupEnd, end(blocks[i]));
+  }
+  close();
+  return out;
+}

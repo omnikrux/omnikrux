@@ -50,6 +50,7 @@ async function fail(res: Response): Promise<never> {
       // "Monitoring is not responding." names the app by its title.
       window.dispatchEvent(new CustomEvent(APP_UNRESPONSIVE, { detail: detail!.replace(/ is not responding\.?$/, "") }));
     } else if (body && typeof body.detail === "string") detail = body.detail;
+    else if (body && typeof body.detail?.message === "string") detail = body.detail.message;
     else if (body) detail = validationWords(body.detail);
   } catch {
     // body was not JSON

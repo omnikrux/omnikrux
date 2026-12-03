@@ -16,11 +16,19 @@ describe("Calendar settings", () => {
       return answer({ current, choices: [{ account_id: "a1", calendar_id: "work", name: "Work", account: "me@x.test" }], unavailable: [] });
     }));
     render(<QueryClientProvider client={new QueryClient()}><CalendarSettings onOpenGeneral={() => {}} /></QueryClientProvider>);
-    const select = await screen.findByLabelText(/Calendar for email invites/);
+    const select = await screen.findByLabelText(/Add accepted invites to/);
     await userEvent.selectOptions(select, "Work (me@x.test)");
     await waitFor(() => expect((select as HTMLSelectElement).value).toBe("a1|work"));
     expect(puts[0]).toEqual({ account_id: "a1", calendar_id: "work" });
     await userEvent.selectOptions(select, "None");
     await waitFor(() => expect(puts[1]).toEqual({ account_id: null, calendar_id: null }));
+  });
+
+  it("does not say nothing is connected when the server only could not be reached", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ current: null, choices: [], unavailable: ["Radicale"], connected: 1 }), text: async () => "{}" }) as Response));
+    render(<QueryClientProvider client={new QueryClient()}><CalendarSettings onOpenGeneral={() => {}} /></QueryClientProvider>);
+    expect(await screen.findByText(/Could not reach Radicale/)).toBeTruthy();
+    expect(screen.queryByText(/No CalDAV calendar is connected/)).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Retry" }).length).toBe(1);
   });
 });

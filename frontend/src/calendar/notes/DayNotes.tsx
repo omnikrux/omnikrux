@@ -11,7 +11,9 @@ export function NoteBox({ kind, noteKey, label, hint }: { kind: "day" | "event";
   const saved = useQuery({ queryKey: ["calendar", "note", kind, noteKey], queryFn: () => getNote(kind, noteKey) });
   const [text, setText] = useState("");
   const [state, setState] = useState<"idle" | "saving" | "saved" | string>("idle");
-  useEffect(() => { if (saved.data) { setText(saved.data.text); setState("idle"); } }, [saved.data]);
+  // A new day or event starts empty, so the last one's text never shows under the new heading.
+  useEffect(() => { setText(""); setState("idle"); }, [noteKey]);
+  useEffect(() => { if (saved.data) setText(saved.data.text); }, [saved.data]);
   const save = async () => {
     setState("saving");
     try {
@@ -21,14 +23,16 @@ export function NoteBox({ kind, noteKey, label, hint }: { kind: "day" | "event";
     } catch (err) { setState(failure(err)); }
   };
   const dirty = saved.data !== undefined && text !== saved.data.text;
+  // Leaving the box saves it, so going to the next day never drops what was typed.
+  const leave = () => { if (dirty && state !== "saving") void save(); };
   return (
     <div className={styles.field}>
       <label htmlFor={`note-${kind}`} className={styles.label}>{label}</label>
       <span className={styles.hint}>{hint}</span>
-      <textarea id={`note-${kind}`} value={text} disabled={!saved.data} onChange={e => { setText(e.target.value); setState("idle"); }} />
+      <textarea id={`note-${kind}`} value={text} disabled={!saved.data} onBlur={leave} onChange={e => { e.stopPropagation(); setText(e.target.value); setState("idle"); }} />
       <div className={styles.row}>
         <button type="button" className={styles.btn} disabled={!dirty || state === "saving"} onClick={() => void save()}>Save note</button>
-        {state === "saved" && !dirty && <span className={styles.hint} role="status">Saved</span>}
+        <span className={styles.hint} role="status">{state === "saved" && !dirty ? "Saved" : ""}</span>
         {state !== "idle" && state !== "saving" && state !== "saved" && <p className={styles.err} role="alert">{state}</p>}
       </div>
     </div>

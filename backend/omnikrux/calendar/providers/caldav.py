@@ -146,6 +146,9 @@ def _override_of(cal: icalendar.Calendar, recid: datetime | date) -> icalendar.E
     return None
 
 
+_INVITE_LOCKS: dict[str, asyncio.Lock] = {}
+
+
 class CalDavCalendar:
     def __init__(self, account_id: str, accounts: HubAccounts) -> None:
         self._account_id = account_id
@@ -306,7 +309,10 @@ class CalDavCalendar:
                 raise error.PutError(f"HTTP {answer.status}")
             return f"{href}|"
 
-        return await self._run(work)
+        # One accept at a time per invite: two quick accepts would both find nothing and add twice.
+        # shortcut: a lock per UID kept for the life of the process, one small object per invite accepted.
+        async with _INVITE_LOCKS.setdefault(f"{calendar_id}|{uid}", asyncio.Lock()):
+            return await self._run(work)
 
     async def update(self, calendar_id: str, event_id: str, data: EventIn, scope: Scope) -> Event:
         href, _, text = event_id.partition("|")

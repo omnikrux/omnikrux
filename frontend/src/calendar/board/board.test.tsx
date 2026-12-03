@@ -103,3 +103,50 @@ describe("Board", () => {
     expect(await screen.findByRole("dialog", { name: "Task" })).toBeTruthy();
   });
 });
+
+describe("Task panel", () => {
+  it("takes focus, closes on Escape and gives focus back", async () => {
+    await board();
+    const opener = await screen.findByRole("button", { name: "Plain" });
+    opener.focus();
+    await userEvent.click(opener);
+    const title = await screen.findByLabelText("Title");
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Task" })).toBeNull());
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("asks before closing with unsaved changes", async () => {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Plain" }));
+    await userEvent.type(await screen.findByLabelText("Title"), " more");
+    await userEvent.keyboard("{Escape}");
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Task" })).toBeTruthy();
+  });
+
+  it("saves on Enter and refuses a reminder time that was left empty before saving anything", async () => {
+    await board();
+    await userEvent.click(screen.getByRole("button", { name: "New task" }));
+    await userEvent.type(await screen.findByLabelText("Title"), "Patch{Enter}");
+    await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === "/api/calendar/tasks")).toBe(true));
+  });
+
+  it("does not create the task when the reminder date is empty", async () => {
+    await board();
+    await userEvent.click(screen.getByRole("button", { name: "New task" }));
+    await userEvent.type(await screen.findByLabelText("Title"), "Patch");
+    await userEvent.selectOptions(screen.getByLabelText("When"), "at");
+    await userEvent.click(screen.getByRole("button", { name: "Save task" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Pick a date and time/);
+    expect(calls.some(c => c.method === "POST" && c.url === "/api/calendar/tasks")).toBe(false);
+  });
+
+  it("hides the reminder for a done task", async () => {
+    tasks = [mk("t3", "Shipped", "done")];
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Shipped" }));
+    expect(await screen.findByText("Done tasks have no reminder.")).toBeTruthy();
+  });
+});

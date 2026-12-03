@@ -1,0 +1,89 @@
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import styles from "./Calendar.module.css";
+
+export interface FormError { field?: string; text: string }
+
+/** Move focus to a field after a failed check, so the reader lands on what to fix. */
+export function focusField(id: string): void {
+  requestAnimationFrame(() => document.getElementById(id)?.focus());
+}
+
+/** The attributes a field needs while it is the one in error. */
+export const invalidProps = (error: FormError | null, id: string) =>
+  (error?.field === id ? { "aria-invalid": true, "aria-describedby": "panel-error" } as const : {});
+
+const FIELDS = "input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled])";
+
+interface Props {
+  label: string;
+  title: string;
+  /** Called to close for real: after a save, or once unsaved changes were given up. */
+  onClose(): void;
+  /** Enter in a field and the primary button both call this. */
+  onSubmit(): void;
+  /** Called on every edit, so a shown error can go away once the field is fixed. */
+  onEdit?(): void;
+  /** True when something the form does not see (a list of steps) differs from what was saved. */
+  dirty?: boolean;
+  error?: FormError | null;
+  footer: ReactNode;
+  children: ReactNode;
+}
+
+/**
+ * The side panel every Calendar form shares: focus moves to the first field and comes back to the
+ * opener on close, Escape closes (asking first when there are unsaved changes), Enter saves.
+ */
+export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, error, footer, children }: Props) {
+  const root = useRef<HTMLElement>(null);
+  const [touched, setTouched] = useState(false);
+  const [discard, setDiscard] = useState(false);
+
+  useEffect(() => {
+    const opener = document.activeElement;
+    (root.current?.querySelector<HTMLElement>(FIELDS) ?? root.current)?.focus();
+    return () => {
+      // When the opener is gone (a deleted card), fall back to the selected tab rather than the page body.
+      const back = opener instanceof HTMLElement && opener.isConnected ? opener : document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      back?.focus();
+    };
+  }, []);
+
+  const close = () => { if (touched || dirty) setDiscard(true); else onClose(); };
+  const keys = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation();
+    const inner = (e.target as HTMLElement).closest('[role="alertdialog"]');
+    // An open question closes first: its last button is always the way out.
+    if (inner) inner.querySelector<HTMLButtonElement>("button:last-of-type")?.click();
+    else close();
+  };
+  const submit = (e: FormEvent) => { e.preventDefault(); onSubmit(); };
+
+  return (
+    <aside ref={root} className={styles.panel} role="dialog" aria-label={label} tabIndex={-1} onKeyDown={keys}>
+      <div className={styles.panelHead}>
+        <h2>{title}</h2>
+        <button type="button" className={styles.btn} onClick={close}>Close</button>
+      </div>
+      <form className={styles.panelForm} noValidate onSubmit={submit}
+        onChange={() => { setTouched(true); onEdit?.(); }}
+        onClick={e => { if ((e.target as HTMLElement).closest(`.${styles.panelBody} button:not([data-keep])`) && !(e.target as HTMLElement).closest('[role="alertdialog"]')) setTouched(true); }}>
+        <div className={styles.panelBody}>
+          {children}
+          {discard && (
+            <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
+              <span>Close without saving? Your changes will be lost.</span>
+              <div className={styles.row}>
+                <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={onClose}>Close without saving</button>
+                <button type="button" className={styles.btn} autoFocus onClick={() => { setDiscard(false); root.current?.querySelector<HTMLElement>(FIELDS)?.focus(); }}>Keep editing</button>
+              </div>
+            </div>
+          )}
+        </div>
+        {error && <p id="panel-error" className={styles.err} role="alert" style={{ margin: "0 16px" }}>{error.text}</p>}
+        <div className={styles.panelFoot}>{footer}</div>
+      </form>
+    </aside>
+  );
+}
