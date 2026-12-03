@@ -61,12 +61,12 @@
 .avatar { grid-row: 1 / 4; position: relative; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--okx-surface-3); color: var(--okx-text-muted); font-size: 12.5px; font-weight: 600; }
 .avatar::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--okx-text-faint)); border: 2px solid var(--okx-surface-1); }
 .rowBtn[aria-current="true"] .avatar::after { border-color: var(--okx-surface-3); }
-.rowBtn[data-unread] .from, .rowBtn[data-unread] .subject { grid-column: 2 / 4; font-size: 13.5px; color: var(--ink); }
+.rowBtn[data-unread] .from, .rowBtn[data-unread] .subject { color: var(--ink); font-weight: 600; }
 .rowBtn[data-unread] .time { color: var(--okx-accent); font-weight: 600; }
 .from, .subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .from { font-size: 14px; }
 .time { color: var(--ink-3); font-size: 12px; }
-.subject { grid-column: 1 / -1; }
+.subject { grid-column: 2 / 4; font-size: 13.5px; color: var(--ink); }
 .badges { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
 .badges:empty { display: none; }
 .reading { display: flex; flex-direction: column; gap: 10px; padding: 0 40px 40px; }
