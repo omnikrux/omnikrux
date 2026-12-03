@@ -16,9 +16,11 @@ from datetime import UTC, date, datetime, timedelta
 import aiohttp
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
+from sqlalchemy import update
 
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.audit import begin_change, finish_change
+from omnikrux.calendar.models import Note, Reminder
 from omnikrux.calendar.providers import (
     DEFAULT_COLOUR,
     PROVIDER_SECONDS,
@@ -575,7 +577,7 @@ async def _checked_update(provider: Provider, body: EditIn) -> Event:
 
 
 @router.put("/events")
-async def edit_event(body: EditIn, request: Request) -> dict:
+async def edit_event(body: EditIn, request: Request, session: Session) -> dict:
     event = await _change(
         request,
         body.account_id,
@@ -585,10 +587,25 @@ async def edit_event(body: EditIn, request: Request) -> dict:
         lambda p: _checked_update(p, body),
     )
     out = event_out(body.account_id, body.calendar_id, event)
+    old_key = f"{body.account_id}/{body.calendar_id}/{body.event_id}"
+    if (
+        out["key"] != old_key
+    ):  # the provider gave the event a new id: its reminders and notes follow
+        await session.execute(
+            update(Reminder)
+            .where(Reminder.target_kind == "event", Reminder.target_key == old_key)
+            .values(target_key=out["key"])
+        )
+        await session.execute(
+            update(Note)
+            .where(Note.target_kind == "event", Note.target_key == old_key)
+            .values(target_key=out["key"])
+        )
+        await session.commit()
     request.app.state.events.changed(
         body.account_id,
         body.calendar_id,
-        gone=f"{body.account_id}/{body.calendar_id}/{body.event_id}",
+        gone=old_key,
         event=out,
         whole=body.scope != "this" or body.event.repeat is not None or event.series_id is not None,
     )
