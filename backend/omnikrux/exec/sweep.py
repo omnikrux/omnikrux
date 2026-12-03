@@ -10,14 +10,16 @@ from datetime import UTC, datetime
 
 from kubernetes_asyncio.client import CoreV1Api
 
-from omnikrux.exec.debug import NODE_SHELL_LABEL, NODE_SHELL_NAMESPACE
+from omnikrux.exec.debug import NODE_SHELL_DEADLINE, NODE_SHELL_LABEL, NODE_SHELL_NAMESPACE
 from omnikrux.kube.http import read_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
 
 log = logging.getLogger(__name__)
 
 SWEEP_SECONDS = 300  # between sweeps
-MIN_AGE_SECONDS = 300  # a younger pod may still be waiting for its shell to open
+# LIVE only knows this process; another console on the same cluster may own a younger shell,
+# so only a pod past its own deadline is swept.
+MIN_AGE_SECONDS = NODE_SHELL_DEADLINE + 60
 
 # (cluster, namespace, pod) of node shells with an open session: never swept.
 LIVE: set[tuple[str, str, str]] = set()

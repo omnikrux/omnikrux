@@ -41,7 +41,8 @@ async def metrics(kind: Literal["pods", "nodes"], request: Request) -> MetricsOu
     tasks = {c.id: asyncio.create_task(cache.get(c.id, kind)) for c in clusters}
     # A slow cluster must not hold the others back: whoever is not ready in time is told so
     # (its fetch goes on in the cache and the next refresh has it).
-    await asyncio.wait(tasks.values(), timeout=ANSWER_WAIT_SECONDS)
+    if tasks:
+        await asyncio.wait(tasks.values(), timeout=ANSWER_WAIT_SECONDS)
     out: dict[str, ClusterMetrics] = {}
     for cid, task in tasks.items():
         if task.done() and not task.cancelled() and task.exception() is None:

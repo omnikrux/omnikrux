@@ -66,6 +66,10 @@ class _CloudContent:
             async for chunk in self.stream.iter_any():
                 yield chunk
 
+    async def readany(self) -> bytes:
+        with _cloud_transport_errors():
+            return await self.stream.readany()
+
 
 class _CloudResponse:
     """Read a successful raw response with the cloud transport's diagnostic policy."""

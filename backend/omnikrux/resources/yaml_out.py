@@ -114,6 +114,13 @@ def mask_env_values(before: dict | None, after: dict | None) -> tuple[dict | Non
     TOKEN, SECRET, KEY ...) replaced by their size. A value that differs between the two sides
     says `changed`, so the diff still marks the line."""
     before, after = copy.deepcopy(before), copy.deepcopy(after)
+    for side in (
+        before,
+        after,
+    ):  # kubectl's copy of the whole object holds the same values in plain text
+        annotations = ((side or {}).get("metadata") or {}).get("annotations")
+        if isinstance(annotations, dict):
+            annotations.pop("kubectl.kubernetes.io/last-applied-configuration", None)
     old = {path: entry["value"] for path, entry in _secret_envs(before)}
     new = {path: entry["value"] for path, entry in _secret_envs(after)}
     for side, other, word in ((before, new, "old"), (after, old, "new")):
