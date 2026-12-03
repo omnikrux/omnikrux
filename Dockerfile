@@ -1,5 +1,13 @@
 # syntax=docker/dockerfile:1
-FROM node:22-alpine AS frontend
+# Five images from one file: hub (the default target), kubernetes, monitoring, email, calendar.
+# Every runtime image is Alpine, runs as uid and gid 10001 (the same ids as every earlier
+# image, so old volumes keep working) and shares the base and Python dependency layers.
+# Base images are pinned by tag and digest, each at least two weeks old when chosen.
+ARG PYTHON_IMAGE=python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+ARG ALPINE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+ARG NODE_IMAGE=node:22.23.5-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+
+FROM ${NODE_IMAGE} AS frontend
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
@@ -13,7 +21,11 @@ RUN set -eu; mkdir /ui; \
     done; \
     if [ ! -d dist/hub ]; then rm -rf /ui/hub && cp -r dist /ui/hub; fi
 
-FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS plugins
+# Download stages: curl and coreutils (sha256sum --strict) stay here, never in a runtime image.
+FROM --platform=$BUILDPLATFORM ${ALPINE_IMAGE} AS fetch
+RUN apk add --no-cache curl coreutils
+
+FROM fetch AS plugins
 ARG TARGETARCH
 # Azure kubelogin v0.2.22, from the release's linux archive .sha256 files:
 # https://github.com/Azure/kubelogin/releases/tag/v0.2.22
@@ -25,10 +37,8 @@ ARG KUBELOGIN_ARM64_SHA256=306a31d80af443d06fb71e04d2feaf65a6c9cf2e7e806e87b895b
 ARG GKE_PLUGIN_BUILD=20261030071842
 ARG GKE_PLUGIN_AMD64_SHA256=b8d3bf3ebce3aff0146d85457146869ea66da7dc62d291e176cb88b6e73dd452
 ARG GKE_PLUGIN_ARM64_SHA256=773ce0d886108cc47d19816449948b4187bc2b54bb26ec55729e2f34e3f45dcc
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl unzip \
-    && rm -rf /var/lib/apt/lists/*
 WORKDIR /tmp/plugins
+# Both are static Go binaries, so they run on musl as they did on glibc.
 RUN set -eu; \
     case "${TARGETARCH}" in \
         amd64) \
@@ -49,7 +59,7 @@ RUN set -eu; \
     install -Dm755 "bin/linux_${TARGETARCH}/kubelogin" /out/kubelogin; \
     install -Dm755 bin/gke-gcloud-auth-plugin /out/gke-gcloud-auth-plugin
 
-FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS monitoring-tools
+FROM fetch AS monitoring-tools
 ARG TARGETARCH
 # Helm 4.3.1, from the release's linux archive .sha256sum files:
 # https://get.helm.sh/helm-v4.3.1-linux-amd64.tar.gz.sha256sum (and -linux-arm64)
@@ -66,9 +76,6 @@ ARG LOKI_CHART_SHA256=bb8b254a57afc6b31ab23a6061216760c91c8ad3499d340442398b88ec
 # alloy 1.15.0 (app v1.21.3), the archive's digest in https://grafana.github.io/helm-charts/index.yaml
 ARG ALLOY_CHART_VERSION=1.15.0
 ARG ALLOY_CHART_SHA256=2ecc96c05004cc01a45ab23cb390194ad5259ec9d02b42bf148d4468d013aaa3
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
 WORKDIR /tmp/monitoring-tools
 RUN set -eu; \
     case "${TARGETARCH}" in \
@@ -92,38 +99,63 @@ RUN set -eu; \
     install -Dm755 "linux-${TARGETARCH}/helm" /out/helm; \
     install -Dm644 -t /out/charts "$kps" "$loki" "$alloy"
 
-FROM python:3.12-slim AS python
+# The Python dependencies, built once for all five images. uv and its cache never reach them.
+FROM ${PYTHON_IMAGE} AS deps
 COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app/.venv
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app/.venv UV_PYTHON_DOWNLOADS=never
 WORKDIR /app/backend
 COPY backend/pyproject.toml backend/uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
-RUN useradd --uid 10001 --no-create-home --home-dir /app omnikrux \
-    && mkdir /data && chown omnikrux:omnikrux /data
+# Every locked package has a musllinux wheel, so nothing compiles here. The wheels' native
+# libraries carry debug symbols nobody uses at run time: stripping them saves about 30 MB.
+RUN --mount=type=cache,target=/root/.cache/uv set -eu; \
+    apk add --no-cache binutils; \
+    uv sync --frozen --no-dev --no-install-project; \
+    find /app/.venv -type f -name '*.so*' -exec strip --strip-unneeded {} +
+
+# The runtime base every image starts from. tini is PID 1: it forwards signals and reaps the
+# helm and cloud plugin child processes. pip is dropped: nothing installs at run time.
+FROM ${PYTHON_IMAGE} AS python
+RUN set -eu; \
+    apk add --no-cache tini; \
+    rm -rf /usr/local/lib/python3.12/site-packages/pip* /usr/local/lib/python3.12/ensurepip /usr/local/bin/pip*; \
+    addgroup -g 10001 -S omnikrux; \
+    adduser -u 10001 -G omnikrux -S -D -H -h /app -s /sbin/nologin omnikrux; \
+    install -d -o omnikrux -g omnikrux /data
+COPY --from=deps /app/.venv /app/.venv
+WORKDIR /app/backend
 ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH=/app/backend \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
     OMNIKRUX_IN_CONTAINER=1 \
     OMNIKRUX_DATA_DIR=/data \
     OMNIKRUX_STATIC_DIR=/app/static
-# Each image holds only its own code (and the shared code), so a change to one app's folder
-# rebuilds only that app's image.
+LABEL org.opencontainers.image.vendor="OmniKrux" \
+      org.opencontainers.image.source="https://github.com/omnikrux/omnikrux" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+ENTRYPOINT ["/sbin/tini", "--"]
+# Each image holds only its own code (and the shared code), owned by root and read-only to the
+# app, so a change to one app's folder rebuilds only that app's image.
 
 FROM python AS kubernetes
-COPY --exclude=omnikrux/hub --exclude=omnikrux/monitoring --exclude=omnikrux/email --exclude=omnikrux/calendar --exclude=omnikrux/main.py backend/ ./
-RUN uv sync --frozen --no-dev --no-editable
+COPY --exclude=hub --exclude=monitoring --exclude=email --exclude=calendar --exclude=main.py backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/kubernetes /app/static
-USER omnikrux
+LABEL org.opencontainers.image.title="omnikrux-kubernetes" \
+      org.opencontainers.image.description="OmniKrux Kubernetes app"
+USER 10001:10001
 EXPOSE 8082 30000-30019
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/api/health')"]
 CMD ["python", "-m", "omnikrux.kubernetes"]
 
 FROM python AS monitoring
-COPY --exclude=omnikrux/hub --exclude=omnikrux/kubernetes --exclude=omnikrux/email --exclude=omnikrux/calendar --exclude=omnikrux/main.py backend/ ./
-RUN uv sync --frozen --no-dev --no-editable
+COPY --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=main.py backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/monitoring /app/static
 COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
 COPY --from=monitoring-tools /out/charts /app/charts
-USER omnikrux
+LABEL org.opencontainers.image.title="omnikrux-monitoring" \
+      org.opencontainers.image.description="OmniKrux Monitoring app"
+USER 10001:10001
 VOLUME /data
 ENV OMNIKRUX_HELM_BINARY=/usr/local/bin/helm \
     OMNIKRUX_CHARTS_DIR=/app/charts
@@ -133,39 +165,48 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.monitoring"]
 
 FROM python AS email
-COPY --exclude=omnikrux/hub --exclude=omnikrux/kubernetes --exclude=omnikrux/monitoring --exclude=omnikrux/calendar --exclude=omnikrux/main.py backend/ ./
-RUN uv sync --frozen --no-dev --no-editable
+COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=calendar --exclude=main.py backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/email /app/static
-USER omnikrux
+LABEL org.opencontainers.image.title="omnikrux-email" \
+      org.opencontainers.image.description="OmniKrux Email app"
+USER 10001:10001
 VOLUME /data
 EXPOSE 8084
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8084/api/health')"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8084/api/health')"]
 CMD ["python", "-m", "omnikrux.email"]
 
 FROM python AS calendar
-COPY --exclude=omnikrux/hub --exclude=omnikrux/kubernetes --exclude=omnikrux/monitoring --exclude=omnikrux/email --exclude=omnikrux/main.py     --exclude=omnikrux/actions --exclude=omnikrux/exec --exclude=omnikrux/logs --exclude=omnikrux/metrics     --exclude=omnikrux/portforward --exclude=omnikrux/resources --exclude=omnikrux/watch     --exclude=omnikrux/stream_sessions.py --exclude=omnikrux/kube/source.py     backend/ ./
-RUN uv sync --frozen --no-dev --no-editable
+COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=main.py \
+    --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
+    --exclude=portforward --exclude=resources --exclude=watch \
+    --exclude=stream_sessions.py --exclude=kube/source.py \
+    backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/calendar /app/static
-USER omnikrux
+LABEL org.opencontainers.image.title="omnikrux-calendar" \
+      org.opencontainers.image.description="OmniKrux Calendar app"
+USER 10001:10001
 VOLUME /data
 EXPOSE 8085
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/api/health')"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/api/health')"]
 CMD ["python", "-m", "omnikrux.calendar"]
 
 # The hub last: a plain `docker build .` builds it.
 FROM python AS hub
 # Nor the Kubernetes app's code: the hub only lends clusters, it never reads them.
-COPY --exclude=omnikrux/kubernetes --exclude=omnikrux/monitoring --exclude=omnikrux/email --exclude=omnikrux/calendar --exclude=omnikrux/main.py \
-    --exclude=omnikrux/actions --exclude=omnikrux/exec --exclude=omnikrux/logs --exclude=omnikrux/metrics \
-    --exclude=omnikrux/portforward --exclude=omnikrux/resources --exclude=omnikrux/watch \
-    --exclude=omnikrux/stream_sessions.py --exclude=omnikrux/kube/source.py \
-    backend/ ./
-RUN uv sync --frozen --no-dev --no-editable
+COPY --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar --exclude=main.py \
+    --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
+    --exclude=portforward --exclude=resources --exclude=watch \
+    --exclude=stream_sessions.py --exclude=kube/source.py \
+    backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/hub /app/static
 COPY --from=plugins /out/kubelogin /out/gke-gcloud-auth-plugin /usr/local/bin/
 # Where migrate-from-single finds the new volumes (owned by the user, so a fresh volume is too).
-RUN mkdir -p /migrate/hub /migrate/monitoring && chown -R omnikrux:omnikrux /migrate
-USER omnikrux
+RUN install -d -o omnikrux -g omnikrux /migrate /migrate/hub /migrate/monitoring
+LABEL org.opencontainers.image.title="omnikrux-hub" \
+      org.opencontainers.image.description="OmniKrux hub: sign-in, settings and the app launcher"
+USER 10001:10001
 VOLUME /data
 ENV OMNIKRUX_AZURE_DIR=/cloud/azure \
     OMNIKRUX_AWS_DIR=/cloud/aws \

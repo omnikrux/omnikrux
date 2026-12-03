@@ -31,15 +31,18 @@ spec:
           readinessProbe:
             exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{{ $port }}/api/health')"]}
             periodSeconds: 10
-          {{- if $app.persistence }}
-          volumeMounts: [{name: data, mountPath: /data}]
-          {{- end }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- if $app.persistence }}
+            - {name: data, mountPath: /data}
+            {{- end }}
           resources: {{- toYaml $app.resources | nindent 12 }}
-      {{- if $app.persistence }}
       volumes:
+        - {name: tmp, emptyDir: {}}
+        {{- if $app.persistence }}
         - name: data
           persistentVolumeClaim: {claimName: {{ $name }}-data}
-      {{- end }}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

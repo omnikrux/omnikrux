@@ -7,7 +7,17 @@
 # Needs OMNIKRUX_JOIN_KEY in a .env file next to this one (see the README).
 # Only the hub's port is published; the apps are reached through it.
 
+# Every container: the image's non-root user, a read-only root filesystem (only /data and /tmp
+# are writable), no Linux capabilities and no privilege gain.
+x-hardened: &hardened
+  user: "10001:10001"
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
 x-app: &app
+  <<: *hardened
   extra_hosts:
     - host.docker.internal:host-gateway
   restart: unless-stopped
@@ -86,6 +96,7 @@ services:
   #   docker compose --profile migrate run --rm migrate
   # The old volume is mounted read-only and never changed. OMNIKRUX_OLD_VOLUME: its name.
   migrate:
+    <<: *hardened
     build: {context: ., target: hub}
     image: omnikrux-hub:dev
     profiles: [migrate]

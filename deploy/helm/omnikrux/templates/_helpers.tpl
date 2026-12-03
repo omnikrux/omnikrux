@@ -11,8 +11,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
     secretKeyRef: {name: {{ include "omnikrux.secretName" . }}, key: join-key}
 {{- end -}}
 {{- define "omnikrux.podSecurity" -}}
-securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile: {type: RuntimeDefault}
 {{- end -}}
 {{- define "omnikrux.containerSecurity" -}}
-securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 {{- end -}}

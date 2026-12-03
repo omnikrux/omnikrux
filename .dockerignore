@@ -1,15 +1,14 @@
-.git
-.superpowers
-.tools
-.claude
+# Allow list: only what the Dockerfile copies. Nothing else (a .env, data, local tools) can
+# reach a build layer.
+*
+!backend/omnikrux
+!backend/pyproject.toml
+!backend/uv.lock
+!frontend
 **/node_modules
-frontend/dist
-backend/.venv
-backend/tests
-**/.venv
 **/__pycache__
-**/.pytest_cache
-**/.ruff_cache
-.omnikrux-data
-**/.omnikrux-data
-docs
+**/*.pyc
+**/.venv
+**/.env*
+frontend/dist
+frontend/coverage

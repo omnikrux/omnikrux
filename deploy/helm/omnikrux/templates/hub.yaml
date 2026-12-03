@@ -30,11 +30,12 @@ spec:
           readinessProbe:
             exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health')"]}
             periodSeconds: 10
-          volumeMounts: [{name: data, mountPath: /data}]
+          volumeMounts: [{name: data, mountPath: /data}, {name: tmp, mountPath: /tmp}]
           resources: {{- toYaml .Values.hub.resources | nindent 12 }}
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: {{ include "omnikrux.name" . }}-hub-data}
+        - {name: tmp, emptyDir: {}}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
