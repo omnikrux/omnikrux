@@ -20,7 +20,7 @@ export interface ViewData {
   /** Calendars that take changes, by key: only their events can be dragged. */
   writable: Record<string, boolean>;
   /** Move or resize an event by whole days and minutes (a drag, or Alt with the arrow keys). */
-  onShift?(e: EventOut, days: number, minutes: number, resize: boolean): void;
+  onShift?(e: EventOut, days: number, minutes: number, resize: boolean, keyboard?: boolean): void;
   onEvent(e: EventOut): void;
   onTask(t: TaskOut): void;
   onWindow?(w: WindowOut): void;
@@ -45,9 +45,19 @@ export function onCallLine(d: ViewData, day: string): string | null {
   return names.length ? names.join(", then ") : null;
 }
 
+// The zone work for an event is done once, not for every day of a month on every render.
+const placed = new WeakMap<object, { zone: string; start: string; end: string; parts: Placed[] }>();
+function partsOf(key: object, e: EventOut, zone: string): Placed[] {
+  const hit = placed.get(key);
+  if (hit && hit.zone === zone && hit.start === e.start && hit.end === e.end) return hit.parts;
+  const parts = placeEvent(e, zone);
+  placed.set(key, { zone, start: e.start, end: e.end, parts });
+  return parts;
+}
+
 function windowParts(w: WindowOut, day: string, zone: string): Placed[] {
   if (w.kind === "freeze") return w.start_date <= day && day <= w.end_date ? [{ day, top: 0, height: 0 }] : [];
-  return placeEvent({ start: w.starts_at, end: w.ends_at, all_day: false } as EventOut, zone).filter(p => p.day === day);
+  return partsOf(w, { start: w.starts_at, end: w.ends_at, all_day: false } as EventOut, zone).filter(p => p.day === day);
 }
 
 export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[] }
@@ -55,7 +65,7 @@ export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: 
 export function dayItems(d: ViewData, day: string): DayItems {
   const out: DayItems = { allDay: [], timed: [], tasks: [], freezes: [], maint: [] };
   for (const event of d.events) {
-    for (const part of placeEvent(event, d.zone)) {
+    for (const part of partsOf(event, event, d.zone)) {
       if (part.day !== day) continue;
       if (event.all_day) out.allDay.push(event);
       else out.timed.push({ event, part });
@@ -85,14 +95,14 @@ export function EventChip({ d, e, timed, detail, keys, drag }: { d: ViewData; e:
     if (!dir) return;
     k.preventDefault();
     const vertical = k.key === "ArrowUp" || k.key === "ArrowDown";
-    if (keys === "days") d.onShift(e, vertical ? dir * 7 : dir, 0, false);
+    if (keys === "days") d.onShift(e, vertical ? dir * 7 : dir, 0, false, true);
     else if (vertical) {
       if (e.all_day) return;
       const c = clocksOf(e, d.zone);
       const minutes = k.shiftKey ? snapResize(c.start, c.end, snapStep(c.end, dir as 1 | -1)) : snapStep(c.start, dir as 1 | -1);
-      if (minutes) d.onShift(e, 0, minutes, k.shiftKey);
+      if (minutes) d.onShift(e, 0, minutes, k.shiftKey, true);
     }
-    else if (!k.shiftKey) d.onShift(e, dir, 0, false);
+    else if (!k.shiftKey) d.onShift(e, dir, 0, false, true);
   };
   const hint = movable && keys ? (keys === "days" ? " Alt with the arrow keys moves it." : " Alt with the arrow keys moves it, and Alt with Shift and Up or Down changes its length.") : "";
   return (

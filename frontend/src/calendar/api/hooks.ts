@@ -1,6 +1,5 @@
-import { useEffect } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getChannels, getReminder, getStatus, listChecklists, listEvents, listOncall, listTasks, listWindows, putZone } from "./client";
+import { getChannels, getReminder, getStatus, listChecklists, listEvents, listOncall, listTasks, listWindows } from "./client";
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -16,18 +15,13 @@ export const useEvents = (start: string, end: string) =>
 export const useTasks = () => useQuery({ queryKey: ["calendar", "tasks"], queryFn: () => listTasks() });
 export const useWindows = (from: string, to: string) =>
   useQuery({ queryKey: ["calendar", "windows", from, to], queryFn: () => listWindows(from, to) });
-export const useOncall = () => useQuery({ queryKey: ["calendar", "oncall"], queryFn: listOncall });
+export const useOncall = (from: string, to: string) =>
+  useQuery({ queryKey: ["calendar", "oncall", from, to], queryFn: () => listOncall(from, to), placeholderData: keepPreviousData });
+/** Done tasks older than the board keeps by default; asked for only when the person wants them. */
+export const useOlderDone = (enabled: boolean) =>
+  useQuery({ queryKey: ["calendar", "tasks", "older"], queryFn: () => listTasks(undefined, undefined, "older"), enabled });
 export const useStatus = () => useQuery({ queryKey: ["calendar", "status"], queryFn: getStatus, refetchInterval: 60_000 });
 export const useChannels = () => useQuery({ queryKey: ["calendar", "channels"], queryFn: getChannels });
-
-/** Tells Calendar the browser's zone when it differs from the saved one; Calendar needs it for reminders. */
-export function useZone(zone: string, saved: string | undefined): void {
-  const client = useQueryClient();
-  useEffect(() => {
-    if (saved === undefined || saved === zone) return;
-    void putZone(zone).then(() => client.invalidateQueries({ queryKey: ["calendar", "status"] })).catch(() => undefined);
-  }, [zone, saved, client]);
-}
 
 export function useRefresh(): () => Promise<void> {
   const client = useQueryClient();

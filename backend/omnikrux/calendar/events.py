@@ -5,7 +5,9 @@ down still shows what it showed, with "Updated N ago"; an event deleted in the p
 after the next sync. Changes made here are written into what is kept."""
 
 import asyncio
+import hashlib
 import logging
+import uuid
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -30,14 +32,19 @@ from omnikrux.calendar.providers import (
     as_utc,
     provider_for,
 )
-from omnikrux.calendar.web import fail
+from omnikrux.calendar.web import Session, fail
+from omnikrux.calendar.zones import get_zone
 
 MAX_DAYS = 62
 FRESH = timedelta(seconds=30)
 DAY = timedelta(days=1)
 # shortcut: kept in memory, so the first open after a restart waits for the provider, and capped
-# at 400 calendar months; move to a table if users ask for offline viewing.
+# at 400 calendar months (or 6 for each calendar known, if that is more); move to a table if
+# users ask for offline viewing.
 KEEP_MONTHS = 400
+PER_CALENDAR = 6
+PARALLEL = 6  # calendars read from one provider at the same time
+KEEP_FAILED_CREATES = 50
 log = logging.getLogger(__name__)
 NEED_MISSING = "Sign in again in Settings to let Calendar use this account."
 NAMES = {"google": "Google Calendar", "microsoft": "Microsoft 365", "caldav": "the CalDAV server"}
@@ -45,6 +52,7 @@ STATUS = {
     "sign_in_expired": 409,
     "need_missing": 409,
     "conflict": 409,
+    "event_changed": 409,
     "series_move": 409,
     "not_found": 404,
     "rejected": 403,
@@ -71,6 +79,7 @@ def event_out(account_id: str, calendar_id: str, event: Event) -> dict:
         "all_day": event.all_day,
         "description": event.description,
         "status": event.status,
+        "etag": event.etag,
     }
 
 
@@ -135,6 +144,8 @@ class EventsService:
         self._forgotten: dict[str, int] = {}  # by account id, one more for each `forget`
         self._syncing: dict[str, asyncio.Task] = {}
         self._failed_at: dict[str, datetime] = {}  # by account id, when its last sync failed
+        # the id a create that may have reached the provider was sent with, by what was asked
+        self.creates: OrderedDict[str, str] = OrderedDict()
 
     def provider(self, account: dict) -> Provider:
         return provider_for(account, self.accounts, self._http, self._endpoints)
@@ -237,7 +248,8 @@ class EventsService:
     def _keep(self, key: tuple[str, str, datetime], chunk: Chunk) -> None:
         self._chunks[key] = chunk
         self._chunks.move_to_end(key)
-        while len(self._chunks) > KEEP_MONTHS:
+        cap = max(KEEP_MONTHS, PER_CALENDAR * sum(len(v) for v in self._known.values()))
+        while len(self._chunks) > cap:
             self._chunks.popitem(last=False)
 
     def _fail(self, key: str, exc: ProviderError) -> None:
@@ -270,51 +282,59 @@ class EventsService:
         try:
             async with asyncio.timeout(PROVIDER_SECONDS):
                 infos = await provider.calendars()
-                if self._forgotten.get(aid, 0) != forgotten:
-                    return
-                self._known[aid] = infos
-                self._failed.pop(aid, None)
-                ids = {info.id for info in infos}
-                for key in [k for k in self._chunks if k[0] == aid and k[1] not in ids]:
-                    del self._chunks[key]
-                now = self._clock()
-                wanted: dict[str, list[datetime]] = {}
-                for info in infos:
-                    wanted[info.id] = []
-                    for month in months:
-                        chunk = self._chunks.get((aid, info.id, month))
-                        if chunk is not None and info.version and chunk.version == info.version:
-                            chunk.at = now
-                        else:
-                            wanted[info.id].append(month)
-                asks = [info for info in infos if wanted[info.id]]
-                writes = {info.id: self._writes.get(f"{aid}/{info.id}", 0) for info in asks}
-                answers = await asyncio.gather(
-                    *(
-                        provider.events(
-                            info.id, wanted[info.id][0], next_month(wanted[info.id][-1])
-                        )
-                        for info in asks
-                    ),
-                    return_exceptions=True,
-                )
         except TimeoutError:
             self._failed[aid] = ("unreachable", f"Could not reach {name}.")
             return
         except ProviderError as exc:
             self._fail(aid, exc)
             return
+        if self._forgotten.get(aid, 0) != forgotten:
+            return
+        self._known[aid] = infos
+        self._failed.pop(aid, None)
+        ids = {info.id for info in infos}
+        for key in [k for k in self._chunks if k[0] == aid and k[1] not in ids]:
+            del self._chunks[key]
+        now = self._clock()
+        wanted: dict[str, list[datetime]] = {}
+        for info in infos:
+            wanted[info.id] = []
+            for month in months:
+                chunk = self._chunks.get((aid, info.id, month))
+                if chunk is not None and info.version and chunk.version == info.version:
+                    chunk.at = now
+                else:
+                    wanted[info.id].append(month)
+        asks = [info for info in infos if wanted[info.id]]
+        writes = {info.id: self._writes.get(f"{aid}/{info.id}", 0) for info in asks}
+        gate = asyncio.Semaphore(PARALLEL)
+
+        async def ask(info: CalendarInfo):
+            """One calendar's answer, or what went wrong with it: each has its own time limit
+            and never costs the others theirs."""
+            async with gate:
+                try:
+                    async with asyncio.timeout(PROVIDER_SECONDS):
+                        first, last = wanted[info.id][0], wanted[info.id][-1]
+                        return await provider.events(info.id, first, next_month(last))
+                except TimeoutError:
+                    return ProviderError("unreachable", f"Could not reach {name}.")
+                except Exception as exc:  # noqa: BLE001 (any failure is this calendar's alone)
+                    return exc
+
+        answers = await asyncio.gather(*(ask(info) for info in asks))
         now = self._clock()
         for info in infos:
             if not wanted[info.id]:
                 self._failed.pop(f"{aid}/{info.id}", None)
         for info, answer in zip(asks, answers, strict=True):
             key = f"{aid}/{info.id}"
+            if isinstance(answer, Exception) and not isinstance(answer, ProviderError):
+                log.warning("calendar read failed: %s", type(answer).__name__)
+                answer = ProviderError("unreachable", "Could not read this calendar.")
             if isinstance(answer, ProviderError):
                 self._fail(key, answer)
                 continue
-            if isinstance(answer, BaseException):
-                raise answer
             self._failed.pop(key, None)
             if (
                 self._forgotten.get(aid, 0) != forgotten
@@ -433,6 +453,7 @@ class EditIn(CreateIn):
     event_id: str
     scope: Scope = "this"
     seen: Seen | None = None
+    etag: str | None = None  # the `etag` the person loaded: if it changed, nothing is written
 
 
 class DeleteIn(BaseModel):
@@ -487,15 +508,43 @@ async def _change(request: Request, account_id: str, calendar_id: str, action, d
     return result
 
 
+async def _created(service: EventsService, p: Provider, body: CreateIn, data: EventIn) -> Event:
+    """A create that may have reached the provider is sent again with the same id, so the
+    provider keeps one event, not two."""
+    key = hashlib.sha256(
+        f"{body.account_id}|{body.calendar_id}|{data.model_dump_json()}".encode()
+    ).hexdigest()
+    data = data.model_copy(update={"uid": service.creates.get(key) or uuid.uuid4().hex})
+    try:
+        made = await p.create(body.calendar_id, data)
+    except ProviderError as exc:
+        if exc.code == "unreachable":
+            service.creates[key] = data.uid  # type: ignore[assignment]
+            while len(service.creates) > KEEP_FAILED_CREATES:
+                service.creates.popitem(last=False)
+        else:
+            service.creates.pop(key, None)
+        raise
+    except BaseException:
+        service.creates[key] = data.uid  # type: ignore[assignment]
+        raise
+    service.creates.pop(key, None)
+    return made
+
+
 @router.post("/events")
-async def create_event(body: CreateIn, request: Request) -> dict:
+async def create_event(body: CreateIn, request: Request, session: Session) -> dict:
+    service: EventsService = request.app.state.events
+    data = body.event
+    if data.repeat and data.zone is None:  # repeats at the same local time all year
+        data = data.model_copy(update={"zone": (await get_zone(session)).key})
     event = await _change(
         request,
         body.account_id,
         body.calendar_id,
         "calendar_event_add",
         {"account": body.account_id, "repeat": body.event.repeat},
-        lambda p: p.create(body.calendar_id, body.event),
+        lambda p: _created(service, p, body, data),
     )
     out = event_out(body.account_id, body.calendar_id, event)
     whole = body.event.repeat is not None
@@ -503,17 +552,25 @@ async def create_event(body: CreateIn, request: Request) -> dict:
     return out
 
 
+EVENT_CHANGED = "This event was changed somewhere else. Reload it and try again."
 CHANGED = "This event changed in the calendar since it was loaded. Reload and try again."
 
 
 async def _checked_update(provider: Provider, body: EditIn) -> Event:
-    """A drag sends what it saw: if the event is no longer like that, nothing is written."""
-    if body.seen is not None:
+    """A drag sends what it saw, a panel the etag it loaded: if the event is no longer like
+    that, nothing is written. shortcut: checked just before the write, not by the provider in
+    the same request; the gap left is one request long, upgrade if users report lost edits."""
+    if body.seen is not None or body.etag is not None:
         now = await provider.get_event(body.calendar_id, body.event_id)
         if now is None:
             raise ProviderError("not_found", "This event is no longer in the calendar.")
-        if (stamp(now.start), stamp(now.end)) != (body.seen.start, body.seen.end):
+        if body.seen is not None and (stamp(now.start), stamp(now.end)) != (
+            body.seen.start,
+            body.seen.end,
+        ):
             raise ProviderError("conflict", CHANGED)
+        if body.etag is not None and now.etag != body.etag:
+            raise ProviderError("event_changed", EVENT_CHANGED)
     return await provider.update(body.calendar_id, body.event_id, body.event, body.scope)
 
 

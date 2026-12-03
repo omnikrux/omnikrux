@@ -330,3 +330,118 @@ async def test_an_answer_read_before_a_change_does_not_undo_it(cal_two):
     cal_two.google.delay = 0
     body = (await cal_two.client.get(RANGE)).json()
     assert titles(body, "acc_g/ops") == []
+
+
+async def test_an_edit_with_the_loaded_etag_goes_through_and_a_stale_one_does_not(cal_two):
+    """CA-130: the panel sends the etag it loaded; a change made elsewhere since is refused."""
+    cal_two.google.events["standup_20261202T093000Z"]["etag"] = '"v1"'
+    listed = (await cal_two.client.get(RANGE)).json()
+    (mine,) = [e for e in listed["events"] if e["id"] == "standup_20261202T093000Z"]
+    assert mine["etag"] == '"v1"'
+    cal_two.google.events["standup_20261202T093000Z"]["etag"] = '"v2"'  # changed elsewhere
+    stale = await cal_two.client.put("/api/calendar/events", json={**edit("Mine"), "etag": '"v1"'})
+    detail = stale.json()["detail"]
+    assert stale.status_code == 409 and detail["code"] == "event_changed"
+    assert detail["message"] == "This event was changed somewhere else. Reload it and try again."
+    assert cal_two.google.events["standup_20261202T093000Z"]["summary"] == "Standup"
+    fresh = await cal_two.client.put("/api/calendar/events", json={**edit("Mine"), "etag": '"v2"'})
+    assert fresh.status_code == 200
+    assert cal_two.google.events["standup_20261202T093000Z"]["summary"] == "Mine"
+
+
+async def test_one_slow_or_broken_calendar_costs_the_others_nothing(cal_two, monkeypatch):
+    """CA-131 and CA-132: the answers that came back are kept; only the bad calendars fail."""
+    from omnikrux.calendar import events as service
+    from omnikrux.calendar.providers.google import GoogleCalendar
+
+    monkeypatch.setattr(service, "PROVIDER_SECONDS", 1)
+    cal_two.google.calendars = [
+        {"id": "ops", "summary": "Ops team", "accessRole": "owner"},
+        {"id": "slow", "summary": "Slow", "accessRole": "owner"},
+        {"id": "odd", "summary": "Odd", "accessRole": "owner"},
+    ]
+    original = GoogleCalendar.events
+
+    async def events(self, calendar_id, start, end):
+        if calendar_id == "slow":
+            await asyncio.sleep(30)
+        if calendar_id == "odd":
+            raise KeyError("start")
+        return await original(self, calendar_id, start, end)
+
+    monkeypatch.setattr(GoogleCalendar, "events", events)
+    body = (await cal_two.client.get(RANGE)).json()
+    states = {c["key"]: c["state"] for c in body["calendars"] if c["account_id"] == "acc_g"}
+    assert states == {"acc_g/ops": "ok", "acc_g/slow": "unreachable", "acc_g/odd": "unreachable"}
+    assert titles(body, "acc_g/ops") == ["Standup"]
+    assert titles(body, "acc_m/cal1") == ["Dentist"]  # the other account is not touched
+
+
+async def test_many_calendars_do_not_evict_each_other(cal_two):
+    """CA-269: with 120 calendars every month stays kept, so a settled view starts no sync."""
+    cal_two.google.page_size = 250
+    cal_two.google.calendars = [
+        {"id": f"c{n}", "summary": f"Calendar {n}", "accessRole": "owner"} for n in range(120)
+    ]
+    await cal_two.client.get(RANGE)
+    await cal_two.app.state.events.settled()
+    calls = len(cal_two.google.calls)
+    body = (await cal_two.client.get(RANGE)).json()
+    await cal_two.app.state.events.settled()
+    assert body["syncing"] is False and len(cal_two.google.calls) == calls
+
+
+async def test_a_create_that_may_have_reached_the_calendar_is_sent_again_with_the_same_id(
+    cal_two, monkeypatch
+):
+    """CA-267: the first attempt fails after the provider stored it; the retry reuses its id."""
+    from omnikrux.calendar.providers import ProviderError
+    from omnikrux.calendar.providers.google import GoogleCalendar
+
+    original, seen = GoogleCalendar.create, []
+
+    async def create(self, calendar_id, data):
+        seen.append(data.uid)
+        if len(seen) == 1:
+            await original(self, calendar_id, data)  # stored, but the answer is lost
+            raise ProviderError("unreachable", "Could not reach Google Calendar.")
+        return await original(self, calendar_id, data)
+
+    monkeypatch.setattr(GoogleCalendar, "create", create)
+    body = {
+        "account_id": "acc_g",
+        "calendar_id": "ops",
+        "event": {
+            "title": "Review",
+            "start": "2026-12-04T09:00:00Z",
+            "end": "2026-12-04T10:00:00Z",
+            "all_day": False,
+        },
+    }
+    assert (await cal_two.client.post("/api/calendar/events", json=body)).status_code == 502
+    assert (await cal_two.client.post("/api/calendar/events", json=body)).status_code == 200
+    assert seen[0] == seen[1] and len(seen[0]) == 32
+    other = {**body, "event": {**body["event"], "title": "Another"}}  # a different event: new id
+    await cal_two.client.post("/api/calendar/events", json=other)
+    assert seen[2] != seen[0]
+
+
+async def test_a_repeating_event_without_a_zone_uses_the_saved_one(cal_two):
+    """CA-8: the browser's zone (saved by the app) is the one a new series repeats in."""
+    assert (
+        await cal_two.client.put("/api/calendar/zone", json={"zone": "Europe/Berlin"})
+    ).is_success
+    body = {
+        "account_id": "acc_g",
+        "calendar_id": "ops",
+        "event": {
+            "title": "Daily",
+            "start": "2026-07-06T07:00:00Z",
+            "end": "2026-07-06T08:00:00Z",
+            "all_day": False,
+            "repeat": "daily",
+        },
+    }
+    assert (await cal_two.client.post("/api/calendar/events", json=body)).status_code == 200
+    sent = [c for c in cal_two.google.calls if c[0] == "POST"][-1][3]
+    assert sent["start"]["timeZone"] == "Europe/Berlin"

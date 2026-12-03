@@ -1,13 +1,14 @@
 """Tasks and the board: four columns, a position inside each, an optional due date, a label,
 notes and steps. Notes and steps never go into audit records."""
 
-from datetime import date
-from typing import Literal
+from datetime import date, timedelta
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from omnikrux.calendar.audit import run_audited
 from omnikrux.calendar.models import Reminder, Task, now
@@ -16,6 +17,8 @@ from omnikrux.calendar.web import Session, fail, new_id
 
 router = APIRouter()
 Column = Literal["todo", "doing", "waiting", "done"]
+DONE_STAYS = timedelta(days=30)  # done tasks older than this sit behind `?done=older`
+OLDER_PAGE = 200
 
 
 class Step(BaseModel):
@@ -30,6 +33,7 @@ class TaskIn(BaseModel):
     label: str | None = Field(default=None, max_length=40)
     notes: str = Field(default="", max_length=20_000)
     steps: list[Step] = Field(default_factory=list, max_length=100)
+    version: int | None = None  # the version the form was opened on; only a change checks it
 
 
 class MoveIn(BaseModel):
@@ -48,6 +52,7 @@ def task_out(task: Task, reminder: dict | None = None) -> dict:
         "steps": task.steps,
         "checklist": {"id": task.checklist_id} if task.checklist_id else None,
         "reminder": reminder,
+        "version": task.version,
     }
 
 
@@ -56,6 +61,14 @@ async def find(session: AsyncSession, task_id: str) -> Task:
     if task is None:
         raise fail(404, "not_found", "That task no longer exists.")
     return task
+
+
+def changed():
+    return fail(
+        409,
+        "task_changed",
+        "This task was changed somewhere else since you opened it. Close it and open it again.",
+    )
 
 
 async def end_of(session: AsyncSession, column: str) -> int:
@@ -78,22 +91,51 @@ async def out(session: AsyncSession, task: Task) -> dict:
 
 @router.get("/tasks")
 async def list_tasks(
-    session: Session, due_from: date | None = None, due_to: date | None = None
+    request: Request,
+    session: Session,
+    due_from: date | None = None,
+    due_to: date | None = None,
+    done: Literal["older"] | None = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    query = select(Task).order_by(Task.lane, Task.position)
+    """Open tasks and done ones from the last 30 days; `?done=older` pages (200 at a time,
+    newest first, `more` says if there are further ones) through the older done tasks."""
+    cutoff = (request.app.state.clock() - DONE_STAYS).replace(tzinfo=None)
+    query = select(Task).order_by(Task.lane, Task.position, Task.id)
+    if done == "older":
+        query = (
+            select(Task)
+            .where(Task.lane == "done", Task.updated_at < cutoff)
+            .order_by(Task.updated_at.desc(), Task.id)
+            .offset(offset)
+            .limit(OLDER_PAGE + 1)
+        )
+    else:
+        query = query.where(or_(Task.lane != "done", Task.updated_at >= cutoff))
     if due_from is not None:
         query = query.where(Task.due_date >= due_from)
     if due_to is not None:
         query = query.where(Task.due_date <= due_to)
-    tasks = (await session.scalars(query)).all()
-    labels = (await session.scalars(select(Task.label).where(Task.label.is_not(None)))).all()
+    tasks = list((await session.scalars(query)).all())
+    more = done == "older" and len(tasks) > OLDER_PAGE
+    tasks = tasks[:OLDER_PAGE] if done == "older" else tasks
+    labels = (
+        await session.scalars(select(Task.label).where(Task.label.is_not(None)).distinct())
+    ).all()
     reminders = {
         r.target_key: r
-        for r in (await session.scalars(select(Reminder).where(Reminder.target_kind == "task")))
+        for r in (
+            await session.scalars(
+                select(Reminder).where(
+                    Reminder.target_kind == "task", Reminder.target_key.in_([t.id for t in tasks])
+                )
+            )
+        )
     }
     return {
         "tasks": [task_out(t, reminder_out(reminders.get(t.id))) for t in tasks],
-        "labels": sorted(set(labels)),
+        "labels": sorted(labels),
+        "more": more,
     }
 
 
@@ -113,6 +155,8 @@ async def create_task(body: TaskIn, request: Request, session: Session) -> dict:
 @router.put("/tasks/{task_id}")
 async def change_task(task_id: str, body: TaskIn, request: Request, session: Session) -> dict:
     task = await find(session, task_id)
+    if body.version is not None and body.version != task.version:
+        raise changed()
 
     async def work() -> dict:
         if body.column != task.lane:
@@ -123,9 +167,12 @@ async def change_task(task_id: str, body: TaskIn, request: Request, session: Ses
         await on_task_changed(request.app.state, session, task)
         return await out(session, task)
 
-    return await run_audited(
-        request, session, "calendar_task_change", "task", task.title, None, work
-    )
+    try:
+        return await run_audited(
+            request, session, "calendar_task_change", "task", task.title, None, work
+        )
+    except StaleDataError:  # two saves at once: the second finds the row already changed
+        raise changed() from None
 
 
 @router.post("/tasks/{task_id}/move")
@@ -140,9 +187,18 @@ async def move_task(task_id: str, body: MoveIn, request: Request, session: Sessi
         await on_task_changed(request.app.state, session, task)
         return await out(session, task)
 
-    return await run_audited(
-        request, session, "calendar_task_move", "task", task.title, {"column": body.column}, work
-    )
+    try:
+        return await run_audited(
+            request,
+            session,
+            "calendar_task_move",
+            "task",
+            task.title,
+            {"column": body.column},
+            work,
+        )
+    except StaleDataError:
+        raise changed() from None
 
 
 @router.delete("/tasks/{task_id}", status_code=204)
@@ -155,4 +211,7 @@ async def delete_task(task_id: str, request: Request, session: Session) -> None:
         )
         await session.delete(task)
 
-    await run_audited(request, session, "calendar_task_remove", "task", task.title, None, work)
+    try:
+        await run_audited(request, session, "calendar_task_remove", "task", task.title, None, work)
+    except StaleDataError:
+        raise changed() from None

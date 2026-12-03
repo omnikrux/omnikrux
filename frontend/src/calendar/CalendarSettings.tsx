@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getInviteCalendar, putInviteCalendar } from "./api/client";
+import { failure } from "../api/http";
+import { getInviteCalendar, putInviteCalendar, putZone } from "./api/client";
+import { browserZone, useStatus } from "./api/hooks";
 import { SettingsNote } from "./SettingsNote";
 import styles from "./Calendar.module.css";
 
@@ -12,6 +14,17 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["calendar", "invite-calendar"], queryFn: getInviteCalendar, retry: false });
   const [note, setNote] = useState("");
+  const status = useStatus();
+  const saved = status.data?.zone;
+  const browser = browserZone();
+  const [zoneNote, setZoneNote] = useState("");
+  async function useBrowserZone() {
+    try {
+      await putZone(browser);
+      setZoneNote("Saved");
+      await client.invalidateQueries({ queryKey: ["calendar", "status"] });
+    } catch (e) { setZoneNote(failure(e)); }
+  }
   const value = q.data?.current ? `${q.data.current.account_id}|${q.data.current.calendar_id}` : NONE;
 
   async function choose(next: string) {
@@ -21,12 +34,18 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
       setNote("Saved");
       await client.invalidateQueries({ queryKey: ["calendar", "invite-calendar"] });
     } catch (e) {
-      setNote(e instanceof Error ? e.message : "Could not save.");
+      setNote(failure(e));
     }
   }
 
   return <SettingsNote title="Calendar">
     <p>Calendar uses the accounts below. {link("Notification channels", "channels")} for reminders are in General.</p>
+    {saved && <>
+      <h3 style={{ margin: "16px 0 4px", fontSize: 15, fontWeight: 600 }}>Time zone</h3>
+      <p>Reminders and checklists use {saved}. It only changes here, never because a browser opened Calendar.</p>
+      {saved !== browser && <p>This browser reports {browser}. <button type="button" className={styles.linkBtn} onClick={() => void useBrowserZone()}>Use {browser}</button></p>}
+      <span role="status">{zoneNote}</span>
+    </>}
     <h3 style={{ margin: "16px 0 4px", fontSize: 15, fontWeight: 600 }}>Calendar for email invites</h3>
     <p>When you accept an invite in Email from an IMAP account, the event is added to this CalDAV calendar. Nothing is added unless you choose one.</p>
     {q.isError ? <p role="alert">The calendars could not be loaded. <button type="button" className={styles.linkBtn} onClick={() => void q.refetch()}>Retry</button></p>

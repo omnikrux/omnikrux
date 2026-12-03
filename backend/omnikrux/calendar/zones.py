@@ -42,6 +42,8 @@ def today(now: datetime, zone: ZoneInfo) -> date:
 
 class ZoneIn(BaseModel):
     zone: str = Field(min_length=1, max_length=64)
+    # Settings sets `explicit`; a browser only reports its zone, which is kept the first time
+    explicit: bool = False
 
 
 @router.get("/zone")
@@ -52,7 +54,10 @@ async def read_zone(session: Session) -> dict:
 @router.put("/zone")
 async def put_zone(body: ZoneIn, request: Request, session: Session) -> dict:
     zone = zone_of(body.zone)
-    if (await get_zone(session)).key == zone.key:
+    stored = await session.get(Setting, "zone")
+    if not body.explicit and stored is not None:
+        return {"zone": (await get_zone(session)).key}  # another browser must not move reminders
+    if (await get_zone(session)).key == zone.key and stored is not None:
         return {"zone": zone.key}
     record = await begin_change(request, "calendar_zone_set", "zone", zone.key)
     try:

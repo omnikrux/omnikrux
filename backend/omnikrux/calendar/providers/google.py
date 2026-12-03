@@ -23,6 +23,7 @@ from omnikrux.calendar.providers import (
     Scope,
     as_utc,
     shifted_series,
+    zone_named,
 )
 from omnikrux.calendar.providers.http import Bearer
 
@@ -71,6 +72,18 @@ def parse_event(raw: dict) -> Event:
     )
 
 
+def _parsed(items: list[dict]) -> list[Event]:
+    out = []
+    for item in items:
+        if item.get("status") == "cancelled":
+            continue
+        try:
+            out.append(parse_event(item))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            pass  # one event that can't be read must not hide the calendar
+    return out
+
+
 class GoogleCalendar:
     def __init__(
         self, account_id: str, accounts: HubAccounts, http: aiohttp.ClientSession, base: str
@@ -117,7 +130,7 @@ class GoogleCalendar:
                 "maxResults": "250",
             },
         )
-        return [parse_event(i) for i in items if i.get("status") != "cancelled"]
+        return _parsed(items)
 
     async def _raw(self, calendar_id: str, event_id: str) -> dict | None:
         try:
@@ -132,9 +145,11 @@ class GoogleCalendar:
         return parse_event(raw) if raw and raw.get("status") != "cancelled" else None
 
     def _body(self, data: EventIn) -> dict:
+        # a repeating event names its zone, so it repeats at the same local time all year
+        zone = data.zone if data.repeat else None
         body: dict = {
-            "start": _edge(data.start, data.all_day),
-            "end": _edge(data.end, data.all_day),
+            "start": _edge(data.start, data.all_day, zone),
+            "end": _edge(data.end, data.all_day, zone),
         }
         if not data.keep_text:
             body["summary"] = data.title
@@ -145,7 +160,17 @@ class GoogleCalendar:
         body = self._body(data)
         if data.repeat:
             body["recurrence"] = [f"RRULE:FREQ={RRULE[data.repeat]}"]
-        return parse_event(await self._api.call("POST", self._events_url(calendar_id), json=body))
+        if data.uid:  # a retry of a create that may have reached Google finds the same event
+            body["id"] = data.uid
+        try:
+            raw = await self._api.call("POST", self._events_url(calendar_id), json=body)
+        except ProviderError as exc:
+            if exc.code != "conflict" or not data.uid:
+                raise
+            raw = await self._raw(calendar_id, data.uid)
+            if raw is None:
+                raise
+        return parse_event(raw)
 
     async def update(self, calendar_id: str, event_id: str, data: EventIn, scope: Scope) -> Event:
         body = self._body(data)
@@ -159,10 +184,13 @@ class GoogleCalendar:
                 master = await self._raw(calendar_id, master_id)
                 if master is None:
                     raise ProviderError("not_found", "This event is no longer in the calendar.")
-                start, end = shifted_series(
-                    _parse_edge(occurrence["start"])[0], _parse_edge(master["start"])[0], data
-                )
                 zone = master["start"].get("timeZone")
+                start, end, _ = shifted_series(
+                    _parse_edge(occurrence["start"])[0],
+                    _parse_edge(master["start"])[0],
+                    data,
+                    zone_named(zone) or zone_named(data.zone),
+                )
                 body["start"] = _edge(start, data.all_day, zone)
                 body["end"] = _edge(end, data.all_day, zone)
                 target = master_id

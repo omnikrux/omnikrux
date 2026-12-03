@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { getNote, saveNote } from "../api/client";
@@ -12,8 +12,10 @@ export function NoteBox({ kind, noteKey, label, hint }: { kind: "day" | "event";
   const [text, setText] = useState("");
   const [state, setState] = useState<"idle" | "saving" | "saved" | string>("idle");
   // A new day or event starts empty, so the last one's text never shows under the new heading.
-  useEffect(() => { setText(""); setState("idle"); }, [noteKey]);
-  useEffect(() => { if (saved.data) setText(saved.data.text); }, [saved.data]);
+  const last = useRef("");
+  useEffect(() => { setText(""); setState("idle"); last.current = ""; }, [noteKey]);
+  // Take in the stored text only while the box still holds the stored text before it: words typed during a save stay.
+  useEffect(() => { if (!saved.data) return; const next = saved.data.text; setText(t => (t === last.current ? next : t)); last.current = next; }, [saved.data]);
   const save = async () => {
     setState("saving");
     try {
@@ -46,8 +48,8 @@ export default function DayNotes({ day, tasks, onTask }: { day: string; tasks: T
     <section className={styles.notes} aria-label="Day notes">
       <NoteBox kind="day" noteKey={day} label={`Notes for ${long}`} hint="Stays attached to this day. Only you see it." />
       <div className={styles.stack} style={{ gap: 6 }}>
-        <span className={styles.label}>Due today</span>
-        {due.length === 0 ? <span className={styles.hint}>No tasks due today.</span> : due.map(t => <button key={t.id} type="button" className={styles.link} onClick={() => onTask(t)}>{t.title}</button>)}
+        <span className={styles.label}>Due {long}</span>
+        {due.length === 0 ? <span className={styles.hint}>No tasks due on {long}.</span> : due.map(t => <button key={t.id} type="button" className={styles.link} onClick={() => onTask(t)}>{t.title}</button>)}
       </div>
     </section>
   );

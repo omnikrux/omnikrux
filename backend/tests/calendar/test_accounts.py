@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -56,6 +57,22 @@ async def test_forget_drops_cached_password(cal):
     await accounts.creds("acc_d")
     assert len(cal.hub.credential_calls) == 1
     accounts.forget("acc_d")
+    await accounts.creds("acc_d")
+    assert len(cal.hub.credential_calls) == 2
+
+
+async def test_parallel_asks_make_one_hub_call(cal):
+    cal.hub.creds["acc_g"] = oauth("tok-1", NOW + timedelta(minutes=10))
+    got = await asyncio.gather(*(cal.app.state.accounts.creds("acc_g") for _ in range(20)))
+    assert len(cal.hub.credential_calls) == 1
+    assert {g["access_token"] for g in got} == {"tok-1"}
+
+
+async def test_a_password_is_asked_for_again_after_a_few_minutes(cal):
+    cal.hub.creds["acc_d"] = {"kind": "password", "provider": "caldav", "username": "a"}
+    accounts = cal.app.state.accounts
+    await accounts.creds("acc_d")
+    cal.app.state.clock = lambda: NOW + timedelta(minutes=6)
     await accounts.creds("acc_d")
     assert len(cal.hub.credential_calls) == 2
 

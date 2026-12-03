@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -186,3 +187,111 @@ async def test_a_reminder_can_be_read_back_by_its_target(cal):
     assert (await cal.client.get(url, params=params)).json()["when"] == "day_before"
     bad = await cal.client.get(url, params={**params, "target_kind": "mail"})
     assert bad.status_code == 422
+
+
+async def test_browser_zone_does_not_move_reminders_once_one_is_saved(cal):
+    t = await task(cal, due_date="2026-12-04")
+    await remind(cal, "task", t["id"], {"when": "day_before", "time": "09:00"})
+    first = await cal.client.put("/api/calendar/zone", json={"zone": "Europe/Berlin"})
+    assert first.json() == {"zone": "Europe/Berlin"}
+    other = await cal.client.put("/api/calendar/zone", json={"zone": "America/New_York"})
+    assert other.json() == {"zone": "Europe/Berlin"}
+    assert (await stored(cal, t["id"]))["fire_at"] == "2026-12-03T08:00:00Z"
+    chosen = await cal.client.put(
+        "/api/calendar/zone", json={"zone": "America/New_York", "explicit": True}
+    )
+    assert chosen.json() == {"zone": "America/New_York"}
+    assert (await stored(cal, t["id"]))["fire_at"] == "2026-12-03T14:00:00Z"
+
+
+async def _due(cal, kind, key, minutes):
+    from omnikrux.calendar.models import Reminder
+
+    async with cal.app.state.sessionmaker() as session:
+        session.add(
+            Reminder(
+                id=f"r_{key}",
+                target_kind=kind,
+                target_key=key,
+                when_kind="at",
+                channels=None,
+                fire_at=z(2026, 12, 3, 8, minutes),
+                state="pending",
+            )
+        )
+        await session.commit()
+
+
+async def test_hanging_event_lookup_does_not_hold_back_other_reminders(cal, monkeypatch):
+    import time
+
+    from omnikrux.calendar import reminders
+
+    real = reminders.resolve
+
+    async def slow(state, session, kind, key):
+        if kind == "event":
+            await asyncio.sleep(60)
+        return await real(state, session, kind, key)
+
+    monkeypatch.setattr(reminders, "resolve", slow)
+    monkeypatch.setattr(reminders, "RESOLVE_SECONDS", 0.2)
+    a = await task(cal, title="First")
+    b = await task(cal, title="Second")
+    await _due(cal, "event", "acc/cal/ev", 0)  # the earliest, so it used to go first
+    await _due(cal, "task", a["id"], 1)
+    await _due(cal, "task", b["id"], 2)
+    started = time.monotonic()
+    await fire(cal)
+    assert time.monotonic() - started < 5
+    assert [n["title"] for n in cal.hub.notices] == ["First", "Second", "Event reminder"]
+
+
+async def test_reminder_edited_while_it_is_being_sent_keeps_the_new_time(cal, monkeypatch):
+    from omnikrux.calendar import reminders
+
+    real = reminders.resolve
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def blocked(state, session, kind, key):
+        target = await real(state, session, kind, key)
+        if not reached.is_set():  # only the scheduler's lookup waits, not the edit's
+            reached.set()
+            await release.wait()
+        return target
+
+    t = await task(cal)
+    r = await remind(cal, "task", t["id"], {"when": "at", "at": "2026-12-03T09:00:00Z"})
+    assert r.status_code == 200
+    monkeypatch.setattr(reminders, "resolve", blocked)
+    cal.app.state.clock = lambda: z(2026, 12, 3, 9)
+    ticking = asyncio.create_task(cal.app.state.scheduler.tick())
+    await reached.wait()
+    moved = await remind(cal, "task", t["id"], {"when": "at", "at": "2026-12-03T11:00:00Z"})
+    assert moved.status_code == 200
+    release.set()
+    await ticking
+    assert cal.hub.notices == []
+    after = await stored(cal, t["id"])
+    assert after["state"] == "pending" and after["fire_at"] == "2026-12-03T11:00:00Z"
+
+
+async def test_hub_failing_for_ever_ends_in_failed_after_a_few_tries(cal):
+    t = await task(cal)
+    await remind(cal, "task", t["id"], {"when": "at", "at": "2026-12-03T09:00:00Z"})
+    cal.hub.notify_down = True
+    for _ in range(4):
+        await fire(cal)
+        assert (await stored(cal, t["id"]))["state"] == "pending"
+    await fire(cal)
+    after = await stored(cal, t["id"])
+    assert after["state"] == "failed" and "hub" in after["message"].lower()
+
+
+async def test_two_identical_reminder_puts_both_answer_200(cal):
+    t = await task(cal)
+    body = {"when": "at", "at": "2026-12-03T09:00:00Z"}
+    answers = await asyncio.gather(
+        remind(cal, "task", t["id"], body), remind(cal, "task", t["id"], body)
+    )
+    assert [a.status_code for a in answers] == [200, 200]

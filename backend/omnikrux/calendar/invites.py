@@ -68,8 +68,10 @@ def listed(value) -> list:
     return value if isinstance(value, list) else [value] if value else []
 
 
-def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int, str]:
-    """The calendar text to store, the UID, SEQUENCE and organizer. The copy keeps only what
+def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int, str, bool]:
+    """The calendar text to store, the UID, SEQUENCE and organizer, and whether the message
+    holds only changed occurrences of a series (merged into the stored one). A series with its
+    changed occurrences is kept whole. The copy keeps only what
     shows the event: no METHOD, alarms or files, and only the organizer and the user as guests,
     so a CalDAV server that schedules never mails anyone or runs anything because of it."""
     if len(ics.encode()) > MAX_ICS:
@@ -81,6 +83,10 @@ def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int, str
     event = next(iter(source.walk("VEVENT")), None)
     if event is None or "DTSTART" not in event or not str(event.get("UID", "")):
         raise bad("That invitation has no event to add.")
+    uid = str(event["UID"])
+    series = [e for e in source.walk("VEVENT") if str(e.get("UID", "")) == uid and "DTSTART" in e]
+    master = next((e for e in series if "RECURRENCE-ID" not in e), None)
+    event = master or series[0]
     organizer, me = address_of(event.get("ORGANIZER")), address.strip().lower()
     if organizer == me:
         raise bad("This invitation names you as its organizer, so it can't be added.")
@@ -88,7 +94,8 @@ def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int, str
         dense = any(
             str((rule.get("FREQ") or [""])[0]).upper() in DENSE
             or int((rule.get("INTERVAL") or [1])[0]) < 1
-            for rule in listed(event.get("RRULE"))
+            for part in series
+            for rule in listed(part.get("RRULE"))
         )
     except (TypeError, ValueError):
         raise bad("That invitation can't be read.") from None
@@ -103,16 +110,17 @@ def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int, str
     out.add("VERSION", "2.0")
     for zone in source.walk("VTIMEZONE"):
         out.add_component(copy.deepcopy(zone))
-    mine = copy.deepcopy(event)
-    mine.subcomponents = [c for c in mine.subcomponents if c.name != "VALARM"]
-    mine.pop("ATTACH", None)
-    guests = [g for g in listed(mine.pop("ATTENDEE", None)) if address_of(g) in (me, organizer)]
-    for guest in guests:
-        if address_of(guest) == me:
-            guest.params["PARTSTAT"] = PARTSTAT[answer]
-        mine.add("ATTENDEE", guest)
-    out.add_component(mine)
-    return out.to_ical().decode(), str(event["UID"]), sequence, organizer
+    for part in series:
+        mine = copy.deepcopy(part)
+        mine.subcomponents = [c for c in mine.subcomponents if c.name != "VALARM"]
+        mine.pop("ATTACH", None)
+        guests = [g for g in listed(mine.pop("ATTENDEE", None)) if address_of(g) in (me, organizer)]
+        for guest in guests:
+            if address_of(guest) == me:
+                guest.params["PARTSTAT"] = PARTSTAT[answer]
+            mine.add("ATTENDEE", guest)
+        out.add_component(mine)
+    return out.to_ical().decode(), uid, sequence, organizer, master is None
 
 
 class InviteIn(BaseModel):
@@ -123,7 +131,9 @@ class InviteIn(BaseModel):
 
 @internal.post("", status_code=201)
 async def add(body: InviteIn, request: Request, session: Session) -> dict:
-    ics, uid, sequence, organizer = stored_copy(body.ics, body.answer, body.account_address)
+    ics, uid, sequence, organizer, partial = stored_copy(
+        body.ics, body.answer, body.account_address
+    )
     found, provider = await target(request, session)
     calendar_id = found["calendar_id"]
     try:
@@ -138,7 +148,8 @@ async def add(body: InviteIn, request: Request, session: Session) -> dict:
                 "An event with the same ID from someone else is already in the calendar. "
                 "It was kept and the invitation was not added.",
             )
-        if existing is not None and existing[1] > sequence:  # an older copy: keep the newer one
+        # an older copy: keep the newer one (a changed occurrence is compared when it is merged)
+        if existing is not None and existing[1] > sequence and not partial:
             return {
                 "event_id": f"{existing[0]}|",
                 "calendar_id": calendar_id,

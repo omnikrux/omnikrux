@@ -10,13 +10,14 @@ const enc = encodeURIComponent;
 export const listEvents = (start: string, end: string) => getJson<EventsOut>(`${BASE}/events?start=${enc(start)}&end=${enc(end)}`);
 export const createEvent = (account_id: string, calendar_id: string, event: EventIn) => postJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event });
 /** `seen` is the start and end the person saw: when the server has a different time now, the edit is refused (a conflict). */
-export const editEvent = (account_id: string, calendar_id: string, event_id: string, event: EventIn, scope: Scope, seen?: { start: string; end: string }) =>
-  putJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event_id, event, scope, ...(seen ? { seen } : {}) });
+export const editEvent = (account_id: string, calendar_id: string, event_id: string, event: EventIn, scope: Scope, seen?: { start: string; end: string }, etag?: string | null) =>
+  putJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event_id, event, scope, ...(seen ? { seen } : {}), ...(etag ? { etag } : {}) });
 export const removeEvent = (account_id: string, calendar_id: string, event_id: string, scope: Scope) =>
   postEmpty(`${BASE}/events/delete`, { account_id, calendar_id, event_id, scope });
 
-export const listTasks = (due_from?: string, due_to?: string) => {
-  const q = [due_from && `due_from=${due_from}`, due_to && `due_to=${due_to}`].filter(Boolean).join("&");
+/** Open tasks and done ones of the last 30 days; `done: "older"` asks for the older done ones instead. */
+export const listTasks = (due_from?: string, due_to?: string, done?: "older") => {
+  const q = [due_from && `due_from=${due_from}`, due_to && `due_to=${due_to}`, done && `done=${done}`].filter(Boolean).join("&");
   return getJson<TasksOut>(`${BASE}/tasks${q ? `?${q}` : ""}`);
 };
 export const createTask = (body: TaskIn) => postJson<TaskOut>(`${BASE}/tasks`, body);
@@ -29,11 +30,12 @@ export const setReminder = (target_kind: "task" | "event" | "window", target_key
 export const reminderSeen = (id: string) => postEmpty(`${BASE}/reminders/${enc(id)}/seen`);
 
 export const listWindows = (from: string, to: string) => getJson<WindowOut[]>(`${BASE}/windows?from=${enc(from)}&to=${enc(to)}`);
-export const listOncall = () => getJson<ShiftOut[]>(`${BASE}/oncall`);
+/** Shifts that touch the window `from` to `to` (days); move the window to see others. */
+export const listOncall = (from: string, to: string) => getJson<ShiftOut[]>(`${BASE}/oncall?from=${enc(from)}&to=${enc(to)}`);
 export const getStatus = () => getJson<StatusOut>(`${BASE}/status`);
 export const dismissDropped = (id: string) => deleteEmpty(`${BASE}/status/dropped/${enc(id)}`);
 export const getChannels = () => getJson<ChannelsOut>(`${BASE}/channels`);
-export const putZone = (zone: string) => putJson<{ zone: string }>(`${BASE}/zone`, { zone });
+export const putZone = (zone: string) => putJson<{ zone: string }>(`${BASE}/zone`, { zone, explicit: true });
 
 export const getNote = (kind: "day" | "event", key: string) => getJson<NoteOut>(`${BASE}/notes?kind=${kind}&key=${enc(key)}`);
 export const saveNote = (kind: "day" | "event", key: string, text: string) => putJson<NoteOut>(`${BASE}/notes`, { kind, key, text });

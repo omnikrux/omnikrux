@@ -215,3 +215,24 @@ async def test_an_invite_cannot_take_over_another_event(dav):
     odd = invite(uid="u-odd").replace("SEQUENCE:0", "SEQUENCE:abc")
     got = await dav.add(odd)
     assert got.status_code == 422 and got.json()["detail"]["code"] == "bad_invite"
+
+
+async def test_one_changed_occurrence_keeps_the_series_it_belongs_to(dav):
+    """CA-135: an update for next week's meeting must not replace the whole weekly series."""
+    await dav.choose(dav.url)
+    weekly = with_lines(invite(uid="u-series"), "RRULE:FREQ=WEEKLY;COUNT=4\r\n")
+    assert (await dav.add(weekly)).status_code == 201
+    moved = invite(seq=1, uid="u-series", title="Moved week").replace(
+        "DTSTART:20261210T100000Z\r\nDTEND:20261210T120000Z",
+        "RECURRENCE-ID:20261217T100000Z\r\nDTSTART:20261217T140000Z\r\nDTEND:20261217T160000Z",
+    )
+    assert (await dav.add(moved)).status_code == 201
+    (text,) = dav.stored()
+    text = text.replace("\r\n", "\n")
+    assert "RRULE:FREQ=WEEKLY;COUNT=4" in text and "SUMMARY:Quarterly DR test" in text
+    assert "RECURRENCE-ID:20261217T100000Z" in text and "DTSTART:20261217T140000Z" in text
+    assert text.count("BEGIN:VEVENT") == 2
+    again = moved.replace("Moved week", "Moved twice").replace("SEQUENCE:1", "SEQUENCE:2")
+    assert (await dav.add(again)).status_code == 201  # the same occurrence changes again
+    (text,) = dav.stored()
+    assert text.count("BEGIN:VEVENT") == 2 and "Moved twice" in text

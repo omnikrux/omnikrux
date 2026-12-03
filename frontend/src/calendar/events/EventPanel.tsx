@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { failure } from "../../api/http";
+import { failure, HttpError } from "../../api/http";
 import { createEvent, editEvent, removeEvent, setReminder } from "../api/client";
 import { useReminder } from "../api/hooks";
 import type { CalendarOut, ChannelsOut, EventIn, EventOut, ReminderIn, Repeat, Scope } from "../api/types";
@@ -32,7 +32,9 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   const current = event ? calendars.find(c => c.key === event.calendar) : undefined;
   const editable = event === null ? writable.length > 0 : current?.writable === true;
   const [title, setTitle] = useState(event?.title ?? "");
-  const [calendar, setCalendar] = useState(event?.calendar ?? writable[0]?.key ?? "");
+  // Empty until picked: the calendars may still be loading when the panel opens, so the first one is read at save time.
+  const [chosen, setCalendar] = useState(event?.calendar ?? "");
+  const calendar = chosen || writable[0]?.key || "";
   const [allDay, setAllDay] = useState(event?.all_day ?? false);
   const [start, setStart] = useState(event ? (event.all_day ? event.start : local(event.start, zone)) : `${day}T${time ?? "09:00"}`);
   const [end, setEnd] = useState(event ? (event.all_day ? addDays(event.end, -1) : local(event.end, zone)) : (() => { const e = plusMinutes(day, time ?? "09:00", 60); return `${e.day}T${e.time}`; })());
@@ -41,6 +43,8 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   const [error, setError] = useState<FormError | null>(null);
   const [ask, setAsk] = useState<"save" | "delete" | "confirm" | null>(null);
   const [busy, setBusy] = useState(false);
+  // The event changed in the calendar since the panel opened: saving again would overwrite it.
+  const [stale, setStale] = useState(false);
   const stored = useReminder("event", event?.key ?? null);
   const [picked, setPicked] = useState<ReminderIn | null | undefined>(undefined);
   const reminder = picked !== undefined ? picked : reminderIn(stored.data);
@@ -53,13 +57,17 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
     setEnd(s => (on ? s.slice(0, 10) : `${s.slice(0, 10)}T10:00`));
   };
 
+  // A time the person did not touch keeps the exact instant it had: the wall clock alone cannot tell the two hours of a clock change apart.
+  const instant = (value: string, original: string | undefined) => (event && !event.all_day && original && value === local(original, zone) ? original : utc(value, zone));
+
   const body = (): EventIn => ({
     title: title.trim(),
     all_day: allDay,
-    start: allDay ? start : utc(start, zone),
-    end: allDay ? addDays(end, 1) : utc(end, zone),
+    start: allDay ? start : instant(start, event?.start),
+    end: allDay ? addDays(end, 1) : instant(end, event?.end),
     description: description.trim() || null,
     repeat: event ? null : repeat || null,
+    zone: event ? undefined : zone,
   });
 
   const run = async (work: () => Promise<EventOut | void>, withReminder = false) => {
@@ -74,11 +82,11 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
       }
       onChanged();
       onClose();
-    } catch (err) { setError({ text: failure(err) }); setAsk(null); } finally { setBusy(false); }
+    } catch (err) { setStale(err instanceof HttpError && err.status === 409); setError({ text: failure(err) }); setAsk(null); } finally { setBusy(false); }
   };
   const save = (scope: Scope) => {
     const [account, cal] = split(calendar);
-    return run(() => (event ? editEvent(account, cal, event.id, body(), scope) : createEvent(account, cal, body())), true);
+    return run(() => (event ? editEvent(account, cal, event.id, body(), scope, { start: event.start, end: event.end }, event.etag) : createEvent(account, cal, body())), true);
   };
   const remove = (scope: Scope) => {
     const [account, cal] = split(event!.calendar);
@@ -90,17 +98,18 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
     if (!title.trim()) return problem("ev-title", "Give the event a title.");
     if (!start) return problem("ev-start", "Pick when the event starts.");
     if (!end) return problem("ev-end", "Pick when the event ends.");
-    if (allDay ? end < start : utc(end, zone) <= utc(start, zone)) return problem("ev-end", "The event has to end after it starts.");
+    if (allDay ? end < start : Date.parse(instant(end, event?.end)) <= Date.parse(instant(start, event?.start))) return problem("ev-end", "The event has to end after it starts.");
     const bad = picked !== undefined ? reminderProblem(reminder) : null;
     if (bad) { setError(bad); focusField(bad.field!); return; }
     if (event?.series_id) setAsk("save"); else void save("this");
   };
 
   return (
-    <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
+    <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} busy={busy} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
       footer={editable && (
         <>
           <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{event ? "Save changes" : "Create event"}</button>
+          {stale && <button type="button" className={styles.btn} onClick={() => { onChanged(); onClose(); }}>Reload event</button>}
           {event && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => setAsk(event.series_id ? "delete" : "confirm")}>Delete</button>}
         </>
       )}>
