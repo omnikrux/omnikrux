@@ -1,12 +1,14 @@
 """Lending account sign-ins to apps over the internal port (contract section 2)."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs
 
 import httpx
 import pytest
 
 from omnikrux.hub.accounts.oauth import TokenSet
+from omnikrux.hub.accounts.service import LendError
 from tests.hub.conftest import GOOGLE_TOKEN, MS_TOKEN, token_answer
 
 ALL = ["mail.read", "mail.send", "calendar"]
@@ -230,3 +232,30 @@ def test_need_not_declared(hub):
         )
         assert answer.status_code == 403 and answer.json()["detail"]["code"] == "not_your_app"
     assert hub.outside.calls == []  # refused before any token is fetched
+
+
+def test_account_removed_during_a_refresh_leaves_no_cached_token(hub, monkeypatch):
+    account = _oauth_account(hub)
+    service = hub.app.state.accounts
+
+    async def scenario():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_refresh(*args):
+            started.set()
+            await release.wait()
+            return TokenSet("at-late", datetime.now(UTC) + timedelta(hours=1), None)
+
+        monkeypatch.setattr("omnikrux.hub.accounts.service.refresh", slow_refresh)
+        lending = asyncio.create_task(service.lend(account, "email", "mail.read"))
+        await started.wait()
+        await service.store.remove(account)  # what removing the account in Settings does
+        service.drop(account)
+        release.set()
+        with pytest.raises(LendError) as caught:
+            await lending
+        return caught.value
+
+    error = hub.run(scenario())
+    assert error.status == 404
+    assert account not in service._tokens and account not in service._locks
