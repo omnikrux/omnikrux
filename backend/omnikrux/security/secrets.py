@@ -1,5 +1,6 @@
 import logging
 import os
+import secrets
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -20,6 +21,21 @@ def write_private(path: Path, data: bytes) -> None:
         log.warning("Could not make %s readable by its owner only (%s)", path.name, exc)
 
 
+def _make_key(key_file: Path) -> None:
+    """Write a new key whole or not at all: a crash or a full disk never leaves a half file."""
+    tmp = key_file.with_name(f".{secrets.token_hex(4)}.{key_file.name}")
+    try:
+        write_private(tmp, Fernet.generate_key())
+        try:
+            os.link(tmp, key_file)  # never replaces a key another process just made
+        except FileExistsError:
+            pass
+        except OSError:  # a volume without hard links
+            os.replace(tmp, key_file)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 class SecretError(Exception):
     """Raised when a secret cannot be decrypted (wrong key or tampered data)."""
 
@@ -33,12 +49,16 @@ class SecretBox:
         if settings.secret_key:
             return cls(settings.secret_key.encode())
         key_file = settings.data_dir / "secret.key"
-        if key_file.exists():
+        if not key_file.exists():
+            settings.data_dir.mkdir(parents=True, exist_ok=True)
+            _make_key(key_file)
+        try:
             return cls(key_file.read_bytes().strip())
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
-        key = Fernet.generate_key()
-        write_private(key_file, key)
-        return cls(key)
+        except ValueError as exc:  # Fernet's answer to an empty or malformed key
+            raise SecretError(
+                f"{key_file} is empty or not a valid key. Restore it from a backup; "
+                "if nothing was ever saved with it, delete it and a new key is made."
+            ) from exc
 
     def encrypt(self, data: bytes) -> bytes:
         return self._fernet.encrypt(data)

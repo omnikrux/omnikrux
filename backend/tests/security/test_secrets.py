@@ -62,3 +62,34 @@ def test_the_key_file_is_created_private_even_where_chmod_fails(tmp_path, monkey
     assert modes == [0o600]
     assert (tmp_path / "secret.key").read_bytes()
     assert "secret.key readable by its owner only" in caplog.text
+
+
+@pytest.mark.parametrize("content", [b"", b"not a key"])
+def test_a_broken_key_file_gives_a_plain_message(tmp_path, content):
+    (tmp_path / "secret.key").write_bytes(content)
+    with pytest.raises(SecretError, match="secret.key"):
+        SecretBox.from_settings(Settings(data_dir=tmp_path))
+
+
+def test_a_failed_key_write_leaves_no_key_file(tmp_path, monkeypatch):
+    real_fdopen = os.fdopen
+
+    class FullDisk:
+        def __init__(self, fd, mode):
+            self._file = real_fdopen(fd, mode)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self._file.close()
+
+        def write(self, data):
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fdopen", FullDisk)
+    with pytest.raises(OSError):
+        SecretBox.from_settings(Settings(data_dir=tmp_path))
+    monkeypatch.undo()
+    assert not (tmp_path / "secret.key").exists()
+    assert SecretBox.from_settings(Settings(data_dir=tmp_path))  # the next start makes a key
