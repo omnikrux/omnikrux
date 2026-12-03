@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventOut } from "./api/types";
-import { agoText, isStale, monthGrid, onCallAt, placeEvent, weekStart } from "./time";
+import { agoText, isStale, layoutLanes, monthGrid, onCallAt, placeEvent, weekStart } from "./time";
 
 const base = { key: "a/b/c", calendar: "a/b", id: "c", series_id: null, title: "x", description: null };
 const allDay = (start: string, end: string): EventOut => ({ ...base, start, end, all_day: true });
@@ -43,5 +43,15 @@ describe("calendar time", () => {
     expect(grid[0]).toBe("2026-11-30");
     expect(grid).toHaveLength(35);
     expect(grid.at(-1)).toBe("2027-01-03");
+  });
+});
+
+describe("layoutLanes", () => {
+  it("puts overlapping blocks side by side and leaves lone ones full width", () => {
+    const l = layoutLanes([{ top: 60, height: 60 }, { top: 90, height: 60 }, { top: 300, height: 30 }]);
+    expect(l).toEqual([{ lane: 0, lanes: 2 }, { lane: 1, lanes: 2 }, { lane: 0, lanes: 1 }]);
+  });
+  it("counts a short block by the height it is drawn with", () => {
+    expect(layoutLanes([{ top: 0, height: 10 }, { top: 20, height: 10 }])).toEqual([{ lane: 0, lanes: 2 }, { lane: 1, lanes: 2 }]);
   });
 });

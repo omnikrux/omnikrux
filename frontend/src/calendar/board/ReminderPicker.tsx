@@ -1,5 +1,6 @@
 import type { ChannelsOut, ReminderIn, ReminderOut, ReminderWhen } from "../api/types";
 import styles from "../Calendar.module.css";
+import { invalidProps, type FormError } from "../Panel";
 import { fromZoned, zonedParts } from "../time";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -17,6 +18,10 @@ interface Props {
   /** A task without a due date has nothing to count back from. */
   hasDate: boolean;
   zone: string;
+  /** All-day events have no hour to count back from. */
+  allDay?: boolean;
+  /** The panel's current error, so the date field can say it is the one at fault. */
+  error?: FormError | null;
   onChange(value: ReminderIn | null): void;
   onOpenChannels(): void;
 }
@@ -26,12 +31,20 @@ export const defaultReminder = (channels: ChannelsOut | undefined): ReminderIn =
   when: "day_before", time: "09:00", at: null, channels: channels?.default_id ? [channels.default_id] : null,
 });
 
-export default function ReminderPicker({ value, channels, anchor, hasDate, zone, onChange, onOpenChannels }: Props) {
+/** What is wrong with a reminder before anything is saved, or null. */
+export function reminderProblem(value: ReminderIn | null, now = new Date()): FormError | null {
+  if (value?.when !== "at") return null;
+  if (!value.at) return { field: "rem-at", text: "Pick a date and time for the reminder, or choose No reminder." };
+  if (new Date(value.at) <= now) return { field: "rem-at", text: "That reminder time has already passed. Pick a later time." };
+  return null;
+}
+
+export default function ReminderPicker({ value, channels, anchor, hasDate, zone, allDay, error, onChange, onOpenChannels }: Props) {
   const time = value?.time ?? "09:00";
   const relative = anchor === "task" ? hasDate : true;
   const at = anchor === "task" ? "At the due time" : "At the start";
   const options: [ReminderWhen | "", string, boolean][] = [
-    ["day_before", `1 day before, ${time}`, relative], ["hour_before", "1 hour before", relative], ["15_min_before", "15 minutes before", relative],
+    ["day_before", `1 day before, ${time}`, relative], ["hour_before", "1 hour before", relative && !allDay], ["15_min_before", "15 minutes before", relative && !allDay],
     ["at_due", at, relative], ["at", "Pick a date and time", true], ["", "No reminder", true],
   ];
   const set = (patch: Partial<ReminderIn>) => value && onChange({ ...value, ...patch });
@@ -45,7 +58,7 @@ export default function ReminderPicker({ value, channels, anchor, hasDate, zone,
         {options.map(([v, l, ok]) => <option key={v} value={v} disabled={!ok}>{l}</option>)}
       </select>
       {value?.when === "day_before" && (<><label htmlFor="rem-time">Time</label><input id="rem-time" type="time" value={time} onChange={e => set({ time: e.target.value || "09:00" })} /></>)}
-      {value?.when === "at" && (<><label htmlFor="rem-at">Date and time</label><input id="rem-at" type="datetime-local" value={toLocal(value.at, zone)} onChange={e => set({ at: toUtc(e.target.value, zone) })} /></>)}
+      {value?.when === "at" && (<><label htmlFor="rem-at">Date and time</label><input id="rem-at" type="datetime-local" {...invalidProps(error ?? null, "rem-at")} value={toLocal(value.at, zone)} onChange={e => set({ at: toUtc(e.target.value, zone) })} /></>)}
       {value && (
         <>
           <span>Send through</span>

@@ -4,7 +4,8 @@ import { createTask, removeTask, setReminder, updateTask } from "../api/client";
 import type { ChannelsOut, ChecklistOut, Column, ReminderIn, TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { fromZoned } from "../time";
-import ReminderPicker, { defaultReminder, reminderIn as asIn } from "./ReminderPicker";
+import Panel, { focusField, invalidProps, type FormError } from "../Panel";
+import ReminderPicker, { defaultReminder, reminderIn as asIn, reminderProblem } from "./ReminderPicker";
 import { COLUMNS } from "./Board";
 
 const sameReminder = (a: ReminderIn | null, b: ReminderIn | null) => JSON.stringify(a) === JSON.stringify(b);
@@ -35,15 +36,19 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
   const [reminder, setReminderValue] = useState<ReminderIn | null>(initial);
   const [touched, setTouched] = useState(false);
   // Counting back from a due date needs a due date; without one only a fixed time or no reminder makes sense.
-  const shown = reminder && reminder.when !== "at" && !due ? null : reminder;
-  const [error, setError] = useState<string | null>(null);
+  const finished = col === "done";
+  // A finished task has nothing left to remind about.
+  const shown = finished ? null : reminder && reminder.when !== "at" && !due ? null : reminder;
+  const [error, setError] = useState<FormError | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const from = checklists.find(c => c.id === task?.checklist?.id);
   const last = task?.reminder;
 
   const save = async () => {
-    if (!title.trim()) return setError("Give the task a title.");
+    if (!title.trim()) { setError({ field: "tk-title", text: "Give the task a title." }); focusField("tk-title"); return; }
+    const bad = reminderProblem(shown);
+    if (bad) { setError(bad); focusField(bad.field!); return; }
     setBusy(true);
     setError(null);
     const body = { title: title.trim(), column: col, due_date: due || null, label: label.trim() || null, notes, steps: steps.filter(s => s.text.trim()).map(s => ({ ...s, text: s.text.trim() })) };
@@ -57,19 +62,23 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
       if (!stale && !sameReminder(shown, id ? asIn(task?.reminder ?? null) : null)) await setReminder("task", saved.id, shown);
       onChanged();
       onClose();
-    } catch (err) { setError(failure(err)); onChanged(); } finally { setBusy(false); }
+    } catch (err) { setError({ text: failure(err) }); onChanged(); } finally { setBusy(false); }
   };
   const remove = async () => {
     setBusy(true);
-    try { await removeTask(id!); onChanged(); onClose(); } catch (err) { setError(failure(err)); setConfirm(false); } finally { setBusy(false); }
+    try { await removeTask(id!); onChanged(); onClose(); } catch (err) { setError({ text: failure(err) }); setConfirm(false); } finally { setBusy(false); }
   };
   const setStep = (i: number, patch: Partial<{ text: string; done: boolean }>) => setSteps(s => s.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
   return (
-    <aside className={styles.panel} role="dialog" aria-label={task ? "Task" : "New task"}>
-      <div className={styles.panelHead}><h2>{id ? "Task" : "New task"}</h2><button type="button" className={styles.btn} onClick={onClose}>Close</button></div>
-      <div className={styles.panelBody}>
-        <div className={styles.field}><label htmlFor="tk-title">Title</label><input id="tk-title" value={title} onChange={e => setTitle(e.target.value)} /></div>
+    <Panel label={task ? "Task" : "New task"} title={id ? "Task" : "New task"} error={error} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)}
+      footer={(
+        <>
+          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>Save task</button>
+          {id && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>Delete task</button>}
+        </>
+      )}>
+        <div className={styles.field}><label htmlFor="tk-title">Title</label><input id="tk-title" maxLength={200} {...invalidProps(error, "tk-title")} value={title} onChange={e => setTitle(e.target.value)} /></div>
         <div className={styles.field}>
           <span id="tk-col">Board column</span>
           <div className={styles.seg} role="group" aria-labelledby="tk-col">
@@ -83,40 +92,34 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
         </div>
         <div className={styles.field}>
           <label htmlFor="tk-label">Label</label>
-          <input id="tk-label" list="tk-labels" value={label} onChange={e => setLabel(e.target.value)} />
+          <input id="tk-label" maxLength={40} list="tk-labels" value={label} onChange={e => setLabel(e.target.value)} />
           <datalist id="tk-labels">{labels.map(l => <option key={l} value={l} />)}</datalist>
         </div>
-        <ReminderPicker value={shown} channels={channels} anchor="task" hasDate={due !== ""} zone={zone} onChange={v => { setTouched(true); setReminderValue(v); }} onOpenChannels={() => onOpenSettings("channels")} />
+        {finished ? <p className={styles.hint} style={{ margin: 0 }}>Done tasks have no reminder.</p> : <ReminderPicker value={shown} channels={channels} anchor="task" hasDate={due !== ""} zone={zone} error={error} onChange={v => { setTouched(true); setReminderValue(v); }} onOpenChannels={() => onOpenSettings("channels")} />}
         {last && last.state === "sent" && last.sent_at && <p className={styles.hint} style={{ margin: 0 }}>Sent {stamp(last.sent_at, zone)}{last.late ? " (late)" : ""}</p>}
         {last && last.state === "failed" && <p className={styles.err}>{last.message ?? "The reminder could not be sent."}</p>}
-        <div className={styles.field}><label htmlFor="tk-notes">Notes</label><textarea id="tk-notes" value={notes} onChange={e => setNotes(e.target.value)} /></div>
+        <div className={styles.field}><label htmlFor="tk-notes">Notes</label><textarea id="tk-notes" maxLength={20000} value={notes} onChange={e => setNotes(e.target.value)} /></div>
         <div className={styles.field}>
           <span>Steps <span className={styles.hint}>{steps.filter(s => s.done).length} of {steps.length} done</span></span>
           {steps.map((s, i) => (
             <div key={i} className={styles.row}>
               <input type="checkbox" checked={s.done} aria-label={`Step ${i + 1} done`} onChange={e => setStep(i, { done: e.target.checked })} />
-              <input style={{ flex: 1 }} value={s.text} aria-label={`Step ${i + 1}`} onChange={e => setStep(i, { text: e.target.value })} />
+              <input style={{ flex: 1 }} value={s.text} aria-label={`Step ${i + 1}`} maxLength={300} onChange={e => setStep(i, { text: e.target.value })} />
               <button type="button" className={styles.btn} aria-label={`Remove step ${i + 1}`} onClick={() => setSteps(x => x.filter((_, j) => j !== i))}>Remove</button>
             </div>
           ))}
           <button type="button" className={styles.btn} onClick={() => setSteps(x => [...x, { text: "", done: false }])}>Add a step</button>
         </div>
         {from && <p className={styles.hint} style={{ margin: 0 }}>Created by the recurring checklist "{from.title}".</p>}
-        {error && <p className={styles.err} role="alert">{error}</p>}
         {confirm && (
           <div className={styles.dialog} role="alertdialog" aria-label="Delete task">
             <span>Delete this task? This cannot be undone.</span>
             <div className={styles.row}>
-              <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void remove()}>Delete task</button>
+              <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void remove()}>Yes, delete task</button>
               <button type="button" className={styles.btn} autoFocus onClick={() => setConfirm(false)}>Cancel</button>
             </div>
           </div>
         )}
-      </div>
-      <div className={styles.panelFoot}>
-        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy} onClick={() => void save()}>Save task</button>
-        {id && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>Delete task</button>}
-      </div>
-    </aside>
+    </Panel>
   );
 }

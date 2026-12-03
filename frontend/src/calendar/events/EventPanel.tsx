@@ -4,9 +4,11 @@ import { createEvent, editEvent, removeEvent, setReminder } from "../api/client"
 import { useReminder } from "../api/hooks";
 import type { CalendarOut, ChannelsOut, EventIn, EventOut, ReminderIn, Repeat, Scope } from "../api/types";
 import styles from "../Calendar.module.css";
-import ReminderPicker, { reminderIn } from "../board/ReminderPicker";
+import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
+import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import { NoteBox } from "../notes/DayNotes";
 import { addDays, fromZoned, zonedParts } from "../time";
+import { defaultReminder } from "../board/ReminderPicker";
 
 const two = (n: number) => String(n).padStart(2, "0");
 const local = (iso: string, zone: string) => { const p = zonedParts(new Date(iso), zone); return `${p.y}-${two(p.m)}-${two(p.d)}T${two(p.h)}:${two(p.min)}`; };
@@ -15,26 +17,30 @@ const utc = (value: string, zone: string) => {
   return fromZoned(y, m, d, h, min, zone).toISOString().replace(/\.\d{3}Z$/, "Z");
 };
 const REPEATS: [Repeat | "", string][] = [["", "None"], ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"], ["yearly", "Yearly"]];
+const endOf = (t: string) => { const [h, m] = t.split(":").map(Number); return `${two(Math.min(23, h + 1))}:${two(m)}`; };
 const split = (key: string): [string, string] => { const i = key.indexOf("/"); return [key.slice(0, i), key.slice(i + 1)]; };
 
 interface Props {
-  calendars: CalendarOut[]; event: EventOut | null; day: string; zone: string; channels: ChannelsOut | undefined;
+  calendars: CalendarOut[]; event: EventOut | null; day: string; time?: string; zone: string; channels: ChannelsOut | undefined;
   onOpenChannels(): void; onClose(): void; onChanged(): void;
 }
 
-export default function EventPanel({ calendars, event, day, zone, channels, onOpenChannels, onClose, onChanged }: Props) {
+export default function EventPanel({ calendars, event: opened, day, time, zone, channels, onOpenChannels, onClose, onChanged }: Props) {
+  // A new event that was saved but whose reminder was refused turns into an edit of the saved one.
+  const [made, setMade] = useState<EventOut | null>(null);
+  const event = opened ?? made;
   const writable = calendars.filter(c => c.state === "ok" && c.writable);
   const current = event ? calendars.find(c => c.key === event.calendar) : undefined;
   const editable = event === null ? writable.length > 0 : current?.writable === true;
   const [title, setTitle] = useState(event?.title ?? "");
   const [calendar, setCalendar] = useState(event?.calendar ?? writable[0]?.key ?? "");
   const [allDay, setAllDay] = useState(event?.all_day ?? false);
-  const [start, setStart] = useState(event ? (event.all_day ? event.start : local(event.start, zone)) : `${day}T09:00`);
-  const [end, setEnd] = useState(event ? (event.all_day ? addDays(event.end, -1) : local(event.end, zone)) : `${day}T10:00`);
+  const [start, setStart] = useState(event ? (event.all_day ? event.start : local(event.start, zone)) : `${day}T${time ?? "09:00"}`);
+  const [end, setEnd] = useState(event ? (event.all_day ? addDays(event.end, -1) : local(event.end, zone)) : `${day}T${time ? endOf(time) : "10:00"}`);
   const [repeat, setRepeat] = useState<Repeat | "">("");
   const [description, setDescription] = useState(event?.description ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const [ask, setAsk] = useState<"save" | "delete" | null>(null);
+  const [error, setError] = useState<FormError | null>(null);
+  const [ask, setAsk] = useState<"save" | "delete" | "confirm" | null>(null);
   const [busy, setBusy] = useState(false);
   const stored = useReminder("event", event?.key ?? null);
   const [picked, setPicked] = useState<ReminderIn | null | undefined>(undefined);
@@ -42,6 +48,8 @@ export default function EventPanel({ calendars, event, day, zone, channels, onOp
 
   const flip = (on: boolean) => {
     setAllDay(on);
+    // "1 hour before" means nothing for an event with no hour.
+    if (on && (reminder?.when === "hour_before" || reminder?.when === "15_min_before")) setPicked(defaultReminder(channels));
     setStart(s => (on ? s.slice(0, 10) : `${s.slice(0, 10)}T09:00`));
     setEnd(s => (on ? s.slice(0, 10) : `${s.slice(0, 10)}T10:00`));
   };
@@ -60,11 +68,14 @@ export default function EventPanel({ calendars, event, day, zone, channels, onOp
     setError(null);
     try {
       const saved = await work();
+      if (saved && !event) setMade(saved);
       // The event is saved first, so a refused reminder never loses the event.
-      if (withReminder && saved && picked !== undefined) await setReminder("event", saved.key, picked);
+      if (withReminder && saved && picked !== undefined) {
+        try { await setReminder("event", saved.key, picked); } catch (err) { onChanged(); throw new Error(`The event was saved, but its reminder was not: ${failure(err)}`); }
+      }
       onChanged();
       onClose();
-    } catch (err) { setError(failure(err)); setAsk(null); } finally { setBusy(false); }
+    } catch (err) { setError({ text: failure(err) }); setAsk(null); } finally { setBusy(false); }
   };
   const save = (scope: Scope) => {
     const [account, cal] = split(calendar);
@@ -74,21 +85,28 @@ export default function EventPanel({ calendars, event, day, zone, channels, onOp
     const [account, cal] = split(event!.calendar);
     return run(() => removeEvent(account, cal, event!.id, scope));
   };
+  const problem = (field: string, text: string) => { setError({ field, text }); focusField(field); };
   const onSave = () => {
-    if (!title.trim()) return setError("Give the event a title.");
-    if (start && end && (allDay ? end < start : utc(end, zone) <= utc(start, zone))) return setError("The event has to end after it starts.");
+    if (!editable) return;
+    if (!title.trim()) return problem("ev-title", "Give the event a title.");
+    if (!start) return problem("ev-start", "Pick when the event starts.");
+    if (!end) return problem("ev-end", "Pick when the event ends.");
+    if (allDay ? end < start : utc(end, zone) <= utc(start, zone)) return problem("ev-end", "The event has to end after it starts.");
+    const bad = reminderProblem(reminder);
+    if (bad) { setError(bad); focusField(bad.field!); return; }
     if (event?.series_id) setAsk("save"); else void save("this");
   };
 
   return (
-    <aside className={styles.panel} role="dialog" aria-label={event ? "Event" : "New event"}>
-      <div className={styles.panelHead}>
-        <h2>{event ? (editable ? "Edit event" : "Event") : "New event"}</h2>
-        <button type="button" className={styles.btn} onClick={onClose}>Close</button>
-      </div>
-      <div className={styles.panelBody}>
+    <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
+      footer={editable && (
+        <>
+          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{event ? "Save changes" : "Create event"}</button>
+          {event && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => setAsk(event.series_id ? "delete" : "confirm")}>Delete</button>}
+        </>
+      )}>
         {event === null && writable.length === 0 && <p className={styles.err} role="alert">No connected calendar can take new events. Connect one in Settings.</p>}
-        <div className={styles.field}><label htmlFor="ev-title">Title</label><input id="ev-title" value={title} disabled={!editable} onChange={e => setTitle(e.target.value)} /></div>
+        <div className={styles.field}><label htmlFor="ev-title">Title</label><input id="ev-title" maxLength={200} {...invalidProps(error, "ev-title")} value={title} disabled={!editable} onChange={e => setTitle(e.target.value)} /></div>
         {event === null ? (
           <div className={styles.field}>
             <label htmlFor="ev-cal">Calendar</label>
@@ -98,8 +116,8 @@ export default function EventPanel({ calendars, event, day, zone, channels, onOp
           </div>
         ) : <p className={styles.hint} style={{ margin: 0 }}>Calendar: {current?.name ?? "no longer connected"}{editable ? "" : ". This calendar is read only."}</p>}
         <label className={styles.switch}><input type="checkbox" checked={allDay} disabled={!editable} onChange={e => flip(e.target.checked)} />All day</label>
-        <div className={styles.field}><label htmlFor="ev-start">{allDay ? "Starts on" : "Starts"}</label><input id="ev-start" type={allDay ? "date" : "datetime-local"} value={start} disabled={!editable} onChange={e => setStart(e.target.value)} /></div>
-        <div className={styles.field}><label htmlFor="ev-end">{allDay ? "Ends on" : "Ends"}</label><input id="ev-end" type={allDay ? "date" : "datetime-local"} value={end} disabled={!editable} onChange={e => setEnd(e.target.value)} /></div>
+        <div className={styles.field}><label htmlFor="ev-start">{allDay ? "Starts on" : "Starts"}</label><input id="ev-start" {...invalidProps(error, "ev-start")} type={allDay ? "date" : "datetime-local"} value={start} disabled={!editable} onChange={e => setStart(e.target.value)} /></div>
+        <div className={styles.field}><label htmlFor="ev-end">{allDay ? "Ends on" : "Ends"}</label><input id="ev-end" {...invalidProps(error, "ev-end")} type={allDay ? "date" : "datetime-local"} value={end} disabled={!editable} onChange={e => setEnd(e.target.value)} /></div>
         {event === null && (
           <div className={styles.field}>
             <label htmlFor="ev-repeat">Repeat</label>
@@ -107,26 +125,22 @@ export default function EventPanel({ calendars, event, day, zone, channels, onOp
           </div>
         )}
         <div className={styles.field}><label htmlFor="ev-desc">Description</label><textarea id="ev-desc" value={description} disabled={!editable} onChange={e => setDescription(e.target.value)} /></div>
-        {editable && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} onChange={setPicked} onOpenChannels={onOpenChannels} />}
+        {editable && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} allDay={allDay} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />}
         {event && <NoteBox kind="event" noteKey={event.key} label="OmniKrux note" hint="Stays in OmniKrux. It is not sent to the calendar." />}
-        {error && <p className={styles.err} role="alert">{error}</p>}
         {ask && (
           <div className={styles.dialog} role="alertdialog" aria-label="Which events?">
-            <span>Change only this event, or all events in the series?</span>
+            <span>{ask === "confirm" ? "Delete this event? This cannot be undone." : ask === "delete" ? "Delete only this event, or all events in the series?" : "Change only this event, or all events in the series?"}</span>
             <div className={styles.row}>
-              <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("this") : remove("this"))}>This event</button>
-              <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("all") : remove("all"))}>All events</button>
+              {ask === "confirm" ? <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void remove("this")}>Yes, delete event</button> : (
+                <>
+                  <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("this") : remove("this"))}>{ask === "delete" ? "Delete this event" : "This event"}</button>
+                  <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("all") : remove("all"))}>{ask === "delete" ? "Delete all events" : "All events"}</button>
+                </>
+              )}
               <button type="button" className={styles.btn} autoFocus onClick={() => setAsk(null)}>Cancel</button>
             </div>
           </div>
         )}
-      </div>
-      {editable && (
-        <div className={styles.panelFoot}>
-          <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy} onClick={onSave}>{event ? "Save changes" : "Create event"}</button>
-          {event && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => (event.series_id ? setAsk("delete") : void remove("this"))}>Delete</button>}
-        </div>
-      )}
-    </aside>
+    </Panel>
   );
 }
