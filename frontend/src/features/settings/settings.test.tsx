@@ -490,8 +490,9 @@ const fixtureSecret = (label: string) => `fixtureSecret${label}`.padEnd(40, "x")
 const envSettings: SettingsInfo = { encryption: { source: "environment", path: null }, discovery_interval_s: 600 };
 const fileSettings: SettingsInfo = { encryption: { source: "file", path: "/data/fixture.key" }, discovery_interval_s: 600 };
 
-function serve({ accounts = [], clusters = [], settings = envSettings, write }: {
+function serve({ accounts = [], clusters = [], settings = envSettings, auditSize = { records: 1234, bytes: 3 * 1024 ** 2, keep_days: 0 }, write }: {
   accounts?: CloudAccount[];
+  auditSize?: { records: number; bytes: number; keep_days: number };
   clusters?: Cluster[] | (() => Response | Promise<Response>);
   settings?: SettingsInfo;
   write?: (path: string, init: RequestInit) => Response | Promise<Response>;
@@ -504,6 +505,7 @@ function serve({ accounts = [], clusters = [], settings = envSettings, write }: 
       if (path === "/api/cloud/discovered") return json([]);
       if (path === "/api/clusters") return typeof clusters === "function" ? clusters() : json(clusters);
       if (path === "/api/settings") return json(settings);
+      if (path === "/api/audit/size") return json(auditSize);
     }
     throw new Error(`Unexpected request to ${path}`);
   }));
@@ -995,4 +997,13 @@ it.each([
   serve({ settings });
   render(<SettingsView kinds={KINDS.kinds} />);
   await waitFor(() => expect(document.body.textContent).toMatch(copy));
+});
+
+it.each([
+  [0, /1,234 records, about 3 Mi of text\. Kept for ever\. Set OMNIKRUX_AUDIT_KEEP_DAYS/],
+  [365, /Finished records older than 365 days are deleted once a day/],
+] as const)("the audit log section shows its size and how long it keeps records %#", async (keep_days, copy) => {
+  serve({ auditSize: { records: 1234, bytes: 3 * 1024 ** 2, keep_days } });
+  render(<SettingsView kinds={KINDS.kinds} />);
+  await waitFor(() => expect(within(document.getElementById("audit-log")!).getByText(copy)).toBeTruthy());
 });

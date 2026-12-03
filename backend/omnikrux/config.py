@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from omnikrux.cloud.dirs import CloudDirs
@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     oci_dir: Path | None = None
     cloud_endpoints: Annotated[str | None, NoDecode] = None
     cloud_discovery_seconds: int = 600
+    # OMNIKRUX_AUDIT_KEEP_DAYS: finished audit records older than this many days are deleted
+    # once a day. 0: kept for ever.
+    audit_keep_days: int = Field(default=0, ge=0)
     # OMNIKRUX_ALERT_ENGINE: false turns off OmniKrux's own alert checks (rules that run in
     # Prometheus or Loki keep running there).
     alert_engine: bool = True

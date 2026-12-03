@@ -9,6 +9,7 @@ import { AppsSection } from "./AppsSection";
 import { AccountsSection } from "./AccountsSection";
 import { ClustersSection } from "./ClustersSection";
 import { EncryptionSection } from "./EncryptionSection";
+import { AuditLogSection } from "./AuditLogSection";
 import { AddressSection } from "./AddressSection";
 import { MailAccountsSection } from "./MailAccountsSection";
 import { ChannelsSection } from "./ChannelsSection";
@@ -33,6 +34,7 @@ function General({ saveProblem }: { saveProblem: string | null }) {
     </div>
     <AddressSection />
     <EncryptionSection />
+    <AuditLogSection />
     <section id="this-browser" aria-labelledby="browser-heading" className={s.section}>
       <div className={s.sh}><h2 id="browser-heading">This browser</h2><HelpTip label="About this browser">Tabs and pinned kinds are saved in this browser only, not shared with anyone.</HelpTip></div>
       {pinned.loadProblem && <div role="alert" className={s.problem}>{pinned.loadProblem} <button type="button" aria-label="Dismiss pinned kinds notice" onClick={pinned.dismissLoadProblem}>Dismiss</button></div>}

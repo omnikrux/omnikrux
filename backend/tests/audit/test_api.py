@@ -123,3 +123,13 @@ async def test_audit_api_reports_app(http):
     await audit.begin_app(AppAuditEntry("local", "monitoring", "source_add", "source", "Prom"))
     rows = (await client.get("/api/audit")).json()["records"]
     assert [(r["app"], r["cluster_id"]) for r in rows] == [("monitoring", ""), ("kubernetes", "c1")]
+
+
+async def test_audit_size_says_how_much_is_kept_and_for_how_long(http):
+    client, audit = http
+    record = await audit.begin(entry())
+    await audit.finish(record, "succeeded", "Scaled.")
+    r = await client.get("/api/audit/size")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["records"] == 1 and body["bytes"] > 0 and body["keep_days"] == 0

@@ -1,5 +1,6 @@
 """The hub process: clusters, cloud accounts, audit, the shell's files and the apps' doorway."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from omnikrux.audit.api import router as audit_router
-from omnikrux.audit.store import AuditLog
+from omnikrux.audit.store import AuditLog, keep_audit
 from omnikrux.cloud.adapters import make_adapters
 from omnikrux.cloud.api import router as cloud_router
 from omnikrux.cloud.discovery import CloudDiscovery
@@ -113,6 +114,7 @@ def create_app(
         outside = outside_http or httpx.AsyncClient(timeout=15, follow_redirects=False)
         notices = Notices(sessionmaker)
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
+        keeper = keep_audit(audit, settings.audit_keep_days)
         app.state.engine = engine
         app.state.sessionmaker = sessionmaker
         app.state.registry = registry
@@ -141,6 +143,9 @@ def create_app(
             discovery.start()
             yield
         finally:
+            if keeper is not None:
+                keeper.cancel()
+                await asyncio.gather(keeper, return_exceptions=True)
             await discovery.close()
             await app.state.proxy_http.close()
             await directory.close()
