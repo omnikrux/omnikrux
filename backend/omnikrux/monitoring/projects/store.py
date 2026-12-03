@@ -184,12 +184,30 @@ async def _reading(
             for src in found
         )
 
+    # Only rows whose text can name the source are parsed (the exact check stays in `reads`).
+    # By type, the document must at least name the type.
+    may_read = DashboardRow.spec.contains(source_id) | (
+        (
+            ((DashboardRow.owner_kind == "project") & DashboardRow.owner_id.in_(list(alone)))
+            | ((DashboardRow.owner_kind == "group") & DashboardRow.owner_id.in_(list(groups)))
+        )
+        & DashboardRow.spec.contains(source_type or "")
+    )
     dashboards = [
         UseRef(row.id, row.title, owners.get(row.owner_id, ""))
         for row in await session.scalars(
             select(DashboardRow).where(
-                ((DashboardRow.owner_kind == "project") & DashboardRow.owner_id.in_(project_ids))
-                | ((DashboardRow.owner_kind == "group") & DashboardRow.owner_id.in_(list(groups)))
+                (
+                    (
+                        (DashboardRow.owner_kind == "project")
+                        & DashboardRow.owner_id.in_(project_ids)
+                    )
+                    | (
+                        (DashboardRow.owner_kind == "group")
+                        & DashboardRow.owner_id.in_(list(groups))
+                    )
+                )
+                & may_read
             )
         )
         if reads(row)

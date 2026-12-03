@@ -319,6 +319,62 @@ async def save_dashboard_audited(
     )
 
 
+def _save_failure(exc: Exception) -> str:
+    if isinstance(exc, (VersionConflict, NameTaken)):
+        return str(exc)
+    if isinstance(exc, UnknownDashboard):
+        return DASHBOARD_GONE
+    message = getattr(exc, "message", None)
+    return message if isinstance(message, str) else NOT_SAVED
+
+
+async def save_document(
+    request: Request,
+    current: DashboardRecord,
+    owner_name: str,
+    doc: dict,
+    *,
+    extra: dict | None = None,
+    also: Callable[[AsyncSession], Awaitable[None]] | None = None,
+    along: AlongWithSave | None = None,
+    base_version: int | None = None,
+    details: dict | None = None,
+    stamp: dict | None = None,
+    action: Action = "dashboard_save",
+) -> DashboardRecord:
+    """The one place a saved dashboard is audited and stored. Save `doc` (valid and normalised)
+    over `current` as the editor's save does: the `dashboard_save` record (the owner, versions
+    and panels, plus `extra`; `details` replace the default) first, then the next version after
+    `base_version` (default: `current`'s), in one transaction with `also` (run first, under the
+    write lock) and `along` (run after the save, with the saved record). VersionConflict,
+    UnknownDashboard, NameTaken or what the hooks raise: nothing changed, and the record says
+    why. `stamp`: the store's `origin` and `copied_from`."""
+    services = _services(request)
+    base = current.version if base_version is None else base_version
+    if details is None:
+        details = owner_details(current.owner_kind, owner_name) | {
+            "version": base + 1,
+            "previous_version": base,
+            "panels": panel_count(doc),
+        }
+    record = await begin_change(request, action, "dashboard", doc["title"], details | (extra or {}))
+    try:
+        async with services.sessionmaker.begin() as session:
+            await lock_first(session)
+            if also is not None:
+                await also(session)
+            saved = await services.dashboards.save(
+                current.id, base, doc, session=session, **(stamp or {})
+            )
+            if along is not None:
+                await along(session, saved)
+    except Exception as exc:
+        await finish_change(request, record, False, _save_failure(exc))
+        raise
+    await finish_change(request, record, True)
+    return saved
+
+
 async def save_audited(
     request: Request,
     dashboard_id: str,
@@ -344,50 +400,41 @@ async def save_audited(
     if from_explore and current.version != base_version:
         # The save would be refused: no audit record may name panels against another document.
         raise version_conflict(VersionConflict(current.version))
-    if details is None:
-        details = owner_details(owner.kind, owner.name) | {
-            "version": base_version + 1,
-            "previous_version": base_version,
-            "panels": panel_count(doc),
+    extra: dict = {}
+    if details is None and from_explore:
+        # Versions never change: a save that goes through was made over exactly `current`'s
+        # document (the store refuses it under its lock otherwise), so its panel ids are the
+        # old ones.
+        stored = {p.get("id") for p in current.spec.get("panels", [])}
+        extra = {
+            "from": "explore",
+            "added_panels": [p["title"] for p in doc["panels"] if p["id"] not in stored],
         }
-        if from_explore:
-            # Versions never change: a save that goes through was made over exactly `current`'s
-            # document (the store refuses it under its lock otherwise), so its panel ids are the
-            # old ones.
-            stored = {p.get("id") for p in current.spec.get("panels", [])}
-            details |= {
-                "from": "explore",
-                "added_panels": [p["title"] for p in doc["panels"] if p["id"] not in stored],
-            }
-        details |= alert_changes(current.spec, doc)
+    if details is None:
+        extra |= alert_changes(current.spec, doc)
     # The editor's save calls the store exactly as it always has; only another origin says more.
     stamp: dict = {}
     if origin != "saved":
         stamp["origin"] = origin
     if copied_from is not None:
         stamp["copied_from"] = copied_from
-    record = await begin_change(request, action, "dashboard", doc["title"], details)
     try:
-        if along is None:
-            saved = await services.dashboards.save(dashboard_id, base_version, doc, **stamp)
-        else:
-            async with services.sessionmaker.begin() as session:
-                await lock_first(session)
-                saved = await services.dashboards.save(
-                    dashboard_id, base_version, doc, session=session, **stamp
-                )
-                await along(session, saved)
+        saved = await save_document(
+            request,
+            current,
+            owner.name,
+            doc,
+            extra=extra,
+            along=along,
+            base_version=base_version,
+            details=details,
+            stamp=stamp,
+            action=action,
+        )
     except VersionConflict as exc:
-        await finish_change(request, record, False, str(exc))
         raise version_conflict(exc) from None
     except NameTaken as exc:
-        await finish_change(request, record, False, str(exc))
         raise name_taken(exc) from None
     except UnknownDashboard:
-        await finish_change(request, record, False, DASHBOARD_GONE)
         raise dashboard_gone() from None
-    except Exception:
-        await finish_change(request, record, False, NOT_SAVED)
-        raise
-    await finish_change(request, record, True)
     return saved, await reconcile_alerts(services, saved.id)

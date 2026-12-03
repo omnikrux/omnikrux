@@ -21,7 +21,6 @@ import copy
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime
 from typing import Literal
@@ -66,7 +65,6 @@ from omnikrux.monitoring.dashboards.schema import (
     MAX_VARIABLE_VALUES,
     OwnerKind,
     adapt_sources,
-    panel_count,
 )
 from omnikrux.monitoring.dashboards.source_fill import fill_prometheus_ids
 from omnikrux.monitoring.dashboards.store import (
@@ -100,6 +98,7 @@ from omnikrux.monitoring.dashboards.writes import (
     reconcile_alerts,
     refuse_ready_made,
     save_audited,
+    save_document,
     version_conflict,
 )
 from omnikrux.monitoring.models import ContactPointRow, lock_first
@@ -406,52 +405,6 @@ async def _saved_out(
     return _out(record, owner_name, alert_changes, title)
 
 
-def _save_failure(exc: Exception) -> str:
-    if isinstance(exc, (VersionConflict, NameTaken)):
-        return str(exc)
-    if isinstance(exc, UnknownDashboard):
-        return DASHBOARD_GONE
-    message = getattr(exc, "message", None)
-    return message if isinstance(message, str) else NOT_SAVED
-
-
-async def save_document(
-    request: Request,
-    current: DashboardRecord,
-    owner_name: str,
-    doc: dict,
-    *,
-    extra: dict | None = None,
-    also: Callable[[AsyncSession], Awaitable[None]] | None = None,
-) -> DashboardRecord:
-    """Save `doc` (valid and normalised) over `current` as the editor's save does: the
-    `dashboard_save` record (M2's details, plus `extra`) first, then the next version, in one
-    transaction with `also` (run first, under the write lock). VersionConflict, UnknownDashboard,
-    NameTaken or what `also` raises: nothing changed, and the record says why."""
-    services = _services(request)
-    details = owner_details(current.owner_kind, owner_name) | {
-        "version": current.version + 1,
-        "previous_version": current.version,
-        "panels": panel_count(doc),
-    }
-    record = await begin_change(
-        request, "dashboard_save", "dashboard", doc["title"], details | (extra or {})
-    )
-    try:
-        async with services.sessionmaker.begin() as session:
-            await lock_first(session)
-            if also is not None:
-                await also(session)
-            saved = await services.dashboards.save(
-                current.id, current.version, doc, session=session
-            )
-    except Exception as exc:
-        await finish_change(request, record, False, _save_failure(exc))
-        raise
-    await finish_change(request, record, True)
-    return saved
-
-
 def _without_unknown_contact_points(doc: dict, known: set[str]) -> tuple[dict, list[str]]:
     """The document with every panel alert's `notify` id that isn't in `known` left out, and
     those ids (each once, in document order)."""
@@ -487,11 +440,11 @@ async def drop_contact_point(request: Request, cp_id: str, cp_name: str) -> None
     once more on the new version; a second loss is left in the audit log (the alert's rule
     already doesn't use the contact point)."""
     services = _services(request)
-    for summary in await services.dashboards.list():
+    for dashboard_id in await services.dashboards.ids_naming(cp_id):
         saved = False
         for attempt in range(2):
             try:
-                current = await services.dashboards.get(summary.id)
+                current = await services.dashboards.get(dashboard_id)
             except UnknownDashboard:
                 break
             doc = _without_contact_point(current.spec, cp_id)
@@ -507,21 +460,21 @@ async def drop_contact_point(request: Request, cp_id: str, cp_name: str) -> None
                     continue
                 log.warning(
                     "Dashboard %s still names a removed contact point: it changed twice meanwhile",
-                    summary.id,
+                    dashboard_id,
                 )
             except UnknownDashboard:
                 pass
             except Exception as exc:  # noqa: BLE001 (the contact point is gone; logged, audited)
                 log.warning(
                     "Dashboard %s still names a removed contact point (%s)",
-                    summary.id,
+                    dashboard_id,
                     type(exc).__name__,
                 )
             else:
                 saved = True
             break
         if saved:
-            await reconcile_alerts(services, summary.id)
+            await reconcile_alerts(services, dashboard_id)
 
 
 def _summary_out(summary: DashboardSummary) -> DashboardSummaryOut:

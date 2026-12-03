@@ -298,6 +298,13 @@ def _doc_sources(doc: dict):
             yield q["source"]
 
 
+def ref_fingerprint(ref: SourceRefFound) -> str:
+    """What a file's source entry is upstream, so a stored choice is only reused for the same one
+    (the key `src-N` is a position and can name another source in the next export)."""
+    where = ref.url or ref.cluster
+    return f"{ref.type}|{where}|{ref.path_prefix}|{ref.name}"
+
+
 def _used_refs(doc: dict | None, refs: Sequence[SourceRefFound]) -> tuple[SourceRefFound, ...]:
     """The references the document reads, in first-use order."""
     if doc is None:
@@ -841,7 +848,12 @@ def _plan(
     """The dashboard as it will be written for `target`: mapped, its alerts attached, titled and
     valid for the owner. 422 `not_importable` otherwise."""
     assert c.doc is not None
-    mine = {ref.key: choices.get(ref.key, MappingChoice(None)) for ref in c.refs}
+    mine = {
+        ref.key: replace(
+            choices.get(ref.key, MappingChoice(None)), fingerprint=ref_fingerprint(ref)
+        )
+        for ref in c.refs
+    }
     names = {ref.key: ref.name for ref in c.refs}
     mapped, items = apply_mapping(c.doc, mine, owner_kind=target.kind, titles=names)
     gone = _panels_gone(c.doc, mapped, items)
