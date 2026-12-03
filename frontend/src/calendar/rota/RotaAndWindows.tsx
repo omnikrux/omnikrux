@@ -5,7 +5,7 @@ import type { RotaWeekOut, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { addDays, longDay, weekStart } from "../time";
 
-const when = (iso: string, zone: string) => new Date(iso).toLocaleString("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const when = (iso: string, zone: string) => new Date(iso).toLocaleString("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(/,/g, "");
 const range = (w: WindowOut, zone: string) => (w.kind === "freeze" ? `${longDay(w.start_date)} to ${longDay(w.end_date)}` : `${when(w.starts_at, zone)} to ${when(w.ends_at, zone)}`);
 
 interface Props {

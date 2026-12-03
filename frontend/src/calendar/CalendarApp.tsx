@@ -193,7 +193,8 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       </div>
       {tab === "Calendar" && (
         <div className={styles.body}>
-          <aside className={styles.side} data-open={sideOpen} aria-label="Calendars and dates">
+          <aside className={styles.side} data-open={sideOpen} aria-label="Calendars and dates" onKeyDown={e => { if (e.key === "Escape" && sideOpen) { setSideOpen(false); document.querySelector<HTMLElement>(`.${styles.sideToggle}[aria-expanded]`)?.focus(); } }}>
+            <button type="button" className={`${styles.btn} ${styles.sideToggle}`} onClick={() => { setSideOpen(false); document.querySelector<HTMLElement>(`.${styles.sideToggle}[aria-expanded]`)?.focus(); }}>Close calendars</button>
             <MiniMonth anchor={anchor} today={today} onPick={(day, keyboard) => { setAnchor(day); if (!keyboard) setSideOpen(false); }} />
             <CalendarList loading={events.isPending} colours={colours} calendars={calendars} hidden={hidden} now={now} kept={kept} onToggle={toggle} onKept={toggleKept} onOpenSettings={settings} />
           </aside>

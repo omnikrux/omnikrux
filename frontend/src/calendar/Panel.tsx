@@ -76,7 +76,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
               <span>Close without saving? Your changes will be lost.</span>
               <div className={styles.row}>
                 <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={onClose}>Close without saving</button>
-                <button type="button" className={styles.btn} autoFocus onClick={() => setDiscard(false)}>Keep editing</button>
+                <button type="button" className={styles.btn} autoFocus onClick={() => { setDiscard(false); root.current?.querySelector<HTMLElement>(FIELDS)?.focus(); }}>Keep editing</button>
               </div>
             </div>
           )}

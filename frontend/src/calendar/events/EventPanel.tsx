@@ -128,7 +128,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
         {editable && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} allDay={allDay} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />}
         {event && <NoteBox kind="event" noteKey={event.key} label="OmniKrux note" hint="Stays in OmniKrux. It is not sent to the calendar." />}
         {ask && (
-          <div className={styles.dialog} role="alertdialog" aria-label="Which events?">
+          <div className={styles.dialog} role="alertdialog" aria-label={ask === "confirm" ? "Delete event" : "Which events?"}>
             <span>{ask === "confirm" ? "Delete this event? This cannot be undone." : ask === "delete" ? "Delete only this event, or all events in the series?" : "Change only this event, or all events in the series?"}</span>
             <div className={styles.row}>
               {ask === "confirm" ? <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void remove("this")}>Yes, delete event</button> : (
