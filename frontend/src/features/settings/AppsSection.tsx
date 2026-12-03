@@ -56,7 +56,7 @@ function RemoveAppDialog({ app, onClose, focusAfterRemoval }: { app: HubApp; onC
 
 /** Settings, Apps: the hub and each app with its state, and how to add one that is not running. */
 export function AppsSection() {
-  const hub = useHubApps();
+  const hub = useHubApps(true);
   const now = useNow(1000);
   const heading = useRef<HTMLHeadingElement>(null);
   const [removing, setRemoving] = useState<HubApp | null>(null);

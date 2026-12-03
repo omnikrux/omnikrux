@@ -24,7 +24,7 @@ const KIND: Record<AccountProvider, { name: string; letter: string }> = {
   microsoft: { name: "Microsoft 365", letter: "M" }, google: { name: "Google", letter: "G" },
   imap: { name: "IMAP and SMTP", letter: "@" }, caldav: { name: "CalDAV", letter: "C" },
 };
-const HOW = { microsoft: "Signed in with Microsoft", google: "Signed in with Google", nextcloud: "Signed in with Nextcloud", password: "App password" } as const;
+const HOW = { microsoft: "Signed in with Microsoft", google: "Signed in with Google", nextcloud: "Signed in with Nextcloud", password: "Signed in with an app password" } as const;
 const STATE = { connected: ["Connected", s.ok], sign_in_expired: ["Sign-in expired", s.warn], unreachable: ["Could not reach server", s.bad] } as const;
 const ERRORS: Record<string, string> = {
   access_denied: "Sign-in was cancelled. Nothing was connected.",
@@ -51,7 +51,7 @@ function RemoveDialog({ account, onClose, onRemoved }: { account: Account; onClo
   }
   return createPortal(<DialogShell provider="hub" busy={busy} onCancel={onClose} first={cancel} labelledBy={`${id}-t`} describedBy={`${id}-b`}>
     <h2 className={c.title} id={`${id}-t`}>Remove {account.address}?</h2>
-    <div id={`${id}-b`}><p>{account.used_by.length ? `${apps(account.used_by)} will forget this account and its synced data.` : "No app uses this account yet."} The mailbox itself is not touched.</p></div>
+    <div id={`${id}-b`}><p>{account.used_by.length ? `${apps(account.used_by)} will forget this account and its synced data.` : "Email and Calendar, where they use it, will forget its synced data."} The mailbox itself is not touched.</p></div>
     {error && <p className={c.error} role="alert">{error}</p>}
     <div className={c.actions}>
       <button type="button" className={c.btn} ref={cancel} disabled={busy} onClick={onClose}>Cancel</button>
@@ -80,13 +80,13 @@ function Card({ account, now, onSignIn, onEdit, onRemove, onRenamed, focus }: {
   return <li className={s.card} ref={ref} tabIndex={-1} data-state={account.state} data-account={account.id} aria-label={`${account.name}, ${account.address}`}>
     <div className={s.top}>
       <span className={s.avatar} aria-hidden="true">{kind.letter}</span>
-      <div className={s.who}><strong>{account.name}</strong><span>{account.address}</span></div>
+      <div className={s.who}><strong>{account.name}</strong>{account.name !== account.address && <span>{account.address}</span>}</div>
     </div>
     <div className={s.chips}>
       {email && <span className={s.chip}>Email</span>}{calendar && <span className={s.chip}>Calendar</span>}
       <span className={`${s.chip} ${tone}`}>{stateText}</span>
     </div>
-    <span className={s.sm}>{kind.name}. {HOW[account.signin] ?? HOW.password}. {account.used_by.length ? `Used by ${apps(account.used_by)}.` : "No app uses it yet."} {account.last_used_at ? `Last used ${formatAgo(account.last_used_at, now)}.` : ""}</span>
+    <span className={s.sm}>{kind.name}. {HOW[account.signin] ?? HOW.password}. {account.used_by.length ? `Used by ${apps(account.used_by)}. ` : ""}{account.last_used_at ? `Last used ${formatAgo(account.last_used_at, now)}.` : ""}</span>
     {account.last_error && account.state !== "connected" && <p className={s.err}>{account.last_error}</p>}
     {account.missing.map(m => <p key={m.id} className={s.note}>{m.title} cannot use this account yet. Sign in again to allow it.</p>)}
     {renaming && <form className={s.inline} onSubmit={rename}>
@@ -142,7 +142,12 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
   const [removing, setRemoving] = useState<Account | null>(null);
   const [outcome, setOutcome] = useState<{ forgotten_by: AppRef[]; unanswered: AppRef[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(ret?.error ? returnError(ret.error) : null);
-  const refresh = () => client.invalidateQueries({ queryKey: ["hub", "accounts"] });
+  const refresh = () => {
+    // Email and Calendar list the hub's accounts too: they must not keep showing a removed one.
+    void client.invalidateQueries({ queryKey: ["email"] });
+    void client.invalidateQueries({ queryKey: ["calendar"] });
+    return client.invalidateQueries({ queryKey: ["hub", "accounts"] });
+  };
   const show = (p: Panel) => { setProblem(null); setPanel(p); };
   const clientFor = (p: Provider): OauthClient | undefined => oauth.data?.find(o => o.provider === p);
 

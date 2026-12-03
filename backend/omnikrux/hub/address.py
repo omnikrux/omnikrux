@@ -41,10 +41,10 @@ def checked(address: str) -> str:
         parts.port  # noqa: B018 (raises on a bad port)
     except ValueError:
         raise BadAddress("bad_address", "That is not a web address.") from None
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise BadAddress("bad_address", "Start with http:// or https:// and a host name.")
     if (
-        parts.scheme not in ("http", "https")
-        or not parts.hostname
-        or parts.path not in ("", "/")
+        parts.path not in ("", "/")
         or parts.query
         or parts.fragment
         or parts.username is not None

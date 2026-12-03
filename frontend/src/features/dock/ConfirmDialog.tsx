@@ -8,7 +8,7 @@ import s from "./ConfirmDialog.module.css";
 
 const FOCUSABLE = 'button, input, select, textarea, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 
-function focusables(root: HTMLElement): HTMLElement[] {
+export function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     (el) => !(el as HTMLButtonElement).disabled && el.closest("[hidden]") === null,
   );

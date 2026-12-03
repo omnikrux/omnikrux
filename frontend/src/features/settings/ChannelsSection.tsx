@@ -12,16 +12,17 @@ import s from "./HubSettings.module.css";
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 export const channelName = (ch: Channel) => ch.builtin ? "OmniKrux (always on)" : ch.name;
 
-function RemoveChannel({ channel, onClose, onRemoved }: { channel: Channel; onClose: () => void; onRemoved: () => void }) {
+function RemoveChannel({ channel, onClose, onRemoved, focusAfter }: { channel: Channel; onClose: () => void; onRemoved: () => void; focusAfter: React.RefObject<HTMLElement | null> }) {
+  const back = useRef<HTMLElement | null>(null);
   const id = useId();
   const cancel = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function confirm() {
     setBusy(true); setError(null);
-    try { await removeChannel(channel.id); onRemoved(); onClose(); } catch (err) { setError(words(err)); } finally { setBusy(false); }
+    try { await removeChannel(channel.id); back.current = focusAfter.current; onRemoved(); onClose(); } catch (err) { setError(words(err)); } finally { setBusy(false); }
   }
-  return createPortal(<DialogShell provider="hub" busy={busy} onCancel={onClose} first={cancel} labelledBy={`${id}-t`} describedBy={`${id}-b`}>
+  return createPortal(<DialogShell provider="hub" busy={busy} onCancel={onClose} first={cancel} restoreFocusTo={back} labelledBy={`${id}-t`} describedBy={`${id}-b`}>
     <h2 className={c.title} id={`${id}-t`}>Remove {channel.name}?</h2>
     <div id={`${id}-b`}><p>Reminders and alerts stop going here.{channel.is_default && " It is the default channel, so the default moves back to OmniKrux."}</p></div>
     {error && <p className={c.error} role="alert">{error}</p>}
@@ -42,6 +43,7 @@ function LastTest({ ch, fresh }: { ch: Channel; fresh?: ChannelResult }) {
 /** Settings, Channels: where reminders and alerts go. One is the default; each can be tested. */
 export function ChannelsSection() {
   const hid = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["hub", "channels"], queryFn: getChannels, retry: false });
   const [panel, setPanel] = useState<{ edit?: Channel } | null>(null);
@@ -62,7 +64,7 @@ export function ChannelsSection() {
 
   return <section className={settings.section} id="channels" aria-labelledby={`${hid}-h`}>
     <div className={s.head}>
-      <div><h2 id={`${hid}-h`}>Channels</h2><p className={settings.lede}>Where OmniKrux sends reminders and alerts. The default channel is used unless an app asks for another.</p></div>
+      <div><h2 id={`${hid}-h`} ref={heading} tabIndex={-1}>Channels</h2><p className={settings.lede}>Where OmniKrux sends reminders and alerts. The default channel is used unless an app asks for another.</p></div>
       <button type="button" className={s.primary} onClick={() => setPanel({})}>Add a channel</button>
     </div>
     {problem && <p className={s.err} role="alert">{problem}</p>}
@@ -88,6 +90,6 @@ export function ChannelsSection() {
     {panel && <Drawer title={panel.edit ? `Edit ${panel.edit.name}` : "Add a channel"} onClose={() => setPanel(null)}>
       <ChannelForm channel={panel.edit} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
-    {removing && <RemoveChannel channel={removing} onClose={() => setRemoving(null)} onRemoved={() => void refresh()} />}
+    {removing && <RemoveChannel channel={removing} onClose={() => setRemoving(null)} onRemoved={() => void refresh()} focusAfter={heading} />}
   </section>;
 }

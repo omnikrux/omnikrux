@@ -115,5 +115,5 @@ it("account rows say how they sign in", async () => {
   await screen.findByRole("listitem", { name: /a@x.example/ });
   expect(text(/a@x.example/)).toContain("Signed in with Microsoft");
   expect(text(/b@x.example/)).toContain("Signed in with Google");
-  expect(text(/c@x.example/)).toContain("App password");
+  expect(text(/c@x.example/)).toContain("Signed in with an app password");
 });

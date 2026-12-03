@@ -43,7 +43,9 @@ function AppSettings({ id, onOpenGeneral }: { id: Exclude<SettingsTab, "general"
   const hub = useHubApps();
   const app = hub.data?.apps.find(a => a.id === id);
   if (!app) return null;
-  if (app.state !== "running") return <p className={s.lede} role="status">{app.title} is {app.state === "not_responding" ? "not responding" : "not loaded"}. {app.state === "not_responding" ? "Start it in General, Apps," : "Update the hub in General, Apps,"} to change its settings.</p>;
+  if (app.state !== "running") return <p className={s.lede} role="status">{app.state === "not_responding"
+    ? `${app.title} is not responding. Start its container (for example docker compose start ${app.id}) and this tab comes back.`
+    : `${app.title} is not loaded. Update the hub image (see General, Apps) and this tab comes back.`}</p>;
   return <AppSettingsEntry app={app} render={Settings => {
     const Panel = Settings as React.ComponentType<{ onOpenGeneral(section?: "mail-accounts" | "channels"): void }>;
     return <Panel onOpenGeneral={onOpenGeneral} />;
@@ -77,6 +79,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     try { if (location.hash !== settingsHash(current)) history.replaceState(history.state, "", settingsHash(current)); } catch { /* throttled: the old address stays */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => { root.current?.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [current]);
   useEffect(() => { if (tab) setAsked(tab); }, [tab]);
   useEffect(() => { if (section) setAsked(tabOf(section)); }, [section]);
   useEffect(() => { if (section && asked === tabOf(section)) root.current?.querySelector(`#${section}`)?.scrollIntoView?.({ block: "start" }); }, [section, asked]);
@@ -96,7 +99,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   function go(to: SettingsTab, section?: "mail-accounts" | "channels") {
     const next = section === "mail-accounts" ? mailHome : to;
     if (next !== current) {
-      if (dirty.current && document.contains(dirty.current) && !window.confirm(LEAVE)) return;
+      if (((dirty.current && document.contains(dirty.current)) || root.current?.querySelector("[data-unsaved]")) && !window.confirm(LEAVE)) return;
       dirty.current = null;
       try { history.pushState(history.state, "", settingsHash(next)); } catch { /* throttled: the tab still switches */ }
       setAsked(next);
