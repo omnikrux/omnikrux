@@ -76,3 +76,12 @@ describe("small CPU values", () => {
     expect(formatValue(0.2, "cores", null, 0.9996)).toBe("0.2 cores");
   });
 });
+
+describe("tiny and huge values", () => {
+  it("never print a negative zero or an exponent", () => {
+    expect(formatValue(-0.001, "percent", 2)).toBe("0.00%");
+    expect(formatValue(-0.0004, "none", 2)).toBe("0.00");
+    expect(formatValue(1e-7, "none", null)).toBe("0.0000001");
+    expect(formatValue(1e22, "percent", null)).toBe("10000000000000000000000%");
+  });
+});

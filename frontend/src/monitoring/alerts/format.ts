@@ -30,6 +30,7 @@ export function numberText(n: number): string {
   const clean = Number(n.toPrecision(15));
   const text = String(clean);
   if (!/e/i.test(text)) return text;
+  if (Math.abs(clean) >= 1) return BigInt(clean).toString();
   const [mantissa, exponent] = clean.toExponential().split("e");
   const decimals = Math.min(100, Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent)));
   return clean.toFixed(decimals);

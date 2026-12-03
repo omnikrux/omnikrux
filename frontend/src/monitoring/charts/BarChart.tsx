@@ -19,17 +19,28 @@ export interface BarChartProps {
   alert?: AlertBand | null;
 }
 
+/** Bars drawn before the rest fold into a count (the biggest first). */
+export const BAR_LIMIT = 50;
+
 export default function BarChart({ panel, series, alert = null }: BarChartProps) {
   const o = panel.options;
   if (series.length === 0) return null;
-  const rows = series.map((s) => ({ s, value: reduceSeries(s.points, "last") }));
-  const colors = seriesColors(series);
+  const all = series.map((s) => ({ s, value: reduceSeries(s.points, "last") }));
+  const folded = all.length > BAR_LIMIT;
+  const rows = folded ? [...all].sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity)).slice(0, BAR_LIMIT) : all;
+  const colors = seriesColors(rows.map((r) => r.s));
   const values = rows.map((r) => r.value).filter((v): v is number => v !== null);
   const limit = alert && Number.isFinite(alert.threshold) ? alert.threshold : null;
   // The threshold is always on the scale: the bars shrink to make room for it.
   const held = limit === null ? values : [...values, limit];
-  const min = o.min ?? Math.min(0, ...held);
-  let max = Math.max(0, ...held, min);
+  let lowest = 0;
+  let highest = 0;
+  for (const v of held) {
+    if (v < lowest) lowest = v;
+    if (v > highest) highest = v;
+  }
+  const min = o.min ?? lowest;
+  let max = Math.max(highest, min);
   // A share is drawn against the whole: 8.88 % fills under a tenth of the track, never all of it.
   if (o.unit === "percentunit") max = Math.max(max, 1);
   if (max <= min) max = min + 1;
@@ -62,6 +73,7 @@ export default function BarChart({ panel, series, alert = null }: BarChartProps)
           </li>
         );
       })}
+      {folded ? <li className={styles.tipMore}>and {all.length - BAR_LIMIT} more</li> : null}
     </ul>
   );
 }

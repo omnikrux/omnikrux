@@ -12,7 +12,9 @@ export type LineMark = { t: number; tone: LineTone };
 /** The most lines one read lists (newest first). */
 export const LINES_LIMIT = 1000;
 
-const ERROR_WORDS = /\b(?:error|err|fatal|panic|critical|crit|alert|emerg)\b/i;
+const ERROR_WORDS = /\b(?:error|err|fatal|panic|critical|crit|emerg)\b/i;
+// `err=<nil>`, `"error":null`: an error field with nothing in it is not an error.
+const EMPTY_ERROR = /\b(?:error|err)["']?\s*[=:]\s*(?:<nil>|nil|null|none|""|'')/gi;
 const WARN_WORDS = /\b(?:warn|warning)\b/i;
 
 // The names an OpenTelemetry log shipper gives a stream's namespace, Pod and container (the same
@@ -40,6 +42,7 @@ export function linkedLogSelector(only: Only, lokiLabels: string[]): string | nu
 }
 
 function toneOf(text: string): LineTone {
+  text = text.replace(EMPTY_ERROR, "");
   if (ERROR_WORDS.test(text)) return "error";
   if (WARN_WORDS.test(text)) return "warn";
   return "info";

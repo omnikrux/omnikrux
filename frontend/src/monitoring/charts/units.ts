@@ -5,13 +5,25 @@ import type { Unit } from "../dashboards/schema";
 
 export const NO_VALUE = "–";
 
+/** `String(v)` without an exponent (1e-7 is 0.0000001, 1e22 is its digits). */
+function plain(v: number): string {
+  const t = String(v);
+  if (!/e/i.test(t)) return t;
+  if (Math.abs(v) >= 1) return BigInt(v).toString();
+  const [mantissa, exponent] = v.toExponential().split("e");
+  return v.toFixed(Math.min(100, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent)));
+}
+
 /** Three significant digits (whole numbers from 100 up), or `decimals` places when given. */
 function number(v: number, decimals: number | null): string {
-  if (decimals !== null) return v.toFixed(decimals);
+  if (decimals !== null) {
+    const t = v.toFixed(decimals);
+    return /^-0(.0*)?$/.test(t) ? t.slice(1) : t; // a tiny negative reads 0, not -0
+  }
   const a = Math.abs(v);
   if (a === 0) return "0";
-  if (a >= 100) return String(Math.round(v));
-  return String(Number(v.toPrecision(3)));
+  if (a >= 100) return plain(Math.round(v));
+  return plain(Number(v.toPrecision(3)));
 }
 
 /**
