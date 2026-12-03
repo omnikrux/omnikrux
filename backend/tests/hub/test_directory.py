@@ -78,3 +78,44 @@ async def test_longest_prefix_owns_the_path_and_registrations_persist(directory,
     await fresh.load()
     assert [a.id for a in fresh.apps()] == ["kubernetes", "monitoring"]
     assert fresh.owner("/api/clusters/c1/pods/default/web/yaml").id == "kubernetes"
+
+
+async def test_an_app_counts_as_alive_before_its_heartbeat_is_saved(directory, monkeypatch):
+    """CA-164: a slow database write never makes healthy apps look not responding."""
+    import asyncio
+
+    saved = asyncio.Event()
+    real = directory._sessionmaker
+
+    class HeldCommit:
+        def __init__(self):
+            self._context = real()
+
+        async def __aenter__(self):
+            session = await self._context.__aenter__()
+            commit = session.commit
+
+            async def held():
+                await saved.wait()
+                await commit()
+
+            session.commit = held
+            return session
+
+        async def __aexit__(self, *exc):
+            return await self._context.__aexit__(*exc)
+
+    monkeypatch.setattr(directory, "_sessionmaker", HeldCommit)
+    beats = [
+        asyncio.create_task(directory.heartbeat(beat("kubernetes", ["/api/actions"]))),
+        asyncio.create_task(directory.heartbeat(beat("monitoring", ["/api/monitoring"]))),
+    ]
+    await asyncio.sleep(0.2)
+    for app_id in ("kubernetes", "monitoring"):
+        assert directory.get(app_id).state(directory.now()) == "running"
+    saved.set()
+    await asyncio.wait_for(asyncio.gather(*beats), 5)
+    monkeypatch.undo()
+    directory._apps.clear()
+    await directory.load()  # the rows were still written
+    assert {app.id for app in directory.apps()} == {"kubernetes", "monitoring"}

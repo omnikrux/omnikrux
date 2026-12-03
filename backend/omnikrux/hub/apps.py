@@ -136,6 +136,7 @@ class AppDirectory:
         self._clock = clock
         self._apps: dict[str, RegisteredApp] = {}
         self._lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()  # row writes, outside `_lock` (heartbeats)
         self._http: aiohttp.ClientSession | None = None
 
     async def load(self) -> None:
@@ -208,7 +209,21 @@ class AppDirectory:
                 last_answer_at=now,
                 needs=tuple(dict.fromkeys(beat.needs)),
             )
-            async with self._sessionmaker() as session:
+            # Alive now; the row only matters after a hub restart, so a slow disk never
+            # makes a healthy app look not responding.
+            self._apps[app.id] = app
+        await self._save(app)
+        if before is None or before.started_at != app.started_at:
+            log.info("%s %s registered (needs hub %s)", app.title, app.version, app.needs_hub)
+            # What the app's last run left open can't be finished any more.
+            count = await self._audit.mark_interrupted(opened_by=app.id, before=app.started_at)
+            if count:
+                log.warning("%d audit record(s) %s left open were marked unknown", count, app.title)
+        return app
+
+    async def _save(self, app: RegisteredApp) -> None:
+        try:
+            async with self._write_lock, self._sessionmaker() as session:
                 await session.merge(
                     AppRecord(
                         id=app.id,
@@ -224,17 +239,11 @@ class AppDirectory:
                     )
                 )
                 await session.commit()
-            self._apps[app.id] = app
-        if before is None or before.started_at != app.started_at:
-            log.info("%s %s registered (needs hub %s)", app.title, app.version, app.needs_hub)
-            # What the app's last run left open can't be finished any more.
-            count = await self._audit.mark_interrupted(opened_by=app.id, before=app.started_at)
-            if count:
-                log.warning("%d audit record(s) %s left open were marked unknown", count, app.title)
-        return app
+        except Exception as exc:  # noqa: BLE001 (the next heartbeat saves it again)
+            log.warning("Could not save %s's heartbeat (%s)", app.id, type(exc).__name__)
 
     async def remove(self, app_id: str) -> None:
-        async with self._lock:
+        async with self._lock, self._write_lock:
             async with self._sessionmaker() as session:
                 await session.execute(delete(AppRecord).where(AppRecord.id == app_id))
                 await session.commit()
