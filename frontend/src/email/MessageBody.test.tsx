@@ -6,7 +6,7 @@ import type { MailMessage } from "./api";
 afterEach(cleanup);
 const message = (over: Partial<MailMessage> = {}): MailMessage => ({
   message_id: "m1", from_name: "Dana", from_addr: "dana@x.test", to: [], cc: [], sent_at: null,
-  html: "<p>Hello</p>", text: null, blocked_images: 2, attachments: [], invite: null, ...over,
+  html: "<p>Hello</p>", text: null, blocked_images: 2, attachments: [], invite: null, error: null, ...over,
 });
 
 describe("MessageBody", () => {

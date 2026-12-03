@@ -19,9 +19,11 @@ zone; fine for single events, upgrade if series must keep their TZID across dayl
 
 import asyncio
 import copy
+import logging
 import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from itertools import islice
 from typing import Any
 
 import icalendar
@@ -30,6 +32,8 @@ from caldav.elements.base import ValuedBaseElement
 from caldav.elements.dav import SyncToken
 from caldav.elements.ical import CalendarColor
 from caldav.lib import error
+from caldav.search import filter_search_results
+from dateutil.rrule import rrulestr
 
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
@@ -45,6 +49,19 @@ from omnikrux.calendar.providers import (
 
 RULE = {"daily": "DAILY", "weekly": "WEEKLY", "monthly": "MONTHLY", "yearly": "YEARLY"}
 GONE = "This event is no longer in the calendar."
+log = logging.getLogger(__name__)
+
+# Expanding a repeat walks every period from its first start: past this many steps an event is
+# left out of the view rather than freeze Calendar (a daily event since 1900 is about 46,000).
+MAX_STEPS = 50_000
+SECONDS = {"SECONDLY": 1, "MINUTELY": 60, "HOURLY": 3600, "DAILY": 86400, "WEEKLY": 604800}
+SECONDS |= {"MONTHLY": 28 * 86400, "YEARLY": 365 * 86400}
+RANK = ["SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"]
+# a rule with a day list checks every day of each period; a time list finer than the rule's
+# own step makes that many occurrences of each day
+DAY_PARTS = ("BYDAY", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO", "BYMONTH")
+DAYS = {"WEEKLY": 7, "MONTHLY": 31, "YEARLY": 366}
+TIME_PARTS = {"BYSECOND": 0, "BYMINUTE": 1, "BYHOUR": 2}
 
 
 def _utc(value: datetime | date) -> datetime | date:
@@ -149,6 +166,88 @@ def _fill(comp: icalendar.Event, data: EventIn, start, end) -> None:
     _set(comp, "DTEND", _utc(end))
 
 
+def rules_of(comp: icalendar.Event) -> list:
+    rules = comp.get("RRULE")
+    return rules if isinstance(rules, list) else [rules] if rules else []
+
+
+def steps(comp: icalendar.Event, end: datetime) -> int:
+    """At most how much work expanding this event up to `end` is: periods walked, times the
+    days each period checks and the times of day each kept day makes. Raises ValueError for a
+    rule that must never be expanded."""
+    total = 0
+    try:
+        for rule in rules_of(comp):
+            freq = str((rule.get("FREQ") or [""])[0]).upper()
+            if freq not in SECONDS:
+                continue
+            first = _utc(comp.decoded("DTSTART"))
+            if not isinstance(first, datetime):
+                first = datetime(*first.timetuple()[:3], tzinfo=UTC)
+            until = rule.get("UNTIL", [None])[0]
+            until = _utc(until) if isinstance(until, datetime) else end
+            interval = int((rule.get("INTERVAL") or [1])[0])
+            if interval < 1:
+                raise ValueError("never moves on: the expansion would never end")
+            span = (min(until, end) - first).total_seconds()
+            count = max(span // (SECONDS[freq] * interval), 0) + 1
+            if any(rule.get(name) for name in DAY_PARTS):
+                count *= DAYS.get(freq, 1)
+            for name, rank in TIME_PARTS.items():
+                if rank < RANK.index(freq) and rule.get(name):
+                    count *= len(rule[name])
+            if rule.get("COUNT"):
+                count = min(count, int(rule["COUNT"][0]) * DAYS.get(freq, 1))
+            total += int(count)
+    except (KeyError, TypeError) as problem:
+        raise ValueError(problem) from None  # a rule this odd is not worth the risk
+    return total
+
+
+def made(comp: icalendar.Event, end: datetime) -> int:
+    """How many occurrences expanding this event up to `end` makes, counted up to
+    MAX_STEPS + 1: the exact check for the few rules `steps` can't clear."""
+    first = comp.decoded("DTSTART")
+    if not isinstance(first, datetime):
+        first = datetime(*first.timetuple()[:3])  # dateutil wants a datetime
+    total = 0
+    for rule in rules_of(comp):
+        for when in islice(rrulestr(rule.to_ical().decode(), dtstart=first), MAX_STEPS + 1):
+            if _utc(when) > end:
+                break
+            total += 1
+            if total > MAX_STEPS:
+                return total
+    return total
+
+
+def costly(comp: icalendar.Event, end: datetime) -> bool:
+    try:
+        return steps(comp, end) > MAX_STEPS and made(comp, end) > MAX_STEPS
+    except Exception:  # noqa: BLE001 (a rule that can't be read or counted is left out, not shown wrong)
+        return True
+
+
+def _expanded(cal, start: datetime, end: datetime) -> list:
+    """The events in the window, each occurrence its own object, without the ones too costly to
+    expand (logged, never shown as a wrong series)."""
+    # post_filter=False: the library would expand every rule before the costly ones are dropped.
+    # A day either side, then cut exactly here, as the library does: floating times are read in
+    # the server's zone.
+    day = timedelta(days=1)
+    found = cal.search(
+        start=start - day, end=end + day, event=True, expand=False, post_filter=False
+    )
+    kept = []
+    for obj in found:
+        if any(costly(c, end + day) for c in obj.icalendar_instance.walk("VEVENT")):
+            log.warning("left out %s: it repeats too often to show", obj.url)
+            continue
+        kept.append(obj)
+    searcher = cal.searcher(start=start, end=end, event=True, expand=True)
+    return filter_search_results(kept, searcher, post_filter=True)
+
+
 def _master_of(cal: icalendar.Calendar) -> icalendar.Event:
     for comp in cal.walk("VEVENT"):
         if "RECURRENCE-ID" not in comp:
@@ -227,9 +326,7 @@ class CalDavCalendar:
         me = str((await self._accounts.creds(self._account_id)).get("username") or "").lower()
 
         def work(client: DAVClient) -> list[Event]:
-            found = client.calendar(url=calendar_id).search(
-                start=start, end=end, event=True, expand=True
-            )
+            found = _expanded(client.calendar(url=calendar_id), start, end)
             out = [
                 _event_of(str(obj.url), comp, me)
                 for obj in found
@@ -271,12 +368,10 @@ class CalDavCalendar:
                     if isinstance(recid, datetime)
                     else datetime.combine(recid, datetime.min.time(), UTC)
                 )
-                found = client.calendar(url=calendar_id).search(
-                    start=moment,
-                    end=moment
-                    + timedelta(days=1 if not isinstance(recid, datetime) else 0, seconds=1),
-                    event=True,
-                    expand=True,
+                found = _expanded(
+                    client.calendar(url=calendar_id),
+                    moment,
+                    moment + timedelta(days=1 if not isinstance(recid, datetime) else 0, seconds=1),
                 )
             except error.NotFoundError:
                 return None
@@ -315,15 +410,20 @@ class CalDavCalendar:
 
         return await self._run(work)
 
-    async def find_uid(self, calendar_id: str, uid: str) -> tuple[str, int] | None:
-        """The resource url and SEQUENCE of the event with this UID, or None."""
+    async def find_uid(self, calendar_id: str, uid: str) -> tuple[str, int, str] | None:
+        """The resource url, SEQUENCE and ORGANIZER of the event with this UID, or None."""
 
-        def work(client: DAVClient) -> tuple[str, int] | None:
+        def work(client: DAVClient) -> tuple[str, int, str] | None:
             try:
                 obj = client.calendar(url=calendar_id).event_by_uid(uid)
             except error.NotFoundError:
                 return None
-            return str(obj.url), int(_master_of(obj.icalendar_instance).get("SEQUENCE", 0))
+            master = _master_of(obj.icalendar_instance)
+            try:
+                sequence = int(master.get("SEQUENCE", 0))
+            except (TypeError, ValueError):
+                sequence = 0
+            return str(obj.url), sequence, str(master.get("ORGANIZER", ""))
 
         return await self._run(work)
 

@@ -1,6 +1,7 @@
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
+from email.utils import getaddresses
 
 import pytest
 
@@ -69,3 +70,18 @@ def test_uploads_and_bad_address():
     assert [p.get_filename() for p in message.iter_attachments()] == ["n.txt"]
     with pytest.raises(BadAddress):
         build("new", draft=DraftIn(to="not an address"))
+
+
+def test_display_name_cannot_add_recipients():
+    """SA-7: a display name holding commas and an address stays one quoted recipient."""
+    raw = (
+        f'From: Ana <ana@example.com>\r\nReply-To: "x, evil@attacker.com, y" <real@x.com>\r\n'
+        f'To: {ME}, "b, evil2@attacker.com" <ben@example.com>\r\nSubject: Hi\r\n'
+        "Content-Type: text/plain\r\n\r\nHello\r\n"
+    ).encode()
+    orig = BytesParser(policy=policy.default).parsebytes(raw)
+    message = build("reply_all", orig)
+    assert [a for _, a in getaddresses([str(message["To"])])] == ["real@x.com"]
+    assert [a for _, a in getaddresses([str(message["Cc"])])] == ["ben@example.com"]
+    typed = build("new", draft=DraftIn(to='"a, evil@attacker.com" <real@x.com>', body="x"))
+    assert [a for _, a in getaddresses([str(typed["To"])])] == ["real@x.com"]

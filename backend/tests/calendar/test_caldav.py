@@ -1,13 +1,15 @@
 import asyncio
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
+import icalendar
 import pytest
 import pytest_asyncio
 from caldav import DAVClient
 
 from omnikrux.calendar.providers import EventIn, ProviderError
-from omnikrux.calendar.providers.caldav import CalDavCalendar
+from omnikrux.calendar.providers.caldav import CalDavCalendar, costly
 from tests.calendar.radicale_server import radicale
 
 T0 = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)
@@ -201,3 +203,55 @@ async def test_keep_text_moves_without_touching_title(dav):
     await dav.provider.update(dav.ops, second.id, data, "this")
     moved = await dav.provider.get_event(dav.ops, second.id)
     assert moved is not None and moved.title == "Standup"
+
+
+async def test_a_repeat_too_dense_to_expand_is_left_out_quickly(dav):
+    """SA-10: one event repeating every second never freezes a calendar view."""
+    dense = DAILY.replace("daily-1", "dense-1").replace("Standup", "Flood")
+    dense = dense.replace("DTSTART:20261130T093000Z", "DTSTART:20261130T000000Z")
+    dense = dense.replace("RRULE:FREQ=DAILY;COUNT=5", "RRULE:FREQ=SECONDLY")
+
+    def save() -> None:
+        client = DAVClient(
+            url=f"{dav.base}/ana/", username="ana", password="x", enable_rfc6764=False
+        )
+        client.calendar(url=dav.ops).save_event(dense)
+        client.close()
+
+    await asyncio.to_thread(save)
+    started = asyncio.get_running_loop().time()
+    events = await week(dav)
+    assert asyncio.get_running_loop().time() - started < 3
+    assert "Flood" not in {e.title for e in events}
+    assert [e.title for e in events].count("Standup") == 5  # the others still show
+
+
+EVERY_TEN_SECONDS = (
+    "FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,"
+    "18,19,20,21,22,23;BYMINUTE=0,10,20,30,40,50;BYSECOND=0,10,20,30,40,50"
+)
+
+
+def rule_event(rule: str, start: str):
+    text = f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:r\r\nDTSTART:{start}\r\n"
+    text += f"RRULE:{rule}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    return next(iter(icalendar.Calendar.from_ical(text).walk("VEVENT")))
+
+
+@pytest.mark.parametrize(
+    ("rule", "start", "left_out"),
+    [
+        ("FREQ=DAILY;INTERVAL=0", "20261130T090000Z", True),  # never moves on
+        ("FREQ=DAILY;COUNT=abc", "20261130T090000Z", True),  # can't be read
+        (EVERY_TEN_SECONDS, "20261101T000000Z", True),
+        ("FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=3", "17000503T090000Z", False),  # an old birthday
+        ("FREQ=MONTHLY;BYDAY=1MO", "19000101T090000Z", False),
+        ("FREQ=DAILY", "19000101T090000Z", False),
+    ],
+)
+def test_only_repeats_too_costly_to_expand_are_left_out(rule, start, left_out):
+    """SA-10: a rule that never ends, can't be read or makes too many occurrences is left out
+    before the library expands it; ordinary long-running repeats are kept."""
+    started = time.monotonic()
+    assert costly(rule_event(rule, start), datetime(2027, 1, 1, tzinfo=UTC)) is left_out
+    assert time.monotonic() - started < 1

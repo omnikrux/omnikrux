@@ -21,6 +21,7 @@ from omnikrux.calendar.web import Session, fail
 KEY = "invite_calendar"
 MAX_ICS = 1_000_000
 PARTSTAT = {"accepted": "ACCEPTED", "tentative": "TENTATIVE"}
+DENSE = ("SECONDLY", "MINUTELY", "HOURLY")
 NONE_CHOSEN = "No calendar is chosen for email invites. Choose one in Calendar's settings."
 
 internal = APIRouter(prefix="/internal/invites")
@@ -58,8 +59,19 @@ def bad(message: str):
     return fail(422, "bad_invite", message)
 
 
-def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int]:
-    """The calendar text to store (no METHOD, the user's PARTSTAT set), the UID and SEQUENCE."""
+def address_of(value) -> str:
+    text = str(value or "").strip()
+    return (text[7:] if text.lower().startswith("mailto:") else text).lower()
+
+
+def listed(value) -> list:
+    return value if isinstance(value, list) else [value] if value else []
+
+
+def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int, str]:
+    """The calendar text to store, the UID, SEQUENCE and organizer. The copy keeps only what
+    shows the event: no METHOD, alarms or files, and only the organizer and the user as guests,
+    so a CalDAV server that schedules never mails anyone or runs anything because of it."""
     if len(ics.encode()) > MAX_ICS:
         raise bad("That invitation is too large.")
     try:
@@ -69,18 +81,38 @@ def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int]:
     event = next(iter(source.walk("VEVENT")), None)
     if event is None or "DTSTART" not in event or not str(event.get("UID", "")):
         raise bad("That invitation has no event to add.")
+    organizer, me = address_of(event.get("ORGANIZER")), address.strip().lower()
+    if organizer == me:
+        raise bad("This invitation names you as its organizer, so it can't be added.")
+    try:
+        dense = any(
+            str((rule.get("FREQ") or [""])[0]).upper() in DENSE
+            or int((rule.get("INTERVAL") or [1])[0]) < 1
+            for rule in listed(event.get("RRULE"))
+        )
+    except (TypeError, ValueError):
+        raise bad("That invitation can't be read.") from None
+    if dense:
+        raise bad("Calendar doesn't add events that repeat every hour or more often.")
+    try:
+        sequence = int(event.get("SEQUENCE", 0))
+    except (TypeError, ValueError):
+        raise bad("That invitation can't be read.") from None
     out = Calendar()
     out.add("PRODID", "-//OmniKrux//Calendar//EN")
     out.add("VERSION", "2.0")
     for zone in source.walk("VTIMEZONE"):
         out.add_component(copy.deepcopy(zone))
     mine = copy.deepcopy(event)
-    guests = mine.get("ATTENDEE")
-    for guest in guests if isinstance(guests, list) else [guests] if guests else []:
-        if str(guest).removeprefix("mailto:").lower() == address.lower():
+    mine.subcomponents = [c for c in mine.subcomponents if c.name != "VALARM"]
+    mine.pop("ATTACH", None)
+    guests = [g for g in listed(mine.pop("ATTENDEE", None)) if address_of(g) in (me, organizer)]
+    for guest in guests:
+        if address_of(guest) == me:
             guest.params["PARTSTAT"] = PARTSTAT[answer]
+        mine.add("ATTENDEE", guest)
     out.add_component(mine)
-    return out.to_ical().decode(), str(event["UID"]), int(event.get("SEQUENCE", 0))
+    return out.to_ical().decode(), str(event["UID"]), sequence, organizer
 
 
 class InviteIn(BaseModel):
@@ -91,7 +123,7 @@ class InviteIn(BaseModel):
 
 @internal.post("", status_code=201)
 async def add(body: InviteIn, request: Request, session: Session) -> dict:
-    ics, uid, sequence = stored_copy(body.ics, body.answer, body.account_address)
+    ics, uid, sequence, organizer = stored_copy(body.ics, body.answer, body.account_address)
     found, provider = await target(request, session)
     calendar_id = found["calendar_id"]
     try:
@@ -99,6 +131,13 @@ async def add(body: InviteIn, request: Request, session: Session) -> dict:
             provider, found["account_id"], calendar_id
         )
         existing = await provider.find_uid(calendar_id, uid)
+        if existing is not None and address_of(existing[2]) != organizer:
+            raise fail(
+                409,
+                "invite_conflict",
+                "An event with the same ID from someone else is already in the calendar. "
+                "It was kept and the invitation was not added.",
+            )
         if existing is not None and existing[1] > sequence:  # an older copy: keep the newer one
             return {
                 "event_id": f"{existing[0]}|",

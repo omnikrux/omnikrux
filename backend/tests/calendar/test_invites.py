@@ -101,7 +101,7 @@ async def test_add_sets_partstat_and_the_same_uid_updates(dav):
     got = await dav.add(invite(), "tentative")
     assert got.status_code == 201 and got.json()["calendar_name"] == "Work"
     (text,) = dav.stored()
-    assert "METHOD" not in text and "TENTATIVE" in text and "NEEDS-ACTION" in text
+    assert "METHOD" not in text and "TENTATIVE" in text
     again = await dav.add(invite(), "accepted")  # answering twice: one event
     assert again.status_code == 201
     (text,) = dav.stored()
@@ -166,3 +166,52 @@ async def test_two_quick_accepts_make_one_event(dav):
 async def test_choice_counts_connected_accounts(dav):
     listed = (await dav.cal.client.get("/api/calendar/invite-calendar")).json()
     assert listed["connected"] == 1 and listed["unavailable"] == []
+
+
+def with_lines(ics: str, lines: str) -> str:
+    return ics.replace("END:VEVENT", lines + "END:VEVENT")
+
+
+async def test_the_stored_copy_cannot_make_the_server_send_anything(dav):
+    """SA-9: no copy where the user is the organizer, no alarms, files or extra guests."""
+    await dav.choose(dav.url)
+    mine = invite().replace("mailto:marcus@example.com", f"mailto:{ME.upper()}")
+    got = await dav.add(mine)
+    assert got.status_code == 422 and got.json()["detail"]["code"] == "bad_invite"
+    assert dav.stored() == []
+    alarm = "BEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER:-PT5M\r\nSUMMARY:x\r\nDESCRIPTION:x\r\n"
+    alarm += "ATTENDEE:mailto:victim@example.com\r\nEND:VALARM\r\n"
+    rich = with_lines(invite(), f"ATTACH:https://evil.example.com/a.exe\r\n{alarm}")
+    assert (await dav.add(rich)).status_code == 201
+    (text,) = dav.stored()
+    assert "VALARM" not in text and "ATTACH" not in text and "victim" not in text
+    assert "other@example.com" not in text  # only the organizer and the user are kept
+    assert f"mailto:{ME}" in text and "mailto:marcus@example.com" in text
+
+
+async def test_dense_repeats_are_refused(dav):
+    """SA-10: a rule that repeats every hour or faster never reaches the calendar."""
+    await dav.choose(dav.url)
+    for freq in ("SECONDLY", "MINUTELY", "HOURLY"):
+        got = await dav.add(with_lines(invite(uid=f"u-{freq}"), f"RRULE:FREQ={freq}\r\n"))
+        assert got.status_code == 422 and got.json()["detail"]["code"] == "bad_invite"
+    for rule in ("FREQ=DAILY;INTERVAL=0", "FREQ=DAILY;COUNT=abc"):  # never ends; can't be read
+        got = await dav.add(with_lines(invite(uid="u-odd"), f"RRULE:{rule}\r\n"))
+        assert got.status_code == 422 and got.json()["detail"]["code"] == "bad_invite"
+    assert dav.stored() == []
+    daily = await dav.add(with_lines(invite(uid="u-daily"), "RRULE:FREQ=DAILY;COUNT=3\r\n"))
+    assert daily.status_code == 201
+
+
+async def test_an_invite_cannot_take_over_another_event(dav):
+    """SA-28: the same UID from someone else keeps the event there; a bad SEQUENCE is a 422."""
+    await dav.choose(dav.url)
+    assert (await dav.add(invite())).status_code == 201
+    other = invite(seq=9, title="Taken over").replace("marcus@example.com", "mallory@example.com")
+    got = await dav.add(other)
+    assert got.status_code == 409 and got.json()["detail"]["code"] == "invite_conflict"
+    (text,) = dav.stored()
+    assert "Quarterly DR test" in text and "Taken over" not in text
+    odd = invite(uid="u-odd").replace("SEQUENCE:0", "SEQUENCE:abc")
+    got = await dav.add(odd)
+    assert got.status_code == 422 and got.json()["detail"]["code"] == "bad_invite"

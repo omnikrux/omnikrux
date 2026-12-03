@@ -324,9 +324,9 @@ async def thread(
     request: Request,
     images: str | None = None,
     ids: str | None = None,
-    mark_read: bool = True,
 ) -> dict:
-    """`ids` lists the thread's message ids for a thread that is not in the cache (a search hit)."""
+    """`ids` lists the thread's message ids for a thread that is not in the cache (a search hit).
+    Opening changes nothing: the reader marks it read with `POST /threads-read`."""
     state = request.app.state
     async with state.sessionmaker() as session:
         rows = (
@@ -352,16 +352,16 @@ async def thread(
 
     raws = await asyncio.gather(*[state.sync.raw(account_id, m) for m in message_ids])
     own = await address_of(request, account_id)
-    marked = list(dict.fromkeys(r.message_id for r in rows if r.unread)) if mark_read else []
-    if marked:  # the server is told in the background; opening never waits for it
-        await mail.update_cache(state.sessionmaker, account_id, marked, unread=False)
-        state.sync.mark_read(account_id, marked)
-    messages = [
-        mail.read_message(
-            raw, account_id=account_id, message_id=m, allow_images=images == m, own_addr=own
-        )
-        for m, raw in zip(message_ids, raws, strict=True)
-    ]
+
+    def read_all() -> list[dict]:
+        return [
+            mail.read_message(
+                raw, account_id=account_id, message_id=m, allow_images=images == m, own_addr=own
+            )
+            for m, raw in zip(message_ids, raws, strict=True)
+        ]
+
+    messages = await asyncio.to_thread(read_all)  # a large mail never stalls everyone else
     async with state.sessionmaker() as session:
         saved = {
             r.message_id: r
@@ -390,10 +390,37 @@ async def thread(
     return {"subject": subject, "messages": messages}
 
 
+class ThreadIn(BaseModel):
+    account_id: str
+    thread_id: str
+
+
+@router.post("/threads-read")
+async def thread_read(body: ThreadIn, request: Request) -> dict:
+    """Marks an opened conversation read; a POST, so a mail's image can never do it."""
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        marked = list(
+            dict.fromkeys(
+                await session.scalars(
+                    select(HeaderRow.message_id).where(
+                        HeaderRow.account_id == body.account_id,
+                        HeaderRow.thread_id == body.thread_id,
+                        HeaderRow.unread,
+                    )
+                )
+            )
+        )
+    if marked:  # the server is told in the background; the reader never waits for it
+        await mail.update_cache(state.sessionmaker, body.account_id, marked, unread=False)
+        state.sync.mark_read(body.account_id, marked)
+    return {"done": len(marked)}
+
+
 @router.get("/messages/{account_id}/{message_id:path}/parts/{part}")
 async def message_part(account_id: str, message_id: str, part: int, request: Request) -> Response:
     raw = await request.app.state.sync.raw(account_id, message_id)
-    found = mail.part_of(raw, part)
+    found = await asyncio.to_thread(mail.part_of, raw, part)
     if found is None:
         raise fail(404, "not_found", "That attachment is not in the message.")
     inline = bool(found.get("Content-ID")) and found.get_content_maintype() == "image"
@@ -515,7 +542,12 @@ async def save_draft(
         signature = await session.get(SignatureRow, account_id)
 
     async def save(provider) -> str:
-        original = mail.parse(await provider.raw(reply_to)) if reply_to and mode != "new" else None
+        original = None
+        if reply_to and mode != "new":
+            try:
+                original = await asyncio.to_thread(mail.parse, await provider.raw(reply_to))
+            except mail.Unreadable as problem:
+                raise fail(422, "too_complex", str(problem)) from None
         message = compose.build_message(
             compose.DraftIn(to, cc, bcc, subject, body),
             from_addr=address,
@@ -531,6 +563,8 @@ async def save_draft(
         saved = await state.sync.use(account_id, save)
     except compose.BadAddress as error:
         raise fail(422, "invalid_address", f"{error} is not a mail address.") from None
+    except mail.Unreadable as error:
+        raise fail(422, "unreadable", str(error)) from None
     except ValueError:  # a line break in the subject or a bad content type
         raise fail(
             422, "invalid_header", "The subject or an attachment name is not valid."
@@ -780,10 +814,23 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
             "Sign in again in Settings to let Email answer invitations from this account.",
         )
     raw = await state.sync.raw(account_id, message_id)
-    message = mail.parse(raw)
+    try:
+        message = await asyncio.to_thread(mail.parse, raw)
+    except mail.Unreadable:
+        raise fail(404, "not_found", "That message has no invitation to answer.") from None
     invite = invites.read_invite(message, account["address"])
     if invite is None or invite["cancelled"]:
         raise fail(404, "not_found", "That message has no invitation to answer.")
+    organizer = invite["organizer_addr"]
+    senders = {a.lower() for name in ("From", "Reply-To") for a in mail.addresses(message, name)}
+    if not compose.ADDRESS.fullmatch(organizer) or organizer.lower() not in senders:
+        # the answer goes to the organizer: only to the one who sent the mail, never elsewhere
+        raise fail(
+            409,
+            "not_from_organizer",
+            "Email answers an invitation only when its organizer sent it. "
+            "This one came from someone else.",
+        )
     record = await audit.begin(
         request,
         "invite_answer",
