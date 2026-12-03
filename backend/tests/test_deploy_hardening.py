@@ -77,6 +77,11 @@ def check_rendered_chart(docs: list[dict]) -> None:
         assert "/tmp" in mounts
         volumes = {v["name"]: v for v in pod["volumes"]}
         assert "emptyDir" in volumes[mounts["/tmp"]]
+        # CA-165: a wedged process is restarted, not only taken out of the Service.
+        assert container["livenessProbe"]["failureThreshold"] >= 3, container["name"]
+        assert container["readinessProbe"]["exec"], container["name"]
+        if container["name"] == "kubernetes":  # CA-40: 8 s for streams, then up to 30 s cleanup
+            assert pod["terminationGracePeriodSeconds"] >= 40
 
 
 def check_keys_and_policies(docs: list[dict]) -> None:
@@ -148,6 +153,18 @@ def test_helm_refuses_a_short_join_key():
     assert done.returncode != 0 and "at least 32 characters" in done.stderr
 
 
+@pytest.mark.helm
+def test_helm_without_a_cluster_needs_a_join_key():
+    """CA-42: `helm template` and Argo CD can't read the old Secret, so a new key per render
+    would split the hub from its apps; a set joinKey renders the same Secret every time."""
+    done = helm_template()
+    assert done.returncode != 0 and "set joinKey or existingJoinKeySecret" in done.stderr
+    first, second = (helm_template("joinKey=" + "k" * 40) for _ in range(2))
+    assert first.returncode == 0, first.stderr
+    assert first.stdout == second.stdout
+    assert helm_template("existingJoinKeySecret=mine").returncode == 0
+
+
 @pytest.mark.compose
 def test_compose_hardens_every_service():
     if shutil.which("docker") is None:
@@ -176,6 +193,7 @@ def test_compose_hardens_every_service():
         assert service["cap_drop"] == ["ALL"], name
         assert "no-new-privileges:true" in service["security_opt"], name
         assert "/tmp" in service["tmpfs"], name
+    assert services["kubernetes"]["stop_grace_period"] in ("40s", 40, "40")  # CA-40
     # SA-5: each app gets only its own key; the hub gets every key.
     for app in APPS:
         assert services[app]["environment"]["OMNIKRUX_JOIN_KEY"] == app[0] * 40, app

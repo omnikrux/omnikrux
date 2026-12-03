@@ -4,6 +4,32 @@ app.kubernetes.io/name: omnikrux
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- define "omnikrux.secretName" -}}{{ .Values.existingJoinKeySecret | default (printf "%s-join-key" (include "omnikrux.name" .)) }}{{- end -}}
+{{/* Non-empty when the render reaches a cluster: lookup answers nothing under `helm template`.
+The default ServiceAccount exists in every namespace; a namespace that `--create-namespace` has
+not made yet is caught by kube-system. */}}
+{{- define "omnikrux.clusterReachable" -}}
+{{- if lookup "v1" "ServiceAccount" .Release.Namespace "default" }}yes
+{{- else if lookup "v1" "Namespace" "" "kube-system" }}yes
+{{- end }}
+{{- end -}}
+{{/* Rolls every pod when joinKey changes, so the hub and its apps never hold different keys. */}}
+{{- define "omnikrux.keyChecksum" -}}
+{{- with .Values.joinKey }}
+annotations: {checksum/join-key: {{ sha256sum . }}}
+{{- end }}
+{{- end -}}
+{{/* Restart a process that stopped answering (a wedged event loop); readiness only takes it
+out of the Service. Same check as readiness, more patient. Call with the health URL. */}}
+{{- define "omnikrux.probes" -}}
+readinessProbe:
+  exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ . }}')"]}
+  periodSeconds: 10
+livenessProbe:
+  exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ . }}', timeout=10)"]}
+  periodSeconds: 20
+  timeoutSeconds: 15
+  failureThreshold: 6
+{{- end -}}
 {{/* The apps that join the hub, each with its own join key. */}}
 {{- define "omnikrux.appIds" -}}kubernetes monitoring email calendar{{- end -}}
 {{/* The hub's environment: every app's join key (the key tells the hub which app calls). */}}

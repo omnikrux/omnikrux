@@ -15,7 +15,10 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: omnikrux, app.kubernetes.io/instance: {{ $.Release.Name }}, omnikrux/component: {{ $id }}}
+      {{- include "omnikrux.keyChecksum" $ | nindent 6 }}
     spec:
+      # uvicorn gives open streams 8 s, then the app's own cleanup runs (node shell pods, up to 30 s).
+      terminationGracePeriodSeconds: 40
       automountServiceAccountToken: false  # an app reaches clusters through the hub's lending only
       {{- include "omnikrux.podSecurity" $ | nindent 6 }}
       containers:
@@ -29,9 +32,7 @@ spec:
             - {name: OMNIKRUX_APP_URL, value: "http://{{ $name }}:{{ $port }}"}
           ports: [{name: http, containerPort: {{ $port }}}]
           # exec, not httpGet: the hub refuses a Host header that is a pod address
-          readinessProbe:
-            exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{{ $port }}/api/health')"]}
-            periodSeconds: 10
+          {{- include "omnikrux.probes" (printf "http://127.0.0.1:%v/api/health" $port) | nindent 10 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
             {{- if $app.persistence }}

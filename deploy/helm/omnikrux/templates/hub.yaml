@@ -11,6 +11,7 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: omnikrux, app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: hub}
+      {{- include "omnikrux.keyChecksum" . | nindent 6 }}
     spec:
       automountServiceAccountToken: false  # OmniKrux never talks to its own cluster's API
       {{- include "omnikrux.podSecurity" . | nindent 6 }}
@@ -28,9 +29,7 @@ spec:
             - {name: http, containerPort: 8080}
             - {name: internal, containerPort: 8081}
           # exec, not httpGet: the hub refuses a Host header that is a pod address
-          readinessProbe:
-            exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health')"]}
-            periodSeconds: 10
+          {{- include "omnikrux.probes" "http://127.0.0.1:8080/api/health" | nindent 10 }}
           volumeMounts: [{name: data, mountPath: /data}, {name: tmp, mountPath: /tmp}]
           resources: {{- toYaml .Values.hub.resources | nindent 12 }}
       volumes:

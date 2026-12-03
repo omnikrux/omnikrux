@@ -6,3 +6,9 @@ then go to http://localhost:8080 and add your clusters in Settings (upload a kub
 There is no login yet: anyone who reaches the hub controls every cluster and account in it.
 Do not expose this Service to the internet. If you let other pods or an ingress reach it
 (networkPolicy.hubIngressFrom), put authentication in front of it.
+{{- if .Values.existingJoinKeySecret }}
+
+Upgrading from a version with one shared join key: the Secret {{ .Values.existingJoinKeySecret }}
+needs join-key-kubernetes, join-key-monitoring, join-key-email and join-key-calendar, each at
+least 32 characters and all different (openssl rand -hex 32).
+{{- end }}
