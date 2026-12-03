@@ -4,6 +4,8 @@ import { updatedText } from "./AccountAlerts";
 import s from "./EmailApp.module.css";
 
 export interface View { kind: "inbox" | "flagged" | "snoozed" | "scheduled" | "drafts" | "folder"; account?: string; folder?: string }
+/** One colour per account, in the order the accounts are listed (the same five as the calendar colours). */
+export const accountColour = (accounts: MailAccount[], id: string) => `okx-c${(Math.max(0, accounts.findIndex((a) => a.id === id)) % 5) + 1}`;
 export const sameView = (a: View, b: View) => a.kind === b.kind && a.account === b.account && a.folder === b.folder;
 
 export function FolderPane({ accounts, view, now, templates, onView, onCompose, onTemplates, onSettings }: {
@@ -19,8 +21,7 @@ export function FolderPane({ accounts, view, now, templates, onView, onCompose, 
   const labels = accounts.filter((a) => a.provider === "google").flatMap((a) => a.folders.filter((f) => f.role === "label").map((f) => ({ a, f })));
   return (
     <nav className={s.folders} aria-label="Folders">
-      <h1 className={s.appTitle}>Email</h1>
-      <button type="button" className={s.primary} onClick={onCompose} disabled={accounts.length === 0}>Compose</button>
+            <button type="button" className={s.primary} onClick={onCompose} disabled={accounts.length === 0}>Write</button>
       {item("All inboxes", { kind: "inbox" }, unread)}
       {item("Flagged", { kind: "flagged" })}
       {item("Snoozed", { kind: "snoozed" })}
@@ -29,8 +30,8 @@ export function FolderPane({ accounts, view, now, templates, onView, onCompose, 
       {accounts.length > 0 && <h2 className={s.section}>Accounts</h2>}
       {accounts.map((a) => (
         <div key={a.id} className={s.account}>
-          <button type="button" className={s.nav} aria-current={sameView(view, { kind: "inbox", account: a.id }) ? "page" : undefined} onClick={() => onView({ kind: "inbox", account: a.id })}>
-            <span>{a.address}</span>{isExpired(a) && <span className={s.badge}>Expired</span>}{!isExpired(a) && a.missing.includes("mail.send") && <span className={s.badge}>Read only</span>}
+          <button type="button" className={`${s.nav} ${accountColour(accounts, a.id)}`} aria-current={sameView(view, { kind: "inbox", account: a.id }) ? "page" : undefined} onClick={() => onView({ kind: "inbox", account: a.id })}>
+            <span className={s.acct}><i className={s.dot} aria-hidden="true" /><span>{a.address}</span></span>{isExpired(a) && <span className={s.badge} data-tone="warning">Expired</span>}{!isExpired(a) && a.missing.includes("mail.send") && <span className={s.badge} data-tone="neutral">Read only</span>}
           </button>
           <span className={s.dim}>{updatedText(a, now) ?? ""}</span>
           {!isExpired(a) && a.folders.filter((f) => f.role !== "label" && f.role !== "inbox" && f.role !== "snoozed" && f.role !== "drafts").map((f) => (

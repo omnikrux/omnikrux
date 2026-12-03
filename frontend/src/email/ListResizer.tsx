@@ -3,7 +3,7 @@ import s from "./EmailApp.module.css";
 
 const KEY = "omnikrux.email.listWidth";
 export const LIST_MIN = 260;
-const LIST_DEFAULT = 360;
+const LIST_DEFAULT = 404;
 const READING_MIN = 320;
 const STEP = 16;
 
@@ -24,6 +24,7 @@ export function ListResizer({ list, width, onWidth }: { list: RefObject<HTMLElem
   };
   const fit = (n: number) => Math.round(Math.min(widest(), Math.max(LIST_MIN, n)));
   const shown = Math.min(width, widest()); // what the CSS shows after the window got smaller
+  const [dragging, setDragging] = useState(false);
   function drag(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0 || !list.current) return;
     e.preventDefault();
@@ -31,7 +32,8 @@ export function ListResizer({ list, width, onWidth }: { list: RefObject<HTMLElem
     const left = list.current.getBoundingClientRect().left;
     handle.setPointerCapture?.(e.pointerId);
     const move = (m: globalThis.PointerEvent) => onWidth(fit(m.clientX - left));
-    const stop = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", stop); handle.removeEventListener("pointercancel", stop); };
+    setDragging(true);
+    const stop = () => { setDragging(false); handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", stop); handle.removeEventListener("pointercancel", stop); };
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", stop);
     handle.addEventListener("pointercancel", stop);
@@ -42,7 +44,7 @@ export function ListResizer({ list, width, onWidth }: { list: RefObject<HTMLElem
     e.preventDefault();
     onWidth(fit(to));
   }
-  return <div role="separator" aria-orientation="vertical" aria-label="Mail list width" tabIndex={0} className={s.resize}
+  return <div role="separator" aria-orientation="vertical" aria-label="Mail list width" tabIndex={0} className={s.resize} data-dragging={dragging || undefined} data-px={`${Math.round(shown)} px`}
     aria-valuemin={LIST_MIN} aria-valuemax={list.current ? widest() : undefined} aria-valuenow={Math.round(shown)}
     onPointerDown={drag} onKeyDown={key} />;
 }
