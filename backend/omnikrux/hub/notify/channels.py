@@ -2,6 +2,7 @@
 encrypted and answered only as `secret_set`."""
 
 import json
+import logging
 import re
 import secrets
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from omnikrux.hub.models import ChannelRecord
 from omnikrux.hub.notify.notices import iso
 from omnikrux.security.secrets import SecretBox
 
+log = logging.getLogger(__name__)
 BUILTIN = "ch_omnikrux"
 KINDS = ("omnikrux", "email", "slack", "teams", "ntfy", "webhook")
 KIND_TITLES = {
@@ -171,7 +173,15 @@ class ChannelStore:
         async with self._sessionmaker() as session:
             rows = (await session.execute(select(ChannelRecord))).scalars().all()
         rows = sorted(rows, key=lambda r: (r.kind != "omnikrux", r.name.lower(), r.id))
-        return [_channel(row, self._open(row)) for row in rows]
+        return [_channel(row, self._open_or_empty(row)) for row in rows]
+
+    def _open_or_empty(self, row: ChannelRecord) -> dict:
+        """For the list only: an unreadable secret shows as not set, and the rest still lists."""
+        try:
+            return self._open(row)
+        except Exception as exc:  # noqa: BLE001 (logged by type; the secret never is)
+            log.warning("Cannot read the secrets of channel %s (%s)", row.id, type(exc).__name__)
+            return {}
 
     async def get(self, channel_id: str) -> tuple[Channel, dict] | None:
         """The channel and its secrets."""

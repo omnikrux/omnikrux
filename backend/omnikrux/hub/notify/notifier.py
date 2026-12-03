@@ -94,6 +94,18 @@ class Notifier:
             raise DeliveryFailed(exc.message) from None
 
     async def _one(self, channel_id: str, out: Outgoing, actor: str) -> dict:
+        try:
+            return await self._deliver_one(channel_id, out, actor)
+        except Exception as exc:  # noqa: BLE001 (one channel never fails the others or the call)
+            log.warning("Channel %s failed: %s", channel_id, type(exc).__name__)
+            return {
+                "channel_id": channel_id,
+                "kind": None,
+                "ok": False,
+                "message": "Something went wrong.",
+            }
+
+    async def _deliver_one(self, channel_id: str, out: Outgoing, actor: str) -> dict:
         found = await self.channels.get(channel_id)
         if found is None:
             return {
