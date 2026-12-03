@@ -144,7 +144,8 @@
   .app[data-pane="message"] .middle, .app[data-pane="list"] .right { display: none; }
   .back { display: inline-flex; }
   .reading { padding: 0 20px 30px; }
-  .toolbar { margin: 0 -20px; }
+  .toolbar { margin: 0 -20px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .toolbar > * { flex: none; }
   .threadTitle { font-size: 20px; }
   .nav, .tabs button, .ghost, .primary, .toolbar select { min-height: 36px; }
   .link { display: inline-block; min-height: 32px; }
@@ -152,7 +153,7 @@
 /* 720 and below: Write is a floating button, hidden while a message is open (the rail is a bottom bar). */
 @media (max-width: 720px) {
   .fab { display: inline-flex; position: fixed; right: 16px; bottom: 76px; z-index: 10; height: 48px; padding: 0 18px; border-radius: 16px; box-shadow: 0 8px 24px #0006; }
-  .app[data-pane="message"] .fab { display: none; }
+  .app[data-pane="message"] .fab, .app[data-drawer] .fab { display: none; }
   .list { padding-bottom: 80px; }
   .message { border-radius: 14px; }
 }
