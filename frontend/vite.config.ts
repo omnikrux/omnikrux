@@ -129,6 +129,8 @@ export default defineConfig(({ mode, command }) => {
   return {
     plugins,
     base: command === "build" && app ? `/apps/${app}/` : "/",
+    // Icons and the manifest ship once, with the hub; an app bundle carries only its own files.
+    ...(app ? { publicDir: false as const } : {}),
     build: {
       outDir: `dist/${app ?? "hub"}`,
       // Per app: one entry module with a fixed name; the hub keeps index.html.

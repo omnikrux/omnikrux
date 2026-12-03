@@ -1,0 +1,52 @@
+/* Islands: the shared parts every app builds on, from the approved mockups (okx/islands.css). Colours, radii and type come
+   from okx-theme.css; this file only adds what the brand kit does not have, in the same style. */
+
+/* An island: one area on the floor. */
+.okx-island { background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-xl); min-height: 0; }
+
+/* The pill search: the top search, with Ctrl K inside. */
+.okx-search--pill .okx-input { border-radius: var(--okx-radius-pill); background: var(--okx-surface-1); }
+
+/* The two segmented controls: page views (.okx-views) and Day, Week, Month (.okx-seg). */
+.okx-views, .okx-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--okx-radius-md); background: var(--okx-surface-3); }
+.okx-views button, .okx-seg button { height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--okx-text-muted); font: 500 13px var(--okx-font-ui); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.okx-views button:hover, .okx-seg button:hover { color: var(--okx-text); }
+.okx-views [aria-selected="true"], .okx-views [aria-pressed="true"], .okx-seg [aria-selected="true"], .okx-seg [aria-pressed="true"], .okx-seg [aria-checked="true"], .okx-views [aria-checked="true"] { background: var(--okx-surface-1); color: var(--okx-text); box-shadow: var(--okx-shadow-sm); }
+
+/* Filter chips: Email filters, Board labels, the Calendar type filter. */
+.okx-chip { height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--okx-border-strong); background: none; font: 13px var(--okx-font-ui); color: var(--okx-text-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.okx-chip:hover { color: var(--okx-text); }
+.okx-chip[aria-pressed="true"] { background: var(--okx-text); color: var(--okx-bg); border-color: transparent; }
+
+/* The round "?" (HelpTip) and its popover. */
+.okx-help { position: relative; display: inline-flex; vertical-align: middle; }
+.okx-help__btn { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; color: var(--okx-text-faint); background: none; border: 0; cursor: pointer; font: 600 12px var(--okx-font-ui); }
+.okx-help__btn:hover, .okx-help__btn[aria-expanded="true"] { color: var(--okx-text); background: var(--okx-hover); }
+.okx-help__pop { position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; width: min(280px, 80vw); padding: 12px 14px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); box-shadow: var(--okx-shadow-lg); color: var(--okx-text-muted); font: 400 13px / 1.5 var(--okx-font-ui); text-align: left; }
+.okx-help__pop a { color: var(--okx-focus); }
+.okx-help__pop p { margin: 0; }
+
+/* Menus and popovers: surface-2, border-strong, radius-lg, the large shadow. */
+.okx-menu { background: var(--okx-surface-2); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); box-shadow: var(--okx-shadow-lg); }
+
+/* Calendar and account colours: one per calendar or account, also the Email account dots. */
+.okx-c1 { --c: var(--okx-green); } .okx-c2 { --c: var(--okx-blue); } .okx-c3 { --c: var(--okx-cyan); } .okx-c4 { --c: var(--okx-violet); } .okx-c5 { --c: var(--okx-warning); }
+.okx-box { width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid var(--c, var(--okx-border-strong)); display: inline-grid; place-items: center; flex: none; }
+.okx-box.on { background: var(--c, var(--okx-accent)); }
+
+/* The drawer: floats 10px from the edges, 480px; header, scrolling body, footer. A bottom sheet at 720px and below. */
+.okx-scrim { position: fixed; inset: 0; background: var(--okx-overlay); z-index: 40; }
+.okx-drawer { position: fixed; top: 10px; right: 10px; bottom: 10px; width: min(480px, calc(100vw - 20px)); z-index: 41; display: flex; flex-direction: column; background: var(--okx-surface-1); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-xl); box-shadow: var(--okx-shadow-lg); overflow: hidden; }
+.okx-drawer__head { display: flex; align-items: center; gap: 10px; padding: 18px 20px 6px; }
+.okx-drawer__head h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.okx-drawer__body { padding: 10px 20px 20px; overflow: auto; flex: 1; }
+.okx-drawer__foot { padding: 14px 20px; border-top: 1px solid var(--okx-border); display: flex; gap: 8px; justify-content: flex-end; }
+@media (max-width: 720px) {
+  .okx-drawer { left: 0; right: 0; bottom: 0; top: 40px; width: auto; border-radius: 20px 20px 0 0; }
+}
+
+a.okx-btn { text-decoration: none; }
+.okx-btn[aria-pressed="true"] { background: var(--okx-selected); color: var(--okx-text); }
+.okx-btn--icon.okx-btn--sm { width: 28px; }
+
+/* Reduced motion: nothing here moves except the kit's own transitions, which it already switches off. */
