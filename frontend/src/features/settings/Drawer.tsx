@@ -5,7 +5,7 @@ import { focusables } from "../dock/ConfirmDialog";
 import s from "./HubSettings.module.css";
 
 /** A panel that slides in from the right over a dimmed page: a real dialog. Tab stays inside, Escape closes from anywhere, a click outside closes only until something is typed or a link is opened, focus goes to the first field and comes back on close. */
-export function Drawer({ title, hint, wide, onClose, children }: { title: string; hint?: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
+export function Drawer({ title, hint, wide, onClose, onBack, children }: { title: string; hint?: string; wide?: boolean; onClose: () => void; onBack?: () => void; children: ReactNode }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -16,7 +16,8 @@ export function Drawer({ title, hint, wide, onClose, children }: { title: string
     const el = root.current!;
     const back = document.activeElement;
     const release = registerDialogRoot(el);
-    (el.querySelector<HTMLElement>("input:not([readonly]):not([disabled]), select:not([disabled]), textarea:not([disabled])") ?? el.querySelector<HTMLElement>("button:not([disabled])") ?? el).focus();
+    (el.querySelector<HTMLElement>("input:not([readonly]):not([disabled]), select:not([disabled]), textarea:not([disabled])") ?? el.querySelector<HTMLElement>("button:not([disabled])") ?? el).focus({ preventScroll: true }); // the sheet opens at its top, with the title and Close in view
+    el.scrollTop = 0;
     // Escape works wherever focus is (a busy button drops it to the page).
     const onDoc = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close.current(); } };
     document.addEventListener("keydown", onDoc);
@@ -38,7 +39,10 @@ export function Drawer({ title, hint, wide, onClose, children }: { title: string
     <div className={s.overlay} onClick={() => { if (!held.current) onClose(); }} />
     <div ref={root} className={s.drawer} data-wide={wide || undefined} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} tabIndex={-1} onKeyDown={onKey} onInput={() => { held.current = true; }}
       onClick={e => { if ((e.target as Element).closest("a[href]")) held.current = true; }}>
-      <button type="button" className={`${s.btn} ${s.close}`} onClick={onClose}>Close</button>
+      <div className={s.bar}>
+        {onBack ? <button type="button" className={s.btn} onClick={onBack}>Back</button> : <span />}
+        <button type="button" className={s.btn} onClick={onClose}>Close</button>
+      </div>
       <h2 id={`${id}-t`}>{title}</h2>
       {hint && <p className={s.sm}>{hint}</p>}
       {children}

@@ -130,7 +130,7 @@
 
   --okx-accent: var(--okx-green);
   --okx-accent-hover: #0e8f5d;
-  --okx-focus: var(--okx-blue);
+  --okx-focus: #3562e4; /* AA on white and the page ground */ 
   --okx-hover: rgb(16 19 28 / 0.04);
   --okx-selected: rgb(18 164 107 / 0.09);
 

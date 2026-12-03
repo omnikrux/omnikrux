@@ -119,6 +119,8 @@ ul.group { margin: 0; list-style: none; }
 @media (max-width: 640px) { .page { padding: 16px 14px 48px; } .footer { flex-wrap: wrap; } .add { min-width: 180px; } }
 .tabsScroll { overflow-x: auto; scrollbar-width: none; margin: 0 0 28px; }
 .tabs { min-width: max-content; }
+/* On a phone the tabs scroll sideways: the right edge fades to say there are more. */
+@media (max-width: 640px) { .tabsScroll { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); } .tabs { padding-right: 32px; } }
 .page .tab { padding: 10px 14px; min-height: 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--okx-text-muted); font-size: 14px; }
 .page .tab:hover:not(:disabled) { background: none; color: var(--okx-text); }
 .page .tab[aria-selected="true"] { color: var(--okx-text); border-bottom-color: var(--okx-accent); }

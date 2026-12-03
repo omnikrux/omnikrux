@@ -90,3 +90,6 @@
   outline-offset: -2px;
   border-radius: 8px;
 }
+
+/* A phone has no keyboard: the key hint goes. */
+@media (max-width: 720px) { .dock.empty { display: none; } }
