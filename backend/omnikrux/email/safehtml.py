@@ -1,7 +1,10 @@
 """Mail HTML made safe to show: no script, no remote loads until the user allows images."""
 
+import ipaddress
 import re
+import socket
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import nh3
 
@@ -33,6 +36,34 @@ class SafeBody:
     blocked_images: int
 
 
+LOCAL_NAMES = (".localhost", ".local", ".internal", ".home.arpa", ".lan")
+
+
+def is_local(url: str) -> bool:
+    """A loopback, private, link-local or LAN host: a shown image must never reach it."""
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".")
+    except ValueError:
+        return True
+    if "." not in host and ":" not in host:
+        return not host.isdigit() or is_local_ip(host)  # "router", "localhost", or 2130706433
+    if f".{host}".endswith(LOCAL_NAMES):
+        return True
+    return is_local_ip(host)
+
+
+def is_local_ip(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:  # the short and numeric forms a browser also reads, such as 127.1 or 0x7f.1
+            ip = ipaddress.ip_address(socket.inet_aton(host))
+        except OSError:
+            return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return not (mapped or ip).is_global
+
+
 def clean_style(value: str) -> str | None:
     kept = [d for d in value.split(";") if d.strip() and not BAD_CSS.search(d)]
     return ";".join(kept) or None
@@ -60,7 +91,7 @@ def safe_html(
                 return None if part is None else f"{message_path}/parts/{part}"
             if wanted.lower().startswith(("http://", "https://")):
                 if allow_images:
-                    return wanted
+                    return None if is_local(wanted) else wanted
                 blocked += 1
             return None
         if tag == "a" and attribute == "href":

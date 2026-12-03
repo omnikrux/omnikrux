@@ -50,3 +50,27 @@ def test_cid_images_point_at_parts():
     out = clean('<img src="cid:logo@x"><img src="cid:unknown">', cids={"logo@x": 2})
     assert 'src="/m/a/b/parts/2"' in out.html
     assert out.html.count("src=") == 1
+
+
+def test_allowed_images_never_reach_the_console_or_the_lan():
+    """SA-26: with images shown, local and private hosts are still dropped."""
+    local = [
+        "http://127.0.0.1/x.png",
+        "http://127.1:8080/api/x",
+        "http://2130706433/x",
+        "http://[::1]/x",
+        "http://[::ffff:127.0.0.1]/x",
+        "http://192.168.1.1/x",
+        "http://10.0.0.5/x",
+        "http://169.254.169.254/x",
+        "http://0.0.0.0:8080/x",
+        "http://localhost/x",
+        "http://LOCALHOST./x",
+        "http://app.localhost/x",
+        "http://router/x",
+        "http://nas.local/x",
+        "https://user@127.0.0.1/x",
+    ]
+    html = "".join(f'<img src="{u}">' for u in local) + '<img src="https://cdn.example.com/a.png">'
+    shown = clean(html, allow_images=True)
+    assert shown.html.count("src=") == 1 and "https://cdn.example.com/a.png" in shown.html

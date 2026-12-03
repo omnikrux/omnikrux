@@ -159,7 +159,8 @@ async def test_a_pass_does_not_undo_a_read_still_on_its_way(start_email, fake_hu
             sync = client.email.state.sync
             await sync.sync_account("acc_i")
             imap.stall = "UID STORE"  # the server takes its time to store the read flag
-            opened = await client.get(f"/api/email/threads/acc_i/{await thread_of(client)}")
+            body = {"account_id": "acc_i", "thread_id": await thread_of(client)}
+            opened = await client.post("/api/email/threads-read", json=body)
             assert opened.status_code == 200
             await sync.sync_account("acc_i")  # reads the server before the flag landed
             async with client.email.state.sessionmaker() as session:

@@ -1,6 +1,10 @@
+import asyncio
+import time
+
 import pytest
 from sqlalchemy import select
 
+from omnikrux.email import mail
 from omnikrux.email.models import HeaderRow
 from omnikrux.email.providers import Endpoints
 from tests.email.fakegraph import FakeGraph
@@ -51,8 +55,18 @@ async def test_open_thread_marks_read(graph_app):
     assert message["attachments"] == [
         {"part": 2, "filename": "quote.pdf", "size": 5, "content_type": "application/pdf"}
     ]
-    assert graph_app.graph.messages[mid]["isRead"] is True
+    assert graph_app.graph.messages[mid]["isRead"] is False  # SA-26: a GET changes nothing
+    assert (await cached(graph_app))[0].unread
+    read = await graph_app.post(
+        "/api/email/threads-read", json={"account_id": "acc_1", "thread_id": row["thread_id"]}
+    )
+    assert read.status_code == 200 and read.json() == {"done": 1}
     assert not (await cached(graph_app))[0].unread
+    for _ in range(50):  # the server is told in the background
+        if graph_app.graph.messages[mid]["isRead"]:
+            break
+        await asyncio.sleep(0.05)
+    assert graph_app.graph.messages[mid]["isRead"] is True
     shown = (
         await graph_app.get(f"/api/email/threads/acc_1/{row['thread_id']}", params={"images": mid})
     ).json()
@@ -131,3 +145,58 @@ async def test_delete_and_missing_folders(graph_app, fake_hub):
     done = await graph_app.post("/api/email/messages/actions", json={**body, "action": "delete"})
     assert done.json() == {"done": 1} and fake_hub.audits[0]["action"] == "mail_delete"
     assert mid not in graph_app.graph.messages
+
+
+NL = "\r\n"
+
+
+def many_parts(count: int) -> bytes:
+    html = "<p>" + "x" * 270_000 + "".join(f'<img src="cid:c{i}">' for i in range(0, count, 500))
+    body = f"--B{NL}Content-Type: text/html{NL}{NL}{html}{NL}"
+    body += "".join(
+        f"--B{NL}Content-Type: image/png{NL}Content-ID: <c{i}>{NL}"
+        f'Content-Disposition: inline; filename="a{i}.png"{NL}{NL}AAAA{NL}'
+        for i in range(count)
+    )
+    head = f"From: a@example.com{NL}MIME-Version: 1.0{NL}"
+    head += f'Content-Type: multipart/related; boundary="B"{NL}{NL}'
+    return (head + body + f"--B--{NL}").encode()
+
+
+def nested(depth: int) -> bytes:
+    text = f"From: a@example.com{NL}MIME-Version: 1.0{NL}"
+    text += "".join(
+        f'Content-Type: multipart/mixed; boundary="b{i}"{NL}{NL}--b{i}{NL}' for i in range(depth)
+    )
+    text += f"Content-Type: text/plain{NL}{NL}hi{NL}"
+    text += "".join(f"--b{i}--{NL}" for i in reversed(range(depth)))
+    return text.encode()
+
+
+def read(raw: bytes) -> dict:
+    return mail.read_message(raw, account_id="a", message_id="m", allow_images=False)
+
+
+def test_crafted_mime_is_refused_quickly():
+    """SA-8: a mail with very many parts or very deep nesting is a per-message error, fast."""
+    started = time.monotonic()
+    wide = read(many_parts(20_000))
+    assert time.monotonic() - started < 1
+    deep = read(nested(3_000))
+    assert wide["error"] and deep["error"] and wide["html"] is None and deep["text"] is None
+    ordinary = read(many_parts(300))  # a large but real mail still reads, with its inline pictures
+    assert ordinary["error"] is None and len(ordinary["attachments"]) == 299
+    assert read(nested(150))["text"].strip() == "hi"
+
+
+async def test_thread_with_a_crafted_mail_still_opens(graph_app):
+    graph_app.graph.add(_raw=HTML_MAIL)
+    bad = graph_app.graph.add(_raw=nested(3_000))
+    rows = await synced(graph_app)
+    for row in rows:
+        got = await graph_app.get(f"/api/email/threads/acc_1/{row['thread_id']}")
+        assert got.status_code == 200
+        for message in got.json()["messages"]:
+            assert bool(message["error"]) == (message["message_id"] == bad)
+    part = await graph_app.get(f"/api/email/messages/acc_1/{bad}/parts/1")
+    assert part.status_code == 404

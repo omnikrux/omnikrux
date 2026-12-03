@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import EmailMessage
-from email.utils import format_datetime, getaddresses, make_msgid
+from email.utils import format_datetime, formataddr, getaddresses, make_msgid
 from typing import Literal
 
 import nh3
@@ -44,7 +44,7 @@ def addresses(value: str) -> list[str]:
             continue
         if not ADDRESS.fullmatch(address):
             raise BadAddress(address)
-        out.append(f"{name} <{address}>" if name else address)
+        out.append(formataddr((name, address)))  # quoted: a name never adds recipients
     return out
 
 
