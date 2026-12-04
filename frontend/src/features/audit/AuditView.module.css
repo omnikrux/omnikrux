@@ -130,11 +130,6 @@
   padding: 0 16px;
 }
 
-@media (max-width: 1000px) {
-  .who { display: none; }
-  .scroll { padding: 0 8px; }
-}
-
 .table {
   --audit-gap: 12px;
   --audit-start: 18px;
@@ -392,4 +387,9 @@
 
 .foot .count:last-child {
   margin-left: auto;
+}
+
+@media (max-width: 1000px) {
+  .who { display: none; }
+  .scroll { padding: 0 8px; }
 }
