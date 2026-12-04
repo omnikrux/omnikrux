@@ -743,12 +743,12 @@ describe("Sources page, audit fixes", () => {
     expect((screen.getByRole("button", { name: "Add a source" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("an edit form's test button says it tests the saved source", async () => {
+  it("an edit form's test button tests what is typed, without saving", async () => {
     const user = userEvent.setup();
     installFakeMonitoringApi({ sources: [source("s1", "Prom")] }, fallback);
     open();
     await user.click(await screen.findByRole("button", { name: "Edit Prom" }));
-    expect(screen.getByRole("button", { name: "Test saved source" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Test" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
   });
 

@@ -16,7 +16,8 @@ export const updateSource = (id: string, body: SourcePatch) => patchJson<SourceO
 export const sourceDeleteReview = (id: string) => getJson<SourceDeleteReviewOut>(`${BASE}/sources/${enc(id)}/delete-review`);
 export const deleteSource = (id: string, token: string) => deleteEmpty(`${BASE}/sources/${enc(id)}?token=${enc(token)}`);
 export const testNewSource = (body: SourceIn) => postJson<TestOut>(`${BASE}/sources/test`, body);
-export const testSource = (id: string) => postJson<TestOut>(`${BASE}/sources/${enc(id)}/test`);
+/** Test a saved source; with `edit`, as that unsaved edit would leave it (nothing is stored). */
+export const testSource = (id: string, edit?: SourcePatch) => postJson<TestOut>(`${BASE}/sources/${enc(id)}/test`, edit);
 export const sourceHealth = (refresh = false) => getJson<Record<string, HealthOut>>(`${BASE}/sources/health${refresh ? "?refresh=true" : ""}`);
 /** The metrics and labels a source holds for one project (that project's link filter applied). */
 export const sourceFields = (id: string, projectId: string) =>

@@ -282,7 +282,7 @@ export function SourceForm(props: SourceFormProps) {
     if ("text" in built) return setProblem(built);
     setTesting(true);
     try {
-      const out: TestOut = initial ? await testSource(initial.id) : await testNewSource(built.body);
+      const out: TestOut = initial ? await testSource(initial.id, built.patch) : await testNewSource(built.body);
       setResult(out.ok
         ? { ok: true, text: `Connected · version ${out.version ?? "unknown"}` }
         : { ok: false, text: out.message ?? "The source didn't answer. Check the address and sign-in, then test again." });
@@ -425,7 +425,7 @@ export function SourceForm(props: SourceFormProps) {
       <div ref={actions} className={s.actions}>
         {/* aria-disabled, not disabled: a pressed button keeps the keyboard while it waits. */}
         <button type="button" className={s.secondary} onClick={() => void test()} aria-disabled={busy || testing || undefined}>
-          {testing ? "Testing…" : initial ? "Test saved source" : "Test connection"}
+          {testing ? "Testing…" : initial ? "Test" : "Test connection"}
         </button>
         <span className={s.spacer} />
         <button type="button" className={s.secondary} onClick={() => { if (!busyRef.current) { release(); onCancel(); } }} aria-disabled={busy || undefined}>Cancel</button>

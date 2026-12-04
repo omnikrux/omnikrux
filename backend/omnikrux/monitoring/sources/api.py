@@ -528,6 +528,32 @@ async def _change(registry: ClusterRegistry, old: SourceConfig, body: SourcePatc
     )
 
 
+def _applied(old: SourceConfig, change: SourceChange) -> SourceConfig:
+    """`old` as `SourceStore.update` would leave it, without storing anything."""
+    auth_type = change.auth_type or old.auth_type
+    given, kept = change.secrets, old.secrets
+    secrets = SourceSecrets(
+        password=given.password if given.password is not None else kept.password,
+        token=given.token if given.token is not None else kept.token,
+        api_key=given.api_key if given.api_key is not None else kept.api_key,
+        client_key_pem=given.client_key_pem if given.client_key_pem is not None else kept.client_key_pem,
+        headers={**kept.headers, **given.headers},
+    )
+    return replace(
+        old,
+        url=(change.url or None) if change.url is not None else old.url,
+        cluster=change.cluster or old.cluster,
+        path_prefix=old.path_prefix if change.path_prefix is None else change.path_prefix,
+        auth_type=auth_type,
+        username=change.username if change.username is not None else old.username,
+        header_name=change.header_name if change.header_name is not None else old.header_name,
+        client_cert_pem=change.client_cert_pem if change.client_cert_pem is not None else old.client_cert_pem,
+        ca_pem=(change.ca_pem or None) if change.ca_pem is not None else old.ca_pem,
+        header_names=change.header_names if change.header_names is not None else old.header_names,
+        secrets=secrets,
+    )
+
+
 def _check_changed_certificates(old: SourceConfig, body: SourcePatch, change: SourceChange) -> None:
     """The certificates a PATCH gives (only those: a stored one is not checked again)."""
     if body.ca_pem:
@@ -547,10 +573,21 @@ def _check_changed_certificates(old: SourceConfig, body: SourcePatch, change: So
 
 
 @router.post("/{id}/test")
-async def test_source(id: str, request: Request) -> TestOut:
-    """Test a stored source; the result is kept as its last check and refreshes the cache."""
+async def test_source(id: str, request: Request, body: SourcePatch | None = None) -> TestOut:
+    """Test a stored source; the result is kept as its last check and refreshes the cache. With a
+    `body` (an edit not saved yet) the source is tested as the edit would leave it: nothing is
+    stored and the last check is untouched."""
     services = _services(request)
-    health = await services.health.check(await _source(services, id), timeout=TEST_SECONDS)
+    source = await _source(services, id)
+    if body is not None and body.model_dump(exclude_none=True):
+        change = await _change(_registry(request), source, body)
+        _check_changed_certificates(source, body, change)
+        config = _applied(source, change)
+        result = await run_test(
+            services.connectors.get(config.type), services.transports.for_source(config), config.name, TEST_SECONDS
+        )
+        return TestOut(ok=result.ok, version=result.version, message=result.message)
+    health = await services.health.check(source, timeout=TEST_SECONDS)
     return TestOut(ok=health.state == "up", version=health.version, message=health.message)
 
 
