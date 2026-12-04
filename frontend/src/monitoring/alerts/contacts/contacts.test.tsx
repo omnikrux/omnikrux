@@ -66,6 +66,17 @@ describe("contact points", () => {
     expect(requests(api, "POST", "/contact-points")).toHaveLength(0);
   });
 
+  it("the webhook address is hidden until Show is pressed", async () => {
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole("button", { name: "Add a contact point" }));
+    const field = (await screen.findByLabelText("Webhook address")) as HTMLInputElement;
+    await user.click(screen.getByRole("button", { name: /^Show the/ }));
+    expect(field.type).toBe("text");
+    await user.click(screen.getByRole("button", { name: /^Show the/ }));
+    expect(field.type).toBe("password");
+  });
+
   it("saving a contact point keeps its secret out of the page", async () => {
     const user = userEvent.setup();
     const { api, app } = open();
