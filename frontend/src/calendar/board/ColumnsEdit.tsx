@@ -71,6 +71,7 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
 
   return (
     <div className={w.edit} ref={root}>
+      <p className={w.note}>The last column is the done column.</p>
       <div className={w.cols} style={{ gridTemplateColumns: `repeat(${draft.length}, minmax(190px, 1fr))` }}>
         {draft.map((c, i) => (
           <section key={c.id} data-col={c.id} className={w.col} aria-label={c.name || "New column"}

@@ -1,4 +1,4 @@
-import type { PtoOut, Role } from "../api/types";
+import type { PtoKind, PtoOut, Role } from "../api/types";
 import { addDays, fromZoned } from "../time";
 
 /** The fields the rota logic reads; old fixtures without a role or override are Primary shifts. */
@@ -92,11 +92,11 @@ export function workdaysByYear(start: string, end: string): Record<string, numbe
 }
 export const workdays = (start: string, end: string) => Object.values(workdaysByYear(start, end)).reduce((a, b) => a + b, 0);
 
-/** Vacation and Other come off the balance; Sick days are listed but not taken from it. Taken is up to yesterday. */
-export function balance(pto: PtoOut[], year: number, allowed: number, today: string) {
+/** Each type is counted apart: Vacation and National days have an allowance, Sick and Other are only counted. Taken is up to yesterday. */
+export function balance(pto: PtoOut[], year: number, allowed: number, today: string, kind: PtoKind = "vacation") {
   let taken = 0, planned = 0;
   for (const p of pto) {
-    if (p.kind === "sick") continue;
+    if (p.kind !== kind) continue;
     const y = String(year);
     const from = p.start_date > `${y}-01-01` ? p.start_date : `${y}-01-01`, to = p.end_date < `${y}-12-31` ? p.end_date : `${y}-12-31`;
     if (from > to) continue;

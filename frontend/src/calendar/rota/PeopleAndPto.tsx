@@ -6,7 +6,8 @@ import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
 import { monthGrid, weekStart } from "../time";
 import { weekdayIndex } from "../views/items";
-import { Avatar, Copy, PTO_NAMES, ROLE_NAMES, dayText, when } from "./bits";
+import { Avatar, Copy, PTO_NAMES, ROLE_NAMES, dayText, ptoTone, when } from "./bits";
+import Stepper from "./Stepper";
 import { balance, ptoClashes, ptoStatus, workdays, workdaysByYear } from "./oncall";
 import css from "./OnCall.module.css";
 
@@ -35,6 +36,8 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const thisYear = Number(today.slice(0, 4));
   const [year, setYear] = useState(thisYear);
   const allowed = settings?.pto_days ?? 25;
+  const nationalAllowed = settings?.national_days ?? 10;
+  const allowanceOf = (k: PtoKind) => (k === "national" ? nationalAllowed : allowed);
   const comingUp = (id: string) => rota.filter(s => s.person_id === id && new Date(s.ends_at) > now).length;
 
   // People form
@@ -68,6 +71,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const editO = (p: PtoOut) => { setKind(p.kind); setFrom(p.start_date); setTo(p.end_date); setNote(p.note); setPtoId(p.id); setMonth(p.start_date.slice(0, 7)); setOError(null); };
   const pickDay = (d: string) => {
     setOError(null);
+    setYear(Number(d.slice(0, 4)));
     if (!pickEnd || !from || d < from) { setFrom(d); setTo(d); setPickEnd(true); } else { setTo(d); setPickEnd(false); }
   };
   const range = /^\d{4}-\d\d-\d\d$/.test(from) && /^\d{4}-\d\d-\d\d$/.test(to) && from <= to;
@@ -86,13 +90,16 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
 
   // Balance
   const b = balance(mine, year, allowed, today);
-  const [days, setDays] = useState<string | null>(null);
-  const saveDays = async () => {
-    const v = Number(days);
-    if (!Number.isInteger(v) || v < 0 || v > 366) return setOError("Days per year is a whole number from 0 to 366.");
-    setDays(null);
-    if (settings && v !== settings.pto_days) { try { await putOncallSettings({ ...settings, pto_days: v }); onChanged(); } catch (err) { setOError(failure(err)); } }
+  const nb = balance(mine, year, nationalAllowed, today, "national");
+  const [stepping, setStepping] = useState<"pto_days" | "national_days" | null>(null);
+  const saveAllowance = async (field: "pto_days" | "national_days", v: number) => {
+    if (!settings) return;
+    await putOncallSettings({ ...settings, pto_days: allowed, national_days: nationalAllowed, [field]: v });
+    onChanged();
   };
+  const allowanceBox = (field: "pto_days" | "national_days", label: string, value: number) => stepping === field
+    ? <div style={{ gridColumn: "1 / -1" }}><small>{label}</small><Stepper label={label} value={value} onSave={v => saveAllowance(field, v)} onClose={() => setStepping(null)} /></div>
+    : <div><small>{label}</small><b>{value}<button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Change ${label.toLowerCase()}`} title={`Change ${label.toLowerCase()}`} onClick={() => setStepping(field)}>{PEN}</button></b></div>;
   const yearRows = mine.filter(p => p.start_date <= `${year}-12-31` && p.end_date >= `${year}-01-01`);
   const next = mine.find(p => p.end_date >= today);
   const nextClashes = next && me ? ptoClashes(rota, [next], me.id, zone) : [];
@@ -189,7 +196,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                     const st = ptoStatus(p, today);
                     return (
                       <tr key={p.id} aria-current={ptoId === p.id}>
-                        <td><span className={`okx-badge ${p.kind === "sick" ? "okx-badge--warning" : "okx-badge--plain"}`}>{PTO_NAMES[p.kind]}</span></td>
+                        <td><span className={`okx-badge okx-badge--plain ${ptoTone(p.kind)}`}><i className={css.kindDot} />{PTO_NAMES[p.kind]}</span></td>
                         <td>{dayText(p.start_date)}</td>
                         <td>{dayText(p.end_date)}</td>
                         <td style={{ fontVariantNumeric: "tabular-nums" }}>{workdaysByYear(p.start_date, p.end_date)[String(year)] ?? 0}</td>
@@ -216,6 +223,17 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               </div>
             )}
           </section>
+
+          {next && (
+            <section className={`${css.panel} ${css.sec}`} aria-labelledby="pp-shows">
+              <h3 id="pp-shows" style={{ fontSize: 14 }}>How it shows in Calendar</h3>
+              <span className={styles.hint}>Week of {dayText(weekStart(next.start_date))}, all-day row</span>
+              <div className={css.strip}>
+                <span className={`${css.sPto} ${ptoTone(next.kind)}`}>PTO, {PTO_NAMES[next.kind]}</span>
+                {nextClashes.slice(0, 2).map(c => <span key={`${c.shift.id}-${c.start.getTime()}`} className={css.sOn}>On call, {c.shift.name}, {ROLE_NAMES[c.shift.role]}</span>)}
+              </div>
+            </section>
+          )}
         </div>
 
         <div className={css.col}>
@@ -223,56 +241,60 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
             <div className={css.head}>
               <h3 id="pp-balance">PTO balance</h3>
               <div className={styles.seg} role="group" aria-label="Year">
-                {[thisYear - 1, thisYear, thisYear + 1].map(y => <button key={y} type="button" aria-pressed={year === y} onClick={() => setYear(y)}>{y}</button>)}
+                {[thisYear - 1, thisYear, thisYear + 1].map(y => <button key={y} type="button" aria-pressed={year === y} onClick={() => { setYear(y); setMonth(y === thisYear ? today.slice(0, 7) : `${y}-01`); }}>{y}</button>)}
               </div>
             </div>
-            <div className={css.big}><b>{b.left}</b><span className={css.muted}>days left in {year}</span></div>
-            <div className={css.meter} role="img" aria-label={`${b.taken} taken and ${b.planned} planned of ${b.allowed} days`}>
-              <i style={{ width: `${Math.min(100, b.allowed ? (b.taken / b.allowed) * 100 : 0)}%` }} />
-              <i style={{ width: `${Math.min(100, b.allowed ? (b.planned / b.allowed) * 100 : 0)}%` }} />
-            </div>
-            <div className={css.boxes}>
-              <div>
-                <small>Days per year</small>
-                {days === null
-                  ? <b>{allowed}<button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Change days per year" title="Change days per year" onClick={() => setDays(String(allowed))}>{PEN}</button></b>
-                  : <b><input type="number" aria-label="Days per year" min={0} max={366} value={days} autoFocus onChange={e => setDays(e.target.value)} onBlur={() => void saveDays()} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveDays(); } if (e.key === "Escape") setDays(null); }} /></b>}
+            <div className={ptoTone("vacation")}>
+              <div className={css.big}><b>{b.left}</b><span className={css.muted}>vacation days left in {year}</span></div>
+              <div className={css.meter} role="img" aria-label={`Vacation: ${b.taken} taken and ${b.planned} planned of ${b.allowed} days`} style={{ margin: "10px 0" }}>
+                <i style={{ width: `${Math.min(100, b.allowed ? (b.taken / b.allowed) * 100 : 0)}%` }} />
+                <i style={{ width: `${Math.min(100, b.allowed ? (b.planned / b.allowed) * 100 : 0)}%` }} />
               </div>
-              <div><small>Used</small><b>{b.used}</b><small>{b.taken} taken, {b.planned} planned</small></div>
-              <div><small>Left</small><b>{b.left}</b><small>after planned days</small></div>
+              <div className={css.boxes}>
+                {allowanceBox("pto_days", "Days per year", allowed)}
+                <div><small>Used</small><b>{b.used}</b><small>{b.taken} taken, {b.planned} planned</small></div>
+                <div><small>Left</small><b>{b.left}</b><small>after planned days</small></div>
+              </div>
             </div>
-            <p className={styles.hint} style={{ margin: 0 }}>Weekends are not counted. Sick days are listed but not taken from the balance. Days off live in OmniKrux only and show in every Calendar view as all-day blocks.</p>
+            <div className={`${css.sec3} ${ptoTone("national")}`}>
+              <div className={css.big}><b>{nb.left}</b><span className={css.muted}>national days left in {year}</span></div>
+              <div className={css.meter} role="img" aria-label={`National days: ${nb.taken} taken and ${nb.planned} planned of ${nb.allowed} days`}>
+                <i style={{ width: `${Math.min(100, nb.allowed ? (nb.taken / nb.allowed) * 100 : 0)}%` }} />
+                <i style={{ width: `${Math.min(100, nb.allowed ? (nb.planned / nb.allowed) * 100 : 0)}%` }} />
+              </div>
+              <div className={css.boxes}>
+                {allowanceBox("national_days", "National days", nationalAllowed)}
+                <div><small>Used</small><b>{nb.used}</b><small>{nb.taken} taken, {nb.planned} planned</small></div>
+                <div><small>Left</small><b>{nb.left}</b><small>after planned days</small></div>
+              </div>
+            </div>
+            <p className={css.small} style={{ margin: 0 }}>
+              <span className={ptoTone("sick")}><i className={css.kindDot} />Sick</span> {balance(mine, year, 0, today, "sick").taken} {balance(mine, year, 0, today, "sick").taken === 1 ? "day" : "days"} taken. <span className={ptoTone("other")}><i className={css.kindDot} />Other</span> {balance(mine, year, 0, today, "other").taken} {balance(mine, year, 0, today, "other").taken === 1 ? "day" : "days"} taken.
+            </p>
+            <p className={styles.hint} style={{ margin: 0 }}>Weekends are not counted. Vacation and National days are counted apart, and Sick and Other have no allowance. Days off live in OmniKrux only and show in every Calendar view as all-day blocks.</p>
           </section>
 
-          {next && (
-            <section className={`${css.panel} ${css.sec}`} aria-labelledby="pp-shows">
-              <h3 id="pp-shows" style={{ fontSize: 14 }}>How it shows in Calendar</h3>
-              <span className={styles.hint}>Week of {dayText(weekStart(next.start_date))}, all-day row</span>
-              <div className={css.strip}>
-                <span className={css.sPto}>PTO, {PTO_NAMES[next.kind]}</span>
-                {nextClashes.slice(0, 2).map(c => <span key={`${c.shift.id}-${c.start.getTime()}`} className={css.sOn}>On call, {c.shift.name}, {ROLE_NAMES[c.shift.role]}</span>)}
-              </div>
-            </section>
-          )}
 
           <form className={`${css.panel} ${css.sec}`} aria-labelledby="pp-add" onSubmit={e => void saveO(e)}>
             <div className={css.head}><h3 id="pp-add">{ptoId ? "Edit days off" : "Add days off"}</h3>{ptoId && <span className="okx-badge okx-badge--info">Editing</span>}</div>
             {!me && <p className={styles.note} role="note">Mark yourself as Me in the people list to add days off.</p>}
             <div className={styles.field} role="group" aria-labelledby="pp-kind">
               <span id="pp-kind">Type</span>
-              <div className={styles.seg}>{(Object.keys(PTO_NAMES) as PtoKind[]).map(k => <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>{PTO_NAMES[k]}</button>)}</div>
+              <div className={styles.segWrap}>{(Object.keys(PTO_NAMES) as PtoKind[]).map(k => <button key={k} type="button" className={ptoTone(k)} aria-pressed={kind === k} onClick={() => setKind(k)}><i className={css.kindDot} />{PTO_NAMES[k]}</button>)}</div>
             </div>
             <div className={css.grid2}>
-              <div className={styles.field}><label htmlFor="pp-from">From</label><DateField id="pp-from" mode="date" zone={zone} value={from} onChange={v => { setFrom(v); if (!to || to < v) setTo(v); if (v) setMonth(v.slice(0, 7)); setOError(null); }} /></div>
-              <div className={styles.field}><label htmlFor="pp-to">To</label><DateField id="pp-to" mode="date" zone={zone} value={to} onChange={v => { setTo(v); setOError(null); }} partner={from} /></div>
+              <div className={styles.field}><label htmlFor="pp-from">From</label><DateField id="pp-from" mode="date" zone={zone} value={from} onChange={v => { setFrom(v); if (!to || to < v) setTo(v); if (v) { setMonth(v.slice(0, 7)); setYear(Number(v.slice(0, 4))); } setOError(null); }} /></div>
+              <div className={styles.field}><label htmlFor="pp-to">To</label><DateField id="pp-to" mode="date" zone={zone} value={to} onChange={v => { setTo(v); setOError(null); }} /></div>
             </div>
-            <RangeMonth month={month} from={range ? from : ""} to={range ? to : ""} today={today} onMonth={setMonth} onPick={pickDay} />
-            <span className={styles.hint}>Striped days are weekends and are not counted.</span>
+            <div className={ptoTone(kind)}>
+              <RangeMonth month={month} from={range ? from : ""} to={range ? to : ""} today={today} onMonth={setMonth} onPick={pickDay} />
+            </div>
+            <span className={styles.hint}>{pickEnd ? "Pick the last day." : "Striped days are weekends and are not counted."}</span>
             {candidate && (
               <div className={styles.alert} data-tone="ok" role="status">
                 <div>
                   <b>{workdays(from, to)} working {workdays(from, to) === 1 ? "day" : "days"}.</b>
-                  {kind === "sick" ? "Sick days are not taken from the balance." : `After this you have ${Object.keys(byYear).map(y => `${balance([...others, candidate], Number(y), allowed, today).left} days left in ${y}`).join(" and ") || `${balance(others, Number(from.slice(0, 4)), allowed, today).left} days left in ${from.slice(0, 4)}`}.`}
+                  {kind === "sick" || kind === "other" ? `${PTO_NAMES[kind]} days have no allowance.` : `After this you have ${Object.keys(byYear).map(y => `${balance([...others, candidate], Number(y), allowanceOf(kind), today, kind).left} ${kind === "national" ? "national days" : "days"} left in ${y}`).join(" and ") || `${balance(others, Number(from.slice(0, 4)), allowanceOf(kind), today, kind).left} ${kind === "national" ? "national days" : "days"} left in ${from.slice(0, 4)}`}.`}
                 </div>
               </div>
             )}
@@ -309,6 +331,7 @@ function RangeMonth({ month, from, to, today, onMonth, onPick }: { month: string
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(d => <span key={d}>{d}</span>)}
         {monthGrid(month).map(d => (
           <button key={d} type="button" data-out={d.slice(0, 7) !== month} data-wknd={weekdayIndex(d) >= 5} data-in={!!from && d >= from && d <= to} data-end={d === from || d === to}
+            data-first={d === from} data-last={d === to} data-rowstart={weekdayIndex(d) === 0} data-rowend={weekdayIndex(d) === 6}
             aria-pressed={!!from && d >= from && d <= to} aria-label={`${dayText(d)}${d === today ? ", today" : ""}`} onClick={() => onPick(d)}>{Number(d.slice(8))}</button>
         ))}
       </div>

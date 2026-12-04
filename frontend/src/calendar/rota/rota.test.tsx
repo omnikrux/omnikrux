@@ -47,7 +47,7 @@ beforeEach(() => {
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
     if (url.startsWith("/api/calendar/windows")) return answer(windows);
-    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25 });
+    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25, national_days: 10 });
     if (url === "/api/calendar/people" && method === "GET") return answer(people);
     if (url === "/api/calendar/pto" && method === "GET") return answer(pto);
     if (url.startsWith("/api/calendar/oncall") && method === "GET") return answer(rota);
@@ -136,12 +136,20 @@ describe("On call", () => {
   });
 
   it("says when no Primary is on call soon", async () => {
-    rota = rota.filter(s => (s as { id: string }).id !== "m2");
+    rota = rota.map(s => ((s as { id: string }).id === "m2" ? shift("m2", "p_maria", "Maria", "primary", "2026-12-30T09:00", "2027-01-11T09:00") : s));
     await open();
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText("No Primary on call")).toBeTruthy();
     expect(within(alert).getByText(/Mon 28 Dec 09:00/)).toBeTruthy();
-    expect(alert.textContent).toMatch(/to (no later shift|\w{3} \d+ \w{3} 09:00 \()/); // the real end, never cut at now plus 14 days
+    expect(alert.textContent).toMatch(/to Wed 30 Dec 09:00 \(/);
+  });
+
+  it("shows time after the last shift as Not planned, with no alert", async () => {
+    rota = rota.filter(s => (s as { id: string }).id !== "m2");
+    await open();
+    expect(await screen.findAllByRole("button", { name: /^Not planned from/ })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/No Primary on call/)).toBeNull();
   });
 
   it("shows days off in the PTO lane, warns of the shift, and shows them in the month", async () => {
@@ -152,7 +160,7 @@ describe("On call", () => {
     await user.click(screen.getByRole("tab", { name: "Calendar" }));
     await user.keyboard("m");
     const grid = await screen.findByRole("grid", { name: "Month" });
-    expect(within(grid).getAllByText("PTO, Vacation").length).toBe(8);
+    expect(within(grid).getAllByText("PTO, Vacation").length).toBe(2); // one label per week row (R7), not one per day
   });
 
   it("draws a freeze in the freezes lane and adds a maintenance freeze from the Add menu", async () => {
@@ -191,6 +199,41 @@ describe("People and PTO", () => {
     expect(screen.getByText("You are on call.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Add days off" }));
     await waitFor(() => expect(posted("/api/calendar/pto")).toEqual({ kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }));
+  });
+
+  it("moves the month picker with the year and follows a picked date", async () => {
+    const user = await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    await user.click(screen.getByRole("button", { name: "2027" }));
+    expect(screen.getByText("January 2027")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Days off in 2027" })).toBeTruthy();
+  });
+
+  it("edits days per year with the stepper: Save writes, Cancel and blur do not", async () => {
+    const user = await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    await user.click(screen.getByRole("button", { name: "Change days per year" }));
+    const field = screen.getByRole("textbox", { name: "Days per year" });
+    await user.keyboard("{ArrowUp}{Shift>}{ArrowUp}{/Shift}");
+    expect((field as HTMLInputElement).value).toBe("31");
+    await user.tab();
+    await user.tab(); // leaving the field saves nothing
+    expect(calls.some(c => c.method === "PUT" && c.url === "/api/calendar/oncall-settings")).toBe(false);
+    await user.click(screen.getAllByRole("button", { name: "Cancel" })[0]);
+    expect(screen.queryByRole("textbox", { name: "Days per year" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Change days per year" }));
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(calls.find(c => c.method === "PUT" && c.url === "/api/calendar/oncall-settings")?.body).toEqual({ handover: "09:00", pto_days: 24, national_days: 10 }));
+  });
+
+  it("refuses a days per year outside 0 to 366 right under the field", async () => {
+    const user = await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    await user.click(screen.getByRole("button", { name: "Change national days" }));
+    await user.clear(screen.getByRole("textbox", { name: "National days" }));
+    await user.type(screen.getByRole("textbox", { name: "National days" }), "400{Enter}");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/0 to 366/);
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
   });
 
   it("adds a person and removes one after asking", async () => {
