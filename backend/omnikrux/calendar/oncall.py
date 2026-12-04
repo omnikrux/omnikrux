@@ -115,14 +115,18 @@ async def fill_person(session: AsyncSession, p: Person, body: PersonIn) -> None:
     )
     if clash:
         raise fail(409, "name_taken", f"{body.name} is already in the list.")
+    if p.is_me and not body.is_me:
+        raise fail(422, "keep_me", "One person is always Me. Mark another person as Me instead.")
     p.name, p.email, p.phone, p.pager = body.name, body.email, body.phone, body.pager
     p.role, p.is_me = body.role, body.is_me
 
 
 async def only_me(session: AsyncSession, p: Person) -> None:
-    """Exactly one person is Me: marking one clears the others."""
+    """Exactly one person is Me: marking one clears the others, and the days off move along,
+    since PTO is only ever Me's."""
     if p.is_me:
         await session.execute(update(Person).where(Person.id != p.id).values(is_me=False))
+        await session.execute(update(Pto).where(Pto.person_id != p.id).values(person_id=p.id))
 
 
 @router.get("/people")
@@ -461,6 +465,16 @@ async def change_shift(shift_id: str, body: ShiftIn, request: Request, session: 
                 422,
                 "overrides_outside",
                 "This shift has an override outside the new times. Change or remove it first.",
+            )
+        if await session.scalar(
+            select(Shift.id)
+            .where(Shift.override_of == row.id, Shift.person_id == body.person_id)
+            .limit(1)
+        ):
+            raise fail(
+                422,
+                "same_person",
+                "That person already covers part of this shift. Change or remove the override first.",
             )
     row.person_id, row.name, row.role = body.person_id, names[body.person_id], role
     row.starts_at, row.ends_at = body.starts_at, body.ends_at

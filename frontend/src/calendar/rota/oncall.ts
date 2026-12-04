@@ -9,14 +9,13 @@ export interface Segment<S extends Shift = Shift> { shift: S; start: Date; end: 
 const roleOf = (s: Shift) => s.role ?? "primary";
 const ms = (t: string) => new Date(t).getTime();
 
-/** The shift that counts for a role at an instant: an override beats the shift it covers, otherwise the one added last wins. */
+/** The shift that counts for a role at an instant: the one added last. An override is always added after the shift it covers, so it wins there. */
 export function winner<S extends Shift>(shifts: S[], role: Role, at: Date): S | null {
   const t = at.getTime();
   let best: S | null = null;
   for (const s of shifts) {
     if (roleOf(s) !== role || ms(s.starts_at) > t || t >= ms(s.ends_at)) continue;
-    const better = !best || (!!s.override_of !== !!best.override_of ? !!s.override_of : s.added_at >= best.added_at);
-    if (better) best = s;
+    if (!best || s.added_at >= best.added_at) best = s;
   }
   return best;
 }

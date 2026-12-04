@@ -68,7 +68,10 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
   const onTop = (s: ShiftOut) => !!s.override_of || rota.some(o => o.id !== s.id && o.role === s.role && !o.override_of && o.added_at < s.added_at && overlaps(o, s));
   const lane = (role: ShiftOut["role"]) => { const mine = rota.filter(s => s.role === role && inView(s)); return { top: mine.filter(onTop), base: mine.filter(s => !onTop(s)) }; };
   const primary = lane("primary"), secondary = lane("secondary");
-  const holes = gaps(rota, new Date(Math.max(t, lo)), new Date(hi));
+  // shortcut: CalendarApp loads the rota a year ahead, so no gaps are drawn past that; load by range if people plan further.
+  const far = dayStart(addDays(today, 365));
+  const allGaps = gaps(rota, now, new Date(far));
+  const holes = allGaps.filter(g => g.start.getTime() < hi && g.end.getTime() > lo); // real ends; the bar clips to the view
   const maint = windows.filter((w): w is MaintenanceOut => !isFreezeWin(w) && !!place(ms(w.starts_at), ms(w.ends_at)));
   const freezes = windows.filter(isFreezeWin).filter(w => place(dayStart(w.start_date), dayStart(addDays(w.end_date, 1))));
   const offs = pto.filter(p => place(dayStart(p.start_date), dayStart(addDays(p.end_date, 1))));
@@ -78,7 +81,10 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
   const p1 = onCallAt(rota, now, "primary"), p2 = onCallAt(rota, now, "secondary");
   const nextAt = p1 ? p1.until : segments(rota, "primary", now, new Date(t + 400 * DAY))[0]?.start;
   const nextWho = nextAt ? winner(rota, "primary", nextAt) : null;
-  const soonGap = gaps(rota, now, new Date(t + 14 * DAY))[0];
+  // Gaps that start in the next 14 days, measured to their real end; one that runs past the horizon has no later shift.
+  const soonGaps = allGaps.filter(g => g.start.getTime() < t + 14 * DAY);
+  const soonGap = soonGaps[0];
+  const gapEnd = (g: { start: Date; end: Date }) => (g.end.getTime() >= far ? "no later shift" : `${when(g.end, zone)} (${lengthText(g.end.getTime() - g.start.getTime())})`);
 
   const open = (shift: ShiftOut, from: HTMLElement | null) => { setPop({ shift, from }); setPane("details"); setError(null); };
   const close = () => { const back = pop && (document.querySelector<HTMLElement>(`[data-shift-id="${pop.shift.id}"]`) ?? pop.from); setPop(null); back?.focus(); };
@@ -112,7 +118,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
       parent ? `Override ${s.name} covers ${parent.name}, ${range}` : `${s.name}, ${range}`);
   };
   const greys = (list: ShiftOut[], row: number) => list.flatMap(s => covered(rota, s).map(c => { const p = place(c.start.getTime(), c.end.getTime()); return p && <span key={`${s.id}-${c.start.getTime()}`} className={css.grey} style={{ left: `${p.left}%`, width: `${p.width}%`, top: row * ROW + 6 }} />; }));
-  const gapFill = (a: Date, b: Date) => setDrawer({ editing: null, prefill: { from: stamp(a, zone), to: stamp(b, zone) } });
+  const gapFill = (a: Date, b: Date) => setDrawer({ editing: null, prefill: { from: stamp(a, zone), to: stamp(new Date(Math.min(b.getTime(), a.getTime() + 7 * DAY)), zone) } }); // a gap with no later shift fills one week
   const roleLane = (rows: { top: ShiftOut[]; base: ShiftOut[] }, withGaps: boolean) => {
     const baseRow = rows.top.length ? 1 : 0;
     return (
@@ -120,7 +126,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
         {greys(rows.base, baseRow)}
         {rows.base.map(s => shiftBar(s, baseRow))}
         {rows.top.map(s => shiftBar(s, 0))}
-        {withGaps && holes.map(g => bar(`gap-${g.start.getTime()}`, css.gap, baseRow, g.start.getTime(), g.end.getTime(), `No Primary from ${when(g.start, zone)} to ${when(g.end, zone)}. Add a shift.`, <>No Primary<small>{lengthText(g.end.getTime() - g.start.getTime())}</small></>, <>!</>, () => gapFill(g.start, g.end)))}
+        {withGaps && holes.map(g => bar(`gap-${g.start.getTime()}`, css.gap, baseRow, g.start.getTime(), g.end.getTime(), `No Primary from ${when(g.start, zone)} to ${gapEnd(g)}. Add a shift.`, <>No Primary<small>{lengthText(g.end.getTime() - g.start.getTime())}</small></>, <>!</>, () => gapFill(g.start, g.end)))}
       </div>
     );
   };
@@ -136,8 +142,8 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
     if (!r) return;
     const left = Math.max(12, Math.min(r.left > window.innerWidth * 0.6 ? r.right - 352 : r.left, window.innerWidth - 364));
     setPos(r.bottom > window.innerHeight * 0.55 ? { left, bottom: window.innerHeight - r.top + 6 } : { left, top: r.bottom + 6 });
-    popRef.current?.focus({ preventScroll: true });
-  }, [pop, first, mode]);
+    if (!popRef.current?.contains(document.activeElement)) popRef.current?.focus({ preventScroll: true });
+  }, [pop, pane, first, mode]);
   useEffect(() => {
     if (!pop) return;
     const out = (e: MouseEvent) => { const el = e.target as HTMLElement; if (!popRef.current?.contains(el) && !el.closest?.(`[data-shift-id="${pop.shift.id}"]`) && el !== pop.from) setPop(null); };
@@ -148,7 +154,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
 
   const coming = [
     ...rota.filter(s => ms(s.ends_at) > t).map(s => ({ at: ms(s.starts_at), shift: s as ShiftOut | null, a: new Date(s.starts_at), b: new Date(s.ends_at) })),
-    ...gaps(rota, now, new Date(t + 14 * DAY)).map(g => ({ at: g.start.getTime(), shift: null, a: g.start, b: g.end })),
+    ...soonGaps.map(g => ({ at: g.start.getTime(), shift: null, a: g.start, b: g.end })),
   ].sort((x, y) => x.at - y.at);
   const upcomingWindows = windows.filter(w => (isFreezeWin(w) ? w.end_date >= today : ms(w.ends_at) > t)).sort((a, b) => (isFreezeWin(a) ? a.start_date : dayOf(new Date(a.starts_at), zone)).localeCompare(isFreezeWin(b) ? b.start_date : dayOf(new Date(b.starts_at), zone)));
   const winRange = (w: WindowOut) => (isFreezeWin(w) ? `${dayText(w.start_date)} to ${dayText(w.end_date)}` : `${when(w.starts_at, zone)} to ${when(w.ends_at, zone)}`);
@@ -217,7 +223,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
       <div className={css.alerts2}>
         {soonGap && (
           <div className={styles.alert} data-tone="bad" role="alert">
-            <div><b>No Primary on call</b>{when(soonGap.start, zone)} to {when(soonGap.end, zone)} ({lengthText(soonGap.end.getTime() - soonGap.start.getTime())})</div>
+            <div><b>No Primary on call</b>{when(soonGap.start, zone)} to {gapEnd(soonGap)}</div>
             <button type="button" className={styles.btn} onClick={() => gapFill(soonGap.start, soonGap.end)}>Add shift</button>
           </div>
         )}
@@ -243,7 +249,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
                     <span className={css.lab}>Overview<small>{dayText(oFirst)} to {dayText(addDays(oFirst, Math.ceil((n + 14) / 7) * 7 - 1))}</small></span>
                     <div className={css.ovMap} aria-hidden="true">
                       {segments(rota, "primary", new Date(oLo), new Date(oHi)).map(s => mini(s.start.getTime(), s.end.getTime(), 4, s.shift.override_of ? "var(--okx-cyan)" : "var(--okx-green)", `p${s.start.getTime()}`))}
-                      {gaps(rota, new Date(Math.max(t, oLo)), new Date(oHi)).map(g => mini(g.start.getTime(), g.end.getTime(), 4, "var(--okx-danger)", `g${g.start.getTime()}`))}
+                      {gaps(rota, new Date(Math.max(t, oLo)), new Date(Math.min(oHi, far))).map(g => mini(g.start.getTime(), g.end.getTime(), 4, "var(--okx-danger)", `g${g.start.getTime()}`))}
                       {segments(rota, "secondary", new Date(oLo), new Date(oHi)).map(s => mini(s.start.getTime(), s.end.getTime(), 12, "color-mix(in srgb, var(--okx-green) 50%, transparent)", `s${s.start.getTime()}`))}
                       {windows.map(w => (isFreezeWin(w) ? mini(dayStart(w.start_date), dayStart(addDays(w.end_date, 1)), 20, "var(--okx-warning)", w.id) : mini(ms(w.starts_at), ms(w.ends_at), 20, "var(--okx-blue)", w.id)))}
                       {pto.map(p => mini(dayStart(p.start_date), dayStart(addDays(p.end_date, 1)), 28, "var(--okx-violet)", p.id))}
@@ -312,9 +318,9 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
                   <span className={styles.row}>{c.shift.override_of && <span className="okx-badge okx-badge--info">Override</span>}{me && c.shift.person_id === me.id && <span className="okx-badge okx-badge--plain">Me</span>}</span>
                 </button>
               ) : (
-                <button key={`gap-${c.at}`} type="button" className={css.rowBtn} onClick={() => gapFill(c.a, c.b)} aria-label={`No Primary from ${when(c.a, zone)} to ${when(c.b, zone)}. Add a shift.`}>
+                <button key={`gap-${c.at}`} type="button" className={css.rowBtn} onClick={() => gapFill(c.a, c.b)} aria-label={`No Primary from ${when(c.a, zone)} to ${gapEnd({ start: c.a, end: c.b })}. Add a shift.`}>
                   <span className={css.dot} style={{ background: "var(--okx-danger)" }} />
-                  <div><b>No Primary</b><small>{when(c.a, zone)} to {when(c.b, zone)}</small></div>
+                  <div><b>No Primary</b><small>{when(c.a, zone)} to {gapEnd({ start: c.a, end: c.b })}</small></div>
                   <span className="okx-badge okx-badge--danger">Gap</span>
                 </button>
               ))}
@@ -350,7 +356,8 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
       </div>
 
       {pop && shift && (
-        <div ref={popRef} className={css.pop} style={pos} role="dialog" aria-label={`Shift of ${shift.name}`} tabIndex={-1} onKeyDown={popKey}>
+        <div ref={popRef} className={css.pop} style={pos} role="dialog" aria-label={`Shift of ${shift.name}`} tabIndex={-1} onKeyDown={popKey}
+          onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) setPop(null); }}>
           {pane === "details" && (
             <>
               <div className={css.ph}>

@@ -6,11 +6,11 @@ const at = (t: string) => new Date(t);
 // Maria Primary for a week from Mon 7 Dec 09:00 (UTC zone), Andrei Secondary for one day, Elena overrides Wednesday.
 const maria = { id: "s1", person_id: "pm", name: "Maria", role: "primary" as const, override_of: null, starts_at: "2026-12-07T09:00:00Z", ends_at: "2026-12-14T09:00:00Z", added_at: "2026-12-01T00:00:00Z" };
 const andrei = { id: "s2", person_id: "pa", name: "Andrei", role: "secondary" as const, override_of: null, starts_at: "2026-12-09T09:00:00Z", ends_at: "2026-12-10T09:00:00Z", added_at: "2026-12-01T00:00:00Z" };
-const elena = { id: "s3", person_id: "pe", name: "Elena", role: "primary" as const, override_of: "s1", starts_at: "2026-12-09T09:00:00Z", ends_at: "2026-12-10T09:00:00Z", added_at: "2026-11-30T00:00:00Z" };
+const elena = { id: "s3", person_id: "pe", name: "Elena", role: "primary" as const, override_of: "s1", starts_at: "2026-12-09T09:00:00Z", ends_at: "2026-12-10T09:00:00Z", added_at: "2026-12-02T00:00:00Z" };
 const rota = [maria, andrei, elena];
 
 describe("override resolution", () => {
-  it("lets an override win over its shift even when the shift was added later", () => {
+  it("lets an override win over the shift it covers", () => {
     expect(onCallAt(rota, at("2026-12-09T12:00:00Z"))?.name).toBe("Elena");
     expect(onCallAt(rota, at("2026-12-09T12:00:00Z"))?.until).toEqual(at("2026-12-10T09:00:00Z"));
     expect(onCallAt(rota, at("2026-12-08T12:00:00Z"))?.until).toEqual(at("2026-12-09T09:00:00Z"));

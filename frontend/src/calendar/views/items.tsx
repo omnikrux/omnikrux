@@ -2,6 +2,7 @@ import type { CSSProperties, KeyboardEvent } from "react";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
 import type { EventOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import { PTO_NAMES } from "../rota/bits";
 import { onCallOnDay } from "../rota/oncall";
 import { clocksOf, placeEvent, type Placed, snapResize, snapStep, zonedParts } from "../time";
 
@@ -161,9 +162,9 @@ export function rotaSegments(d: ViewData, days: string[]): RotaSegment[] {
   return out;
 }
 
+export const PtoChip = ({ p }: { p: PtoOut }) => <span className={`${styles.item} ${styles.pto}`} title={p.note || undefined}>PTO, {PTO_NAMES[p.kind]}</span>;
+
 /** Everything that has no time of day, for one day. `grid` leaves maintenance windows out: the hour grid draws them at their time. */
-const PTO_LABEL = { vacation: "Vacation", sick: "Sick", other: "Other" } as const;
-export const PtoChip = ({ p }: { p: PtoOut }) => <span className={`${styles.item} ${styles.pto}`} title={p.note || undefined}>PTO, {PTO_LABEL[p.kind]}</span>;
 
 export function AllDayCell({ d, items, grid, detail, keys, drag }: { d: ViewData; items: DayItems; grid?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean }) {
   return (

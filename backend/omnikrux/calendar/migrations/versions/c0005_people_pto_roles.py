@@ -56,24 +56,35 @@ def upgrade() -> None:
         if name not in have:
             op.execute(f"ALTER TABLE calendar_shifts ADD COLUMN {name} {ddl}")
     added = datetime.now(UTC).replace(tzinfo=None)
-    people = {n: i for i, n in conn.execute(sa.text("SELECT id, name FROM calendar_people")).all()}
+
+    # Old names were free text: "Ana", "ana" and "Ana " are one person, and an empty name is "Unknown".
+    # The key matches the people API, which trims names and compares them in lower case.
+    def key(name: str) -> str:
+        return (name.strip() or "Unknown")[:80].lower()
+
+    people = {
+        key(n): (i, n)
+        for i, n in conn.execute(sa.text("SELECT id, name FROM calendar_people")).all()
+    }
     names = conn.execute(
         sa.text("SELECT DISTINCT name FROM calendar_shifts WHERE person_id IS NULL")
     ).scalars()
     for name in list(names):
-        if name not in people:
-            people[name] = f"p_{uuid4().hex[:12]}"
+        k = key(name)
+        if k not in people:
+            people[k] = (f"p_{uuid4().hex[:12]}", (name.strip() or "Unknown")[:80])
             conn.execute(
                 sa.text(
                     "INSERT INTO calendar_people (id, name, added_at) VALUES (:id, :name, :added)"
                 ),
-                {"id": people[name], "name": name, "added": added},
+                {"id": people[k][0], "name": people[k][1], "added": added},
             )
         conn.execute(
             sa.text(
-                "UPDATE calendar_shifts SET person_id = :id WHERE name = :name AND person_id IS NULL"
+                "UPDATE calendar_shifts SET person_id = :id, name = :shown "
+                "WHERE name = :name AND person_id IS NULL"
             ),
-            {"id": people[name], "name": name},
+            {"id": people[k][0], "shown": people[k][1], "name": name},
         )
 
 

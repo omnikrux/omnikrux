@@ -141,6 +141,7 @@ describe("On call", () => {
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText("No Primary on call")).toBeTruthy();
     expect(within(alert).getByText(/Mon 28 Dec 09:00/)).toBeTruthy();
+    expect(alert.textContent).toMatch(/to (no later shift|\w{3} \d+ \w{3} 09:00 \()/); // the real end, never cut at now plus 14 days
   });
 
   it("shows days off in the PTO lane, warns of the shift, and shows them in the month", async () => {

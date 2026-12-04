@@ -71,14 +71,17 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
   let warn = false;
   if (a && b && named.length) {
     if (role === "primary" && others.some(s => (s.role ?? "primary") === "primary") && gaps(others, a, b).length) notes.push("Fills the gap.");
-    const under = others.find(s => s.role === role && !s.override_of && s.person_id !== named[0].id && new Date(s.starts_at) < b && a < new Date(s.ends_at));
+    const under = !editing?.override_of && others.find(s => s.role === role && !s.override_of && s.person_id !== named[0].id && new Date(s.starts_at) < b && a < new Date(s.ends_at));
     if (under) notes.push(`Overlaps the shift of ${under.name}; where shifts overlap, the one added last counts.`);
-    const fromDay = dayOf(a, zone), toDay = dayOf(new Date(b.getTime() - 1), zone);
-    for (const p of named) {
-      const off = p.is_me ? pto.find(x => x.person_id === p.id && x.start_date <= toDay && x.end_date >= fromDay) : undefined;
-      if (off) { warn = true; notes.push(`You have days off from ${dayText(off.start_date)} to ${dayText(off.end_date)}.`); }
-    }
-    const frozen = windows.find(w => isFreezeWin(w) && w.start_date <= toDay && w.end_date >= fromDay);
+    // Every shift a repeat makes, each with the person whose turn it is, as local days.
+    const step = repeat === "daily" ? 1 : repeat === "weekly" ? 7 : cycle;
+    const runs = Array.from({ length: many ? count : 1 }, (_, k) => {
+      const end = instant(`${addDays(to.slice(0, 10), k * step)}${to.slice(10)}`, zone);
+      return { p: named[k % named.length], fromDay: addDays(dayOf(a, zone), k * step), toDay: dayOf(new Date(end.getTime() - 1), zone) };
+    });
+    const off = runs.map(r => (r.p.is_me ? pto.find(x => x.person_id === r.p.id && x.start_date <= r.toDay && x.end_date >= r.fromDay) : undefined)).find(Boolean);
+    if (off) { warn = true; notes.push(`You have days off from ${dayText(off.start_date)} to ${dayText(off.end_date)}.`); }
+    const frozen = windows.find(w => isFreezeWin(w) && runs.some(r => w.start_date <= r.toDay && w.end_date >= r.fromDay));
     if (frozen) { warn = true; notes.push(`During ${KIND_NAMES[frozen.kind].toLowerCase()} ${frozen.title}.`); }
     if (!warn) notes.push("No PTO or freeze conflict.");
   }
@@ -113,13 +116,13 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
         ) : <p className={styles.note} role="note">Nobody is on the people list yet.</p>}
         <span className={styles.hint}>Picked from On-call people. <button type="button" className={`${styles.btn} ${styles.btnGhost}`} style={{ height: 24, padding: "0 6px" }} onClick={onPeople}>Add a person</button></span>
       </div>
-      <div className={styles.field} role="group" aria-labelledby="shift-role">
+      {!editing?.override_of && <div className={styles.field} role="group" aria-labelledby="shift-role">
         <span id="shift-role">Role in this shift</span>
         <div className={styles.seg}>
           <button type="button" data-keep aria-pressed={role === "primary"} onClick={() => setRole("primary")}>Primary</button>
           <button type="button" data-keep aria-pressed={role === "secondary"} onClick={() => setRole("secondary")}>Secondary (backup)</button>
         </div>
-      </div>
+      </div>}
       <div className={styles.field} role="group" aria-labelledby="shift-length">
         <span id="shift-length">Length, from the start below</span>
         <div className={css.tiles}>

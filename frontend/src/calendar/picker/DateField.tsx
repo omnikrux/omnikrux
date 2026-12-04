@@ -128,7 +128,7 @@ export function DateField({ id, mode, value, onChange, zone, disabled, partner, 
         <input
           id={id} ref={input} className={styles.text} role="combobox" aria-haspopup="dialog" aria-expanded={open} aria-controls={`${uid}-pop`}
           aria-invalid={invalid || bad || undefined} aria-describedby={[describedBy, bad ? `${uid}-bad` : ""].filter(Boolean).join(" ") || undefined}
-          autoComplete="off" disabled={disabled} value={shown} placeholder={mode === "time" ? "9:00" : "3 Dec 09:00, tomorrow 9, +2h"}
+          autoComplete="off" disabled={disabled} value={shown} placeholder={mode === "time" ? "9:00" : mode === "date" ? "3 Dec, tomorrow" : "3 Dec 09:00, tomorrow 9, +2h"}
           onChange={e => { setText(e.target.value); setBad(false); }} onBlur={commitText} onKeyDown={typed}
         />
         <button type="button" className={styles.toggle} disabled={disabled} aria-label={`Choose ${mode === "time" ? "time" : mode === "date" ? "date" : "date and time"}`} aria-expanded={open}

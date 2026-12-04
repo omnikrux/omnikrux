@@ -117,6 +117,9 @@ async def test_override_takes_the_role_and_must_fit_inside(cal):
     }
     moved = await cal.client.put(f"{API}/oncall/{week['id']}", json=narrow)
     assert moved.json()["detail"]["code"] == "overrides_outside"
+    to_elena = {**narrow, "person_id": elena, "starts_at": "2026-12-07T09:00:00Z"}
+    selfish = await cal.client.put(f"{API}/oncall/{week['id']}", json=to_elena)
+    assert selfish.json()["detail"]["code"] == "same_person"
     same = {**narrow, "starts_at": "2026-12-07T09:00:00Z", "role": "secondary"}
     assert (await cal.client.put(f"{API}/oncall/{week['id']}", json=same)).status_code == 200
     rows = (await cal.client.get(f"{API}/oncall")).json()
@@ -179,7 +182,13 @@ async def test_pto_belongs_to_me_and_blocks_removing_me(cal):
     assert (await cal.client.post(f"{API}/pto", json=backwards)).status_code == 422
     changed = await cal.client.put(f"{API}/pto/{made['id']}", json={**body, "kind": "sick"})
     assert changed.json()["kind"] == "sick"
-    assert (await cal.client.delete(f"{API}/people/{me}")).json()["detail"]["code"] == "in_use"
+    # Me moves with the days off; nobody can stop being Me without someone else taking it.
+    other = await person(cal, "Other", is_me=True)
+    assert [p["person_id"] for p in (await cal.client.get(f"{API}/pto")).json()] == [other]
+    unmark = await cal.client.put(f"{API}/people/{other}", json={"name": "Other"})
+    assert unmark.json()["detail"]["code"] == "keep_me"
+    assert (await cal.client.delete(f"{API}/people/{me}")).status_code == 204
+    assert (await cal.client.delete(f"{API}/people/{other}")).json()["detail"]["code"] == "in_use"
     assert (await cal.client.delete(f"{API}/pto/{made['id']}")).status_code == 204
     assert (await cal.client.get(f"{API}/pto")).json() == []
     audits = [a for a in cal.hub.audits if a["action"].startswith("calendar_pto_")]
@@ -204,7 +213,8 @@ def test_old_shifts_are_kept_and_linked_to_people(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
     with engine.begin() as conn:
         upgrade_chain(conn, CALENDAR_CHAIN, "c0004")
-        for i, (name, day) in enumerate((("Ana", 7), ("Dan", 14), ("Ana", 21))):
+        old = (("Ana", 7), ("Dan", 14), ("Ana", 21), ("ana ", 1), ("  ", 2))
+        for i, (name, day) in enumerate(old):
             conn.execute(
                 text(
                     "INSERT INTO calendar_shifts (id, name, starts_at, ends_at, added_at) "
@@ -223,10 +233,12 @@ def test_old_shifts_are_kept_and_linked_to_people(tmp_path):
             text("SELECT id, name, person_id, role, override_of FROM calendar_shifts ORDER BY id")
         ).all()
         contact = conn.execute(text("SELECT email, phone, pager, is_me FROM calendar_people")).all()
-    assert sorted(people) == ["Ana", "Dan"]
+    assert sorted(people) == ["Ana", "Dan", "Unknown"]
     assert [tuple(r) for r in rows] == [
         ("o_0", "Ana", people["Ana"], "primary", None),
         ("o_1", "Dan", people["Dan"], "primary", None),
         ("o_2", "Ana", people["Ana"], "primary", None),
+        ("o_3", "Ana", people["Ana"], "primary", None),
+        ("o_4", "Unknown", people["Unknown"], "primary", None),
     ]
     assert set(contact) == {("", "", "", 0)}

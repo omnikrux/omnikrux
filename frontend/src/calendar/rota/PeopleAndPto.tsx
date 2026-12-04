@@ -144,18 +144,19 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
             <form className={`${css.panel} ${css.sec}`} aria-labelledby="pp-form" onSubmit={e => void saveP(e)}>
               <div className={css.head}><h3 id="pp-form">{form.id ? "Edit person" : "Add person"}</h3>{form.id && <span className="okx-badge okx-badge--info">Editing</span>}</div>
               <div className={css.grid2}>
-                <div className={styles.field}><label htmlFor="pp-name">Name</label><input id="pp-name" placeholder="Full name" maxLength={120} value={form.body.name} onChange={e => setP({ name: e.target.value })} autoFocus /></div>
+                <div className={styles.field}><label htmlFor="pp-name">Name</label><input id="pp-name" placeholder="Full name" maxLength={80} value={form.body.name} onChange={e => setP({ name: e.target.value })} autoFocus /></div>
                 <div className={styles.field}><label htmlFor="pp-email">Email</label><input id="pp-email" type="email" placeholder="name@company.example" maxLength={200} value={form.body.email} onChange={e => setP({ email: e.target.value })} /></div>
-                <div className={styles.field}><label htmlFor="pp-phone">Phone</label><input id="pp-phone" type="tel" placeholder="+40 7xx xxx xxx" maxLength={60} value={form.body.phone} onChange={e => setP({ phone: e.target.value })} /></div>
-                <div className={styles.field}><label htmlFor="pp-pager">Pager id</label><input id="pp-pager" placeholder="Pager or on-call app id" maxLength={120} value={form.body.pager} onChange={e => setP({ pager: e.target.value })} /></div>
+                <div className={styles.field}><label htmlFor="pp-phone">Phone</label><input id="pp-phone" type="tel" placeholder="+40 7xx xxx xxx" maxLength={40} value={form.body.phone} onChange={e => setP({ phone: e.target.value })} /></div>
+                <div className={styles.field}><label htmlFor="pp-pager">Pager id</label><input id="pp-pager" placeholder="Pager or on-call app id" maxLength={80} value={form.body.pager} onChange={e => setP({ pager: e.target.value })} /></div>
               </div>
               <div className={styles.field}>
                 <label htmlFor="pp-role">Role</label>
-                <input id="pp-role" placeholder="Free text, for example SRE" maxLength={60} value={form.body.role} onChange={e => setP({ role: e.target.value })} />
+                <input id="pp-role" placeholder="Free text, for example SRE" maxLength={40} value={form.body.role} onChange={e => setP({ role: e.target.value })} />
                 <div className={css.chips}>{ROLE_CHIPS.map(r => <button key={r} type="button" onClick={() => setP({ role: r })}>{r}</button>)}</div>
               </div>
-              <label className={css.switch}><input type="checkbox" role="switch" checked={form.body.is_me} onChange={e => setP({ is_me: e.target.checked })} />This is me</label>
-              {me && me.id !== form.id && <span className={styles.hint}>{me.name} is Me today. Turning this on moves Me to this person.</span>}
+              <label className={css.switch}><input type="checkbox" role="switch" checked={form.body.is_me} disabled={!!me && me.id === form.id} onChange={e => setP({ is_me: e.target.checked })} />This is me</label>
+              {me && me.id !== form.id && <span className={styles.hint}>{me.name} is Me today. Turning this on moves Me and your days off to this person.</span>}
+              {me && me.id === form.id && <span className={styles.hint}>To change who is Me, turn it on for another person.</span>}
               {!me && <span className={styles.hint}>Nobody is Me yet. Your days off and the PTO lane follow the person marked Me.</span>}
               {editing && busy > 0 && <div className={styles.alert} data-tone="warn"><div>{editing.name.split(/\s+/)[0]} has {busy} coming up {busy === 1 ? "shift" : "shifts"}. Removing this person leaves {busy === 1 ? "it" : "them"} without a person, so remove or reassign {busy === 1 ? "it" : "them"} first.</div></div>}
               {removing && (
@@ -280,7 +281,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                 <div><b>You are on call.</b>{ROLE_NAMES[clash.shift.role]} {when(clash.start, zone)} to {when(clash.end, zone)} overlaps. Override the shift or move it after you add the days.</div>
               </div>
             )}
-            <div className={styles.field}><label htmlFor="pp-note">Note</label><input id="pp-note" placeholder="Optional" maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></div>
+            <div className={styles.field}><label htmlFor="pp-note">Note</label><input id="pp-note" placeholder="Optional" maxLength={300} value={note} onChange={e => setNote(e.target.value)} /></div>
             {oError && <p className={styles.err} role="alert">{oError}</p>}
             <div className={styles.row}>
               <button type="button" className={`${styles.btn} ${styles.push}`} onClick={resetO}>Cancel</button>

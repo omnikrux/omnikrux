@@ -16,6 +16,7 @@ export const wkTime = (at: Date | string, zone: string) =>
 export const dayText = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).replace(/,/g, "");
 /** "24 h", "3 days", "2 d 6 h" */
 export function lengthText(ms: number): string {
+  if (ms < 3_600_000) return `${Math.max(1, Math.round(ms / 60_000))} min`;
   const h = Math.round(ms / 3_600_000);
   if (h <= 24) return `${h} h`;
   const d = Math.floor(h / 24), r = h % 24;
