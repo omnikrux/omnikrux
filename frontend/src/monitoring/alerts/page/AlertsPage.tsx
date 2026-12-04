@@ -196,7 +196,7 @@ export default function AlertsPage({ view, nav, tabId }: MonitoringPageProps) {
                 className={s.tab} onClick={() => showTab(t.id, false)}>
                 {t.label}
                 {t.id === "rules" && firing > 0 && (
-                  <span className={s.tabCount} data-stale={overviewStaleAt !== null || undefined}
+                  <span className={s.tabCount} title="Rules firing now, not counting the silenced" data-stale={overviewStaleAt !== null || undefined}
                     aria-label={overviewStaleAt === null ? `${firing} firing` : `${firing} firing at ${clockTime(new Date(overviewStaleAt).toISOString())}`}>
                     {firing}
                   </span>
