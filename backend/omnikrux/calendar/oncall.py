@@ -22,6 +22,7 @@ BAD_RANGE = "The end must be after the start."
 MAX_SHIFT_DAYS = 366
 HANDOVER = "09:00"
 PTO_DAYS = 25
+NATIONAL_DAYS = 10
 Role = Literal["primary", "secondary"]
 PersonId = Annotated[str, Field(min_length=1, max_length=40)]
 
@@ -32,18 +33,20 @@ PersonId = Annotated[str, Field(min_length=1, max_length=40)]
 class SettingsIn(BaseModel):
     handover: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     pto_days: int = Field(ge=0, le=366)
+    national_days: int = Field(default=NATIONAL_DAYS, ge=0, le=366)
 
 
 async def read_settings(session: AsyncSession) -> dict:
     rows = {
         s.key: s.value
         for s in await session.scalars(
-            select(Setting).where(Setting.key.in_(("handover", "pto_days")))
+            select(Setting).where(Setting.key.in_(("handover", "pto_days", "national_days")))
         )
     }
     return {
         "handover": rows.get("handover", HANDOVER),
         "pto_days": int(rows.get("pto_days", PTO_DAYS)),
+        "national_days": int(rows.get("national_days", NATIONAL_DAYS)),
     }
 
 
@@ -55,7 +58,11 @@ async def get_settings(session: Session) -> dict:
 @router.put("/oncall-settings")
 async def put_settings(body: SettingsIn, request: Request, session: Session) -> dict:
     async def work() -> dict:
-        for key, value in (("handover", body.handover), ("pto_days", str(body.pto_days))):
+        for key, value in (
+            ("handover", body.handover),
+            ("pto_days", str(body.pto_days)),
+            ("national_days", str(body.national_days)),
+        ):
             await session.merge(Setting(key=key, value=value))
         await session.flush()
         return await read_settings(session)
@@ -193,7 +200,7 @@ async def remove_person(person_id: str, request: Request, session: Session) -> N
 
 
 class PtoIn(BaseModel):
-    kind: Literal["vacation", "sick", "other"]
+    kind: Literal["vacation", "national", "sick", "other"]
     start_date: date
     end_date: date
     note: str = Field(default="", max_length=300)

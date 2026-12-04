@@ -161,7 +161,7 @@ class Pto(Base):
     __tablename__ = "calendar_pto"
     id: Mapped[str] = mapped_column(String, primary_key=True)
     person_id: Mapped[str] = mapped_column(String)
-    kind: Mapped[str] = mapped_column(String)  # vacation, sick, other
+    kind: Mapped[str] = mapped_column(String)  # vacation, national, sick, other
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
     note: Mapped[str] = mapped_column(Text, default="")
