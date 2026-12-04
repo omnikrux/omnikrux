@@ -15,7 +15,7 @@ export function ClusterCard({ territory: t, onOpen }: { territory: Territory; on
     : t.failing > 0 ? `${t.failing} of ${t.total} pods failing`
     : warnings > 0 ? `${t.total} pods, ${warnings} need attention`
     : `${t.total} pods, all healthy`);
-  return <button type="button" className={`${s.card} ${pc[knownProvider(cluster.provider)]}`} onClick={onOpen}>
+  return <button type="button" aria-label={`Open ${cluster.name}: ${health}`} className={`${s.card} ${pc[knownProvider(cluster.provider)]}`} onClick={onOpen}>
     <ProviderBadge provider={knownProvider(cluster.provider)} />
     <b className={s.name}>{cluster.name}</b>
     <span className={s.location}>{bandLocation(cluster)}</span>

@@ -26,6 +26,11 @@ function fixedWidth(col: ColumnSpec, widths?: ReadonlyMap<string, number>): numb
   return undefined;
 }
 
+/** A short column still fits its whole title (and the sort and filter marks): "Completions" is wider than 70 px. */
+function shortWidth(c: ColumnSpec): number {
+  return Math.max(70, c.label.length * 7 + 28);
+}
+
 /** One grid template for the header and every row, from the columns' widths. */
 export function gridTemplate(columns: readonly ColumnSpec[], titleKey: string = "name", widths?: ReadonlyMap<string, number>): string {
   // The built-in pod schema has restarts; other kinds keep their existing status width.
@@ -37,7 +42,7 @@ export function gridTemplate(columns: readonly ColumnSpec[], titleKey: string = 
       if (c.key === titleKey) return "minmax(200px, 2fr)";
       if (c.key === "name") return "1fr";
       if (podColumns && c.key === "status") return "minmax(180px, 1fr)";
-      return c.width === "s" ? "70px" : c.width === "l" ? "2fr" : "1fr";
+      return c.width === "s" ? `${shortWidth(c)}px` : c.width === "l" ? "2fr" : "1fr";
     })
     .join(" ");
 }
@@ -51,7 +56,7 @@ export function minTableWidth(columns: readonly ColumnSpec[], titleKey: string =
     if (c.key === titleKey) return w + 200;
     if (c.key === "name") return w + 100;
     if (podColumns && c.key === "status") return w + 180;
-    return w + (c.width === "s" ? 70 : c.width === "l" ? 180 : 100);
+    return w + (c.width === "s" ? shortWidth(c) : c.width === "l" ? 180 : 100);
   }, 0);
   // Column gaps, the row's own padding and the table's.
   return cols + 12 * (columns.length - 1) + 32 + 32;

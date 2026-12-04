@@ -69,7 +69,7 @@ function ContainerRow({ c, stale, staleTitle }: { c: ContainerUsage; stale: bool
 }
 
 /** A pod's usage per container, against each container's request and limit; polls while it is open. */
-export function MetricsView({ clusterId, ns, name }: { clusterId: string; ns: string; name: string }) {
+export function MetricsView({ clusterId, ns, name, podStatus }: { clusterId: string; ns: string; name: string; podStatus?: string }) {
   const q = usePodMetrics(clusterId, ns, name);
   const { snap, now } = useJudged(q, `${clusterId}/${ns}/${name}`);
   // A failed poll or an old answer hides the numbers: the query keeps the last good data around.
@@ -78,6 +78,9 @@ export function MetricsView({ clusterId, ns, name }: { clusterId: string; ns: st
   const m = q.data;
   if (m === undefined || snap.awaiting) return <div className={s.state} role="status">Loading metrics…</div>;
   if (m.state !== "ok") {
+    if (podStatus && podStatus !== "Running") {
+      return <div className={s.state} role="status"><span>This pod is not running ({podStatus}), so it has no metrics.</span></div>;
+    }
     return <div className={s.state} role="status"><span>{m.message ?? "Metrics aren't available for this pod."}</span></div>;
   }
   const staleTitle = `Measured ${formatAge(m.at, new Date(now))} ago; metrics-server has nothing newer.`;

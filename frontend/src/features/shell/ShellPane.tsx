@@ -215,7 +215,8 @@ export function ShellPane({
       </header>
 
       <div className={s.termWrap}>
-        <div ref={hostRef} className={`${s.term}${exec.status === "connecting" ? ` ${s.wait}` : ""}`} />
+        {/* A shell that could not start: the runtime's raw error is hidden, the sentence below says it plainly. */}
+        <div ref={hostRef} hidden={exec.cannotRun} className={`${s.term}${exec.status === "connecting" ? ` ${s.wait}` : ""}`} />
       </div>
 
       {note && <div className={s.aside}>{note}</div>}

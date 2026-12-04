@@ -510,17 +510,17 @@ const cells = (r: HTMLElement) => Array.from(r.querySelectorAll('[role="gridcell
 
 describe("kinds in the table", () => {
   it("secret column does not take the name column's width", () => {
-    expect(gridTemplate(HELM.columns, "release")).toBe("minmax(200px, 2fr) 1fr 70px 1fr 70px 1fr");
-    expect(minTableWidth(HELM.columns, "release")).toBe(764);
+    expect(gridTemplate(HELM.columns, "release")).toBe("minmax(200px, 2fr) 1fr 84px 1fr 77px 1fr");
+    expect(minTableWidth(HELM.columns, "release")).toBe(785);
     layout();
     render(<Table territories={[terr()]} kind={HELM} onRetry={() => {}} />);
-    expect(screen.getByRole("grid").style.getPropertyValue("--cols")).toBe("minmax(200px, 2fr) 1fr 70px 1fr 70px 1fr");
-    expect(screen.getByRole("grid").style.minWidth).toBe("764px");
+    expect(screen.getByRole("grid").style.getPropertyValue("--cols")).toBe("minmax(200px, 2fr) 1fr 84px 1fr 77px 1fr");
+    expect(screen.getByRole("grid").style.minWidth).toBe("785px");
   });
 
   it("pod status keeps room for its label and container bullets", () => {
     expect(gridTemplate(PODS.columns)).toContain("minmax(180px, 1fr)");
-    expect(minTableWidth(PODS.columns)).toBe(1162);
+    expect(minTableWidth(PODS.columns)).toBe(1176);
   });
 
   it.each([PODS, NODES])("uses 100 px CPU and 112 px Memory tracks for $key", (kind) => {
@@ -848,7 +848,7 @@ describe("kinds in the table", () => {
       expect(cells(r)).toEqual(["web", "shop", "Available", "2/2", "2", "0", "nginx:1.27, busybox", "3h"]);
       // Every column lines up with the header through one template from the specs' widths.
       const table = screen.getByRole("grid");
-      expect(table.style.getPropertyValue("--cols")).toBe("minmax(200px, 2fr) 1fr 1fr 70px 70px 70px 2fr 70px");
+      expect(table.style.getPropertyValue("--cols")).toBe("minmax(200px, 2fr) 1fr 1fr 70px 98px 91px 2fr 70px");
       cleanup();
 
       const node = row({ kind: "Node", namespace: null, name: "worker" }, { status: "Ready", status_class: "ok", roles: null, version: "v1.31.0", pressure: [], taints: 2, taints_title: "dedicated=infra:NoSchedule\ngpu:NoExecute" });
