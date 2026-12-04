@@ -9,6 +9,18 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0b0e17" />
+    <script>
+      // Applies the saved theme and accent before the first paint (same rules as src/design/theme.ts).
+      (function () {
+        try {
+          var t = localStorage.getItem("omnikrux.theme"), a = localStorage.getItem("omnikrux.accent"), r = document.documentElement;
+          if (t === "system") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          if (t !== "light" && t !== "dim" && t !== "hc") t = "dark";
+          r.setAttribute("data-theme", t);
+          r.setAttribute("data-accent", a === "blue" || a === "violet" || a === "amber" ? a : "green");
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -18,10 +18,7 @@ ul.group { margin: 0; list-style: none; }
 .val { color: var(--okx-text-muted); font-size: 13.5px; }
 .acts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .page .formCard { max-width: none; padding: 16px 18px; }
-.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 28px; align-items: start; }
 .notice { margin: 0; padding: 14px 18px; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); color: var(--okx-text-muted); line-height: 1.5; }
-@media (max-width: 860px) { .page .formCard { max-width: none; padding: 16px 18px; }
-.two { grid-template-columns: 1fr; } }
 .lede { margin: 0 0 20px; max-width: 70ch; color: var(--ink-3); line-height: 1.5; }
 .list { position: relative; }
 .rows { position: relative; z-index: 1; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
@@ -44,7 +41,7 @@ ul.group { margin: 0; list-style: none; }
   border-radius: 8px;
   border-color: var(--focus);
   background: var(--surf-2);
-  box-shadow: 0 10px 24px #0008;
+  box-shadow: var(--okx-shadow-md);
   /* It follows the pointer exactly; only the rows it passes slide. */
   transition: none;
 }

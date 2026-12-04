@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { NoticeBell } from "./NoticeBell";
+import { NoticeBell, panelPosition } from "./NoticeBell";
 import type { Notice } from "../settings/api/hubAccounts";
 import { fakeHub } from "../../test/fakeHub";
 
@@ -135,3 +135,12 @@ it("focus moves into the popover, Escape closes it back to the bell, and Tab out
   screen.getByRole("button", { name: "After" }).focus();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
+
+it.each([[1600, 1560, 360, 1200], [768, 100, 360, 8], [375, 120, 359, 8], [375, 370, 359, 8]])(
+  "the panel stays inside a %i px window (bell right edge %i)", (vw, bellRight, width, left) => {
+    const p = panelPosition({ right: bellRight, bottom: 50 }, vw);
+    expect(p.width).toBe(width);
+    expect(p.left).toBe(left);
+    expect(p.left).toBeGreaterThanOrEqual(8);
+    expect(p.left + p.width).toBeLessThanOrEqual(vw - 8);
+  });

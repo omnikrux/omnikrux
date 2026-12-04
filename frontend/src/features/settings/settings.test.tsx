@@ -255,7 +255,7 @@ it("reduced motion drops the slide but keeps the gap", () => {
   const lift = css.match(/\.row\[data-pin-lifted\] \{([^}]*)\}/)![1];
   expect(lift).toMatch(/background: var\(--surf-2\)/);
   expect(lift).toMatch(/border-color: var\(--focus\)/);
-  expect(lift).toMatch(/box-shadow: 0 10px 24px #0008/);
+  expect(lift).toMatch(/box-shadow: var\(--okx-shadow-md\)/);
   // The gap and lift are drawn by transforms, not by the transition, so they stay without it.
   expect(css).not.toMatch(/dragPreview|dragCard|dragLift|data-drop-placement/);
 });
