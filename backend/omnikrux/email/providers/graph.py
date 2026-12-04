@@ -19,7 +19,7 @@ from omnikrux.email.providers import (
     api,
 )
 
-SELECT = "id,conversationId,from,toRecipients,subject,receivedDateTime,isRead,flag,hasAttachments,categories"
+SELECT = "id,parentFolderId,conversationId,from,toRecipients,subject,receivedDateTime,isRead,flag,hasAttachments,categories"
 WELL_KNOWN = {
     "inbox": "inbox",
     "drafts": "drafts",
@@ -64,6 +64,7 @@ def header_of(item: dict) -> Header:
         has_attachment=bool(item.get("hasAttachments")),
         invite=item.get("@odata.type") == "#microsoft.graph.eventMessageRequest",
         labels=list(item.get("categories") or []),
+        folder_id=item.get("parentFolderId"),
     )
 
 
