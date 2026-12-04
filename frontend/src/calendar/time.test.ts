@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventOut } from "./api/types";
-import { agoText, fromZoned, isStale, layoutLanes, monthGrid, nextSlot, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapStep, weekStart } from "./time";
+import { agoText, fromZoned, isStale, layoutLanes, monthGrid, nextSlot, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapResizeStart, snapStep, weekStart } from "./time";
 
 const base = { key: "a/b/c", calendar: "a/b", id: "c", series_id: null, title: "x", description: null };
 const allDay = (start: string, end: string): EventOut => ({ ...base, start, end, all_day: true });
@@ -99,5 +99,19 @@ describe("clock changes", () => {
     }
     const same = shiftedTimes(e, 0, 30, false, "Europe/Berlin");
     expect(new Date(same.end).getTime() - new Date(same.start).getTime()).toBe(3600_000);
+  });
+});
+
+describe("resizing from the top edge", () => {
+  it("snaps the new start to :00 or :30 and keeps the minimum length", () => {
+    expect(snapResizeStart(11 * 60, 12 * 60, -50)).toBe(-60);
+    expect(snapResizeStart(11 * 60, 12 * 60, 20)).toBe(30);
+    expect(snapResizeStart(11 * 60, 12 * 60, 300)).toBe(30); // 11:30 is the latest, 15 minutes before the end
+    expect(snapResizeStart(11 * 60 + 30, 11 * 60 + 45, 60)).toBe(0); // already as short as it goes
+  });
+  it("moves only the start", () => {
+    const e = { start: "2026-12-03T10:00:00Z", end: "2026-12-03T11:00:00Z", all_day: false };
+    expect(shiftedTimes(e, 0, -30, "start", "UTC")).toEqual({ start: "2026-12-03T09:30:00Z", end: "2026-12-03T11:00:00Z" });
+    expect(shiftedTimes(e, 0, 120, "start", "UTC")).toEqual({ start: "2026-12-03T10:45:00Z", end: "2026-12-03T11:00:00Z" });
   });
 });

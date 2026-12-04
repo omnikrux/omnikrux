@@ -18,12 +18,12 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
         <div key={grid[w * 7]} role="row" style={{ display: "contents" }}>
       {grid.slice(w * 7, w * 7 + 7).map((day, j) => {
         const i = w * 7 + j;
-        const it = dayItems(d, day);
+        const it = dayItems(d, day, false);
         const who = onCallLine(d, day);
         // The name sits on the first day of a run, or on Monday when the run continues from the week before.
         const starts = !!who && (i % 7 === 0 || onCallLine(d, grid[i - 1]) !== who);
         const nodes = [
-          ...it.pto.map(p => <PtoChip key={p.id} p={p} />),
+          ...it.pto.map(p => <PtoChip key={p.id} p={p} named={it.ptoNamed.has(p.id)} />),
           ...it.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />),
           ...it.allDay.map(e => <EventChip key={e.key} d={d} e={e} keys="days" drag />),
           ...it.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),

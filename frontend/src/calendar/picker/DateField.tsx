@@ -117,6 +117,8 @@ export function DateField({ id, mode, value, onChange, zone, disabled, partner, 
   const lead = (first.getUTCDay() + 6) % 7;
   const cells = Array.from({ length: 42 }, (_, i) => addDays(first, i - lead));
   const today = startOfDay(nowWall());
+  const tmr = addDays(today, 1);
+  const eg = `${tmr.getUTCDate()} ${MONTH_NAMES[tmr.getUTCMonth()].slice(0, 3)}`; // tomorrow, so the example is never a past day
   const monthLabel = `${MONTH_NAMES[first.getUTCMonth()]} ${first.getUTCFullYear()}`;
   const len = partner && current ? lengthText(partner, value) : null;
   const reversed = !!(partner && current && readValue(partner) && !len);
@@ -128,7 +130,7 @@ export function DateField({ id, mode, value, onChange, zone, disabled, partner, 
         <input
           id={id} ref={input} className={styles.text} role="combobox" aria-haspopup="dialog" aria-expanded={open} aria-controls={`${uid}-pop`}
           aria-invalid={invalid || bad || undefined} aria-describedby={[describedBy, bad ? `${uid}-bad` : ""].filter(Boolean).join(" ") || undefined}
-          autoComplete="off" disabled={disabled} value={shown} placeholder={mode === "time" ? "9:00" : mode === "date" ? "3 Dec, tomorrow" : "3 Dec 09:00, tomorrow 9, +2h"}
+          autoComplete="off" disabled={disabled} value={shown} placeholder={mode === "time" ? "9:00" : mode === "date" ? `${eg}, tomorrow` : `${eg} 09:00, tomorrow 9, +2h`}
           onChange={e => { setText(e.target.value); setBad(false); }} onBlur={commitText} onKeyDown={typed}
         />
         <button type="button" className={styles.toggle} disabled={disabled} aria-label={`Choose ${mode === "time" ? "time" : mode === "date" ? "date" : "date and time"}`} aria-expanded={open}
@@ -136,7 +138,7 @@ export function DateField({ id, mode, value, onChange, zone, disabled, partner, 
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M2 6.5h12M5.5 1.8v2.6M10.5 1.8v2.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
         </button>
       </div>
-      {bad && <p id={`${uid}-bad`} className={styles.bad} role="alert">Not a date I can read. Try 3 Dec 09:00, tomorrow 9 or +2h.</p>}
+      {bad && <p id={`${uid}-bad`} className={styles.bad} role="alert">Not a date I can read. Try {eg} 09:00, tomorrow 9 or +2h.</p>}
       {len && <span className={styles.len} aria-label={`Length ${len}`}>{len}</span>}
       {reversed && <span className={styles.len} data-bad="true">Ends before it starts</span>}
       {open && (

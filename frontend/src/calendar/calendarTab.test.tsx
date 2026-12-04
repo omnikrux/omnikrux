@@ -205,7 +205,7 @@ describe("Calendar defaults, filters and moving", () => {
     show();
     const chip = await screen.findByRole("button", { name: /Standup/ });
     const lane = chip.parentElement!;
-    const handle = lane.querySelector<HTMLElement>("[class*=handle]")!;
+    const handle = lane.querySelector<HTMLElement>("[class*=handle]:not([class*=handleTop])")!;
     const capture = vi.fn();
     lane.setPointerCapture = capture;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 100, height: 0, top: 0, left: 0, right: 100, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
@@ -219,6 +219,25 @@ describe("Calendar defaults, filters and moving", () => {
     expect(new Date(sent.event.end).getTime() - new Date(ev().end).getTime()).toBe(3600_000);
     expect(sent.event.start).toBe(ev().start);
     expect(screen.queryByRole("dialog")).toBeNull();
+    vi.restoreAllMocks();
+  });
+
+  it("resizes from the top handle: the start moves, the end stays", async () => {
+    serve({ events: { calendars: [cal()], events: [ev()] }, tasks: { tasks: [], labels: [] } });
+    show();
+    const chip = await screen.findByRole("button", { name: /Standup/ });
+    const lane = chip.parentElement!;
+    const handle = lane.querySelector<HTMLElement>("[class*=handleTop]")!;
+    lane.setPointerCapture = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 100, height: 0, top: 0, left: 0, right: 100, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerDown(handle, { button: 0, clientX: 50, clientY: 100, pointerId: 1 });
+    fireEvent.pointerMove(lane, { clientX: 50, clientY: 48, pointerId: 1, buttons: 1 }); // an hour up
+    fireEvent.pointerUp(lane, { clientX: 50, clientY: 48, pointerId: 1, buttons: 1 });
+    await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
+    const sent = calls.find(c => c.method === "PUT")!.body as { event: { start: string; end: string } };
+    expect(new Date(ev().start).getTime() - new Date(sent.event.start).getTime()).toBe(3600_000);
+    expect(sent.event.end).toBe(ev().end);
+    expect(await screen.findByText(/Resized "Standup"/)).toBeTruthy();
     vi.restoreAllMocks();
   });
 

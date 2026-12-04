@@ -154,13 +154,22 @@ export function moveBy(at: Date | string, days: number, minutes: number, zone: s
   return fromZoned(y, m, d, p.h, p.min + minutes, zone);
 }
 
+/** What a drag changes: the whole event (false), its end (true) or its start ("start"). */
+export type Resize = boolean | "start";
+
 /** The shortest an event can be resized to, in minutes. */
 export const MIN_MINUTES = 15;
 
 /** Where an event ends up after a move or a resize: times as the API wants them (UTC for timed, dates for all-day, end exclusive). */
-export function shiftedTimes(e: { start: string; end: string; all_day: boolean }, days: number, minutes: number, resize: boolean, zone: string): { start: string; end: string } {
+export function shiftedTimes(e: { start: string; end: string; all_day: boolean }, days: number, minutes: number, resize: Resize, zone: string): { start: string; end: string } {
   if (e.all_day) return { start: addDays(e.start.slice(0, 10), days), end: addDays(e.end.slice(0, 10), days) };
   const z = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  if (resize === "start") {
+    const end = new Date(e.end);
+    let start = moveBy(e.start, days, minutes, zone);
+    if (end.getTime() - start.getTime() < MIN_MINUTES * 60000) start = new Date(end.getTime() - MIN_MINUTES * 60000);
+    return { start: z(start), end: z(end) };
+  }
   if (resize) {
     const start = new Date(e.start);
     let end = moveBy(e.end, days, minutes, zone);
@@ -192,6 +201,10 @@ export const clockOf = (at: string, zone: string) => { const p = zonedParts(new 
 
 /** Minutes to add to an event's end (`end`, minutes into its start day) so it lands on :00 or :30 near `delta`, never too short. */
 export const snapResize = (start: number, end: number, delta: number) => Math.max(snapEndAfter(start), end + snapDelta(end, delta)) - end;
+
+/** Minutes to add to an event's start (`start` and `end`, minutes into its start day) so it lands on :00 or :30 near `delta`, never within the minimum length of the end. */
+export const snapResizeStart = (start: number, end: number, delta: number) =>
+  Math.min(start + snapDelta(start, delta), Math.max(start, Math.floor((end - MIN_MINUTES) / SNAP_MINUTES) * SNAP_MINUTES)) - start;
 
 /** An event's start and end as minutes into its start day. */
 export function clocksOf(e: { start: string; end: string }, zone: string): { start: number; end: number } {
