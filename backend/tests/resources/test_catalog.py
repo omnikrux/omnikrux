@@ -337,3 +337,22 @@ async def test_a_rediscovery_hands_back_the_crd_columns_it_read(fake_api, monkey
     catalog.forget("c1")
     await catalog.cluster("c1")
     assert given[2] is None
+
+
+async def test_union_answers_loading_for_a_slow_cluster_and_joins_it_later(fake_api):
+    gate = asyncio.Event()
+    registry = Registry({"slow": fake_api, "fast": fake_api})
+    catalog = KindCatalog(ClusterConnections(registry), registry, union_wait=0.2)
+    real = catalog._discover
+
+    async def discover(cluster_id):
+        if cluster_id == "slow":
+            await gate.wait()
+        return await real(cluster_id)
+
+    catalog._discover = discover
+    out = await catalog.union()
+    assert out.clusters["slow"].state == "loading" and out.clusters["fast"].state == "ok"
+    assert out.kinds and all(k.clusters == ["fast"] for k in out.kinds)
+    gate.set()
+    assert (await catalog.union()).clusters["slow"].state == "ok"

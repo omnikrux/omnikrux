@@ -45,6 +45,7 @@ function serve(pages: (url: URL) => { records: AuditRecord[]; next_before: numbe
   const urls: URL[] = [];
   vi.stubGlobal("fetch", vi.fn((url: string) => {
     if (url === "/api/clusters") return json(CLUSTERS);
+    if (url === "/api/audit/clusters") return json([]);
     const u = new URL(url, "http://x");
     urls.push(u);
     return json(pages(u));
@@ -412,6 +413,7 @@ describe("audit view", () => {
     let olderSignal: AbortSignal | undefined;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       if (url === "/api/clusters") return json(CLUSTERS);
+      if (url === "/api/audit/clusters") return json([]);
       const params = new URL(url, "http://x").searchParams;
       if (params.get("before") === "9") {
         olderSignal = init?.signal ?? undefined;

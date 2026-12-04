@@ -27,6 +27,9 @@ export interface Territory {
   message: string | null;
   rows: ResourceRow[];
   total: number;
+  /** With a namespace filter: the namespace and how many rows it has, so counts and empty texts name it. */
+  namespace?: string;
+  inNamespace?: number;
   failing: number;
   pending: number;
   /** The server keeps only this many of the newest rows (Events). */
@@ -341,6 +344,7 @@ function buildTerritory(
     message: live ? live.message : fallback.message,
     rows: sortRows(all.filter(predicate), kind.sort, f.sort, kind.columns),
     total: all.length,
+    ...(f.namespace !== null ? { namespace: f.namespace, inNamespace: all.filter((r) => r.namespace === f.namespace).length } : {}),
     failing,
     pending,
     ...(live?.capped !== undefined ? { capped: live.capped } : {}),

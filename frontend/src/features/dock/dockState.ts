@@ -287,7 +287,7 @@ export function toShellSession(s: Session): ShellSession {
 
 /** "cluster / namespace / pod (container)": where a session reads from or types into. */
 export function identity(s: Session): string {
-  const target = s.selector ? `pods matching ${s.selector}` : s.pod;
+  const target = s.selector ? `All pods of ${s.pod}` : s.pod;
   const container = s.container ? ` (${s.container})` : "";
   return `${s.cluster.name} / ${s.namespace} / ${target}${container}`;
 }

@@ -84,7 +84,7 @@ function RemoveDialog({ accounts, onClose, onRemoved, onChanged }: { accounts: A
     {error && <p className={c.error} role="alert">{error}</p>}
     <div className={c.actions}>
       <button type="button" className={c.btn} ref={cancel} disabled={busy} onClick={onClose}>Cancel</button>
-      <button type="button" className={`${c.btn} ${c.go}`} disabled={busy} onClick={() => void confirm()}>{busy ? "Removing…" : "Remove account"}</button>
+      <button type="button" className={`${c.btn} ${c.danger}`} disabled={busy} onClick={() => void confirm()}>{busy ? "Removing…" : "Remove account"}</button>
     </div>
   </DialogShell>, document.body);
 }
@@ -158,7 +158,7 @@ function StartWithAddress({ onSignIn, onProvider }: { onSignIn: (p: "microsoft" 
         : { text: "No provider recognised. Pick one below, or Other." });
     } catch { setHint({ text: "Could not look the domain up. Pick a provider below." }); } finally { setBusy(false); }
   }
-  return <form className={s.form} onSubmit={e => void go(e)} aria-label="Start with your address">
+  return <form className={s.form} noValidate onSubmit={e => void go(e)} aria-label="Start with your address">
     <label className={s.field}>Email address<input type="email" value={address} placeholder="you@example.com" onChange={e => { setAddress(e.target.value); setHint(null); }} autoComplete="off" /><small>OmniKrux picks the provider from your address. You can change it.</small></label>
     <button type="submit" className={s.primary} disabled={busy || !address.trim()}>{busy ? "Looking…" : "Continue"}</button>
     {hint && <p className={s.sm} role="status">{hint.text} {hint.guess && <button type="button" className={s.btn} onClick={() => act(hint.guess!)}>Use {hint.guess.kind === "sign-in" ? `Sign in with ${hint.guess.provider === "google" ? "Google" : "Microsoft"}` : hint.guess.provider.name}</button>}</p>}

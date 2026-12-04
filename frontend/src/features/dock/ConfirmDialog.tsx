@@ -8,6 +8,12 @@ import s from "./ConfirmDialog.module.css";
 
 const FOCUSABLE = 'button, a[href], summary, input, select, textarea, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 
+// Some browsers don't focus a button on click, so the dialog would have nothing to give focus back to.
+let lastPressed: Element | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener("click", (e) => { lastPressed = e.target instanceof Element ? e.target.closest("button, a[href], summary") : null; }, true);
+}
+
 export function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     (el) => !(el as HTMLButtonElement).disabled && el.closest("[hidden]") === null,
@@ -52,7 +58,7 @@ export function DialogShell({
 
   useEffect(() => {
     const release = registerDialogRoot(dialogRef.current!);
-    returnTo.current = document.activeElement;
+    returnTo.current = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastPressed;
     first.current?.focus();
     return () => {
       const back = restoreFocusTo?.current ?? returnTo.current;

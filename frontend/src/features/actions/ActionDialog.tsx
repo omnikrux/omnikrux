@@ -121,7 +121,7 @@ export function ActionDialog({
       await onReview(params);
       return true;
     } catch (err) {
-      setError({ message: failure(err), review: params === undefined });
+      setError({ message: failure(err), review: params === undefined || params.rebase === true });
       return false;
     } finally {
       setPhase("idle");
@@ -199,7 +199,7 @@ export function ActionDialog({
         )}
         <div className={s.actions}>
           {error?.review && (
-            <button type="button" className={`${s.btn} ${s.again}`} onClick={() => void review()} disabled={busy}>
+            <button type="button" className={`${s.btn} ${s.again}`} onClick={() => void review(plan.action === "edit" ? { rebase: true } : undefined)} disabled={busy}>
               {phase === "reviewing" ? "Reviewing…" : "Review again"}
             </button>
           )}

@@ -160,6 +160,9 @@ export type WorkloadLogs = (row: ResourceRow, selector: string, opts?: { focus?:
  * nodes. Every object the details name is a link to it, on the row's cluster. The tools on the
  * right change the object (edit, scale, restart, …), each reviewed in a dialog first.
  */
+/** Why the YAML tab has no Edit button, where there is a reason to give. */
+const yamlNote = (kind: string) => (kind === "Secret" ? "Secrets can't be edited in OmniKrux. Use kubectl to change them." : undefined);
+
 export function Inspector({ kindKey = "pods", ...props }: Props) {
   const goTo = useGoTo();
   const clusterId = props.row.cluster_id;
@@ -200,7 +203,7 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
           onOwnerLogs={onOwnerLogs && ((owner) => onOwnerLogs(row, owner))}
         />
       )}</Loaded>}
-      {tab === "YAML" && (editor ?? <Loaded q={yaml}>{(y) => <YamlView yaml={y} onEdit={change.canEdit ? change.edit : undefined} />}</Loaded>)}
+      {tab === "YAML" && (editor ?? <Loaded q={yaml}>{(y) => <YamlView yaml={y} onEdit={change.canEdit ? change.edit : undefined} note={yamlNote(row.kind)} />}</Loaded>)}
       {tab === "Metrics" && <MetricsView clusterId={row.cluster_id} ns={ns} name={row.name} podStatus={typeof row.columns.status === "string" ? row.columns.status : undefined} />}
       {tab === "Events" && (
         <Loaded q={describe}>
@@ -285,7 +288,7 @@ function ResourceInspector({ row, provider, kindKey, verbs = NO_VERBS, intent, o
       {tab === "YAML" &&
         (editor ?? (
           <Loaded q={yaml}>
-            {(y) => <YamlView yaml={y} label={`${row.kind} YAML`} onEdit={change.canEdit ? change.edit : undefined} />}
+            {(y) => <YamlView yaml={y} label={`${row.kind} YAML`} onEdit={change.canEdit ? change.edit : undefined} note={yamlNote(row.kind)} />}
           </Loaded>
         ))}
       {tab === "Metrics" && nodes && <NodeMetricsView clusterId={row.cluster_id} name={row.name} />}

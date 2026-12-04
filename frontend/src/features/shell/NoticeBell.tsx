@@ -46,7 +46,7 @@ export function NoticeBell() {
       {failed ? <span className={s.badge} aria-hidden="true">!</span> : unread > 0 && <span className={s.badge} aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
     </button>
     {open && <div className={s.panel} ref={panel} style={place} tabIndex={-1} role="dialog" aria-label="Notices">
-      <h2>Notices {unread > 0 && !failed && <button type="button" className={s.btn} onClick={() => void markAllRead()}>Mark all read</button>}</h2>
+      <h2>Notices {unread > 0 && !failed && <button type="button" className={s.btn} onClick={() => { panel.current?.focus(); void markAllRead(); }}>Mark all read</button>}</h2>
       {failed && <p className={s.err} role="alert">Could not load notices. {loadedAt ? `Last loaded at ${hhmm(loadedAt)}.` : "Nothing has loaded yet."}</p>}
       {!failed && notices.length === 0 && <p className={s.sm}>No notices.</p>}
       {!failed && notices.length > 0 && <ul className={s.notices}>{notices.map(n => <li key={n.id} className={s.notice} data-unread={n.read ? undefined : ""}>

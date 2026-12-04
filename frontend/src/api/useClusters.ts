@@ -5,7 +5,8 @@ import type { Cluster } from "./types";
 
 export const CLUSTERS_QUERY_KEY = ["clusters"] as const;
 
-export function useClusters(): UseQueryResult<Cluster[]> {
+/** `poll` false: read once, no timer (the shell outside Kubernetes). */
+export function useClusters(poll = true): UseQueryResult<Cluster[]> {
   const lifecycle = clusterLifecycle(useQueryClient());
   return useQuery({
     queryKey: CLUSTERS_QUERY_KEY,
@@ -15,7 +16,7 @@ export function useClusters(): UseQueryResult<Cluster[]> {
       signal.throwIfAborted();
       return lifecycle.reconcile(registry, started);
     },
-    refetchInterval: 15000,
+    refetchInterval: poll ? 15000 : false,
     // A page switch mounts readers again: fresh data is not fetched again. Changes invalidate the key, which ignores this.
     staleTime: 10_000,
   });

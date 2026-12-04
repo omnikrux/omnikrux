@@ -143,7 +143,7 @@ describe("Console page states", () => {
 
 describe("Audit log route", () => {
   it("the Audit log button opens the full view and back returns to the resources", async () => {
-    vi.stubGlobal("fetch", routes((url) => (url.startsWith("/api/audit") ? { records: [], next_before: null } : [cluster])));
+    vi.stubGlobal("fetch", routes((url) => (url === "/api/audit/clusters" ? [] : url.startsWith("/api/audit") ? { records: [], next_before: null } : [cluster])));
     renderConsole();
     fireEvent.click(await screen.findByRole("button", { name: "Audit log" }));
     expect(window.location.hash).toBe("#/audit");

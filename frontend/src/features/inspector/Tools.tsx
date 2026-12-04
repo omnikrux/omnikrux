@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { failure } from "../../api/http";
+import { failure, HttpError } from "../../api/http";
 import type { ActionName, ResourceRow } from "../../api/types";
 import { ScaleForm, RollbackForm, previousRevision } from "../actions/forms";
 import { keyedTools, toolsFor, TOOL_LABEL, type ToolId } from "../actions/tools";
@@ -80,6 +80,7 @@ export function useTools({
   const opener = useRef<Element | null>(null);
   /** The editor's text differs from the YAML editing began with. */
   const unsaved = useRef(false);
+  const editMoved = useRef(false); // the object changed while editing: the next review plans against the live one
   const shownYaml = useRef<string | undefined>(undefined);
   /** Esc asked to close the details over an unsaved edit: say why it didn't (Ruling R41). */
   const [unsavedNote, setUnsavedNote] = useState(false);
@@ -100,6 +101,7 @@ export function useTools({
     setError(null);
     setOutcome(null);
     setUnsavedNote(false);
+    editMoved.current = false;
   }
 
   /** Plans a change on this object; true when it was applied (and what it did is shown). */
@@ -116,6 +118,7 @@ export function useTools({
       setOutcome(done);
       return true;
     } catch (err) {
+      if (action === "edit" && err instanceof HttpError && err.status === 409) editMoved.current = true;
       if (current()) setError(failure(err));
       return false;
     } finally {
@@ -296,7 +299,7 @@ export function useTools({
           if (forwardGeneration.current !== generation.current) return;
           setOpen(null);
           setOutcome({
-            message: `Forwarding localhost:${forward.local_port} to port ${forward.remote_port} of ${forward.kind} ${forward.name}. Stop it from the port-forwards menu at the top.`,
+            message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. Open http://localhost:${forward.local_port} on this computer. Stop it from the port-forwards menu at the top.`,
             tone: "ok",
           });
         }}
@@ -322,7 +325,7 @@ export function useTools({
         onDiscard={close}
         onReview={(text) => {
           setUnsavedNote(false);
-          void request("edit", "edit", { yaml: text }).then((applied) => applied && close());
+          void request("edit", "edit", editMoved.current ? { yaml: text, rebase: true } : { yaml: text }).then((applied) => applied && close());
         }}
       />
     ) : null;

@@ -6,6 +6,16 @@ const workspaceReducer = (ws: Workspace, action: WorkspaceAction) => reducePrepa
 const view = (kind: string): KubeView => ({ page: "kind", kind, clusters: null, filters: NO_FILTER, selected: null, open: false });
 
 describe("workspace", () => {
+  it("Home opening a page another tab already shows switches to that tab", () => {
+    let ws = defaultWorkspace();
+    const home = ws.kubernetes.active;
+    ws = workspaceReducer(ws,{type:"newTab",view:view("pods")});
+    const pods = ws.kubernetes.active;
+    ws = workspaceReducer(ws,{type:"activateTab",id:home});
+    ws = workspaceReducer(ws,{type:"navigate",id:home,view:view("pods"),mode:"push"});
+    expect(ws.kubernetes.active).toBe(pods);
+    expect(ws.kubernetes.tabs.find(t=>t.id===home)!.view).toEqual({page:"home"});
+  });
   it("starts with one home tab and inserts new tabs after the active tab", () => {
     let ws = defaultWorkspace();
     expect(ws.app).toBe("kubernetes");
