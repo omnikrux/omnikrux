@@ -75,8 +75,9 @@ export function cancelJob(jobId: string, base?: string): Promise<Job> {
 }
 
 /** A deployment's revisions, newest first, for a rollback. */
-export function useRevisions(clusterId: string, namespace: string, name: string): UseQueryResult<Revision[]> {
+export function useRevisions(clusterId: string, namespace: string, name: string, enabled = true): UseQueryResult<Revision[]> {
   return useQuery({
+    enabled,
     queryKey: ["revisions", clusterId, namespace, name],
     queryFn: () =>
       getJson<Revision[]>(

@@ -13,6 +13,7 @@ import { KindTabs } from "../../features/chrome/KindTabs";
 import { NavigationNotice, NavigationProvider, useNavigator } from "../../features/navigation/navigation";
 import {
   buildTerritories,
+  sortByUsage,
   chipsFor,
   countFilters,
   fallbackKind,
@@ -189,13 +190,20 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
   );
   const shown = useMemo(
     () =>
-      isNoFilter(effective)
-        ? all
-        : withDiscoveryFailures(buildTerritories(scoped, watch, effective, now, kind), discovered, kind),
-    [all, scoped, watch, effective, now, kind, discovered],
+      sortByUsage(
+        isNoFilter(effective)
+          ? all
+          : withDiscoveryFailures(buildTerritories(scoped, watch, effective, now, kind), discovered, kind),
+        effective.sort, kind.columns, metrics,
+      ),
+    [all, scoped, watch, effective, now, kind, discovered, metrics],
   );
-  const chips = useMemo(() => chipsFor(kind), [kind]);
   const counts = useMemo(() => countFilters(all, now, kind), [all, now, kind]);
+  // Other kinds (Helm releases) offer a status chip only while something has it; a "Failing 0" there is noise.
+  const chips = useMemo(
+    () => chipsFor(kind).filter((c) => kind.key === "pods" || counts[c.status] !== 0 || filters.status === c.status),
+    [kind, counts, filters.status],
+  );
   const namespaces = useMemo(() => (kind.namespaced ? namespacesIn(all) : null), [kind.namespaced, all]);
 
   const { openPod, openFollow, openPinned, openOwnerLogs, openWorkloadLogs, askNodeShell } = dock;

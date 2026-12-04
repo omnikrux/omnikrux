@@ -1287,6 +1287,11 @@ describe("focus after a tool closes", () => {
     expect(document.activeElement).toBe(button("Scale", tools()));
   });
 
+  it("roll back is disabled for a deployment with one revision", async () => {
+    details({ [REVISIONS]: [ok([{ revision: 1, created_at: null, images: ["web:1"], current: true }])] });
+    await waitFor(() => expect((button("Roll back", tools()) as HTMLButtonElement).disabled).toBe(true));
+  });
+
   it("cancel in the rollback form goes back to the roll back button", async () => {
     details({ [REVISIONS]: [ok([{ revision: 2, created_at: null, images: ["web:2"], current: true }, { revision: 1, created_at: null, images: ["web:1"], current: false }])] });
     const rollback = button("Roll back", tools());
