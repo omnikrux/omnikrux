@@ -959,7 +959,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
               restoreRef={restoreButton} asked={askedDraft} />
           : undefined}
         editControls={editing
-          ? <EditControls saving={editor.saving} onDiscard={() => discard()} onSave={() => { void save(); }} discardRef={discardButton} saveRef={saveButton}
+          ? <EditControls saving={editor.saving} unreadable={editing.jsonProblems.length > 0} onDiscard={() => discard()} onSave={() => { void save(); }} discardRef={discardButton} saveRef={saveButton}
               suggestions={tab === "dashboard" && !ctx.ownerFailure ? { open: railShown, onToggle: toggleSuggestions } : undefined} suggestionsRef={suggestionsButton}
               undo={{ can: canUndo(editing), onUndo: undo }}
               variables={{ onOpen: openVariables, buttonRef: variablesButton }} />

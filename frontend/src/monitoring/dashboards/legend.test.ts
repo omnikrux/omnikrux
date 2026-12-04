@@ -40,6 +40,9 @@ describe("seriesNames", () => {
   it("one telling label names series by value only", () => {
     expect(seriesNames([{ k8s_namespace_name: "argocd" }, { k8s_namespace_name: "monitoring" }])).toEqual(["argocd", "monitoring"]);
     expect(seriesNames([{ namespace: "a", job: "x" }, { namespace: "b", job: "x" }])).toEqual(["a", "b"]);
+    // A lone series keeps the style it had among its siblings.
+    expect(seriesNames([{ namespace: "demo" }])).toEqual(["demo"]);
+    expect(seriesNames([{ code: "200" }])).toEqual([""]);
     // A number alone reads as nothing: other labels keep their name.
     expect(seriesNames([{ code: "200" }, { code: "500" }])).toEqual(["code=200", "code=500"]);
     // Two or more labels keep k=v.
@@ -89,6 +92,7 @@ describe("seriesNames", () => {
 
   it("a single series keeps its metric name", () => {
     expect(seriesNames([{ __name__: "up", job: "api" }])).toEqual(["up"]);
-    expect(seriesNames([{ job: "api" }])).toEqual([""]);
+    expect(seriesNames([{ job: "api" }])).toEqual(["api"]);
+    expect(seriesNames([{ job: "api", x: "1" }])).toEqual([""]);
   });
 });

@@ -10,8 +10,10 @@ export function EditingPill() {
   return <span className={s.pill}>Editing</span>;
 }
 
-export function EditControls({ saving, onDiscard, onSave, discardRef, saveRef, suggestions, suggestionsRef, undo, variables }: {
+export function EditControls({ saving, unreadable, onDiscard, onSave, discardRef, saveRef, suggestions, suggestionsRef, undo, variables }: {
   saving: boolean;
+  /** The JSON tab holds text that doesn't apply: Save says so and a click takes you to the problem. */
+  unreadable?: boolean;
   onDiscard(): void;
   onSave(): void;
   discardRef: RefObject<HTMLButtonElement | null>;
@@ -47,8 +49,8 @@ export function EditControls({ saving, onDiscard, onSave, discardRef, saveRef, s
         onClick={() => { if (!saving) onDiscard(); }}>
         Discard
       </button>
-      <button ref={saveRef} type="button" className={s.save} aria-keyshortcuts="Control+S" aria-disabled={saving || undefined}
-        aria-busy={saving || undefined} onClick={() => { if (!saving) onSave(); }}>
+      <button ref={saveRef} type="button" className={s.save} aria-keyshortcuts="Control+S" aria-disabled={saving || unreadable || undefined}
+        title={unreadable ? "The JSON doesn't read yet. Fix it on the JSON tab first." : undefined} aria-busy={saving || undefined} onClick={() => { if (!saving) onSave(); }}>
         Save dashboard
       </button>
     </>

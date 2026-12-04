@@ -45,7 +45,13 @@ function tellsApart(labelSets: Record<string, string>[], keys: string[]): boolea
  * each by its value alone (`argocd`); any other label keeps `k=v`. "" means nothing tells it apart: the caller's own words stand.
  */
 export function seriesNames(labelSets: Record<string, string>[]): string[] {
-  if (labelSets.length === 1) return [labelSets[0].__name__ ?? ""];
+  if (labelSets.length === 1) {
+    // A lone series with one well-known label (a sum by namespace narrowed to one) reads as it did
+    // among its siblings: the value alone.
+    const only = Object.keys(labelSets[0]);
+    const bare = only.length === 1 && only[0] !== "__name__" && (WELL_KNOWN.includes(only[0]) || only[0].startsWith("k8s_"));
+    return [labelSets[0].__name__ ?? (bare ? labelSets[0][only[0]] : "")];
+  }
   const keys = [...new Set(labelSets.flatMap((l) => Object.keys(l)))].sort();
   const differing = keys.filter((k) => new Set(labelSets.map((l) => valueOf(l, k))).size > 1);
   const known = [
