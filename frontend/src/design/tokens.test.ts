@@ -18,3 +18,10 @@ describe("tokens", () => {
     expect(theme).toMatch(/\[data-theme="light"\]/);
   });
 });
+const themes = readFileSync(new URL("./themes.css", import.meta.url), "utf8");
+describe("themes", () => {
+  it.each(["dark", "light", "dim", "hc"])("%s has a base block and an accent block for each accent", t => {
+    expect(themes).toMatch(new RegExp(String.raw`\[data-theme="${t}"\]\s*{`));
+    for (const a of ["green", "blue", "violet", "amber"]) expect(themes).toContain(`[data-theme="${t}"][data-accent="${a}"]`);
+  });
+});

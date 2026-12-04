@@ -29,18 +29,12 @@
   --scroll-thumb-hover: var(--okx-text-faint);
   /* Added to the kit: the variable font package names its family "JetBrains Mono Variable". */
   --okx-font-code: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Code", Consolas, "SF Mono", monospace;
-  /* Calendar and account colours (islands kit): one per calendar or account. */
-  --okx-violet: #c78bff;
-  /* Added to the kit: faint text carries real content, so it needs about 4.5:1 on the surfaces. */
-  --okx-text-faint: #7b849b;
 }
 
-/* Added to the kit: white on the light accent is about 3.2:1, so light uses the same dark ink as dark. */
+/* Text, accent and violet values per theme live in themes.css. */
 [data-theme="light"] {
-  --okx-text-on-accent: #04130d;
   /* Lime is invisible on a white chart; this keeps its hue with enough weight. */
   --series-8: #7C8A00;
-  --okx-text-faint: #667089;
 }
 
 body {

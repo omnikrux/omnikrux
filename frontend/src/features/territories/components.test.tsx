@@ -24,7 +24,7 @@ import { fakeColumnLayout } from "../../test/layout";
 const rowCss = componentCss(import.meta.url, "./ResourceRowView.module.css", rowStyles);
 const statusCss = componentCss(import.meta.url, "./Status.module.css", statusStyles);
 const bulletsCss = componentCss(import.meta.url, "./ContainerBullets.module.css", bulletStyles);
-const tokensCss = componentCss(import.meta.url, "../../design/okx-theme.css", {}) + componentCss(import.meta.url, "../../design/tokens.css", {});
+const tokensCss = componentCss(import.meta.url, "../../design/okx-theme.css", {}) + componentCss(import.meta.url, "../../design/tokens.css", {}) + componentCss(import.meta.url, "../../design/themes.css", {});
 
 afterEach(() => {
   cleanup();
@@ -344,7 +344,7 @@ describe("container status bullets", () => {
         rule instanceof CSSStyleRule && ring.matches(rule.selectorText) && rule.style.getPropertyValue("border")) as CSSStyleRule;
       expect(ringRule.style.getPropertyValue("border")).toBe("1.5px solid var(--ink-3)");
       expect(marks[4].borderStyle).toBe("solid");
-      expect(marks[4].borderColor).toBe("rgb(123, 132, 155)");
+      expect(marks[4].borderColor).toBe("rgb(138, 147, 170)");
     } finally { css.remove(); }
   });
 });

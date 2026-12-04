@@ -28,10 +28,8 @@ function General({ saveProblem }: { saveProblem: string | null }) {
   const pinned = usePinnedKinds();
   return <>
     <AppsSection />
-    <div className={s.two}>
-      <ThemeSection />
-      <ChannelsSection />
-    </div>
+    <ThemeSection />
+    <ChannelsSection />
     <AddressSection />
     <EncryptionSection />
     <AuditLogSection />

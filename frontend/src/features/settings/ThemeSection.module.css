@@ -1,0 +1,38 @@
+.tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin: 0 0 4px; }
+@media (max-width: 900px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tile { all: unset; box-sizing: border-box; display: grid; gap: 10px; cursor: pointer; padding: 8px; border-radius: 14px; border: 2px solid var(--okx-border); background: var(--okx-surface-1); color: var(--okx-text); }
+.tile:hover { border-color: var(--okx-border-strong); }
+.tile:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 3px; }
+.tile[aria-checked="true"] { border-color: var(--okx-accent); box-shadow: 0 0 0 1px var(--okx-accent); }
+.shot { position: relative; height: 98px; border-radius: 9px; overflow: hidden; border: 1px solid var(--okx-border-strong); }
+.mini { position: absolute; inset: 0; display: grid; grid-template-columns: 22% 1fr; background: var(--okx-bg); color: var(--okx-text); }
+.half { clip-path: polygon(56% 0, 100% 0, 100% 100%, 36% 100%); }
+.side { background: var(--okx-surface-1); border-right: 1px solid var(--okx-border); padding: 8px 6px; display: grid; gap: 6px; align-content: start; }
+.logo { width: 12px; height: 12px; border-radius: 4px; background: var(--okx-border-strong); margin-bottom: 4px; }
+.nav { display: block; height: 6px; border-radius: 3px; background: var(--okx-border-strong); }
+.nav.on { background: var(--okx-accent); }
+.main { display: grid; grid-template-rows: 20px 1fr; min-width: 0; }
+.top { background: var(--okx-surface-1); border-bottom: 1px solid var(--okx-border); display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+.pill { width: 14px; height: 7px; border-radius: 4px; background: var(--okx-surface-3); border: 1px solid var(--okx-border-strong); }
+.body { padding: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-content: start; }
+.card { background: var(--okx-surface-2); border: 1px solid var(--okx-border); border-radius: 5px; padding: 6px; display: grid; gap: 4px; align-content: start; }
+.line { display: block; height: 4px; border-radius: 2px; background: var(--okx-text); }
+.line.f { background: var(--okx-text-muted); }
+.w40 { width: 40%; } .w50 { width: 50%; } .w60 { width: 60%; } .w70 { width: 70%; }
+.btn { display: block; width: 44%; height: 9px; border-radius: 3px; background: var(--okx-accent); margin-top: 2px; }
+.dots { display: flex; gap: 3px; margin-top: 2px; }
+.dots u { width: 7px; height: 7px; border-radius: 50%; display: block; }
+.dots .s { background: var(--okx-success); } .dots .w { background: var(--okx-warning); } .dots .d { background: var(--okx-danger); }
+.cap { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 2px; font-weight: 600; font-size: 13.5px; }
+.tick { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--okx-border-strong); display: grid; place-items: center; flex: none; }
+.tile[aria-checked="true"] .tick { background: var(--okx-accent); border-color: var(--okx-accent); }
+.tile[aria-checked="true"] .tick::after { content: ""; width: 8px; height: 4px; border-left: 2px solid var(--okx-text-on-accent); border-bottom: 2px solid var(--okx-text-on-accent); transform: rotate(-45deg) translate(1px, -1px); }
+.lab { margin: 0 0 4px; font-weight: 600; }
+.sub { margin: 0 0 14px; color: var(--okx-text-muted); font-size: 13px; }
+.rule { border: 0; border-top: 1px solid var(--okx-border); margin: 22px 0; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+.sw { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 6px; border: 1px solid var(--okx-border-strong); border-radius: 999px; background: var(--okx-surface-2); color: var(--okx-text); font-size: 13px; font-weight: 500; cursor: pointer; }
+.sw:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
+.sw i { width: 22px; height: 22px; border-radius: 50%; background: var(--sw); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25); }
+.sw[aria-checked="true"] { border-color: var(--okx-text); box-shadow: 0 0 0 1px var(--okx-text); }

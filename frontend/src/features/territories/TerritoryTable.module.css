@@ -32,7 +32,7 @@
   border: 1px solid color-mix(in srgb, var(--rule) 80%, var(--ink-2));
   border-radius: 11px;
   background: var(--surf);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
+  box-shadow: var(--okx-shadow-md);
   font-size: 12px;
   white-space: nowrap;
 }

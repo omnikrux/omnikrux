@@ -4,6 +4,7 @@ import "./design/fonts";
 import "./design/okx-theme.css";
 import "./design/tokens.css";
 import "./design/islands.css";
+import "./design/themes.css";
 import { startTheme } from "./design/theme";
 import App from "./App";
 
