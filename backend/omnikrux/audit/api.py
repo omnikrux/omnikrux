@@ -28,6 +28,19 @@ async def audit_size(request: Request) -> dict[str, int]:
     return size | {"keep_days": request.app.state.settings.audit_keep_days}
 
 
+@router.get("/api/audit/clusters")
+async def audit_clusters(request: Request) -> list[dict[str, str]]:
+    """The audit page's cluster filter: clusters that only appear in records are listed too."""
+    audit: AuditLog = request.app.state.audit
+    try:
+        return await audit.clusters()
+    except Exception as exc:
+        log.warning("Could not read the audit clusters (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503, detail="The audit log can't be read right now. Try again."
+        ) from exc
+
+
 @router.get("/api/audit")
 async def audit_records(
     request: Request,

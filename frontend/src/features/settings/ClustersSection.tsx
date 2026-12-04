@@ -32,6 +32,7 @@ export function ClustersSection() {
           <p>{location(cluster)}</p>
           {cluster.kubernetes_version && <p>Kubernetes {cluster.kubernetes_version}</p>}
           {cluster.cloud_note && <p className={s.warning}>{cluster.cloud_note}</p>}
+          {cluster.state === "error" && cluster.message && <p className={s.warning}>{cluster.message}</p>}
         </div>
         <button type="button" aria-label={`Remove ${cluster.name}`} onClick={() => setRemoving(cluster)}>Remove</button>
       </li>)}

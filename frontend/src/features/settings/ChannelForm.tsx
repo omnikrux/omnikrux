@@ -59,7 +59,7 @@ export function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: ()
         {(Object.keys(FIELDS) as Kind[]).map(k => <option key={k} value={k}>{KIND_NAMES[k]}</option>)}
       </select>
     </label>
-    <label className={s.field}>Name<input value={name} required maxLength={60} onChange={e => setName(e.target.value)} placeholder="For example, #it-alerts" /></label>
+    <label className={s.field}>Name<input value={name} required maxLength={60} onChange={e => setName(e.target.value)} placeholder={kind === "slack" ? "For example, #it-alerts" : "A name for this channel"} /></label>
     {kind === "email" && <label className={s.field}>Send through
       <select value={account} required onChange={e => setAccount(e.target.value)}>
         <option value="">Choose an account</option>

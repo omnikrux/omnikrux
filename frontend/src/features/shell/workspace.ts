@@ -104,7 +104,9 @@ export function workspaceReducer(ws: Workspace, action: PreparedWorkspaceAction)
   }
   let next: Tab<KubeView>;
   if (action.type === "scroll") { if (tab.scrollTop===action.top) return ws; next={...tab,scrollTop:action.top}; }
-  else if (action.type === "navigate") { const view=typeof action.view === "function" ? action.view(tab.view) : action.view; if (sameView(tab.view,view)) return ws; next=action.mode==="replace" ? {...tab,view} : {...tab,view,back:[...tab.back,tab.view].slice(-MAX_BACK),forward:[]}; }
+  else if (action.type === "navigate") { const view=typeof action.view === "function" ? action.view(tab.view) : action.view; if (sameView(tab.view,view)) return ws;
+    // Home opening a page that another tab already shows: go to that tab, so there are never two the same.
+    if (tab.view.page==="home") { const other=k.tabs.find(t=>t.id!==tab.id && sameView(t.view,view)); if (other) return set({...k,active:other.id}); } next=action.mode==="replace" ? {...tab,view} : {...tab,view,back:[...tab.back,tab.view].slice(-MAX_BACK),forward:[]}; }
   else if (action.type === "back") { if (!tab.back.length) return ws; next={...tab,view:tab.back[tab.back.length-1],back:tab.back.slice(0,-1),forward:[...tab.forward,tab.view].slice(-MAX_BACK)}; }
   else { if (!tab.forward.length) return ws; next={...tab,view:tab.forward[tab.forward.length-1],forward:tab.forward.slice(0,-1),back:[...tab.back,tab.view].slice(-MAX_BACK)}; }
   const tabs=[...k.tabs]; tabs[index]=next; return set({...k,tabs});

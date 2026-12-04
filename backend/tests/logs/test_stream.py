@@ -19,8 +19,8 @@ from tests.fakekube import CUT, kubeconfig_for
 
 CLUSTER = "c1"
 NO_PREVIOUS_RUN = (
-    "No previous run to show yet: the kubelet can take about a minute to serve the previous run "
-    "after a restart. Try again in a minute, or read the current logs."
+    "This container has no previous run to show. If it only just restarted, try again "
+    "in a minute, or read the current logs."
 )
 REAL_PREVIOUS_DELAYS = (
     stream_module.PREVIOUS_RETRY_DELAYS if hasattr(stream_module, "PREVIOUS_RETRY_DELAYS") else None
