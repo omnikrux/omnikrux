@@ -179,6 +179,25 @@ it("Monitoring shows its own dock hint", async () => {
   expect(screen.getByText("Press ? to see all keys.")).toBeTruthy();
   expect(screen.queryByText("Open logs (l) or a shell (s) from a pod")).toBeNull();
 });
+it("Monitoring's tab keys work while a search box has the keyboard", async () => {
+  renderShell();
+  fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
+  await screen.findByRole("heading", { name: "Monitoring" });
+  await waitFor(() => expect(savedMonitoring()?.tabs).toHaveLength(1));
+  const first = savedMonitoring()!.active;
+  fireEvent.keyDown(document.body, { key: "t", code: "KeyT", altKey: true });
+  await waitFor(() => expect(savedMonitoring()?.tabs).toHaveLength(2));
+  const second = savedMonitoring()!.active;
+  fireEvent.click(screen.getByRole("button", { name: "Open sources" }));
+  await waitFor(() => expect(document.activeElement?.id).toBe("probe-search"));
+  const box = document.activeElement as HTMLElement;
+  fireEvent.keyDown(box, { key: "PageUp", code: "PageUp", altKey: true });
+  await waitFor(() => expect(savedMonitoring()?.active).toBe(first));
+  fireEvent.keyDown(document.activeElement ?? box, { key: "PageDown", code: "PageDown", altKey: true });
+  await waitFor(() => expect(savedMonitoring()?.active).toBe(second));
+  fireEvent.keyDown(document.activeElement ?? box, { key: "w", code: "KeyW", altKey: true });
+  await waitFor(() => expect(savedMonitoring()?.tabs.map((t) => t.id)).toEqual([first]));
+});
 it("Alt+T and Alt+W manage Monitoring tabs while Monitoring is shown", async () => {
   renderShell();
   fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
