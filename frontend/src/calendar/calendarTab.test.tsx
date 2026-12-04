@@ -32,6 +32,8 @@ function serve(world: World) {
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer(world.tasks);
     if (url.startsWith("/api/calendar/windows")) return answer([]);
+    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25 });
+    if (url === "/api/calendar/people" || url === "/api/calendar/pto") return answer([]);
     if (url.startsWith("/api/calendar/oncall")) return answer([]);
     if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });
     if (url.startsWith("/api/calendar/channels")) return answer({ channels: [], default_id: null });

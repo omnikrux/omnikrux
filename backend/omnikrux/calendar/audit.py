@@ -18,7 +18,17 @@ from omnikrux.audit.store import (
 from omnikrux.calendar.web import fail
 
 CalendarKind = Literal[
-    "event", "task", "note", "reminder", "checklist", "window", "freeze", "oncall", "zone"
+    "event",
+    "task",
+    "note",
+    "reminder",
+    "checklist",
+    "window",
+    "freeze",
+    "oncall",
+    "person",
+    "pto",
+    "zone",
 ]
 
 

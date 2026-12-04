@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import styles from "../Calendar.module.css";
 import { longDay } from "../time";
-import { dayItems, EventChip, onCallLine, TaskChip, WindowChip, weekdayIndex, type ViewData } from "./items";
+import { dayItems, EventChip, onCallLine, PtoChip, TaskChip, WindowChip, weekdayIndex, type ViewData } from "./items";
 
 const NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const between = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
@@ -23,6 +23,7 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
         // The name sits on the first day of a run, or on Monday when the run continues from the week before.
         const starts = !!who && (i % 7 === 0 || onCallLine(d, grid[i - 1]) !== who);
         const nodes = [
+          ...it.pto.map(p => <PtoChip key={p.id} p={p} />),
           ...it.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />),
           ...it.allDay.map(e => <EventChip key={e.key} d={d} e={e} keys="days" drag />),
           ...it.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),

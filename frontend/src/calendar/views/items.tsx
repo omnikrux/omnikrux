@@ -1,8 +1,9 @@
 import type { CSSProperties, KeyboardEvent } from "react";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
-import type { EventOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
+import type { EventOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
-import { clocksOf, onCallOnDay, placeEvent, type Placed, snapResize, snapStep, zonedParts } from "../time";
+import { onCallOnDay } from "../rota/oncall";
+import { clocksOf, placeEvent, type Placed, snapResize, snapStep, zonedParts } from "../time";
 
 export interface ViewData {
   zone: string;
@@ -15,6 +16,8 @@ export interface ViewData {
   tasks: TaskOut[];
   windows: WindowOut[];
   rota: ShiftOut[];
+  /** Me's days off: all-day blocks, shown with the rota. */
+  pto?: PtoOut[];
   /** Search text: tasks and windows are matched on their title (events are filtered before they get here). */
   query: string;
   show: { events: boolean; tasks: boolean; checklists: boolean; windows: boolean; oncall: boolean };
@@ -61,10 +64,10 @@ function windowParts(w: WindowOut, day: string, zone: string): Placed[] {
   return partsOf(w, { start: w.starts_at, end: w.ends_at, all_day: false } as EventOut, zone).filter(p => p.day === day);
 }
 
-export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[] }
+export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[]; pto: PtoOut[] }
 
 export function dayItems(d: ViewData, day: string): DayItems {
-  const out: DayItems = { allDay: [], timed: [], tasks: [], freezes: [], maint: [] };
+  const out: DayItems = { allDay: [], timed: [], tasks: [], freezes: [], maint: [], pto: [] };
   for (const event of d.events) {
     for (const part of partsOf(event, event, d.zone)) {
       if (part.day !== day) continue;
@@ -76,6 +79,7 @@ export function dayItems(d: ViewData, day: string): DayItems {
   const match = (title: string) => !q || title.toLowerCase().includes(q);
   out.tasks = d.tasks.filter(t => t.due_date === day && (t.checklist ? d.show.checklists : d.show.tasks) && match(t.title));
   if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (isFreezeWin(w)) out.freezes.push(w); else out.maint.push({ w, part }); }
+  if (d.show.oncall) out.pto = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date);
   return out;
 }
 
@@ -158,10 +162,14 @@ export function rotaSegments(d: ViewData, days: string[]): RotaSegment[] {
 }
 
 /** Everything that has no time of day, for one day. `grid` leaves maintenance windows out: the hour grid draws them at their time. */
+const PTO_LABEL = { vacation: "Vacation", sick: "Sick", other: "Other" } as const;
+export const PtoChip = ({ p }: { p: PtoOut }) => <span className={`${styles.item} ${styles.pto}`} title={p.note || undefined}>PTO, {PTO_LABEL[p.kind]}</span>;
+
 export function AllDayCell({ d, items, grid, detail, keys, drag }: { d: ViewData; items: DayItems; grid?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean }) {
   return (
     <>
       {items.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />)}
+      {items.pto.map(p => <PtoChip key={p.id} p={p} />)}
       {items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} keys={keys === "grid" ? "days" : keys} drag={drag} />)}
       {items.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />)}
       {!grid && items.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />)}

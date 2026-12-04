@@ -1,0 +1,317 @@
+import { useState, type FormEvent } from "react";
+import { failure } from "../../api/http";
+import { addPerson, addPto, putOncallSettings, removePerson, removePto, updatePerson, updatePto } from "../api/client";
+import type { OncallSettings, PersonIn, PersonOut, PtoKind, PtoOut, ShiftOut } from "../api/types";
+import styles from "../Calendar.module.css";
+import { DateField } from "../picker/DateField";
+import { monthGrid, weekStart } from "../time";
+import { weekdayIndex } from "../views/items";
+import { Avatar, Copy, PTO_NAMES, ROLE_NAMES, dayText, when } from "./bits";
+import { balance, ptoClashes, ptoStatus, workdays, workdaysByYear } from "./oncall";
+import css from "./OnCall.module.css";
+
+interface Props {
+  people: PersonOut[];
+  /** Every PTO row; only Me's are shown and counted. */
+  pto: PtoOut[];
+  settings: OncallSettings | undefined;
+  rota: ShiftOut[];
+  today: string;
+  now: Date;
+  zone: string;
+  onBack(): void;
+  onChanged(): void;
+}
+
+const EMPTY: PersonIn = { name: "", email: "", phone: "", pager: "", role: "", is_me: false };
+const ROLE_CHIPS = ["SRE", "DBA", "Platform", "Network", "Security"];
+const STATUS_TONE = { Taken: "okx-badge--plain", Planned: "okx-badge--info", Now: "okx-badge--warning" } as const;
+const PEN = <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M11 2.5l2.5 2.5L6 12.5 3 13l.5-3z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>;
+const BIN = <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>;
+
+export default function PeopleAndPto({ people, pto, settings, rota, today, now, zone, onBack, onChanged }: Props) {
+  const me = people.find(p => p.is_me) ?? null;
+  const mine = me ? pto.filter(p => p.person_id === me.id).sort((a, b) => a.start_date.localeCompare(b.start_date)) : [];
+  const thisYear = Number(today.slice(0, 4));
+  const [year, setYear] = useState(thisYear);
+  const allowed = settings?.pto_days ?? 25;
+  const comingUp = (id: string) => rota.filter(s => s.person_id === id && new Date(s.ends_at) > now).length;
+
+  // People form
+  const [form, setForm] = useState<{ id: string | null; body: PersonIn } | null>(null);
+  const [removing, setRemoving] = useState<PersonOut | null>(null);
+  const [pError, setPError] = useState<string | null>(null);
+  const editP = (p: PersonOut | null) => { setForm({ id: p?.id ?? null, body: p ? { name: p.name, email: p.email, phone: p.phone, pager: p.pager, role: p.role, is_me: p.is_me } : { ...EMPTY, is_me: !me } }); setPError(null); setRemoving(null); };
+  const setP = (patch: Partial<PersonIn>) => { setForm(f => f && { ...f, body: { ...f.body, ...patch } }); setPError(null); };
+  const saveP = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!form) return;
+    const body = { ...form.body, name: form.body.name.trim(), email: form.body.email.trim(), phone: form.body.phone.trim(), pager: form.body.pager.trim(), role: form.body.role.trim() };
+    if (!body.name) return setPError("Type the person's name.");
+    try { await (form.id ? updatePerson(form.id, body) : addPerson(body)); setForm(null); onChanged(); } catch (err) { setPError(failure(err)); }
+  };
+  const dropP = async (p: PersonOut) => { try { await removePerson(p.id); setRemoving(null); setForm(null); onChanged(); } catch (err) { setPError(failure(err)); } };
+  const editing = form?.id ? people.find(p => p.id === form.id) : undefined;
+  const busy = editing ? comingUp(editing.id) : 0;
+
+  // Days off form
+  const [kind, setKind] = useState<PtoKind>("vacation");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [note, setNote] = useState("");
+  const [ptoId, setPtoId] = useState<string | null>(null);
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [pickEnd, setPickEnd] = useState(false);
+  const [dropping, setDropping] = useState<PtoOut | null>(null);
+  const [oError, setOError] = useState<string | null>(null);
+  const resetO = () => { setKind("vacation"); setFrom(""); setTo(""); setNote(""); setPtoId(null); setPickEnd(false); setOError(null); };
+  const editO = (p: PtoOut) => { setKind(p.kind); setFrom(p.start_date); setTo(p.end_date); setNote(p.note); setPtoId(p.id); setMonth(p.start_date.slice(0, 7)); setOError(null); };
+  const pickDay = (d: string) => {
+    setOError(null);
+    if (!pickEnd || !from || d < from) { setFrom(d); setTo(d); setPickEnd(true); } else { setTo(d); setPickEnd(false); }
+  };
+  const range = /^\d{4}-\d\d-\d\d$/.test(from) && /^\d{4}-\d\d-\d\d$/.test(to) && from <= to;
+  const others = mine.filter(p => p.id !== ptoId);
+  const candidate: PtoOut | null = range && me ? { id: ptoId ?? "new", person_id: me.id, kind, start_date: from, end_date: to, note } : null;
+  const byYear = range ? workdaysByYear(from, to) : {};
+  const clash = candidate ? ptoClashes(rota, [candidate], me!.id, zone).filter(c => c.end > now)[0] : undefined;
+  const saveO = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!me) return setOError("Mark yourself as Me in the people list first.");
+    if (!range) return setOError("Pick the first and the last day off.");
+    const body = { kind, start_date: from, end_date: to, note: note.trim() };
+    try { await (ptoId ? updatePto(ptoId, body) : addPto(body)); resetO(); onChanged(); } catch (err) { setOError(failure(err)); }
+  };
+  const dropO = async (p: PtoOut) => { try { await removePto(p.id); setDropping(null); if (ptoId === p.id) resetO(); onChanged(); } catch (err) { setOError(failure(err)); } };
+
+  // Balance
+  const b = balance(mine, year, allowed, today);
+  const [days, setDays] = useState<string | null>(null);
+  const saveDays = async () => {
+    const v = Number(days);
+    if (!Number.isInteger(v) || v < 0 || v > 366) return setOError("Days per year is a whole number from 0 to 366.");
+    setDays(null);
+    if (settings && v !== settings.pto_days) { try { await putOncallSettings({ ...settings, pto_days: v }); onChanged(); } catch (err) { setOError(failure(err)); } }
+  };
+  const yearRows = mine.filter(p => p.start_date <= `${year}-12-31` && p.end_date >= `${year}-01-01`);
+  const next = mine.find(p => p.end_date >= today);
+  const nextClashes = next && me ? ptoClashes(rota, [next], me.id, zone) : [];
+
+  return (
+    <div className={css.page}>
+      <div className={styles.toolbar}>
+        <h2>People and PTO</h2>
+        <span className={styles.hint}>Both belong to the On call page and are kept in OmniKrux only.</span>
+        <button type="button" className={`${styles.btn} ${styles.push}`} onClick={onBack}>Back to On call</button>
+      </div>
+      <div className={css.pbody}>
+        <div className={css.col}>
+          <section className={css.panel} aria-labelledby="pp-people">
+            <div className={css.sec} style={{ paddingBottom: 6 }}>
+              <div className={css.head}>
+                <div style={{ display: "grid", gap: 2 }}><h3 id="pp-people">On-call people</h3><span className={styles.hint}>Picked from this list when you add a shift. One person is marked Me.</span></div>
+                <button type="button" className={styles.btn} onClick={() => editP(null)}>Add person</button>
+              </div>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table className={css.table}>
+                <thead><tr><th>Name</th><th>Role</th><th>Email</th><th>Phone</th><th>Pager</th><th>Shifts</th><th aria-label="Actions" /></tr></thead>
+                <tbody>
+                  {people.map(p => {
+                    const n = comingUp(p.id);
+                    return (
+                      <tr key={p.id} aria-current={form?.id === p.id}>
+                        <td><span className={css.nameCell}><Avatar id={p.id} name={p.name} size={28} /><b>{p.name}</b>{p.is_me && <span className="okx-badge okx-badge--success">Me</span>}</span></td>
+                        <td>{p.role ? <span className="okx-badge okx-badge--plain">{p.role}</span> : <span className={css.faint}>None</span>}</td>
+                        {(["email", "phone", "pager"] as const).map(k => (
+                          <td key={k}>{p[k] ? <span className={css.cell2}><span>{p[k]}</span><Copy text={p[k]} label={`Copy ${k} of ${p.name}`} /></span> : <span className={css.faint}>Not set</span>}</td>
+                        ))}
+                        <td className={n ? undefined : css.faint}>{n ? `${n} coming up` : "None coming up"}</td>
+                        <td><span className={css.acts}>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${p.name}`} title={`Edit ${p.name}`} onClick={() => editP(p)}>{PEN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${p.name}`} title={`Remove ${p.name}`} onClick={() => { editP(p); setRemoving(p); }}>{BIN}</button>
+                        </span></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {people.length === 0 && <p className={styles.emptyRow}>Nobody on the list yet. Add the people who go on call, starting with yourself.</p>}
+            </div>
+          </section>
+
+          {form && (
+            <form className={`${css.panel} ${css.sec}`} aria-labelledby="pp-form" onSubmit={e => void saveP(e)}>
+              <div className={css.head}><h3 id="pp-form">{form.id ? "Edit person" : "Add person"}</h3>{form.id && <span className="okx-badge okx-badge--info">Editing</span>}</div>
+              <div className={css.grid2}>
+                <div className={styles.field}><label htmlFor="pp-name">Name</label><input id="pp-name" placeholder="Full name" maxLength={120} value={form.body.name} onChange={e => setP({ name: e.target.value })} autoFocus /></div>
+                <div className={styles.field}><label htmlFor="pp-email">Email</label><input id="pp-email" type="email" placeholder="name@company.example" maxLength={200} value={form.body.email} onChange={e => setP({ email: e.target.value })} /></div>
+                <div className={styles.field}><label htmlFor="pp-phone">Phone</label><input id="pp-phone" type="tel" placeholder="+40 7xx xxx xxx" maxLength={60} value={form.body.phone} onChange={e => setP({ phone: e.target.value })} /></div>
+                <div className={styles.field}><label htmlFor="pp-pager">Pager id</label><input id="pp-pager" placeholder="Pager or on-call app id" maxLength={120} value={form.body.pager} onChange={e => setP({ pager: e.target.value })} /></div>
+              </div>
+              <div className={styles.field}>
+                <label htmlFor="pp-role">Role</label>
+                <input id="pp-role" placeholder="Free text, for example SRE" maxLength={60} value={form.body.role} onChange={e => setP({ role: e.target.value })} />
+                <div className={css.chips}>{ROLE_CHIPS.map(r => <button key={r} type="button" onClick={() => setP({ role: r })}>{r}</button>)}</div>
+              </div>
+              <label className={css.switch}><input type="checkbox" role="switch" checked={form.body.is_me} onChange={e => setP({ is_me: e.target.checked })} />This is me</label>
+              {me && me.id !== form.id && <span className={styles.hint}>{me.name} is Me today. Turning this on moves Me to this person.</span>}
+              {!me && <span className={styles.hint}>Nobody is Me yet. Your days off and the PTO lane follow the person marked Me.</span>}
+              {editing && busy > 0 && <div className={styles.alert} data-tone="warn"><div>{editing.name.split(/\s+/)[0]} has {busy} coming up {busy === 1 ? "shift" : "shifts"}. Removing this person leaves {busy === 1 ? "it" : "them"} without a person, so remove or reassign {busy === 1 ? "it" : "them"} first.</div></div>}
+              {removing && (
+                <div className={styles.dialog} role="alertdialog" aria-label="Remove person">
+                  <span>Remove {removing.name} from the people list?</span>
+                  <div className={styles.row}>
+                    <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => void dropP(removing)}>Yes, remove person</button>
+                    <button type="button" className={styles.btn} autoFocus onClick={() => setRemoving(null)}>Keep person</button>
+                  </div>
+                </div>
+              )}
+              {pError && <p className={styles.err} role="alert">{pError}</p>}
+              <div className={styles.row}>
+                {editing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setRemoving(editing)}>Remove person</button>}
+                <button type="button" className={`${styles.btn} ${styles.push}`} onClick={() => { setForm(null); setRemoving(null); }}>Cancel</button>
+                <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>{form.id ? "Save changes" : "Add person"}</button>
+              </div>
+            </form>
+          )}
+
+          <section className={css.panel} aria-labelledby="pp-off">
+            <div className={css.sec} style={{ paddingBottom: 6 }}>
+              <div style={{ display: "grid", gap: 2 }}><h3 id="pp-off">Days off in {year}</h3><span className={styles.hint}>Only yours for now. The list is ready to show a team later.</span></div>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table className={css.table}>
+                <thead><tr><th>Type</th><th>From</th><th>To</th><th>Days</th><th>Note</th><th>Status</th><th aria-label="Actions" /></tr></thead>
+                <tbody>
+                  {yearRows.map(p => {
+                    const st = ptoStatus(p, today);
+                    return (
+                      <tr key={p.id} aria-current={ptoId === p.id}>
+                        <td><span className={`okx-badge ${p.kind === "sick" ? "okx-badge--warning" : "okx-badge--plain"}`}>{PTO_NAMES[p.kind]}</span></td>
+                        <td>{dayText(p.start_date)}</td>
+                        <td>{dayText(p.end_date)}</td>
+                        <td style={{ fontVariantNumeric: "tabular-nums" }}>{workdaysByYear(p.start_date, p.end_date)[String(year)] ?? 0}</td>
+                        <td className={p.note ? undefined : css.faint}>{p.note || "None"}</td>
+                        <td><span className={`okx-badge ${STATUS_TONE[st]}`}>{st}</span></td>
+                        <td><span className={css.acts}>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} onClick={() => editO(p)}>{PEN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} onClick={() => setDropping(p)}>{BIN}</button>
+                        </span></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {yearRows.length === 0 && <p className={styles.emptyRow}>No days off in {year}.</p>}
+            </div>
+            {dropping && (
+              <div className={styles.dialog} role="alertdialog" aria-label="Remove days off" style={{ margin: "0 16px 16px" }}>
+                <span>Remove the {PTO_NAMES[dropping.kind].toLowerCase()} from {dayText(dropping.start_date)} to {dayText(dropping.end_date)}?</span>
+                <div className={styles.row}>
+                  <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => void dropO(dropping)}>Yes, remove days off</button>
+                  <button type="button" className={styles.btn} autoFocus onClick={() => setDropping(null)}>Keep days off</button>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div className={css.col}>
+          <section className={`${css.panel} ${css.sec}`} aria-labelledby="pp-balance">
+            <div className={css.head}>
+              <h3 id="pp-balance">PTO balance</h3>
+              <div className={styles.seg} role="group" aria-label="Year">
+                {[thisYear - 1, thisYear, thisYear + 1].map(y => <button key={y} type="button" aria-pressed={year === y} onClick={() => setYear(y)}>{y}</button>)}
+              </div>
+            </div>
+            <div className={css.big}><b>{b.left}</b><span className={css.muted}>days left in {year}</span></div>
+            <div className={css.meter} role="img" aria-label={`${b.taken} taken and ${b.planned} planned of ${b.allowed} days`}>
+              <i style={{ width: `${Math.min(100, b.allowed ? (b.taken / b.allowed) * 100 : 0)}%` }} />
+              <i style={{ width: `${Math.min(100, b.allowed ? (b.planned / b.allowed) * 100 : 0)}%` }} />
+            </div>
+            <div className={css.boxes}>
+              <div>
+                <small>Days per year</small>
+                {days === null
+                  ? <b>{allowed}<button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Change days per year" title="Change days per year" onClick={() => setDays(String(allowed))}>{PEN}</button></b>
+                  : <b><input type="number" aria-label="Days per year" min={0} max={366} value={days} autoFocus onChange={e => setDays(e.target.value)} onBlur={() => void saveDays()} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveDays(); } if (e.key === "Escape") setDays(null); }} /></b>}
+              </div>
+              <div><small>Used</small><b>{b.used}</b><small>{b.taken} taken, {b.planned} planned</small></div>
+              <div><small>Left</small><b>{b.left}</b><small>after planned days</small></div>
+            </div>
+            <p className={styles.hint} style={{ margin: 0 }}>Weekends are not counted. Sick days are listed but not taken from the balance. Days off live in OmniKrux only and show in every Calendar view as all-day blocks.</p>
+          </section>
+
+          {next && (
+            <section className={`${css.panel} ${css.sec}`} aria-labelledby="pp-shows">
+              <h3 id="pp-shows" style={{ fontSize: 14 }}>How it shows in Calendar</h3>
+              <span className={styles.hint}>Week of {dayText(weekStart(next.start_date))}, all-day row</span>
+              <div className={css.strip}>
+                <span className={css.sPto}>PTO, {PTO_NAMES[next.kind]}</span>
+                {nextClashes.slice(0, 2).map(c => <span key={`${c.shift.id}-${c.start.getTime()}`} className={css.sOn}>On call, {c.shift.name}, {ROLE_NAMES[c.shift.role]}</span>)}
+              </div>
+            </section>
+          )}
+
+          <form className={`${css.panel} ${css.sec}`} aria-labelledby="pp-add" onSubmit={e => void saveO(e)}>
+            <div className={css.head}><h3 id="pp-add">{ptoId ? "Edit days off" : "Add days off"}</h3>{ptoId && <span className="okx-badge okx-badge--info">Editing</span>}</div>
+            {!me && <p className={styles.note} role="note">Mark yourself as Me in the people list to add days off.</p>}
+            <div className={styles.field} role="group" aria-labelledby="pp-kind">
+              <span id="pp-kind">Type</span>
+              <div className={styles.seg}>{(Object.keys(PTO_NAMES) as PtoKind[]).map(k => <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>{PTO_NAMES[k]}</button>)}</div>
+            </div>
+            <div className={css.grid2}>
+              <div className={styles.field}><label htmlFor="pp-from">From</label><DateField id="pp-from" mode="date" zone={zone} value={from} onChange={v => { setFrom(v); if (!to || to < v) setTo(v); if (v) setMonth(v.slice(0, 7)); setOError(null); }} /></div>
+              <div className={styles.field}><label htmlFor="pp-to">To</label><DateField id="pp-to" mode="date" zone={zone} value={to} onChange={v => { setTo(v); setOError(null); }} partner={from} /></div>
+            </div>
+            <RangeMonth month={month} from={range ? from : ""} to={range ? to : ""} today={today} onMonth={setMonth} onPick={pickDay} />
+            <span className={styles.hint}>Striped days are weekends and are not counted.</span>
+            {candidate && (
+              <div className={styles.alert} data-tone="ok" role="status">
+                <div>
+                  <b>{workdays(from, to)} working {workdays(from, to) === 1 ? "day" : "days"}.</b>
+                  {kind === "sick" ? "Sick days are not taken from the balance." : `After this you have ${Object.keys(byYear).map(y => `${balance([...others, candidate], Number(y), allowed, today).left} days left in ${y}`).join(" and ") || `${balance(others, Number(from.slice(0, 4)), allowed, today).left} days left in ${from.slice(0, 4)}`}.`}
+                </div>
+              </div>
+            )}
+            {clash && (
+              <div className={styles.alert} data-tone="warn" role="status">
+                <div><b>You are on call.</b>{ROLE_NAMES[clash.shift.role]} {when(clash.start, zone)} to {when(clash.end, zone)} overlaps. Override the shift or move it after you add the days.</div>
+              </div>
+            )}
+            <div className={styles.field}><label htmlFor="pp-note">Note</label><input id="pp-note" placeholder="Optional" maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></div>
+            {oError && <p className={styles.err} role="alert">{oError}</p>}
+            <div className={styles.row}>
+              <button type="button" className={`${styles.btn} ${styles.push}`} onClick={resetO}>Cancel</button>
+              <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!me}>{ptoId ? "Save days off" : "Add days off"}</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** One month to pick a range of days on: click the first day, then the last. */
+function RangeMonth({ month, from, to, today, onMonth, onPick }: { month: string; from: string; to: string; today: string; onMonth(m: string): void; onPick(day: string): void }) {
+  const step = (n: number) => { const d = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5) - 1 + n, 1)); onMonth(d.toISOString().slice(0, 7)); };
+  const name = new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  return (
+    <div className={styles.field} role="group" aria-label={`Pick days off, ${name}`}>
+      <div className={styles.row}>
+        <b style={{ flex: 1 }}>{name}</b>
+        <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Previous month" onClick={() => step(-1)}>‹</button>
+        <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Next month" onClick={() => step(1)}>›</button>
+      </div>
+      <div className={css.month}>
+        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(d => <span key={d}>{d}</span>)}
+        {monthGrid(month).map(d => (
+          <button key={d} type="button" data-out={d.slice(0, 7) !== month} data-wknd={weekdayIndex(d) >= 5} data-in={!!from && d >= from && d <= to} data-end={d === from || d === to}
+            aria-pressed={!!from && d >= from && d <= to} aria-label={`${dayText(d)}${d === today ? ", today" : ""}`} onClick={() => onPick(d)}>{Number(d.slice(8))}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+

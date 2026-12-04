@@ -2,102 +2,164 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-const typeDate = (el: HTMLElement, text: string) => { fireEvent.change(el, { target: { value: text } }); fireEvent.blur(el); };
 import { FOUR_COLUMNS } from "../testColumns";
 import CalendarApp from "../CalendarApp";
+import { instant } from "./bits";
 
+const typeDate = (el: HTMLElement, text: string) => { fireEvent.change(el, { target: { value: text } }); fireEvent.blur(el); };
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+// Shifts start at 09:00 local, whatever zone the tests run in.
+const at = (local: string) => instant(local, zone).toISOString();
+const person = (id: string, name: string, extra: object = {}) => ({ id, name, email: "", phone: "", pager: "", role: "", is_me: false, ...extra });
+const shift = (id: string, person_id: string, name: string, role: string, from: string, to: string, override_of: string | null = null) =>
+  ({ id, person_id, name, role, override_of, starts_at: at(from), ends_at: at(to), added_at: "2026-12-01T00:00:00Z" });
+
 let calls: { url: string; method: string; body?: Record<string, unknown> }[];
 let windows: object[];
-let when = new Date("2026-12-22T12:00:00Z");
+let rota: object[];
+let people: object[];
+let pto: object[];
 
 beforeEach(() => {
   localStorage.clear();
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(when);
+  vi.setSystemTime(instant("2026-12-23T12:00", zone));
   calls = [];
   windows = [];
+  people = [
+    person("p_maria", "Maria", { role: "SRE", is_me: true, email: "maria@example.com", phone: "+40 700 000 001", pager: "maria-pd" }),
+    person("p_andrei", "Andrei", { role: "Platform" }),
+    person("p_elena", "Elena", { phone: "+40 700 000 003" }),
+  ];
+  // Maria is Primary for a week from Mon 09:00, Andrei Secondary for one day, Elena covers Maria's Wednesday.
+  rota = [
+    shift("m1", "p_maria", "Maria", "primary", "2026-12-21T09:00", "2026-12-28T09:00"),
+    shift("m2", "p_maria", "Maria", "primary", "2026-12-28T09:00", "2027-01-11T09:00"),
+    shift("a1", "p_andrei", "Andrei", "secondary", "2026-12-23T09:00", "2026-12-24T09:00"),
+    shift("e1", "p_elena", "Elena", "primary", "2026-12-23T09:00", "2026-12-24T09:00", "m1"),
+  ];
+  pto = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const method = init?.method ?? "GET";
+    calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = (v: unknown) => ({ ok: true, status: 200, json: async () => v, text: async () => "" }) as Response;
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events: [] });
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
     if (url.startsWith("/api/calendar/windows")) return answer(windows);
-    if (url.startsWith("/api/calendar/oncall")) return answer([{ id: "o_1", name: "Mira", starts_at: "2026-12-21T09:00:00Z", ends_at: "2026-12-28T09:00:00Z", added_at: "2026-12-01T00:00:00Z" }]);
+    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25 });
+    if (url === "/api/calendar/people" && method === "GET") return answer(people);
+    if (url === "/api/calendar/pto" && method === "GET") return answer(pto);
+    if (url.startsWith("/api/calendar/oncall") && method === "GET") return answer(rota);
     if (url.startsWith("/api/calendar/checklists")) return answer([]);
     if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });
     if (url.startsWith("/api/calendar/channels")) return answer({ channels: [], default_id: null });
-    return answer(null);
+    return answer(method === "POST" && url === "/api/calendar/oncall" ? [] : {});
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-async function open() {
+async function open(tab = "On call") {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CalendarApp onOpenSettings={vi.fn()} /></QueryClientProvider>);
   const user = userEvent.setup({ advanceTimers: ms => vi.advanceTimersByTime(ms) });
-  await user.click(screen.getByRole("tab", { name: "On call" }));
+  await user.click(screen.getByRole("tab", { name: tab }));
   return user;
 }
+const posted = (url: string) => calls.find(c => c.method === "POST" && c.url === url)?.body;
+const bar = (name: RegExp) => screen.findByRole("button", { name });
 
 describe("On call", () => {
-  it("adds a shift that starts on a Tuesday and lasts one day", async () => {
+  it("shows the override as on call now and keeps the original shift", async () => {
+    await open();
+    const card = (await screen.findByText("On call now, Primary")).parentElement!;
+    await waitFor(() => expect(within(card).getByText("Elena")).toBeTruthy());
+    expect(within(card).getByText("Override")).toBeTruthy();
+    expect(within(card).getByText(/Covering for Maria until Thu 09:00/)).toBeTruthy();
+    expect(within(screen.getByText("On call now, Secondary").parentElement!).getByText("Andrei")).toBeTruthy();
+    expect(await bar(/^Elena, Primary, covers Maria/)).toBeTruthy();
+    expect(await bar(/^Maria, Primary, Mon 21 Dec 09:00 to Mon 28 Dec 09:00/)).toBeTruthy();
+  });
+
+  it("opens a shift's contacts from the keyboard and copies the phone", async () => {
     const user = await open();
-    await screen.findAllByText("Mira");
+    (await bar(/^Maria, Primary, Mon 21 Dec/)).focus();
+    await user.keyboard("{Enter}");
+    const pop = within(await screen.findByRole("dialog", { name: "Shift of Maria" }));
+    expect(pop.getByText("maria@example.com")).toBeTruthy();
+    await user.click(pop.getByRole("button", { name: "Copy phone of Maria" }));
+    expect(await navigator.clipboard.readText()).toBe("+40 700 000 001");
+    expect(await pop.findByText("Copied")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Shift of Maria" })).toBeNull();
+  });
+
+  it("overrides a shift from its popover", async () => {
+    const user = await open();
+    await user.click(await bar(/^Maria, Primary, Mon 21 Dec/));
+    const pop = within(await screen.findByRole("dialog", { name: "Shift of Maria" }));
+    await user.click(pop.getByRole("button", { name: "Override this shift" }));
+    await user.click(pop.getByRole("button", { name: /Andrei/ }));
+    await user.click(pop.getByRole("button", { name: "Add override" }));
+    await waitFor(() => expect(posted("/api/calendar/oncall")).toBeTruthy());
+    expect(posted("/api/calendar/oncall")).toMatchObject({ person_ids: ["p_andrei"], role: "primary", override_of: "m1" });
+  });
+
+  it("adds a One day shift from handover to handover", async () => {
+    const user = await open();
+    await screen.findAllByText("Elena");
     await user.click(screen.getByRole("button", { name: "Add shift" }));
     const drawer = within(screen.getByRole("dialog", { name: "Add shift" }));
-    await user.type(drawer.getByLabelText("Names on call"), "Ola");
-    typeDate(drawer.getByLabelText("Shift starts"), "2026-12-22T09:00");
-    await user.click(drawer.getByRole("button", { name: /One day/ }));
+    await user.click(drawer.getByRole("button", { name: /Andrei/ }));
+    await user.click(drawer.getByRole("button", { name: "Secondary (backup)" }));
+    typeDate(drawer.getByLabelText("Starts"), "2026-12-23T09:00");
+    const oneDay = drawer.getByRole("button", { name: /One day/ });
+    expect(oneDay.textContent).toContain("Wed 09:00 to Thu 09:00");
+    await user.click(oneDay);
     await user.click(drawer.getByRole("button", { name: "Add shift" }));
-    await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === "/api/calendar/oncall")).toBe(true));
-    const sent = calls.find(c => c.method === "POST" && c.url === "/api/calendar/oncall")!.body!;
-    expect(sent.names).toEqual(["Ola"]);
+    await waitFor(() => expect(posted("/api/calendar/oncall")).toBeTruthy());
+    const sent = posted("/api/calendar/oncall")!;
+    expect(sent).toMatchObject({ person_ids: ["p_andrei"], role: "secondary" });
     expect(new Date(sent.ends_at as string).getTime() - new Date(sent.starts_at as string).getTime()).toBe(24 * 3600 * 1000);
-    expect(screen.queryByText(/Pick a Monday/)).toBeNull();
   });
 
   it("refuses a shift that ends before it starts", async () => {
     const user = await open();
-    await screen.findAllByText("Mira");
+    await screen.findAllByText("Elena");
     await user.click(screen.getByRole("button", { name: "Add shift" }));
     const drawer = within(screen.getByRole("dialog", { name: "Add shift" }));
-    await user.type(drawer.getByLabelText("Names on call"), "Ola");
-    typeDate(drawer.getByLabelText("Shift starts"), "2026-12-22T09:00");
-    typeDate(drawer.getByLabelText("Shift ends"), "2026-12-21T09:00");
+    await user.click(drawer.getByRole("button", { name: /Andrei/ }));
+    typeDate(drawer.getByLabelText("Starts"), "2026-12-22T09:00");
+    typeDate(drawer.getByLabelText("Ends"), "2026-12-21T09:00");
     await user.click(drawer.getByRole("button", { name: "Add shift" }));
     expect(await screen.findByText(/end must be after the start/)).toBeTruthy();
     expect(calls.some(c => c.method === "POST")).toBe(false);
   });
 
-  it("labels a window by its time, not a stored status", async () => {
-    windows = [
-      { id: "w1", kind: "maintenance", title: "Past", notes: "", starts_at: "2026-12-20T22:00:00Z", ends_at: "2026-12-20T23:00:00Z", change_ref: null, systems: [], linked_task_id: null },
-      { id: "w2", kind: "maintenance", title: "Later", notes: "", starts_at: "2026-12-30T22:00:00Z", ends_at: "2026-12-30T23:00:00Z", change_ref: null, systems: [], linked_task_id: null },
-    ];
+  it("says when no Primary is on call soon", async () => {
+    rota = rota.filter(s => (s as { id: string }).id !== "m2");
     await open();
-    const past = (await screen.findByRole("button", { name: /Past/ }));
-    expect(within(past).getByText("Ended")).toBeTruthy();
-    expect(within(screen.getByRole("button", { name: /Later/ })).getByText("Planned")).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("No Primary on call")).toBeTruthy();
+    expect(within(alert).getByText(/Mon 28 Dec 09:00/)).toBeTruthy();
   });
 
-  it("marks the freeze week on the rota", async () => {
+  it("shows days off in the PTO lane, warns of the shift, and shows them in the month", async () => {
+    pto = [{ id: "t1", person_id: "p_maria", kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }];
+    const user = await open();
+    expect(await bar(/^Vacation, Thu 24 Dec to Thu 31 Dec/)).toBeTruthy();
+    expect(await screen.findByText("You are on call during your PTO.")).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Calendar" }));
+    await user.keyboard("m");
+    const grid = await screen.findByRole("grid", { name: "Month" });
+    expect(within(grid).getAllByText("PTO, Vacation").length).toBe(8);
+  });
+
+  it("draws a freeze in the freezes lane and adds a maintenance freeze from the Add menu", async () => {
     windows = [{ id: "f1", kind: "code_freeze", title: "Year end", notes: "", start_date: "2026-12-21", end_date: "2027-01-03", applies_to: null, exceptions: null }];
-    await open();
-    expect(await screen.findByText("Freeze")).toBeTruthy();
-    expect(screen.getByText("On call now")).toBeTruthy();
-  });
-
-  it("draws a freeze as a band on each day of the week", async () => {
-    windows = [{ id: "f1", kind: "code_freeze", title: "Year end", notes: "", start_date: "2026-12-21", end_date: "2027-01-03", applies_to: null, exceptions: null }];
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CalendarApp onOpenSettings={vi.fn()} /></QueryClientProvider>);
-    expect((await screen.findAllByRole("button", { name: "Code freeze: Year end" })).length).toBe(7);
-  });
-
-  it("adds a maintenance freeze with its own name and a whole-day range", async () => {
-    await open();
-    await userEvent.click(await screen.findByRole("button", { name: "New maintenance freeze" }));
+    const user = await open();
+    expect(await bar(/^Code freeze: Year end/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Maintenance freeze" }));
     const panel = within(await screen.findByRole("dialog", { name: /New maintenance freeze/ }));
     expect(panel.getByText(/No planned maintenance while this is on/)).toBeTruthy();
     expect(panel.getByLabelText("First day")).toBeTruthy();
@@ -105,13 +167,43 @@ describe("On call", () => {
   });
 
   it("moves the end of a window along with its start", async () => {
-    await open();
-    await userEvent.click(await screen.findByRole("button", { name: "New window" }));
+    const user = await open();
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Maintenance window" }));
     const panel = within(await screen.findByRole("dialog", { name: /New/ }));
     typeDate(panel.getByLabelText("Starts"), "2026-12-10T10:00");
     typeDate(panel.getByLabelText("Ends"), "2026-12-10T12:30");
     typeDate(panel.getByLabelText("Starts"), "2026-12-11T09:00");
     expect((panel.getByLabelText("Ends") as HTMLInputElement).value).toContain("11 Dec");
     expect((panel.getByLabelText("Ends") as HTMLInputElement).value).toContain("11:30");
+  });
+});
+
+describe("People and PTO", () => {
+  it("counts weekdays only and warns when Me is on call", async () => {
+    const user = await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    typeDate(screen.getByLabelText("From"), "2026-12-24");
+    typeDate(screen.getByLabelText("To"), "2026-12-31");
+    expect(await screen.findByText("6 working days.")).toBeTruthy();
+    expect(screen.getByText(/19 days left in 2026/)).toBeTruthy();
+    expect(screen.getByText("You are on call.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Add days off" }));
+    await waitFor(() => expect(posted("/api/calendar/pto")).toEqual({ kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }));
+  });
+
+  it("adds a person and removes one after asking", async () => {
+    const user = await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    await user.click(screen.getByRole("button", { name: "Add person" }));
+    await user.type(screen.getByLabelText("Name"), "Ola");
+    await user.type(screen.getByLabelText("Phone"), "+40 700 000 009");
+    const form = screen.getByRole("form", { name: "Add person" });
+    await user.click(within(form).getByRole("button", { name: "Add person" }));
+    await waitFor(() => expect(posted("/api/calendar/people")).toMatchObject({ name: "Ola", phone: "+40 700 000 009", is_me: false }));
+
+    await user.click(screen.getByRole("button", { name: "Remove Andrei" }));
+    await user.click(await screen.findByRole("button", { name: "Yes, remove person" }));
+    await waitFor(() => expect(calls.some(c => c.method === "DELETE" && c.url === "/api/calendar/people/p_andrei")).toBe(true));
   });
 });

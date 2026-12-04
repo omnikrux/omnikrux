@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getChannels, getReminder, getStatus, listChecklists, listColumns, listEvents, listOncall, listTasks, listWindows } from "./client";
+import { getChannels, getOncallSettings, getReminder, getStatus, listChecklists, listColumns, listEvents, listOncall, listPeople, listPto, listTasks, listWindows } from "./client";
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -18,6 +18,9 @@ export const useWindows = (from: string, to: string) =>
   useQuery({ queryKey: ["calendar", "windows", from, to], queryFn: () => listWindows(from, to) });
 export const useOncall = (from: string, to: string) =>
   useQuery({ queryKey: ["calendar", "oncall", from, to], queryFn: () => listOncall(from, to), placeholderData: keepPreviousData });
+export const usePeople = () => useQuery({ queryKey: ["calendar", "people"], queryFn: listPeople });
+export const usePto = () => useQuery({ queryKey: ["calendar", "pto"], queryFn: listPto });
+export const useOncallSettings = () => useQuery({ queryKey: ["calendar", "oncall-settings"], queryFn: getOncallSettings });
 /** Done tasks older than the board keeps by default; asked for only when the person wants them. */
 export const useOlderDone = (enabled: boolean) =>
   useQuery({ queryKey: ["calendar", "tasks", "older"], queryFn: () => listTasks(undefined, undefined, "older"), enabled });

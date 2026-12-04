@@ -8,6 +8,7 @@ from omnikrux.calendar import (
     events,
     invites,
     notes,
+    oncall,
     reminders,
     status,
     tasks,
@@ -25,5 +26,6 @@ router.include_router(notes.router)
 router.include_router(reminders.router)
 router.include_router(checklists.router)
 router.include_router(windows.router)
+router.include_router(oncall.router)
 router.include_router(status.router)
 router.include_router(invites.router)

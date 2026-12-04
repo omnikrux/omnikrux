@@ -37,6 +37,8 @@ beforeEach(() => {
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks") && method === "GET") return answer({ tasks: url.includes("done=older") ? older : tasks, labels: [] });
     if (url.startsWith("/api/calendar/tasks") && method === "PUT") { const r = putTask(); return answer(r.body, r.status); }
+    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25 });
+    if (url === "/api/calendar/people" || url === "/api/calendar/pto") return answer([]);
     if (url.startsWith("/api/calendar/oncall")) return answer(rota);
     if (url.startsWith("/api/calendar/windows") || url.startsWith("/api/calendar/checklists")) return answer([]);
     if (url.startsWith("/api/calendar/status") && method === "GET") return answer(status);
@@ -132,7 +134,8 @@ describe("Freeze panel", () => {
     app();
     await userEvent.click(await screen.findByRole("tab", { name: "On call" }));
     await screen.findAllByText("Ana");
-    await userEvent.click(screen.getByRole("button", { name: /New code freeze/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Add" }));
+    await userEvent.click(screen.getByRole("button", { name: "Code freeze" }));
     const panel = within(await screen.findByRole("dialog", { name: /New code freeze/ }));
     await waitFor(() => expect(panel.getByText(/On call at the start: Ana/)).toBeTruthy());
     const first = panel.getByLabelText("First day");

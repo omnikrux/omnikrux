@@ -33,6 +33,8 @@ function serve() {
     if (url.startsWith("/api/calendar/reminders")) return answer(null);
     if (url.startsWith("/api/calendar/channels")) return answer(channels);
     if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });
+    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25 });
+    if (url === "/api/calendar/people" || url === "/api/calendar/pto") return answer([]);
     if (url.startsWith("/api/calendar/checklists") || url.startsWith("/api/calendar/windows") || url.startsWith("/api/calendar/oncall")) return answer([]);
     return answer({});
   }));

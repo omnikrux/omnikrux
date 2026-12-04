@@ -97,30 +97,6 @@ export function agoText(seconds: number): string {
 
 export const isStale = (updatedAt: string, now: Date) => (now.getTime() - new Date(updatedAt).getTime()) / 1000 > 180;
 
-export interface Shift { name: string; starts_at: string; ends_at: string; added_at: string }
-
-/** Who is on call at an instant. Where shifts overlap (a one-day cover on top of a week), the one added last wins. */
-export function onCallAt(shifts: Shift[], at: Date): { name: string; until: Date } | null {
-  let best: Shift | null = null;
-  for (const s of shifts) {
-    if (new Date(s.starts_at) <= at && at < new Date(s.ends_at) && (!best || s.added_at >= best.added_at)) best = s;
-  }
-  return best ? { name: best.name, until: new Date(best.ends_at) } : null;
-}
-
-/** The names on call during any part of a local day, in the order they start. */
-export function onCallOnDay(shifts: Shift[], day: string, zone: string): string[] {
-  const [y, m, d] = day.split("-").map(Number);
-  const from = fromZoned(y, m, d, 0, 0, zone);
-  const [ny, nm, nd] = addDays(day, 1).split("-").map(Number);
-  const to = fromZoned(ny, nm, nd, 0, 0, zone);
-  const names: string[] = [];
-  for (const s of shifts.filter(x => new Date(x.starts_at) < to && new Date(x.ends_at) > from).sort((a, b) => a.starts_at.localeCompare(b.starts_at))) {
-    if (!names.includes(s.name)) names.push(s.name);
-  }
-  return names;
-}
-
 /** The next :00 or :30 after an instant, as a local day and "HH:MM". */
 export function nextSlot(at: Date, zone: string): { day: string; time: string } {
   const p = zonedParts(at, zone);

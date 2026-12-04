@@ -1,7 +1,7 @@
 import { deleteEmpty, getJson, postEmpty, postJson, putJson } from "../../api/http";
 import type {
   ChecklistIn, ChecklistOut, WindowIn,
-  ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotationIn, Scope, ShiftIn, ShiftOut, StatusOut, TaskIn, TaskOut, TasksOut, Column, BoardColumn, ColumnsIn, WindowOut,
+  ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotationIn, PersonIn, PersonOut, PtoIn, PtoOut, OncallSettings, Scope, ShiftIn, ShiftOut, StatusOut, TaskIn, TaskOut, TasksOut, Column, BoardColumn, ColumnsIn, WindowOut,
 } from "./types";
 
 const BASE = "/api/calendar";
@@ -56,6 +56,16 @@ export const removeWindow = (id: string) => deleteEmpty(`${BASE}/windows/${enc(i
 export const addShifts = (body: RotationIn) => postJson<ShiftOut[]>(`${BASE}/oncall`, body);
 export const updateShift = (id: string, body: ShiftIn) => putJson<ShiftOut>(`${BASE}/oncall/${enc(id)}`, body);
 export const removeShift = (id: string) => deleteEmpty(`${BASE}/oncall/${enc(id)}`);
+export const listPeople = () => getJson<PersonOut[]>(`${BASE}/people`);
+export const addPerson = (body: PersonIn) => postJson<PersonOut>(`${BASE}/people`, body);
+export const updatePerson = (id: string, body: PersonIn) => putJson<PersonOut>(`${BASE}/people/${enc(id)}`, body);
+export const removePerson = (id: string) => deleteEmpty(`${BASE}/people/${enc(id)}`);
+export const listPto = () => getJson<PtoOut[]>(`${BASE}/pto`);
+export const addPto = (body: PtoIn) => postJson<PtoOut>(`${BASE}/pto`, body);
+export const updatePto = (id: string, body: PtoIn) => putJson<PtoOut>(`${BASE}/pto/${enc(id)}`, body);
+export const removePto = (id: string) => deleteEmpty(`${BASE}/pto/${enc(id)}`);
+export const getOncallSettings = () => getJson<OncallSettings>(`${BASE}/oncall-settings`);
+export const putOncallSettings = (body: OncallSettings) => putJson<OncallSettings>(`${BASE}/oncall-settings`, body);
 
 export const getInviteCalendar = () => getJson<InviteCalendarOut>(`${BASE}/invite-calendar`);
 export const putInviteCalendar = (choice: { account_id: string; calendar_id: string } | null) =>
