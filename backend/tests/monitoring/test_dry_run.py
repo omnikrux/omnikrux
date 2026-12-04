@@ -351,7 +351,9 @@ async def test_dry_run_where_every_project_fails_is_502(monitoring_app, fake_pro
 
 async def test_dry_run_where_the_query_does_not_parse_is_400(monitoring_app, fake_prometheus):
     http, _ = monitoring_app
-    fake_prometheus.errors['errors_ratio{cluster="a"}'] = "1:5: parse error: unclosed left parenthesis"
+    fake_prometheus.errors['errors_ratio{cluster="a"}'] = (
+        "1:5: parse error: unclosed left parenthesis"
+    )
     shop = await set_up(
         http, "Shop", await add_source(http, fake_prometheus.url, "On"), 'cluster="a"'
     )

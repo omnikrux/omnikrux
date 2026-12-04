@@ -313,7 +313,9 @@ async def test_test_unsaved_source_stores_nothing(monitoring_app, fake_prometheu
     assert [r for r in await audit_records(http) if r["app"] == "monitoring"] == []
 
 
-async def test_test_of_an_unsaved_edit_uses_typed_values_and_kept_secrets(monitoring_app, fake_prometheus):
+async def test_test_of_an_unsaved_edit_uses_typed_values_and_kept_secrets(
+    monitoring_app, fake_prometheus
+):
     http, _ = monitoring_app
     fake_prometheus.require = Bearer("tok-SECRET-4")
     created = (await http.post(BASE, json=bearer_body(fake_prometheus.url))).json()

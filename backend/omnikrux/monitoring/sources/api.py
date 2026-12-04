@@ -536,7 +536,9 @@ def _applied(old: SourceConfig, change: SourceChange) -> SourceConfig:
         password=given.password if given.password is not None else kept.password,
         token=given.token if given.token is not None else kept.token,
         api_key=given.api_key if given.api_key is not None else kept.api_key,
-        client_key_pem=given.client_key_pem if given.client_key_pem is not None else kept.client_key_pem,
+        client_key_pem=given.client_key_pem
+        if given.client_key_pem is not None
+        else kept.client_key_pem,
         headers={**kept.headers, **given.headers},
     )
     return replace(
@@ -547,7 +549,9 @@ def _applied(old: SourceConfig, change: SourceChange) -> SourceConfig:
         auth_type=auth_type,
         username=change.username if change.username is not None else old.username,
         header_name=change.header_name if change.header_name is not None else old.header_name,
-        client_cert_pem=change.client_cert_pem if change.client_cert_pem is not None else old.client_cert_pem,
+        client_cert_pem=change.client_cert_pem
+        if change.client_cert_pem is not None
+        else old.client_cert_pem,
         ca_pem=(change.ca_pem or None) if change.ca_pem is not None else old.ca_pem,
         header_names=change.header_names if change.header_names is not None else old.header_names,
         secrets=secrets,
@@ -584,7 +588,10 @@ async def test_source(id: str, request: Request, body: SourcePatch | None = None
         _check_changed_certificates(source, body, change)
         config = _applied(source, change)
         result = await run_test(
-            services.connectors.get(config.type), services.transports.for_source(config), config.name, TEST_SECONDS
+            services.connectors.get(config.type),
+            services.transports.for_source(config),
+            config.name,
+            TEST_SECONDS,
         )
         return TestOut(ok=result.ok, version=result.version, message=result.message)
     health = await services.health.check(source, timeout=TEST_SECONDS)
