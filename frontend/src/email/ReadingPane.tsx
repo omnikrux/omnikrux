@@ -49,7 +49,9 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   useEffect(() => { if (thread.data && !focused.current) { focused.current = true; title.current?.focus(); } }, [thread.data]);
   const showImages = useCallback((id: string) => setImages((cur) => new Set(cur).add(id)), []);
   if (!thread.data) return !thread.isError ? <p className={s.empty} role="status">Opening the conversation…</p> : <div className={s.error} role="alert"><p>{thread.error.message}</p><button type="button" className={s.ghost} onClick={() => void thread.refetch()}>Try again</button></div>;
-  const { messages, subject } = thread.data;
+  const { subject } = thread.data;
+  // a mail to yourself sits in Inbox and Sent: the second copy with the same content is not shown again
+  const messages = thread.data.messages.filter((m, i, all) => !all.slice(0, i).some((o) => o.from_addr === m.from_addr && o.sent_at === m.sent_at && o.text === m.text && o.html === m.html && o.to.join() === m.to.join()));
   const last = messages.at(-1)!;
   const others = account.folders.filter((f) => f.role !== "label" && f.role !== "snoozed" && f.role !== "drafts" && !(inFolder && f.folder_id === inFolder));
   const del = () => {
@@ -58,7 +60,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   };
   return (
     <article className={s.reading} aria-label="Conversation">
-      <div className={s.toolbar} role="group" aria-label="Actions">
+      <div className={s.toolbar} role="group" aria-label="Actions"><div className={s.toolbarIn}>
         <button type="button" className={`${s.ghost} ${s.back}`} onClick={onBack}>Back</button>
         <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply", last, subject)}>Reply</button>
         <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply_all", last, subject)}>Reply all</button>
@@ -73,7 +75,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
         <button type="button" className={s.ghost} aria-pressed={conversation.flagged} onClick={() => onAct(conversation.flagged ? "unflag" : "flag", conversation.flagged ? "Flag removed" : "Flagged")}>Flag</button>
         <button type="button" className={s.ghost} onClick={onSnooze}>Snooze</button>
         <button type="button" className={s.ghost} onClick={() => onAct("unread", "Marked unread")}>Mark unread</button>
-      </div>
+      </div></div>
       {readOnly && <p className={s.answered}><span className={s.badge} data-tone="neutral">Read only</span> {why}</p>}
       <h2 ref={title} tabIndex={-1} className={s.threadTitle}>{subject || "(no subject)"}</h2>
       <p className={`${s.meta} ${accountColour(accounts, conversation.account_id)}`}><i className={s.dot} aria-hidden="true" />{account.address}, {messages.length} {messages.length === 1 ? "message" : "messages"}</p>

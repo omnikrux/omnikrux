@@ -1,5 +1,6 @@
 """The header cache: what a provider last told us about each folder, nothing else."""
 
+import time
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select, union, update
@@ -15,9 +16,28 @@ from omnikrux.email.models import (
 from omnikrux.email.providers import Changes, Folder, Header
 
 UNFLAGGED = ("trash", "junk")  # folders Flagged never lists nor searches
+GRACE = 120.0  # seconds a folder made here stays listed while the server has not listed it yet
+# shortcut: kept in memory, so a restart inside the grace forgets it; upgrade if that ever shows
+_made: dict[tuple[str, str], tuple[float, Folder]] = {}
+
+
+def folder_made(account_id: str, folder: Folder) -> None:
+    _made[account_id, folder.folder_id] = (time.monotonic(), folder)
+
+
+def folder_gone(account_id: str, folder_id: str) -> None:
+    _made.pop((account_id, folder_id), None)
 
 
 async def write_folders(session: AsyncSession, account_id: str, folders: list[Folder]) -> None:
+    listed = {f.folder_id for f in folders}
+    for (acc, fid), (at, folder) in list(_made.items()):
+        if acc != account_id:
+            continue
+        if time.monotonic() - at > GRACE:
+            del _made[acc, fid]
+        elif fid not in listed:
+            folders = [*folders, folder]
     keep = {f.folder_id for f in folders}
     for row in await session.scalars(select(FolderRow).where(FolderRow.account_id == account_id)):
         if row.folder_id not in keep:

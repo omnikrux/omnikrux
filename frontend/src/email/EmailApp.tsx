@@ -317,7 +317,10 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const loading = fetching.length > 0 && rows.length === 0 && fetching.some((a) => a.status.phase !== "done");
 
   const listTitle = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.name ?? "Folder" : view.kind === "inbox" ? (view.account ? "Inbox" : "All inboxes") : view.kind === "drafts" ? "Drafts" : view.kind === "flagged" ? "Flagged" : view.kind === "snoozed" ? "Snoozed" : "Scheduled";
-  const unreadTotal = accounts.filter((a) => !view.account || a.id === view.account).reduce((n, a) => n + (a.folders.find((f) => f.role === "inbox")?.unread ?? 0), 0);
+  // the count belongs to the view: a folder's own unread, nothing for Flagged, Snoozed, Drafts and Scheduled
+  const unreadTotal = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.unread ?? 0
+    : view.kind !== "inbox" ? 0
+    : accounts.filter((a) => !view.account || a.id === view.account).reduce((n, a) => n + (a.folders.find((f) => f.role === "inbox")?.unread ?? 0), 0);
 
   // a refresh that failed while an older copy is on screen: say so, with the time of that copy
   const stale = [
@@ -360,7 +363,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     <div className={s.app} data-testid="email-app" data-pane={selected ? "message" : "list"} data-drawer={drawer || undefined} style={{ "--list": `${listWidth}px` } as CSSProperties}>
       <FolderPane accounts={accounts} view={view} dragging={dragging}
         onDrop={(c, f) => { setDragging(null); if (!(view.kind === "folder" && view.folder === f.folder_id) && !(f.role === "inbox" && view.kind === "inbox")) void act(c, "move", `Moved to ${f.name}`, f.folder_id); }}
-        onFolderChanged={(oldId, newId) => { if (oldId && view.kind === "folder" && view.folder === oldId) change(newId ? { ...view, folder: newId } : { kind: "inbox", account: view.account }); void refreshAccounts(); }} templates={templatesQ.data?.templates.length ?? 0}
+        onFolderChanged={(oldId, newId, message) => { if (message) say(message); if (oldId && view.kind === "folder" && view.folder === oldId) change(newId ? { ...view, folder: newId } : { kind: "inbox", account: view.account }); void refreshAccounts(); }} templates={templatesQ.data?.templates.length ?? 0}
         onView={change} onCompose={newMail} onTemplates={() => onOpenAppSettings?.()} onSettings={() => onOpenSettings("mail-accounts")} />
       {drawer && <button type="button" className={s.drawerScrim} aria-label="Close folders" tabIndex={-1} onClick={closeDrawer} />}
       <section ref={middle} className={s.middle} aria-label="Mail">
