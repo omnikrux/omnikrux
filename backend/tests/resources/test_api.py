@@ -485,3 +485,11 @@ async def test_count_of_reads_remaining_item_count(monkeypatch, answer, expected
     monkeypatch.setattr(resources_api, "_get_json", fake_get)
     spec = SimpleNamespace(label_selector=None, list_path=lambda: "/api/v1/pods")
     assert await resources_api._count_of(None, spec) == expected
+
+
+def test_hub_forwards_every_cluster_route_of_this_router():
+    from omnikrux.kubernetes.main import PREFIXES
+
+    forwarded = [p.replace("*", "{cluster_id}") for p in PREFIXES]
+    for route in resources_api.router.routes:
+        assert any(route.path.startswith(p) for p in forwarded), route.path
