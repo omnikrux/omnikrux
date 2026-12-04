@@ -17,6 +17,8 @@ export function changeType(p: PanelSpec, type: PanelType): PanelSpec {
   const next = defaultOptions(type) as unknown as Record<string, unknown>;
   const was = p.options as unknown as Record<string, unknown>;
   for (const key of KEPT) if (key in next && key in was) next[key] = was[key];
+  // A gauge needs a top: a percent reads 0 to 100, a ratio 0 to 1; any other unit leaves the hint.
+  if (type === "gauge" && next.max === null) next.max = next.unit === "percent" ? 100 : next.unit === "percentunit" ? 1 : null;
   // A logs panel has exactly one query: it keeps the first.
   const queries = type === "logs" ? p.queries.slice(0, 1) : p.queries;
   // A type with no alerts can't keep one (the draft would fail to validate); Undo brings it back.

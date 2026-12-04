@@ -289,6 +289,14 @@ describe("The panel side panel", () => {
     expect(draftPanel("p-1").type).toBe("logs");
   });
 
+  it("a gauge made from a percent or ratio panel gets its top", () => {
+    const base = panel("p-1", "Used", "up", { x: 0, y: 0, w: 8, h: 8 });
+    const withUnit = (unit: string) => ({ ...base, options: { ...base.options, unit } }) as PanelSpec;
+    expect((changeType(withUnit("percent"), "gauge").options as { max: number | null }).max).toBe(100);
+    expect((changeType(withUnit("percentunit"), "gauge").options as { max: number | null }).max).toBe(1);
+    expect((changeType(withUnit("bytes"), "gauge").options as { max: number | null }).max).toBeNull();
+  });
+
   it("a panel's alert is dropped when its type can't have one", () => {
     const withAlert = { ...panel("p-1", "Requests", "up", { x: 0, y: 0, w: 8, h: 8 }), alert: newAlert(panel("p-1", "Requests", "up"), 1) } as PanelSpec;
     for (const type of ["table", "logs"] as const) {
