@@ -8,7 +8,7 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -125,6 +125,8 @@ class MonitoringServices:
     grafana: GrafanaStore
     # Reads a Grafana through the transports.
     grafana_client: GrafanaClient
+    # The hub's client (`call`), for the bell notice of a firing alert; None where there is no hub.
+    hub: Any = None
     # Set by `build_services` (they need the services themselves).
     notifier: Notifier = field(init=False)
     engine: AlertEngine = field(init=False)
@@ -198,6 +200,7 @@ def build_services(
     audit: AuditLog,
     alert_engine: bool,
     settings: Settings | None = None,
+    hub=None,
 ) -> MonitoringServices:
     """The one place that wires the Monitoring services; `main.py` calls it in the lifespan.
     `alert_engine` False (OMNIKRUX_ALERT_ENGINE=false): the engine is built but never starts,
@@ -237,6 +240,7 @@ def build_services(
         origins=OriginStore(sessionmaker),
         grafana=GrafanaStore(sessionmaker, box),
         grafana_client=GrafanaClient(transports),
+        hub=hub,
     )
     services.notifier = Notifier(services)
     services.engine = AlertEngine(services, enabled=alert_engine)

@@ -27,6 +27,7 @@ class NotifyRequest:
     level: str = "info"
     channels: list[str] | None = None
     late: bool = False
+    bell_only: bool = False  # stored in the bell, sent to no channel (not even the default)
 
 
 class Notifier:
@@ -45,6 +46,8 @@ class Notifier:
         """`base` is the public address links are made absolute with; `actor` goes in the log."""
         title = f"{req.title} (late)" if req.late else req.title
         notice_id = await self.notices.add(req.app, title, iso(req.when), req.link, req.level)
+        if req.bell_only:
+            return {"notice_id": notice_id, "results": []}
         ids = list(dict.fromkeys(req.channels or [await self.channels.default_id()]))
         out = Outgoing(
             app=req.app,

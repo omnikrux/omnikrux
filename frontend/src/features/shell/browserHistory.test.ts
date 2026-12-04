@@ -159,3 +159,12 @@ it("Monitoring tabs push their own entries and follow browser directions only wh
  expect(result.current.nav.view).toEqual({page:"home"});
  expect(result.current.nav.canForward).toBe(true);
 });
+
+it("a firing alert's link opens that rule in Alerts on the active Monitoring tab", () => {
+ history.replaceState(null,"","#/monitoring");
+ const {result}=renderHook(()=>{const {ws,dispatch}=useWorkspace(null);return {ws,nav:useTabNav(ws,dispatch)};});
+ act(()=>{ history.replaceState(null,"","#/monitoring/alerts/r%201");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ const tab=result.current.ws.monitoring.tabs.find(t=>t.id===result.current.ws.monitoring.active)!;
+ expect(result.current.ws.app).toBe("monitoring");
+ expect(tab.view).toEqual({page:"alerts",tab:"rules",rule:"r 1"});
+});

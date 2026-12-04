@@ -106,6 +106,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
             audit=audit,  # type: ignore[arg-type]  # begin/finish through the hub
             alert_engine=settings.alert_engine,
             settings=settings,
+            hub=hub_client,
         )
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):

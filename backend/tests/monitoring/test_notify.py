@@ -4,6 +4,7 @@ deliveries, and incident keys that pair up."""
 import asyncio
 from datetime import UTC, datetime
 
+from omnikrux.appkit import HubUnreachable
 from omnikrux.monitoring.alerts.contact_points.senders import email_message
 from omnikrux.monitoring.alerts.contact_points.types import ContactPoint, Notice
 from omnikrux.monitoring.alerts.notify import REPEAT_SECONDS, Notifier, dedup_key
@@ -387,3 +388,76 @@ async def test_alert_email_leaves_out_the_rule_id(engine_env):
     # The webhook's JSON keeps every label: a receiver may route on the rule's id.
     [body] = env.webhook.bodies()
     assert body["alerts"][0]["labels"]["omnikrux_rule"] == rule.id
+
+
+class FakeHub:
+    def __init__(self, down: bool = False) -> None:
+        self.down, self.calls = down, []
+
+    async def call(self, method, path, body=None):
+        if self.down:
+            raise HubUnreachable("ClientConnectionError")
+        self.calls.append((method, path, body))
+        return {"notice_id": len(self.calls), "results": []}
+
+
+async def test_firing_posts_one_bell_only_notice_per_episode(engine_env):
+    env = engine_env
+    env.services.hub = hub = FakeHub()
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    rule, _ = await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    await env.tick(T0 + MIN)
+    await env.tick(T0 + 5 * MIN)
+    [(method, path, body)] = hub.calls  # still firing: no second notice
+    assert (method, path) == ("POST", "/internal/notify")
+    assert body["bell_only"] is True and body["app"] == "monitoring"
+    assert body["link"] == f"/#/monitoring/alerts/{rule.id}"
+    assert NAME in body["title"] and "Shop" in body["title"]
+    assert statuses(env) == ["firing"]  # the contact point is told once, as before
+
+    del env.prom.results[SENT]
+    await env.tick(T0 + 6 * MIN)  # resolved: nothing for the bell
+    assert len(hub.calls) == 1
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    await env.tick(T0 + 7 * MIN)  # a new episode
+    assert len(hub.calls) == 2
+
+
+async def test_a_rule_paused_while_firing_posts_a_new_notice_when_it_fires_again(engine_env):
+    env = engine_env
+    env.services.hub = hub = FakeHub()
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    rule, _ = await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    assert len(hub.calls) == 1
+    await env.services.alerts.set_paused(rule.id, True)
+    await env.tick(T0 + 10 * MIN)  # not checked, and the bell memory is dropped
+    await env.services.alerts.set_paused(rule.id, False)
+    await env.tick(T0 + 20 * MIN)
+    assert len(hub.calls) == 2
+
+
+async def test_silenced_rule_posts_no_bell_notice(engine_env):
+    env = engine_env
+    env.services.hub = hub = FakeHub()
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    await env.add_rule(for_seconds=0)
+    await env.services.silences.create(
+        (Matcher("alertname", "=", NAME),), T0 - MIN, T0 + 10 * MIN, "Deploy", "local"
+    )
+    await env.tick(T0)
+    await env.tick(T0 + 5 * MIN)
+    assert hub.calls == []
+
+
+async def test_hub_down_does_not_break_evaluation_or_contact_points(engine_env):
+    env = engine_env
+    env.services.hub = hub = FakeHub(down=True)
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    rule, _ = await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    await env.tick(T0 + MIN)
+    assert hub.calls == []  # not retried while the same episode goes on
+    assert statuses(env) == ["firing"]
+    assert (await env.target(rule)).state == "firing"
