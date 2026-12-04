@@ -404,6 +404,42 @@ async def test_silenced_rules_leave_the_firing_count(monitoring_app, linked_proj
     assert (counts["firing"], counts["firing_unsilenced"]) == (1, 0)
 
 
+async def test_a_new_silence_marks_firing_instances_silenced_at_once(
+    monitoring_app, linked_project
+):
+    http, app = monitoring_app
+    alerts = app.state.monitoring.alerts
+    rule = (await add_rule(http, rule_body(linked_project.project_id)))["rule"]
+    target_id = rule["targets"][0]["id"]
+    moment = now()
+    labels = {"alertname": "API latency high", "route": "/a"}
+    await alerts.replace_instances(
+        target_id,
+        [
+            InstanceRecord(
+                target_id=target_id,
+                fingerprint=fingerprint(labels),
+                labels=labels,
+                state="firing",
+                active_since=moment,
+                fired_at=moment,
+                value=1.0,
+                last_notified_at=None,
+                silenced=False,
+            )
+        ],
+    )
+    await alerts.set_eval(
+        target_id, state="firing", message=None, at=moment, next_eval_at=None, failures=0
+    )
+    counts = (await http.get(f"{API}/alerts/overview")).json()["counts"]
+    assert counts["firing_unsilenced"] == 1
+    made = await http.post(SILENCES, json=silence_body())
+    assert made.status_code in (200, 201), made.text
+    counts = (await http.get(f"{API}/alerts/overview")).json()["counts"]
+    assert (counts["firing"], counts["firing_unsilenced"]) == (1, 0)
+
+
 async def test_a_silence_expired_before_its_start_can_be_removed(monitoring_app):
     http, _ = monitoring_app
     planned = silence_body(

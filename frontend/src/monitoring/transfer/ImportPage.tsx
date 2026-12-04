@@ -145,6 +145,10 @@ export default function ImportPage({ view, tabId, nav, openInNewTab }: Monitorin
   }
 
   async function check() {
+    if (!input && !checking && !reading) {
+      setCheckError(mode === "file" ? "Choose a file first." : mode === "paste" ? "Paste the JSON first." : "Pick a Grafana and at least one dashboard first.");
+      return;
+    }
     if (!input || checking || reading) return;
     // Checked again with the review still showing (any change to the input closes it): the
     // choices made in it stay.

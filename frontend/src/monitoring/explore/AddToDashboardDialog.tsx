@@ -185,7 +185,7 @@ export function AddToDashboard({ project, source, expr, kind, defaultTitle, unit
 
         {target === null && (
           <label className={s.field}>
-            <span className={s.label}>Title</span>
+            <span className={s.label}>Dashboard title</span>
             <input className={s.control} type="text" value={titleValue} maxLength={MAX_TITLE} onChange={(e) => setNewTitle(e.target.value)} />
           </label>
         )}

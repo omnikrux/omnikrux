@@ -53,7 +53,7 @@ describe("Add to dashboard", () => {
     expect(document.activeElement).toBe(select);
     expect(within(select).getAllByRole("option")[0].textContent).toBe("New dashboard in Shop…");
     await waitFor(() => expect(within(select).getByRole("option", { name: "API latency" })).toBeTruthy());
-    expect(within(box).getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Targets up");
+    expect(within(box).getByRole("textbox", { name: "Dashboard title" })).toHaveProperty("value", "Targets up");
     expect(within(box).getByRole("textbox", { name: "Panel title" })).toHaveProperty("value", "Targets up");
     const chart = within(box).getByRole("combobox", { name: "Chart" }) as HTMLSelectElement;
     expect(chart.value).toBe("timeseries");
@@ -201,7 +201,7 @@ describe("Add to dashboard", () => {
     const user = userEvent.setup();
     fireEvent.click(addButton());
     const box = await screen.findByRole("dialog");
-    const title = within(box).getByRole("textbox", { name: "Title" }) as HTMLInputElement;
+    const title = within(box).getByRole("textbox", { name: "Dashboard title" }) as HTMLInputElement;
     await waitFor(() => expect(title.value).toBe("Targets up (2)"));
     await user.click(within(box).getByRole("button", { name: "Add panel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -220,7 +220,7 @@ describe("Add to dashboard", () => {
     await screen.findByText("chart 1");
     fireEvent.click(addButton());
     let box = await screen.findByRole("dialog");
-    expect(within(box).getByRole("textbox", { name: "Title" })).toHaveProperty("value", "HTTP requests");
+    expect(within(box).getByRole("textbox", { name: "Dashboard title" })).toHaveProperty("value", "HTTP requests");
     fireEvent.click(within(box).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     // A query that names no metric: a plain new dashboard.
@@ -228,7 +228,7 @@ describe("Add to dashboard", () => {
     await waitFor(() => expect(document.querySelector("[data-explore-meta]")?.textContent).toContain("1 series"));
     fireEvent.click(addButton());
     box = await screen.findByRole("dialog");
-    expect(within(box).getByRole("textbox", { name: "Title" })).toHaveProperty("value", "New dashboard");
+    expect(within(box).getByRole("textbox", { name: "Dashboard title" })).toHaveProperty("value", "New dashboard");
     cleanup();
     // A log query: its selector.
     shop({}, { ...seedProject("p1", "Shop"), links: [linkTo("s2", "loki")] });
@@ -236,7 +236,7 @@ describe("Add to dashboard", () => {
     await waitFor(() => expect(addButton().getAttribute("aria-disabled")).toBeNull());
     fireEvent.click(addButton());
     box = await screen.findByRole("dialog");
-    expect(within(box).getByRole("textbox", { name: "Title" })).toHaveProperty("value", 'Logs from {job="api"}');
+    expect(within(box).getByRole("textbox", { name: "Dashboard title" })).toHaveProperty("value", 'Logs from {job="api"}');
   });
 
   it("a query Explore marked invalid keeps the button disabled", async () => {
