@@ -82,3 +82,31 @@ async def test_an_upload_over_the_limit_is_refused_without_reading_it_all():
         await read_upload(spy, 3 * 1024 * 1024)
     assert caught.value.status_code == 413
     assert spy.total == 4 * 1024 * 1024
+
+
+def attached(client):
+    from email import message_from_bytes, policy
+
+    (m,) = drafts(client)
+    parsed = message_from_bytes(m["_raw"], policy=policy.default)
+    return sorted(p.get_filename() for p in parsed.iter_attachments())
+
+
+async def test_a_resaved_draft_keeps_the_attachments_it_is_told_to_keep(graph_app):
+    first = await graph_app.post(
+        "/api/email/drafts",
+        data={"account_id": "acc_1", "to": "a@example.com", "body": "Hi"},
+        files=[
+            ("files", ("a.txt", b"one", "text/plain")),
+            ("files", ("b.txt", b"two", "text/plain")),
+        ],
+    )
+    did = first.json()["draft_id"]
+    assert attached(graph_app) == ["a.txt", "b.txt"]
+    again = await graph_app.post(
+        "/api/email/drafts",
+        data={"account_id": "acc_1", "draft_id": did, "body": "Hi again", "keep": ["a.txt"]},
+        files=[("files", ("c.txt", b"three", "text/plain"))],
+    )
+    assert again.status_code == 200
+    assert attached(graph_app) == ["a.txt", "c.txt"]

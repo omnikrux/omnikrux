@@ -1,0 +1,23 @@
+import { describe, expect, it } from "vitest";
+import { account } from "./test/fakeEmailApi";
+import { hashView, viewHash } from "./viewAddress";
+
+const acc = account({ folders: [{ folder_id: "f-1", name: "Projects/Alpha", role: "other", parent: null, unread: 0 }] });
+
+describe("viewAddress", () => {
+  it("writes and reads the plain views", () => {
+    expect(viewHash({ kind: "flagged" }, [acc])).toBe("#/email/flagged");
+    expect(hashView("#/email/flagged").view).toEqual({ kind: "flagged" });
+    expect(hashView("#/email").view).toEqual({ kind: "inbox" });
+  });
+  it("a folder is written with its id, encoded, and read back by id or by name", () => {
+    const h = viewHash({ kind: "folder", account: acc.id, folder: "f-1" }, [acc]);
+    expect(h).toBe("#/email/folder/f-1");
+    expect(hashView(h, [acc])).toEqual({ view: { kind: "folder", account: acc.id, folder: "f-1" }, missing: false });
+    expect(hashView(`#/email/folder/${encodeURIComponent("projects/alpha")}`, [acc]).view).toEqual({ kind: "folder", account: acc.id, folder: "f-1" });
+  });
+  it("an unknown folder falls back to All inboxes and says so", () => {
+    expect(hashView("#/email/folder/nope", [acc])).toEqual({ view: { kind: "inbox" }, missing: true });
+    expect(hashView("#/email/folder/%E0%A4%A", [acc]).missing).toBe(true);
+  });
+});
