@@ -38,6 +38,7 @@ export function usePortForwards(): PortForwards {
         (!lifecycle.wasRemovedSince(cluster_id, 0) || registry?.some(cluster => cluster.id === cluster_id)));
     },
     refetchInterval: (q) => (q.state.data?.length ? FORWARDS_POLL_MS : IDLE_POLL_MS), // nothing forwarded: a start refreshes at once
+    staleTime: 2000, // many parts of the page ask at once on a load: they share one read
     retry: false,
   });
   const refresh = useCallback(() => {

@@ -56,6 +56,18 @@ describe("useExec", () => {
     ]);
   });
 
+  it("keeps what is typed while connecting and sends it once open", () => {
+    const { result } = renderHook(() => useExec(target, () => {}));
+    const ws = FakeWebSocket.last;
+    const sent: unknown[] = [];
+    (ws as unknown as { send: (s: string) => void }).send = (s) => sent.push(JSON.parse(s));
+    act(() => result.current.send("ls"));
+    act(() => result.current.send("\r"));
+    expect(sent).toEqual([]);
+    act(() => ws.onopen?.({}));
+    expect(sent).toEqual([{ type: "stdin", data: "ls\r" }]);
+  });
+
   it("holds the latest size until the socket opens", () => {
     const { result } = renderHook(() => useExec(target, () => {}));
     const ws = FakeWebSocket.last;

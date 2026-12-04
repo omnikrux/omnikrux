@@ -320,7 +320,7 @@ describe("session views", () => {
   it("names cluster / namespace / pod (container), and a selector session's pods", () => {
     expect(identity(session("a"))).toBe("aks-prod-weu / payments / payments-api-xk2pq (payments-api)");
     const all = session("b", { pod: "payments-api-7f9c4", selector: "app=payments-api", container: null });
-    expect(identity(all)).toBe("aks-prod-weu / payments / pods matching app=payments-api");
+    expect(identity(all)).toBe("aks-prod-weu / payments / All pods of payments-api-7f9c4");
     expect(toLogSession(all)).toMatchObject({ pod: undefined, selector: "app=payments-api", containers: ["payments-api"] });
   });
 });

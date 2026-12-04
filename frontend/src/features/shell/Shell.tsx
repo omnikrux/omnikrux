@@ -338,7 +338,7 @@ export function Shell() {
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} />}
             onAppSettings={kube || monitoring || email || calendar ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
-            onPalette={email || calendar ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar) && { hint: "" })} />
+            onPalette={email || calendar ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && { hint: "clusters, kinds, pods…" })} />
           <div className={s.island} data-bare={OWN_ISLANDS.has(current) || undefined}>
           {!monitoring && !email && !calendar && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}

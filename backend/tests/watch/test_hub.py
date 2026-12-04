@@ -426,3 +426,15 @@ async def test_a_subscriber_that_never_reads_is_cut_off_instead_of_queueing(monk
     assert sub._out.qsize() <= 51 and q.qsize() == 0
     for task in sub._tasks.values():
         task.cancel()
+
+
+def test_an_unreachable_address_is_said_in_plain_words():
+    import aiohttp
+    from aiohttp.client_reqrep import ConnectionKey
+    from omnikrux.watch.cache import default_watch_error
+
+    key = ConnectionKey("10.0.0.9", 6443, False, None, None, None, None)
+    exc = aiohttp.ClientConnectorError(key, OSError(111, "Connect call failed"))
+    assert default_watch_error(exc) == (
+        "Can't reach this cluster at 10.0.0.9:6443. Check that it is running and that the address is right."
+    )
