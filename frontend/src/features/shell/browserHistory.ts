@@ -64,6 +64,10 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     if (target.app === "kubernetes" && target.tab && state.kubernetes.tabs.some((t) => t.id === target.tab)) {
       send({ type: "activateTab", id: target.tab });
     }
+    if (target.app === "monitoring" && target.rule) {
+      const id = current.current.monitoring.active;
+      send({ type: "monitoring", action: { type: "navigate", id, view: { page: "alerts", tab: "rules", rule: target.rule }, mode: "push" } });
+    }
     if (target.app === "monitoring" && target.tab && state.monitoring.tabs.some((t) => t.id === target.tab)) {
       send({ type: "monitoring", action: { type: "activateTab", id: target.tab } });
     }

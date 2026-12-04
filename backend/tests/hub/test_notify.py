@@ -53,6 +53,16 @@ def test_default_goes_to_bell(hub):
     assert hub.outside.calls == []
 
 
+def test_bell_only_stores_the_notice_and_calls_no_channel(hub):
+    cid = _channel(hub, kind="slack", name="S", secrets={"webhook_url": SLACK})
+    assert hub.post(f"/api/hub/channels/{cid}/default").status_code in (200, 204)
+    result = _notify(hub, bell_only=True)
+    assert result["results"] == []
+    (notice,) = _bell(hub)
+    assert notice["id"] == result["notice_id"]
+    assert hub.outside.calls == []
+
+
 def test_payload_per_kind(hub):
     hub.put("/api/hub/address", json={"address": "https://omni.example.com"})
     ids = [

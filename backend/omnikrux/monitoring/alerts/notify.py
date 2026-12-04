@@ -31,7 +31,9 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
+from urllib.parse import quote
 
+from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.alerts.contact_points.senders import DROPPED, deliver
 from omnikrux.monitoring.alerts.contact_points.types import (
     DeliveryFailed,
@@ -67,6 +69,7 @@ FIRING_SUMMARY = "{count} firing ({op} {threshold})."
 RESOLVED_SUMMARY = "{count} resolved."
 CANT_CHECK_SUMMARY = "OmniKrux couldn't check this rule {count} times in a row. {message}"
 CHECKING_AGAIN_SUMMARY = "OmniKrux can check this rule again."
+BELL_TITLE = "{rule} is firing in {project}"
 LINK_HINT = "See it in OmniKrux under Monitoring › Alerts."
 
 
@@ -121,6 +124,10 @@ class Notifier:
         # (target, contact point) -> (do not tell before, failed groups in a row)
         self._backoff: dict[tuple[str, str], tuple[datetime, int]] = {}
         self._owed_busy: set[int] = set()
+        # Targets whose firing episode is already in the hub's bell.
+        # shortcut: kept in memory, so a restart while a rule fires may post one repeat notice;
+        # upgrade if that proves noisy.
+        self._belled: set[str] = set()
 
     # -- the per-target lock -------------------------------------------------------------------
 
@@ -180,6 +187,7 @@ class Notifier:
         async with self.instances_lock(target.id):
             current = await self._services.alerts.instances(target.id)
             current = await self._mark_silenced(target.id, current, silences)
+        self._tell_bell(target, rule, project_name, current, now)
         resolved = [
             r
             for r in (result.resolved if result is not None else ())
@@ -237,6 +245,42 @@ class Notifier:
             )
             plans[cp_id] = (notice, frozenset(i.fingerprint for i in firing))
         return plans
+
+    def _tell_bell(
+        self,
+        target: TargetRecord,
+        rule: RuleRecord,
+        project_name: str,
+        current: Sequence[InstanceRecord],
+        now: datetime,
+    ) -> None:
+        """One bell-only notice when a rule starts firing (the hub's bell, no channel). Nothing
+        while the same episode goes on, on a resolve, or while every firing instance is silenced."""
+        firing = [i for i in current if i.state == "firing"]
+        if not firing:
+            self._belled.discard(target.id)
+            return
+        if target.id in self._belled or all(i.silenced for i in firing):
+            return
+        self._belled.add(target.id)
+        body = {
+            "app": "monitoring",
+            "title": BELL_TITLE.format(rule=rule.name, project=project_name),
+            "when": now.isoformat(),
+            "link": f"/#/monitoring/alerts/{quote(rule.id, safe='')}",
+            "level": "warning",
+            "bell_only": True,
+        }
+        self._spawn(self._post_bell(body))
+
+    async def _post_bell(self, body: dict) -> None:
+        hub = self._services.hub
+        if hub is None:
+            return
+        try:
+            await hub.call("POST", "/internal/notify", body)
+        except (HubUnreachable, HubAnswered) as exc:  # not retried: the next episode posts again
+            log.warning("Could not post a bell notice through the hub (%s)", type(exc).__name__)
 
     def _state_notice(
         self,

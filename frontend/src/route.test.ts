@@ -13,6 +13,7 @@ describe("hash routing", () => {
     expect(parseHash("#/monitoring")).toEqual({ app: "monitoring" });
     expect(parseHash("#/email/scheduled")).toEqual({ app: "email" });
     expect(parseHash("#/monitoring/tab-2")).toEqual({ app: "monitoring", tab: "tab-2" });
+    expect(parseHash("#/monitoring/alerts/r%201")).toEqual({ app: "monitoring", rule: "r 1" });
     expect(hashFor("monitoring", "tab-2")).toBe("#/monitoring/tab-2");
     expect(hashFor("monitoring")).toBe("#/monitoring");
     expect(hashFor("audit", "tab-2")).toBe("#/audit");

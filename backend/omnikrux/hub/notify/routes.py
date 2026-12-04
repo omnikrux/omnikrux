@@ -193,6 +193,7 @@ class NotifyIn(BaseModel):
     level: Literal["info", "warning"] = "info"
     channels: list[Annotated[str, Field(max_length=40)]] | None = Field(default=None, max_length=20)
     late: bool = False
+    bell_only: bool = False
 
 
 @internal.get("/channels")
@@ -216,7 +217,9 @@ async def notify(body: NotifyIn, request: Request) -> dict[str, Any]:
             detail={"code": "not_your_app", "message": "An app notifies only as itself."},
         )
     when = body.when if body.when is None or body.when.tzinfo else body.when.replace(tzinfo=UTC)
-    req = NotifyRequest(app, body.title, when, body.link, body.level, body.channels, body.late)
+    req = NotifyRequest(
+        app, body.title, when, body.link, body.level, body.channels, body.late, body.bell_only
+    )
     return await _notifier(request).notify(
         req, base=await public_address(request.app.state), actor=app
     )

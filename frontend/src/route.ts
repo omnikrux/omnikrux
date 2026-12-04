@@ -9,7 +9,7 @@ export const HUB_SECTIONS = ["address", "mail-accounts", "channels"] as const;
 export type HubSection = (typeof HUB_SECTIONS)[number];
 export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar"] as const;
 export type SettingsTab = "general" | "accounts" | (typeof SETTINGS_TABS)[number];
-export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; query?: Record<string, string> } | { legacyKind: string } | null;
+export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; rule?: string; query?: Record<string, string> } | { legacyKind: string } | null;
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };
   if (hash === "#/settings") return { app: "settings" };
@@ -19,6 +19,9 @@ export function parseHash(hash: string): HashTarget {
   if (section) return { app: "settings", section: section[1] as HubSection, query: Object.fromEntries(new URLSearchParams(section[2] ?? "")) };
   if (hash === "#/kubernetes") return { app: "kubernetes" };
   if (hash === "#/monitoring") return { app: "monitoring" };
+  // A firing alert's notice: #/monitoring/alerts/<rule id> opens that rule in Alerts.
+  const rule = /^#\/monitoring\/alerts\/([^/?]+)$/.exec(hash);
+  if (rule) { try { return { app: "monitoring", rule: decodeURIComponent(rule[1]) }; } catch { return null; } }
   if (/^#\/email(\/[a-z]+)?$/.test(hash)) return { app: "email" };
   if (hash === "#/calendar" || hash.startsWith("#/calendar/")) return { app: "calendar" };
   const tab = /^#\/(kubernetes|monitoring)\/([^/]+)$/.exec(hash);
