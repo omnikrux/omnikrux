@@ -234,3 +234,26 @@ it("ctrl+enter on a bulk delete whose review is still loading sends nothing", as
   expect(applies).toEqual([]);
   expect(screen.getByRole("dialog", { name: "Delete 1 resource" })).toBeTruthy();
 });
+
+it("bulk delete review shows each item's consequence and diff, and Esc returns focus to Delete selected", async () => {
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url !== "/api/actions/plan") return new Response("{}", { status: 200 });
+    const req = JSON.parse(String(init?.body)) as PlanRequest;
+    return json({
+      plan_id: `plan-${req.target.name}`, action: "delete", target: req.target, kind: "Pod",
+      cluster: { id: "c1", name: "big", provider: "gke", environment: "development" },
+      title: `Delete Pod ${req.target.name}`,
+      summary: [`Delete Pod ${req.target.name} on big.`, `A new pod replaces ${req.target.name}.`],
+      warnings: [], blocked: [], diff: { before: "kind: Pod\n", after: "" }, confirm_text: null, apply_label: "Delete", expires_at: "",
+    } satisfies Plan);
+  }));
+  const dialog = within(openTwoPodDeleteReview());
+  await waitFor(() => expect(dialog.getByText("A new pod replaces pod-0.")).toBeTruthy());
+  expect(dialog.getByText("A new pod replaces pod-1.")).toBeTruthy();
+  expect(dialog.getAllByText("Show what changes")).toHaveLength(2);
+  const trigger = screen.getByRole("button", { name: "Delete selected" });
+  fireEvent.keyDown(dialog.getByRole("button", { name: "Cancel" }), { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});

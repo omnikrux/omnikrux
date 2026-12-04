@@ -185,6 +185,7 @@ export const TerritoryTable = memo(function TerritoryTable({
     workloadLogs: onWorkloadLogs !== undefined,
   };
   const [marked, setMarked] = useState<ReadonlySet<string>>(() => new Set());
+  const bulkButton = useRef<HTMLButtonElement>(null);
   const [deleteReview, setDeleteReview] = useState<DeleteSelection[] | null>(null);
   const checkAll = useRef<HTMLInputElement>(null);
   const deletableRows = useMemo(() => {
@@ -873,7 +874,7 @@ export const TerritoryTable = memo(function TerritoryTable({
         <span aria-hidden="true" className={s.bulkCount} title={atLimit ? `Limit of ${MAX_DELETE_SELECTION} per batch` : undefined}>
           {checked.length} selected
         </span>
-        <button type="button" className={s.bulkDelete} onClick={() => setDeleteReview(checked)}>
+        <button type="button" ref={bulkButton} className={s.bulkDelete} onClick={() => setDeleteReview(checked)}>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 4v6m4-6v6" />
           </svg>
@@ -884,7 +885,7 @@ export const TerritoryTable = memo(function TerritoryTable({
           scrollRef.current?.focus({ preventScroll: true });
         }}>Clear</button>
       </div>}
-      {deleteReview && <BulkDeleteDialog selected={deleteReview} onClose={closeDeleteReview} />}
+      {deleteReview && <BulkDeleteDialog selected={deleteReview} onClose={closeDeleteReview} restoreFocusTo={bulkButton} />}
     </div>
   );
 });

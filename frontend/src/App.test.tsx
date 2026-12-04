@@ -198,6 +198,7 @@ describe("Shortcut bar", () => {
     renderConsole();
     const bar = await screen.findByRole("navigation", { name: /^Keyboard shortcuts/ });
     const items = Array.from(bar.querySelectorAll("li")).map((li) => li.textContent);
+    items.push(bar.querySelector("button")!.textContent); // "? all shortcuts" sits outside the scrolling list
     expect(items).toEqual([
       "↑↓ move",
       "Enter details",
@@ -324,7 +325,8 @@ describe("Console dock wiring", () => {
     fireEvent.click(screen.getByRole("button", { name: "New tab" }));
     fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
     fireEvent.click(screen.getByRole("button", { name: "Kubernetes" }));
-    expect(within(screen.getByRole("tablist", { name: "Logs and shells" })).getAllByRole("tab")).toHaveLength(1);
+    // The new Home tab hides the dock; the session is still there, its log stays connected.
+    expect(within(screen.getByRole("tablist", { name: "Logs and shells", hidden: true })).getAllByRole("tab", { hidden: true })).toHaveLength(1);
     expect(socket.closedByClient).toBe(false);
   });
 

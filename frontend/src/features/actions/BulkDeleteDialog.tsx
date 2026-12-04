@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { failure } from "../../api/http";
 import type { ActionTarget, Plan } from "../../api/types";
@@ -7,6 +7,7 @@ import cd from "../dock/ConfirmDialog.module.css";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import s from "./ActionDialog.module.css";
 import { typeToConfirm } from "./ActionDialog";
+import { DiffView } from "./DiffView";
 import { discardPlans as discard, useActions } from "./useActions";
 
 export interface DeleteSelection {
@@ -22,7 +23,8 @@ type Result = { key: string; ok: boolean; message: string };
 // Keep concurrent Kubernetes requests bounded when the list spans several clusters.
 const REQUESTS_PER_BATCH = 5;
 
-export function BulkDeleteDialog({ selected, onClose }: {
+export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
+  restoreFocusTo?: RefObject<HTMLElement | null>;
   selected: readonly DeleteSelection[];
   onClose: (deleted: readonly string[]) => void;
 }) {
@@ -106,7 +108,7 @@ export function BulkDeleteDialog({ selected, onClose }: {
   const provider = review?.find(item => "plan" in item)?.plan.cluster.provider ?? "onprem";
   return createPortal(
     <DialogShell provider={provider}
-      role="dialog" busy={applying} onCancel={close} first={first} labelledBy={`${id}-title`}
+      role="dialog" busy={applying} onCancel={close} first={first} restoreFocusTo={restoreFocusTo} labelledBy={`${id}-title`}
       onConfirm={results === null ? () => void apply() : undefined}
       className={s.dialog}>
       <h2 id={`${id}-title`} className={cd.title}>
@@ -135,6 +137,10 @@ export function BulkDeleteDialog({ selected, onClose }: {
                 : <>
                   {item.plan.summary.slice(1).map((line, i) => <p key={i} className={s.lead}>{line}</p>)}
                   {item.plan.warnings.map((line, i) => <p key={i} className={s.bulkWarning}>{line}</p>)}
+                  {item.plan.diff && <details className={s.bulkDiff}>
+                    <summary>Show what changes</summary>
+                    <DiffView before={item.plan.diff.before} after={item.plan.diff.after} />
+                  </details>}
                   {item.plan.blocked.map((line, i) => <p key={i} className={cd.error}>{line}</p>)}
                   {item.plan.confirm_text !== null && <label className={s.typed}>
                     <span>{typeToConfirm(item.plan.confirm_text)}</span>

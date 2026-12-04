@@ -230,7 +230,7 @@ def node() -> dict:
                 "operatingSystem": "linux",
                 "architecture": "amd64",
             },
-            "capacity": {"cpu": "8", "memory": "16Gi", "pods": "110"},
+            "capacity": {"cpu": "8", "memory": "16777216Ki", "pods": "110"},
             "allocatable": {"cpu": "7800m", "memory": "15Gi", "pods": "110"},
             "conditions": [{"type": "Ready", "status": "True", "reason": "KubeletReady"}],
         },
@@ -257,7 +257,11 @@ def test_node_describe_capacity_taints_and_pods():
     }
     cap = section(d, "Capacity")
     assert cap.columns == ["Resource", "Capacity", "Allocatable"]
-    assert texts(cap) == [["cpu", "8", "7800m"], ["memory", "16Gi", "15Gi"], ["pods", "110", "110"]]
+    assert texts(cap) == [
+        ["cpu", "8", "7800m"],
+        ["memory", "16 Gi", "15 Gi"],
+        ["pods", "110", "110"],
+    ]
     taints = section(d, "Taints")
     assert texts(taints) == [
         ["dedicated", "gpu", "NoSchedule"],

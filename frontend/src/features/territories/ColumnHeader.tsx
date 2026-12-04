@@ -30,7 +30,7 @@ export function ColumnHeader({ col, filter, sort, source, onFilter, onSort, onPr
   const readWidth = useCallback(() => header.current?.getBoundingClientRect().width ?? 0, []);
   const min = columnMinWidth(col);
   const fit = useCallback(() => header.current ? fitColumnWidth(measureColumn(header.current), min, MAX_COLUMN_WIDTH) : null, [min]);
-  const sortable = !["cpu", "memory", "pods"].includes(col.type);
+  const sortable = col.type !== "pods";
   const dir = sort?.key === col.key ? sort.dir : null;
   const close = () => { setOpen(false); trigger.current?.focus(); };
   // A press or focus anywhere outside this header closes its menu, so only one is ever open.

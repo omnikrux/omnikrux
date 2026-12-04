@@ -136,7 +136,7 @@ it("restored details wait for the complete snapshot", async () => {
   const socket = FakeWebSocket.instances.find(w => w.params.get("kind") === "pods")!;
   await screen.findByRole("grid", { name: "Pods by cluster" });
   act(() => socket.emit({ type: "cluster_status", cluster_id: "c1", state: "ready", message: null }));
-  await screen.findByText("No pods");
+  await screen.findByText("No pods on this cluster");
   act(() => socket.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [pod] }));
   expect(await screen.findByRole("region", { name: "Details for crasher-1" })).toBeTruthy();
 });

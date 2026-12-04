@@ -279,9 +279,16 @@ describe("metrics tab", () => {
   it("shows the server's words when there are no metrics", async () => {
     const message = "No metrics yet: metrics-server hasn't measured payments-api-1. Check again in a minute.";
     vi.stubGlobal("fetch", answer(() => json(metricsBody({ state: "unavailable", message, containers: [] }))));
-    wrap(<Inspector row={row()} provider="aks" />);
+    wrap(<Inspector row={{ ...row(), columns: { status: "Running" } }} provider="aks" />);
     fireEvent.click(screen.getByRole("tab", { name: "Metrics" }));
     expect(await screen.findByText(message)).toBeTruthy();
+  });
+
+  it("says a pod that is not running has no metrics, instead of asking to check again", async () => {
+    vi.stubGlobal("fetch", answer(() => json(metricsBody({ state: "unavailable", message: "No metrics yet", containers: [] }))));
+    wrap(<Inspector row={row()} provider="aks" />);
+    fireEvent.click(screen.getByRole("tab", { name: "Metrics" }));
+    expect(await screen.findByText("This pod is not running (CrashLoopBackOff), so it has no metrics.")).toBeTruthy();
   });
 
   it("a failed request hides the numbers with the out-of-date copy", async () => {

@@ -1,6 +1,7 @@
 import { compileColumnFilters, compareKeys, sortKey, type ColumnFilter, type SortSpec } from "./columnFilters";
 import type { Cluster, ClusterState, ColumnSpec, KindInfo, KindsResponse, Provider, ResourceRow, StatusClass } from "../../api/types";
 import type { WatchState } from "../../api/watchState";
+import type { MetricsLookup } from "../../api/useMetrics";
 
 export const FILTER_STATUSES = ["all", "failing", "pending", "restartedToday", "warnings"] as const;
 export type FilterStatus = typeof FILTER_STATUSES[number];
@@ -280,7 +281,7 @@ function recency(row: ResourceRow): number {
 
 /** `status`: failing first, then pending, then the rest, by name within each. `recent`: newest first. */
 function sortRows(rows: ResourceRow[], sort: KindInfo["sort"], spec: SortSpec | null, columns: readonly ColumnSpec[]): ResourceRow[] {
-  const col = spec && columns.find(c => c.key === spec.key && !["cpu", "memory", "pods"].includes(c.type));
+  const col = spec && columns.find(c => c.key === spec.key && !["cpu", "memory", "pods"].includes(c.type));  // cpu and memory sort live: sortByUsage
   if (col && spec) return rows.map(row => ({row, key: sortKey(row, col)})).sort((a,b) => compareKeys(a.key,b.key,spec.dir) || byName(a.row.name,b.row.name)).map(x => x.row);
   if (sort === "recent") {
     return rows
@@ -292,6 +293,17 @@ function sortRows(rows: ResourceRow[], sort: KindInfo["sort"], spec: SortSpec | 
     .map((row) => ({ row, rank: RANK[statusClass(row)] }))
     .sort((a, b) => a.rank - b.rank || byName(a.row.name, b.row.name))
     .map((x) => x.row);
+}
+
+/** Rows by live CPU or memory (the numbers are polled, not row data), biggest first on "desc"; rows with no reading go last. */
+export function sortByUsage(ts: Territory[], spec: SortSpec | null, columns: readonly ColumnSpec[], metrics: MetricsLookup | null): Territory[] {
+  const type = spec && columns.find((c) => c.key === spec.key)?.type;
+  if (!spec || !metrics || (type !== "cpu" && type !== "memory")) return ts;
+  const value = (row: ResourceRow): number | null => {
+    const u = metrics.usage(row.cluster_id, row.namespace ? `${row.namespace}/${row.name}` : row.name).usage;
+    return u ? (type === "cpu" ? u.cpu_m : u.memory_b) : null;
+  };
+  return ts.map((t) => ({ ...t, rows: t.rows.map((row) => ({ row, key: value(row) })).sort((a, b) => compareKeys(a.key, b.key, spec.dir) || byName(a.row.name, b.row.name)).map((x) => x.row) }));
 }
 
 /* Territories -------------------------------------------------------------------------------- */

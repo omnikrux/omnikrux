@@ -13,8 +13,13 @@ export function connectionProblem(t: Territory): string | null {
   if (t.state !== "error" && !(t.state === "syncing" && t.message)) return null;
   const reason = t.cluster.source === "cloud"
     ? cloudCause(t.message) ?? "Connection unavailable"
-    : `Can't reach it: ${t.message ?? "Connection unavailable"}`;
+    : "Can't reach this cluster.";
   return t.state === "syncing" ? `Retrying connection. ${reason}` : reason;
+}
+
+/** The raw error behind the one plain sentence, for a Details toggle; clouds word theirs already. */
+export function connectionDetails(t: Territory): string | null {
+  return connectionProblem(t) !== null && t.cluster.source !== "cloud" ? t.message : null;
 }
 
 // A URL, an IPv4 address or a host:port. The backend already words cloud errors without the

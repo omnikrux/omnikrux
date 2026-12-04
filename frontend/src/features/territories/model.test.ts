@@ -2,7 +2,7 @@ import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 // frontend/src/features/territories/model.test.ts
 import { describe, it, expect } from "vitest";
 import { DEPLOYMENTS } from "../../test/kinds";
-import { buildTerritories, chipsFor, fallbackKind, countFilters, flatten, formatAge, kindCount, matchesFilter, namespacesIn, poolSummary, podsPerNode, kindTitle, rowTitle, titleColumn, withDiscoveryFailures, type Filters } from "./model";
+import { buildTerritories, chipsFor, fallbackKind, countFilters, flatten, formatAge, kindCount, matchesFilter, namespacesIn, poolSummary, podsPerNode, kindTitle, rowTitle, sortByUsage, titleColumn, withDiscoveryFailures, type Filters } from "./model";
 import type { KindInfo, ResourceRow } from "../../api/types";
 import { applyMessage, emptyWatchState } from "../../api/watchState";
 const now = new Date("2026-11-06T16:00:00");
@@ -343,4 +343,19 @@ it("changing a column filter misses the cache; the same one hits", () => {
   const first = buildTerritories([cl],w,f,now)[0];
   expect(buildTerritories([cl],w,{...f,columns:[...f.columns]},now)[0]).toBe(first);
   expect(buildTerritories([cl],w,{...f,columns:[{key:"node",op:"oneOf",values:["other"]}]},now)[0].rows).toEqual([]);
+});
+
+describe("sortByUsage", () => {
+  const ts = (names: string[]) => [{ rows: names.map((n) => ({ name: n, namespace: "d", cluster_id: "c1" })) }] as unknown as Parameters<typeof sortByUsage>[0];
+  const cols = [{ key: "cpu", type: "cpu" }, { key: "name", type: "text" }] as unknown as Parameters<typeof sortByUsage>[2];
+  const metrics = { usage: (_c: string, key: string) => ({ usage: key === "d/idle" ? null : { cpu_m: key === "d/big" ? 500 : 5, memory_b: 1 }, why: null }) } as unknown as Parameters<typeof sortByUsage>[3];
+  it("sorts by the live reading and puts rows without one last", () => {
+    expect(sortByUsage(ts(["idle", "small", "big"]), { key: "cpu", dir: "desc" }, cols, metrics)[0].rows.map((r) => r.name)).toEqual(["big", "small", "idle"]);
+    expect(sortByUsage(ts(["idle", "small", "big"]), { key: "cpu", dir: "asc" }, cols, metrics)[0].rows.map((r) => r.name)).toEqual(["small", "big", "idle"]);
+  });
+  it("leaves other columns and missing metrics alone", () => {
+    const input = ts(["b", "a"]);
+    expect(sortByUsage(input, { key: "name", dir: "asc" }, cols, metrics)).toBe(input);
+    expect(sortByUsage(input, { key: "cpu", dir: "asc" }, cols, null)).toBe(input);
+  });
 });

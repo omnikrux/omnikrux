@@ -146,12 +146,13 @@ function StatusLine({ status, message, previous, retry }: {
   return null;
 }
 
-function emptyText(status: LogStreamStatus, previous: boolean): string | null {
+function emptyText(status: LogStreamStatus, previous: boolean, settled: boolean): string | null {
   switch (status) {
     case "connecting":
       return "Connecting to the log stream…";
     case "streaming":
-      return previous ? "Reading the previous run's log…" : "No lines yet. New lines show up here as the container writes them.";
+      if (previous) return "Reading the previous run's log…";
+      return settled ? "No lines yet. New lines show up here as the container writes them." : "Loading the log…";
     case "ended":
       return previous ? "The previous run wrote no log lines." : "The log is empty.";
     default:
@@ -368,7 +369,15 @@ export function LogPane({ session, active = true, visible = true, note = null }:
 
   const href = downloadUrl(session, container, previous);
   const target = session.pod ?? `pods matching ${session.selector ?? ""}`;
-  const empty = total === 0 ? emptyText(status, previous) : null;
+  // The first lines take a moment: "No lines yet" only after the stream has been open for a while.
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    setSettled(false);
+    if (status !== "streaming") return;
+    const timer = setTimeout(() => setSettled(true), 2500);
+    return () => clearTimeout(timer);
+  }, [status, target]);
+  const empty = total === 0 ? emptyText(status, previous, settled) : null;
   const showPod = !session.pod;
 
   let body: ReactNode = null;

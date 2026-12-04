@@ -32,6 +32,9 @@ const COLUMNS = [
   { key: "outcome", label: "Outcome", base: 112, min: 64 },
   { key: "message", label: "Message", base: 240, min: 64, flex: 2 },
 ];
+/** Narrow windows start with tighter columns so Outcome and Message are in view without a sideways scroll. */
+const COMPACT_BASE: Record<string, number> = { when: 92, who: 48, action: 120, where: 84, what: 84, outcome: 84, message: 110 };
+const NARROW = "(max-width: 1000px)";
 
 type Item = { type: "row"; record: AuditRecord } | { type: "detail"; record: AuditRecord };
 
@@ -51,7 +54,7 @@ function AuditColumnHeader({ column, previewWidth, commitWidth, getGuideRect }: 
   const header = useRef<HTMLSpanElement>(null);
   const readWidth = useCallback(() => header.current?.getBoundingClientRect().width ?? column.base, [column.base]);
   return (
-    <span ref={header} role="columnheader" aria-label={column.label} className={s.column}>
+    <span ref={header} role="columnheader" aria-label={column.label} className={`${s.column}${column.key === "who" ? ` ${s.who}` : ""}`}>
       <span className={s.heading} data-column-label title={column.label}>{column.label}</span>
       <ColumnResizeHandle
         label={column.label}
@@ -100,7 +103,7 @@ const AuditRow = memo(function AuditRow({
       <span role="gridcell" className={s.when} title={formatAgo(record.started_at, now)}>
         {localTime(record.started_at, TIME)}
       </span>
-      <span role="gridcell" className={s.cell}>{record.actor}</span>
+      <span role="gridcell" className={`${s.cell} ${s.who}`}>{record.actor}</span>
       <span role="gridcell" className={`${s.cell} ${s.action}`}>{recordActionLabel(record)}</span>
       <span role="gridcell" className={`${s.cell} ${s.where}`}>
         {monitoring ? (
@@ -174,16 +177,26 @@ export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFil
   useEffect(() => { void client.resetQueries({queryKey:["audit"]}); }, [client]);
   const query = useAudit(filters);
   const { widths, previewWidth, commitWidth } = useColumnWidths("audit");
+  // Narrow windows drop "Who" and tighten the rest, so Outcome and Message are in view.
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.(NARROW).matches ?? false);
+  useEffect(() => {
+    const query = window.matchMedia?.(NARROW);
+    if (!query) return;
+    const on = () => setNarrow(query.matches);
+    query.addEventListener("change", on);
+    return () => query.removeEventListener("change", on);
+  }, []);
   const tableStyle = useMemo(() => {
     let trackMin = 0;
-    const tracks = COLUMNS.map(({ key, base, min, flex }) => {
+    const tracks = COLUMNS.filter(({ key }) => !(narrow && key === "who")).map(({ key, base, min, flex }) => {
       const saved = widths.get(key);
-      const width = saved === undefined ? base : Math.max(min, saved);
+      const start = narrow ? Math.min(base, COMPACT_BASE[key] ?? base) : base;
+      const width = saved === undefined ? start : Math.max(min, saved);
       trackMin += width;
       return saved === undefined && flex !== undefined ? `minmax(${width}px, ${flex}fr)` : `${width}px`;
     });
-    return { "--audit-cols": tracks.join(" "), "--audit-track-min": `${trackMin}px` } as CSSProperties;
-  }, [widths]);
+    return { "--audit-cols": tracks.join(" "), "--audit-track-min": `${trackMin}px`, "--audit-gap": narrow ? "8px" : "12px", "--audit-count": narrow ? 5 : 6 } as CSSProperties;
+  }, [widths, narrow]);
   const now = useNow(60_000);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [focusId, setFocusId] = useState<number | null>(null);

@@ -12,7 +12,10 @@ CONFLICT = "Deployment web changed since you reviewed this change. Review it aga
 IDENTITY = (
     "An edit can't change the kind, name or namespace. Create a new object with kubectl instead."
 )
-NOTHING = "Nothing changes: the edited YAML matches the cluster."
+NOTHING = (
+    "Nothing changes: the edited YAML matches the cluster."
+    " A field you removed is kept or restored by the cluster, so it is not a change."
+)
 SECRET = (
     "Secrets can't be edited in OmniKrux: their values never reach the browser. "
     "Use kubectl to change them."

@@ -37,6 +37,7 @@ export function KindTabs({
   navigationView,
   paneActive = true,
   count,
+  counts,
   onSelect,
   error = null,
   onRetry,
@@ -51,6 +52,8 @@ export function KindTabs({
   paneActive?: boolean;
   /** The active kind's rows across ready clusters; null until one has reported (never a made-up 0). */
   count: number | null;
+  /** The other kinds' counts, from the server (a number only when every shown cluster said one). */
+  counts?: Record<string, number | null>;
   /** `replace`: the move shouldn't add a history entry (arrowing across tabs). */
   onSelect: (key: string, opts?: { replace: boolean }) => void;
   /** Why the kinds couldn't be loaded, in plain words; null when they could (or are loading). */
@@ -181,7 +184,7 @@ export function KindTabs({
               onClick={() => choose(t.key)}
             >
               {t.title}
-              {t.key === active && on && count !== null && <em className={s.n}>{count}</em>}
+              {t.key === active && on && count !== null ? <em className={s.n}>{count}</em> : t.key !== active && typeof counts?.[t.key] === "number" && <em className={s.n}>{counts[t.key]}</em>}
             </button>
             {t.key === active && !pinned.includes(t.key) && <button type="button" className={s.pin}
               aria-label={`Pin ${t.title}`} title={`Keep ${t.title} in the tab row`} onClick={() => onPin(t.key)}>＋</button>}

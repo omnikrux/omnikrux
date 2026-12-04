@@ -621,7 +621,10 @@ it("a card never shows counts before its cluster is ready", async () => {
 it("a cluster that can't be reached says so", async () => {
   show(); await screen.findByRole("button", { name: /prod-east/ });
   act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "error", message: "certificate expired" }));
-  expect((await screen.findAllByText("Can't reach it: certificate expired")).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText("Can't reach this cluster.")).length).toBeGreaterThan(0);
+  // The raw error waits behind a Details toggle, shown once.
+  expect(screen.getAllByText("certificate expired")).toHaveLength(1);
+  expect(screen.queryByText(/Can't reach it/)).toBeNull();
 });
 it("a cloud cluster's connection problem shows the backend's safe cause", async () => {
   // The backend words cloud watch errors without the endpoint (R48), so Home can say why.

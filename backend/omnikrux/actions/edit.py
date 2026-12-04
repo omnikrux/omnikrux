@@ -32,7 +32,10 @@ from omnikrux.resources.yaml_out import SERVER_FIELDS, is_secret_resource
 IDENTITY = (
     "An edit can't change the kind, name or namespace. Create a new object with kubectl instead."
 )
-NOTHING_CHANGES = "Nothing changes: the edited YAML matches the cluster."
+NOTHING_CHANGES = (
+    "Nothing changes: the edited YAML matches the cluster."
+    " A field you removed is kept or restored by the cluster, so it is not a change."
+)
 NOT_TEXT = "Send the edited YAML as text."
 MAX_YAML_BYTES = 2 * 1024 * 1024
 TOO_LARGE = "The edited YAML is over 2 MB, too large to review here. Use kubectl to change it."

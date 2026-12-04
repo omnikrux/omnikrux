@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { failure } from "../../api/http";
 import type { ActionName, ResourceRow } from "../../api/types";
-import { ScaleForm, RollbackForm } from "../actions/forms";
+import { ScaleForm, RollbackForm, previousRevision } from "../actions/forms";
 import { keyedTools, toolsFor, TOOL_LABEL, type ToolId } from "../actions/tools";
-import { useStartAction, type ActionOutcome } from "../actions/useActions";
+import { useStartAction, useRevisions, type ActionOutcome } from "../actions/useActions";
 import { YamlEditor } from "../actions/YamlEditor";
 import { capsOf, isEditable, toolShortcut } from "../chrome/shortcuts";
 import { ForwardDialog } from "../portforward/ForwardDialog";
@@ -67,6 +67,9 @@ export function useTools({
   const start = useStartAction();
   // Port-forwards need no plan, so they don't wait for the actions provider.
   const tools = toolsFor(kindKey, verbs, row).filter((t) => start || t === "portForward");
+  // A deployment with one revision has nothing to roll back to: say so on the button, not after opening it.
+  const revisions = useRevisions(row.cluster_id, row.namespace ?? "", row.name, kindKey === "deployments.apps");
+  const noEarlier = Array.isArray(revisions.data) && previousRevision(revisions.data) === null;
   const [open, setOpen] = useState<"edit" | "scale" | "rollback" | "forward" | null>(null);
   const forwardGeneration = useRef(0);
   const [busy, setBusy] = useState<ToolId | null>(null);
@@ -221,7 +224,8 @@ export function useTools({
         key={tool}
         type="button"
         className={`${s.btn}${tool === "delete" || tool === "evict" ? ` ${s.danger}` : ""}`}
-        disabled={busy !== null && !reviewingDelete}
+        disabled={(busy !== null && !reviewingDelete) || (tool === "rollback" && noEarlier)}
+        title={tool === "rollback" && noEarlier ? "No earlier revision to roll back to." : undefined}
         aria-disabled={reviewingDelete || undefined}
         aria-pressed={open === tool ? true : undefined}
         onClick={() => run(tool)}

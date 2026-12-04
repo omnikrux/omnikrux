@@ -201,7 +201,7 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
         />
       )}</Loaded>}
       {tab === "YAML" && (editor ?? <Loaded q={yaml}>{(y) => <YamlView yaml={y} onEdit={change.canEdit ? change.edit : undefined} />}</Loaded>)}
-      {tab === "Metrics" && <MetricsView clusterId={row.cluster_id} ns={ns} name={row.name} />}
+      {tab === "Metrics" && <MetricsView clusterId={row.cluster_id} ns={ns} name={row.name} podStatus={typeof row.columns.status === "string" ? row.columns.status : undefined} />}
       {tab === "Events" && (
         <Loaded q={describe}>
           {(d) => (

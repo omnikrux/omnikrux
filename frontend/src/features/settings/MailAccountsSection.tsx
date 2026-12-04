@@ -267,7 +267,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     {panel?.kind === "nextcloud" && <Drawer title="Nextcloud" hint="Calendar. Signs in on your Nextcloud's own page." onClose={() => setPanel(null)}>
       <NextcloudSignIn key={panel.again?.sign_in_id ?? "new"} again={panel.again} onCancel={() => setPanel(back ? { kind: "picker" } : null)} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
-    {panel?.kind === "password" && <Drawer onBack={back ? () => setPanel({ kind: "picker" }) : undefined} title={panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
+    {panel?.kind === "password" && <Drawer onBack={back ? () => setPanel({ kind: "picker" }) : undefined} title={panel.prefill ? `Edit connection: ${panel.prefill.address}` : panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
       <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} calendarUrl={panel.calendarUrl} onSaved={() => void refresh()} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
     {removing && <RemoveDialog accounts={removing} onClose={() => setRemoving(null)} onChanged={() => void refresh()} onRemoved={r => { setOutcome(r); void refresh(); }} />}

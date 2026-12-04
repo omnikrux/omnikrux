@@ -491,3 +491,49 @@ async def reveal_secret(
     value, encoding = _decoded(encoded)
     response.headers.update(NO_STORE)
     return RevealOut(key=body.key, value=value, encoding=encoding)
+
+
+MAX_COUNTED_KINDS = 20
+
+
+async def _count_of(api: ApiClient, spec: KindSpec) -> int | None:
+    """How many objects of the kind the cluster holds: one item is read and the server says how
+    many remain. None when it doesn't say (a label selector turns that off): never a guess."""
+    query = (
+        ("limit", "1"),
+        *((("labelSelector", spec.label_selector),) if spec.label_selector else ()),
+    )
+    found = await _get_json(api, spec.list_path(), query)
+    meta = found.get("metadata") or {}
+    items = len(found.get("items") or [])
+    if isinstance(meta.get("remainingItemCount"), int):
+        return items + meta["remainingItemCount"]
+    return None if meta.get("continue") else items
+
+
+@router.get("/kind-counts")
+async def kind_counts(cluster_id: str, request: Request, kinds: str) -> dict[str, int | None]:
+    """How many objects each named kind has on this cluster, for the kind tabs. A kind the cluster
+    doesn't serve, or whose count can't be read, is null."""
+    keys = list(dict.fromkeys(k for k in kinds.split(",") if k))[:MAX_COUNTED_KINDS]
+    try:
+        served = (await request.app.state.catalog.cluster(cluster_id)).specs
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Unknown cluster") from exc
+    except Exception:  # noqa: BLE001 (discovery failed: no counts)
+        return dict.fromkeys(keys)
+    specs: dict[str, KindSpec | None] = {key: served.get(key) for key in keys}
+
+    async def run(api: ApiClient) -> dict[str, int | None]:
+        async def one(spec: KindSpec | None) -> int | None:
+            if spec is None:
+                return None
+            try:
+                return await _count_of(api, spec)
+            except Exception:  # noqa: BLE001 (forbidden or failing: no count for this kind)
+                return None
+
+        counts = await asyncio.gather(*(one(s) for s in specs.values()))
+        return dict(zip(specs, counts, strict=True))
+
+    return await _call(request, cluster_id, "count the kinds", run)

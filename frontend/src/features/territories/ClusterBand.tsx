@@ -55,8 +55,8 @@ function Summary({ t, kind }: { t: Territory; kind: KindInfo }) {
     return <span className={s.absent} data-testid="band-absent" title={message}>{message}</span>;
   }
   if (t.state !== "ready") return <span className={s.sum}>Connecting…</span>;
-  if (t.total === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label}</span>;
-  if (t.rows.length === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} match</span>;
+  if (t.total === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} on this cluster</span>;
+  if (t.rows.length === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} match. Clear a filter to see more.</span>;
   // Health only for kinds that have a status worth judging; an event's type isn't one.
   const health = hasStatus(kind) && kind.key !== "events";
   return (

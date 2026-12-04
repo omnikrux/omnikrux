@@ -112,12 +112,12 @@ describe("cluster band copy", () => {
     const metricsNote = "Metrics server is unavailable";
     render(<ClusterBand t={terr({ cluster: cloud({ cloud_note: note }) })} kind={PODS} metricsNote={metricsNote} onRetry={() => {}} />);
     expect(screen.getByText(note).title).toBe(note);
-    expect(screen.getByTestId("band-summary").textContent).toBe("No pods");
+    expect(screen.getByTestId("band-summary").textContent).toBe("No pods on this cluster");
     expect(screen.getByTestId("band-metrics").title).toBe(metricsNote);
   });
   it("kubeconfig cluster band unchanged without metadata", () => {
     render(<ClusterBand t={terr({ cluster: cluster({ ...FILE_CLUSTER_METADATA, region: "east" }) })} kind={PODS} onRetry={() => {}} />);
-    expect(screen.getByRole("rowheader").textContent).toBe("AKSaks-prod-weueast · weu.azmk8s.ioProductionNo pods");
+    expect(screen.getByRole("rowheader").textContent).toBe("AKSaks-prod-weueast · weu.azmk8s.ioProductionNo pods on this cluster");
   });
   it("keeps long name and location in titles and lets them shrink before the summary", () => {
     const name = "production-cluster-".repeat(30);
@@ -195,11 +195,11 @@ describe("cluster band copy", () => {
   });
   it("no pods vs no pods match", () => {
     const { rerender } = render(<ClusterBand t={terr()} kind={PODS} onRetry={() => {}} />);
-    expect(screen.getByText("No pods")).toBeTruthy();
-    expect(screen.queryByText("No pods match")).toBeNull();
+    expect(screen.getByText("No pods on this cluster")).toBeTruthy();
+    expect(screen.queryByText("No pods match. Clear a filter to see more.")).toBeNull();
     rerender(<ClusterBand t={terr({ total: 5, failing: 1 })} kind={PODS} onRetry={() => {}} />);
     // R12: replaces the counts rather than sitting beside them
-    expect(screen.getByTestId("band-summary").textContent).toBe("No pods match");
+    expect(screen.getByTestId("band-summary").textContent).toBe("No pods match. Clear a filter to see more.");
     expect(screen.queryByText(/5 pods/)).toBeNull();
   });
   it.each([["syncing"], ["unknown"]])("%s shows Connecting…", (state) => {
@@ -510,17 +510,17 @@ const cells = (r: HTMLElement) => Array.from(r.querySelectorAll('[role="gridcell
 
 describe("kinds in the table", () => {
   it("secret column does not take the name column's width", () => {
-    expect(gridTemplate(HELM.columns, "release")).toBe("minmax(200px, 2fr) 1fr 70px 1fr 70px 1fr");
-    expect(minTableWidth(HELM.columns, "release")).toBe(764);
+    expect(gridTemplate(HELM.columns, "release")).toBe("minmax(200px, 2fr) 1fr 84px 1fr 77px 1fr");
+    expect(minTableWidth(HELM.columns, "release")).toBe(785);
     layout();
     render(<Table territories={[terr()]} kind={HELM} onRetry={() => {}} />);
-    expect(screen.getByRole("grid").style.getPropertyValue("--cols")).toBe("minmax(200px, 2fr) 1fr 70px 1fr 70px 1fr");
-    expect(screen.getByRole("grid").style.minWidth).toBe("764px");
+    expect(screen.getByRole("grid").style.getPropertyValue("--cols")).toBe("minmax(200px, 2fr) 1fr 84px 1fr 77px 1fr");
+    expect(screen.getByRole("grid").style.minWidth).toBe("785px");
   });
 
   it("pod status keeps room for its label and container bullets", () => {
     expect(gridTemplate(PODS.columns)).toContain("minmax(180px, 1fr)");
-    expect(minTableWidth(PODS.columns)).toBe(1162);
+    expect(minTableWidth(PODS.columns)).toBe(1176);
   });
 
   it.each([PODS, NODES])("uses 100 px CPU and 112 px Memory tracks for $key", (kind) => {
@@ -848,7 +848,7 @@ describe("kinds in the table", () => {
       expect(cells(r)).toEqual(["web", "shop", "Available", "2/2", "2", "0", "nginx:1.27, busybox", "3h"]);
       // Every column lines up with the header through one template from the specs' widths.
       const table = screen.getByRole("grid");
-      expect(table.style.getPropertyValue("--cols")).toBe("minmax(200px, 2fr) 1fr 1fr 70px 70px 70px 2fr 70px");
+      expect(table.style.getPropertyValue("--cols")).toBe("minmax(200px, 2fr) 1fr 1fr 70px 98px 91px 2fr 70px");
       cleanup();
 
       const node = row({ kind: "Node", namespace: null, name: "worker" }, { status: "Ready", status_class: "ok", roles: null, version: "v1.31.0", pressure: [], taints: 2, taints_title: "dedicated=infra:NoSchedule\ngpu:NoExecute" });
@@ -902,9 +902,9 @@ describe("band copy per kind", () => {
   it("uses the kind's plural label", () => {
     const sum = () => screen.getByTestId("band-summary").textContent;
     const { rerender } = render(<ClusterBand t={terr()} kind={DEPLOYMENTS} onRetry={() => {}} />);
-    expect(sum()).toBe("No deployments");
+    expect(sum()).toBe("No deployments on this cluster");
     rerender(<ClusterBand t={terr({ total: 3 })} kind={HELM} onRetry={() => {}} />);
-    expect(sum()).toBe("No Helm releases match");
+    expect(sum()).toBe("No Helm releases match. Clear a filter to see more.");
     rerender(<ClusterBand t={terr({ rows: [row()], total: 3, failing: 1 })} kind={DEPLOYMENTS} onRetry={() => {}} />);
     expect(sum()).toBe("3 deployments, 1 failing");
     rerender(<ClusterBand t={terr({ rows: [row()], total: 1 })} kind={HELM} onRetry={() => {}} />);

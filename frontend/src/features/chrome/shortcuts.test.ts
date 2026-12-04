@@ -302,9 +302,9 @@ describe("shortcut registry", () => {
     const groups = allGroups(undefined, "monitoring");
     expect(groups.map(([t]) => t)).toEqual(["Apps and tabs", "Monitoring", "Dashboards", "Explore", "Alerts", "Anywhere", "Logs", "Dock"]);
     const ids = groups.flatMap(([, list]) => list.map((s) => s.id));
-    for (const id of ["moveKind", "kinds", "palette", "filter", "move", "details", "yaml", "logs", "shell", "scale", "drain"] as const) expect(ids).not.toContain(id);
-    // Alt+Down still moves into the shared dock: listed under Anywhere.
-    expect(groups.find(([t]) => t === "Anywhere")![1].map((s) => s.id)).toContain("enterLogs");
+    for (const id of ["moveKind", "kinds", "palette", "filter", "move", "details", "yaml", "shell", "scale", "drain"] as const) expect(ids).not.toContain(id);
+    // The dock is shared, so its keys and the log pane's are listed; review keys are Kubernetes'.
+    expect(groups.find(([t]) => t === "Anywhere")![1].map((s) => s.id)).toEqual(["help"]);
     expect(keysFor("monitoringFind", true)).toEqual(["/", "⌘ K"]);
     // Outside Monitoring the sheet is exactly what it was.
     const kube = (kindKey?: string) => (["shell", "row", "logs", "global", "dock"] as const).map((scope) => [
@@ -333,6 +333,13 @@ describe("shortcut registry", () => {
       expect(labels).not.toContain("Filter rows");
       expect(labels).not.toContain("Delete");
     }
+    const ids = (app: Parameters<typeof allGroups>[1]) => allGroups(undefined, app).flatMap(([, rows]) => rows.map((r) => r.id));
+    expect(ids("email")).toEqual(expect.arrayContaining(["emailSearch", "emailUndo", "emailSend"]));
+    expect(ids("email")).not.toContain("calendarNew");
+    expect(ids("calendar")).toEqual(expect.arrayContaining(["calendarViews", "calendarNew"]));
+    expect(ids("calendar")).not.toContain("emailSearch");
+    expect(ids("monitoring")).not.toContain("emailSearch");
+    expect(ids("kubernetes")).not.toContain("calendarNew");
     const row = allGroups(undefined, "email", ["kubernetes", "email"]).flatMap(([, rows]) => rows).find((r) => r.id === "apps")!;
     expect(row.label).toContain("Email 3");
     expect(row.label).not.toContain("Calendar");

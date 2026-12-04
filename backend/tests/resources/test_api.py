@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import httpx
 import pytest
 import yaml
@@ -454,3 +456,40 @@ async def test_pod_describe_is_built_once(client, monkeypatch):
         await http.get(f"/api/clusters/{cluster_id}/pods/demo/crasher/describe")
     ).status_code == 200
     assert len(calls) == 1
+
+
+async def test_kind_counts_reads_one_item_per_kind(client, fake_api):
+    http, cluster_id = client
+    seed_web(fake_api)
+    r = await http.get(
+        f"/api/clusters/{cluster_id}/kind-counts", params={"kinds": "deployments.apps,pods,nope"}
+    )
+    assert r.status_code == 200
+    assert r.json() == {"deployments.apps": 1, "pods": 4, "nope": None}
+    r = await http.get("/api/clusters/missing/kind-counts", params={"kinds": "pods"})
+    assert r.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ({"metadata": {"remainingItemCount": 6}, "items": [{}]}, 7),
+        ({"metadata": {"continue": "x"}, "items": [{}]}, None),
+        ({"metadata": {}, "items": [{}, {}]}, 2),
+    ],
+)
+async def test_count_of_reads_remaining_item_count(monkeypatch, answer, expected):
+    async def fake_get(api, path, query):
+        return answer
+
+    monkeypatch.setattr(resources_api, "_get_json", fake_get)
+    spec = SimpleNamespace(label_selector=None, list_path=lambda: "/api/v1/pods")
+    assert await resources_api._count_of(None, spec) == expected
+
+
+def test_hub_forwards_every_cluster_route_of_this_router():
+    from omnikrux.kubernetes.main import PREFIXES
+
+    forwarded = [p.replace("*", "{cluster_id}") for p in PREFIXES]
+    for route in resources_api.router.routes:
+        assert any(route.path.startswith(p) for p in forwarded), route.path

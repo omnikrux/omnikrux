@@ -49,6 +49,8 @@ export type ShortcutId =
   | "panelFocus" | "panelMove" | "panelResize" | "panelSettings" | "panelAdd" | "panelRemove" | "panelDuplicate" | "panelLeave"
   | "queryRun" | "chartCrosshair" | "tableSort" | "logLabels" | "addPanelPick" | "suggestionsFocus"
   | "exploreQuery" | "exploreBrowse" | "exploreLogs" | "exploreTime" | "exploreRun" | "exploreEnter" | "exploreAdd" | "exploreWindow" | "exploreShowAll"
+  | "emailSearch" | "emailUndo" | "emailSend"
+  | "calendarViews" | "calendarToday" | "calendarStep" | "calendarNew"
   | "alertsViews" | "alertsMove" | "alertSilence" | "alertsDetails" | "alertsList" | "alertsSave";
 
 export interface Shortcut {
@@ -64,7 +66,7 @@ export interface Shortcut {
    * in the dock, in the Monitoring app, on a Monitoring dashboard, in Explore or on the Alerts page.
    * Also the "?" sheet's group.
    */
-  scope: "row" | "global" | "logs" | "dock" | "shell" | "monitoring" | "dashboard" | "explore" | "alerts";
+  scope: "row" | "global" | "logs" | "dock" | "shell" | "monitoring" | "dashboard" | "explore" | "alerts" | "email" | "calendar";
   /** The kinds it acts on; absent: every kind (a row key still needs the row to offer it). */
   kinds?: string[];
   /** `KeyboardEvent.key` values that trigger it, where something reads them from here. */
@@ -184,6 +186,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "alertsDetails", scope: "alerts", keys: ["Enter"], match: ["Enter"], label: "In the rule list: go to the rule's details" },
   { id: "alertsList", scope: "alerts", keys: ["Esc"], match: ["Escape"], label: "In the details: back to the rule list" },
   { id: "alertsSave", scope: "alerts", keys: ["Ctrl Enter"], macKeys: ["⌘ Enter"], match: ["Enter"], ctrl: true, label: "In a rule, silence or contact point form: save it" },
+  // Email and Calendar read their own keys (EmailApp.tsx, Dialog.tsx, CalendarApp.tsx); listed here for the "?" sheet only.
+  { id: "emailSearch", scope: "email", keys: ["/"], label: "Search mail" },
+  { id: "emailUndo", scope: "email", keys: ["z"], label: "Undo an Archive or Move, while its notice shows" },
+  { id: "emailSend", scope: "email", keys: ["Ctrl Enter"], macKeys: ["⌘ Enter"], label: "In a message or a dialog: send or confirm" },
+  { id: "calendarViews", scope: "calendar", keys: ["w", "m", "d", "a"], label: "Week, month, day or agenda view" },
+  { id: "calendarToday", scope: "calendar", keys: ["t"], label: "Go to today" },
+  { id: "calendarStep", scope: "calendar", keys: ["p", "n"], label: "Previous or next period" },
+  { id: "calendarNew", scope: "calendar", keys: ["c"], label: "New event" },
 ];
 
 const BY_ID = new Map(SHORTCUTS.map((s) => [s.id, s]));
@@ -251,7 +261,7 @@ export function barFor(kindKey: string | undefined, zone: KeyboardZone, mac: boo
 
 export type ShortcutGroup = readonly [title: string, rows: readonly Shortcut[]];
 
-const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs", row: "Table", global: "Anywhere", logs: "Logs", dock: "Dock", monitoring: "Monitoring", dashboard: "Dashboards", explore: "Explore", alerts: "Alerts" };
+const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs", row: "Table", global: "Anywhere", logs: "Logs", dock: "Dock", monitoring: "Monitoring", dashboard: "Dashboards", explore: "Explore", alerts: "Alerts", email: "Email", calendar: "Calendar" };
 
 /**
  * The "?" sheet: every group, each with its shortcuts; `kindKey` narrows the row keys to that kind's.
@@ -262,14 +272,13 @@ const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs"
  */
 export function allGroups(kindKey?: string, app?: AppId, installed?: readonly string[]): ShortcutGroup[] {
   const monitoring = app === "monitoring";
-  // Email, Calendar, Audit and Settings have no table keys: only the app switch and "?" work there.
+  // Email, Calendar, Audit and Settings have no table keys: the app switch and "?" work everywhere, plus the app's own.
   const plain = app === "email" || app === "calendar" || app === "audit" || app === "settings";
-  const scopes: Shortcut["scope"][] = plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
-  const shown = (s: Shortcut, scope: Shortcut["scope"]) => plain
-    ? s.scope === scope && (s.id === "apps" || s.id === "help")
-    : monitoring
-      ? (s.scope === scope || (scope === "global" && s.id === "enterLogs")) && !["moveKind", "kinds", "palette", "filter"].includes(s.id)
-      : s.scope === scope;
+  const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
+  // Monitoring has no table, kinds, palette, dock or reviews, and the apps beside it only the switch and "?".
+  const shown = (s: Shortcut, scope: Shortcut["scope"]) => s.scope === scope && (plain
+    ? scope === "email" || scope === "calendar" || s.id === "apps" || s.id === "help"
+    : !monitoring || !["moveKind", "kinds", "palette", "filter", "deleteFocused", "confirmReview"].includes(s.id));
   // An app this hub does not run has no key to list.
   const label = (s: Shortcut) => s.id === "apps" && installed
     ? { ...s, label: `Switch app (${APPS.filter((a) => !HUB_RUN.has(a.id) || installed.includes(a.id)).map((a) => `${a.label} ${a.key}`).join(", ")})` }

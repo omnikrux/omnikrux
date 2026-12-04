@@ -32,6 +32,7 @@ export function useHubApps(fast = false): UseQueryResult<HubApps> {
     },
     refetchInterval: fast ? FAST_POLL_MS : POLL_MS,
     retry: false,
+    staleTime: 10_000,
   });
 }
 

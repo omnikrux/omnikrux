@@ -157,7 +157,7 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, c
     <div className={s.foot}>
       <button type="button" className={s.btn} disabled={busy || microsoft || !password || !address.trim() || (mode === "caldav" && !url.trim()) || (bridge && !(print && confirmed))} onClick={() => void test()}>Test</button>
       {!busy && !password && <small className={s.sm}>Enter the password to test.</small>}
-      <button type="submit" className={s.primary} disabled={busy || microsoft || (bridge && !(print && confirmed))}>{busy ? "Connecting…" : mailSaved ? "Try the calendar again" : "Connect account"}</button>
+      <button type="submit" className={s.primary} disabled={busy || microsoft || (bridge && !(print && confirmed))}>{busy ? (prefill ? "Saving…" : "Connecting…") : mailSaved ? "Try the calendar again" : prefill ? "Save" : "Connect account"}</button>
     </div>
   </form>;
 }

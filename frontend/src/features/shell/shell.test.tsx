@@ -1448,3 +1448,29 @@ it("a forwarded 503 app_not_responding switches the open app to the not respondi
   expect(await screen.findByRole("heading", { name: "Monitoring is not responding" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Monitoring" })).toBeNull();
 });
+
+it("the dock belongs to its tab: a new Home tab opens with no dock, and the first tab gets it back", async () => {
+  await renderPods();
+  const first = startAtFirstPod();
+  fireEvent.keyDown(first, { key: "l" });
+  await logTab(pods[0].name);
+  const slot = () => screen.getByTestId("dock-slot");
+  expect(slot().style.display).toBe("contents");
+  fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+  await waitFor(() => expect(slot().style.display).toBe("none"));
+  fireEvent.click(within(screen.getByRole("tablist", { name: "Kubernetes tabs" })).getAllByRole("tab")[0]);
+  await waitFor(() => expect(slot().style.display).toBe("contents"));
+});
+
+it("R9: after the command palette closes, focus is back on the row, not the filter, so ? opens help", async () => {
+  await renderPods();
+  const first = startAtFirstPod();
+  fireEvent.keyDown(first, { key: "k", ctrlKey: true });
+  const box = await screen.findByRole("combobox");
+  fireEvent.keyDown(box, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+  const filter = within(screen.getByRole("group", { name: "Filter rows" })).getByRole("textbox") as HTMLInputElement;
+  expect(document.activeElement).not.toBe(filter);
+  fireEvent.keyDown(document.activeElement!, { key: "?" });
+  expect(filter.value).toBe("");
+});

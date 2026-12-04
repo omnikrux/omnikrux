@@ -22,6 +22,7 @@ from omnikrux.resources.describe import (
 )
 from omnikrux.resources.kind_rows import known_kind_key
 from omnikrux.resources.kinds import KindSpec
+from omnikrux.resources.quantity import parse_bytes
 from omnikrux.resources.rows import StatusClass, pod_row
 from omnikrux.resources.yaml_out import (
     is_secret_object,
@@ -36,6 +37,21 @@ REPLICASETS = "replicasets.apps"
 ENDPOINT_SLICES = "endpointslices.discovery.k8s.io"
 SERVICE_NAME_LABEL = "kubernetes.io/service-name"
 ROLE_PREFIX = "node-role.kubernetes.io/"
+
+
+def _node_amount(resource: str, value: object) -> str:
+    """Memory-like node amounts as Gi or Mi, like the lists; anything else as reported."""
+    text = _text(value)
+    if resource not in ("memory", "ephemeral-storage") and not resource.startswith("hugepages-"):
+        return text
+    try:
+        size = parse_bytes(text)
+    except ValueError:
+        return text
+    for unit, step in (("Gi", 2**30), ("Mi", 2**20)):
+        if size >= step:
+            return f"{size / step:.1f}".removesuffix(".0") + f" {unit}"
+    return text
 
 
 class Field(BaseModel):
@@ -444,8 +460,8 @@ def _node(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
             rows=[
                 [
                     Cell(text=r),
-                    Cell(text=_text(capacity.get(r))),
-                    Cell(text=_text(allocatable.get(r))),
+                    Cell(text=_node_amount(r, capacity.get(r))),
+                    Cell(text=_node_amount(r, allocatable.get(r))),
                 ]
                 for r in resources
             ],
