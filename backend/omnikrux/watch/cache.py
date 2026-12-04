@@ -179,7 +179,7 @@ class WatchCache:
                         await self._wait_backoff(
                             self._backoff[min(max(restarts, 1), len(self._backoff)) - 1]
                         )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - _log_down logs it, once per change
                 await self._discard_source()
                 if self._stable:
                     step = 0
@@ -208,7 +208,7 @@ class WatchCache:
         if isinstance(exc, (ClusterUnavailable, *CONNECTIVITY_ERRORS)):
             logger.warning("cluster %s is unreachable: %s", name, message)
         else:
-            logger.warning("watch failed for cluster %s", name, exc_info=True)
+            logger.warning("watch failed for cluster %s", name, exc_info=exc)
 
     async def _error_message(self, exc: Exception) -> str:
         if self._describe_error is not None:
