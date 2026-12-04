@@ -11,7 +11,7 @@ export function ClusterCard({ territory: t, onOpen }: { territory: Territory; on
   const warnings = t.state === "ready" ? t.rows.filter(row => statusClass(row) === "warn").length : 0;
   const failed = t.state === "error" || (t.state === "ready" && t.failing > 0);
   const health = connectionProblem(t) ?? (t.state === "absent" ? "Pods unavailable" : null)
-    ?? (t.state !== "ready" ? "Connecting…"
+    ?? (t.state === "unknown" ? "Not checked yet" : t.state !== "ready" ? "Connecting…"
     : t.failing > 0 ? `${t.failing} of ${t.total} pods failing`
     : warnings > 0 ? `${t.total} pods, ${warnings} need attention`
     : `${t.total} pods, all healthy`);

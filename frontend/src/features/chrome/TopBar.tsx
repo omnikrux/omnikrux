@@ -6,13 +6,14 @@ import k from "./key.module.css";
 import s from "./TopBar.module.css";
 
 /** What a scope token needs: the cluster plus its live state and failing count. */
-export type ScopeCluster = Pick<Territory, "cluster" | "state" | "message" | "failing" | "discoveryFailed">;
+export type ScopeCluster = Pick<Territory, "cluster" | "state" | "message" | "failing" | "discoveryFailed"> & { /** What the failing count counts, plural: "releases". */ noun?: string };
 
 function tokenStatus(c: ScopeCluster): string | undefined {
   if (c.state === "error") return c.message ?? "This cluster reported an error without details";
   if (c.state === "syncing" && c.message) return c.message;
   // Absent: the cluster lacks this kind, or (Ruling R36) couldn't read its API group.
   if (c.state === "absent") return c.discoveryFailed ?? c.message ?? undefined;
+  if (c.state === "unknown") return "Not checked yet";
   if (c.state !== "ready") return "Connecting…";
   return undefined;
 }
@@ -74,9 +75,9 @@ export function TopBar({
               <ProviderBadge provider={c.cluster.provider} />
               <span className={s.name}>{c.cluster.name}</span>
               {c.failing > 0 && (
-                <span className={s.cnt}>
+                <span className={s.cnt} title={`${c.failing} failing ${c.noun ?? ""}`.trim()}>
                   {c.failing}
-                  <span className={s.sr}> failing</span>
+                  <span className={s.sr}> failing{c.noun ? ` ${c.noun}` : ""}</span>
                 </span>
               )}
             </span>

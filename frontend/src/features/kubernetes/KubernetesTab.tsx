@@ -323,9 +323,10 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
   );
   useEffect(() => {
     if (!paneActive) return;
-    bridge.setScope(all);
+    const noun = kind.plural_label.toLowerCase();
+    bridge.setScope(all.map((t) => ({ ...t, noun })));
     return () => bridge.setScope(null);
-  }, [all, bridge.setScope, paneActive]);
+  }, [all, kind.plural_label, bridge.setScope, paneActive]);
   useEffect(() => {
     if (!paneActive) return;
     bridge.setPaletteTarget({ selection: paletteSelection, onKind: onSelectKind, onRowAction });

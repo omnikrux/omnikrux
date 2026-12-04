@@ -54,6 +54,7 @@ function Summary({ t, kind }: { t: Territory; kind: KindInfo }) {
     const message = t.message ?? `This cluster doesn't serve ${kind.key}.`;
     return <span className={s.absent} data-testid="band-absent" title={message}>{message}</span>;
   }
+  if (t.state === "unknown") return <span className={s.sum}>Not checked yet</span>;
   if (t.state !== "ready") return <span className={s.sum}>Connecting…</span>;
   if (t.total === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} on this cluster</span>;
   if (t.rows.length === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} match. Clear a filter to see more.</span>;

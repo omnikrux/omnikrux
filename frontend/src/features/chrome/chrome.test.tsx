@@ -179,6 +179,15 @@ describe("TopBar", () => {
     const tokens = screen.getAllByTestId("scope-token");
     expect(tokens.map((t) => t.textContent)).toEqual(["AKSaks-prod-weu1 failing", "KINDkind-dev"]);
   });
+  it("the failing count names what it counts, and a cluster not opened yet says so", () => {
+    render(<TopBar clusters={[
+      { cluster: cluster(), state: "ready", message: null, failing: 42, noun: "releases" },
+      { cluster: cluster({ id: "c2" }), state: "unknown", message: null, failing: 0 },
+    ]} />);
+    const [first, second] = screen.getAllByTestId("scope-token");
+    expect(first.textContent).toContain("42 failing releases");
+    expect(second.getAttribute("title")).toBe("Not checked yet");
+  });
   it("the command box opens the palette, with its colon prompt and Ctrl K keycap", () => {
     const onPalette = vi.fn();
     render(<TopBar clusters={[]} onPalette={onPalette} />);
