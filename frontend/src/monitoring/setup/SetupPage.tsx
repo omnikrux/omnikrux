@@ -315,7 +315,7 @@ function KindStep({ draft, setDraft, heading, clusters, onOpenSettings }: StepPr
       <div role="radiogroup" aria-labelledby={`${ids}-h`} className={s.kinds}>
         {KINDS.map((k) => (
           <label key={k.kind} className={s.kind} data-kind={k.kind}>
-            <input type="radio" name={`${ids}-kind`} className={s.radio} aria-label={k.title} checked={draft.kind === k.kind}
+            <input type="radio" name={`${ids}-kind`} className={s.radio} checked={draft.kind === k.kind}
               onChange={() => setDraft((d) => retarget(d, k.kind, k.kind === "kubernetes" ? d.clusterId : null))} />
             <span className={s.kindText}>
               <span className={s.kindTitle}>{k.title}</span>
@@ -345,7 +345,7 @@ function KindStep({ draft, setDraft, heading, clusters, onOpenSettings }: StepPr
             <div role="radiogroup" aria-label="Cluster" className={s.clusterList}>
               {list.map((c: Cluster) => (
                 <label key={c.id} className={s.cluster}>
-                  <input type="radio" name={`${ids}-cluster`} className={s.radio} aria-label={c.name} checked={draft.clusterId === c.id}
+                  <input type="radio" name={`${ids}-cluster`} className={s.radio} checked={draft.clusterId === c.id}
                     onChange={() => setDraft((d) => retarget(d, "kubernetes", c.id))} />
                   <i className={s.dot} data-down={downWhy(c) !== null ? "" : undefined}
                     style={downWhy(c) !== null ? undefined : { background: c.provider in DOT ? DOT[c.provider] : DOT.custom }} aria-hidden="true" />
