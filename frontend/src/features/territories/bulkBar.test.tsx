@@ -245,7 +245,7 @@ it("bulk delete review shows each item's consequence and diff, and Esc returns f
       cluster: { id: "c1", name: "big", provider: "gke", environment: "development" },
       title: `Delete Pod ${req.target.name}`,
       summary: [`Delete Pod ${req.target.name} on big.`, `A new pod replaces ${req.target.name}.`],
-      warnings: [], blocked: [], diff: { before: "kind: Pod\n", after: null }, confirm_text: null, apply_label: "Delete", expires_at: "",
+      warnings: [], blocked: [], diff: { before: "kind: Pod\n", after: "" }, confirm_text: null, apply_label: "Delete", expires_at: "",
     } satisfies Plan);
   }));
   const dialog = within(openTwoPodDeleteReview());
