@@ -94,7 +94,7 @@ class FakeGmail:
         r.add_get(P + "/labels", self.list_labels)
         r.add_post(P + "/labels", self.create_label)
         r.add_patch(P + "/labels/{lid}", self.rename_label)
-        r.add_delete(P + "/labels/{lid}", self.remove_label)
+        r.add_delete(P + "/labels/{lid}", self.drop_label)
         r.add_get(P + "/profile", self.profile)
         r.add_get(P + "/messages", self.list_messages)
         r.add_get(P + "/messages/{mid}", self.get_message)
@@ -127,7 +127,7 @@ class FakeGmail:
         label["name"] = (await request.json())["name"]
         return web.json_response(label)
 
-    async def remove_label(self, request):
+    async def drop_label(self, request):
         del self.labels[request.match_info["lid"]]
         return web.Response(status=204)
 
