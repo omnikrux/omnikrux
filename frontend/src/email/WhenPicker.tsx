@@ -20,9 +20,9 @@ export function WhenPicker({ kind, address, onPick, onCancel, now = new Date() }
   const [busy, setBusy] = useState(false);
   const custom = fromInputs(date, time);
   const at = date ? custom : chosen;
+  const past = !!at && at.getTime() <= Date.now();
   const confirm = async () => {
-    if (!at) return;
-    if (at.getTime() <= Date.now()) { setError("Pick a time in the future."); return; }
+    if (!at || past) return;
     setBusy(true); setError(null);
     try { await onPick(at); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not set that time."); setBusy(false); }
@@ -45,11 +45,11 @@ export function WhenPicker({ kind, address, onPick, onCancel, now = new Date() }
         <label className={s.field}>Time<input type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
       </div>
       <p className={s.hint}>Times are in your time zone, {localZone()}.</p>
-      {error && <p className={s.error} role="alert">{error}</p>}
+      {(past || error) && <p className={s.error} role="alert">{past ? "Pick a time in the future." : error}</p>}
       <div className={s.actions}>
         <button type="button" className={s.ghost} onClick={onCancel}>Cancel</button>
-        <button type="button" className={s.primary} disabled={!at || busy} onClick={() => void confirm()}>
-          {at ? `${kind === "snooze" ? "Snooze until" : "Schedule for"} ${whenText(at)}` : kind === "snooze" ? "Snooze" : "Schedule"}
+        <button type="button" className={s.primary} disabled={!at || past || busy} onClick={() => void confirm()}>
+          {busy ? (kind === "snooze" ? "Snoozing…" : "Scheduling…") : at ? `${kind === "snooze" ? "Snooze until" : "Schedule for"} ${whenText(at)}` : kind === "snooze" ? "Snooze" : "Schedule"}
         </button>
       </div>
     </Dialog>

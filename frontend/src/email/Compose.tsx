@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, words, type Draft, type MailAccount, type Template } from "./api";
+import { Confirm } from "./Confirm";
 import { Dialog } from "./Dialog";
 import { TemplatePicker } from "./TemplatePicker";
 import { WhenPicker } from "./WhenPicker";
@@ -40,6 +41,9 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState(false);
   const [later, setLater] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const laterBtn = useRef<HTMLButtonElement>(null);
+  const tplBtn = useRef<HTMLButtonElement>(null);
   const [caret, setCaret] = useState<number | null>(null);
   const [pick, setPick] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -99,19 +103,22 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
     ), { account_id: v.account, thread_id: init.thread_id, to: v.to, subject: v.subject, text: v.body });
   };
   const discard = async () => {
-    const filled = draft.current || [to, cc, bcc, subject, body].some((v) => v.trim()) || files.length > 0;
-    if (filled && !window.confirm("Discard this draft?")) return;
+    setAsking(false);
     window.clearTimeout(timer.current);
     await chain.current.catch(() => {});  // a running save would otherwise create the draft after the delete
     if (draft.current) await api.deleteDraft(account, draft.current).catch(() => {});
     onClose();
+  };
+  const askDiscard = () => {
+    const filled = draft.current || [to, cc, bcc, subject, body].some((v) => v.trim()) || files.length > 0;
+    if (filled) setAsking(true); else void discard();
   };
   const insert = (t: Template, from?: number) => {
     const el = area.current;
     const at = el ? [from ?? el.selectionStart, el.selectionEnd] : [body.length, body.length];
     const next = body.slice(0, at[0]) + t.body + body.slice(at[1]);
     setBody(next); setInserted(t.name); setPicker(false); touch();
-    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at[0] + t.body.length, at[0] + t.body.length); });
+    window.setTimeout(() => { el?.focus(); el?.setSelectionRange(at[0] + t.body.length, at[0] + t.body.length); }, 0);
   };
   // the "/" menu: what was typed after the slash, and the templates it matches
   const typed = caret === null ? null : SLASH.exec(body.slice(0, caret));
@@ -145,10 +152,10 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
             {accounts.filter((a) => !a.missing.includes("mail.send")).map((a) => <option key={a.id} value={a.id}>{a.address}</option>)}
           </select>
         </label>
-        <label className={s.field}>To<input value={to} onChange={(e) => { setTo(e.target.value); touch(); }} data-first={init.mode === "new" ? "" : undefined} /></label>
-        <label className={s.field}>Cc<input value={cc} onChange={(e) => { setCc(e.target.value); touch(); }} /></label>
-        <label className={s.field}>Bcc<input value={bcc} onChange={(e) => { setBcc(e.target.value); touch(); }} /></label>
-        <label className={s.field}>Subject<input value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} /></label>
+        <label className={s.field}>To<input name="to" aria-label="To" value={to} onChange={(e) => { setTo(e.target.value); touch(); }} data-first={init.mode === "new" ? "" : undefined} /></label>
+        <label className={s.field}>Cc<input name="cc" aria-label="Cc" value={cc} onChange={(e) => { setCc(e.target.value); touch(); }} /></label>
+        <label className={s.field}>Bcc<input name="bcc" aria-label="Bcc" value={bcc} onChange={(e) => { setBcc(e.target.value); touch(); }} /></label>
+        <label className={s.field}>Subject<input name="subject" aria-label="Subject" value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} /></label>
         {init.note && <p className={s.dim} role="note">{init.note}</p>}
         <div className={s.writeBox}>
           <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" ? undefined : ""} value={body}
@@ -175,15 +182,16 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
       {error && <p className={s.error} role="alert">{error}</p>}
       <div className={s.actions}>
         <div className={s.left}>
-          <button type="button" className={s.ghost} aria-expanded={picker} onClick={() => setPicker(!picker)}>Templates</button>
-          {picker && <TemplatePicker templates={templates} onPick={insert} />}
+          <button type="button" ref={tplBtn} className={s.ghost} aria-expanded={picker} onClick={() => setPicker(!picker)}>Templates</button>
+          {picker && <TemplatePicker templates={templates} onPick={insert} onClose={() => { setPicker(false); tplBtn.current?.focus(); }} />}
           <label className={s.ghost}>Attach<input type="file" multiple hidden onChange={(e) => { setFiles([...files, ...Array.from(e.target.files ?? [])]); touch(); e.target.value = ""; }} /></label>
         </div>
-        <button type="button" className={s.ghost} disabled={busy} onClick={() => void discard()}>Discard</button>
-        <button type="button" className={s.ghost} disabled={busy} onClick={() => setLater(true)}>Send later</button>
+        <button type="button" className={s.ghost} disabled={busy} onClick={askDiscard}>Discard</button>
+        <button type="button" ref={laterBtn} className={s.ghost} disabled={busy} onClick={() => setLater(true)}>Send later</button>
         <button type="button" className={s.primary} disabled={busy} onClick={send}>{busy ? "Sending…" : "Send"}</button>
       </div>
-      {later && <WhenPicker kind="later" address={address} onCancel={() => setLater(false)} onPick={async (at) => {
+      {asking && <Confirm title="Discard this draft?" text="The text you wrote and its saved draft are deleted. This cannot be undone." action="Discard draft" onYes={() => void discard()} onNo={() => setAsking(false)} />}
+      {later && <WhenPicker kind="later" address={address} onCancel={() => { setLater(false); window.setTimeout(() => laterBtn.current?.focus(), 0); }} onPick={async (at) => {
         try { await api.schedule(account, await save(), at, localZone()); }
         catch (e) { throw new Error(words(e)); }
         onDone(`Scheduled for ${whenText(at)}`);

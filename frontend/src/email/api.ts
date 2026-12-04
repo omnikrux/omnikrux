@@ -6,7 +6,7 @@ export interface MailAccount {
   needs: string[]; missing: string[]; folders: MailFolder[]; status: AccountStatus;
 }
 export interface Conversation {
-  account_id: string; thread_id: string; message_ids: string[]; from_name: string; from_addr: string; to_name?: string; wake_at?: string | null; subject: string;
+  account_id: string; thread_id: string; message_ids: string[]; from_name: string; from_addr: string; to_name?: string; wake_at?: string | null; wake_jobs?: number[]; subject: string;
   sent_at: string; count: number; unread: boolean; flagged: boolean; has_attachment: boolean; invite: boolean;
   labels: string[]; back_from_snooze: boolean; back_at: string | null;
   sending?: boolean; // a mail on its way out, shown before the server has it
@@ -94,6 +94,7 @@ export const api = {
     form.set("account_id", d.account_id); form.set("mode", d.mode);
     if (d.reply_to) form.set("reply_to", d.reply_to);
     if (d.draft_id) form.set("draft_id", d.draft_id);
+    form.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);  // the quote shows the reader's own time
     for (const k of ["to", "cc", "bcc", "subject", "body"] as const) form.set(k, d[k]);
     for (const f of d.files) form.append("files", f);
     return call<{ account_id: string; draft_id: string; saved_at: string }>("POST", "/drafts", form);
@@ -111,7 +112,8 @@ export const api = {
   addTemplate: (t: Omit<Template, "id">) => call<unknown>("POST", "/templates", t),
   changeTemplate: (id: number, t: Omit<Template, "id">) => call<unknown>("PUT", `/templates/${id}`, t),
   removeTemplate: (id: number) => call<void>("DELETE", `/templates/${id}`),
-  snooze: (account_id: string, message_ids: string[], until: Date, tz: string) => call<{ snoozed: number }>("POST", "/snooze", { account_id, message_ids, until: until.toISOString(), tz }),
+  snooze: (account_id: string, message_ids: string[], until: Date, tz: string) => call<{ snoozed: number; jobs: number[] }>("POST", "/snooze", { account_id, message_ids, until: until.toISOString(), tz }),
+  unsnooze: (job: number) => call<void>("DELETE", `/snooze/${job}`),
   schedule: (account_id: string, draft_id: string, due: Date, tz: string) => call<{ id: number }>("POST", "/scheduled", { account_id, draft_id, due_at: due.toISOString(), tz }),
   scheduled: () => call<{ jobs: ScheduledJob[] }>("GET", "/scheduled"),
   sendNow: (id: number) => call<{ result: "sent" | "gone" | "running" }>("POST", `/scheduled/${id}/send-now`),

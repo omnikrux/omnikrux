@@ -16,6 +16,12 @@ export function updatedText(a: MailAccount, now: Date): string | null {
 }
 
 /** What is wrong with each account, above the list; an account that works says nothing. */
+/** How often /accounts is asked: fast only while an account is still on its first pass, else a slow fallback (every change refreshes it by hand). */
+export const ACCOUNTS_FAST_MS = 5000;
+export const ACCOUNTS_SLOW_MS = 120000;
+export const accountsEvery = (accounts?: MailAccount[]) =>
+  accounts?.some((a) => !isExpired(a) && !notGranted(a) && !a.status.updated_at && !a.status.problem) ? ACCOUNTS_FAST_MS : ACCOUNTS_SLOW_MS;
+
 export function AccountAlerts({ accounts, now, onTry, onSettings }: {
   accounts: MailAccount[]; now: Date; onTry(id: string): void; onSettings(): void;
 }) {

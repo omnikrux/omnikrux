@@ -367,9 +367,11 @@ describe("EmailApp", () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard: Quarterly numbers" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard mail" }));
     expect(await screen.findByText("Already sent or being sent")).toBeTruthy();
     fake.discardResult = "gone";
     fireEvent.click(screen.getByRole("button", { name: "Discard: Quarterly numbers" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard mail" }));
     expect(await screen.findByText("That mail is gone")).toBeTruthy();
     expect(screen.queryByText("Discarded")).toBeNull();
   });
@@ -504,7 +506,7 @@ describe("EmailApp", () => {
     let release = () => {};
     const fake = installFakeEmailApi();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const props = { accounts: [account()], account: account(), inTrash: false, onBack() {}, onAct() {}, onSnooze() {}, onReply() {}, onError() {} };
+    const props = { accounts: [account()], account: account(), inTrash: false, onBack() {}, onAct() {}, onSnooze() {}, onUnsnooze() {}, onReply() {}, onError() {} };
     const view = (ids: string[]) => <QueryClientProvider client={client}><ReadingPane {...props} conversation={conversation(1, { message_ids: ids })} /></QueryClientProvider>;
     const { rerender } = render(view(["m1"]));
     await screen.findByText("Hello there");
