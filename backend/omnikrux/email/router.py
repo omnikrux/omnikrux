@@ -733,7 +733,9 @@ async def delete_folder(account_id: str, folder_id: str, request: Request) -> di
     async def work(provider, rows):
         row = own_folder(rows, folder_id)
         trash = next((r for r in rows if r.role == "trash"), None)
-        cache.folder_deleted(account_id, folder_id)  # before the call: a sync in flight must not re-add it
+        cache.folder_deleted(
+            account_id, folder_id
+        )  # before the call: a sync in flight must not re-add it
         try:
             await provider.delete_folder(
                 Folder(row.folder_id, row.name, row.role, None),
