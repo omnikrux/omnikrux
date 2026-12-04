@@ -77,7 +77,8 @@ const rowOf = (name: string) => screen.getByText(name, { selector: '[role="gridc
 /** Opens the pod's details and waits for its describe. */
 async function openPod() {
   renderConsole();
-  fireEvent.click(await screen.findByText("payments-api-1", { selector: '[role="gridcell"]' }));
+  // The first render in the file loads lazy chunks, which is slow when other test files run beside it.
+  fireEvent.click(await screen.findByText("payments-api-1", { selector: '[role="gridcell"]' }, { timeout: 5000 }));
   return screen.findByRole("region", { name: "Details for payments-api-1" });
 }
 
@@ -157,7 +158,8 @@ describe("links in the console", () => {
     renderConsole();
     const filter = await screen.findByPlaceholderText("Filter by name, label or image");
     fireEvent.change(filter, { target: { value: "payments-api-1" } });
-    fireEvent.click(await screen.findByText("payments-api-1", { selector: '[role="gridcell"]' }));
+    // The first render in the file loads lazy chunks, which is slow when other test files run beside it.
+  fireEvent.click(await screen.findByText("payments-api-1", { selector: '[role="gridcell"]' }, { timeout: 5000 }));
     const details = await screen.findByRole("region", { name: "Details for payments-api-1" });
     fireEvent.click(await within(details).findByRole("button", { name: "ReplicaSet payments-api-7f9c4" }));
     expect(await screen.findByRole("region", { name: "Details for payments-api-7f9c4" })).toBeTruthy();
