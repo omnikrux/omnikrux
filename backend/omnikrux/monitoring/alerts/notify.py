@@ -129,6 +129,11 @@ class Notifier:
         # upgrade if that proves noisy.
         self._belled: set[str] = set()
 
+    def forget_belled(self, live: set[str]) -> None:
+        """Drop the bell memory of targets no longer checked (paused, deleted), so a rule that
+        fires again after being enabled again gets a new notice."""
+        self._belled &= live
+
     # -- the per-target lock -------------------------------------------------------------------
 
     @asynccontextmanager

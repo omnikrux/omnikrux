@@ -342,6 +342,9 @@ class AlertEngine:
         ]
         self._targets, self._rules = len(live), len({t.rule_id for t in live})
         self._counted_at = now
+        self._services.notifier.forget_belled(
+            {t.id for t in live}
+        )  # a paused or gone rule fires anew
         ids = {t.id for t in targets}
         self._seen &= ids
         for kept in (self._cant_check_at, self._hold):

@@ -424,6 +424,20 @@ async def test_firing_posts_one_bell_only_notice_per_episode(engine_env):
     assert len(hub.calls) == 2
 
 
+async def test_a_rule_paused_while_firing_posts_a_new_notice_when_it_fires_again(engine_env):
+    env = engine_env
+    env.services.hub = hub = FakeHub()
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    rule, _ = await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    assert len(hub.calls) == 1
+    await env.services.alerts.set_paused(rule.id, True)
+    await env.tick(T0 + 10 * MIN)  # not checked, and the bell memory is dropped
+    await env.services.alerts.set_paused(rule.id, False)
+    await env.tick(T0 + 20 * MIN)
+    assert len(hub.calls) == 2
+
+
 async def test_silenced_rule_posts_no_bell_notice(engine_env):
     env = engine_env
     env.services.hub = hub = FakeHub()
