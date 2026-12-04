@@ -1,4 +1,5 @@
 import type { CSSProperties, KeyboardEvent } from "react";
+import { KIND_NAMES, isFreezeWin } from "../api/kinds";
 import type { EventOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { clocksOf, onCallOnDay, placeEvent, type Placed, snapResize, snapStep, zonedParts } from "../time";
@@ -36,7 +37,7 @@ export const hhmm = (at: Date, zone: string) => {
 
 export const weekdayIndex = (day: string) => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
 
-export const isOverdue = (t: TaskOut, today: string) => t.column !== "done" && t.due_date !== null && t.due_date < today;
+export const isOverdue = (t: TaskOut, today: string) => !t.done && t.due_date !== null && t.due_date < today;
 
 /** Who is on call during a day, or null when the rota is hidden or nobody is. */
 export function onCallLine(d: ViewData, day: string): string | null {
@@ -56,7 +57,7 @@ function partsOf(key: object, e: EventOut, zone: string): Placed[] {
 }
 
 function windowParts(w: WindowOut, day: string, zone: string): Placed[] {
-  if (w.kind === "freeze") return w.start_date <= day && day <= w.end_date ? [{ day, top: 0, height: 0 }] : [];
+  if (isFreezeWin(w)) return w.start_date <= day && day <= w.end_date ? [{ day, top: 0, height: 0 }] : [];
   return partsOf(w, { start: w.starts_at, end: w.ends_at, all_day: false } as EventOut, zone).filter(p => p.day === day);
 }
 
@@ -74,7 +75,7 @@ export function dayItems(d: ViewData, day: string): DayItems {
   const q = d.query.trim().toLowerCase();
   const match = (title: string) => !q || title.toLowerCase().includes(q);
   out.tasks = d.tasks.filter(t => t.due_date === day && (t.checklist ? d.show.checklists : d.show.tasks) && match(t.title));
-  if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (w.kind === "freeze") out.freezes.push(w); else out.maint.push({ w, part }); }
+  if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (isFreezeWin(w)) out.freezes.push(w); else out.maint.push({ w, part }); }
   return out;
 }
 
@@ -118,11 +119,11 @@ export function EventChip({ d, e, timed, detail, keys, drag }: { d: ViewData; e:
 
 export function TaskChip({ d, t }: { d: ViewData; t: TaskOut }) {
   const late = isOverdue(t, d.today);
-  const due = late ? "Overdue" : t.due_date === d.today && t.column !== "done" ? "Today" : null;
-  const cls = [styles.item, styles.task, t.checklist ? styles.chk : "", late ? styles.taskLate : due ? styles.taskToday : "", t.column === "done" ? styles.taskDone : ""].join(" ");
+  const due = late ? "Overdue" : t.due_date === d.today && !t.done ? "Today" : null;
+  const cls = [styles.item, styles.task, t.checklist ? styles.chk : "", late ? styles.taskLate : due ? styles.taskToday : "", t.done ? styles.taskDone : ""].join(" ");
   return (
     <button type="button" className={cls} aria-label={`Task: ${t.title}${late ? " (overdue)" : ""}`} title={t.title} onClick={() => d.onTask(t)}>
-      <span className={`${styles.box} ${t.column === "done" ? styles.on : ""}`} aria-hidden="true" />
+      <span className={`${styles.box} ${t.done ? styles.on : ""}`} aria-hidden="true" />
       <span>{t.title}</span>
       {due && <span className={styles.due} aria-hidden="true">{due}</span>}
     </button>
@@ -130,8 +131,8 @@ export function TaskChip({ d, t }: { d: ViewData; t: TaskOut }) {
 }
 
 export function WindowChip({ d, w, at }: { d: ViewData; w: WindowOut; at?: number }) {
-  const label = `${at === undefined ? "" : `${clock(at)} `}${w.kind === "freeze" ? "Freeze" : "Maintenance"}: ${w.title}`;
-  const cls = `${styles.item} ${w.kind === "freeze" ? styles.freeze : styles.maint}`;
+  const label = `${at === undefined ? "" : `${clock(at)} `}${w.kind === "maintenance" ? "Maintenance" : KIND_NAMES[w.kind]}: ${w.title}`;
+  const cls = `${styles.item} ${isFreezeWin(w) ? styles.freeze : styles.maint}`;
   return d.onWindow ? <button type="button" className={cls} onClick={() => d.onWindow?.(w)}>{label}</button> : <span className={cls}>{label}</span>;
 }
 

@@ -116,7 +116,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                       onPointerDown={b.event ? e => down(e, b.event!, i, false) : undefined} onPointerMove={b.event ? move : undefined} onPointerUp={b.event ? up : undefined} onPointerCancel={b.event ? cancel : undefined}
                       onClickCapture={e => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); } }}>
                       {b.event ? <EventChip d={d} e={b.event} timed keys="grid" /> : <WindowChip d={d} w={b.w} at={b.part.top} />}
-                      {movable && endsHere && <div className={styles.handle} aria-hidden="true" onPointerDown={e => { e.stopPropagation(); down(e, b.event!, i, true); }} />}
+                      {movable && endsHere && <div className={styles.handle} aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event!, i, true); }} />}
                     </div>
                   );
                 })}

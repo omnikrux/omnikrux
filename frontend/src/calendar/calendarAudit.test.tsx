@@ -7,6 +7,7 @@ import type { EventOut } from "./api/types";
 import CalendarApp from "./CalendarApp";
 import EventPanel from "./events/EventPanel";
 import { placeEvent } from "./time";
+import { FOUR_COLUMNS } from "./testColumns";
 import { fromZoned, zonedParts } from "./time";
 
 vi.mock("./time", async importOriginal => {
@@ -36,6 +37,7 @@ function serve(events: object[], opts: { put?: () => Promise<Response>; calendar
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (url.startsWith("/api/calendar/events?")) { await hold; return answer({ calendars: opts.calendars ?? [cal()], events }); }
     if (url.startsWith("/api/calendar/events")) return method === "PUT" && opts.put ? opts.put() : answer(method === "PUT" ? events[0] : {});
+    if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
     if (url.startsWith("/api/calendar/windows") || url.startsWith("/api/calendar/oncall") || url.startsWith("/api/calendar/checklists")) return answer([]);
     if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });

@@ -2,6 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const typeDate = (el: HTMLElement, text: string) => { fireEvent.change(el, { target: { value: text } }); fireEvent.blur(el); };
+import { FOUR_COLUMNS } from "../testColumns";
 import CalendarApp from "../CalendarApp";
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -19,6 +22,7 @@ beforeEach(() => {
     calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = (v: unknown) => ({ ok: true, status: 200, json: async () => v, text: async () => "" }) as Response;
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events: [] });
+    if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
     if (url.startsWith("/api/calendar/windows")) return answer(windows);
     if (url.startsWith("/api/calendar/oncall")) return answer([{ id: "o_1", name: "Mira", starts_at: "2026-12-21T09:00:00Z", ends_at: "2026-12-28T09:00:00Z", added_at: "2026-12-01T00:00:00Z" }]);
@@ -44,7 +48,7 @@ describe("On call", () => {
     await user.click(screen.getByRole("button", { name: "Add shift" }));
     const drawer = within(screen.getByRole("dialog", { name: "Add shift" }));
     await user.type(drawer.getByLabelText("Names on call"), "Ola");
-    fireEvent.change(drawer.getByLabelText("Shift starts"), { target: { value: "2026-12-22T09:00" } });
+    typeDate(drawer.getByLabelText("Shift starts"), "2026-12-22T09:00");
     await user.click(drawer.getByRole("button", { name: /One day/ }));
     await user.click(drawer.getByRole("button", { name: "Add shift" }));
     await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === "/api/calendar/oncall")).toBe(true));
@@ -60,8 +64,8 @@ describe("On call", () => {
     await user.click(screen.getByRole("button", { name: "Add shift" }));
     const drawer = within(screen.getByRole("dialog", { name: "Add shift" }));
     await user.type(drawer.getByLabelText("Names on call"), "Ola");
-    fireEvent.change(drawer.getByLabelText("Shift starts"), { target: { value: "2026-12-22T09:00" } });
-    fireEvent.change(drawer.getByLabelText("Shift ends"), { target: { value: "2026-12-21T09:00" } });
+    typeDate(drawer.getByLabelText("Shift starts"), "2026-12-22T09:00");
+    typeDate(drawer.getByLabelText("Shift ends"), "2026-12-21T09:00");
     await user.click(drawer.getByRole("button", { name: "Add shift" }));
     expect(await screen.findByText(/end must be after the start/)).toBeTruthy();
     expect(calls.some(c => c.method === "POST")).toBe(false);
@@ -79,15 +83,24 @@ describe("On call", () => {
   });
 
   it("marks the freeze week on the rota", async () => {
-    windows = [{ id: "f1", kind: "freeze", title: "Year end", notes: "", start_date: "2026-12-21", end_date: "2027-01-03", applies_to: null, exceptions: null }];
+    windows = [{ id: "f1", kind: "code_freeze", title: "Year end", notes: "", start_date: "2026-12-21", end_date: "2027-01-03", applies_to: null, exceptions: null }];
     await open();
     expect(await screen.findByText("Freeze")).toBeTruthy();
     expect(screen.getByText("On call now")).toBeTruthy();
   });
 
   it("draws a freeze as a band on each day of the week", async () => {
-    windows = [{ id: "f1", kind: "freeze", title: "Year end", notes: "", start_date: "2026-12-21", end_date: "2027-01-03", applies_to: null, exceptions: null }];
+    windows = [{ id: "f1", kind: "code_freeze", title: "Year end", notes: "", start_date: "2026-12-21", end_date: "2027-01-03", applies_to: null, exceptions: null }];
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CalendarApp onOpenSettings={vi.fn()} /></QueryClientProvider>);
-    expect((await screen.findAllByRole("button", { name: "Freeze: Year end" })).length).toBe(7);
+    expect((await screen.findAllByRole("button", { name: "Code freeze: Year end" })).length).toBe(7);
+  });
+
+  it("adds a maintenance freeze with its own name and a whole-day range", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New maintenance freeze" }));
+    const panel = within(await screen.findByRole("dialog", { name: /New maintenance freeze/ }));
+    expect(panel.getByText(/No planned maintenance while this is on/)).toBeTruthy();
+    expect(panel.getByLabelText("First day")).toBeTruthy();
+    expect(panel.getByLabelText("Last day")).toBeTruthy();
   });
 });

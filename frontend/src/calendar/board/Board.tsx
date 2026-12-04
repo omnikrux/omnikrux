@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { failure } from "../../api/http";
 import { moveTask } from "../api/client";
-import { useOlderDone } from "../api/hooks";
+import { useColumns, useOlderDone } from "../api/hooks";
 import type { Column, TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import ColumnsEdit from "./ColumnsEdit";
 
-export const COLUMNS: [Column, string][] = [["todo", "To do"], ["doing", "Doing"], ["waiting", "Waiting"], ["done", "Done"]];
-const name = (c: Column) => COLUMNS.find(([k]) => k === c)![1];
 const dueText = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 interface Props { tasks: TaskOut[]; today: string; shifted?: boolean; onOpen(t: TaskOut): void; onNew(column?: Column): void; onMoved(): void }
@@ -15,6 +14,11 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
   const [toast, setToast] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [over, setOver] = useState<Column | null>(null);
+  const [editing, setEditing] = useState(false);
+  const cols = useColumns();
+  const COLUMNS: [Column, string][] = (cols.data ?? []).map(c => [c.key, c.name]);
+  const name = (c: Column) => COLUMNS.find(([k]) => k === c)?.[1] ?? c;
+  const lastKey = COLUMNS.at(-1)?.[0];
   const [label, setLabel] = useState<string | null>(null);
   // The board keeps open tasks and done ones of the last 30 days; older done ones come only when asked for.
   const [older, setOlder] = useState(false);
@@ -61,10 +65,13 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
             {labels.map(l => <button key={l} type="button" className={styles.chip} aria-pressed={active === l} onClick={() => setLabel(active === l ? null : l)}>{l}</button>)}
           </div>
         )}
-        <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.push}`} onClick={() => onNew()}>New task</button>
+        {!editing && <button type="button" className={`${styles.btn} ${styles.push}`} disabled={!cols.data} onClick={() => setEditing(true)}>Edit workflow</button>}
+        {!editing && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => onNew()}>New task</button>}
       </div>
       {(problem || olderTasks.isError) && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{problem ?? failure(olderTasks.error)}</p>}
-      <div className={styles.board} style={shifted ? { paddingRight: 500 } : undefined}>
+      {cols.isError && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{failure(cols.error)}</p>}
+      {editing && cols.data ? <ColumnsEdit columns={cols.data} tasks={tasks} onClose={() => setEditing(false)} /> : (
+      <div className={styles.board} style={{ gridTemplateColumns: `repeat(${Math.max(1, COLUMNS.length)}, minmax(200px, 1fr))`, ...(shifted ? { paddingRight: 500 } : {}) }}>
         {COLUMNS.map(([key, title], index) => {
           const cards = shown.filter(t => t.column === key).sort((a, b) => a.position - b.position);
           return (
@@ -73,16 +80,15 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
               onDrop={e => { e.preventDefault(); setOver(null); if (dragged.current) void move(dragged.current, key); dragged.current = null; }}>
               <header className={styles.bh}>
                 <span>{title}</span> <span className="count">{cards.length}</span>
-                {key === "doing" && <span className="okx-badge">Limit 3</span>}
               </header>
               <div className={styles.bcards}>
                 {cards.length === 0 && <span className={styles.hint} style={{ padding: "0 6px" }}>Nothing here.</span>}
                 {cards.map(t => {
-                  const late = t.column !== "done" && t.due_date !== null && t.due_date < today;
-                  const dueToday = t.column !== "done" && t.due_date === today;
+                  const late = !t.done && t.due_date !== null && t.due_date < today;
+                  const dueToday = !t.done && t.due_date === today;
                   const done = t.steps.filter(s => s.done).length;
                   return (
-                    <article key={t.id} data-task={t.id} className={`${styles.card} ${t.column === "done" ? styles.cardDone : ""}`} draggable onDragStart={() => { dragged.current = t; }} onDragEnd={() => { dragged.current = null; setOver(null); }}>
+                    <article key={t.id} data-task={t.id} className={`${styles.card} ${t.done ? styles.cardDone : ""}`} draggable onDragStart={() => { dragged.current = t; }} onDragEnd={() => { dragged.current = null; setOver(null); }}>
                       <div className={styles.cardTitle}>
                         <button type="button" data-open className={styles.link} onClick={() => onOpen(t)}>{t.title}</button>
                         <div className={styles.cardMoves}>
@@ -108,7 +114,7 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
                   );
                 })}
               </div>
-              {key === "done" && (older
+              {key === lastKey && (older
                 ? olderTasks.isPending ? <span className={styles.hint} style={{ padding: "0 6px" }}>Loading older tasks...</span>
                   : olderTasks.data?.tasks.length === 0 ? <span className={styles.hint} style={{ padding: "0 6px" }}>No older done tasks.</span> : null
                 : <button type="button" className={styles.addt} onClick={() => setOlder(true)}>Show older</button>)}
@@ -117,6 +123,7 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
           );
         })}
       </div>
+      )}
       {/* Always in the page, so a screen reader announces the text when it changes. */}
       <div role="status" className={toast ? styles.notice : undefined}>{toast}</div>
     </div>

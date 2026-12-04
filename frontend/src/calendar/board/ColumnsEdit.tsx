@@ -1,0 +1,118 @@
+import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { failure } from "../../api/http";
+import { saveColumns } from "../api/client";
+import type { BoardColumn, TaskOut } from "../api/types";
+import styles from "../Calendar.module.css";
+import w from "./Workflow.module.css";
+
+interface Draft { id: string; key: string | null; name: string }
+interface Props { columns: BoardColumn[]; tasks: TaskOut[]; onClose(): void }
+let counter = 0;
+
+/** The board's columns as editable ones: rename, reorder (drag, or the arrow keys on the grip), add, remove. */
+export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
+  const client = useQueryClient();
+  const [draft, setDraft] = useState<Draft[]>(() => columns.map(c => ({ id: c.key, key: c.key, name: c.name })));
+  const [move, setMove] = useState<Record<string, string>>({});
+  const [asking, setAsking] = useState<string | null>(null); // the draft id being removed, waiting for where its tasks go
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const dragged = useRef<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const last = columns[columns.length - 1]?.key;
+  const count = (key: string | null) => (key ? tasks.filter(t => t.column === key).length : 0);
+  const nameOf = (key: string) => columns.find(c => c.key === key)?.name ?? key;
+
+  const focus = (id: string, what: "grip" | "name") => requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-col="${id}"] [data-${what}]`)?.focus());
+  const shift = (id: string, by: number) => setDraft(d => {
+    const i = d.findIndex(c => c.id === id), j = i + by;
+    if (i < 0 || j < 0 || j >= d.length) return d;
+    const next = [...d];
+    [next[i], next[j]] = [next[j], next[i]];
+    setSaid(`${next[j].name || "Column"} is now ${j + 1} of ${d.length}`);
+    return next;
+  });
+  const rename = (id: string, name: string) => setDraft(d => d.map(c => (c.id === id ? { ...c, name } : c)));
+  const add = () => { const id = `new-${++counter}`; setDraft(d => [...d, { id, key: null, name: "" }]); focus(id, "name"); };
+  const remove = (c: Draft) => {
+    if (draft.length < 2) return;
+    // Only a column that exists can hold tasks. The last one may hold older done tasks the board does not show, so it always asks.
+    if (c.key && (count(c.key) > 0 || c.key === last)) { setAsking(c.id); return; }
+    drop(c, "");
+  };
+  const drop = (c: Draft, target: string) => {
+    setDraft(d => d.filter(x => x.id !== c.id));
+    if (c.key) setMove(m => ({ ...m, [c.key as string]: target }));
+    setAsking(null);
+    setSaid(`${c.name || "Column"} removed`);
+  };
+
+  const names = draft.map(c => c.name.trim());
+  const problem = names.some(n => !n) ? "Every column needs a name." : new Set(names.map(n => n.toLowerCase())).size !== names.length ? "Every column needs its own name." : null;
+  async function save() {
+    if (problem) return setError(problem);
+    setBusy(true);
+    setError(null);
+    // A removed column with nothing in it needs no target; the others were asked.
+    const keep = new Set(draft.map(c => c.key));
+    const fallback = draft.find(c => c.key)?.key ?? "";
+    const moves: Record<string, string> = {};
+    for (const c of columns) if (!keep.has(c.key)) moves[c.key] = keep.has(move[c.key]) ? move[c.key] : fallback;
+    try {
+      await saveColumns({ columns: draft.map((c, i) => ({ key: c.key, name: names[i] })), move: moves });
+      await client.invalidateQueries({ queryKey: ["calendar"] });
+      onClose();
+    } catch (err) { setError(failure(err)); setBusy(false); }
+  }
+
+  const remaining = (c: Draft) => draft.filter(x => x.key && x.id !== c.id);
+
+  return (
+    <div className={w.edit} ref={root}>
+      <div className={w.cols} style={{ gridTemplateColumns: `repeat(${draft.length}, minmax(190px, 1fr))` }}>
+        {draft.map((c, i) => (
+          <section key={c.id} data-col={c.id} className={w.col} aria-label={c.name || "New column"}
+            onDragOver={e => { if (dragged.current) e.preventDefault(); }}
+            onDrop={e => { e.preventDefault(); const from = dragged.current; dragged.current = null; if (!from || from === c.id) return; setDraft(d => { const a = d.findIndex(x => x.id === from), b = d.findIndex(x => x.id === c.id); const next = [...d]; next.splice(b, 0, next.splice(a, 1)[0]); return next; }); }}>
+            <header className={w.head}>
+              <button type="button" data-grip className={w.grip} draggable aria-label={`Move ${c.name || "new column"}, column ${i + 1} of ${draft.length}. Arrow keys move it.`}
+                onDragStart={() => { dragged.current = c.id; }} onDragEnd={() => { dragged.current = null; }}
+                onKeyDown={e => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); shift(c.id, -1); focus(c.id, "grip"); }
+                  else if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); shift(c.id, 1); focus(c.id, "grip"); }
+                }}>
+                <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true">{[3, 8, 13].flatMap(y => [2.5, 7.5].map(x => <circle key={`${x}${y}`} cx={x} cy={y} r="1.3" fill="currentColor" />))}</svg>
+              </button>
+              <input data-name className={w.name} aria-label={`Name of column ${i + 1}`} maxLength={40} value={c.name} placeholder="Column name" onChange={e => rename(c.id, e.target.value)} />
+              <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${c.name || "new column"}`} disabled={draft.length < 2} onClick={() => remove(c)}>×</button>
+            </header>
+            {i === draft.length - 1 && <p className={w.note}>Tasks here count as done.</p>}
+            {c.key && count(c.key) > 0 && <p className={w.note}>{count(c.key)} {count(c.key) === 1 ? "task" : "tasks"}</p>}
+            {asking === c.id && c.key && (
+              <div className={w.ask} role="group" aria-label={`Where do the tasks of ${c.name || "this column"} go?`}>
+                <label htmlFor={`mv-${c.id}`}>{count(c.key) > 0 ? `Its ${count(c.key)} ${count(c.key) === 1 ? "task goes" : "tasks go"} to` : "Any older tasks go to"}</label>
+                <select id={`mv-${c.id}`} defaultValue={remaining(c)[Math.max(0, i - 1)]?.key ?? remaining(c)[0]?.key ?? ""} data-target>
+                  {remaining(c).map(x => <option key={x.id} value={x.key as string}>{nameOf(x.key as string)}</option>)}
+                </select>
+                <div className={w.askBtns}>
+                  <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => drop(c, (root.current?.querySelector<HTMLSelectElement>(`#mv-${c.id}`)?.value) ?? "")}>Remove column</button>
+                  <button type="button" className={styles.btn} onClick={() => setAsking(null)}>Keep it</button>
+                </div>
+              </div>
+            )}
+          </section>
+        ))}
+      </div>
+      <div className={w.bar}>
+        <button type="button" className={styles.btn} onClick={add} disabled={draft.length >= 12}>+ Add column</button>
+        {(error ?? problem) && <p role="alert" className={styles.err}>{error ?? problem}</p>}
+        <span className={w.spacer} />
+        <button type="button" className={styles.btn} onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void save()} disabled={busy || !!problem}>Save workflow</button>
+      </div>
+      <div role="status" className={w.sr}>{said}</div>
+    </div>
+  );
+}

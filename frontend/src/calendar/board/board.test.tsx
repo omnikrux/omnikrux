@@ -4,17 +4,20 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserZone } from "../api/hooks";
 import CalendarApp from "../CalendarApp";
+import { label, readValue } from "../picker/when";
+import { FOUR_COLUMNS } from "../testColumns";
 import { addDays, dayOf } from "../time";
 
 const zone = browserZone();
 const today = dayOf(new Date(), zone);
 const mk = (id: string, title: string, column: string, due: string | null = null) => ({
-  id, title, column, position: 1, due_date: due, label: null, notes: "", steps: [], checklist: null, reminder: null,
+  id, title, column, position: 1, due_date: due, label: null, notes: "", steps: [], checklist: null, reminder: null, done: column === "done",
 });
 const channels = { channels: [{ id: "ch_omnikrux", kind: "omnikrux", name: "OmniKrux", is_default: false }, { id: "ch_default", kind: "slack", name: "Ops alerts", is_default: true }, { id: "ch_slack", kind: "slack", name: "Slack", is_default: false }], default_id: "ch_default" };
 
 let calls: { url: string; method: string; body?: any }[];
 let tasks: object[];
+let cols: { key: string; name: string }[] = FOUR_COLUMNS;
 function serve() {
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -23,6 +26,8 @@ function serve() {
     const answer = (value: unknown) => ({ ok: true, status: 200, json: async () => value, text: async () => "" }) as Response;
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events: [] });
     if (url.includes("/move")) return answer({});
+    if (url === "/api/calendar/columns") return answer(cols);
+    if (url === "/api/calendar/columns" && method === "PUT") return answer([]);
     if (url.startsWith("/api/calendar/tasks") && method === "GET") return answer({ tasks, labels: [] });
     if (url.startsWith("/api/calendar/tasks")) return answer(mk("t9", "New one", "todo", today));
     if (url.startsWith("/api/calendar/reminders")) return answer(null);
@@ -40,7 +45,7 @@ async function board() {
   return onOpenSettings;
 }
 
-beforeEach(() => { localStorage.clear(); tasks = [mk("t1", "Cert renewal: api.example.com", "doing"), mk("t2", "Plain", "todo")]; serve(); });
+beforeEach(() => { cols = FOUR_COLUMNS; localStorage.clear(); tasks = [mk("t1", "Cert renewal: api.example.com", "doing"), mk("t2", "Plain", "todo")]; serve(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.location.hash = ""; });
 
 describe("Board", () => {
@@ -73,7 +78,9 @@ describe("Board", () => {
     await userEvent.click(await screen.findByRole("button", { name: "New task" }));
     const panel = await screen.findByRole("dialog", { name: "New task" });
     await userEvent.type(within(panel).getByLabelText("Title"), "New one");
-    fireEvent.change(within(panel).getByLabelText("Due date"), { target: { value: addDays(today, 3) } });
+    const dueBox = within(panel).getByLabelText("Due date");
+    fireEvent.change(dueBox, { target: { value: addDays(today, 3) } });
+    fireEvent.blur(dueBox);
     await userEvent.selectOptions(within(panel).getByLabelText("When"), "hour_before");
     await userEvent.click(within(panel).getByRole("checkbox", { name: "Slack" }));
     await userEvent.click(within(panel).getByRole("button", { name: "Save task" }));
@@ -86,14 +93,16 @@ describe("Board", () => {
   it("starts a new task due today with no reminder", async () => {
     await board();
     await userEvent.click(await screen.findByRole("button", { name: "New task" }));
-    expect((await screen.findByLabelText("Due date") as HTMLInputElement).value).toBe(today);
+    expect((await screen.findByLabelText("Due date") as HTMLInputElement).value).toBe(label(readValue(today)!, "date"));
     expect((screen.getByLabelText("When") as HTMLSelectElement).value).toBe("");
   });
 
   it("needs a due date for relative reminders", async () => {
     await board();
     await userEvent.click(await screen.findByRole("button", { name: "New task" }));
-    await userEvent.clear(await screen.findByLabelText("Due date"));
+    const dueBox = await screen.findByLabelText("Due date");
+    await userEvent.clear(dueBox);
+    fireEvent.blur(dueBox);
     const when = await screen.findByLabelText("When");
     const enabled = within(when).getAllByRole("option").filter(o => !(o as HTMLOptionElement).disabled).map(o => o.textContent);
     expect(enabled).toEqual(["Pick a date and time", "No reminder"]);
@@ -156,5 +165,66 @@ describe("Task panel", () => {
     await board();
     await userEvent.click(await screen.findByRole("button", { name: "Shipped" }));
     expect(await screen.findByText("Done tasks have no reminder.")).toBeTruthy();
+  });
+});
+
+describe("Workflow editing", () => {
+  const saved = () => calls.find(c => c.method === "PUT" && c.url === "/api/calendar/columns")?.body;
+  async function edit() {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Edit workflow" }));
+  }
+
+  it("renames, adds before Done and removes Waiting, asking where its tasks go", async () => {
+    tasks = [mk("t1", "On hold", "waiting"), mk("t2", "Plain", "todo")];
+    await edit();
+    const doing = screen.getByLabelText("Name of column 2");
+    await userEvent.clear(doing);
+    await userEvent.type(doing, "In progress");
+    await userEvent.click(screen.getByRole("button", { name: "Remove Waiting" }));
+    // Waiting has a task: it asks, inside the column, where the task goes.
+    const ask = within(screen.getByRole("group", { name: /Where do the tasks of Waiting go/ }));
+    await userEvent.selectOptions(ask.getByLabelText(/Its 1 task goes to/), "doing");
+    await userEvent.click(ask.getByRole("button", { name: "Remove column" }));
+    await userEvent.click(screen.getByRole("button", { name: "+ Add column" }));
+    const fresh = screen.getByLabelText("Name of column 4");
+    await userEvent.type(fresh, "Review");
+    // Review sits last, so move it before Done with the keyboard.
+    screen.getByRole("button", { name: /Move Review/ }).focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await userEvent.click(screen.getByRole("button", { name: "Save workflow" }));
+    await waitFor(() => expect(saved()).toEqual({
+      columns: [{ key: "todo", name: "To do" }, { key: "doing", name: "In progress" }, { key: null, name: "Review" }, { key: "done", name: "Done" }],
+      move: { waiting: "doing" },
+    }));
+  });
+
+  it("removes an empty column without asking, and keeps at least one", async () => {
+    tasks = [];
+    await edit();
+    await userEvent.click(screen.getByRole("button", { name: "Remove Waiting" }));
+    expect(screen.queryByRole("group", { name: /Where do the tasks/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Remove Doing" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove To do" }));
+    expect((screen.getByRole("button", { name: "Remove Done" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("refuses an empty or repeated name and Cancel leaves the board alone", async () => {
+    await edit();
+    await userEvent.clear(screen.getByLabelText("Name of column 1"));
+    expect(screen.getByRole("alert").textContent).toMatch(/needs a name/);
+    expect((screen.getByRole("button", { name: "Save workflow" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(saved()).toBeUndefined();
+    expect(screen.getByRole("region", { name: "To do" })).toBeTruthy();
+  });
+
+  it("counts the last column as done", async () => {
+    tasks = [mk("t1", "Shipped", "review"), mk("t2", "Open", "todo", addDays(today, -2))];
+    tasks[0] = { ...tasks[0], done: true };
+    cols = [{ key: "todo", name: "To do" }, { key: "review", name: "Review" }];
+    await board();
+    expect(await screen.findByText("1 overdue")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show older" })).toBeTruthy();
   });
 });
