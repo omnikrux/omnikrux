@@ -56,9 +56,11 @@ export interface DryRunLineProps {
   onResult?(out: DryRunOut | null): void;
   /** Show the calmer-threshold advice here (default); the Alert tab shows it in its bar instead. */
   advice?: boolean;
+  /** Say nothing of a query the tool can't read: the form's chart says it, and Save refuses it. */
+  hideUnreadable?: boolean;
 }
 
-export function DryRunLine({ body, onAdvice, onResult, advice = true }: DryRunLineProps) {
+export function DryRunLine({ body, onAdvice, onResult, advice = true, hideUnreadable = false }: DryRunLineProps) {
   const state = useRuleDryRun(body);
   const out = state.kind === "done" ? state.out : null;
   const told = useRef<DryRunOut | null | undefined>(undefined);
@@ -71,6 +73,8 @@ export function DryRunLine({ body, onAdvice, onResult, advice = true }: DryRunLi
   }, [out]);
 
   if (body === null || state.kind === "idle") return null;
+  // The chart under it says a query the tool can't read once, and Save puts it on the field.
+  if (state.kind === "failed" && state.error.code === "bad_query" && hideUnreadable) return null;
   let words: string;
   let tone: "warn" | undefined;
   if (state.kind === "checking") words = CHECKING;

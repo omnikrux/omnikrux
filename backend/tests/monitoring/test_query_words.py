@@ -17,6 +17,9 @@ def test_promql_parse_errors_read_plainly():
     )
     assert prom('unknown function with name "rat"').endswith("there is no function named rat.")
     assert prom('unexpected identifier "foo"').endswith('"foo" isn\'t expected there.')
+    assert prom(
+        'expected type range vector in call to function "rate", got instant vector'
+    ).endswith("rate needs a range, like rate(up[5m]).")
     assert prom("something new here").endswith("column 32: something new here.")
 
 

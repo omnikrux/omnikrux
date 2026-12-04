@@ -15,6 +15,7 @@ TOOL_SAID = "{plain} Loki said: {raw}."
 _PROMQL = re.compile(r"(\d+):(\d+): parse error: (.+)", re.DOTALL)
 _LOGQL = re.compile(r"parse error at line (\d+), col (\d+): syntax error: (.+)", re.DOTALL)
 _UNKNOWN_FUNCTION = re.compile(r'unknown function with name "([^"]*)"')
+_NEEDS_RANGE = re.compile(r'expected type range vector in call to function "([^"]*)"')
 _UNEXPECTED = re.compile(r'unexpected identifier "([^"]*)"', re.IGNORECASE)
 _RANGE = re.compile(
     r"the query time range exceeds the limit \(query length: [^,]*, limit: ([^)]+)\)"
@@ -55,6 +56,9 @@ def _plain(what: str) -> str:
         return f"there is no function named {m.group(1)}"
     if (m := _UNEXPECTED.fullmatch(what)) is not None:
         return f'"{m.group(1)}" isn\'t expected there'
+    if (m := _NEEDS_RANGE.search(what)) is not None:
+        fn = m.group(1)
+        return f"{fn} needs a range, like {fn}(up[5m])"
     if what.startswith("unexpected $end, expecting }"):
         return "the selector isn't closed with }"
     return what
