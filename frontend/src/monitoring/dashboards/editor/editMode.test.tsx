@@ -217,6 +217,14 @@ describe("Edit mode", () => {
     expect(event.defaultPrevented).toBe(false);
   });
 
+  it("the auto-refresh chosen while editing is saved with the dashboard", async () => {
+    const { user, api } = await editing();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Auto-refresh" }), "30s");
+    await user.keyboard("{Control>}s{/Control}");
+    await screen.findByRole("button", { name: "Edit" });
+    expect((puts(api)[0].body as { spec: DashboardSpec }).spec.refresh).toBe("30s");
+  });
+
   it("Discard asks first when there are changes", async () => {
     const { user } = await editing();
     // Without changes it just leaves edit mode.
