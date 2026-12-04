@@ -650,7 +650,7 @@ def clean_name(name: str) -> str:
     name = name.strip()
     if not name or len(name) > 100 or "/" in name or "\\" in name or not name.isprintable():
         raise fail(
-            422, "bad_folder_name", "Give the folder a name without slashes, up to 100 letters."
+            422, "bad_folder_name", "Give the folder a name without slashes, up to 100 characters."
         )
     return name
 
@@ -705,6 +705,7 @@ async def create_folder(body: FolderIn, request: Request) -> dict:
     async def work(provider, rows):
         free_name(rows, name)
         made = await provider.create_folder(name)
+        cache.folder_made(body.account_id, made)
         return {"folder_id": made.folder_id, "name": made.name}
 
     return await change_folders(request, body.account_id, "mail_folder_add", work)
@@ -718,6 +719,7 @@ async def rename_folder(account_id: str, folder_id: str, body: FolderIn, request
         row = own_folder(rows, folder_id)
         free_name(rows, name, folder_id)
         made = await provider.rename_folder(Folder(row.folder_id, row.name, row.role, None), name)
+        cache.folder_gone(account_id, folder_id)
         return {"folder_id": made.folder_id, "name": made.name}
 
     return await change_folders(request, account_id, "mail_folder_change", work)
@@ -732,6 +734,7 @@ async def delete_folder(account_id: str, folder_id: str, request: Request) -> di
             Folder(row.folder_id, row.name, row.role, None),
             trash and Folder(trash.folder_id, trash.name, trash.role, None),
         )
+        cache.folder_gone(account_id, folder_id)
         return {"done": True}
 
     result = await change_folders(request, account_id, "mail_folder_remove", work)

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, words, type MailFolder } from "./api";
+import { api, EmailError, words, type MailFolder } from "./api";
 import { Dialog } from "./Dialog";
 import s from "./EmailApp.module.css";
 
@@ -7,20 +7,31 @@ export type FolderJob =
   | { kind: "new"; account: string }
   | { kind: "rename" | "delete"; account: string; folder: MailFolder };
 
-/** New folder, rename and delete in one box. `done(oldId, newId)`: newId is null after a delete. */
-export function FolderDialog({ job, onClose, done }: { job: FolderJob; onClose(): void; done(oldId: string | null, newId: string | null): void }) {
+/** New folder, rename and delete in one box. `done(oldId, newId, toast)`: newId is null after a delete. */
+const NAME_RULE = "Use up to 100 characters, with no slashes.";
+const nameProblem = (name: string) => (name.length > 100 || /[\/]/.test(name) ? NAME_RULE : null);
+
+export function FolderDialog({ job, onClose, done }: { job: FolderJob; onClose(): void; done(oldId: string | null, newId: string | null, message?: string): void }) {
   const [name, setName] = useState(job.kind === "rename" ? job.folder.name : "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const trimmed = name.trim();
+  const problem = nameProblem(trimmed);
+  const unchanged = job.kind === "rename" && trimmed === job.folder.name;
   const submit = async () => {
     if (busy) return;
     setBusy(true); setError(null);
     try {
-      if (job.kind === "new") { const made = await api.createFolder(job.account, name); done(null, made.folder_id); }
-      else if (job.kind === "rename") { const made = await api.renameFolder(job.account, job.folder.folder_id, name); done(job.folder.folder_id, made.folder_id); }
-      else { await api.deleteFolder(job.account, job.folder.folder_id); done(job.folder.folder_id, null); }
+      if (job.kind === "new") { const made = await api.createFolder(job.account, name); done(null, made.folder_id, "Folder created"); }
+      else if (job.kind === "rename") { const made = await api.renameFolder(job.account, job.folder.folder_id, name); done(job.folder.folder_id, made.folder_id, `Renamed to ${made.name}`); }
+      else { await api.deleteFolder(job.account, job.folder.folder_id); done(job.folder.folder_id, null, `Deleted ${job.folder.name}`); }
       onClose();
-    } catch (e) { setError(words(e)); setBusy(false); }
+    } catch (e) {
+      // the folder is gone on the server: say so and bring the list up to date
+      if (e instanceof EmailError && e.status === 404 && job.kind !== "new") { setError("This folder no longer exists, refresh the list."); done(null, null); }
+      else setError(words(e));
+      setBusy(false);
+    }
   };
   if (job.kind === "delete") {
     const n = job.folder.total ?? 0;
@@ -31,7 +42,7 @@ export function FolderDialog({ job, onClose, done }: { job: FolderJob; onClose()
         {error && <p className={s.error} role="alert">{error}</p>}
         <div className={s.actions}>
           <button type="button" className={s.ghost} data-first onClick={onClose}>Cancel</button>
-          <button type="button" className={s.primary} disabled={busy} onClick={() => void submit()}>Delete folder</button>
+          <button type="button" className={s.danger} disabled={busy} onClick={() => void submit()}>{busy ? "Deleting…" : "Delete folder"}</button>
         </div>
       </Dialog>
     );
@@ -41,12 +52,12 @@ export function FolderDialog({ job, onClose, done }: { job: FolderJob; onClose()
       <form className={s.form} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <h2 className={s.dialogTitle}>{job.kind === "new" ? "New folder" : "Rename folder"}</h2>
         <label className={s.field}>Folder name
-          <input data-first value={name} maxLength={100} onChange={(e) => setName(e.target.value)} aria-invalid={error ? true : undefined} />
+          <input data-first value={name} onFocus={(e) => { if (job.kind === "rename") e.currentTarget.select(); }} onChange={(e) => { setName(e.target.value); setError(null); }} aria-invalid={error || problem ? true : undefined} aria-describedby="folder-name-error" />
         </label>
-        {error && <p className={s.error} role="alert">{error}</p>}
+        <p id="folder-name-error" className={s.error} role="alert" style={{ minHeight: "1.45em" }}>{problem ?? error}</p>
         <div className={s.actions}>
           <button type="button" className={s.ghost} onClick={onClose}>Cancel</button>
-          <button type="submit" className={s.primary} disabled={busy || !name.trim()}>{job.kind === "new" ? "Create folder" : "Rename folder"}</button>
+          <button type="submit" className={s.primary} disabled={busy || !trimmed || !!problem || unchanged}>{job.kind === "new" ? "Create folder" : "Rename folder"}</button>
         </div>
       </form>
     </Dialog>

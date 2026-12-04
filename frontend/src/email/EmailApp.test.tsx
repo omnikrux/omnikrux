@@ -562,5 +562,59 @@ describe("EmailApp", () => {
       fireEvent.click(screen.getByRole("button", { name: "Delete folder" }));
       await waitFor(() => expect(fake.calls.some((c) => c.method === "DELETE" && c.path === "/folders/acc_1/f-proj")).toBe(true));
     });
+
+    it("system folders come first in a fixed order, then user folders A to Z under Folders, with New folder as a plus", async () => {
+      const f = (folder_id: string, name: string, role: string) => ({ folder_id, name, role, parent: null, unread: 0 });
+      installFakeEmailApi({ accounts: [account({ folders: [f("i", "Inbox", "inbox"), f("t", "Trash", "trash"), f("z", "zeta", "other"), f("b", "Bulk", "junk"), f("a", "Alpha", "other"), f("s", "Sent", "sent"), f("r", "Archive", "archive")] })] });
+      show();
+      await nav().findByRole("button", { name: "Alpha" });
+      const names = [...document.querySelectorAll('nav[aria-label="Folders"] > div button[aria-current], nav[aria-label="Folders"] > div h3, nav[aria-label="Folders"] > div [class*="folderRow"] > button:first-child')].map((e) => e.textContent);
+      expect(names.filter((n) => n && !n.includes("@") && n !== "+")).toEqual(["Archive", "Sent", "Bulk", "Trash", "Folders", "Alpha", "zeta"]);
+      expect(nav().getByRole("button", { name: "New folder" }).textContent).toBe("+");
+    });
+
+    it("the list header counts the unread of the folder that is open, and nothing in Flagged", async () => {
+      const proj = { folder_id: "f-proj", name: "Projects", role: "other", parent: null, unread: 7 };
+      installFakeEmailApi({ accounts: [account({ folders: [...account().folders, proj] })] });
+      show();
+      fireEvent.click(await nav().findByRole("button", { name: /^Projects/ }));
+      expect(await screen.findByText("7 unread")).toBeTruthy();
+      fireEvent.click(nav().getByRole("button", { name: "Flagged" }));
+      await waitFor(() => expect(screen.queryByText("7 unread")).toBeNull());
+    });
+
+    it("a bad folder name is flagged while typing, and the rename button waits for a different name", async () => {
+      installFakeEmailApi({ accounts: [withProjects()] });
+      show();
+      fireEvent.click(await nav().findByRole("button", { name: "Folder options for Projects" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+      const button = () => screen.getByRole("button", { name: "Rename folder" }) as HTMLButtonElement;
+      expect(button().disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "a/b" } });
+      expect(screen.getByText("Use up to 100 characters, with no slashes.")).toBeTruthy();
+      expect(button().disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "Plans" } });
+      expect(button().disabled).toBe(false);
+    });
+
+    it("rename says what the server said for a duplicate, says the folder is gone on a 404, and a success shows a toast", async () => {
+      const fake = installFakeEmailApi({ accounts: [withProjects()] });
+      show();
+      const rename = async (to: string, fail?: { status: number; code: string; message: string }) => {
+        fireEvent.click(await nav().findByRole("button", { name: "Folder options for Projects" }));
+        fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+        fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: to } });
+        fake.failNext = fail;
+        fireEvent.click(screen.getByRole("button", { name: "Rename folder" }));
+      };
+      await rename("Plans", { status: 409, code: "folder_exists", message: "This account already has a folder with that name." });
+      expect(await screen.findByText("This account already has a folder with that name.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await rename("Plans", { status: 404, code: "folder_not_found", message: "That folder is not in this account." });
+      expect(await screen.findByText("This folder no longer exists, refresh the list.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await rename("Plans");
+      expect(await screen.findByText("Renamed to Plans")).toBeTruthy();
+    });
   });
 });

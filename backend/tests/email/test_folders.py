@@ -48,6 +48,16 @@ async def test_create_rename_delete_moves_mail_to_trash_first(start_email, fake_
         ]
 
 
+async def test_a_new_folder_the_server_has_not_listed_yet_is_kept(start_email, fake_hub):
+    """Yahoo lists a new folder late: the next sync must not drop it from the list."""
+    async with FakeImap().serving() as imap, start_email() as client:
+        await imap_account(client, fake_hub, imap)
+        await client.post(URL, json={"account_id": "acc_i", "name": "OmniKrux test late"})
+        del imap.boxes["OmniKrux test late"]  # the server does not list it (yet)
+        await client.email.state.sync.sync_account("acc_i")
+        assert "OmniKrux test late" in await names(client)
+
+
 async def test_failed_move_keeps_the_folder_and_the_mail(start_email, fake_hub):
     async with FakeImap().serving() as imap, start_email() as client:
         imap.boxes["Trash"] = Box(attrs=(r"\Trash",))
