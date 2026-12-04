@@ -5,7 +5,8 @@ export interface FormError { field?: string; text: string }
 
 /** Move focus to a field after a failed check, so the reader lands on what to fix. */
 export function focusField(id: string): void {
-  requestAnimationFrame(() => document.getElementById(id)?.focus());
+  // A timer, not a frame: frames stop in a background tab, and the focus must still move.
+  setTimeout(() => document.getElementById(id)?.focus(), 0);
 }
 
 /** The attributes a field needs while it is the one in error. */

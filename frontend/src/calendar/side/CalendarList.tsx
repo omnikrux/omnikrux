@@ -70,8 +70,8 @@ export default function CalendarList({ loading, colours, calendars, hidden, now,
       ))}
       <div className={styles.acc}>OmniKrux</div>
       <label className={styles.cl} style={{ "--c": "var(--okx-warning)" } as CSSProperties}>
-        <input type="checkbox" checked={kept.windows} onChange={() => onKept("windows")} aria-label="Show Changes and freezes" />
-        <span>Changes and freezes</span>
+        <input type="checkbox" checked={kept.windows} onChange={() => onKept("windows")} aria-label="Show Freezes and maintenance" />
+        <span>Freezes and maintenance</span>
       </label>
       <button type="button" className={`${styles.link} ${styles.hint}`} style={{ padding: "10px 6px" }} onClick={onOpenSettings}>Manage accounts in Settings</button>
     </>

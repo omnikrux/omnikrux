@@ -367,7 +367,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       )}
       {tab === "People and PTO" && (
         <div className={`${styles.island} ${styles.main}`}>
-          <PeopleAndPto people={people.data ?? []} pto={pto.data ?? []} settings={oncallSettings.data} rota={data.rota} today={today} now={now} zone={zone} onBack={() => setTab("On call")} onChanged={() => void refresh()} />
+          <PeopleAndPto people={people.data ?? []} pto={pto.data ?? []} settings={oncallSettings.data} rota={data.rota} today={today} now={now} zone={zone} onBack={() => setTab("On call")} onChanged={what => void (what === "people" ? refresh() : client.invalidateQueries({ queryKey: ["calendar", what] }))} />
         </div>
       )}
       {pick && (

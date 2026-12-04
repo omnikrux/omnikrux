@@ -236,6 +236,33 @@ async def find_pto(session: AsyncSession, pto_id: str) -> Pto:
     return t
 
 
+def day_names(days: list[date]) -> str:
+    """ "Thu 10 and Fri 11 Dec"; a long unbroken overlap reads "Thu 10 Dec to Mon 14 Dec"."""
+    full = [f"{d:%a} {d.day} {d:%b}" for d in days]
+    if len(days) > 4 and (days[-1] - days[0]).days == len(days) - 1:
+        return f"{full[0]} to {full[-1]}"
+    suffix = ""
+    if len({(d.year, d.month) for d in days}) == 1:  # one month: say it once, at the end
+        full = [f"{d:%a} {d.day}" for d in days]
+        suffix = f" {days[-1]:%b}"
+    return (full[0] if len(full) == 1 else ", ".join(full[:-1]) + " and " + full[-1]) + suffix
+
+
+async def refuse_overlap(session: AsyncSession, body: PtoIn, own: str | None) -> None:
+    """Days off may not overlap, so the balance never counts a day twice."""
+    rows = await session.scalars(
+        select(Pto).where(
+            Pto.start_date <= body.end_date, Pto.end_date >= body.start_date, Pto.id != (own or "")
+        )
+    )
+    taken: set[date] = set()
+    for t in rows:
+        low, high = max(t.start_date, body.start_date), min(t.end_date, body.end_date)
+        taken.update(low + timedelta(n) for n in range((high - low).days + 1))
+    if taken:
+        raise fail(422, "pto_overlap", f"You already have days off on {day_names(sorted(taken))}.")
+
+
 @router.get("/pto")
 async def list_pto(session: Session) -> list[dict]:
     # shortcut: every row at once, fine for one person's days off; page by year if teams get PTO.
@@ -248,6 +275,7 @@ async def add_pto(body: PtoIn, request: Request, session: Session) -> dict:
     me = await session.scalar(select(Person.id).where(Person.is_me))
     if me is None:
         raise fail(422, "no_me", "Mark yourself as Me in the people list first.")
+    await refuse_overlap(session, body, None)
     t = Pto(id=new_id("t"), person_id=me, added_at=datetime.now(UTC))
     t.kind, t.start_date, t.end_date, t.note = body.kind, body.start_date, body.end_date, body.note
 
@@ -262,6 +290,11 @@ async def add_pto(body: PtoIn, request: Request, session: Session) -> dict:
 @router.put("/pto/{pto_id}")
 async def change_pto(pto_id: str, body: PtoIn, request: Request, session: Session) -> dict:
     t = await find_pto(session, pto_id)
+    if (body.start_date, body.end_date) != (
+        t.start_date,
+        t.end_date,
+    ):  # a note edit never trips on older overlaps
+        await refuse_overlap(session, body, t.id)
     t.kind, t.start_date, t.end_date, t.note = body.kind, body.start_date, body.end_date, body.note
 
     async def work() -> dict:

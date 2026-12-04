@@ -145,7 +145,11 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
     if (!r) return;
     const left = Math.max(12, Math.min(r.left > window.innerWidth * 0.6 ? r.right - 352 : r.left, window.innerWidth - 364));
     const ax = `${Math.max(20, Math.min(r.left + Math.min(r.width, 160) / 2 - left, 332))}px`; // the arrow points at the bar
-    setPos(window.innerHeight - r.bottom < 220 ? { left, bottom: window.innerHeight - r.top + 10, "--ax": ax, "--side": "above" } as CSSProperties : { left, top: r.bottom + 10, "--ax": ax, "--side": "below" } as CSSProperties);
+    // Under the bar unless that would cover a PTO bar (or there is no room): then above it.
+    const h = popRef.current?.offsetHeight ?? 220;
+    const covers = [...document.querySelectorAll<HTMLElement>("[data-pto]")].some(x => { const q = x.getBoundingClientRect(); return q.bottom > r.bottom + 10 && q.top < r.bottom + 10 + h && q.right > left && q.left < left + 352; });
+    const above = window.innerHeight - r.bottom < 220 || (covers && r.top > h + 20);
+    setPos(above ? { left, bottom: window.innerHeight - r.top + 10, "--ax": ax, "--side": "above" } as CSSProperties : { left, top: r.bottom + 10, "--ax": ax, "--side": "below" } as CSSProperties);
     if (!popRef.current?.contains(document.activeElement)) popRef.current?.focus({ preventScroll: true });
   }, [pop, pane, first, mode]);
   useEffect(() => {
@@ -288,7 +292,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
                   <span className={css.lab}>PTO<small>{me ? `${me.name.split(/\s+/)[0]} only` : "Mark yourself as Me"}</small></span>
                   <div className={css.trk} style={{ minHeight: ROW + 6 }}>
                     {offs.map(p => bar(p.id, `${css.pto} ${ptoTone(p.kind)} ${clashes.some(c => c.pto.id === p.id) ? css.warnout : ""}`, 0, dayStart(p.start_date), dayStart(addDays(p.end_date, 1)), `${PTO_NAMES[p.kind]}, ${dayText(p.start_date)} to ${dayText(p.end_date)}. Open People and PTO.`,
-                      <><b>{PTO_NAMES[p.kind]}</b><small>{dayText(p.start_date)} to {dayText(p.end_date)}, {workdays(p.start_date, p.end_date)} days</small></>, <b>{PTO_NAMES[p.kind][0]}</b>, onPeople, {}, PTO_NAMES[p.kind]))}
+                      <><b>{PTO_NAMES[p.kind]}</b><small>{dayText(p.start_date)} to {dayText(p.end_date)}, {workdays(p.start_date, p.end_date)} days</small></>, <b>{PTO_NAMES[p.kind][0]}</b>, onPeople, { "data-pto": "1" }, PTO_NAMES[p.kind]))}
                   </div>
                 </div>
                 <div className={css.layer} aria-hidden="true">
@@ -333,7 +337,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
           </section>
 
           <section className={`${css.panel} ${css.sec}`} aria-labelledby="oc-windows">
-            <div className={css.head}><h3 id="oc-windows">Freezes and maintenance</h3><button type="button" className={styles.btn} aria-expanded={adding} onClick={() => setAdding(a => !a)}>Add</button></div>
+            <div className={css.head}><h3 id="oc-windows">Freezes and maintenance</h3><button type="button" className={styles.btn} aria-expanded={adding} onClick={() => setAdding(a => !a)}>Add freeze or window</button></div>
             {adding && (
               <div className={styles.row} style={{ flexWrap: "wrap" }}>
                 {(Object.keys(KIND_NAMES) as WindowKind[]).map(k => <button key={k} type="button" className={styles.btn} onClick={() => { setAdding(false); onNewWindow(k); }}>{KIND_NAMES[k]}</button>)}
@@ -353,7 +357,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
 
           <section className={`${css.panel} ${css.sec}`} aria-labelledby="oc-handover">
             <h3 id="oc-handover"><label htmlFor="oc-handover-time">Handover time</label></h3>
-            <DateField id="oc-handover-time" mode="time" zone={zone} value={handover} onChange={v => { if (v && settings) void run(() => putOncallSettings({ ...settings, handover: v })); }} />
+            <DateField id="oc-handover-time" mode="time" zone={zone} value={handover} onChange={v => { if (v && settings && v !== settings.handover) void run(() => putOncallSettings({ ...settings, handover: v })); }} />
             <p className={styles.hint} style={{ margin: 0 }}>One day runs from handover to handover, so it is 24 h, not two full days.</p>
           </section>
         </div>
@@ -398,7 +402,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
               </div>
             </div>
           )}
-          {pane === "override" && <Override shift={shift} people={people} zone={zone} now={now} onBack={() => setPane("details")} onDone={() => { setPop(null); onChanged(); }} />}
+          {pane === "override" && <Override shift={shift} people={people} zone={zone} now={now} onPeople={() => { setPop(null); onPeople(); }} onBack={() => setPane("details")} onDone={() => { setPop(null); onChanged(); }} />}
         </div>
       )}
 
@@ -415,7 +419,7 @@ function ContactRow({ name, value, who }: { name: string; value: string; who: st
 }
 
 /** Someone covers part of a shift. The original stays, greyed where the override counts. */
-function Override({ shift, people, zone, now, onBack, onDone }: { shift: ShiftOut; people: PersonOut[]; zone: string; now: Date; onBack(): void; onDone(): void }) {
+function Override({ shift, people, zone, now, onPeople, onBack, onDone }: { shift: ShiftOut; people: PersonOut[]; zone: string; now: Date; onPeople(): void; onBack(): void; onDone(): void }) {
   const slot = nextSlot(now, zone);
   const soon = `${slot.day}T${slot.time}`;
   const start = stamp(shift.starts_at, zone);
@@ -424,6 +428,7 @@ function Override({ shift, people, zone, now, onBack, onDone }: { shift: ShiftOu
   const [to, setTo] = useState(stamp(shift.ends_at, zone));
   const [error, setError] = useState<string | null>(null);
   const cover = people.find(p => p.id === who);
+  const others = people.filter(p => p.id !== shift.person_id);
   const a = valid(from) ? instant(from, zone) : null, b = valid(to) ? instant(to, zone) : null;
   const ok = !!a && !!b && a < b;
   const inside = ok && a.getTime() >= ms(shift.starts_at) && b.getTime() <= ms(shift.ends_at);
@@ -440,14 +445,16 @@ function Override({ shift, people, zone, now, onBack, onDone }: { shift: ShiftOu
       <div className={styles.field} role="group" aria-labelledby="ov-who">
         <span id="ov-who">Who covers</span>
         <div className={css.tiles}>
-          {people.filter(p => p.id !== shift.person_id).map(p => (
+          {others.map(p => (
             <button key={p.id} type="button" className={css.tile} aria-pressed={who === p.id} onClick={() => { setWho(p.id); setError(null); }}>
               <Avatar id={p.id} name={p.name} size={24} /><span><b>{p.name}</b>{p.role && <small>{p.role}</small>}</span>
             </button>
           ))}
         </div>
+        {others.length === 0 && <span className={styles.hint}>Nobody else can cover yet. <button type="button" className={`${styles.btn} ${styles.btnGhost}`} style={{ height: 24, padding: "0 6px" }} onClick={onPeople}>Add a person</button></span>}
       </div>
-      <div className={styles.split}>
+      {/* One column: two date and time fields do not fit side by side in the popover. */}
+      <div className={styles.split} style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
         <div className={styles.field}><label htmlFor="ov-from">From</label><DateField id="ov-from" mode="datetime" zone={zone} value={from} onChange={v => { setFrom(v); setError(null); }} /></div>
         <div className={styles.field}><label htmlFor="ov-to">To</label><DateField id="ov-to" mode="datetime" zone={zone} value={to} onChange={v => { setTo(v); setError(null); }} partner={from} /></div>
       </div>
