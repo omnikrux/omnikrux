@@ -103,10 +103,10 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
   return (
     <Panel label={title} title={title} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)} error={error ? { text: error } : null}
       footer={<><span className={styles.hint} style={{ marginRight: "auto" }}>Handover time {handover}</span><button type="button" className={styles.btn} data-keep onClick={onClose}>Cancel</button><button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>{editing ? "Save shift" : "Add shift"}</button></>}>
-      <div className={styles.field} role="group" aria-labelledby="shift-person">
+      <div className={styles.field} role="group" aria-labelledby="shift-person" aria-describedby={personError ? "shift-person-err" : undefined}>
         <span id="shift-person">{many ? "People, in turn order" : "Person"}</span>
         {people.length ? (
-          <div className={css.tiles} ref={tilesRef} aria-invalid={!!personError} aria-describedby={personError ? "shift-person-err" : undefined}>
+          <div className={css.tiles} ref={tilesRef}>
             {people.map(p => (
               <button key={p.id} type="button" data-keep className={css.tile} aria-pressed={picked.includes(p.id)} onClick={() => pick(p.id)}>
                 <Avatar id={p.id} name={p.name} size={28} />

@@ -23,4 +23,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    pass
+    op.execute("UPDATE calendar_pto SET kind = 'other' WHERE kind = 'national'")
+    op.execute("DELETE FROM calendar_settings WHERE key = 'national_days'")

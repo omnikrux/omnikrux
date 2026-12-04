@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { failure } from "../../api/http";
 import { addPerson, addPto, putOncallSettings, removePerson, removePto, updatePerson, updatePto } from "../api/client";
 import type { OncallSettings, PersonIn, PersonOut, PtoKind, PtoOut, ShiftOut } from "../api/types";
@@ -92,14 +92,16 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const b = balance(mine, year, allowed, today);
   const nb = balance(mine, year, nationalAllowed, today, "national");
   const [stepping, setStepping] = useState<"pto_days" | "national_days" | null>(null);
+  const back = useRef<string | null>(null); // the pen to give focus back to when its stepper closes
   const saveAllowance = async (field: "pto_days" | "national_days", v: number) => {
     if (!settings) return;
     await putOncallSettings({ ...settings, pto_days: allowed, national_days: nationalAllowed, [field]: v });
     onChanged();
   };
   const allowanceBox = (field: "pto_days" | "national_days", label: string, value: number) => stepping === field
-    ? <div style={{ gridColumn: "1 / -1" }}><small>{label}</small><Stepper label={label} value={value} onSave={v => saveAllowance(field, v)} onClose={() => setStepping(null)} /></div>
-    : <div><small>{label}</small><b>{value}<button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Change ${label.toLowerCase()}`} title={`Change ${label.toLowerCase()}`} onClick={() => setStepping(field)}>{PEN}</button></b></div>;
+    ? <div style={{ gridColumn: "1 / -1" }}><small>{label}</small><Stepper label={label} value={value} onSave={v => saveAllowance(field, v)} onClose={() => { back.current = field; setStepping(null); }} /></div>
+    : <div><small>{label}</small><b>{value}<button type="button" ref={el => { if (el && back.current === field) { back.current = null; el.focus(); } }} className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Change ${label.toLowerCase()}`} title={`Change ${label.toLowerCase()}`} onClick={() => setStepping(field)}>{PEN}</button></b></div>;
+  const taken = (k: PtoKind) => { const n = balance(mine, year, 0, today, k).taken; return `${n} ${n === 1 ? "day" : "days"}`; };
   const yearRows = mine.filter(p => p.start_date <= `${year}-12-31` && p.end_date >= `${year}-01-01`);
   const next = mine.find(p => p.end_date >= today);
   const nextClashes = next && me ? ptoClashes(rota, [next], me.id, zone) : [];
@@ -269,7 +271,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               </div>
             </div>
             <p className={css.small} style={{ margin: 0 }}>
-              <span className={ptoTone("sick")}><i className={css.kindDot} />Sick</span> {balance(mine, year, 0, today, "sick").taken} {balance(mine, year, 0, today, "sick").taken === 1 ? "day" : "days"} taken. <span className={ptoTone("other")}><i className={css.kindDot} />Other</span> {balance(mine, year, 0, today, "other").taken} {balance(mine, year, 0, today, "other").taken === 1 ? "day" : "days"} taken.
+              <span className={ptoTone("sick")}><i className={css.kindDot} />Sick</span> {taken("sick")} taken. <span className={ptoTone("other")}><i className={css.kindDot} />Other</span> {taken("other")} taken.
             </p>
             <p className={styles.hint} style={{ margin: 0 }}>Weekends are not counted. Vacation and National days are counted apart, and Sick and Other have no allowance. Days off live in OmniKrux only and show in every Calendar view as all-day blocks.</p>
           </section>

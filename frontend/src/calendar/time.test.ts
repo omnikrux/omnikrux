@@ -107,6 +107,7 @@ describe("resizing from the top edge", () => {
     expect(snapResizeStart(11 * 60, 12 * 60, -50)).toBe(-60);
     expect(snapResizeStart(11 * 60, 12 * 60, 20)).toBe(30);
     expect(snapResizeStart(11 * 60, 12 * 60, 300)).toBe(30); // 11:30 is the latest, 15 minutes before the end
+    expect(snapResizeStart(30, 120, -180)).toBe(-30); // never into the day before
     expect(snapResizeStart(11 * 60 + 30, 11 * 60 + 45, 60)).toBe(0); // already as short as it goes
   });
   it("moves only the start", () => {

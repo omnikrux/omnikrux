@@ -204,7 +204,7 @@ export const snapResize = (start: number, end: number, delta: number) => Math.ma
 
 /** Minutes to add to an event's start (`start` and `end`, minutes into its start day) so it lands on :00 or :30 near `delta`, never within the minimum length of the end. */
 export const snapResizeStart = (start: number, end: number, delta: number) =>
-  Math.min(start + snapDelta(start, delta), Math.max(start, Math.floor((end - MIN_MINUTES) / SNAP_MINUTES) * SNAP_MINUTES)) - start;
+  Math.max(0, Math.min(start + snapDelta(start, delta), Math.max(start, Math.floor((end - MIN_MINUTES) / SNAP_MINUTES) * SNAP_MINUTES))) - start; // never into the day before
 
 /** An event's start and end as minutes into its start day. */
 export function clocksOf(e: { start: string; end: string }, zone: string): { start: number; end: number } {

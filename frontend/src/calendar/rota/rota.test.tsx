@@ -160,7 +160,7 @@ describe("On call", () => {
     await user.click(screen.getByRole("tab", { name: "Calendar" }));
     await user.keyboard("m");
     const grid = await screen.findByRole("grid", { name: "Month" });
-    expect(within(grid).getAllByText("PTO, Vacation").length).toBe(2); // one label per week row (R7), not one per day
+    expect(within(grid).getAllByText("PTO, Vacation").length).toBe(8); // every day still says it for screen readers; the bar shows the label once per week row (R7)
   });
 
   it("draws a freeze in the freezes lane and adds a maintenance freeze from the Add menu", async () => {

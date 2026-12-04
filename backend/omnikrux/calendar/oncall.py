@@ -33,7 +33,7 @@ PersonId = Annotated[str, Field(min_length=1, max_length=40)]
 class SettingsIn(BaseModel):
     handover: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     pto_days: int = Field(ge=0, le=366)
-    national_days: int = Field(default=NATIONAL_DAYS, ge=0, le=366)
+    national_days: int = Field(ge=0, le=366)
 
 
 async def read_settings(session: AsyncSession) -> dict:

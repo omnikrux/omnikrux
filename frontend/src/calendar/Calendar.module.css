@@ -40,6 +40,7 @@
 .segWrap button { flex: none; white-space: nowrap; border: 0; background: transparent; color: var(--okx-text-muted); height: 28px; padding: 0 12px; border-radius: 7px; cursor: pointer; font: 13px var(--okx-font-ui); }
 .segWrap button[aria-pressed="true"] { background: var(--okx-surface-3); color: var(--okx-text); }
 /* One colour per PTO type, from the theme's own tokens so every theme keeps its contrast. The class sets --pto. */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .t_vacation { --pto: var(--okx-violet); }
 .t_national { --pto: var(--okx-info); }
 .t_sick { --pto: var(--okx-warning); }

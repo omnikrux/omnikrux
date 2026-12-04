@@ -246,17 +246,17 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
             <div className={css.tlIn}>
               {(() => {
                 const oFirst = weekStart(first), oLo = dayStart(oFirst), oHi = dayStart(addDays(oFirst, Math.ceil((n + 14) / 7) * 7));
-                const mini = (a: number, b: number, top: number, bg: string, key: string) => (b <= oLo || a >= oHi ? null : <i key={key} style={{ left: `${pct(a, oLo, oHi)}%`, width: `${pct(b, oLo, oHi) - pct(a, oLo, oHi)}%`, top, background: bg }} />);
+                const mini = (a: number, b: number, top: number, bg: string, key: string, cls?: string) => (b <= oLo || a >= oHi ? null : <i key={key} className={cls} style={{ left: `${pct(a, oLo, oHi)}%`, width: `${pct(b, oLo, oHi) - pct(a, oLo, oHi)}%`, top, background: bg }} />);
                 // shortcut: the overview only shows where the view sits, it can't be dragged; make it a scrubber if people ask.
                 return (
                   <div className={css.ov2}>
                     <span className={css.lab}>Overview<small>{dayText(oFirst)} to {dayText(addDays(oFirst, Math.ceil((n + 14) / 7) * 7 - 1))}</small></span>
                     <div className={css.ovMap} aria-hidden="true">
                       {segments(rota, "primary", new Date(oLo), new Date(oHi)).map(s => mini(s.start.getTime(), s.end.getTime(), 4, s.shift.override_of ? "var(--okx-cyan)" : "var(--okx-green)", `p${s.start.getTime()}`))}
-                      {gaps(rota, new Date(Math.max(t, oLo)), new Date(Math.min(oHi, far))).filter(g => !isOpen(g)).map(g => mini(g.start.getTime(), g.end.getTime(), 4, "var(--okx-danger)", `g${g.start.getTime()}`))}
+                      {allGaps.filter(g => !isOpen(g)).map(g => mini(g.start.getTime(), g.end.getTime(), 4, "var(--okx-danger)", `g${g.start.getTime()}`))}
                       {segments(rota, "secondary", new Date(oLo), new Date(oHi)).map(s => mini(s.start.getTime(), s.end.getTime(), 12, "color-mix(in srgb, var(--okx-green) 50%, transparent)", `s${s.start.getTime()}`))}
                       {windows.map(w => (isFreezeWin(w) ? mini(dayStart(w.start_date), dayStart(addDays(w.end_date, 1)), 20, "var(--okx-warning)", w.id) : mini(ms(w.starts_at), ms(w.ends_at), 20, "var(--okx-blue)", w.id)))}
-                      {pto.map(p => mini(dayStart(p.start_date), dayStart(addDays(p.end_date, 1)), 28, "var(--okx-violet)", p.id))}
+                      {pto.map(p => mini(dayStart(p.start_date), dayStart(addDays(p.end_date, 1)), 28, "var(--pto)", p.id, ptoTone(p.kind)))}
                       <span className={css.ovBox} style={{ left: `${pct(lo, oLo, oHi)}%`, width: `${pct(hi, oLo, oHi) - pct(lo, oLo, oHi)}%` }} />
                     </div>
                   </div>
@@ -288,7 +288,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
                   <span className={css.lab}>PTO<small>{me ? `${me.name.split(/\s+/)[0]} only` : "Mark yourself as Me"}</small></span>
                   <div className={css.trk} style={{ minHeight: ROW + 6 }}>
                     {offs.map(p => bar(p.id, `${css.pto} ${ptoTone(p.kind)} ${clashes.some(c => c.pto.id === p.id) ? css.warnout : ""}`, 0, dayStart(p.start_date), dayStart(addDays(p.end_date, 1)), `${PTO_NAMES[p.kind]}, ${dayText(p.start_date)} to ${dayText(p.end_date)}. Open People and PTO.`,
-                      <><b>{PTO_NAMES[p.kind]}</b><small>{dayText(p.start_date)} to {dayText(p.end_date)}, {workdays(p.start_date, p.end_date)} days</small></>, <b>{PTO_NAMES[p.kind][0]}</b>, onPeople, {}, `${PTO_NAMES[p.kind]}, ${dayText(p.start_date)} to ${dayText(p.end_date)}`))}
+                      <><b>{PTO_NAMES[p.kind]}</b><small>{dayText(p.start_date)} to {dayText(p.end_date)}, {workdays(p.start_date, p.end_date)} days</small></>, <b>{PTO_NAMES[p.kind][0]}</b>, onPeople, {}, PTO_NAMES[p.kind]))}
                   </div>
                 </div>
                 <div className={css.layer} aria-hidden="true">
@@ -377,8 +377,9 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
                   ? (["email", "phone", "pager"] as const).filter(k => sp?.[k]).map(k => (
                     <ContactRow key={k} name={k === "email" ? "Email" : k === "phone" ? "Phone" : "Pager"} value={sp?.[k] ?? ""} who={shift.name} />
                   ))
-                  : <dd className={css.noContact}>No contact details yet. Add them in People and PTO.</dd>}
+                  : null}
               </dl>
+              {!(sp?.email || sp?.phone || sp?.pager) && <p className={css.noContact}>No contact details yet. Add them in People and PTO.</p>}
               {error && <p className={styles.err} role="alert">{error}</p>}
               <div className={css.pa}>
                 {!shift.override_of && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => { setPane("override"); setError(null); }}>Override this shift</button>}
