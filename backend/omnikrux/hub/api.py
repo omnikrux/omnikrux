@@ -95,16 +95,14 @@ async def cluster_uses(cluster_id: str, request: Request) -> dict[str, Any]:
     except KeyError:
         raise HTTPException(status_code=404, detail="Cluster not found") from None
     directory = _directory(request)
-    apps = directory.reachable()
+    apps = directory.cluster_apps()
 
     async def ask(app: RegisteredApp) -> list | None:
         try:
             answer = await directory.call(app, "GET", f"/internal/clusters/{cluster_id}/uses")
             return list(answer["items"])
         except aiohttp.ClientResponseError as exc:
-            if (
-                exc.status == 404
-            ):  # an app with no such route (Email, Calendar) keeps nothing on a cluster
+            if exc.status == 404:  # no such route: it keeps nothing on a cluster
                 return []
             log.info("%s didn't say what it keeps on a cluster (%s)", app.title, exc.status)
             return None

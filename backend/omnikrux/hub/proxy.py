@@ -11,6 +11,7 @@ from contextlib import suppress
 import aiohttp
 from fastapi import APIRouter, HTTPException, Request, WebSocket
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 from starlette.responses import RedirectResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 from yarl import URL
@@ -119,16 +120,30 @@ async def forward(request: Request) -> Response:
     )
     has_body = "content-length" in request.headers or "transfer-encoding" in request.headers
     session: aiohttp.ClientSession = request.app.state.proxy_http
+    hung_up = False
+
+    async def incoming():
+        nonlocal hung_up
+        try:
+            async for chunk in request.stream():
+                yield chunk
+        except ClientDisconnect:
+            hung_up = True
+            raise
+
     try:
         upstream = await session.request(
             request.method,
             _url(app, request.scope),
             headers=headers,
-            data=request.stream() if has_body else None,
+            data=incoming() if has_body else None,
             allow_redirects=False,
             timeout=aiohttp.ClientTimeout(total=None, connect=CONNECT_SECONDS),
         )
-    except (aiohttp.ClientConnectionError, TimeoutError) as exc:
+    except (aiohttp.ClientConnectionError, TimeoutError, ClientDisconnect) as exc:
+        if hung_up or isinstance(exc, ClientDisconnect):  # the browser cancelled, the app is fine
+            log.debug("The browser dropped %s", request.url.path)
+            return Response(status_code=499)
         log.warning("%s didn't take %s (%s)", app.title, request.url.path, type(exc).__name__)
         raise not_responding(app.title) from None
 
