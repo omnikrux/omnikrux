@@ -53,12 +53,49 @@ describe("EmailApp", () => {
   it("while accounts sync it says which are done, syncing or waiting", async () => {
     installFakeEmailApi({
       conversations: [],
-      accounts: [account({ status: { ...ok, phase: "syncing", updated_at: null } }), account({ id: "acc_2", address: "b@x.test", status: { ...ok, phase: "waiting", updated_at: null } })],
+      accounts: [account({ folders: [], status: { ...ok, phase: "syncing", updated_at: null } }), account({ id: "acc_2", address: "b@x.test", folders: [], status: { ...ok, phase: "waiting", updated_at: null } })],
     });
     show();
     expect(await screen.findByText("Fetching mail from 2 accounts")).toBeTruthy();
     expect(screen.getByText(/ops@northwind.example.com: syncing/)).toBeTruthy();
     expect(screen.getByText(/b@x.test: waiting/)).toBeTruthy();
+  });
+
+  it("an account with mail cached shows it at once while its first pass since a restart runs", async () => {
+    installFakeEmailApi({ accounts: [account({ status: { ...ok, phase: "syncing", updated_at: null } })] });
+    show();
+    expect(await screen.findByText("Subject 1")).toBeTruthy();
+    expect(screen.queryByText(/Fetching mail/)).toBeNull();
+  });
+
+  it("a folder says Syncing only while the server reads it, and Refreshing quietly over its rows", async () => {
+    const fake = installFakeEmailApi({ conversations: [], syncing: true });
+    show();
+    fireEvent.click(await within(screen.getByRole("navigation", { name: "Folders" })).findByRole("button", { name: "Archive" }));
+    expect(await screen.findByText("Syncing Archive…")).toBeTruthy();
+    fake.conversations = [conversation(1)];
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Folders" })).getByRole("button", { name: "Trash" }));
+    expect(await screen.findByText("Subject 1")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Refreshing");
+    fake.syncing = false;
+    fake.conversations = [];
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Folders" })).getByRole("button", { name: "Archive" }));
+    expect(await screen.findByText("No mail in Archive")).toBeTruthy();  // at once, no guessing
+  });
+
+  it("Flagged is the cached list, not a search", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    await screen.findByText("Subject 1");
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Folders" })).getByRole("button", { name: "Flagged" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.path.startsWith("/conversations?") && c.path.includes("view=flagged"))).toBe(true));
+    expect(fake.calls.some((c) => c.path.startsWith("/flagged") || c.path.startsWith("/search"))).toBe(false);
+  });
+
+  it("a page load asks each account for new mail at once", async () => {
+    const fake = installFakeEmailApi();
+    show();
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && c.path === "/accounts/acc_1/refresh")).toBe(true));
   });
 
   it("a busy or refusing server is said with the last sync, and never holds the list as fetching", async () => {

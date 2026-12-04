@@ -81,7 +81,8 @@ class FakeGraph:
         self.log.append((folder, mid, "removed"))
 
     def _public(self, message: dict) -> dict:
-        return {k: v for k, v in message.items() if not k.startswith("_")}
+        public = {k: v for k, v in message.items() if not k.startswith("_")}
+        return {**public, "parentFolderId": message["_folder"]}
 
     def _app(self) -> web.Application:
         @web.middleware

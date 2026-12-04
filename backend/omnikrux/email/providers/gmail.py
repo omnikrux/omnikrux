@@ -104,6 +104,7 @@ class GmailProvider:
             has_attachment="multipart/mixed" in headers.get("content-type", "").lower(),
             invite=False,  # shortcut: no invite badge on Gmail rows, fetch the MIME structure for rows when users miss it
             labels=[self._names[i] for i in label_ids if i in self._names],
+            folder_id=ALL_MAIL,  # a message is in every folder its labels name: All mail has it
         )
 
     async def _headers(self, ids: list[str]) -> list[Header]:

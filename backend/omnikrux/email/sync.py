@@ -21,7 +21,14 @@ from omnikrux.email import cache
 from omnikrux.email.accounts import AccountProblem, HubAccounts
 from omnikrux.email.mail import update_cache
 from omnikrux.email.models import FolderRow, HeaderRow, SyncRow, utc
-from omnikrux.email.providers import Endpoints, Folder, Header, ProviderError, provider_for
+from omnikrux.email.providers import (
+    Endpoints,
+    Folder,
+    Header,
+    ProviderError,
+    Query,
+    provider_for,
+)
 from omnikrux.email.providers.imap import LoginGate, header_from, server_name
 
 PASS_LIMIT = 120.0
@@ -42,6 +49,8 @@ WATCH_BACKOFF = (*BACKOFF, 120.0, 300.0)
 HOLD = 20.0  # a folder asked for within this many seconds keeps the watch from the unified inbox
 POLL = 15.0  # the watch waits this long for folders or a refused login before trying again
 STEADY = 60.0  # an IDLE connection that lasted this long starts its retries from the first wait
+FLAGGED_EVERY = 60.0  # an open Flagged view searches the server at most this often
+FLAGGED_MAX = 500
 PENDING = "omnikrux-sent:"  # a sent mail shown until the provider's own Sent copy is synced
 log = logging.getLogger(__name__)
 
@@ -141,6 +150,10 @@ class Sync:
         self._busy: dict[tuple[str, str], int] = {}
         self._ended: dict[tuple[str, str], float] = {}
         self._background: set[asyncio.Task] = set()
+        self._folder_locks: dict[tuple[str, str], asyncio.Lock] = {}  # one sync per folder at once
+        self._opening: dict[tuple[str, str], asyncio.Task] = {}  # folder syncs a click started
+        self._flagged: dict[str, asyncio.Task] = {}  # each account's last flagged search
+        self._flagged_at: dict[str, float] = {}
         self._loop: asyncio.Task | None = None
         # IMAP accounts keep one signed-in connection per lane ("user" for what a person
         # clicks, "sync" for passes), plus the IDLE one: at most three per account
@@ -381,32 +394,41 @@ class Sync:
                     return
 
     async def _folder(self, provider, account_id: str, folder: Folder, generation: int) -> None:
-        async with self.sessions() as session:
-            row = await session.get(SyncRow, (account_id, folder.folder_id))
-            cursor = row.cursor if row else None
-            rows = await session.execute(  # three columns, not whole rows: a folder can be huge
-                select(HeaderRow.message_id, HeaderRow.unread, HeaderRow.flagged).where(
-                    HeaderRow.account_id == account_id, HeaderRow.folder_id == folder.folder_id
-                )
-            )
-            known = {m: (u, f) for m, u, f in rows}
-        for _ in range(PAGES):
-            started = time.monotonic()
-            changes = await provider.changes(folder, cursor, known)
-            self._alive(account_id, generation)
-            keep = self._changed_since(account_id, started)
-            async with self.sessions() as session, session.begin():
-                await cache.apply(session, account_id, folder.folder_id, changes, self.now(), keep)
-                if folder.role == "sent":
-                    await cache.settle_sent(
-                        session, account_id, folder.folder_id, PENDING, self.now()
+        lock = self._folder_locks.setdefault((account_id, folder.folder_id), asyncio.Lock())
+        if lock.locked() and asyncio.current_task() is self._opening.get(
+            (account_id, folder.folder_id)
+        ):
+            async with lock:  # a pass is reading this folder: what it writes is as new as a click
+                return
+        async with lock:
+            async with self.sessions() as session:
+                row = await session.get(SyncRow, (account_id, folder.folder_id))
+                cursor = row.cursor if row else None
+                rows = await session.execute(  # three columns, not whole rows: a folder can be huge
+                    select(HeaderRow.message_id, HeaderRow.unread, HeaderRow.flagged).where(
+                        HeaderRow.account_id == account_id, HeaderRow.folder_id == folder.folder_id
                     )
-            cursor = changes.cursor
-            if changes.reset:
-                self.bodies.forget(account_id)  # UIDs now name other messages
-                known = {}
-            if not changes.more:
-                break
+                )
+                known = {m: (u, f) for m, u, f in rows}
+            for _ in range(PAGES):
+                started = time.monotonic()
+                changes = await provider.changes(folder, cursor, known)
+                self._alive(account_id, generation)
+                keep = self._changed_since(account_id, started)
+                async with self.sessions() as session, session.begin():
+                    await cache.apply(
+                        session, account_id, folder.folder_id, changes, self.now(), keep
+                    )
+                    if folder.role == "sent":
+                        await cache.settle_sent(
+                            session, account_id, folder.folder_id, PENDING, self.now()
+                        )
+                cursor = changes.cursor
+                if changes.reset:
+                    self.bodies.forget(account_id)  # UIDs now name other messages
+                    known = {}
+                if not changes.more:
+                    break
 
     async def use(self, account_id: str, work, need="mail.read", lane="user"):
         """Run `work(provider)` with a provider for the account; one retry with a fresh token
@@ -541,7 +563,7 @@ class Sync:
         elif now - self._asked.get(account_id, -HOLD) < HOLD:
             return  # shortcut: two views on two different folders still take turns, rare
         if self._kind.get(account_id, "imap") != "imap":
-            # no watch to start; a poll of the folder already open needs a pass only now and then
+            # no watch to start; a poll of the folder already open needs a sync only now and then
             fresh = (
                 self._open.get(account_id) == folder_id
                 and now - self._polled.get(account_id, -POLL) < POLL
@@ -549,17 +571,73 @@ class Sync:
             self._open[account_id] = folder_id
             if folder_id is not None and not fresh:
                 self._polled[account_id] = now
-                self.refresh(account_id)
+                self._sync_folder(account_id, folder_id)
             return
         watch = self._idle.get(account_id)
         if self._open.get(account_id) == folder_id and watch is not None and not watch.done():
             return
         self._open[account_id] = folder_id
+        if folder_id is not None:  # before the watch, whose login would take the gate first
+            self._sync_folder(account_id, folder_id)
         if (old := self._idle.pop(account_id, None)) is not None:
             old.cancel()
         self._idle[account_id] = self._spawn(self._watch(account_id))
-        if folder_id is not None:
+
+    def opening(self, account_id: str, folder_id: str) -> asyncio.Task | None:
+        """The sync a click started for this folder, while it runs."""
+        task = self._opening.get((account_id, folder_id))
+        return task if task is not None and not task.done() else None
+
+    def _sync_folder(self, account_id: str, folder_id: str) -> None:
+        """Syncs one folder now, on the lane of what the user clicks: never behind a pass."""
+        if self.opening(account_id, folder_id) is None:
+            task = self._spawn(self._one_folder(account_id, folder_id))
+            self._opening[(account_id, folder_id)] = task
+
+    async def _one_folder(self, account_id: str, folder_id: str) -> None:
+        generation = self._generation.get(account_id, 0)
+        async with self.sessions() as session:
+            row = await session.get(FolderRow, (account_id, folder_id))
+        if row is None:  # not listed yet: the pass lists the folders and syncs the open one
             self.refresh(account_id)
+            return
+        folder = Folder(row.folder_id, row.name, row.role, row.parent)
+        try:
+            work = self.use(account_id, lambda p: self._folder(p, account_id, folder, generation))
+            await asyncio.wait_for(work, PASS_LIMIT)
+        except Exception as error:  # noqa: BLE001 (only a head start: the passes say what is wrong)
+            log.info("Email folder sync failed: %s", getattr(error, "code", type(error).__name__))
+
+    def watch_flagged(self, account_id: str) -> None:
+        """Flagged is read from the cache; while it is open, a flagged search over every folder
+        brings in what changed elsewhere, at most once every FLAGGED_EVERY seconds."""
+        now = time.monotonic()
+        if now - self._flagged_at.get(account_id, -FLAGGED_EVERY) >= FLAGGED_EVERY:
+            self._flagged_at[account_id] = now
+            self._flagged[account_id] = self._spawn(self._search_flagged(account_id))
+
+    def searching_flagged(self, account_id: str) -> bool:
+        task = self._flagged.get(account_id)
+        return task is not None and not task.done()
+
+    async def _search_flagged(self, account_id: str) -> None:
+        generation = self._generation.get(account_id, 0)
+        started = time.monotonic()
+        try:
+            work = self.use(
+                account_id, lambda p: p.search(Query(flagged=True), FLAGGED_MAX), lane="sync"
+            )
+            found = await asyncio.wait_for(work, PASS_LIMIT)
+            self._alive(account_id, generation)
+            keep = self._changed_since(account_id, started)
+            async with self.sessions() as session, session.begin():
+                await cache.put_flagged(
+                    session, account_id, found, complete=len(found) < FLAGGED_MAX, keep=keep
+                )
+        except Exception as error:  # noqa: BLE001 (the cache stays as it was; the passes say why)
+            log.info(
+                "Email flagged search failed: %s", getattr(error, "code", type(error).__name__)
+            )
 
     async def _watched(self, account_id: str) -> Folder | None:
         wanted = self._open.get(account_id)
@@ -620,6 +698,10 @@ class Sync:
         self._asked.pop(account_id, None)
         self._kind.pop(account_id, None)
         self._polled.pop(account_id, None)
+        self._flagged_at.pop(account_id, None)
+        for key in [k for k in (*self._opening, *self._folder_locks) if k[0] == account_id]:
+            self._opening.pop(key, None)
+            self._folder_locks.pop(key, None)
         for task in (self._tasks.get(account_id), self._idle.pop(account_id, None)):
             if task and task is not asyncio.current_task():
                 task.cancel()

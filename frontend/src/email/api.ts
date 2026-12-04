@@ -71,15 +71,14 @@ const query = (params: Record<string, string | string[] | undefined>) => {
   return text ? `?${text}` : "";
 };
 
-export interface ListQuery { view: "inbox" | "drafts" | "snoozed"; account?: string; folder?: string; filter: "all" | "unread" | "flagged"; before?: string }
+export interface ListQuery { view: "inbox" | "drafts" | "snoozed" | "flagged"; account?: string; folder?: string; filter: "all" | "unread" | "flagged"; before?: string }
 export interface Draft { account_id: string; mode: "new" | "reply" | "reply_all" | "forward"; reply_to?: string; to: string; cc: string; bcc: string; subject: string; body: string; draft_id?: string; files: File[] }
 
 export const api = {
   accounts: () => call<{ accounts: MailAccount[] }>("GET", "/accounts"),
   refresh: (id: string) => call<void>("POST", `/accounts/${enc(id)}/refresh`),
-  conversations: (q: ListQuery, signal?: AbortSignal) => call<{ conversations: Conversation[]; next: string | null }>("GET", `/conversations${query({ ...q })}`, undefined, undefined, signal),
+  conversations: (q: ListQuery, signal?: AbortSignal) => call<{ conversations: Conversation[]; next: string | null; syncing: boolean }>("GET", `/conversations${query({ ...q })}`, undefined, undefined, signal),
   search: (q: string, account?: string, signal?: AbortSignal) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/search${query({ q, account })}`, undefined, undefined, signal),
-  flagged: (account?: string, signal?: AbortSignal) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/flagged${query({ account })}`, undefined, undefined, signal),
   thread: (account: string, thread: string, o: { images?: string[]; ids?: string[] } = {}, signal?: AbortSignal) =>
     call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids?.join(",") })}`, undefined, undefined, signal),
   markRead: (account_id: string, thread_id: string) => call<{ done: number }>("POST", "/threads-read", { account_id, thread_id }),

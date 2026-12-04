@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select, union
+from sqlalchemy import delete, select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.email.models import (
@@ -13,6 +13,8 @@ from omnikrux.email.models import (
     SyncRow,
 )
 from omnikrux.email.providers import Changes, Folder, Header
+
+UNFLAGGED = ("trash", "junk")  # folders Flagged never lists nor searches
 
 
 async def write_folders(session: AsyncSession, account_id: str, folders: list[Folder]) -> None:
@@ -82,6 +84,47 @@ async def put_headers(
             for key, value in values.items():
                 if not (header.message_id in keep and key in ("unread", "flagged")):
                     setattr(row, key, value)
+
+
+async def put_flagged(
+    session: AsyncSession,
+    account_id: str,
+    found: list[Header],
+    *,
+    complete: bool,
+    keep: set[str] = frozenset(),
+) -> None:
+    """What a flagged search found: every cached copy follows it, in every folder, and a hit not
+    cached yet joins the folder it was found in. `complete`: the search was not cut at its
+    limit, so a cached flag it did not find is gone. `keep` as in put_headers."""
+    hits = {h.message_id for h in found}
+    mine = HeaderRow.account_id == account_id
+    await session.execute(
+        update(HeaderRow).where(mine, HeaderRow.message_id.in_(hits - keep)).values(flagged=True)
+    )
+    if complete:
+        unsearched = select(FolderRow.folder_id).where(
+            FolderRow.account_id == account_id, FolderRow.role.in_(UNFLAGGED)
+        )
+        await session.execute(
+            update(HeaderRow)
+            .where(
+                mine,
+                HeaderRow.flagged,
+                HeaderRow.message_id.not_in(hits | keep),
+                HeaderRow.folder_id.not_in(unsearched),
+            )
+            .values(flagged=False)
+        )
+    cached = set(
+        await session.scalars(
+            select(HeaderRow.message_id).where(mine, HeaderRow.message_id.in_(hits))
+        )
+    )
+    for header in found:
+        if header.message_id not in cached and header.folder_id:
+            cached.add(header.message_id)
+            await put_headers(session, account_id, header.folder_id, [header], keep)
 
 
 async def apply(

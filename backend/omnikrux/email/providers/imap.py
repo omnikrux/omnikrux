@@ -64,6 +64,7 @@ CHECK_TIMEOUT = 5.0  # a dead connection must not hold a click for the full comm
 # Yahoo pushes nothing during IDLE (its EXISTS stops at 10000) and shows an open session new
 # mail only on a new SELECT, so the watch idles in short cycles and SELECTs after each one
 WATCH = 5.0
+SEARCHED = ("inbox", "sent", "archive")
 BUSY_NAMES = {"yahoo": "Yahoo", "aol": "AOL"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -164,6 +165,7 @@ def header_from(folder: str, item: dict) -> Header:
         has_attachment=attached,
         invite=invite,
         to_name=first_recipient(decoded(message["To"])),
+        folder_id=folder,
     )
 
 
@@ -431,7 +433,12 @@ class ImapProvider:
         if any(isinstance(c, Literal) for c in criteria):
             criteria = ["CHARSET", "UTF-8", *criteria]
         found: list[Header] = []
-        scope = [f for f in await self.folders() if f.role in ("inbox", "sent", "archive")]
+        # Flagged keeps every folder's flags in the cache; a text search looks where mail usually is
+        scope = [
+            f
+            for f in await self.folders()
+            if (f.role not in ("trash", "junk") if query.flagged else f.role in SEARCHED)
+        ]
         async with self._locked() as conn:
             for folder in scope:
                 await self._select(conn, folder.folder_id)

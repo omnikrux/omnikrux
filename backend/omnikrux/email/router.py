@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
-from omnikrux.email import audit, compose, invites, mail, templates
+from omnikrux.email import audit, cache, compose, invites, mail, templates
 from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.jobs import TimeInPast
 from omnikrux.email.models import (
@@ -23,6 +23,7 @@ from omnikrux.email.models import (
     InviteAnswerRow,
     JobRow,
     SignatureRow,
+    SyncRow,
     TemplateRow,
     utc,
 )
@@ -37,6 +38,7 @@ PAGE = 50
 HIDDEN_STATES = ("sign_in_expired", "unreachable")
 GRANTS = {"caldav": ()}  # a provider that cannot carry mail is not listed to Email
 ROLE_OF_VIEW = {"inbox": "inbox", "drafts": "drafts", "snoozed": "snoozed"}
+FIRST_WAIT = 2.5  # a folder never synced: the click waits this long for its first rows
 
 
 def fail(status: int, code: str, message: str) -> HTTPException:
@@ -173,7 +175,12 @@ async def visible_rows(request, view, account, folder, filter_, before: Cursor =
                 FolderRow,
                 (FolderRow.account_id == HeaderRow.account_id)
                 & (FolderRow.folder_id == HeaderRow.folder_id),
-            ).where(FolderRow.role == ROLE_OF_VIEW[view])
+            )
+            query = (
+                query.where(HeaderRow.flagged, FolderRow.role.not_in(cache.UNFLAGGED))
+                if view == "flagged"
+                else query.where(FolderRow.role == ROLE_OF_VIEW[view])
+            )
         if filter_ == "unread":
             query = query.where(HeaderRow.unread)
         elif filter_ == "flagged":
@@ -221,8 +228,11 @@ async def visible_rows(request, view, account, folder, filter_, before: Cursor =
 
 def group(rows, recent: datetime | None = None) -> list[dict]:
     threads: dict[tuple[str, str], list] = defaultdict(list)
-    for row in rows:
-        threads[(row.account_id, row.thread_id)].append(row)
+    seen = set()
+    for row in rows:  # a Gmail mail is cached in each folder its labels name: count it once
+        if (row.account_id, row.message_id) not in seen:
+            seen.add((row.account_id, row.message_id))
+            threads[(row.account_id, row.thread_id)].append(row)
     out = []
     for (account_id, thread_id), members in threads.items():
         members.sort(key=lambda r: utc(r.sent_at))
@@ -275,7 +285,7 @@ def page_of(conversations: list[dict], before: Cursor) -> list[dict]:
 @router.get("/conversations")
 async def conversations(
     request: Request,
-    view: Literal["inbox", "drafts", "snoozed"] = "inbox",
+    view: Literal["inbox", "drafts", "snoozed", "flagged"] = "inbox",
     account: str | None = None,
     folder: str | None = None,
     filter: Literal["all", "unread", "flagged"] = "all",
@@ -284,17 +294,33 @@ async def conversations(
     state = request.app.state
     if folder and not account:
         raise fail(422, "account_required", "Pick an account to open one of its folders.")
+    syncing = False
     if folder:
         state.sync.open_folder(account, folder)
+
+        async def synced() -> bool:
+            async with state.sessionmaker() as session:
+                return await session.get(SyncRow, (account, folder)) is not None
+
+        task = state.sync.opening(account, folder)
+        if task is not None and before is None and not await synced():
+            await asyncio.wait({task}, timeout=FIRST_WAIT)  # its newest rows, not an empty list
+        syncing = state.sync.opening(account, folder) is not None or (
+            not await synced() and not state.sync.status(account).problem
+        )
     cursor = parse_cursor(before)
     visible, rows, more = await visible_rows(request, view, account, folder, filter, cursor)
     recent = state.now() - BACK_FOR
     if not folder:
         for account_id in visible:  # new mail in the inbox shows within seconds
             state.sync.open_folder(account_id, None)
+            if view == "flagged":
+                state.sync.watch_flagged(account_id)
+                syncing = syncing or state.sync.searching_flagged(account_id)
     page = page_of(group(rows, recent), cursor)
     if (
-        cursor is not None
+        view != "flagged"  # every flagged mail the server has is in the cache already
+        and cursor is not None
         and len(page) < PAGE
         and await older(request, visible, view, folder, cursor[0])
     ):
@@ -310,7 +336,7 @@ async def conversations(
         if last
         else cursor_of(datetime.max.replace(tzinfo=UTC), "", "")
     )
-    return {"conversations": shown, "next": after if more and page else None}
+    return {"conversations": shown, "next": after if more and page else None, "syncing": syncing}
 
 
 async def add_wake_times(state, shown: list[dict]) -> None:
@@ -397,11 +423,6 @@ async def search(request: Request, q: str = "", account: str | None = None) -> d
     if not (query.text or query.from_ or query.to or query.subject or query.has_attachment):
         return {"conversations": [], "problems": []}
     return await search_accounts(request, query, account)
-
-
-@router.get("/flagged")
-async def flagged(request: Request, account: str | None = None) -> dict:
-    return await search_accounts(request, Query(flagged=True), account)
 
 
 @router.get("/threads/{account_id}/{thread_id:path}")
