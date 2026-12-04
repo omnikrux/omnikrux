@@ -86,7 +86,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
 
   useEffect(() => {
     const onHash = () => {
-      if (!window.location.hash.startsWith("#/email/")) return;
+      if (!/^#\/email(\/|$)/.test(window.location.hash)) return;
       const r = hashView(window.location.hash, accountsRef.current.length ? accountsRef.current : undefined);
       if (!sameView(viewRef.current, r.view)) change(r.view);
       if (r.missing) say("That folder was not found. Showing All inboxes.");
@@ -301,7 +301,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     if (action === "archive" || action === "move" || (action === "trash" && target)) {
       const land = () => setArrived((a) => a.filter((x) => keyOf(x.c) !== key));
       const run = async () => {
-        try { await queue(() => api.act(c.account_id, c.message_ids, action, folder)); gone(); }
+        try { await queue(() => api.act(c.account_id, c.message_ids, action, folder)); setArrived((a) => a.map((x) => (keyOf(x.c) === key ? { ...x, c: { ...x.c, moving: false } } : x))); gone(); }
         catch (e) { land(); say(words(e), true); }
         unhide();
       };
