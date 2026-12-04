@@ -140,7 +140,8 @@ def _first_of_type(project: Project, configs: Mapping[str, SourceConfig], type: 
 def _document_sources(doc: dict) -> Iterable[dict]:
     """Every source object the document names, variables first, then panel queries."""
     for variable in doc.get("variables", []):
-        yield variable["source"]
+        if "source" in variable:
+            yield variable["source"]
     for panel in doc.get("panels", []):
         for query in panel.get("queries", []):
             yield query["source"]

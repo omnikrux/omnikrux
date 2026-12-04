@@ -199,11 +199,25 @@ def variable_defaults(variables: list) -> dict[str, tuple[bool, "str | list[str]
         if not isinstance(v, dict) or not isinstance(v.get("name"), str):
             continue
         default = v.get("default", [])
-        if default != "all":
+        multi = bool(v.get("multi", False))
+        if default == "all" and isinstance(v.get("allValue"), str) and v["allValue"]:
+            # Grafana's own text for All, placed as written, like a single value.
+            default, multi = [v["allValue"]], False
+        elif default == "all" and v.get("type") == "custom" and isinstance(v.get("query"), str):
+            # Grafana's All on a custom list is exactly its listed values.
+            # imported here: dashboards.schema imports this module
+            from omnikrux.monitoring.dashboards.schema import custom_options
+
+            listed = [value for _, value in custom_options(v["query"])]
+            if listed:
+                default, multi = listed, True
+        elif default != "all":
             default = (
                 [d for d in default if isinstance(d, str)] if isinstance(default, list) else []
             )
-        out.setdefault(v["name"], (bool(v.get("multi", False)), default))
+        if v.get("type") == "textbox" and not default:
+            default = [""]  # an empty text box is a value: the text stays empty
+        out.setdefault(v["name"], (multi, default))
     return out
 
 

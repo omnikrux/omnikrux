@@ -143,7 +143,8 @@ async def dashboard_record(services: MonitoringServices, id: str) -> DashboardRe
 def _sources(doc: dict) -> Iterator[tuple[str, dict]]:
     """(path, source) of every source the document names, in document order."""
     for i, variable in enumerate(doc["variables"]):
-        yield f"variables[{i}].source", variable["source"]
+        if "source" in variable:  # a text box or custom variable reads none
+            yield f"variables[{i}].source", variable["source"]
     for i, panel in enumerate(doc["panels"]):
         for j, query in enumerate(panel["queries"]):
             yield f"panels[{i}].queries[{j}].source", query["source"]

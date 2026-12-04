@@ -8,7 +8,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { DialogShell } from "../../../features/dock/ConfirmDialog";
 import type { DashboardOwner } from "../runPanel";
-import { MAX_VARIABLES, parseDashboardJson, variablesUsed, type DashboardSpec, type OwnerKind, type VariableSpec } from "../schema";
+import { MAX_VARIABLES, parseDashboardJson, variablesUsed, type DashboardSpec, type OwnerKind, type VariableSpec, type VariableType } from "../schema";
 import { sourceChoices } from "./QueryTab";
 import s from "./VariablesDialog.module.css";
 
@@ -55,24 +55,33 @@ interface Row {
   key: number;
   /** The variable as it was when the dialog opened (its starting value is kept while it is unchanged). */
   was: VariableSpec | null;
+  type: VariableType;
   name: string;
   label: string;
-  source: VariableSpec["source"];
+  source: NonNullable<VariableSpec["source"]>;
   labelName: string;
   match: string;
+  query: string;
+  allValue: string;
+  hidden: boolean;
   multi: boolean;
   includeAll: boolean;
 }
 
+const TYPE_NAMES: Record<VariableType, string> = { labelValues: "Label values", textbox: "Text box", custom: "Custom list" };
+const NO_SOURCE: Row["source"] = { type: "prometheus", id: null };
+
 const rowOf = (key: number, v: VariableSpec): Row => ({
-  key, was: v, name: v.name, label: v.label, source: v.source, labelName: v.labelName, match: v.match, multi: v.multi, includeAll: v.includeAll,
+  key, was: v, type: v.type, name: v.name, label: v.label, source: v.source ?? NO_SOURCE, labelName: v.labelName ?? "", match: v.match ?? "",
+  query: v.query ?? "", allValue: v.allValue ?? "", hidden: v.hidden === true, multi: v.multi, includeAll: v.includeAll,
 });
 
 const newRow = (key: number): Row => ({
-  key, was: null, name: "", label: "", source: { type: "prometheus", id: null }, labelName: "", match: "", multi: false, includeAll: true,
+  key, was: null, type: "labelValues", name: "", label: "", source: NO_SOURCE, labelName: "", match: "", query: "", allValue: "",
+  hidden: false, multi: false, includeAll: true,
 });
 
-function sameSource(a: VariableSpec["source"], b: VariableSpec["source"]) {
+function sameSource(a: Row["source"], b: Row["source"]) {
   return a.type === b.type && a.id === b.id;
 }
 
@@ -85,13 +94,16 @@ function toVariables(rows: Row[], panels: DashboardSpec["panels"]): VariableSpec
     // The starting value stays while the settings still allow it; a new variable, or one that no
     // longer allows it, starts at All (if it offers it) or empty.
     // A changed label name, source or match reads other values, so the old starting value goes (unless an alert needs it).
-    const sameRead = w !== null && (alerted.has(w.name) || (w.labelName === r.labelName && w.match === r.match && sameSource(w.source, r.source)));
+    const sameRead = w !== null && w.type === r.type && (r.type === "textbox" || alerted.has(w.name)
+      || (r.type === "custom" ? w.query === r.query : w.labelName === r.labelName && w.match === r.match && w.source !== undefined && sameSource(w.source, r.source)));
     const keep = w !== null && sameRead && !(w.default === "all" && !r.includeAll) && !(w.default !== "all" && w.default.length > 1 && !r.multi);
-    return {
-      name: r.name, label: r.label.trim() === "" ? r.name : r.label, type: "labelValues", source: r.source,
-      labelName: r.labelName, match: r.match, multi: r.multi, includeAll: r.includeAll,
-      default: keep ? w.default : r.includeAll ? "all" : [],
-    };
+    const base = { name: r.name, label: r.label.trim() === "" ? r.name : r.label, type: r.type };
+    // Optional fields are written only when set, so a variable that sets none stays as it was.
+    const extra = { ...(r.type !== "textbox" && r.allValue !== "" && { allValue: r.allValue }), ...(r.hidden && { hidden: true as const }) };
+    const dflt = keep ? w.default : r.includeAll && r.type !== "textbox" ? "all" : [];
+    if (r.type === "textbox") return { ...base, multi: false, includeAll: false, default: dflt, ...extra };
+    if (r.type === "custom") return { ...base, query: r.query, multi: r.multi, includeAll: r.includeAll, default: dflt, ...extra };
+    return { ...base, source: r.source, labelName: r.labelName, match: r.match, multi: r.multi, includeAll: r.includeAll, default: dflt, ...extra };
   });
 }
 
@@ -100,7 +112,13 @@ type Focus = { key: number; to: "up" | "down" | "name" } | "add" | null;
 /** How a row's buttons name it: "variable ns", or its place while it has no name yet. */
 const rowName = (r: Row, i: number) => (r.name.trim() === "" ? `variable ${i + 1}` : `variable ${r.name.trim()}`);
 
-const TEXT_FIELDS = [["name", "Name"], ["label", "Label"], ["labelName", "Label name"], ["match", "Match"]] as const;
+const TEXT_FIELDS = [["name", "Name"], ["label", "Label"], ["labelName", "Label name"], ["match", "Match"], ["query", "Values"], ["allValue", "All value"]] as const;
+/** The fields each type shows. */
+const SHOWN: Record<VariableType, readonly string[]> = {
+  labelValues: ["name", "label", "labelName", "match", "allValue"],
+  textbox: ["name", "label"],
+  custom: ["name", "label", "query", "allValue"],
+};
 
 export function VariablesDialog({ draft, ownerKind, owner, onApply, onCancel, restoreFocusTo }: {
   draft: DashboardSpec;
@@ -224,14 +242,23 @@ export function VariablesDialog({ draft, ownerKind, owner, onApply, onCancel, re
           return (
             <div key={r.key} role="group" aria-label={`Variable ${i + 1}${r.name ? `: ${r.name}` : ""}`} data-row={r.key} className={s.row}>
               <div className={s.fields}>
-                {TEXT_FIELDS.map(([field, label]) => {
+                <div className={s.field}>
+                  <label htmlFor={`${id}-${r.key}-type`} className={s.fieldLabel}>Type</label>
+                  <select id={`${id}-${r.key}-type`} data-field="type" className={s.input} value={r.type}
+                    onChange={(e) => edit(r, "type", { type: e.target.value as VariableType, ...(e.target.value === "textbox" ? { multi: false, includeAll: false } : {}) })}>
+                    {(Object.keys(TYPE_NAMES) as VariableType[]).map((t) => <option key={t} value={t}>{TYPE_NAMES[t]}</option>)}
+                  </select>
+                </div>
+                {TEXT_FIELDS.filter(([field]) => SHOWN[r.type].includes(field)).map(([field, label]) => {
                   const message = shown(i, field);
                   const fid = `${id}-${r.key}-${field}`;
                   return (
                     <div key={field} className={`${s.field} ${field === "match" ? s.wide : ""}`}>
                       <label htmlFor={fid} className={s.fieldLabel}>{label}</label>
                       <input id={fid} data-field={field} className={s.input} value={r[field]} spellCheck={false} autoComplete="off"
-                        placeholder={field === "match"
+                        placeholder={field === "query" ? "Comma separated, like info, warn, error"
+                          : field === "allValue" ? "Optional, like .* (what All sends)"
+                          : field === "match"
                           ? (r.source.type === "loki" ? 'Optional, like {namespace="$namespace"}' : 'Optional, like kube_pod_info{namespace="$namespace"}')
                           : field === "label" ? r.name : undefined}
                         aria-invalid={message ? true : undefined} aria-describedby={message ? `${fid}-p` : undefined}
@@ -241,7 +268,7 @@ export function VariablesDialog({ draft, ownerKind, owner, onApply, onCancel, re
                   );
                 })}
                 {/* The whole row: a source's name with its cluster runs long, and a cut one can't be told apart. */}
-                <div className={`${s.field} ${s.wide}`}>
+                {r.type === "labelValues" && <div className={`${s.field} ${s.wide}`}>
                   <label htmlFor={`${id}-${r.key}-source`} className={s.fieldLabel}>Source</label>
                   <select id={`${id}-${r.key}-source`} className={s.input} value={value} aria-invalid={shown(i, "source") ? true : undefined}
                     aria-describedby={shown(i, "source") ? `${id}-${r.key}-source-p` : undefined}
@@ -252,17 +279,25 @@ export function VariablesDialog({ draft, ownerKind, owner, onApply, onCancel, re
                     {choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </select>
                   {shown(i, "source") && <p id={`${id}-${r.key}-source-p`} className={s.problem}>{shown(i, "source")}</p>}
-                </div>
+                </div>}
               </div>
               {rowMessage && <p className={s.problem}>{rowMessage}</p>}
               <div className={s.rowActions}>
+                {r.type !== "textbox" && (
+                  <>
+                    <label className={s.check}>
+                      <input type="checkbox" checked={r.multi} onChange={(e) => edit(r, "multi", { multi: e.target.checked })} />
+                      <span>Several values</span>
+                    </label>
+                    <label className={s.check}>
+                      <input type="checkbox" checked={r.includeAll} onChange={(e) => edit(r, "includeAll", { includeAll: e.target.checked })} />
+                      <span>Offer All</span>
+                    </label>
+                  </>
+                )}
                 <label className={s.check}>
-                  <input type="checkbox" checked={r.multi} onChange={(e) => edit(r, "multi", { multi: e.target.checked })} />
-                  <span>Several values</span>
-                </label>
-                <label className={s.check}>
-                  <input type="checkbox" checked={r.includeAll} onChange={(e) => edit(r, "includeAll", { includeAll: e.target.checked })} />
-                  <span>Offer All</span>
+                  <input type="checkbox" checked={r.hidden} onChange={(e) => edit(r, "hidden", { hidden: e.target.checked })} />
+                  <span>Hide from the bar</span>
                 </label>
                 <span className={s.spacer} />
                 <button type="button" data-act="up" className={s.small} aria-disabled={i === 0 || undefined} aria-label={`Move up ${rowName(r, i)}`} onClick={() => move(i, -1)}>Move up</button>

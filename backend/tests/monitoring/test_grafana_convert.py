@@ -346,7 +346,7 @@ def test_old_graph_thresholds_and_counter_units():
         "type": "graph",
         "title": "G",
         "datasource": "P",
-        "yaxes": [{"format": "ops"}],
+        "yaxes": [{"format": "rps"}],
         "targets": [{"expr": "up"}],
         "thresholds": [
             {"value": 5, "op": "lt", "colorMode": "critical"},
@@ -354,10 +354,16 @@ def test_old_graph_thresholds_and_counter_units():
         ],
     }
     c = convert_grafana({"panels": [panel]}, GrafanaContext(), key="k")
+    assert (
+        convert_grafana(
+            {"panels": [{**panel, "yaxes": [{"format": "ops"}]}]}, GrafanaContext(), key="k"
+        ).doc["panels"][0]["options"]["unit"]
+        == "ops"
+    )
     o = c.doc["panels"][0]["options"]
     assert o["unit"] == "short" and o["thresholds"] == [{"value": 7, "color": "ok"}]
     got = {(s.what, s.reason) for s in c.skipped}
-    assert ("Unit ops", "Shown as a plain number.") in got
+    assert ("Unit rps", "Shown as a plain number.") in got
     assert ("Threshold 5", "OmniKrux thresholds mark values above them.") in got
 
 

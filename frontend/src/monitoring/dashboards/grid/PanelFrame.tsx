@@ -65,6 +65,8 @@ interface Props {
   /** When `blocked` is because the variable's source didn't answer: that read's words (it then
    * shows and counts as unreachable), else null. */
   blockedDown?: string | null;
+  /** A variable the panel uses holds a value that is gone: said in place of the empty words. */
+  missingNote?: string | null;
   refreshSeq: number;
   status: PanelStatusStore;
   /** `changes[panel.id]` in edit mode (0 in view mode): the chart's `changeId` and the run's `editId`. */
@@ -169,7 +171,7 @@ const blockedData = (reason: string, down: boolean): PanelData => ({
 });
 
 export const PanelFrame = memo(function PanelFrame({
-  dashboardId, panel, owner, ownerName, vars, range, waiting, blocked, blockedDown = null, refreshSeq, status, changeId: changes = 0, layout, tile, savedAlert,
+  dashboardId, panel, owner, ownerName, vars, range, waiting, blocked, blockedDown = null, missingNote = null, refreshSeq, status, changeId: changes = 0, layout, tile, savedAlert,
   openRule, spotlight = 0,
 }: Props) {
   const titleId = useId();
@@ -325,7 +327,7 @@ export const PanelFrame = memo(function PanelFrame({
       <div className={s.body}>
         {/* Only edits animate: view mode has none, and reduced motion always jumps. */}
         <PanelBody panel={panel} run={run} result={result} waiting={waiting} changeId={changeId}
-          animate={tile !== undefined && !reduced} compact={compact} retryable={blocked === null} />
+          animate={tile !== undefined && !reduced} compact={compact} retryable={blocked === null} missingNote={missingNote} />
       </div>
       {tile?.corner}
     </section>

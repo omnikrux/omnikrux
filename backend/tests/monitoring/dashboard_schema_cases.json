@@ -2309,7 +2309,7 @@
     "problems": [
       {
         "path": "variables[0].type",
-        "message": "Use one of: labelValues."
+        "message": "Use one of: labelValues, textbox, custom."
       },
       {
         "path": "variables[0].source.type",
@@ -3006,7 +3006,7 @@
     "problems": [
       {
         "path": "panels[0].options.unit",
-        "message": "Use one of: none, short, percent, percentunit, s, ms, bytes, Bps, reqps, cores."
+        "message": "Use one of: none, short, percent, percentunit, s, ms, bytes, Bps, reqps, cores, bps, pps, ops, iops, opm, rds."
       },
       {
         "path": "panels[0].options.decimals",

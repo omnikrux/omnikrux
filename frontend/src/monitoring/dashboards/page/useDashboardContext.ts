@@ -11,9 +11,9 @@ import { groupsKey, projectKey, projectsKey } from "../../api/hooks";
 import type { GroupOut, ProjectOut } from "../../api/types";
 import type { MonitoringView } from "../../shell/tabState";
 import { labelValues, type LabelValuesOut, type LabelValuesParams } from "../api";
-import { interpolate, VariableError, type ResolvedVars, type VarValue } from "../interpolate";
+import { escapeRegex, interpolate, VariableError, type ResolvedVars, type VarValue } from "../interpolate";
 import { sourceDidntAnswer, type DashboardOwner, type RangePin } from "../runPanel";
-import { variablesUsed, type DashboardSpec, type OwnerKind, type PanelSpec, type RefreshSpec, type SourceRef, type TimeSpec, type VariableSpec } from "../schema";
+import { customOptions, variablesUsed, type DashboardSpec, type OwnerKind, type PanelSpec, type RefreshSpec, type SourceRef, type TimeSpec, type VariableSpec } from "../schema";
 import { REFRESH_LABELS, refreshMs as refreshMsOf, resolveTime, stepFor } from "../time";
 
 export type DashboardViewState = Extract<MonitoringView, { page: "dashboard" }>;
@@ -36,6 +36,10 @@ export type VariableState = {
   fix: ProjectRef | null;
   selected: VarValue;
   missing: string[];
+  /** A saved default that no longer exists was replaced: what the bar says about it. */
+  notice?: string;
+  /** A custom variable's shown text per value, where it differs from the value. */
+  texts?: Record<string, string>;
 };
 
 /** The owner couldn't be read: the page says why and offers Try again instead of waiting forever. */
@@ -167,6 +171,7 @@ const VALUES_EVERY_MS = 5 * 60_000;
 function startingSelection(v: VariableSpec, fromView: VarValue | undefined): VarValue {
   const raw = fromView ?? v.default;
   if (raw === "all") return v.includeAll ? "all" : [];
+  if (v.type === "textbox") return raw.slice(0, 1);
   return v.multi ? raw : raw.slice(0, 1);
 }
 
@@ -226,6 +231,8 @@ export interface DashboardContext {
    * panel then counts as unreachable for the "no source answers" banner); else null.
    */
   blockedDown(panel: PanelSpec): string | null;
+  /** When a variable the panel uses holds a value the label no longer has: words saying so (shown when the panel is empty). */
+  missingWords(panel: PanelSpec): string | null;
   /** The owner (its project, or its group and the projects) couldn't be read. */
   ownerFailure: OwnerFailure | null;
   status: PanelStatusStore;
@@ -360,8 +367,17 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
     let errorKind: VariableErrorKind | null = null;
     let fix: ProjectRef | null = null;
     let down: string | null = null;
-    const failedEarlier = variablesUsed(v.match).find((name) => unusable.has(name));
-    if (owner === null || variablesUsed(v.match).some((name) => pending.has(name))) loading = true;
+    let texts: Record<string, string> | undefined;
+    let notice: string | undefined;
+    const match0 = v.match ?? "";
+    const failedEarlier = variablesUsed(match0).find((name) => unusable.has(name));
+    if (v.type === "textbox") {
+      // Free text: nothing to read, and an empty text stays empty.
+    } else if (v.type === "custom") {
+      const options = customOptions(v.query ?? "");
+      values = options.map((o) => o.value);
+      texts = Object.fromEntries(options.filter((o) => o.text !== o.value).map((o) => [o.value, o.text]));
+    } else if (owner === null || variablesUsed(match0).some((name) => pending.has(name))) loading = true;
     else if (failedEarlier !== undefined) {
       // Its selector needs an earlier variable that has no value: reading with "" would answer wrong.
       error = `It needs $${failedEarlier}, which couldn't load its values.`;
@@ -371,7 +387,7 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
     } else {
       let match: string | null = null;
       try {
-        match = interpolate(v.match, resolved, builtins);
+        match = interpolate(match0, resolved, builtins);
       } catch (err) {
         if (!(err instanceof VariableError)) throw err;
         error = err.message;
@@ -381,14 +397,14 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
       const params: LabelValuesParams[] = [];
       if (match !== null) {
         for (const p of members) {
-          const link = linkFor(p, v.source, ownerKind);
+          const link = linkFor(p, v.source as SourceRef, ownerKind);
           if (!link) {
-            error = noLink(p, v.source, ownerKind);
+            error = noLink(p, v.source as SourceRef, ownerKind);
             errorKind = "noSource";
             fix = { id: p.id, name: p.name };
             break;
           }
-          params.push({ sourceId: link.source_id, projectId: p.id, label: v.labelName, match, start: valuesRange.start, end: valuesRange.end });
+          params.push({ sourceId: link.source_id, projectId: p.id, label: v.labelName as string, match, start: valuesRange.start, end: valuesRange.end });
         }
       }
       if (error === null) {
@@ -424,11 +440,25 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
     if (loaded && !v.multi && selected !== "all" && selected.length === 0 && values.length > 0) selected = [values[0]];
     // A multi variable with nothing chosen (no default) would read as "match everything" while the bar says None.
     if (loaded && v.multi && selected !== "all" && selected.length === 0 && values.length > 0) selected = v.includeAll ? "all" : [values[0]];
-    const missing = loaded && selected !== "all" ? selected.filter((x) => !values.includes(x)) : [];
-    resolved[v.name] = { multi: v.multi, value: selected };
+    // A saved default that is entirely gone falls back as Grafana does, and says so. A value from the
+    // URL or picked by the user keeps today's behavior (it shows as "not found").
+    if (loaded && v.type !== "textbox" && selected !== "all" && selected.length > 0 && values.length > 0
+      && view.vars?.[v.name] === undefined && selected.every((x) => !values.includes(x))) {
+      const was = selected.join(", ");
+      selected = v.includeAll ? "all" : [values[0]];
+      notice = `${was} isn't a current value of $${v.name}; showing ${selected === "all" ? "All" : selected[0]}.`;
+    }
+    const missing = loaded && v.type !== "textbox" && selected !== "all" ? selected.filter((x) => !values.includes(x)) : [];
+    resolved[v.name] = {
+      multi: v.multi, value: selected,
+      // Grafana's All on a custom list is exactly its listed values.
+      ...(v.allValue !== undefined ? { allValue: v.allValue }
+        : v.type === "custom" && selected === "all" && values.length > 0 ? { allValue: values.map(escapeRegex).join("|") } : {}),
+      ...(loaded && values.length === 0 && { noValues: true }),
+    };
     if (loading) pending.add(v.name);
     if (error !== null && selected !== "all" && selected.length === 0) unusable.set(v.name, down);
-    states.push({ spec: v, values, loading, error, errorKind, fix, selected, missing });
+    states.push({ spec: v, values, loading, error, errorKind, fix, selected, missing, ...(notice && { notice }), ...(texts && { texts }) });
   }
 
   // Every label-values read, so each answer re-renders this (and the next variable can ask).
@@ -465,6 +495,13 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
     const name = panelVariables(panel).find((n) => unusableNow.has(n));
     return name === undefined ? null : (unusableNow.get(name) ?? null);
   }, [unusableNow]);
+  const missingWords = useCallback((panel: PanelSpec): string | null => {
+    for (const name of panelVariables(panel)) {
+      const v = variables.find((x) => x.spec.name === name);
+      if (v && v.missing.length > 0) return `$${name} is ${v.missing.map((m) => `"${m}"`).join(", ")}, which ${v.missing.length > 1 ? "aren't current values" : "isn't a current value"}. Pick another value.`;
+    }
+    return null;
+  }, [variables]);
   const paramsRef = useRef(paramsByVariable);
   paramsRef.current = paramsByVariable;
   const retryVariable = useCallback((name: string) => {
@@ -473,6 +510,6 @@ export function useDashboardContext(view: DashboardViewState, spec: DashboardSpe
 
   return {
     owner, ownerName, vars, variables, projects, range, time, now: clock.now, refresh, refreshMs, fixedRange,
-    refreshSeq: clock.seq, sourcesDown, paused, refreshNow, retryVariable, waiting, blocked, blockedDown, ownerFailure, status,
+    refreshSeq: clock.seq, sourcesDown, paused, refreshNow, retryVariable, waiting, blocked, blockedDown, missingWords, ownerFailure, status,
   };
 }

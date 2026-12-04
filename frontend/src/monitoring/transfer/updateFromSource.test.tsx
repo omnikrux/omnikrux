@@ -74,11 +74,11 @@ const REFUSED = "Save or discard your draft before updating from the source.";
 
 const grafanaOrigin = (over: Partial<OriginOut> = {}): OriginOut => ({
   kind: "grafana", via: "grafana", label: "Team Grafana", grafana_id: "gf1", grafana_name: "Team Grafana", grafana_uid: "api-latency",
-  grafana_version: 7, imported_at: IMPORTED_AT, imported_version: 1, updated_at: null, updated_version: null, can_refetch: true, ...over,
+  grafana_version: 7, imported_at: IMPORTED_AT, imported_version: 1, updated_at: null, updated_version: null, can_refetch: true, skipped: [], ...over,
 });
 const fileOrigin = (): OriginOut => ({
   kind: "grafana", via: "file", label: "api-latency.json", grafana_id: null, grafana_name: null, grafana_uid: "api-latency",
-  grafana_version: 7, imported_at: IMPORTED_AT, imported_version: 1, updated_at: null, updated_version: null, can_refetch: false,
+  grafana_version: 7, imported_at: IMPORTED_AT, imported_version: 1, updated_at: null, updated_version: null, can_refetch: false, skipped: [],
 });
 
 const preview = (over: Partial<UpdatePreviewOut> = {}): UpdatePreviewOut => ({
@@ -201,6 +201,13 @@ const lokiRef = {
 const UNREACHABLE = "Couldn't reach Team Grafana. Check that it's running, then check again.";
 
 describe("Update from source", () => {
+  it("an imported dashboard says what was dropped on import", async () => {
+    seed({ origins: { d1: grafanaOrigin({ skipped: [{ where: 'Panel "Requests"', what: "Transformations", reason: "Transformations aren't in OmniKrux." }] }) } });
+    const { user } = await open();
+    await user.click(await screen.findByText("1 item was dropped on import"));
+    expect(await screen.findByText(/Transformations aren't in OmniKrux/)).toBeTruthy();
+  });
+
   it("update from source shows the diff and warns about local edits", async () => {
     const api = seed();
     const { user } = await open();

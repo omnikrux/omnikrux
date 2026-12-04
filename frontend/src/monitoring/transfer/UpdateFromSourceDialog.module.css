@@ -270,3 +270,19 @@
     padding-right: 16px;
   }
 }
+
+.dropped {
+  padding: 2px 16px 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.dropped summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.dropped summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

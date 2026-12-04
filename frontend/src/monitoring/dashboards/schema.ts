@@ -36,7 +36,13 @@ export type Unit =
   | "bytes"
   | "Bps"
   | "reqps"
-  | "cores";
+  | "cores"
+  | "bps"
+  | "pps"
+  | "ops"
+  | "iops"
+  | "opm"
+  | "rds";
 export type ThresholdColor = "ok" | "warn" | "bad";
 
 export const SCHEMA_VERSION = 1;
@@ -68,6 +74,12 @@ export const UNITS: readonly Unit[] = [
   "Bps",
   "reqps",
   "cores",
+  "bps",
+  "pps",
+  "ops",
+  "iops",
+  "opm",
+  "rds",
 ];
 export const REFRESH_CHOICES: readonly (RefreshSpec)[] = [
   null,
@@ -89,6 +101,7 @@ export const DEFAULT_SIZES: Readonly<Record<PanelType, { w: number; h: number }>
 export const BUILTIN_VARIABLES: readonly string[] = ["__interval", "__rate_interval", "__range"];
 
 const SOURCE_TYPES = ["prometheus", "loki"] as const;
+const VARIABLE_TYPES = ["labelValues", "textbox", "custom"] as const;
 const THRESHOLD_COLORS: readonly ThresholdColor[] = ["ok", "warn", "bad"];
 const CALCS = ["last", "mean", "max", "min", "sum"] as const;
 const LEGENDS = ["bottom", "hidden"] as const;
@@ -183,16 +196,37 @@ export type PanelSpec =
   | (PanelBase & { type: "bar"; options: BarOptions })
   | (PanelBase & { type: "table"; options: TableOptions })
   | (PanelBase & { type: "logs"; options: LogsOptions });
+export type VariableType = "labelValues" | "textbox" | "custom";
+/**
+ * A variable. Only `labelValues` has a source, label name and match; `custom` has a `query` (a
+ * comma separated list, `text : value` allowed); `textbox` has one free text in `default`
+ * (`[]` is the empty text). `allValue` and `hidden` are written only when set.
+ */
 export interface VariableSpec {
   name: string;
   label: string;
-  type: "labelValues";
-  source: SourceRef;
-  labelName: string;
-  match: string;
+  type: VariableType;
+  source?: SourceRef;
+  labelName?: string;
+  match?: string;
+  query?: string;
   multi: boolean;
   includeAll: boolean;
   default: "all" | string[];
+  allValue?: string;
+  hidden?: true;
+}
+
+/** (text, value) of a custom variable's list: `value` or `text : value`; `\,` is a comma. */
+export function customOptions(query: string): { text: string; value: string }[] {
+  return query
+    .split(/(?<!\\),/)
+    .map((part) => part.replace(/\\,/g, ",").trim())
+    .map((part) => {
+      const m = /\s:\s/.exec(part); // linear time, unlike a lazy group
+      return m ? { text: part.slice(0, m.index).trim(), value: part.slice(m.index + m[0].length).trim() } : { text: part, value: part };
+    })
+    .filter((o) => o.value !== "");
 }
 export interface TimeSpec {
   from: string;
@@ -228,7 +262,7 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 const LABEL = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PANEL_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const REF = /^[A-Z]$/;
-export const REL_TIME = /^now-([0-9]+)([smhdw])$/;
+export const REL_TIME = /^now-([0-9]+)([smhdwMy])$/;
 export const ABS_TIME = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z$/;
 const USED = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g;
 const UNIT_SECONDS: Record<string, bigint> = {
@@ -237,6 +271,8 @@ const UNIT_SECONDS: Record<string, bigint> = {
   h: 3600n,
   d: 86400n,
   w: 604800n,
+  M: 2592000n, // a month is 30 days, a year 365: Grafana's own reading
+  y: 31536000n,
 };
 
 // --- the walker ---------------------------------------------------------------------------
@@ -549,55 +585,76 @@ function variable(
     );
   }
   const typeRaw = required(w, obj, path, "type");
-  if (typeRaw !== MISSING) enumOf(w, typeRaw, at(path, "type"), ["labelValues"]);
-  const srcRaw = required(w, obj, path, "source");
-  const src = srcRaw !== MISSING ? source(w, srcRaw, at(path, "source")) : null;
-  const labelRaw = required(w, obj, path, "labelName");
-  let labelName: string | null = null;
-  if (labelRaw !== MISSING) {
-    labelName = text(w, labelRaw, at(path, "labelName"));
-    if (labelName !== null && !LABEL.test(labelName)) {
-      w.add(
-        at(path, "labelName"),
-        "Use a label name: letters, digits and _, not starting with a digit.",
-      );
-    }
+  let kind: VariableType = "labelValues";
+  if (typeRaw !== MISSING) {
+    kind = enumOf(w, typeRaw, at(path, "type"), VARIABLE_TYPES) ?? "labelValues";
   }
-  let match = "";
-  if (hasOwn(obj, "match")) {
-    const t = longText(w, obj.match, at(path, "match"), 1000, "Use at most 1000 characters.");
-    if (t !== null) {
-      match = t;
-      checkUses(w, t, at(path, "match"), defined, index);
+  const out: Obj = { name, label, type: kind };
+  if (kind === "labelValues") {
+    const srcRaw = required(w, obj, path, "source");
+    out.source = srcRaw !== MISSING ? source(w, srcRaw, at(path, "source")) : null;
+    const labelRaw = required(w, obj, path, "labelName");
+    let labelName: string | null = null;
+    if (labelRaw !== MISSING) {
+      labelName = text(w, labelRaw, at(path, "labelName"));
+      if (labelName !== null && !LABEL.test(labelName)) {
+        w.add(
+          at(path, "labelName"),
+          "Use a label name: letters, digits and _, not starting with a digit.",
+        );
+      }
     }
+    out.labelName = labelName;
+    let match = "";
+    if (hasOwn(obj, "match")) {
+      const t = longText(w, obj.match, at(path, "match"), 1000, "Use at most 1000 characters.");
+      if (t !== null) {
+        match = t;
+        checkUses(w, t, at(path, "match"), defined, index);
+      }
+    }
+    out.match = match;
+  } else if (kind === "custom") {
+    // Only a label values variable has a source: the other kinds carry no source key.
+    const queryRaw = required(w, obj, path, "query");
+    let query: string | null = null;
+    if (queryRaw !== MISSING) {
+      query = longText(w, queryRaw, at(path, "query"), 2000, "Use at most 2000 characters.");
+      if (query !== null && customOptions(query).length === 0) {
+        w.add(at(path, "query"), "List at least one value, separated by commas.");
+      } else if (query !== null && customOptions(query).length > MAX_VARIABLE_VALUES) {
+        w.add(at(path, "query"), "At most 100 values.");
+      }
+    }
+    out.query = query;
   }
+  const textbox = kind === "textbox";
   const multi = hasOwn(obj, "multi") ? boolean(w, obj.multi, at(path, "multi")) : false;
   const includeAll = hasOwn(obj, "includeAll")
     ? boolean(w, obj.includeAll, at(path, "includeAll"))
     : false;
+  if (textbox && (multi || includeAll)) {
+    w.add(path, "A text box variable has one value: no multi and no includeAll.");
+  }
+  out.multi = multi;
+  out.includeAll = includeAll;
   const def = variableDefault(w, obj, path, multi, includeAll);
-  unknownKeys(w, obj, path, [
-    "name",
-    "label",
-    "type",
-    "source",
-    "labelName",
-    "match",
-    "multi",
-    "includeAll",
-    "default",
-  ]);
-  return {
-    name,
-    label,
-    type: "labelValues",
-    source: src,
-    labelName,
-    match,
-    multi,
-    includeAll,
-    default: def,
-  };
+  if (textbox && Array.isArray(def) && def.length > 1) {
+    w.add(at(path, "default"), "A text box variable starts with one text.");
+  }
+  out.default = def;
+  // Optional, written only when set: a document without them stays as it was.
+  if (!textbox && hasOwn(obj, "allValue") && obj.allValue !== null) {
+    const value = longText(w, obj.allValue, at(path, "allValue"), 200, "Use at most 200 characters.");
+    if (value) out.allValue = value;
+  }
+  if (hasOwn(obj, "hidden") && boolean(w, obj.hidden, at(path, "hidden"))) out.hidden = true;
+  const allowed = ["name", "label", "type", "multi", "includeAll", "default", "hidden"];
+  if (kind === "labelValues") allowed.push("source", "labelName", "match");
+  if (kind === "custom") allowed.push("query");
+  if (!textbox) allowed.push("allValue");
+  unknownKeys(w, obj, path, allowed);
+  return out;
 }
 
 // --- panels -------------------------------------------------------------------------------

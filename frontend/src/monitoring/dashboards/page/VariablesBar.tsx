@@ -187,6 +187,37 @@ function Picker({
   );
 }
 
+const TYPING_MS = 400;
+
+/** A text box variable: free text, sent as you type (after a short pause) and on leaving the field. */
+function TextVar({ label, value, onChange }: { label: string; value: string; onChange(value: string): void }) {
+  const [text, setText] = useState(value);
+  const sent = useRef(value);
+  // The view changed it (Back, a link): show that.
+  useEffect(() => { if (value !== sent.current) { sent.current = value; setText(value); } }, [value]);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const send = (next: string) => {
+    window.clearTimeout(timer.current);
+    if (next === sent.current) return;
+    sent.current = next;
+    onChange(next);
+  };
+  return (
+    <label className={s.varText}>
+      <span className={s.varName}>{label}:</span>
+      <input className={s.varTextInput} value={text} spellCheck={false} autoComplete="off" placeholder="type to filter"
+        onChange={(e) => {
+          setText(e.target.value);
+          window.clearTimeout(timer.current);
+          const next = e.target.value;
+          timer.current = window.setTimeout(() => send(next), TYPING_MS);
+        }}
+        onBlur={() => send(text)} onKeyDown={(e) => { if (e.key === "Enter") send(text); }} />
+    </label>
+  );
+}
+
 interface Props {
   projects: { all: ProjectRef[]; selected: VarValue } | null;
   /** Projects are still being read. */
@@ -201,20 +232,29 @@ interface Props {
 
 export function VariablesBar({ projects, projectsLoading, variables, onVar, onProjects, onRetry, onOpenProject }: Props) {
   const projectValues = useMemo(() => projects?.all.map((p) => ({ value: p.id, name: p.name })) ?? [], [projects]);
-  if (!projects && variables.length === 0) return null;
+  // A hidden variable still works (its value is sent); it just isn't in the bar.
+  const shown = variables.filter((v) => v.spec.hidden !== true);
+  if (!projects && shown.length === 0) return null;
+  const notices = shown.flatMap((v) => (v.notice ? [v.notice] : []));
   return (
+    <>
     <div className={s.vars} role="group" aria-label="Variables">
       {projects && (
         <Picker label="Projects" pending={projectsLoading} values={projectValues} selected={projects.selected} missing={[]}
           multi includeAll allChecksEach loading={projectsLoading} error={null} onChange={onProjects} />
       )}
-      {variables.map((v) => (
+      {shown.map((v) => v.spec.type === "textbox" ? (
+        <TextVar key={v.spec.name} label={v.spec.label} value={v.selected === "all" ? "" : (v.selected[0] ?? "")}
+          onChange={(text) => onVar(v.spec.name, [text])} />
+      ) : (
         <Picker key={v.spec.name} label={v.spec.label} pending={v.loading && !v.spec.multi && v.selected !== "all" && v.selected.length === 0}
-          values={v.values.map((x) => ({ value: x, name: x }))} selected={v.selected} missing={v.missing}
+          values={v.values.map((x) => ({ value: x, name: v.texts?.[x] ?? x }))} selected={v.selected} missing={v.missing}
           multi={v.spec.multi} includeAll={v.spec.includeAll} allChecksEach={false} loading={v.loading} error={v.error}
           errorKind={v.errorKind} fix={v.fix} onRetry={() => onRetry(v.spec.name)} onFix={onOpenProject}
           onChange={(value) => onVar(v.spec.name, value)} />
       ))}
     </div>
+    {notices.map((n) => <p key={n} className={s.varNotice} role="status">{n}</p>)}
+    </>
   );
 }

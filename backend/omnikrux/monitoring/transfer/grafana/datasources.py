@@ -34,6 +34,11 @@ class Ref:
     type: str | None
     name: str
 
+    def __post_init__(self) -> None:
+        # Grafana files spell plugin types both ways ("Loki", "loki"): one spelling everywhere.
+        if self.type is not None:
+            object.__setattr__(self, "type", self.type.lower())
+
 
 @dataclass(frozen=True)
 class Special:
@@ -100,5 +105,9 @@ def resolve(raw, *, ctx, inputs: dict, ds_vars: dict, default_key: str) -> DsRes
         if ds.uid == token or (not by_uid and ds.name == token):
             return Ref(f"grafana:uid:{ds.uid}", ds.type or plugin, ds.name)
     if by_uid:
+        # Grafana falls back from a uid that doesn't exist to the data source of that name.
+        for ds in ctx.datasources:
+            if ds.name == token:
+                return Ref(f"grafana:uid:{ds.uid}", ds.type or plugin, ds.name)
         return Ref(f"grafana:uid:{token}", plugin, token)
     return Ref(f"grafana:name:{token}", None, token)

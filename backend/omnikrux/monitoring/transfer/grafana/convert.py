@@ -240,7 +240,8 @@ def _convert(value: object, ctx: GrafanaContext, key: str) -> ConvertedDashboard
 
     var_result = convert_variables(d.get("templating"), state.resolve)
     for v in var_result.variables:
-        v["source"]["type"] = state.note_ref(var_result.refs[v["name"]])
+        if v["name"] in var_result.refs:
+            v["source"]["type"] = state.note_ref(var_result.refs[v["name"]])
     state.known = frozenset(v["name"] for v in var_result.variables)
 
     results: list[tuple[PanelResult, dict]] = []
@@ -303,7 +304,7 @@ def _convert(value: object, ctx: GrafanaContext, key: str) -> ConvertedDashboard
             if q["source"]["id"] not in used_keys:
                 used_keys.append(q["source"]["id"])
     for v in doc["variables"] if doc else []:
-        if v["source"]["id"] not in used_keys:
+        if "source" in v and v["source"]["id"] not in used_keys:
             used_keys.append(v["source"]["id"])
     refs: tuple[SourceRefFound, ...] = tuple(state.refs[k] for k in used_keys if k in state.refs)
     sources = [(e["panel"]["id"], _id_of(e["result"].grafana_id)) for e in entries]

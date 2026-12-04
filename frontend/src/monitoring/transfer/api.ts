@@ -276,6 +276,8 @@ export interface OriginOut {
   updated_version: number | null;
   /** Whether the source can be read again without a file: its Grafana connection still exists. */
   can_refetch: boolean;
+  /** What the import (or the last update) left out, and why. */
+  skipped: SkippedOut[];
 }
 
 export interface UpdatePreviewIn {

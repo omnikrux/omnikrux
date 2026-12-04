@@ -413,3 +413,15 @@ describe("An empty panel's words on a refresh, fix round 1", () => {
     expect(generic.hit).toBe(false);
   });
 });
+
+describe("An answer too big to read", () => {
+  it("says there is too much data, never that the source is unreachable", async () => {
+    shop({ queryAnswers: { up: { error: { code: "too_large", message: "The answer is larger than OmniKrux reads." }, status: 502 } } });
+    await open();
+    const p = frame("p-2");
+    expect(await within(p).findByText("Too much data")).toBeTruthy();
+    expect(within(p).queryByText("Source unreachable")).toBeNull();
+    expect(within(p).getByText("The answer is larger than OmniKrux reads.")).toBeTruthy();
+  });
+});
+

@@ -122,7 +122,7 @@ def test_variables_from_the_modern_fixture():
         ),
     ]
     assert {
-        ("Variable $env", "A custom variable"),
+        ("Variable $env", "A constant variable"),
         ("Variable $window", "An interval variable"),
         ('Panel "Env pods"', "Query A"),
         ('Panel "Env pods"', "The whole panel"),
@@ -175,7 +175,7 @@ def test_variable_skips_have_their_words():
     unknown = "Uses $nothing, a Grafana variable OmniKrux couldn't copy."
     assert ("Variable $d", "Its query", unknown) in got
     assert ("Variable $e", "Its data source", "mysql variables aren't supported yet.") in got
-    only_values = "Only label values variables are in OmniKrux."
+    only_values = "Only label values, text box and custom variables are in OmniKrux."
     assert ("Variable $f", "A constant variable", only_values) in got
 
 
@@ -241,7 +241,7 @@ def test_every_converted_query_takes_a_filter(name):
 def test_a_variable_after_one_that_was_not_copied_says_so():
     c = convert_dashboard(
         [
-            {"name": "env", "type": "custom", "query": "prod,staging"},
+            {"name": "env", "type": "constant", "query": "prod,staging"},
             qvar("job", query='label_values(up{env="$env"}, job)'),
         ]
     )

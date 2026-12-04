@@ -115,7 +115,7 @@
       },
       {
         "name": "env",
-        "type": "custom",
+        "type": "constant",
         "query": "prod,staging",
         "current": {
           "text": "prod",

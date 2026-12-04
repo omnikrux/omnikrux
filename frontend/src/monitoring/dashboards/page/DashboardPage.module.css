@@ -994,3 +994,48 @@
   white-space: nowrap;
   border: 0;
 }
+
+/* A text box variable: the field sits in the same pill as a picker's button. */
+.varText {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: var(--surf);
+  font-size: 12px;
+}
+
+.varText:focus-within {
+  border-color: color-mix(in srgb, var(--focus) 60%, var(--rule));
+}
+
+.varTextInput {
+  box-sizing: border-box;
+  width: 16ch;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+}
+
+.varTextInput:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+
+.varTextInput::placeholder {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.varNotice {
+  margin: -4px 0 10px;
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.45;
+}
