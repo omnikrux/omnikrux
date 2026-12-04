@@ -103,4 +103,15 @@ describe("On call", () => {
     expect(panel.getByLabelText("First day")).toBeTruthy();
     expect(panel.getByLabelText("Last day")).toBeTruthy();
   });
+
+  it("moves the end of a window along with its start", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New window" }));
+    const panel = within(await screen.findByRole("dialog", { name: /New/ }));
+    typeDate(panel.getByLabelText("Starts"), "2026-12-10T10:00");
+    typeDate(panel.getByLabelText("Ends"), "2026-12-10T12:30");
+    typeDate(panel.getByLabelText("Starts"), "2026-12-11T09:00");
+    expect((panel.getByLabelText("Ends") as HTMLInputElement).value).toContain("11 Dec");
+    expect((panel.getByLabelText("Ends") as HTMLInputElement).value).toContain("11:30");
+  });
 });

@@ -6,6 +6,7 @@ import { KIND_HINTS, KIND_NAMES, isFreeze, isFreezeWin } from "../api/kinds";
 import type { ChannelsOut, ReminderIn, ShiftOut, TaskOut, WindowIn, WindowKind, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
+import { readValue, writeValue } from "../picker/when";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import { addDays, fromZoned, onCallAt, zonedParts } from "../time";
@@ -40,6 +41,12 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
   const [title, setTitle] = useState(w?.title ?? "");
   const [start, setStart] = useState(m ? local(m.starts_at, zone) : f ? f.start_date : freeze ? day : `${day}T22:00`);
   const [end, setEnd] = useState(m ? local(m.ends_at, zone) : f ? f.end_date : freeze ? addDays(day, 6) : `${day}T23:00`);
+  // The end keeps its distance from the start when the start moves.
+  const moveStart = (v: string) => {
+    const [a, b, c] = [readValue(start), readValue(end), readValue(v)];
+    if (a && b && c && b >= a) setEnd(writeValue(new Date(c.getTime() + b.getTime() - a.getTime()), freeze ? "date" : "datetime"));
+    setStart(v);
+  };
   const [changeRef, setChangeRef] = useState(m?.change_ref ?? "");
   const [systems, setSystems] = useState(m?.systems ?? []);
   const [appliesTo, setAppliesTo] = useState(f?.applies_to ?? "");
@@ -98,7 +105,7 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
       )}>
         {freeze && <p className={styles.hint} style={{ margin: 0 }}>{KIND_HINTS[kind as Exclude<WindowKind, "maintenance">]} It shows as a red band on every calendar view and the rota keeps running.</p>}
         <div className={styles.field}><label htmlFor="w-title">Title</label><input id="w-title" maxLength={200} {...invalidProps(error, "w-title")} value={title} onChange={e => setTitle(e.target.value)} /></div>
-        <div className={styles.field}><label htmlFor="w-start">{freeze ? "First day" : "Starts"}</label><DateField id="w-start" {...invalidProps(error, "w-start")} mode={freeze ? "date" : "datetime"} zone={zone} value={start} onChange={setStart} /></div>
+        <div className={styles.field}><label htmlFor="w-start">{freeze ? "First day" : "Starts"}</label><DateField id="w-start" {...invalidProps(error, "w-start")} mode={freeze ? "date" : "datetime"} zone={zone} value={start} onChange={moveStart} /></div>
         <div className={styles.field}><label htmlFor="w-end">{freeze ? "Last day" : "Ends"}</label><DateField id="w-end" {...invalidProps(error, "w-end")} mode={freeze ? "date" : "datetime"} zone={zone} value={end} onChange={setEnd} partner={start} /></div>
         {freeze ? (
           <>
