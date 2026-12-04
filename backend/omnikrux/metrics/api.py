@@ -16,7 +16,14 @@ from omnikrux.kube.connections import kube_error_message
 from omnikrux.kube.http import call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
 from omnikrux.metrics.cache import MetricsCache
-from omnikrux.metrics.client import NOT_RUNNING, failure_of, fetch_one, is_stale, parse_window
+from omnikrux.metrics.client import (
+    NO_DATA_YET,
+    NOT_RUNNING,
+    failure_of,
+    fetch_one,
+    is_stale,
+    parse_window,
+)
 from omnikrux.metrics.models import (
     ClusterMetrics,
     ContainerUsage,
@@ -118,7 +125,9 @@ async def pod_metrics(cluster_id: str, namespace: str, name: str, request: Reque
         body, failure = await _metrics_or_failure(api, "pods", namespace, name)
         if body is None:
             state, message = failure
-            if message.startswith("No metrics yet") and (pod.get("status") or {}).get("phase") in (
+            if message == NO_DATA_YET.format(name=name) and (pod.get("status") or {}).get(
+                "phase"
+            ) in (
                 "Succeeded",
                 "Failed",
             ):

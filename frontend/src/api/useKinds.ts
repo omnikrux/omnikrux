@@ -23,7 +23,7 @@ export function useKinds(): UseQueryResult<KindsResponse> {
   return useQuery({
     queryKey: KINDS_QUERY_KEY,
     queryFn: () => getJson<KindsResponse>("/api/kinds"),
-    staleTime: Infinity,
+    staleTime: 10 * 60_000, // the hub caches kinds for 5 minutes; a changed cluster set refetches sooner
   });
 }
 

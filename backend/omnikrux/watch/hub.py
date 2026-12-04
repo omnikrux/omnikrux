@@ -256,7 +256,7 @@ class WatchHub:
                 logger.warning("forgetting cluster %s elsewhere failed", cluster_id, exc_info=True)
 
     async def _cluster_name(self, cluster_id: str) -> str:
-        return next(c.name for c in await self._registry.list() if c.id == cluster_id)
+        return next((c.name for c in await self._registry.list() if c.id == cluster_id), cluster_id)
 
     async def _watch_error(self, cluster_id: str, exc: Exception) -> str:
         """Words a failed watch. A cloud cluster's raw error can name its private API endpoint

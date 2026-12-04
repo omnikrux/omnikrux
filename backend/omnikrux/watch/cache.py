@@ -201,14 +201,14 @@ class WatchCache:
     async def _log_down(self, exc: Exception, message: str) -> None:
         """One line when a cluster goes down (the reason, no traceback for a known connectivity
         failure); retries stay quiet."""
+        if not isinstance(exc, (ClusterUnavailable, *CONNECTIVITY_ERRORS)):
+            # One kind failing on its own (a 403, a bug) is not the cluster going down.
+            logger.warning("watch failed for cluster %s", await self._cluster_name(), exc_info=exc)
+            return
         if self.cluster_id in self._down:
             return
         self._down.add(self.cluster_id)
-        name = await self._cluster_name()
-        if isinstance(exc, (ClusterUnavailable, *CONNECTIVITY_ERRORS)):
-            logger.warning("cluster %s is unreachable: %s", name, message)
-        else:
-            logger.warning("watch failed for cluster %s", name, exc_info=exc)
+        logger.warning("cluster %s is unreachable: %s", await self._cluster_name(), message)
 
     async def _error_message(self, exc: Exception) -> str:
         if self._describe_error is not None:
