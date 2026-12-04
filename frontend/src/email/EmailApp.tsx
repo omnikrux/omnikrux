@@ -316,6 +316,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       return;
     }
     // Delete for good (and a Trash with no folder): gone at once, back with a notice if the server says no
+    setArrived((a) => a.filter((x) => keyOf(x.c) !== key));
     setHidden((h) => [...h, key]); setSelected(null); focusRow(); say(done);
     try {
       await queue(() => api.act(c.account_id, c.message_ids, action, folder));

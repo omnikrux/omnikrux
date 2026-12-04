@@ -802,14 +802,20 @@ async def save_draft(
     async def save(provider) -> str:
         carried: list[compose.Upload] = []
         if keep and draft_id:
-            old = await asyncio.to_thread(mail.parse, await provider.raw(draft_id))
-            for part in mail.parts_of(old):
-                if part.get_content_disposition() == "attachment" and part.get_filename() in keep:
+            try:
+                old = await asyncio.to_thread(mail.parse, await provider.raw(draft_id))
+            except Exception:  # the old draft is gone: nothing to carry over
+                old = None
+            wanted = list(
+                keep
+            )  # each name is carried once, so a new file of the same name stays separate
+            for part in mail.parts_of(old) if old else []:
+                name = part.get_filename()
+                if part.get_content_disposition() == "attachment" and name in wanted:
+                    wanted.remove(name)
                     carried.append(
                         compose.Upload(
-                            part.get_filename(),
-                            part.get_content_type(),
-                            part.get_payload(decode=True) or b"",
+                            name, part.get_content_type(), part.get_payload(decode=True) or b""
                         )
                     )
         original = None
