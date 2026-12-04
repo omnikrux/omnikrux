@@ -61,7 +61,7 @@ async def save_columns(body: ColumnsIn, request: Request, session: Session) -> l
         raise fail(422, "bad_columns", "The board changed. Reload it and try again.")
     removed = set(current) - set(keys)
     for key in removed:
-        if (target := body.move.get(key)) not in keys:
+        if body.move.get(key) not in keys:
             used = await session.scalar(select(Task.id).where(Task.lane == key).limit(1))
             if used is not None:
                 raise fail(422, "move_needed", "Say where the tasks of a removed column go.")

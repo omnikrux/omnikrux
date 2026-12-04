@@ -87,7 +87,9 @@ def fill(task: Task, body: TaskIn) -> None:
 
 
 async def out(session: AsyncSession, task: Task) -> dict:
-    return task_out(task, await done_key(session), reminder_out(await reminder_of(session, "task", task.id)))
+    return task_out(
+        task, await done_key(session), reminder_out(await reminder_of(session, "task", task.id))
+    )
 
 
 @router.get("/tasks")
