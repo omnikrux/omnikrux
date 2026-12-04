@@ -769,3 +769,24 @@ async def test_why_empty_refuses_a_cross_origin_request(
 )
 def test_age_words(seconds, words):
     assert age_words(seconds) == words
+
+
+async def test_an_or_query_is_not_missing_while_one_side_exists(
+    monitoring_app, fake_prometheus, linked_project
+):
+    http, _ = monitoring_app
+    shop = linked_project
+    fake_prometheus.label_values["__name__"] = ["container_cpu_usage_seconds_total"]
+    query = f"sum(container_cpu_usage_seconds_total) or sum({THROTTLED})"
+    body = prometheus_body(
+        shop.source_id,
+        shop.project_id,
+        ["container_cpu_usage_seconds_total", THROTTLED],
+        query=query,
+    )
+    reason, _ = answer(await http.post(WHY, json=body))
+    assert reason == "nothing_matched"
+    # Every side missing still says so.
+    fake_prometheus.label_values["__name__"] = []
+    reason, _ = answer(await http.post(WHY, json=body))
+    assert reason == "missing_metric"

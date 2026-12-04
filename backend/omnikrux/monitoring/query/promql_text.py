@@ -68,3 +68,8 @@ def metric_names(expr: str) -> list[str]:
 def has_comparison(expr: str) -> bool:
     """Whether `expr` compares (`>`, `<`, `==`, `!=`, `>=`, `<=`) outside strings and `{…}`."""
     return _COMPARISON.search(outside_literals(expr)) is not None
+
+
+def has_or(expr: str) -> bool:
+    """Whether `expr` has an `or` operator outside strings and `{…}`."""
+    return re.search(r"(?<![\w:])or(?![\w:])", outside_literals(expr), re.IGNORECASE) is not None

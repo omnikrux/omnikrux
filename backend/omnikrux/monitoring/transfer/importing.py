@@ -292,7 +292,8 @@ def _text_label(input: TextInput) -> tuple[OriginVia, str]:
 
 def _doc_sources(doc: dict):
     for v in doc.get("variables", []):
-        yield v["source"]
+        if v.get("source") is not None:
+            yield v["source"]
     for panel in doc.get("panels", []):
         for q in panel.get("queries", []):
             yield q["source"]
@@ -787,7 +788,7 @@ class _Planned:
     converted: ConvertedDashboard
     doc: dict
     mapping: dict[str, MappingChoice]
-    skipped: int
+    skipped: list[SkippedItem]
 
 
 @dataclass(frozen=True)
@@ -869,7 +870,7 @@ def _plan(
             if sid is not None and sid not in target.links:  # never: the mapping is checked
                 message = UNLINKED_SOURCE.format(source=sid, project=target.name)
                 raise TransferError(422, "unlinked_source", message, key=c.key)
-    skipped = len(c.skipped) + len(items) + len(alert_items)
+    skipped = [*c.skipped, *items, *alert_items]
     return _Planned(c.key, c, doc, mine, skipped)
 
 
@@ -1033,7 +1034,7 @@ async def _begin_all(
                 "from": label,
                 "panels": panel_count(p.doc),
                 "alerts": _alert_count(p.doc),
-                "skipped": p.skipped,
+                "skipped": len(p.skipped),
                 "batch": batch,
             }
             started.append(
@@ -1126,6 +1127,7 @@ async def _write(
                         imported_at=moment,
                         imported_version=1,
                         panels={src: pid for pid, src in p.converted.panel_sources if pid in ids},
+                        skipped=[(s.where, s.what, s.reason) for s in p.skipped],
                     ),
                     session=session,
                 )

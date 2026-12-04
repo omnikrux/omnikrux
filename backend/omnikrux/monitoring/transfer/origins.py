@@ -61,6 +61,20 @@ def mapping_from_json(text: str) -> dict[str, MappingChoice]:
     return found
 
 
+MAX_SKIPPED_KEPT = 500
+
+
+def skipped_json(items: object) -> str:
+    return json.dumps([[i.where, i.what, i.reason] for i in items][:MAX_SKIPPED_KEPT])  # type: ignore[attr-defined]
+
+
+def _skipped_from_json(text: str) -> list[tuple[str, str, str]]:
+    raw = json.loads(text or "[]")
+    if not isinstance(raw, list):
+        return []
+    return [tuple(i) for i in raw if isinstance(i, list) and len(i) == 3]  # type: ignore[misc]
+
+
 def _panels_json(panels: Mapping[str, str]) -> str:
     return json.dumps(dict(panels), sort_keys=True)
 
@@ -91,6 +105,8 @@ class OriginRecord:
     updated_version: int | None = None
     # {the source's panel identity: panel id}: an update gives a known source panel its id.
     panels: dict[str, str] = field(default_factory=dict)
+    # (where, what, reason) of what the import left out.
+    skipped: list[tuple[str, str, str]] = field(default_factory=list)
 
 
 def _record(row: DashboardOriginRow) -> OriginRecord:
@@ -111,6 +127,7 @@ def _record(row: DashboardOriginRow) -> OriginRecord:
         updated_at=utc(row.updated_at),
         updated_version=row.updated_version,
         panels=_panels_from_json(row.panels),
+        skipped=_skipped_from_json(row.skipped),
     )
 
 
@@ -132,6 +149,7 @@ class OriginStore:
             source_title=o.source_title,
             mapping=mapping_json(o.mapping),
             panels=_panels_json(o.panels),
+            skipped=json.dumps([list(i) for i in o.skipped][:MAX_SKIPPED_KEPT]),
             digest=o.digest,
             imported_at=o.imported_at,
             imported_version=o.imported_version,
@@ -158,6 +176,7 @@ class OriginStore:
         mapping: Mapping[str, MappingChoice],
         now: datetime,
         panels: Mapping[str, str] | None = None,
+        skipped: object = None,
         session: AsyncSession | None = None,
     ) -> OriginRecord:
         """The dashboard was updated from its source as `version`; `panels` None keeps the stored
@@ -174,6 +193,8 @@ class OriginStore:
             row.mapping = mapping_json(mapping)
             if panels is not None:
                 row.panels = _panels_json(panels)
+            if skipped is not None:
+                row.skipped = skipped_json(skipped)
             await s.flush()
             return _record(row)
 

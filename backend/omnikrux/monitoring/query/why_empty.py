@@ -35,7 +35,7 @@ from pydantic import (
 
 from omnikrux.monitoring.projects.types import Matcher, UnknownProject
 from omnikrux.monitoring.query.filters import FilterError, parse_matchers
-from omnikrux.monitoring.query.promql_text import has_comparison
+from omnikrux.monitoring.query.promql_text import has_comparison, has_or
 from omnikrux.monitoring.query.run import (
     NOT_AN_OBJECT,
     QUERY_LENGTH,
@@ -264,8 +264,10 @@ async def _prometheus(
     if not body.metrics:
         return UNKNOWN
     found = await gather_all([_has_series(connector, t, matchers, m) for m in body.metrics])
+    # `A or B` still answers while one side exists: only a query with every side missing is "not collected".
+    all_missing = not any(found)
     for metric, present in zip(body.metrics, found, strict=True):
-        if not present:
+        if not present and (all_missing or not has_or(body.query)):
             words = missing_metric_words(metric, source.name)
             other = await _other_with(services, body.project_id, source, metric)
             if other is not None:

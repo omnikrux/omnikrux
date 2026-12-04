@@ -4,7 +4,12 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from omnikrux.monitoring.dashboards.schema import BUILTIN_VARIABLES, MAX_VARIABLES, variables_used
+from omnikrux.monitoring.dashboards.schema import (
+    BUILTIN_VARIABLES,
+    MAX_VARIABLES,
+    custom_options,
+    variables_used,
+)
 from omnikrux.monitoring.transfer.grafana.datasources import DsResolution, Ref, Special
 from omnikrux.monitoring.transfer.grafana.expressions import convert_expr
 from omnikrux.monitoring.transfer.grafana.panels import clean_text
@@ -15,6 +20,7 @@ _LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _LABEL_VALUES = re.compile(
     r"\s*label_values\(\s*(?:(.*?)\s*,\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*", re.DOTALL
 )
+_MAX_QUERY = 2000
 _MAX_VALUES = 100
 _MAX_MATCH = 1000
 _SPECIAL_NAMES = {"mixed": "Mixed", "grafana": "Grafana", "dashboard": "Dashboard"}
@@ -88,6 +94,83 @@ def _default(v: dict, multi: bool, include_all: bool) -> tuple[object, str | Non
     return values, None
 
 
+def _shown_as(v: dict, include_all: bool) -> dict:
+    """What Grafana's All stands for (`allValue`) and a variable it hides (`hide: 2`)."""
+    out: dict = {}
+    all_value = v.get("allValue")
+    if include_all and isinstance(all_value, str) and all_value.strip():
+        out["allValue"] = all_value.strip()[:200]
+    if v.get("hide") == 2:
+        out["hidden"] = True
+    return out
+
+
+def _label_of(v: dict, name: str) -> str:
+    return clean_text(v.get("label"))[:120].strip() or name
+
+
+def _textbox(v: dict, name: str) -> tuple[dict | None, list[tuple[str, str]]]:
+    current = v.get("current")
+    start = current.get("value") if isinstance(current, dict) else None
+    if not isinstance(start, str):
+        start = v.get("query") if isinstance(v.get("query"), str) else ""
+    return (
+        {
+            "name": name,
+            "label": _label_of(v, name),
+            "type": "textbox",
+            "multi": False,
+            "includeAll": False,
+            "default": [start] if start else [],
+            **_shown_as(v, False),
+        },
+        [],
+    )
+
+
+def _custom(v: dict, name: str) -> tuple[dict | None, list[tuple[str, str]]]:
+    query = v.get("query") if isinstance(v.get("query"), str) else ""
+    options = custom_options(query)
+    if not options:
+        return None, []
+    items: list[tuple[str, str]] = []
+
+    def listed(opts: list[tuple[str, str]]) -> str:
+        esc = lambda t: t.replace(",", "\\,")
+        return ", ".join(f"{esc(t)} : {esc(x)}" if t != x else esc(x) for t, x in opts)
+
+    if len(options) > _MAX_VALUES:
+        options = options[:_MAX_VALUES]
+        query = listed(options)
+        items.append(("Its list", "At most 100 values."))
+    if len(query) > _MAX_QUERY:
+        # Whole entries only, so no value is cut in the middle.
+        while options and len(listed(options)) > _MAX_QUERY:
+            options = options[:-1]
+        if not options:
+            return None, []
+        query = listed(options)
+        items.append(("Its list", "At most 2000 characters."))
+    multi = v.get("multi") is True
+    include_all = v.get("includeAll") is True
+    default, cut = _default(v, multi, include_all)
+    if cut:
+        items.append(("Its current value", cut))
+    return (
+        {
+            "name": name,
+            "label": _label_of(v, name),
+            "type": "custom",
+            "query": query,
+            "multi": multi,
+            "includeAll": include_all,
+            "default": default,
+            **_shown_as(v, include_all),
+        },
+        items,
+    )
+
+
 def convert_variables(
     templating: object, resolve_ds: Callable[[object], DsResolution]
 ) -> VarResult:
@@ -104,13 +187,13 @@ def convert_variables(
         kind = v.get("type")
         if kind == "datasource":
             continue
-        if kind != "query":
+        if kind not in ("query", "textbox", "custom"):
             shown = clean_text(kind) or "unknown"
             article = "An" if shown[0].lower() in "aeiou" else "A"
             skip(
                 name,
                 f"{article} {shown} variable",
-                "Only label values variables are in OmniKrux.",
+                "Only label values, text box and custom variables are in OmniKrux.",
             )
             continue
         if name in known:
@@ -123,6 +206,19 @@ def convert_variables(
                 "OmniKrux variable names use letters, digits and _ and don't start with __.",
             )
             continue
+        if kind != "query":
+            if len(result.variables) >= MAX_VARIABLES:
+                skip(name, "A variable past the 20th", "A dashboard has at most 20 variables.")
+                continue
+            converted_var = _textbox(v, name) if kind == "textbox" else _custom(v, name)
+            for what, reason in converted_var[1]:
+                skip(name, what, reason)
+            if converted_var[0] is not None:
+                result.variables.append(converted_var[0])
+                known.add(name)
+            else:
+                skip(name, "Its list", "A custom variable needs at least one value.")
+            continue
         parts = _query_parts(v)
         if parts is None:
             skip(name, "Its query", "Only label_values(...) queries can become OmniKrux variables.")
@@ -132,7 +228,7 @@ def convert_variables(
         plugin = None
         if isinstance(res, Special):
             plugin = _SPECIAL_NAMES.get(res.kind, res.kind)
-        elif res.type is not None and res.type not in ("prometheus", "loki"):
+        elif res.type is not None and res.type not in ("prometheus", "loki"):  # lower case: Ref
             plugin = clean_text(res.type)
         if plugin is not None:
             skip(name, "Its data source", f"{plugin} variables aren't supported yet.")
@@ -164,7 +260,7 @@ def convert_variables(
         default, cut = _default(v, multi, include_all)
         if cut:
             skip(name, "Its current value", cut)
-        label = clean_text(v.get("label"))[:120].strip() or name
+        label = _label_of(v, name)
         builder = isinstance(v.get("query"), dict) and "stream" in v["query"]
         source_type = res.type or ("loki" if builder else "prometheus")
         result.refs[name] = res
@@ -179,6 +275,7 @@ def convert_variables(
                 "multi": multi,
                 "includeAll": include_all,
                 "default": default,
+                **_shown_as(v, include_all),
             }
         )
         known.add(name)

@@ -44,7 +44,24 @@ MAX_THRESHOLDS = 10
 MAX_DOCUMENT_BYTES = 1_000_000
 MAX_PROBLEMS = 50
 PANEL_TYPES = ("timeseries", "stat", "gauge", "bar", "table", "logs")
-UNITS = ("none", "short", "percent", "percentunit", "s", "ms", "bytes", "Bps", "reqps", "cores")
+UNITS = (
+    "none",
+    "short",
+    "percent",
+    "percentunit",
+    "s",
+    "ms",
+    "bytes",
+    "Bps",
+    "reqps",
+    "cores",
+    "bps",
+    "pps",
+    "ops",
+    "iops",
+    "opm",
+    "rds",
+)
 REFRESH_CHOICES = (None, "10s", "30s", "1m", "5m", "15m", "1h")
 DEFAULT_SIZES = {
     "timeseries": (12, 8),
@@ -60,16 +77,17 @@ DEFAULT_TIME = {"from": "now-6h", "to": "now"}
 SOURCE_TYPES = ("prometheus", "loki")
 THRESHOLD_COLORS = ("ok", "warn", "bad")
 MAX_VARIABLE_VALUES = 100
+VARIABLE_TYPES = ("labelValues", "textbox", "custom")
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
 _LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _PANEL_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _REF = re.compile(r"[A-Z]")
-_REL_TIME = re.compile(r"now-([0-9]{1,6})([smhdw])")
+_REL_TIME = re.compile(r"now-([0-9]{1,6})([smhdwMy])")
 _ABS_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _USED = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 _CONTACT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
-_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800, "M": 2592000, "y": 31536000}
 
 _TIME_COPY = 'Use "now", "now-<number><s|m|h|d|w>", or a UTC time like 2026-11-19T10:00:00Z.'
 _NAME_COPY = (
@@ -309,6 +327,17 @@ def _source(w: _Walk, raw: object, path: str) -> dict:
     return {"type": kind, "id": sid}
 
 
+def custom_options(query: str) -> list[tuple[str, str]]:
+    """(text, value) of a custom variable's list: comma separated, each `value` or `text : value`
+    (Grafana's form); a comma inside a value is written `\\,`."""
+    out: list[tuple[str, str]] = []
+    for part in re.split(r"(?<!\\),", query):
+        part = part.replace("\\,", ",").strip()
+        m = re.search(r"\s:\s", part)  # linear time, unlike a lazy group
+        out.append((part[: m.start()].strip(), part[m.end() :].strip()) if m else (part, part))
+    return [(t, v) for t, v in out if v]
+
+
 def _variable_default(w: _Walk, raw: dict, path: str, multi: bool | None, include_all: bool | None):
     if "default" not in raw:
         return []
@@ -372,41 +401,78 @@ def _variable(
         )
     out["label"] = label
     type_raw = _required(w, obj, path, "type")
+    kind = "labelValues"
     if type_raw is not _MISSING:
-        _enum(w, type_raw, _at(path, "type"), ("labelValues",))
-    out["type"] = "labelValues"
-    src_raw = _required(w, obj, path, "source")
-    out["source"] = _source(w, src_raw, _at(path, "source")) if src_raw is not _MISSING else None
-    label_raw = _required(w, obj, path, "labelName")
-    label_name = None
-    if label_raw is not _MISSING:
-        label_name = _text(w, label_raw, _at(path, "labelName"))
-        if label_name is not None and not _LABEL.fullmatch(label_name):
-            w.add(
-                _at(path, "labelName"),
-                "Use a label name: letters, digits and _, not starting with a digit.",
+        kind = _enum(w, type_raw, _at(path, "type"), VARIABLE_TYPES) or "labelValues"
+    out["type"] = kind
+    if kind == "labelValues":
+        src_raw = _required(w, obj, path, "source")
+        out["source"] = (
+            _source(w, src_raw, _at(path, "source")) if src_raw is not _MISSING else None
+        )
+        label_raw = _required(w, obj, path, "labelName")
+        label_name = None
+        if label_raw is not _MISSING:
+            label_name = _text(w, label_raw, _at(path, "labelName"))
+            if label_name is not None and not _LABEL.fullmatch(label_name):
+                w.add(
+                    _at(path, "labelName"),
+                    "Use a label name: letters, digits and _, not starting with a digit.",
+                )
+        out["labelName"] = label_name
+        match = ""
+        if "match" in obj:
+            text = _long_text(
+                w, obj["match"], _at(path, "match"), 1000, "Use at most 1000 characters."
             )
-    out["labelName"] = label_name
-    match = ""
-    if "match" in obj:
-        text = _long_text(w, obj["match"], _at(path, "match"), 1000, "Use at most 1000 characters.")
-        if text is not None:
-            match = text
-            _check_uses(w, text, _at(path, "match"), defined, index)
-    out["match"] = match
+            if text is not None:
+                match = text
+                _check_uses(w, text, _at(path, "match"), defined, index)
+        out["match"] = match
+    else:
+        # Only a label values variable has a source: the other kinds carry no source key.
+        if kind == "custom":
+            query_raw = _required(w, obj, path, "query")
+            query = None
+            if query_raw is not _MISSING:
+                query = _long_text(
+                    w, query_raw, _at(path, "query"), 2000, "Use at most 2000 characters."
+                )
+                if query is not None and not custom_options(query):
+                    w.add(_at(path, "query"), "List at least one value, separated by commas.")
+                elif query is not None and len(custom_options(query)) > MAX_VARIABLE_VALUES:
+                    w.add(_at(path, "query"), "At most 100 values.")
+            out["query"] = query
+    textbox = kind == "textbox"
+    custom = kind == "custom"
     multi = _boolean(w, obj["multi"], _at(path, "multi")) if "multi" in obj else False
     include_all = (
         _boolean(w, obj["includeAll"], _at(path, "includeAll")) if "includeAll" in obj else False
     )
+    if textbox and (multi or include_all):
+        w.add(path, "A text box variable has one value: no multi and no includeAll.")
     out["multi"] = multi
     out["includeAll"] = include_all
     out["default"] = _variable_default(w, obj, path, multi, include_all)
-    _unknown(
-        w,
-        obj,
-        path,
-        ("name", "label", "type", "source", "labelName", "match", "multi", "includeAll", "default"),
-    )
+    if textbox and isinstance(out["default"], list) and len(out["default"]) > 1:
+        w.add(_at(path, "default"), "A text box variable starts with one text.")
+    # Optional, written only when set: a document without them stays as it was.
+    if not textbox and "allValue" in obj and obj["allValue"] is not None:
+        value = _long_text(
+            w, obj["allValue"], _at(path, "allValue"), 200, "Use at most 200 characters."
+        )
+        if value:
+            out["allValue"] = value
+    if "hidden" in obj and _boolean(w, obj["hidden"], _at(path, "hidden")):
+        out["hidden"] = True
+    allowed = ["name", "label", "type", "multi", "includeAll", "default", "hidden"]
+    if kind == "labelValues":
+        allowed += ["source", "labelName", "match"]
+    if custom:
+        allowed.append("query")
+    if not textbox:
+        allowed.append("allValue")
+    _unknown(w, obj, path, tuple(allowed))
     return out
 
 
@@ -1001,7 +1067,8 @@ def adapt_sources(doc: dict, *, owner_kind: OwnerKind, linked_source_ids: frozen
             source["id"] = None
 
     for variable in out.get("variables", []):
-        adapt(variable["source"])
+        if "source" in variable:
+            adapt(variable["source"])
     for panel in out.get("panels", []):
         for query in panel.get("queries", []):
             adapt(query["source"])

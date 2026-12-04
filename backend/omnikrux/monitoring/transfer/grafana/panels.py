@@ -45,13 +45,17 @@ UNIT_MAP = {
     "decbytes": "bytes",
     "binBps": "Bps",
     "decBps": "Bps",
-    "ops": "short",
+    "bps": "bps",
+    "pps": "pps",
+    "ops": "ops",
+    "iops": "iops",
+    "opm": "opm",
+    "rds": "rds",
     "rps": "short",
     "wps": "short",
-    "iops": "short",
     "cps": "short",
 }
-PLAIN_NUMBER_UNITS = ("ops", "rps", "wps", "iops", "cps")
+PLAIN_NUMBER_UNITS = ("rps", "wps", "cps")
 MAX_QUERIES = 10
 MAX_THRESHOLDS = 10
 _CALCS = {
@@ -423,6 +427,28 @@ def _letter_for(wanted: object, used: set[str]) -> str:
     return next((c for c in _LETTERS if c not in used), "")
 
 
+def _one_panel_for_repeat(var: str, queries: list[dict], title: str) -> tuple[str, bool]:
+    """One panel with every value for a repeat variable: `label="$var"` matches All (a literal
+    compare would match nothing), the label joins the legend, and `$var: ` leaves the title."""
+    name = re.escape(var)
+    equal = re.compile(rf'([A-Za-z_]\w*)\s*=\s*"(\$\{{?{name}\}}?)"')
+    told_apart = False
+    for q in queries:
+        labels: list[str] = []
+
+        def swap(m: re.Match, labels=labels) -> str:
+            labels.append(m.group(1))
+            return f'{m.group(1)}=~"{m.group(2)}"'
+
+        q["expr"] = equal.sub(swap, q["expr"])
+        for label in dict.fromkeys(labels):
+            told_apart = True
+            if q["legend"] and f"{{{{{label}}}}}" not in q["legend"]:
+                q["legend"] += f" {{{{{label}}}}}"
+    title = re.sub(rf"\$\{{?{name}\}}?\s*:\s*", "", title).strip() or title
+    return title, told_apart
+
+
 def _convert_targets(p: dict, kind: str, state: PanelState, items: list[tuple[str, str]]):
     targets = p.get("targets")
     panel_ds = state.resolve(p.get("datasource"))
@@ -574,9 +600,15 @@ def convert_panel(p: dict, state: PanelState) -> PanelResult:
     options = _options(p, kind, items, _max_lines(p) if kind == "logs" else None)
     if len(title) > 120:
         items.append(("Title", "Cut to 120 characters."))
-    if isinstance(p.get("repeat"), str) and p["repeat"]:
+    repeat = p.get("repeat")
+    if isinstance(repeat, str) and repeat:
+        shown, told_apart = _one_panel_for_repeat(repeat, queries, shown)
         items.append(
-            (f"Repeat by ${p['repeat']}", "OmniKrux shows one panel with every value instead.")
+            (
+                f"Repeat by ${repeat}",
+                "OmniKrux shows one panel with every value instead"
+                + (", told apart in the legend." if told_apart else "."),
+            )
         )
     if _filled(_get(p, "fieldConfig", "overrides")):
         items.append(

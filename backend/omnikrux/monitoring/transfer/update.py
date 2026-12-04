@@ -158,6 +158,8 @@ class OriginOut(BaseModel):
     updated_version: int | None
     # Whether the source can be read again without a file: its Grafana connection still exists.
     can_refetch: bool
+    # What the import (or the last update) left out, and why.
+    skipped: list[SkippedOut]
 
 
 class UpdatePreviewIn(_Body):
@@ -634,6 +636,7 @@ async def dashboard_origin(id: str, request: Request) -> OriginOut | None:
         updated_at=origin.updated_at,
         updated_version=origin.updated_version,
         can_refetch=cfg is not None,
+        skipped=[SkippedOut(where=w, what=x, reason=r) for w, x, r in origin.skipped],
     )
 
 
@@ -687,6 +690,7 @@ async def update_from_source(id: str, request: Request) -> DashboardOut:
                 mapping=u.mapping,
                 now=now(),
                 panels=u.panels,
+                skipped=u.skipped,
             )
         return dashboard_out(record, owner.name)
     base = record.version
@@ -706,6 +710,7 @@ async def update_from_source(id: str, request: Request) -> DashboardOut:
             mapping=u.mapping,
             now=now(),
             panels=u.panels,
+            skipped=u.skipped,
             session=session,
         )
 

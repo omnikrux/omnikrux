@@ -34,6 +34,7 @@ from omnikrux.monitoring.sources.connector import (
     ConnectorQuery,
     QueryRejected,
     UnknownSourceType,
+    json_object,
     status_message,
 )
 from omnikrux.monitoring.sources.health import SECRETS_UNREADABLE
@@ -166,6 +167,52 @@ def _check_range(q: QueryRequest) -> None:
         raise QueryError(400, "bad_request", TOO_MANY_POINTS)
 
 
+SCRAPE_DEFAULT = 15.0  # seconds, when the tool won't say its own
+POINTS_PER_SERIES = 1000
+_UNIT = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+_SCRAPE = re.compile(r"^\s*scrape_interval:\s*(\d+)(ms|s|m|h)\s*$", re.MULTILINE)
+
+
+async def _read_scrape(services: MonitoringServices, source: SourceConfig) -> tuple[float, bool]:
+    """(seconds, read) from the source's Prometheus `/status/config`; the default when unreadable."""
+    try:
+        got = await services.transports.for_source(source).request(
+            "GET", "/api/v1/status/config", timeout=5.0
+        )
+        data = json_object(got.body) if got.status == 200 else None
+        found = _SCRAPE.search(str((data or {}).get("data", {}).get("yaml", "")))
+        if found:
+            return max(1.0, int(found[1]) * _UNIT[found[2]]), True
+    except (SourceUnreachable, AttributeError):
+        pass
+    return SCRAPE_DEFAULT, False
+
+
+SCRAPE_RETRY = 300.0  # seconds before an unreadable config is asked for again
+
+
+async def _scrape_seconds(
+    services: MonitoringServices, connector: Connector, source: SourceConfig
+) -> float:
+    """The source's own scrape interval, read once and kept; one read serves the panels asking
+    together, and an unreadable config is asked for again after `SCRAPE_RETRY`.
+    shortcut: a read value is kept until restart, re-read when a source's config can change
+    under a long run."""
+    kept: dict[str, list] = services.__dict__.setdefault("_scrape_seconds", {})
+    entry = kept.get(source.id)
+    if entry is None or time.monotonic() >= entry[1]:
+        entry = kept[source.id] = [asyncio.ensure_future(_read_scrape(services, source)), math.inf]
+    seconds, read = await asyncio.shield(entry[0])
+    if not read and entry[1] == math.inf:
+        entry[1] = time.monotonic() + SCRAPE_RETRY
+    return seconds
+
+
+def _floored(step: float, start: float, end: float, scrape: float) -> float:
+    """A step no finer than the scrape interval and giving at most `POINTS_PER_SERIES` points."""
+    return max(step, scrape, math.ceil((end - start) / POINTS_PER_SERIES))
+
+
 _INJECTORS: dict[str, Callable[[str, Sequence[Matcher]], str]] = {
     "promql": inject_promql,
     "logql": inject_logql,
@@ -289,6 +336,13 @@ async def run_query(
     if source.secrets_unreadable:
         raise QueryError(502, "unreachable", SECRETS_UNREADABLE)
 
+    step = req.step
+    if req.kind == "range" and connector.language == "promql" and step is not None:
+        scrape = await _scrape_seconds(services, connector, source)
+        step = _floored(step, req.start or 0, req.end or 0, scrape)
+        if req.start is not None and step != req.step:
+            req = req.model_copy(update={"start": math.floor(req.start / step) * step})
+
     limit = req.limit
     if limit is None and connector.language == "logql":
         limit = DEFAULT_LOG_LIMIT
@@ -298,7 +352,7 @@ async def run_query(
         time=req.time,
         start=req.start,
         end=req.end,
-        step=req.step,
+        step=step,
         limit=limit,
         direction=req.direction,
     )

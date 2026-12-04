@@ -418,6 +418,8 @@ class DashboardOriginRow(Base):
     mapping: Mapped[str] = mapped_column(Text)  # JSON {ref key: {source_id, leave_out}}
     # JSON {the source's panel identity: panel id}: keeps panel ids stable across updates.
     panels: Mapped[str] = mapped_column(Text, server_default="{}")
+    # JSON [[where, what, reason]]: what the import or last update left out, shown on the page.
+    skipped: Mapped[str] = mapped_column(Text, server_default="[]")
     digest: Mapped[str] = mapped_column(String)
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     imported_version: Mapped[int] = mapped_column(Integer)

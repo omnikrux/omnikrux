@@ -189,8 +189,10 @@ async def test_update_from_a_grafana_instance_shows_the_change(
         "updated_at": out["updated_at"],
         "updated_version": 2,
         "can_refetch": True,
+        "skipped": out["skipped"],
     }
     assert out["updated_at"] is not None
+    assert len(out["skipped"]) == len(p["skipped"])
 
 
 async def test_a_source_that_changed_after_the_review_is_refused(
