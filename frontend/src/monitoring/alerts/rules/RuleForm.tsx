@@ -325,6 +325,16 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
       setFocusField("source");
       return;
     }
+    // Checked here first: an empty form never goes to the server to be refused.
+    const missing: Partial<Record<Field, string>> = {};
+    if (draft.details.name.trim() === "") missing.name = "Give the rule a name.";
+    if (draft.expr.trim() === "") missing.query = "Write the query to check.";
+    const first = missing.name ? "name" : missing.query ? "query" : null;
+    if (first) {
+      setErrors(missing);
+      setFocusField(first);
+      return;
+    }
     setErrors({});
     setSaving(true);
     try {

@@ -192,20 +192,20 @@ describe("the rule form", () => {
     expect(screen.getByRole("heading", { level: 2, name: 'Edit "Latency too high"' })).toBeTruthy();
   });
 
-  it("a 422 focuses the field it names", async () => {
+  it("an empty name is said in the form, then a 422 focuses the field it names", async () => {
     const user = userEvent.setup();
     open();
     await newRule(user);
     await user.type(screen.getByLabelText("Query"), "up");
     await user.click(screen.getByRole("button", { name: "Save rule" }));
-    const words = await screen.findByText("Use 1 to 120 characters, without line breaks.");
+    const words = await screen.findByText("Give the rule a name.");
     const name = screen.getByLabelText("Name");
     await waitFor(() => expect(document.activeElement).toBe(name));
     expect(name.getAttribute("aria-invalid")).toBe("true");
     expect(name.getAttribute("aria-describedby")).toBe(words.id);
 
     await user.type(name, "Up");
-    expect(screen.queryByText("Use 1 to 120 characters, without line breaks.")).toBeNull();
+    expect(screen.queryByText("Give the rule a name.")).toBeNull();
     const refusal = "Uses $env, which isn't a variable here. Write the value into the query.";
     intercept((url, pass) => (url.endsWith("/alerts/rules") ? Promise.resolve(new Response(
       JSON.stringify({ detail: { code: "invalid_rule", message: refusal, field: "query" } }), { status: 422, headers: { "content-type": "application/json" } },

@@ -55,6 +55,15 @@ const EMAIL_WORDS: Readonly<Record<string, FieldKey>> = {
 /** The address secret of each type that sends to one. */
 const ADDRESS_SECRET: Partial<Record<ContactPointType, string>> = { slack: "webhook_url", teams: "webhook_url", webhook: "url" };
 
+/** The server's checks on an address (the Slack host stays the server's to judge), run here first. */
+function addressProblem(text: string): string | null {
+  let url: URL;
+  try { url = new URL(text); } catch { return "Use an http or https address."; }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "Use an http or https address.";
+  if (url.username || url.password) return "Use an address without a user name or password in it.";
+  return null;
+}
+
 const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
 
 interface Plain { type: ContactPointType; name: string; host: string; port: string; security: string; username: string; from: string; to: string; eventsUrl: string }
@@ -148,6 +157,13 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
       else if (removed[spec.key] && !spec.required) sent[spec.key] = "";
       else if (spec.required && !stored.includes(spec.key)) return { key: `secrets.${spec.key}`, text: `Enter the ${spec.noun}.` };
     }
+    const address = ADDRESS_SECRET[type];
+    const typedAddress = address ? (secrets[address] ?? "").trim() : "";
+    if (address && typedAddress !== "") {
+      const bad = addressProblem(typedAddress);
+      if (bad) return { key: `secrets.${address}`, text: bad };
+    }
+
     return { body: { name, type, settings, secrets: sent }, patch: { name, settings, secrets: sent } };
   };
 
