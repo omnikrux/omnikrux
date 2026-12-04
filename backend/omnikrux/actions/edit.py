@@ -29,6 +29,10 @@ from omnikrux.kube.pods import REQUEST_TIMEOUT
 from omnikrux.resources.kinds import KindSpec
 from omnikrux.resources.yaml_out import SERVER_FIELDS, is_secret_resource
 
+CHANGED_IN_BETWEEN = (
+    "{kind} {name} changed while you were editing. Your YAML is shown against the current"
+    " object: anything changed elsewhere that your YAML does not have is undone on Save."
+)
 IDENTITY = (
     "An edit can't change the kind, name or namespace. Create a new object with kubectl instead."
 )
@@ -123,8 +127,16 @@ class EditAction:
         version = metadata.get("resourceVersion")
         if version is None:
             raise ActionError(422, NO_VERSION)
-        if str(version) != (live.get("metadata") or {}).get("resourceVersion"):
-            raise ActionError(CONFLICT_STATUS, CONFLICT.format(kind=spec.kind, name=target.name))
+        live_version = (live.get("metadata") or {}).get("resourceVersion")
+        rebased = False
+        if str(version) != live_version:
+            # "Review again" after a conflict: keep the user's YAML on the live version. The diff
+            # shows the live object against it, so nothing lands that was not reviewed.
+            if params.get("rebase") is not True or not live_version:
+                raise ActionError(
+                    CONFLICT_STATUS, CONFLICT.format(kind=spec.kind, name=target.name)
+                )
+            version, rebased = live_version, True
         metadata["resourceVersion"] = str(version)  # typed unquoted, YAML reads a number
         dry_run = await call_json(
             api, "PUT", path, timeout=REQUEST_TIMEOUT, query=(("dryRun", "All"),), body=body
@@ -133,6 +145,7 @@ class EditAction:
         return Planned(
             title=f"Edit {spec.kind} {target.name}",
             summary=[f"Save the edited YAML of {spec.kind} {where}."],
+            warnings=[CHANGED_IN_BETWEEN.format(kind=spec.kind, name=target.name)] if rebased else [],
             blocked=[NOTHING_CHANGES] if _reviewed(live) == _reviewed(dry_run) else [],
             before=live,
             after=dry_run,

@@ -259,6 +259,16 @@ describe("action dialog", () => {
     expect(onReview).toHaveBeenCalledTimes(1);
   });
 
+  it("review again of an edit asks to rebase onto the live object", async () => {
+    serve({ "POST /api/actions/p1/apply": [{ status: 409, body: { detail: "Deployment web changed since you reviewed this change. Review it again." } }] });
+    const onReview = vi.fn(() => Promise.resolve());
+    wrap(<ActionDialog plan={plan({ action: "edit", apply_label: "Save" })} onDone={vi.fn()} onReview={onReview} />);
+    fireEvent.click(button("Save", dialog()));
+    await waitFor(() => expect(button("Review again", dialog())).toBeTruthy());
+    fireEvent.click(button("Review again", dialog()));
+    expect(onReview).toHaveBeenCalledWith({ rebase: true });
+  });
+
   it("an expired plan offers review again too", async () => {
     const expired = "This change expired or was already applied. Review it again.";
     serve({ "POST /api/actions/p1/apply": [{ status: 404, body: { detail: expired } }] });

@@ -57,12 +57,14 @@ function Summary({ t, kind }: { t: Territory; kind: KindInfo }) {
   if (t.state === "unknown") return <span className={s.sum}>Not checked yet</span>;
   if (t.state !== "ready") return <span className={s.sum}>Connecting…</span>;
   if (t.total === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} on this cluster</span>;
+  if (t.inNamespace === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} in namespace {t.namespace}</span>;
   if (t.rows.length === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} match. Clear a filter to see more.</span>;
   // Health only for kinds that have a status worth judging; an event's type isn't one.
   const health = hasStatus(kind) && kind.key !== "events";
   return (
     <span className={s.sum} data-testid="band-summary">
       {countNoun(kind, t.total)}
+      {t.namespace !== undefined && `, ${t.inNamespace} in ${t.namespace}`}
       {t.capped !== undefined && ` (newest ${t.capped.toLocaleString("en-US")} only)`}
       {health && (
         <>

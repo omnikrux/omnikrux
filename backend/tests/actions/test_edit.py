@@ -230,3 +230,20 @@ async def test_edit_parse_does_not_block_other_tasks(env):
     stop = True
     await task
     assert max(gaps) < 0.5
+
+
+async def test_edit_review_again_rebases_onto_the_live_version(env):
+    obj = await opened(env)
+    text = edited(obj, replicas=4)
+    live(env)["metadata"]["resourceVersion"] = "8"  # someone else changed it
+
+    # Without `rebase` the stale YAML is still refused ...
+    assert (await plan_edit(env, text)).status_code == 409
+    # ... "Review again" asks for it: the plan is made against the live object, with a warning.
+    r = await plan(env, "edit", params={"yaml": text, "rebase": True})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert any("changed while you were editing" in w for w in body["warnings"])
+    assert (await apply(env, body["plan_id"])).status_code == 200
+    assert live(env)["spec"]["replicas"] == 4
+    assert puts(env)[-1]["body"]["metadata"]["resourceVersion"] == "8"
