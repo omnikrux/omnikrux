@@ -77,8 +77,8 @@ export interface MonitoringPageProps {
 /** Ctrl K and the top bar's box in Monitoring (Shell sends it; the same literal there). */
 const MONITORING_FIND_EVENT = "omnikrux:monitoring-find";
 
-/** Up to this width the sidebar folds into a drawer (the same width as the stylesheet's). */
-const NARROW_QUERY = "(max-width: 760px)";
+/** Up to this width the sidebar folds into a drawer (a tablet in portrait, 768, included). */
+const NARROW_QUERY = "(max-width: 900px)";
 
 /** Whether the window is narrow enough for the drawer, following it as it changes. */
 function useNarrow(): boolean {

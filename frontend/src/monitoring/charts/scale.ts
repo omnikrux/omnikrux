@@ -25,9 +25,13 @@ export function niceTicks(min: number, max: number, count: number, unit?: string
   if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1];
   if (max < min) [min, max] = [max, min];
   if (max === min) {
-    const pad = min === 0 ? 1 : Math.abs(min) * 0.1;
-    min -= pad;
-    max += pad;
+    // A flat zero starts at 0 (a rate or a count is never below it); any other flat value is centred.
+    if (min === 0) max = 1;
+    else {
+      const pad = Math.abs(min) * 0.1;
+      min -= pad;
+      max += pad;
+    }
   }
   // A range that can't be stepped (empty after padding, overflowing, or a step that underflows) gets two ticks.
   const two = (): number[] => (max > min ? [min, max] : [min, min + 1]);

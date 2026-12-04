@@ -57,7 +57,7 @@ export const stoppingWords = (what: "install" | "uninstall", cluster: string) =>
 export const contactsAppliedWords = (cluster: string) => `Contact points are up to date in ${cluster}'s Alertmanager.`;
 export const contactsCancelledWords = (cluster: string) =>
   `Contact points in ${cluster}'s Alertmanager aren't updated yet. Review them from Monitoring tools.`;
-export const reviewFailedWords = (what: "install" | "uninstall" | "contacts", cluster: string, words: string) =>
+export const reviewFailedWords = (what: "install" | "uninstall" | "contacts", cluster: string) =>
   what === "contacts"
-    ? `Couldn't review the contact points in ${cluster}'s Alertmanager: ${words}`
-    : `Couldn't review the ${what} in ${cluster}: ${words}`;
+    ? `Couldn't review the contact points in ${cluster}'s Alertmanager. Try again in a moment.`
+    : `Couldn't review the ${what} in ${cluster}. Try again in a moment.`;

@@ -127,3 +127,15 @@
     animation: none;
   }
 }
+
+.details {
+  margin-top: 2px;
+  font-weight: 400;
+  color: var(--ink-2, var(--ink));
+}
+
+.details summary {
+  cursor: pointer;
+  width: fit-content;
+  text-decoration: underline;
+}
