@@ -108,3 +108,16 @@ def test_reply_to_a_mail_you_sent_goes_to_its_recipients():
     ).encode()
     message = build("reply", BytesParser(policy=policy.default).parsebytes(raw))
     assert [a for _, a in getaddresses([message["To"]])] == ["ana@example.com"]
+
+
+def test_the_quote_uses_the_readers_time_zone():
+    body = build_message(
+        DraftIn(body="Thanks"),
+        from_addr=ME,
+        signature=None,
+        original=original("Re: Quote"),
+        mode="reply",
+        uploads=[],
+        tz="Europe/Berlin",
+    ).get_content()
+    assert "On Wed, 02 Dec 2026 10:00, Ana wrote:" in body  # the original says 09:00 UTC

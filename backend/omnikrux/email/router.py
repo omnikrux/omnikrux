@@ -359,12 +359,13 @@ async def add_wake_times(state, shown: list[dict]) -> None:
                 select(JobRow).where(JobRow.kind == "snooze", JobRow.state == "pending")
             )
         ).all()
-    wake = {(j.account_id, j.message_id): iso(j.due_at.replace(tzinfo=UTC)) for j in jobs}
+    wake = {(j.account_id, j.message_id): (iso(j.due_at.replace(tzinfo=UTC)), j.id) for j in jobs}
     for c in shown:
         found = [
             wake[(c["account_id"], m)] for m in c["message_ids"] if (c["account_id"], m) in wake
         ]
-        c["wake_at"] = min(found) if found else None
+        c["wake_at"] = min(f[0] for f in found) if found else None
+        c["wake_jobs"] = [f[1] for f in found]  # what Unsnooze cancels
 
 
 async def older(request, visible: set[str], view: str, folder_id, before: datetime) -> bool:
@@ -734,7 +735,7 @@ async def delete_folder(account_id: str, folder_id: str, request: Request) -> di
             Folder(row.folder_id, row.name, row.role, None),
             trash and Folder(trash.folder_id, trash.name, trash.role, None),
         )
-        cache.folder_gone(account_id, folder_id)
+        cache.folder_deleted(account_id, folder_id)
         return {"done": True}
 
     result = await change_folders(request, account_id, "mail_folder_remove", work)
@@ -768,6 +769,7 @@ async def save_draft(
     subject: Annotated[str, Form()] = "",
     body: Annotated[str, Form()] = "",
     draft_id: Annotated[str | None, Form()] = None,
+    tz: Annotated[str | None, Form()] = None,
     files: Annotated[list[UploadFile] | None, File()] = None,
 ) -> dict:
     """Saves the draft on the provider, replacing `draft_id` when given.
@@ -799,6 +801,7 @@ async def save_draft(
             mode=mode,
             uploads=uploads,
             now=state.now(),
+            tz=tz,
         )
         return await provider.save_draft(message, draft_id)
 
@@ -966,12 +969,12 @@ def in_past() -> HTTPException:
 async def snooze(body: SnoozeIn, request: Request) -> dict:
     await address_of(request, body.account_id)
     try:
-        count = await request.app.state.jobs.snooze(
+        jobs = await request.app.state.jobs.snooze(
             body.account_id, body.message_ids, body.until, body.tz
         )
     except TimeInPast:
         raise in_past() from None
-    return {"snoozed": count}
+    return {"snoozed": len(jobs), "jobs": jobs}
 
 
 @router.delete("/snooze/{job_id}", status_code=204)

@@ -17,6 +17,7 @@ from omnikrux.email.providers import Changes, Folder, Header
 
 UNFLAGGED = ("trash", "junk")  # folders Flagged never lists nor searches
 GRACE = 120.0  # seconds a folder made here stays listed while the server has not listed it yet
+REMOVED_GRACE = 120.0  # seconds a folder deleted here stays hidden from the server's list
 # shortcut: kept in memory, so a restart inside the grace forgets it; upgrade if that ever shows
 _made: dict[tuple[str, str], tuple[float, Folder]] = {}
 
@@ -25,11 +26,24 @@ def folder_made(account_id: str, folder: Folder) -> None:
     _made[account_id, folder.folder_id] = (time.monotonic(), folder)
 
 
+_removed: dict[tuple[str, str], float] = {}  # folders deleted here: some servers keep listing them
+
+
 def folder_gone(account_id: str, folder_id: str) -> None:
     _made.pop((account_id, folder_id), None)
 
 
+def folder_deleted(account_id: str, folder_id: str) -> None:
+    folder_gone(account_id, folder_id)
+    _removed[account_id, folder_id] = time.monotonic()
+
+
 async def write_folders(session: AsyncSession, account_id: str, folders: list[Folder]) -> None:
+    for (acc, fid), at in list(_removed.items()):
+        if time.monotonic() - at > REMOVED_GRACE:
+            del _removed[acc, fid]
+    # Yahoo lists a deleted folder for 15 to 30 s: it must not come back from that list
+    folders = [f for f in folders if (account_id, f.folder_id) not in _removed]
     listed = {f.folder_id for f in folders}
     for (acc, fid), (at, folder) in list(_made.items()):
         if acc != account_id:

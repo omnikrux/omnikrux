@@ -140,7 +140,9 @@ class Jobs:
 
     # snooze
 
-    async def snooze(self, account_id: str, message_ids: list[str], until: datetime, tz: str):
+    async def snooze(
+        self, account_id: str, message_ids: list[str], until: datetime, tz: str
+    ) -> list[int]:
         due = self._due(until, tz)
         ids = list(dict.fromkeys(message_ids))
 
@@ -150,14 +152,16 @@ class Jobs:
 
         folder, moved = await self.state.sync.use(account_id, move)
         try:
-            for new_id in moved:
+            jobs = [
                 await self._add("snooze", account_id, new_id, folder.folder_id, due, tz)
+                for new_id in moved
+            ]
         except Exception:
             await self._undo_snooze(account_id, moved)
             raise
         await update_cache(self.sessions, account_id, ids)
         self.state.sync.refresh(account_id)
-        return len(moved)
+        return jobs
 
     async def _undo_snooze(self, account_id: str, moved: list[str]) -> None:
         """No wake-up job could be kept: put the mails back, or they would be hidden for good."""

@@ -84,7 +84,7 @@ async def job_rows(app):
 async def test_a_snooze_keeps_jobs_for_the_mails_that_moved(app, clock):
     mid = app.graph.add(isRead=True)
     await app.email.state.sync.sync_account("acc_1")
-    count = await app.email.state.jobs.snooze("acc_1", [mid, "ghost"], NINE, "UTC")
+    count = len(await app.email.state.jobs.snooze("acc_1", [mid, "ghost"], NINE, "UTC"))
     assert count == 1 and len(await job_rows(app)) == 1
 
 

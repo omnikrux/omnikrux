@@ -64,7 +64,7 @@ CHECK_TIMEOUT = 5.0  # a dead connection must not hold a click for the full comm
 # Yahoo pushes nothing during IDLE (its EXISTS stops at 10000) and shows an open session new
 # mail only on a new SELECT, so the watch idles in short cycles and SELECTs after each one
 WATCH = 5.0
-SEARCHED = ("inbox", "sent", "archive")
+SEARCHED = ("inbox", "sent", "archive", "other")  # "other" is every folder the user made
 BUSY_NAMES = {"yahoo": "Yahoo", "aol": "AOL"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
