@@ -233,6 +233,33 @@ class GmailProvider:
     async def delete_forever(self, ids: list[str]) -> None:
         raise ProviderError("rejected", "Gmail mail can only be moved to Trash from here.")
 
+    async def create_folder(self, name: str) -> Folder:
+        item = await self._call("POST", "/labels", json={"name": name})
+        return Folder(item["id"], item["name"], "label")
+
+    async def rename_folder(self, folder: Folder, name: str) -> Folder:
+        item = await self._call("PATCH", f"/labels/{folder.folder_id}", json={"name": name})
+        return Folder(item["id"], item["name"], folder.role)
+
+    async def delete_folder(self, folder: Folder, trash: Folder | None) -> None:
+        """Every message goes to `trash` first; the label is removed only when that worked."""
+        ids: list[str] = []
+        token = None
+        while True:
+            params = {"maxResults": "500", "labelIds": folder.folder_id}
+            if token:
+                params["pageToken"] = token
+            page = await self._call("GET", "/messages", params=params)
+            ids += [m["id"] for m in page.get("messages", [])]
+            token = page.get("nextPageToken")
+            if not token:
+                break
+        if ids:
+            if trash is None:
+                raise ProviderError("rejected", "This account has no Trash folder.")
+            await self.move(ids, trash)
+        await self._call("DELETE", f"/labels/{folder.folder_id}")
+
     async def ensure_folder(self, role: Literal["snoozed"]) -> Folder:
         if self._snoozed is None:
             for folder in await self.folders():

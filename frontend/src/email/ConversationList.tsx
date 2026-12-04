@@ -15,7 +15,8 @@ function dayLabel(d: Date, now: Date): string {
 
 const initials = (name: string) => name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 
-export function ConversationList({ rows, accounts, selected, now, onSelect, onMore, moreLoading, moreError, toColumn }: {
+export function ConversationList({ rows, accounts, selected, now, onSelect, onMore, moreLoading, moreError, toColumn, onDrag }: {
+  onDrag?(c: Conversation | null): void;  // set: a row can be dragged onto a folder
   accounts: MailAccount[]; toColumn?: boolean; rows: Conversation[]; selected: string | null; now: Date; onSelect(c: Conversation): void; onMore?: () => void;
   moreLoading?: boolean; moreError?: string | null;
 }) {
@@ -45,7 +46,8 @@ export function ConversationList({ rows, accounts, selected, now, onSelect, onMo
           <ul className={s.rows}>
             {g.rows.map((c) => (
               <li key={keyOf(c)}>
-                <button type="button" data-row={keyOf(c)} tabIndex={keyOf(c) === stop ? 0 : -1} onFocus={() => setRoving(keyOf(c))} className={`${s.rowBtn} ${accountColour(accounts, c.account_id)}`} data-unread={c.unread || undefined} aria-current={selected === keyOf(c) ? "true" : undefined} disabled={c.sending} onClick={() => onSelect(c)}>
+                <button type="button" data-row={keyOf(c)} tabIndex={keyOf(c) === stop ? 0 : -1} onFocus={() => setRoving(keyOf(c))} className={`${s.rowBtn} ${accountColour(accounts, c.account_id)}`} data-unread={c.unread || undefined} aria-current={selected === keyOf(c) ? "true" : undefined} disabled={c.sending} onClick={() => onSelect(c)}
+                  draggable={onDrag && !c.sending ? true : undefined} onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.subject); onDrag?.(c); }} onDragEnd={() => onDrag?.(null)}>
                   <span className={s.avatar} aria-hidden="true">{initials(toColumn && c.to_name ? c.to_name : c.from_name || c.from_addr)}</span>
                   <span className={s.from}>{c.unread && <span className={s.sr}>Unread, </span>}{toColumn && c.to_name ? `To ${c.to_name}` : c.from_name || c.from_addr}{c.count > 1 ? <span className={s.dim}> {c.count}</span> : null}</span>
                   <span className={s.time}>{clock(new Date(c.sent_at))}</span>

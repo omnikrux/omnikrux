@@ -75,6 +75,7 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
       if (["archive", "move", "trash", "delete"].includes(action)) state.conversations = state.conversations.filter((c) => !c.message_ids.some((m) => message_ids.includes(m)));
       return json({ done: 1 });
     }
+    if (path.startsWith("/folders")) return json({ folder_id: "f-made", name: (body as { name?: string })?.name ?? "", done: true });
     if (path.startsWith("/invites/")) return json({ answer: (body as { answer: string }).answer, calendar: state.calendar ?? null });
     if (path === "/invites-remove") return json({ removed: true });
     if (path === "/send") return state.sendFails ? json({ detail: { code: "provider_unreachable", message: "The mail server did not answer." } }, 502) : new Response(null, { status: 204 });

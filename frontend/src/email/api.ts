@@ -1,5 +1,5 @@
 // Every call to the Email app's own routes. The server answers errors as {detail: {code, message}}.
-export interface MailFolder { folder_id: string; name: string; role: string; parent: string | null; unread: number }
+export interface MailFolder { folder_id: string; name: string; role: string; parent: string | null; unread: number; total?: number }
 export interface AccountStatus { phase: "waiting" | "syncing" | "done"; updated_at: string | null; stale: boolean; problem: { code: string; message: string } | null }
 export interface MailAccount {
   id: string; provider: "microsoft" | "google" | "imap"; address: string; name: string; state: string;
@@ -76,6 +76,9 @@ export interface Draft { account_id: string; mode: "new" | "reply" | "reply_all"
 
 export const api = {
   accounts: () => call<{ accounts: MailAccount[] }>("GET", "/accounts"),
+  createFolder: (account_id: string, name: string) => call<{ folder_id: string; name: string }>("POST", "/folders", { account_id, name }),
+  renameFolder: (account_id: string, folder_id: string, name: string) => call<{ folder_id: string; name: string }>("PATCH", `/folders/${enc(account_id)}/${enc(folder_id)}`, { account_id, name }),
+  deleteFolder: (account_id: string, folder_id: string) => call<{ done: boolean }>("DELETE", `/folders/${enc(account_id)}/${enc(folder_id)}`),
   refresh: (id: string) => call<void>("POST", `/accounts/${enc(id)}/refresh`),
   conversations: (q: ListQuery, signal?: AbortSignal) => call<{ conversations: Conversation[]; next: string | null; syncing: boolean }>("GET", `/conversations${query({ ...q })}`, undefined, undefined, signal),
   search: (q: string, account?: string, signal?: AbortSignal) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/search${query({ q, account })}`, undefined, undefined, signal),

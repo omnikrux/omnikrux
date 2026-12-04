@@ -235,6 +235,7 @@ class ImapProvider:
         self._conn: ImapConnection | None = None
         self._lock = asyncio.Lock()
         self._folders: list[Folder] | None = None
+        self._delimiter = "/"
         # Sync shares one gate between the connections of an account
         self.gate = LoginGate(server_name(creds["imap"]["host"]))
 
@@ -339,6 +340,7 @@ class ImapProvider:
                 continue
             name = raw_name.decode() if isinstance(raw_name, bytes) else str(raw_name)
             # shortcut: names stay as the server sends them (modified UTF-7), decode when needed
+            self._delimiter = str(delimiter) if delimiter else self._delimiter
             parent, _, leaf = name.rpartition(delimiter) if delimiter else ("", "", name)
             role = next((SPECIAL[a] for a in attrs if a in SPECIAL), None)
             if name.upper() == "INBOX":
@@ -540,6 +542,40 @@ class ImapProvider:
                 await self._enter(conn, folder)
                 await conn.run("UID", "STORE", uid_set(uids), "+FLAGS.SILENT", "(\\Deleted)")
                 await self._expunge(conn, uids)
+
+    def _valid_name(self, name: str) -> None:
+        # shortcut: ASCII names only (no modified UTF-7 encoder), upgrade when asked
+        if not re.fullmatch(r"[ -~]+", name) or self._delimiter in name or "&" in name:
+            raise ProviderError(
+                "rejected", "That folder name uses characters this server cannot hold."
+            )
+
+    async def create_folder(self, name: str) -> Folder:
+        await self.folders()
+        self._valid_name(name)
+        async with self._locked() as conn:
+            await conn.run("CREATE", quote(name))
+        return Folder(name, name, "other")
+
+    async def rename_folder(self, folder: Folder, name: str) -> Folder:
+        await self.folders()
+        self._valid_name(name)
+        async with self._locked() as conn:
+            await conn.run("RENAME", quote(folder.folder_id), quote(name))
+        return Folder(name, name, folder.role)
+
+    async def delete_folder(self, folder: Folder, trash: Folder | None) -> None:
+        """Every message goes to `trash` first; the folder is removed only when that worked."""
+        async with self._locked() as conn:
+            await self._enter(conn, folder.folder_id)
+            uids = await self._search(conn, "ALL")
+        if uids:
+            if trash is None:
+                raise ProviderError("rejected", "This account has no Trash folder.")
+            await self.move([f"{folder.folder_id}|{u}" for u in uids], trash)
+        async with self._locked() as conn:
+            await self._enter(conn, "INBOX")  # a server may refuse to delete the open folder
+            await conn.run("DELETE", quote(folder.folder_id))
 
     async def ensure_folder(self, role: Lit["snoozed"]) -> Folder:
         found = next((f for f in await self.folders() if f.role == role), None)
