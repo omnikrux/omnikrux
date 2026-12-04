@@ -83,3 +83,15 @@ it("ntfy starts with the default server, not required, and switching kind clears
   expect(server.value).toBe("https://ntfy.sh");
   expect(server.required).toBe(false);
 });
+
+it("gives focus back to the Remove button after Escape and after Cancel", async () => {
+  fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" } });
+  wrap();
+  const open = async () => { const b = await screen.findByRole("button", { name: "Remove #it-alerts" }); await userEvent.click(b); return b; };
+  let trigger = await open();
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  trigger = await open();
+  await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});

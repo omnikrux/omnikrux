@@ -84,7 +84,7 @@ function RemoveDialog({ accounts, onClose, onRemoved, onChanged }: { accounts: A
     {error && <p className={c.error} role="alert">{error}</p>}
     <div className={c.actions}>
       <button type="button" className={c.btn} ref={cancel} disabled={busy} onClick={onClose}>Cancel</button>
-      <button type="button" className={`${c.btn} ${c.go}`} disabled={busy} onClick={() => void confirm()}>{busy ? "Removing…" : "Remove account"}</button>
+      <button type="button" className={`${c.btn} ${c.danger}`} disabled={busy} onClick={() => void confirm()}>{busy ? "Removing…" : "Remove account"}</button>
     </div>
   </DialogShell>, document.body);
 }

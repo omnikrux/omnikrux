@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useClusters } from "../../api/useClusters";
@@ -116,6 +116,7 @@ function ForwardForm({
 }: Props & { ports?: PortChoice[] | null; podContainers?: readonly PodPortContainer[] | null; portsError: string | null }) {
   const id = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const customRef = useRef<HTMLInputElement>(null);
   const clusters = useClusters();
   const cluster = clusters.data?.find((x) => x.id === target.clusterId);
   const provider: Provider = cluster?.provider ?? "onprem";
@@ -161,6 +162,10 @@ function ForwardForm({
       setBusy(false);
     }
   };
+
+  // Nothing to pick from: the port field is the one thing to fill in, so start there.
+  const mustType = ports?.length === 0 || (ports === null && portsError !== null);
+  useEffect(() => { if (mustType) customRef.current?.focus(); }, [mustType]);
 
   const noun = target.kind;
   const where = `${cluster?.name ?? target.clusterId} / ${target.namespace} / ${target.name}`;
@@ -221,6 +226,7 @@ function ForwardForm({
         <label className={s.free} data-on={chosen === CUSTOM}>
           <span className={s.freeLabel}>Another port</span>
           <input
+            ref={customRef}
             className={s.input}
             type="number"
             inputMode="numeric"
@@ -229,7 +235,8 @@ function ForwardForm({
             value={custom}
             disabled={busy}
             aria-invalid={chosen === CUSTOM && custom !== "" && !valid ? true : undefined}
-            onFocus={() => setPicked(CUSTOM)}
+            onFocus={() => { if (chosen !== CUSTOM) setPicked(CUSTOM); }}
+            onKeyDown={(e) => { if (e.key === "Enter" && valid && !busy) { e.preventDefault(); void go(); } }}
             onChange={(e) => {
               setPicked(CUSTOM);
               setCustom(e.target.value);
