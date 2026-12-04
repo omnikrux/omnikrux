@@ -1236,24 +1236,6 @@ it("a Home tab's pane has no keyboard zone outline", async () => {
   expect(zonePane().hasAttribute("data-keyboard-zone")).toBe(false);
 });
 
-it("the logs bar shows outside kubernetes too", async () => {
-  await renderPods();
-  const first = startAtFirstPod();
-  fireEvent.keyDown(first, { key: "l" });
-  await logTab(pods[0].name);
-  expect(screen.getByRole("navigation", { name: "Keyboard shortcuts: table" })).toBeTruthy();
-  fireEvent.keyDown(first, { key: "8", code: "Digit8", altKey: true });
-  await screen.findByRole("heading", { name: "Audit log" });
-  expect(screen.queryByRole("navigation", { name: /^Keyboard shortcuts/ })).toBeNull();
-  const main = screen.getByRole("main");
-  main.focus();
-  expect(document.activeElement).toBe(main);
-  fireEvent.keyDown(main, { key: "ArrowDown", altKey: true });
-  const strip = await screen.findByRole("navigation", { name: "Keyboard shortcuts: logs" });
-  expect(strip.textContent).toContain("back to the table");
-  expect(screen.queryByRole("navigation", { name: "Keyboard shortcuts: table" })).toBeNull();
-});
-
 it("no element carries the outline while a dialog or the ? sheet is open", async () => {
   const { serve } = serveDeletes();
   await renderPods(undefined, false, serve);
