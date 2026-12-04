@@ -122,3 +122,33 @@ async def test_a_graph_flag_in_a_folder_never_opened_reaches_flagged(start_email
             return await flagged(client) == ["Plans"]
 
         await until(listed)
+
+
+async def test_a_flagged_search_never_undoes_an_unflag_made_here(start_email, fake_hub):
+    async with FakeImap().serving() as imap, start_email() as client:
+        uid = imap.add(raw=mail("Starred"), flags=(r"\Flagged",))
+        await imap_account(client, fake_hub, imap)
+        sync = client.email.state.sync
+        assert await flagged(client) == ["Starred"]
+        await until(lambda: _done(client))
+        ids = [f"INBOX|{uid}"]
+        with sync.local("acc_i", ids):  # unflagged here; the server has not heard yet
+            await sync_module.update_cache(sync.sessions, "acc_i", ids, flagged=False)
+            await sync._search_flagged("acc_i")  # still finds it flagged on the server
+        assert await flagged(client) == []
+
+
+async def test_an_outlook_flag_in_a_subfolder_reaches_flagged(start_email, fake_hub):
+    async with (
+        FakeGraph().serving() as graph,
+        start_email(endpoints=Endpoints(graph=graph.url)) as client,
+    ):
+        graph.add("f-sub", subject="Nested", flag={"flagStatus": "flagged"})  # folder not listed
+        fake_hub.accounts.append(account("acc_1", "microsoft", ADDRESS))
+        fake_hub.credentials["acc_1"] = oauth_creds("microsoft", ADDRESS)
+        await client.email.state.sync.sync_account("acc_1")
+
+        async def listed():
+            return await flagged(client) == ["Nested"]
+
+        await until(listed)

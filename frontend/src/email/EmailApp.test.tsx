@@ -50,10 +50,10 @@ describe("EmailApp", () => {
     expect(screen.getByText("Expired")).toBeTruthy();
   });
 
-  it("while accounts sync it says which are done, syncing or waiting", async () => {
+  it("while accounts sync (folders listed, inbox not read yet) it says which are done, syncing or waiting", async () => {
     installFakeEmailApi({
       conversations: [],
-      accounts: [account({ folders: [], status: { ...ok, phase: "syncing", updated_at: null } }), account({ id: "acc_2", address: "b@x.test", folders: [], status: { ...ok, phase: "waiting", updated_at: null } })],
+      accounts: [account({ status: { ...ok, phase: "syncing", updated_at: null } }), account({ id: "acc_2", address: "b@x.test", folders: [], status: { ...ok, phase: "waiting", updated_at: null } })],
     });
     show();
     expect(await screen.findByText("Fetching mail from 2 accounts")).toBeTruthy();

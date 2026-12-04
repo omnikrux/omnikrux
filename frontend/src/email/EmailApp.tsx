@@ -160,7 +160,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   poll.current = pollFirst;
   // the server says when a folder or Flagged is still being read: polled fast until it is done
   const syncing = !searching && !!list.data?.pages[0]?.syncing;
-  const delay = syncing ? 3000 : 15000;
+  const delay = !syncing ? 15000 : list.data?.pages[0]?.conversations.length ? 3000 : 1000; // a first open polls fast
   const polling = accountsQ.isSuccess && view.kind !== "scheduled" && !searching;
   useEffect(() => {
     if (!polling) return;
@@ -311,8 +311,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const current = selected ? rows.find((r) => keyOf(r) === keyOf(selected)) ?? selected : null;
   const selectedAccount = selected ? accounts.find((a) => a.id === selected.account_id) : undefined;
   const working = accounts.filter((a) => !isExpired(a) && !notGranted(a));
-  // only an account with nothing cached yet is "fetching": later passes and failed ones never hold the list
-  const fetching = working.filter((a) => a.folders.length === 0 && !a.status.problem);
+  // an account before its first pass ends is "fetching" only while the list is empty: cached rows show at once
+  const fetching = working.filter((a) => !a.status.updated_at && !a.status.problem);
   const loading = fetching.length > 0 && rows.length === 0 && fetching.some((a) => a.status.phase !== "done");
 
   const listTitle = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.name ?? "Folder" : view.kind === "inbox" ? (view.account ? "Inbox" : "All inboxes") : view.kind === "drafts" ? "Drafts" : view.kind === "flagged" ? "Flagged" : view.kind === "snoozed" ? "Snoozed" : "Scheduled";

@@ -439,8 +439,8 @@ class ImapProvider:
             for f in await self.folders()
             if (f.role not in ("trash", "junk") if query.flagged else f.role in SEARCHED)
         ]
-        async with self._locked() as conn:
-            for folder in scope:
+        for folder in scope:  # one folder per lock, so a pass is never held for the whole scan
+            async with self._locked() as conn:
                 await self._select(conn, folder.folder_id)
                 uids = await self._search(conn, *(criteria or ["ALL"]))
                 if not query.has_attachment:

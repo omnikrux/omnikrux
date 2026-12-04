@@ -175,9 +175,11 @@ async def visible_rows(request, view, account, folder, filter_, before: Cursor =
                 FolderRow,
                 (FolderRow.account_id == HeaderRow.account_id)
                 & (FolderRow.folder_id == HeaderRow.folder_id),
+                isouter=view == "flagged",  # Outlook subfolders are cached but not listed
             )
+            listed = or_(FolderRow.role.is_(None), FolderRow.role.not_in(cache.UNFLAGGED))
             query = (
-                query.where(HeaderRow.flagged, FolderRow.role.not_in(cache.UNFLAGGED))
+                query.where(HeaderRow.flagged, listed)
                 if view == "flagged"
                 else query.where(FolderRow.role == ROLE_OF_VIEW[view])
             )

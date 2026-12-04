@@ -699,10 +699,12 @@ class Sync:
         self._kind.pop(account_id, None)
         self._polled.pop(account_id, None)
         self._flagged_at.pop(account_id, None)
+        tasks = [self._tasks.get(account_id), self._idle.pop(account_id, None)]
+        tasks.append(self._flagged.pop(account_id, None))
         for key in [k for k in (*self._opening, *self._folder_locks) if k[0] == account_id]:
-            self._opening.pop(key, None)
+            tasks.append(self._opening.pop(key, None))
             self._folder_locks.pop(key, None)
-        for task in (self._tasks.get(account_id), self._idle.pop(account_id, None)):
+        for task in tasks:
             if task and task is not asyncio.current_task():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
