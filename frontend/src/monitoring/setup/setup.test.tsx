@@ -13,7 +13,7 @@ import { readSetupDraft, SECRET_NOT_KEPT, SETUP_DRAFT_PREFIX, writeSetupDraft } 
 import { alertFormMarks, clearAlertForms } from "../alerts/rules/formSessions";
 import { picksFromDiscovery, setupBody, type SetupDraft } from "./setupModel";
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => sessionStorage.clear());
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const T = "2026-01-01T00:00:00Z";
@@ -534,7 +534,7 @@ describe("Setup installs what's missing", () => {
     expect(plans[0].body).toEqual({ cluster_id: "c1", components: ["logs"], project_id: projectId });
     expect(api.requests.indexOf(setupPosts(api)[0])).toBeLessThan(api.requests.indexOf(plans[0]));
     // The setup went with the project: nothing is kept for this tab any more.
-    expect(Object.keys(localStorage).filter((k) => k.startsWith(SETUP_DRAFT_PREFIX))).toEqual([]);
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith(SETUP_DRAFT_PREFIX))).toEqual([]);
   });
 
   it("a cancelled install review leaves the project and adds no status line", async () => {
@@ -575,7 +575,7 @@ describe("Setup installs what's missing", () => {
   it("a restored install counts only once the tools read says installing is available", async () => {
     // A draft kept with Loki to install and no source in use, restored while the tools read is
     // held, then failed: nothing may be created (it would make an empty project, nothing installed).
-    localStorage.setItem(`${SETUP_DRAFT_PREFIX}start0`, JSON.stringify({
+    sessionStorage.setItem(`${SETUP_DRAFT_PREFIX}start0`, JSON.stringify({
       v: 1, start: "c1", named: true,
       draft: { step: 4, kind: "kubernetes", clusterId: "c1", picks: [], name: "Shop", install: { metrics: false, logs: true } },
     }));
@@ -611,14 +611,14 @@ describe("Setup installs what's missing", () => {
     await screen.findByRole("group", { name: "Prometheus" });
     await user.click(continueButton());
     await screen.findByRole("heading", { name: "Name and review" });
-    await waitFor(() => expect(localStorage.getItem(`${SETUP_DRAFT_PREFIX}start0`)).not.toBeNull());
+    await waitFor(() => expect(sessionStorage.getItem(`${SETUP_DRAFT_PREFIX}start0`)).not.toBeNull());
 
     await user.click(screen.getByRole("button", { name: "Close New project" }));
     const ask = screen.getByRole("alertdialog", { name: 'Leave "New project" with unsaved changes?' });
     await user.click(within(ask).getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Name and review" })).toBeNull());
     expect(screen.getAllByRole("tab")).toHaveLength(1);
-    await waitFor(() => expect(Object.keys(localStorage).filter((k) => k.startsWith(SETUP_DRAFT_PREFIX))).toEqual([]));
+    await waitFor(() => expect(Object.keys(sessionStorage).filter((k) => k.startsWith(SETUP_DRAFT_PREFIX))).toEqual([]));
     expect(document.activeElement).not.toBe(document.body);
   });
 
@@ -656,7 +656,7 @@ describe("Setup installs what's missing", () => {
     await user.click(screen.getByRole("button", { name: "Close New project" }));
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(current().tabs.map((t) => t.view.page)).toEqual(["home"]));
-    await waitFor(() => expect(Object.keys(localStorage).filter((k) => k.startsWith(SETUP_DRAFT_PREFIX))).toEqual([]));
+    await waitFor(() => expect(Object.keys(sessionStorage).filter((k) => k.startsWith(SETUP_DRAFT_PREFIX))).toEqual([]));
     expect(document.activeElement).not.toBe(document.body);
   });
 
@@ -684,7 +684,7 @@ describe("Setup installs what's missing", () => {
     // Home is shown now: the setup page is gone from the screen, its draft is kept for its tab.
     await user.click(screen.getAllByRole("tab")[1]);
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Name and review" })).toBeNull());
-    await waitFor(() => expect(localStorage.getItem(`${SETUP_DRAFT_PREFIX}start0`)).not.toBeNull());
+    await waitFor(() => expect(sessionStorage.getItem(`${SETUP_DRAFT_PREFIX}start0`)).not.toBeNull());
     expect(document.activeElement).not.toBe(document.body);
     const ASK = 'Leave "New project" with unsaved changes?';
 
@@ -708,7 +708,7 @@ describe("Setup installs what's missing", () => {
     // Discard: the tab closes and its draft goes with it.
     await user.click(within(ask).getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(current().tabs.map((t) => t.view.page)).toEqual(["home"]));
-    await waitFor(() => expect(Object.keys(localStorage).filter((k) => k.startsWith(SETUP_DRAFT_PREFIX))).toEqual([]));
+    await waitFor(() => expect(Object.keys(sessionStorage).filter((k) => k.startsWith(SETUP_DRAFT_PREFIX))).toEqual([]));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
   });
@@ -754,7 +754,7 @@ describe("Setup installs what's missing", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getAllByRole("tab")).toHaveLength(2);
     expect(screen.getByRole("heading", { name: "Name and review" })).toBeTruthy();
-    expect(localStorage.getItem(`${SETUP_DRAFT_PREFIX}start0`)).not.toBeNull();
+    expect(sessionStorage.getItem(`${SETUP_DRAFT_PREFIX}start0`)).not.toBeNull();
     expect(document.activeElement).not.toBe(document.body);
   });
 
@@ -806,7 +806,7 @@ describe("Setup draft in this browser", () => {
   const PASSWORD = "pa55-word-typed-here";
   const HEADER_VALUE = "header-value-typed-here";
   const LOKI_MISSING = found(tool("prometheus", "reachable"), tool("loki", "missing"));
-  const stored = () => Object.entries(localStorage).filter(([k]) => k.startsWith(SETUP_DRAFT_PREFIX));
+  const stored = () => Object.entries(sessionStorage).filter(([k]) => k.startsWith(SETUP_DRAFT_PREFIX));
 
   async function addByHand(user: ReturnType<typeof userEvent.setup>, url: string, fill?: () => Promise<void>) {
     await user.click(await screen.findByRole("button", { name: "+ Add a source by hand" }));
@@ -905,7 +905,7 @@ describe("Setup draft in this browser", () => {
           expect(String(v)).not.toContain(secret);
         }
       }
-      for (const [, v] of Object.entries(localStorage)) {
+      for (const [, v] of Object.entries(sessionStorage)) {
         for (const secret of [PASSWORD, TOKEN, HEADER_VALUE, "half-typed-token-value", GRAFANA_TOKEN]) expect(v).not.toContain(secret);
       }
       const [[, last]] = stored();

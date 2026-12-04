@@ -1,4 +1,4 @@
-// The setup draft kept in this browser, one per Monitoring workspace tab, so a setup left mid-way
+// The setup draft kept in this browser tab, one per Monitoring workspace tab, so a setup left mid-way
 // comes back when setup opens again in that tab. Storage can be blocked, full or tampered with:
 // every access is caught, and an entry that can't be read is ignored.
 //
@@ -39,7 +39,8 @@ export interface RestoredDraft {
 
 function store(): Storage | null {
   try {
-    return window.localStorage ?? null;
+    // Session storage: the draft belongs to this browser tab, so two tabs never overwrite each other.
+    return window.sessionStorage ?? null;
   } catch {
     return null;
   }
