@@ -19,6 +19,8 @@ from omnikrux.resources.kinds import HELM_RELEASES, KINDS, KindSpec, generic_spe
 logger = logging.getLogger(__name__)
 
 DISCOVERY_TTL_SECONDS = 300
+# /api/kinds answers with what is ready after this long; a slow cluster keeps loading in the background.
+UNION_WAIT_SECONDS = 4.0
 # helm-releases reads Secrets but never changes them, whatever the cluster allows on secrets.
 READ_VERBS = frozenset({"get", "list", "watch"})
 
@@ -64,7 +66,7 @@ class ServedKind(BaseModel):
 
 
 class ClusterKindsStatus(BaseModel):
-    state: Literal["ok", "error"]
+    state: Literal["ok", "error", "loading"]
     message: str | None
     failed_groups: dict[str, str]
 
@@ -106,11 +108,13 @@ class KindCatalog:
         registry: ClusterLister,
         *,
         ttl: float = DISCOVERY_TTL_SECONDS,
+        union_wait: float = UNION_WAIT_SECONDS,
         is_cloud: Callable[[str], Awaitable[bool]] | None = None,
     ):
         self._connections = connections
         self._registry = registry
         self._ttl = ttl
+        self._union_wait = union_wait
         self._is_cloud = is_cloud
         self._entries: dict[str, ClusterKinds] = {}
         self._inflight: dict[str, asyncio.Task[ClusterKinds]] = {}
@@ -154,7 +158,8 @@ class KindCatalog:
     async def union(self, *, refresh: bool = False) -> KindsOut:
         """Every kind any cluster serves, with the clusters serving it; all clusters at once.
 
-        An unreachable cluster is an `error` entry, never a failed call."""
+        An unreachable cluster is an `error` entry, a slow one a `loading` entry (never a failed or
+        a long call)."""
         infos = await self._registry.list()
         results = await asyncio.gather(*(self._status(i.id, refresh) for i in infos))
         kinds: dict[str, ServedKind] = {}
@@ -230,9 +235,15 @@ class KindCatalog:
         self, cluster_id: str, refresh: bool
     ) -> tuple[ClusterKindsStatus | None, ClusterKinds | None]:
         try:
-            found = await self.cluster(cluster_id, refresh=refresh)
+            found = await asyncio.wait_for(
+                self.cluster(cluster_id, refresh=refresh), self._union_wait
+            )
         except KeyError:
             return None, None
+        except TimeoutError:  # the discovery goes on and the next call joins it
+            return ClusterKindsStatus(
+                state="loading", message="Still reading this cluster.", failed_groups={}
+            ), None
         except Exception as exc:  # noqa: BLE001 (one cluster's failure is its own entry)
             message = kube_error_message(exc, "read which kinds the cluster serves")
             return ClusterKindsStatus(state="error", message=message, failed_groups={}), None

@@ -101,6 +101,7 @@ export function Shell() {
   const kindsQuery = useKinds();
   const kinds = kindsQuery.data?.kinds;
   const kindsError = kinds === undefined && kindsQuery.isError ? failure(kindsQuery.error, "retry") : null;
+  const slowClusters = clusters.filter(c => kindsQuery.data?.clusters[c.id]?.state === "loading").map(c => c.name);
   const dock = useDock(clusters);
   const zone = useKeyboardZone();
   // A provider's sign-in lands on #/settings/<section>?connected= or ?error=; read once, before the hash is rewritten.
@@ -386,7 +387,7 @@ export function Shell() {
         </div>
       </div>
       {help && <AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} />}
-      {palette && <CommandPalette mode={palette} kinds={kinds} kindsError={kindsError}
+      {palette && <CommandPalette mode={palette} kinds={kinds} kindsError={kindsError} slowClusters={slowClusters}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}

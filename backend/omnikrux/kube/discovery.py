@@ -22,6 +22,8 @@ from omnikrux.kube.tokens import CloudClusterUnavailable
 logger = logging.getLogger(__name__)
 
 DISCOVERY_TIMEOUT_SECONDS = 30
+# A dead address answers "can't reach" after this long (a retry shows its result), not after 30 s.
+CONNECT_TIMEOUT_SECONDS = 8
 MAX_CONCURRENT_GROUPS = 8
 REQUIRED_VERBS = frozenset({"list", "watch"})
 CRD_GROUP = "apiextensions.k8s.io"
@@ -182,7 +184,7 @@ async def _get(
         auth_settings=["BearerToken"],
         _preload_content=False,
         _return_http_data_only=True,
-        _request_timeout=(timeout, timeout),
+        _request_timeout=(min(timeout, CONNECT_TIMEOUT_SECONDS), timeout),
     )
     try:
         if cloud and not 200 <= resp.status < 300:

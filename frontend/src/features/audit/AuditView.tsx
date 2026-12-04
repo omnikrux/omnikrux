@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useQueryClient } from "@tanstack/react-query";
-import { failure } from "../../api/http";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { failure, getJson } from "../../api/http";
 import type { AuditRecord } from "../../api/types";
 import { useClusters } from "../../api/useClusters";
 import { useNow } from "../../hooks/useNow";
@@ -171,6 +171,13 @@ function Detail({ record }: { record: AuditRecord }) {
  */
 export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFilters: (f: AuditFilters) => void }) {
   const clusters = useClusters();
+  // Clusters named only by old records (removed ones) belong in the filter too, under their recorded name.
+  const recorded = useQuery({ queryKey: ["audit", "clusters"], queryFn: () => getJson<{ id: string; name: string }[]>("/api/audit/clusters") });
+  const clusterOptions = useMemo(() => {
+    const live = clusters.data ?? [];
+    const gone = (recorded.data ?? []).filter(r => !live.some(c => c.id === r.id)).map(r => ({ id: r.id, name: `${r.name} (removed)` }));
+    return [...live.map(c => ({ id: c.id, name: c.name })), ...gone];
+  }, [clusters.data, recorded.data]);
   const setFilters = onFilters;
   const [typed, setTyped] = useState(filters.text);
   const client = useQueryClient();
@@ -367,7 +374,7 @@ export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFil
             <span className={s.lbl}>Cluster</span>
             <select value={filters.cluster} onChange={(e) => setFilters({ ...filters, cluster: e.target.value })}>
               <option value="">All clusters</option>
-              {(clusters.data ?? []).map((c) => (
+              {clusterOptions.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
