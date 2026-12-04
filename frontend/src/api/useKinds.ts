@@ -1,16 +1,29 @@
-import { useQuery, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useClusters } from "./useClusters";
 import { getJson } from "./http";
 import type { KindsResponse } from "./types";
 
 export const KINDS_QUERY_KEY = ["kinds"] as const;
 
-/** Every kind some cluster serves (GET /api/kinds); the server caches each cluster's answer for 5 min. */
+/**
+ * Every kind some cluster serves (GET /api/kinds, about 200 KB). Fetched once, and again only when the set of
+ * clusters changes or the Refresh kinds action asks; the server caches each cluster's answer for 5 min.
+ */
 export function useKinds(): UseQueryResult<KindsResponse> {
+  const client = useQueryClient();
+  const clusterSet = useClusters().data?.map(c => c.id).sort().join(",");
+  const seen = useRef(clusterSet);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = clusterSet ?? before;
+    if (before === undefined || clusterSet === undefined || before === clusterSet) return; // the first answer is not a change
+    void client.invalidateQueries({ queryKey: KINDS_QUERY_KEY });
+  }, [client, clusterSet]);
   return useQuery({
     queryKey: KINDS_QUERY_KEY,
     queryFn: () => getJson<KindsResponse>("/api/kinds"),
-    refetchInterval: 60_000,
-    staleTime: 30_000,
+    staleTime: Infinity,
   });
 }
 
