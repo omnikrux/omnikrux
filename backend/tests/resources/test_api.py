@@ -454,3 +454,15 @@ async def test_pod_describe_is_built_once(client, monkeypatch):
         await http.get(f"/api/clusters/{cluster_id}/pods/demo/crasher/describe")
     ).status_code == 200
     assert len(calls) == 1
+
+
+async def test_kind_counts_reads_one_item_per_kind(client, fake_api):
+    http, cluster_id = client
+    seed_web(fake_api)
+    r = await http.get(
+        f"/api/clusters/{cluster_id}/kind-counts", params={"kinds": "deployments.apps,pods,nope"}
+    )
+    assert r.status_code == 200
+    assert r.json() == {"deployments.apps": 1, "pods": 4, "nope": None}
+    r = await http.get("/api/clusters/missing/kind-counts", params={"kinds": "pods"})
+    assert r.status_code == 404
