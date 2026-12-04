@@ -636,6 +636,10 @@ async def actions(body: ActionIn, request: Request) -> dict:
     if record is not None:
         await audit.finish(request, record, True)
     await mail.update_cache(state.sessionmaker, body.account_id, ids, **FLAGS.get(body.action, {}))
+    if body.action not in FLAGS:
+        state.sync.refresh(
+            body.account_id
+        )  # the mail is listed in its new folder and the counts follow
     return {"done": len(ids)}
 
 
@@ -779,10 +783,11 @@ async def save_draft(
     draft_id: Annotated[str | None, Form()] = None,
     tz: Annotated[str | None, Form()] = None,
     files: Annotated[list[UploadFile] | None, File()] = None,
+    keep: Annotated[list[str] | None, Form()] = None,
 ) -> dict:
-    """Saves the draft on the provider, replacing `draft_id` when given.
-    shortcut: the client sends its attachments again with every save; upgrade when large drafts
-    make autosave slow."""
+    """Saves the draft on the provider, replacing `draft_id` when given. `keep` names the attachments
+    of that saved draft to carry over, so a reopened draft keeps its files.
+    shortcut: new files are sent again with every save; upgrade when large drafts make autosave slow."""
     state = request.app.state
     address = await address_of(request, account_id)
     uploads: list[compose.Upload] = []
@@ -795,6 +800,18 @@ async def save_draft(
         signature = await session.get(SignatureRow, account_id)
 
     async def save(provider) -> str:
+        carried: list[compose.Upload] = []
+        if keep and draft_id:
+            old = await asyncio.to_thread(mail.parse, await provider.raw(draft_id))
+            for part in mail.parts_of(old):
+                if part.get_content_disposition() == "attachment" and part.get_filename() in keep:
+                    carried.append(
+                        compose.Upload(
+                            part.get_filename(),
+                            part.get_content_type(),
+                            part.get_payload(decode=True) or b"",
+                        )
+                    )
         original = None
         if reply_to and mode != "new":
             try:
@@ -807,7 +824,7 @@ async def save_draft(
             signature=signature.text if signature and signature.text else None,
             original=original,
             mode=mode,
-            uploads=uploads,
+            uploads=carried + uploads,
             now=state.now(),
             tz=tz,
         )
@@ -830,12 +847,14 @@ async def save_draft(
         raise fail(
             422, "invalid_header", "The subject or an attachment name is not valid."
         ) from None
+    state.sync.refresh(account_id)  # Drafts lists the saved copy soon
     return {"account_id": account_id, "draft_id": saved, "saved_at": iso(state.now())}
 
 
 @router.delete("/drafts/{account_id}/{draft_id:path}", status_code=204)
 async def delete_draft(account_id: str, draft_id: str, request: Request) -> Response:
     await request.app.state.sync.use(account_id, lambda p: p.delete_draft(draft_id))
+    request.app.state.sync.refresh(account_id)
     return Response(status_code=204)
 
 
