@@ -412,7 +412,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             {failedSearch.map((p) => <p key={p.account_id} className={s.error} role="alert">{p.message}</p>)}
             {rows.length === 0 ? empty() : (
               <ConversationList accounts={accounts} toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
-                onDrag={view.kind === "drafts" || view.kind === "scheduled" ? undefined : setDragging}
+                onDrag={view.kind === "drafts" ? undefined : setDragging}
                 onSelect={(c) => (view.kind === "drafts" ? void openDraft(c) : select(c))}
                 onMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined} moreLoading={list.isFetchingNextPage} moreError={list.isFetchNextPageError ? words(list.error) : null} />
             )}
