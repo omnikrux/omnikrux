@@ -117,3 +117,20 @@ async def test_gmail_label_round_trip(start_email, fake_hub):
         assert gmail.labels[made["folder_id"]]["name"] == "Plans 2"
         assert (await client.delete(f"{URL}/acc_g/{made['folder_id']}")).status_code == 200
         assert made["folder_id"] not in gmail.labels
+
+
+def test_nested_folders_are_refused():
+    from types import SimpleNamespace as Row
+
+    from fastapi import HTTPException
+
+    from omnikrux.email.router import own_folder
+
+    rows = [
+        Row(folder_id="A", role="other", parent=None),
+        Row(folder_id="A/B", role="other", parent="A"),
+    ]
+    for fid in ("A", "A/B"):
+        with pytest.raises(HTTPException) as caught:
+            own_folder(rows, fid)
+        assert caught.value.status_code == 409

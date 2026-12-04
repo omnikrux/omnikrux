@@ -284,7 +284,10 @@ class GraphProvider:
         if ids:
             if trash is None:
                 raise ProviderError("rejected", "This account has no Trash folder.")
-            await self.move(ids, trash)
+            if len(await self.move(ids, trash)) != len(ids):  # move() reports partial success
+                raise ProviderError(
+                    "rejected", "Some mail could not be moved to Trash, so the folder stays."
+                )
         await self._call("DELETE", f"/me/mailFolders/{folder.folder_id}")
         _folders.pop((self._base, self._token), None)
 

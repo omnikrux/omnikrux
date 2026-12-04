@@ -688,6 +688,8 @@ def own_folder(rows, folder_id: str):
         raise fail(404, "folder_not_found", "That folder is not in this account.")
     if row.role not in USER_ROLES:
         raise fail(409, "system_folder", "Inbox, Sent, Trash and the other built in folders stay.")
+    if row.parent or any(r.parent == folder_id for r in rows):
+        raise fail(409, "nested_folder", "Only top level folders can be renamed or deleted here.")
     return row
 
 
