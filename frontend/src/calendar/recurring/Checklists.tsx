@@ -27,8 +27,8 @@ export default function Checklists({ checklists, onChanged }: Props) {
       <div className={styles.split}>
         <div className={styles.stack}>
           {checklists.map(c => (
-            <button key={c.id} type="button" className={styles.listCard} aria-label={`${c.title}, ${repeatText(c.schedule)}`} aria-current={selected === c.id} onClick={() => setSelected(c.id)}>
-              <b>{c.title}</b><span className={styles.hint}>{repeatText(c.schedule)}</span>
+            <button key={c.id} type="button" className={styles.listCard} aria-label={`${c.title}, ${repeatText(c.schedule)}, ${c.steps.length} ${c.steps.length === 1 ? "step" : "steps"}`} aria-current={selected === c.id} onClick={() => setSelected(c.id)}>
+              <b>{c.title}</b><span className={styles.hint}>{repeatText(c.schedule)}, {c.steps.length} {c.steps.length === 1 ? "step" : "steps"}</span>
             </button>
           ))}
           {checklists.length === 0 && <span className={styles.hint}>No checklists yet. A checklist creates a task on the board each time it comes due, with its steps filled in.</span>}
@@ -130,17 +130,17 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
       <p className={styles.hint} style={{ margin: 0 }}>New tasks start in To do, reminder 1 day before, 09:00</p>
       {error && <p id="panel-error" className={styles.err} role="alert">{error.text}</p>}
       {confirm && (
-        <div className={styles.dialog} role="alertdialog" aria-label="Delete template">
-          <span>Delete this template? Tasks it already made stay on the board.</span>
+        <div className={styles.dialog} role="alertdialog" aria-label="Delete checklist">
+          <span>Delete this checklist? Tasks it already made stay on the board.</span>
           <div className={styles.row}>
-            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void run(() => removeChecklist(existing!.id))}>Yes, delete template</button>
+            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void run(() => removeChecklist(existing!.id))}>Yes, delete checklist</button>
             <button type="button" className={styles.btn} autoFocus onClick={() => setConfirm(false)}>Cancel</button>
           </div>
         </div>
       )}
       <div className={`${styles.row} ${styles.wrap}`}>
-        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>Save template</button>
-        {existing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>Delete template</button>}
+        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>Save checklist</button>
+        {existing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>Delete checklist</button>}
         <button type="button" className={styles.btn} onClick={onDone}>Close</button>
       </div>
     </form>

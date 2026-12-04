@@ -162,7 +162,7 @@
 .legendItem {
   display: inline-flex;
   align-items: center;
-  max-width: min(100%, 24ch);
+  max-width: min(100%, 48ch);
   gap: 6px;
   padding: 2px 8px;
   border: 1px solid transparent;

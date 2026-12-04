@@ -365,6 +365,13 @@ describe("the Import page", () => {
     expect(screen.getByRole("button", { name: "Check what converts" }).getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("checking with nothing to check says what is missing", async () => {
+    const user = userEvent.setup();
+    setUp();
+    await user.click(screen.getByRole("button", { name: "Check what converts" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+
   it("a too big file after a slow read does not leave the page reading", async () => {
     const user = userEvent.setup();
     const { app } = setUp();

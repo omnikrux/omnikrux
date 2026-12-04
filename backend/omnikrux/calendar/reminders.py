@@ -192,6 +192,29 @@ async def read_reminder(
     return reminder_out(await reminder_of(session, target_kind, target_key))
 
 
+async def check_when(state, session: AsyncSession, new: ReminderIn, anchor_day, anchor) -> datetime:
+    """When `new` would go out, or the 422 that says why it can't."""
+    if new.when != "at" and anchor is None and anchor_day is None:
+        raise fail(422, "needs_due_date", "Set a due date first, or pick a date and time.")
+    if new.when == "at" and new.at is None:
+        raise fail(422, "needs_time", "Pick a date and time.")
+    when = fire_at(new.when, new.time, new.at, anchor_day, anchor, await get_zone(session))
+    if when <= state.clock():
+        raise fail(422, "in_the_past", "That time has already passed.")
+    return when
+
+
+class CheckIn(BaseModel):
+    reminder: ReminderIn
+    due_date: date | None = None
+
+
+@router.post("/reminders/check", status_code=204)
+async def check_task_reminder(body: CheckIn, request: Request, session: Session) -> None:
+    """Lets a task form learn before anything is saved that its reminder would be refused."""
+    await check_when(request.app.state, session, body.reminder, body.due_date, None)
+
+
 @router.put("/reminders")
 async def put_reminder(body: PutIn, request: Request, session: Session) -> dict | None:
     state = request.app.state
@@ -201,15 +224,7 @@ async def put_reminder(body: PutIn, request: Request, session: Session) -> dict 
         raise fail(409, "sending", SENDING)
     new = body.reminder
     if new is not None:
-        if new.when != "at" and target.anchor is None and target.anchor_day is None:
-            raise fail(422, "needs_due_date", "Set a due date first, or pick a date and time.")
-        if new.when == "at" and new.at is None:
-            raise fail(422, "needs_time", "Pick a date and time.")
-        when = fire_at(
-            new.when, new.time, new.at, target.anchor_day, target.anchor, await get_zone(session)
-        )
-        if when <= state.clock():
-            raise fail(422, "in_the_past", "That time has already passed.")
+        when = await check_when(state, session, new, target.anchor_day, target.anchor)
 
     async def work() -> dict | None:
         if new is None:

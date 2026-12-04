@@ -247,12 +247,12 @@ export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: S
         <button ref={newRef} type="button" className={s.secondary} onClick={openNew} aria-disabled={form !== null || undefined}>New silence</button>
       </div>
       {note && <p className={s.notice} role="status">{note}</p>}
-      {form && <SilenceForm key={form.key} prefill={form.prefill} onDone={closeForm} leaveRef={leaveRef} tabId={tabId} problems={data?.problems} />}
       {data && data.problems.length > 0 && (
         <ul className={s.problems} aria-label="Problems" data-tone="warn">
           {data.problems.map((p) => <li key={`${p.source_id}:${p.source_name}`} className={s.problem}>{p.source_name}: {p.message}</li>)}
         </ul>
       )}
+      {form && <SilenceForm key={form.key} prefill={form.prefill} onDone={closeForm} leaveRef={leaveRef} tabId={tabId} problems={data?.problems} />}
       {stale && (
         <p className={s.problem} role="status">
           Couldn't refresh the silences. {failure(query.error, "try again")}

@@ -356,8 +356,12 @@ export function isEditable(el: EventTarget | null): boolean {
   return el.isContentEditable || el.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]') !== null;
 }
 
-/** Whether a page-wide key may act: not typed into something, not under a modal dialog. */
-export function pageKey(e: KeyboardEvent): boolean {
-  if (e.defaultPrevented || isEditable(e.target) || isEditable(document.activeElement)) return false;
+/**
+ * Whether a page-wide key may act: not typed into something, not under a modal dialog. `inFields`:
+ * an Alt chord that no field uses (the tab keys) acts from a field too, but never from a terminal.
+ */
+export function pageKey(e: KeyboardEvent, inFields = false): boolean {
+  const typing = (el: EventTarget | null) => (inFields ? inTerminal(el) : isEditable(el));
+  if (e.defaultPrevented || typing(e.target) || typing(document.activeElement)) return false;
   return document.querySelector('[aria-modal="true"]') === null;
 }

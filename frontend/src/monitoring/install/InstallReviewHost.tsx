@@ -64,6 +64,10 @@ interface Line {
   id: number;
   tone: "ok" | "wait" | "failed";
   text: string;
+  /** The server's own words behind a plain sentence, shown on request; the line leaves with the page. */
+  details?: string;
+  /** The page it was said on, for a failure that belongs to that page (Tools) and goes with it. */
+  at?: string;
 }
 
 const MAX_LINES = 6;
@@ -194,9 +198,11 @@ export function InstallReviewHost({ children, place }: {
     else grant();
   }), []);
 
-  const say = useCallback((tone: Line["tone"], text: string) => {
+  const placeNow = useRef(place);
+  placeNow.current = place;
+  const say = useCallback((tone: Line["tone"], text: string, details?: string) => {
     if (!alive.current) return;
-    setLines((now) => [...now, { id: ++lineId.current, tone, text }].slice(-MAX_LINES));
+    setLines((now) => [...now, { id: ++lineId.current, tone, text, details, at: details && placeNow.current?.endsWith(":tools") ? placeNow.current : undefined }].slice(-MAX_LINES));
   }, []);
 
   const show = useCallback((next: Open | null) => {
@@ -209,7 +215,7 @@ export function InstallReviewHost({ children, place }: {
     try {
       first = await planFor(item);
     } catch (err) {
-      say("failed", reviewFailedWords(item.kind, nameOf(item.clusterId), failure(err)));
+      say("failed", reviewFailedWords(item.kind, nameOf(item.clusterId)), failure(err));
       return "failed";
     }
     if (!alive.current) {
@@ -447,6 +453,7 @@ export function InstallReviewHost({ children, place }: {
     if (seenPlace.current === place) return;
     seenPlace.current = place;
     if (onlyOk) dismiss();
+    else setLines((now) => now.some((l) => l.at && l.at !== place) ? now.filter((l) => !l.at || l.at === place) : now);
   }, [place, onlyOk, dismiss]);
 
   let dialog: ReactNode = null;
@@ -483,7 +490,10 @@ export function InstallReviewHost({ children, place }: {
               {lines.map((line) => (
                 <li key={line.id} className={t.line} data-tone={line.tone}>
                   <span className={t.shape} aria-hidden="true" />
-                  <span>{line.text}</span>
+                  <span>
+                    {line.text}
+                    {line.details && <details className={t.details}><summary>Details</summary>{line.details}</details>}
+                  </span>
                 </li>
               ))}
             </ul>

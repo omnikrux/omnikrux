@@ -295,7 +295,7 @@ describe("Monitoring sidebar", () => {
   });
 
   it("the drawer's tree scrolls to the open page's row when it opens", async () => {
-    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("760px"), media: q, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("900px"), media: q, addEventListener() {}, removeEventListener() {} }));
     const A = { kind: "project" as const, id: "p1", name: "A" };
     installFakeMonitoringApi({
       projects: [seedProject("p1", "A"), seedProject("p2", "B")],
@@ -363,7 +363,7 @@ describe("Monitoring sidebar", () => {
   });
 
   it("the Find box spans the drawer at 375 px", async () => {
-    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("760px"), media: q, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("900px"), media: q, addEventListener() {}, removeEventListener() {} }));
     seedTwo();
     renderMonitoringApp();
     fireEvent.click(screen.getByRole("button", { name: "Projects and pages" }));

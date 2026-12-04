@@ -52,6 +52,7 @@ export function RuleList({ rows, activeKey, onPick, onEnter, rowRef, detailsId }
           return (
             <div key={row.key} role="presentation" className={s.groupLabel} data-firing={row.key === "heading:firing" || undefined}>
               {row.label}
+              {row.key === "heading:firing" && <span> (each also listed under its project)</span>}
             </div>
           );
         }

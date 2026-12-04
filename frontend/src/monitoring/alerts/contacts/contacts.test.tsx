@@ -55,6 +55,17 @@ describe("contact points", () => {
     expect(screen.getByRole("button", { name: "Add a contact point" })).toBeTruthy();
   });
 
+  it("a wrong webhook address is said in the form and never sent", async () => {
+    const user = userEvent.setup();
+    const { api } = open();
+    await user.click(await screen.findByRole("button", { name: "Add a contact point" }));
+    await user.type(await screen.findByLabelText("Name"), "Team Slack");
+    await user.type(screen.getByLabelText("Webhook address"), "not an address");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(await screen.findByText("Use an http or https address.")).toBeTruthy();
+    expect(requests(api, "POST", "/contact-points")).toHaveLength(0);
+  });
+
   it("saving a contact point keeps its secret out of the page", async () => {
     const user = userEvent.setup();
     const { api, app } = open();

@@ -289,7 +289,9 @@ export function Shell() {
     else if (mode === "all") findInMonitoring();
   });
   const onKey = useEffectEvent((e: KeyboardEvent) => {
-    if (!pageKey(e)) return;
+    // Monitoring's tab keys work from its search box too (it is focused on a new Home tab).
+    const tabKey = monitoring && (["newTab", "closeTab", "nextTab", "previousTab"] as const).some((id) => pressed(id, e));
+    if (!pageKey(e, tabKey)) return;
     const app = appForKey(e);
     if (app) { if (app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
     if (pressed("help", e)) { e.preventDefault(); setHelp(true); return; }

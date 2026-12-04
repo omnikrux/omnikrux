@@ -58,6 +58,7 @@ export default function ReminderPicker({ value, channels, anchor, hasDate, zone,
       <select id="rem-when" value={value?.when ?? ""} onChange={e => onChange(e.target.value ? { ...(value ?? defaultReminder(channels)), when: e.target.value as ReminderWhen } : null)}>
         {options.map(([v, l, ok]) => <option key={v} value={v} disabled={!ok}>{l}</option>)}
       </select>
+      {!relative && <span className={styles.hint}>Pick a due date first.</span>}
       {value?.when === "day_before" && (<><label htmlFor="rem-time">Time</label><DateField id="rem-time" mode="time" zone={zone} value={time} onChange={v => set({ time: v || "09:00" })} /></>)}
       {value?.when === "at" && (<><label htmlFor="rem-at">Date and time</label><DateField id="rem-at" mode="datetime" zone={zone} {...invalidProps(error ?? null, "rem-at")} value={toLocal(value.at, zone)} onChange={v => set({ at: toUtc(v, zone) })} /></>)}
       {value && (

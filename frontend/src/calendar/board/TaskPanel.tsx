@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
-import { createTask, removeTask, setReminder, updateTask } from "../api/client";
+import { checkTaskReminder, createTask, removeTask, setReminder, updateTask } from "../api/client";
 import type { ChannelsOut, ChecklistOut, Column, ReminderIn, TaskOut, TasksOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
@@ -66,15 +66,18 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
     if (bad) { setError(bad); focusField(bad.field!); return; }
     setBusy(true);
     setError(null);
+    // An untouched default for a task due very soon would already be in the past: leave it out rather than refuse the save.
+    const [y, m, d] = (due || "2000-01-01").split("-").map(Number);
+    const stale = !touched && !task && shown?.when === "day_before" && fromZoned(y, m, d - 1, 9, 0, zone) <= new Date();
+    const reminderChanged = !sameReminder(shown, id ? asIn(task?.reminder ?? null) : null);
     const body = { title: title.trim(), column: col, due_date: due || null, label: label.trim() || null, notes, steps: steps.filter(s => s.text.trim()).map(s => ({ ...s, text: s.text.trim() })) };
     try {
+      // The server says first whether the reminder would be refused, so a task is never saved without it.
+      if (reminderChanged && shown && !stale) await checkTaskReminder(shown, due || null);
       const saved = id ? await updateTask(id, { ...body, version }) : await createTask(body);
       setId(saved.id);
       // The task is saved before its reminder, so a refused reminder never loses the task.
-      // An untouched default for a task due very soon would already be in the past: leave it out rather than refuse the save.
-      const [y, m, d] = (due || "2000-01-01").split("-").map(Number);
-      const stale = !touched && !task && shown?.when === "day_before" && fromZoned(y, m, d - 1, 9, 0, zone) <= new Date();
-      if (!stale && !sameReminder(shown, id ? asIn(task?.reminder ?? null) : null)) await setReminder("task", saved.id, shown);
+      if (!stale && reminderChanged) await setReminder("task", saved.id, shown);
       onChanged();
       onClose();
     } catch (err) {

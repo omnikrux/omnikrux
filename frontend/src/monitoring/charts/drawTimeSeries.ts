@@ -4,7 +4,7 @@
 // at draw time, so a theme change is picked up and no colour is hard-coded.
 
 import type { ChartSeries } from "../dashboards/runPanel";
-import type { Threshold, TimeseriesOptions } from "../dashboards/schema";
+import type { Threshold, TimeseriesOptions, Unit } from "../dashboards/schema";
 import { decimate } from "./decimate";
 import { niceTicks, formatTimeTick, timeTicks } from "./scale";
 import { seriesColors } from "./colors";
@@ -19,6 +19,19 @@ export type CanvasLike = Pick<
 >;
 
 export type ChartRange = { start: number; end: number };
+/**
+ * The labels of the y ticks. Three significant digits can print close ticks alike (a small range
+ * high up: seven times "0.533 req/s"), so more decimals are taken until every label reads apart.
+ */
+export function distinctLabels(ticks: number[], unit: Unit, decimals: number | null): string[] {
+  const largest = Math.max(0, ...ticks.map(Math.abs));
+  const at = (d: number | null) => ticks.map((t) => formatValue(t, unit, d, largest));
+  let labels = at(decimals);
+  for (let d = (decimals ?? 0) + 1; d <= MAX_DECIMALS && new Set(labels).size < labels.length; d++) labels = at(d);
+  return labels;
+}
+const MAX_DECIMALS = 10;
+
 /** A log line's tick on the time series (Explore): its time in seconds and its tone. */
 export type ChartMark = { t: number; tone: "error" | "warn" | "info" };
 /**
@@ -253,7 +266,7 @@ export function buildFrame(
     let hi = maxOpt ?? ticks[ticks.length - 1];
     if (!(hi > lo)) hi = lo + 1;
     const yTicks = ticks.filter((t) => t >= lo - 1e-9 && t <= hi + 1e-9);
-    const yLabels = yTicks.map((t) => formatValue(t, opts.unit, opts.decimals, Math.max(0, ...yTicks.map(Math.abs))));
+    const yLabels = distinctLabels(yTicks, opts.unit, opts.decimals);
     const left = labels ? Math.ceil(yLabels.reduce((m, l) => Math.max(m, l.length), 1) * CHAR_W) + 14 : BARE;
     return { lo, hi, yTicks, yLabels, left };
   };

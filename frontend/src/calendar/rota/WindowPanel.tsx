@@ -93,15 +93,15 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
           systems: systems.filter(s => s.name.trim()).map(s => ({ name: s.name.trim(), impact: s.impact.trim() })), linked_task_id: linked || null, notes };
     return run(() => (w ? updateWindow(w.id, body) : createWindow(body)), true);
   };
-  const noun = freeze ? kindName.toLowerCase() : "window";
+  const noun = freeze ? kindName.toLowerCase() : "maintenance window";
 
   return (
-    <Panel label={w ? kindName : `New ${noun}`} title={w ? `Edit ${noun}` : freeze ? `New ${noun}` : "New maintenance window"}
+    <Panel label={`Freezes and maintenance: ${w ? "edit" : "new"} ${noun}`} title={`Freezes and maintenance: ${w ? "edit" : "new"} ${noun}`}
       error={error} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)}
       footer={(
         <>
-          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{freeze ? `Save ${noun}` : "Save window"}</button>
-          {w && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>{freeze ? `Delete ${noun}` : "Delete window"}</button>}
+          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>Save {noun}</button>
+          {w && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>Delete {noun}</button>}
         </>
       )}>
         {freeze && <p className={styles.hint} style={{ margin: 0 }}>{KIND_HINTS[kind as Exclude<WindowKind, "maintenance">]} It shows as a red band on every calendar view and the rota keeps running.</p>}
@@ -140,10 +140,10 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
         <ReminderPicker value={reminder} channels={channels} anchor="window" hasDate zone={zone} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />
         <div className={styles.field}><label htmlFor="w-notes">Notes</label><textarea id="w-notes" maxLength={20000} value={notes} onChange={e => setNotes(e.target.value)} /></div>
         {confirm && w && (
-          <div className={styles.dialog} role="alertdialog" aria-label={freeze ? `Delete ${noun}` : "Delete window"}>
-            <span>{freeze ? "Delete this freeze? Its reminder goes with it." : "Delete this window? Its reminder goes with it."}</span>
+          <div className={styles.dialog} role="alertdialog" aria-label={`Delete ${noun}`}>
+            <span>Delete this {noun}? Its reminder goes with it.</span>
             <div className={styles.row}>
-              <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void run(() => removeWindow(w.id))}>{freeze ? "Yes, delete freeze" : "Yes, delete window"}</button>
+              <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void run(() => removeWindow(w.id))}>Yes, delete {noun}</button>
               <button type="button" className={styles.btn} autoFocus onClick={() => setConfirm(false)}>Keep {noun}</button>
             </div>
           </div>

@@ -29,6 +29,8 @@ export const removeTask = (id: string) => deleteEmpty(`${BASE}/tasks/${enc(id)}`
 
 export const setReminder = (target_kind: "task" | "event" | "window", target_key: string, reminder: ReminderIn | null) =>
   putJson<ReminderOut | null>(`${BASE}/reminders`, { target_kind, target_key, reminder });
+/** Asks the server whether a task's reminder would be accepted, before the task is saved. */
+export const checkTaskReminder = (reminder: ReminderIn, due_date: string | null) => postEmpty(`${BASE}/reminders/check`, { reminder, due_date });
 export const reminderSeen = (id: string) => postEmpty(`${BASE}/reminders/${enc(id)}/seen`);
 
 export const listWindows = (from: string, to: string) => getJson<WindowOut[]>(`${BASE}/windows?from=${enc(from)}&to=${enc(to)}`);

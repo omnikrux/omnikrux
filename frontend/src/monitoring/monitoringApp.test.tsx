@@ -169,16 +169,16 @@ describe("Find from the shell", () => {
 });
 
 describe("Narrow windows", () => {
-  /** A window 760 px wide or less: Monitoring's own narrow query matches. */
+  /** A tablet window, 768 px wide: only a "max-width" query that reaches 768 matches (the drawer's). */
   const narrow = () => vi.stubGlobal("matchMedia", (q: string) => ({
-    matches: q.includes("760px"), media: q, addEventListener() {}, removeEventListener() {},
+    matches: Number(/max-width: (\d+)px/.exec(q)?.[1]) >= 768, media: q, addEventListener() {}, removeEventListener() {},
   }));
   const notBody = () => expect(document.activeElement).not.toBe(document.body);
   const toggle = () => screen.getByRole("button", { name: "Projects and pages" });
   const drawer = () => screen.queryByRole("navigation", { name: "Monitoring" });
   const page = () => document.querySelector("[data-monitoring-page]") as HTMLElement;
 
-  it("under 760 px the sidebar folds into a drawer", async () => {
+  it("up to 900 px the sidebar folds into a drawer", async () => {
     narrow();
     installFakeMonitoringApi({ projects: [seedProject("p1", "Shop")] });
     renderMonitoringApp();
