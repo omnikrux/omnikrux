@@ -6,6 +6,11 @@ const base = wall(2026, 12, 4, 15, 30);
 const read = (text: string, mode: "date" | "datetime" | "time" = "datetime") => { const w = parseWhen(text, base, now, mode); return w && writeValue(w, mode); };
 
 describe("typed dates and times", () => {
+  it("keeps the field's own day when only a time is typed", () => {
+    const w = parseWhen("14:30", wall(2026, 12, 10, 9, 0), now, "datetime");
+    expect(w && writeValue(w, "datetime")).toBe("2026-12-10T14:30");
+  });
+
   it("reads the forms the field promises", () => {
     expect(read("3 Dec 09:00")).toBe("2026-12-03T09:00");
     expect(read("2026-12-03")).toBe("2026-12-03T15:30"); // no time typed: the field keeps its own

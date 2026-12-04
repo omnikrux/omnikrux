@@ -407,6 +407,10 @@ class Scheduler:
                 if moved != utc(r.fire_at) and moved > state.clock():
                     return None, "", moved
             return target, None, None
+        if r.target_kind == "task":
+            task = await session.get(Task, r.target_key)
+            if task is not None and task.lane == await done_key(session):
+                return None, "The task is done.", None
         try:
             return await resolve(state, session, r.target_kind, r.target_key), None, None
         except Exception:  # noqa: BLE001 - deleted since

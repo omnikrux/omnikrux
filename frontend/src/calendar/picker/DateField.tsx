@@ -140,7 +140,7 @@ export function DateField({ id, mode, value, onChange, zone, disabled, partner, 
       {len && <span className={styles.len} aria-label={`Length ${len}`}>{len}</span>}
       {reversed && <span className={styles.len} data-bad="true">Ends before it starts</span>}
       {open && (
-        <div id={`${uid}-pop`} className={styles.pop} role="dialog" aria-label={mode === "time" ? "Choose a time" : "Choose a date and time"} data-mode={mode}>
+        <div id={`${uid}-pop`} className={styles.pop} role="dialog" onKeyDown={e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); } }} aria-label={mode === "time" ? "Choose a time" : "Choose a date and time"} data-mode={mode}>
           {mode !== "time" && (
             <div className={styles.cal}>
               <div className={styles.calHead}>

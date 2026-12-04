@@ -54,6 +54,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
   const move = (e: PointerEvent<HTMLElement>) => {
     const g = gesture.current;
     if (!g) return;
+    if (e.buttons === 0) return cancel();
     g.cx = e.clientX;
     g.cy = e.clientY;
     if (!g.moved && Math.hypot(g.cx - g.x, g.cy - g.y) < 5) return;
@@ -113,7 +114,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                   return (
                     <div key={b.event?.key ?? b.w?.id} className={styles.lane} data-dragging={moving ? true : undefined}
                       style={{ top: (b.part.top / 60) * HOUR, height, "--lines": Math.max(1, Math.floor((height - 6) / LINE)), transform: lift, left: `calc(${(lanes[k].lane / lanes[k].lanes) * 100}% + 2px)`, width: `calc(${100 / lanes[k].lanes}% - 4px)` } as CSSProperties}
-                      onPointerDown={b.event ? e => down(e, b.event!, i, false) : undefined} onPointerMove={b.event ? move : undefined} onPointerUp={b.event ? up : undefined} onPointerCancel={b.event ? cancel : undefined}
+                      onPointerDown={b.event ? e => down(e, b.event!, i, false) : undefined} onPointerMove={b.event ? move : undefined} onPointerUp={b.event ? up : undefined} onPointerCancel={b.event ? cancel : undefined} onLostPointerCapture={b.event ? cancel : undefined}
                       onClickCapture={e => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); } }}>
                       {b.event ? <EventChip d={d} e={b.event} timed keys="grid" /> : <WindowChip d={d} w={b.w} at={b.part.top} />}
                       {movable && endsHere && <div className={styles.handle} aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event!, i, true); }} />}

@@ -186,10 +186,10 @@ describe("Calendar defaults, filters and moving", () => {
     Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => top, set: v => { top = v; } });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 100, height: 0, top: 0, left: 0, right: 100, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
     fireEvent.pointerDown(lane, { button: 0, clientX: 50, clientY: 200, pointerId: 1 });
-    fireEvent.pointerMove(lane, { clientX: 50, clientY: 226, pointerId: 1 }); // half an hour down
+    fireEvent.pointerMove(lane, { clientX: 50, clientY: 226, pointerId: 1, buttons: 1 }); // half an hour down
     top += 52; // the wheel scrolls the grid an hour while the pointer stays still
     fireEvent.scroll(scroller);
-    fireEvent.pointerUp(lane, { clientX: 50, clientY: 226, pointerId: 1 });
+    fireEvent.pointerUp(lane, { clientX: 50, clientY: 226, pointerId: 1, buttons: 1 });
     await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
     const sent = calls.find(c => c.method === "PUT")!.body as { event: { start: string; end: string } };
     const e = ev();
@@ -209,8 +209,8 @@ describe("Calendar defaults, filters and moving", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 100, height: 0, top: 0, left: 0, right: 100, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
     fireEvent.pointerDown(handle, { button: 0, clientX: 50, clientY: 100, pointerId: 1 });
     expect(capture).toHaveBeenCalledWith(1); // taken on press: a quick drag leaves the 6 px handle
-    fireEvent.pointerMove(lane, { clientX: 50, clientY: 152, pointerId: 1 }); // an hour down
-    fireEvent.pointerUp(lane, { clientX: 50, clientY: 152, pointerId: 1 });
+    fireEvent.pointerMove(lane, { clientX: 50, clientY: 152, pointerId: 1, buttons: 1 }); // an hour down
+    fireEvent.pointerUp(lane, { clientX: 50, clientY: 152, pointerId: 1, buttons: 1 });
     fireEvent.click(lane);
     await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
     const sent = calls.find(c => c.method === "PUT")!.body as { event: { start: string; end: string } };

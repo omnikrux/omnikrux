@@ -78,7 +78,7 @@ export function parseWhen(input: string, base: Wall, now: Wall, mode: Mode): Wal
   else if (bare) { at = clock(bare[2]); s = bare[1]; if (!at) return null; }
   const today = startOfDay(base);
   let day: Wall | null = null;
-  if (s === "" || s === "today") day = s === "" && !at ? null : startOfDay(now);
+  if (s === "today") day = startOfDay(now);
   else if (s === "tomorrow") day = addDays(startOfDay(now), 1);
   else if ((m = /^(?:next )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/.exec(s))) day = addDays(startOfDay(now), ((WD.indexOf(m[1]) - now.getUTCDay() + 6) % 7) + 1);
   else if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s))) day = strict(+m[1], +m[2], +m[3]);

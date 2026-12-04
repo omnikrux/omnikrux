@@ -69,12 +69,6 @@ async def save_columns(body: ColumnsIn, request: Request, session: Session) -> l
 
     async def work() -> list[dict]:
         for key in removed:
-            if body.move[key]:
-                await session.execute(
-                    update(Task)
-                    .where(Task.lane == key)
-                    .values(lane=body.move[key], position=Task.position + 1_000_000)
-                )
             await session.delete(current[key])
         rows = []
         for i, (c, name) in enumerate(zip(body.columns, names, strict=True)):
@@ -85,6 +79,12 @@ async def save_columns(body: ColumnsIn, request: Request, session: Session) -> l
             row.name, row.position = name, i
             rows.append(row)
         await session.flush()
+        for key in removed:  # also tasks added since the check above
+            await session.execute(
+                update(Task)
+                .where(Task.lane == key)
+                .values(lane=body.move[key] or rows[0].key, position=Task.position + 1_000_000)
+            )
         return [column_out(r) for r in rows]
 
     return await run_audited(

@@ -346,7 +346,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {tab === "Board" && (
         <div className={`${styles.island} ${styles.main}`}>
           {tasks.isPending ? <div className={styles.scroll} aria-busy="true" aria-label="Loading tasks"><div className={styles.skeleton} style={{ width: "50%" }} /></div> : (
-            <Board shifted={taskPanel !== null} tasks={data.tasks} today={today} onOpen={t => setTaskPanel({ task: t, column: t.column })} onNew={column => setTaskPanel({ task: null, column: column ?? "todo" })} onMoved={() => void refresh()} />
+            <Board shifted={taskPanel !== null} tasks={data.tasks} today={today} onOpen={t => setTaskPanel({ task: t, column: t.column })} onNew={column => setTaskPanel({ task: null, column: column ?? "" })} onMoved={() => void refresh()} />
           )}
         </div>
       )}

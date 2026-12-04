@@ -23,7 +23,7 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const last = columns[columns.length - 1]?.key;
   const count = (key: string | null) => (key ? tasks.filter(t => t.column === key).length : 0);
-  const nameOf = (key: string) => columns.find(c => c.key === key)?.name ?? key;
+  const nameOf = (key: string) => draft.find(c => c.key === key)?.name.trim() || columns.find(c => c.key === key)?.name || key;
 
   const focus = (id: string, what: "grip" | "name") => requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-col="${id}"] [data-${what}]`)?.focus());
   const shift = (id: string, by: number) => setDraft(d => {

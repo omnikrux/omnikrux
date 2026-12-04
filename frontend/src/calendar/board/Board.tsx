@@ -66,7 +66,7 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
           </div>
         )}
         {!editing && <button type="button" className={`${styles.btn} ${styles.push}`} disabled={!cols.data} onClick={() => setEditing(true)}>Edit workflow</button>}
-        {!editing && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => onNew()}>New task</button>}
+        {!editing && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => onNew(COLUMNS[0]?.[0])}>New task</button>}
       </div>
       {(problem || olderTasks.isError) && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{problem ?? failure(olderTasks.error)}</p>}
       {cols.isError && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{failure(cols.error)}</p>}

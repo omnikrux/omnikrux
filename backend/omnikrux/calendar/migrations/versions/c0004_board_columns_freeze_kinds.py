@@ -18,11 +18,11 @@ SEED = [("todo", "To do"), ("doing", "Doing"), ("waiting", "Waiting"), ("done", 
 
 def upgrade() -> None:
     conn = op.get_bind()
-    if "calendar_columns" not in sa.inspect(conn).get_table_names():
-        op.execute(
-            "CREATE TABLE calendar_columns (key VARCHAR NOT NULL, name VARCHAR NOT NULL, "
-            "position INTEGER NOT NULL, PRIMARY KEY (key))"
-        )
+    op.execute(
+        "CREATE TABLE IF NOT EXISTS calendar_columns (key VARCHAR NOT NULL, name VARCHAR NOT NULL, "
+        "position INTEGER NOT NULL, PRIMARY KEY (key))"
+    )
+    if not conn.execute(sa.text("SELECT COUNT(*) FROM calendar_columns")).scalar():
         for i, (key, name) in enumerate(SEED):
             conn.execute(
                 sa.text("INSERT INTO calendar_columns (key, name, position) VALUES (:k, :n, :p)"),
