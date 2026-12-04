@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkspace } from "./storage";
-import { useMonitoringNav, useTabNav, useWorkspaceNav } from "./browserHistory";
+import { useMonitoringNav, usePaneNav, useTabNav, useWorkspaceNav } from "./browserHistory";
 import { kindView } from "./workspace";
 afterEach(cleanup);
 
@@ -139,7 +139,7 @@ it("Monitoring tabs push their own entries and follow browser directions only wh
  const {result}=renderHook(()=>{
    const {ws,dispatch}=useWorkspace(null); const history=useWorkspaceNav(ws,dispatch);
    const tab=ws.monitoring.tabs.find(t=>t.id===ws.monitoring.active)!;
-   return {ws,dispatch,kube:useTabNav(ws,dispatch),nav:useMonitoringNav(history,tab)};
+   return {ws,dispatch,kube:usePaneNav(history,ws.kubernetes.tabs.find(t=>t.id===ws.kubernetes.active)!),nav:useMonitoringNav(history,tab)};
  });
  const id=result.current.ws.monitoring.active;
  act(()=>result.current.kube.navigate(v=>kindView(v,"pods"),"push"));
@@ -167,4 +167,20 @@ it("a firing alert's link opens that rule in Alerts on the active Monitoring tab
  const tab=result.current.ws.monitoring.tabs.find(t=>t.id===result.current.ws.monitoring.active)!;
  expect(result.current.ws.app).toBe("monitoring");
  expect(tab.view).toEqual({page:"alerts",tab:"rules",rule:"r 1"});
+});
+
+it("pushes an entry when the app changes, and Back and Forward move between apps", () => {
+  history.replaceState(null, "", "#/kubernetes");
+  const { result } = renderHook(() => { const {ws,dispatch}=useWorkspace(null); useWorkspaceNav(ws,dispatch); return {ws,dispatch}; });
+  const length = history.length;
+  act(() => result.current.dispatch({ type: "switchApp", app: "monitoring" }));
+  expect(history.length).toBe(length + 1);
+  expect(location.hash).toMatch(/^#\/monitoring/);
+  act(() => result.current.dispatch({ type: "switchApp", app: "email" }));
+  expect(history.length).toBe(length + 2);
+  expect(location.hash).toBe("#/email");
+  // Back lands on the monitoring entry: the app follows it and no new entry is written.
+  act(() => { window.dispatchEvent(new PopStateEvent("popstate", { state: { omnikrux: history.state.omnikrux - 1, app: "monitoring" } })); });
+  expect(result.current.ws.app).toBe("monitoring");
+  expect(history.length).toBe(length + 2);
 });

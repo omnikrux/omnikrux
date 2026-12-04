@@ -52,13 +52,14 @@ const NO_KINDS: readonly KindInfo[] = [];
  * Why the list is empty, in plain words: the kinds are still loading, they couldn't be loaded (and
  * why), or nothing matches. A short-name hint only once kinds could have matched.
  */
-function Empty({ kindsOnly, query, loading, error }: { kindsOnly: boolean; query: string; loading: boolean; error: string | null }) {
+function Empty({ kindsOnly, query, loading, error, slow }: { kindsOnly: boolean; query: string; loading: boolean; error: string | null; slow: string[] }) {
+  const still = slow.length > 0 ? ` Still reading ${slow.join(", ")}.` : "";
   if (kindsOnly) {
     if (error !== null) return <p className={s.empty} role="alert">{`Can't load the list of kinds: ${error}`}</p>;
     if (loading) return <p className={s.empty} role="status">Loading the list of kinds…</p>;
     return (
       <p className={s.empty} role="status">
-        {query === "" ? "None of your clusters serves a kind OmniKrux can list." : `No kind your clusters serve matches “${query}”.`}
+        {query === "" ? "None of your clusters serves a kind OmniKrux can list." : `No kind your clusters serve matches “${query}”.${still}`}
       </p>
     );
   }
@@ -66,7 +67,7 @@ function Empty({ kindsOnly, query, loading, error }: { kindsOnly: boolean; query
     return <p className={s.empty} role="alert">{`Nothing matches “${query}”. Kinds aren't listed: can't load the list of kinds: ${error}`}</p>;
   }
   if (loading) return <p className={s.empty} role="status">{`Nothing matches “${query}” yet: the list of kinds is still loading.`}</p>;
-  return <p className={s.empty} role="status">{`Nothing matches “${query}”. Try a kind's short name, like deploy or svc.`}</p>;
+  return <p className={s.empty} role="status">{`Nothing matches “${query}”. Try a kind's short name, like deploy or svc.${still}`}</p>;
 }
 
 /** Consecutive group headings preserve command ranking and pinned order across kind groups. */
@@ -90,6 +91,7 @@ export function CommandPalette({
   mode,
   kinds,
   kindsError = null,
+  slowClusters = [],
   selection,
   onKind,
   onRowAction,
@@ -103,6 +105,8 @@ export function CommandPalette({
   kinds: readonly KindInfo[] | undefined;
   /** Why the kinds couldn't be loaded, in plain words; null while they load or once they have. */
   kindsError?: string | null;
+  /** Names of clusters still answering "which kinds do you serve"; their kinds join the list when ready. */
+  slowClusters?: string[];
   selection: PaletteSelection | null;
   onKind: (key: string) => void;
   onRowAction: (action: RowAction) => void;
@@ -289,7 +293,7 @@ export function CommandPalette({
               </div>
             );
           })}
-          {ordered.length === 0 && <Empty kindsOnly={kindsOnly} query={split.q.trim()} loading={kinds === undefined} error={kindsError} />}
+          {ordered.length === 0 && <Empty kindsOnly={kindsOnly} query={split.q.trim()} loading={kinds === undefined} error={kindsError} slow={slowClusters} />}
         </div>
         <div className={s.foot}>
           <span><span className={k.k}>↑</span><span className={k.k}>↓</span> choose</span>

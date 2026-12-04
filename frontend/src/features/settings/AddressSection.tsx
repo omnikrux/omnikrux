@@ -5,6 +5,7 @@ import { HelpTip } from "../chrome/HelpTip";
 import settings from "./SettingsView.module.css";
 import s from "./HubSettings.module.css";
 
+const ADDRESS_LIMIT = 300; // the hub refuses longer ones
 export const HTTPS_WORDS = "Use https:// for any address other than localhost.";
 
 /** Settings, Public address: where sign-in providers send people back to, so it must be reachable from their browser. */
@@ -20,7 +21,9 @@ export function AddressSection() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    setError(null); setSaved(false); setBusy(true);
+    setError(null); setSaved(false);
+    if (value.trim().length > ADDRESS_LIMIT) { setError(`That address is too long. It can have at most ${ADDRESS_LIMIT} characters.`); return; }
+    setBusy(true);
     try {
       const next = await putAddress(value.trim() || null);
       client.setQueryData(["hub", "address"], next);

@@ -62,6 +62,7 @@ export function useExec(target: ExecTarget, onOutput: (data: string) => void): E
   const [generation, setGeneration] = useState(0);
   const socketRef = useRef<WebSocket | null>(null);
   const openRef = useRef(false);
+  const waitingRef = useRef(""); // typed while the socket connects; sent once it opens
   const sizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const outputRef = useRef(onOutput);
   outputRef.current = onOutput;
@@ -71,6 +72,7 @@ export function useExec(target: ExecTarget, onOutput: (data: string) => void): E
     let disposed = false;
     let finished = false;
     openRef.current = false;
+    waitingRef.current = "";
     setState(shown("connecting"));
     let ws: WebSocket | null = null;
     const connect = () => {
@@ -84,6 +86,8 @@ export function useExec(target: ExecTarget, onOutput: (data: string) => void): E
         setState((s) => (s.status === "connecting" ? { ...s, status: "open" } : s));
         const size = sizeRef.current;
         if (size) socket.send(JSON.stringify({ type: "resize", ...size }));
+        if (waitingRef.current) socket.send(JSON.stringify({ type: "stdin", data: waitingRef.current }));
+        waitingRef.current = "";
       };
       socket.onmessage = (ev: MessageEvent) => {
         if (disposed) return;
@@ -148,6 +152,7 @@ export function useExec(target: ExecTarget, onOutput: (data: string) => void): E
 
   const send = useCallback((data: string) => {
     if (openRef.current) socketRef.current?.send(JSON.stringify({ type: "stdin", data }));
+    else if (waitingRef.current.length < 4096) waitingRef.current += data;
   }, []);
 
   const resize = useCallback((cols: number, rows: number) => {

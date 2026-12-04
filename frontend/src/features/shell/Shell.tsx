@@ -11,7 +11,7 @@ import { useKeyboardZone } from "../chrome/useKeyboardZone";
 import { AllShortcuts, ShortcutBar } from "../chrome/ShortcutBar";
 import { allGroups, isEditable, pageKey, pressed } from "../chrome/shortcuts";
 import { TopBar, type ScopeCluster } from "../chrome/TopBar";
-import { Dock, type DockHandle } from "../dock/Dock";
+import { Dock, EMPTY_DOCK, type DockHandle } from "../dock/Dock";
 import { useDock } from "../dock/useDock";
 import type { KubernetesTabProps } from "../kubernetes/KubernetesTab";
 import { CommandPalette, usePaletteKeys, type PaletteMode } from "../palette/CommandPalette";
@@ -97,10 +97,11 @@ export function Shell() {
   const nav = usePaneNav(history, active, false);
   const monitoringTab = ws.monitoring.tabs.find((t) => t.id === ws.monitoring.active)!;
   const monitoringNav = useMonitoringNav(history, monitoringTab);
-  const clusters = useClusters().data ?? [];
+  const clusters = useClusters(ws.app === "kubernetes").data ?? [];
   const kindsQuery = useKinds();
   const kinds = kindsQuery.data?.kinds;
   const kindsError = kinds === undefined && kindsQuery.isError ? failure(kindsQuery.error, "retry") : null;
+  const slowClusters = clusters.filter(c => kindsQuery.data?.clusters[c.id]?.state === "loading").map(c => c.name);
   const dock = useDock(clusters);
   const zone = useKeyboardZone();
   // A provider's sign-in lands on #/settings/<section>?connected= or ?error=; read once, before the hash is rewritten.
@@ -126,7 +127,7 @@ export function Shell() {
   const [palette, setPalette] = useState<PaletteMode | null>(null);
   const [help, setHelp] = useState(false);
   const [forwardsAsk, setForwardsAsk] = useState(0);
-  const forwards = usePortForwards().query.data?.length ?? 0;
+  const forwards = usePortForwards(ws.app === "kubernetes").query.data?.length ?? 0;
   const main = useRef<HTMLElement>(null);
   const dockRef = useRef<DockHandle>(null);
   // The rail follows the hub's list. The saved app stays saved: when it is not installed the shell shows
@@ -337,7 +338,7 @@ export function Shell() {
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} />}
             onAppSettings={kube || monitoring || email || calendar ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
-            onPalette={email || calendar ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar) && { hint: "" })} />
+            onPalette={email || calendar ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && { hint: "clusters, kinds, pods…" })} />
           <div className={s.island} data-bare={OWN_ISLANDS.has(current) || undefined}>
           {!monitoring && !email && !calendar && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
@@ -379,14 +380,14 @@ export function Shell() {
           {/* A shell is in the dock: the dock keeps its outline, the bar says how to leave the terminal. */}
           {/* shortcut: one dock shared by all tabs, hidden on Home; key its sessions by tab id if users ask. Kept mounted (its sessions stay connected) but out of sight on a Kubernetes Home tab, which has no row to follow, and in every other app (X30: the dock belongs to Kubernetes). */}
           <div style={{ display: kube && active.view.page !== "home" ? "contents" : "none" }} data-testid="dock-slot">
-            <Dock ref={dockRef} dock={dock} zoneActive={zone === "logs" || zone === "shell"} onFocusWorkspace={focusWorkspaceFromDock} />
+            <Dock ref={dockRef} emptyHint={kube ? EMPTY_DOCK : ""} dock={dock} zoneActive={zone === "logs" || zone === "shell"} onFocusWorkspace={focusWorkspaceFromDock} />
           </div>
           {(kind || zone === "logs" || zone === "shell") && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
           </div>
         </div>
       </div>
       {help && <AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} />}
-      {palette && <CommandPalette mode={palette} kinds={kinds} kindsError={kindsError}
+      {palette && <CommandPalette mode={palette} kinds={kinds} kindsError={kindsError} slowClusters={slowClusters}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}

@@ -22,7 +22,8 @@ export function parseHash(hash: string): HashTarget {
   // A firing alert's notice: #/monitoring/alerts/<rule id> opens that rule in Alerts.
   const rule = /^#\/monitoring\/alerts\/([^/?]+)$/.exec(hash);
   if (rule) { try { return { app: "monitoring", rule: decodeURIComponent(rule[1]) }; } catch { return null; } }
-  if (/^#\/email(\/[a-z]+)?$/.test(hash)) return { app: "email" };
+  // Email reads its own part of the address (#/email/folder/<path>); the shell accepts any of them.
+  if (hash === "#/email" || hash.startsWith("#/email/")) return { app: "email" };
   if (hash === "#/calendar" || hash.startsWith("#/calendar/")) return { app: "calendar" };
   const tab = /^#\/(kubernetes|monitoring)\/([^/]+)$/.exec(hash);
   if (tab) { try { return { app: tab[1] as "kubernetes" | "monitoring", tab: decodeURIComponent(tab[2]) }; } catch { return null; } }

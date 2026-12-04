@@ -24,6 +24,8 @@ export function useKinds(): UseQueryResult<KindsResponse> {
     queryKey: KINDS_QUERY_KEY,
     queryFn: () => getJson<KindsResponse>("/api/kinds"),
     staleTime: 10 * 60_000, // the hub caches kinds for 5 minutes; a changed cluster set refetches sooner
+    // A slow cluster is answered as "loading" after a few seconds; ask again until it has answered.
+    refetchInterval: (q) => Object.values(q.state.data?.clusters ?? {}).some(c => c.state === "loading") ? 3000 : false,
   });
 }
 

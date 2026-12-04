@@ -133,3 +133,14 @@ async def test_audit_size_says_how_much_is_kept_and_for_how_long(http):
     assert r.status_code == 200
     body = r.json()
     assert body["records"] == 1 and body["bytes"] > 0 and body["keep_days"] == 0
+
+
+async def test_audit_clusters_lists_clusters_known_only_by_records(http):
+    client, audit = http
+    await audit.begin(entry(cluster_id="gone"))
+    await audit.begin(entry(cluster_id="gone"))
+    await audit.begin_app(AppAuditEntry("local", "monitoring", "scale", "x", None))
+    r = await client.get("/api/audit/clusters")
+    assert r.status_code == 200
+    assert [c["id"] for c in r.json()] == sorted(c["id"] for c in r.json())
+    assert {c["id"] for c in r.json()} == {"gone"}  # app records without a cluster are left out

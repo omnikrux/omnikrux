@@ -7,6 +7,7 @@ Records never hold secret values: callers pass key names, never the values."""
 import asyncio
 import json
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
@@ -497,6 +498,21 @@ class AuditLog:
             if len(ids) < batch:
                 return total
             await asyncio.sleep(0)  # let waiting writers in between batches
+
+    async def clusters(self) -> Sequence[dict[str, str]]:
+        """Every cluster any record names (removed ones too), by its newest recorded name."""
+        newest = (
+            select(AuditRecord.cluster_id, func.max(AuditRecord.id).label("id"))
+            .where(AuditRecord.cluster_id != "")
+            .group_by(AuditRecord.cluster_id)
+            .subquery()
+        )
+        query = select(AuditRecord.cluster_id, AuditRecord.cluster_name).join(
+            newest, AuditRecord.id == newest.c.id
+        )
+        async with self._sessionmaker() as session:
+            rows = (await session.execute(query)).all()
+        return sorted(({"id": i, "name": n} for i, n in rows), key=lambda c: c["name"].lower())
 
     async def size(self) -> dict[str, int]:
         """How many records the log holds and about how many bytes of text."""

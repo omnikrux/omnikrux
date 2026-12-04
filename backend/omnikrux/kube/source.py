@@ -21,7 +21,7 @@ LIST_PAGE_SIZE = 500
 LIST_ATTEMPTS = 3  # full restarts when a continue token expires mid-paging
 WATCH_TIMEOUT_SECONDS = 300
 # (connect, read) client-side timeouts: a silent connection fails instead of hanging.
-LIST_REQUEST_TIMEOUT = (30, 120)
+LIST_REQUEST_TIMEOUT = (8, 120)  # a dead address fails in 8 s, so Retry ends with a result
 WATCH_REQUEST_TIMEOUT = (30, WATCH_TIMEOUT_SECONDS + 60)
 # Upper bound for the API probe that runs before a source's first request.
 PROBE_TIMEOUT_SECONDS = 30

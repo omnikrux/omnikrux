@@ -164,7 +164,7 @@ export interface ServedKind {
 export type KindInfo = ServedKind;
 
 export interface ClusterKindsStatus {
-  state: "ok" | "error";
+  state: "ok" | "error" | "loading";
   message: string | null;
   /** API groups that didn't answer, with why in plain words; their kinds are missing for now. */
   failed_groups: Record<string, string>;
