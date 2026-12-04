@@ -34,3 +34,10 @@ async def test_a_failing_read_cancels_the_reads_still_running(monkeypatch):
     with pytest.raises(RuntimeError):
         await asyncio.wait_for(facts.read_facts(None, cluster, "monitoring"), 5)
     assert cancelled == ["version"]
+
+
+def test_release_list_asks_for_the_list_form_of_the_metadata_type():
+    # A current API server answers 406 to "PartialObjectMetadata" on a list.
+    from omnikrux.monitoring.install.facts import PARTIAL_META
+
+    assert "as=PartialObjectMetadataList;" in PARTIAL_META

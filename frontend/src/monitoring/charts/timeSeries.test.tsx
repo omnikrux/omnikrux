@@ -6,7 +6,7 @@ import type { ChartSeries, PanelData } from "../dashboards/runPanel";
 import { newAlert, newPanel, type PanelSpec, type TimeseriesOptions } from "../dashboards/schema";
 import ChartView, { type ChartViewProps } from "./index";
 import userEvent from "@testing-library/user-event";
-import { buildFrame, drawTimeSeries, fitLabels, HIGHLIGHT_DIM, type CanvasLike } from "./drawTimeSeries";
+import { buildFrame, distinctLabels, drawTimeSeries, fitLabels, HIGHLIGHT_DIM, type CanvasLike } from "./drawTimeSeries";
 import { formatTooltipTime } from "./scale";
 
 const tweenMock = vi.hoisted(() => vi.fn((_ms: number, _on: (k: number) => void) => () => {}));
@@ -897,5 +897,13 @@ describe("fitLabels (R38)", () => {
       { x: 190, width: W, align: "right" as const, text: "c" },
     ];
     expect(fitLabels(labels).map((l) => l.text)).toEqual(["a", "b"]);
+  });
+});
+
+describe("y tick labels", () => {
+  it("take more decimals until close ticks read apart", () => {
+    const labels = distinctLabels([0.53301, 0.53302, 0.53303], "reqps", null);
+    expect(new Set(labels).size).toBe(3);
+    expect(distinctLabels([0, 0.5, 1], "none", null)).toEqual(["0", "0.5", "1"]);
   });
 });

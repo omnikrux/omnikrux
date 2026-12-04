@@ -16,7 +16,7 @@ import copy
 import re
 import string
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -63,6 +63,7 @@ from omnikrux.monitoring.alerts.silences import (
     check_silence,
     matchers_text,
     silence_state,
+    silenced_by,
 )
 from omnikrux.monitoring.alerts.silences import matches as silence_matches
 from omnikrux.monitoring.alerts.store import (
@@ -604,6 +605,25 @@ def _rule_state(rule: RuleRecord, targets: list[TargetRecord]) -> TargetState:
     return worst(shown_state(t, rule) for t in staying)
 
 
+async def _held(
+    services: MonitoringServices, target_ids: list[str]
+) -> dict[str, list[InstanceRecord]]:
+    """The instances of the targets as the pages show them: one an active silence matches reads
+    silenced at once, not at the next check (which also settles the notifications; nothing is
+    written here)."""
+    held = await services.alerts.instances_for(target_ids)
+    active = await services.silences.active(now_utc())
+    if not active:
+        return held
+    return {
+        tid: [
+            replace(i, silenced=True) if not i.silenced and silenced_by(active, i.labels) else i
+            for i in rows
+        ]
+        for tid, rows in held.items()
+    }
+
+
 def _instance_out(rule: RuleRecord, i: InstanceRecord) -> InstanceOut:
     return InstanceOut(
         labels=dict(i.labels),
@@ -705,7 +725,7 @@ async def _rule_out(
     if targets is None:
         targets = await alerts.targets(rule_id=rule.id)
     if held is None:
-        held = await alerts.instances_for([t.id for t in targets])
+        held = await _held(services, [t.id for t in targets])
     targets = sorted(targets, key=lambda t: (names.project(t.project_id).casefold(), t.project_id))
     outs: list[TargetOut] = []
     firing_at: list[datetime] = []
@@ -951,7 +971,7 @@ async def list_rules(
     by_rule: dict[str, list[TargetRecord]] = {}
     for target in await services.alerts.targets():
         by_rule.setdefault(target.rule_id, []).append(target)
-    held = await services.alerts.instances_for([t.id for ts in by_rule.values() for t in ts])
+    held = await _held(services, [t.id for ts in by_rule.values() for t in ts])
     return [
         await _rule_out(services, rule, names, by_rule.get(rule.id, []), held)
         for rule in rules
@@ -1602,7 +1622,7 @@ async def _state_since(
         return rule.updated_at
     staying = [t for t in targets if not t.leaving] or targets
     times: list[datetime] = []
-    held = await services.alerts.instances_for([t.id for t in staying]) if state == "firing" else {}
+    held = await _held(services, [t.id for t in staying]) if state == "firing" else {}
     for target in staying:
         if shown_state(target, rule) != state:
             continue
@@ -1678,7 +1698,7 @@ async def overview(request: Request) -> OverviewOut:
     for target in await alerts.targets():
         by_rule.setdefault(target.rule_id, []).append(target)
     names = await _names(services, contact_points=False)
-    held = await alerts.instances_for([t.id for ts in by_rule.values() for t in ts])
+    held = await _held(services, [t.id for ts in by_rule.values() for t in ts])
     counts = {
         "rules": len(rules),
         "firing": 0,

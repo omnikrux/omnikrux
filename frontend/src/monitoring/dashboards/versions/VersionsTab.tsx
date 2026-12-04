@@ -133,7 +133,7 @@ export function VersionsTab({ dashboard, restoreBlocked, onRestored }: {
   return (
     <div className={s.tab}>
       <div className={s.toolbar}>
-        <p className={s.hint}>{picked.length === 0 ? "Pick two versions to compare them." : picked.length === 1 ? "Pick one more version to compare." : `Version ${Math.min(...picked)} and version ${Math.max(...picked)} picked.`}</p>
+        <p className={s.hint}>{comparing ? `Comparing version ${comparing.a} and version ${comparing.b}.` : picked.length === 0 ? "Pick two versions to compare them." : picked.length === 1 ? "Pick one more version to compare." : `Version ${Math.min(...picked)} and version ${Math.max(...picked)} picked.`}</p>
         <button ref={compareButton} type="button" className={`${s.btn} ${s.go}`} aria-disabled={!two || undefined} onClick={compare}>Compare</button>
       </div>
       {comparing && <Comparison key={`${comparing.a}-${comparing.b}`} dashboard={dashboard} a={comparing.a} b={comparing.b} onClose={closeComparison} />}

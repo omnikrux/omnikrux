@@ -225,7 +225,7 @@ async def read_releases(api: ApiClient, namespace: str) -> dict[str, ReleaseRef]
     return await _releases(api, namespace)
 
 
-PARTIAL_META = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1,application/json"
+PARTIAL_META = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
 
 
 async def _releases(api: ApiClient, namespace: str) -> dict[str, ReleaseRef]:

@@ -703,7 +703,7 @@ describe("install review queue", () => {
     await user.click(screen.getByRole("button", { name: "Install tools" }));
     await waitFor(() => expect(results()).toBe("failed"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(status().textContent).toBe("Couldn't review the install in this cluster: That cluster isn't connected to OmniKrux any more.");
+    expect(status().textContent).toBe("Couldn't review the install in this cluster. Try again in a moment.DetailsThat cluster isn't connected to OmniKrux any more.");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Install tools" }));
   });
 

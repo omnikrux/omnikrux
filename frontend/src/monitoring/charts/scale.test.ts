@@ -112,3 +112,11 @@ describe("second-level time labels", () => {
     expect(formatTimeTick(ticks[0], 3600, 300)).toMatch(/^\d\d:\d\d$/);
   });
 });
+
+describe("flat zero axis", () => {
+  it("starts at 0 for a series that is zero throughout", () => {
+    const ticks = niceTicks(0, 0, 5);
+    expect(ticks[0]).toBe(0);
+    expect(ticks.every((t) => t >= 0)).toBe(true);
+  });
+});

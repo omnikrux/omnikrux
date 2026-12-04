@@ -76,7 +76,7 @@ function stateWords(rule: RuleOut, now: number): string {
   // "Not checked yet: the first check runs within 1 min." says it all: no "for", no label twice.
   const message = holder?.message ?? null;
   if (state === "waiting" && message?.startsWith(text)) return message;
-  if (since) text += ` for ${durationWords(secondsSince(since, now))}`;
+  if (since) text += secondsSince(since, now) < 1 ? " just now" : ` for ${durationWords(secondsSince(since, now))}`;
   if (state === "firing") {
     // Where it fires: the project (a group rule's first place that fires).
     const where = active.find((t) => t.state === "firing")?.project_name ?? (rule.scope.kind === "project" ? rule.scope.name : null);

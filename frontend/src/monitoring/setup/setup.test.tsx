@@ -564,7 +564,7 @@ describe("Setup installs what's missing", () => {
     await user.click(continueButton());
     await user.click(await screen.findByRole("button", { name: "Create project and review the install" }));
 
-    expect(await screen.findByText(/^Couldn't review the install in kind-omnikrux-dev: /)).toBeTruthy();
+    expect(await screen.findByText(/^Couldn't review the install in kind-omnikrux-dev\. /)).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(installPosts(api)).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1, name: CLUSTER })).toBeTruthy();
