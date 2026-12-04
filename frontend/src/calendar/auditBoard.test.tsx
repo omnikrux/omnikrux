@@ -6,12 +6,13 @@ import { browserZone } from "./api/hooks";
 import CalendarApp from "./CalendarApp";
 import { CalendarSettings } from "./CalendarSettings";
 import { NoteBox } from "./notes/DayNotes";
+import { FOUR_COLUMNS } from "./testColumns";
 import { addDays, dayOf } from "./time";
 
 const zone = browserZone();
 const today = dayOf(new Date(), zone);
 const mk = (id: string, title: string, column: string, over: object = {}) => ({
-  id, title, column, position: 1, due_date: null, label: null, notes: "", steps: [], checklist: null, reminder: null, version: 1, ...over,
+  id, title, column, position: 1, due_date: null, label: null, notes: "", steps: [], checklist: null, reminder: null, version: 1, done: column === "done", ...over,
 });
 
 let calls: { url: string; method: string; body?: any }[];
@@ -33,6 +34,7 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events });
+    if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks") && method === "GET") return answer({ tasks: url.includes("done=older") ? older : tasks, labels: [] });
     if (url.startsWith("/api/calendar/tasks") && method === "PUT") { const r = putTask(); return answer(r.body, r.status); }
     if (url.startsWith("/api/calendar/oncall")) return answer(rota);
@@ -130,10 +132,12 @@ describe("Freeze panel", () => {
     app();
     await userEvent.click(await screen.findByRole("tab", { name: "On call" }));
     await screen.findAllByText("Ana");
-    await userEvent.click(screen.getByRole("button", { name: /New freeze/ }));
-    const panel = within(await screen.findByRole("dialog", { name: /New freeze/ }));
+    await userEvent.click(screen.getByRole("button", { name: /New code freeze/ }));
+    const panel = within(await screen.findByRole("dialog", { name: /New code freeze/ }));
     await waitFor(() => expect(panel.getByText(/On call at the start: Ana/)).toBeTruthy());
-    fireEvent.change(panel.getByLabelText("First day"), { target: { value: addDays(today, 90) } });
+    const first = panel.getByLabelText("First day");
+    fireEvent.change(first, { target: { value: addDays(today, 90) } });
+    fireEvent.blur(first);
     expect(panel.getByText(/On call at the start: nobody on the rota/)).toBeTruthy();
   });
 });

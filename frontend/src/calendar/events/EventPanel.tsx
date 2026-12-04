@@ -4,6 +4,7 @@ import { createEvent, editEvent, removeEvent, setReminder } from "../api/client"
 import { useReminder } from "../api/hooks";
 import type { CalendarOut, ChannelsOut, EventIn, EventOut, ReminderIn, Repeat, Scope } from "../api/types";
 import styles from "../Calendar.module.css";
+import { DateField } from "../picker/DateField";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import { NoteBox } from "../notes/DayNotes";
@@ -124,8 +125,8 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
           </div>
         ) : <p className={styles.hint} style={{ margin: 0 }}>Calendar: {current?.name ?? "no longer connected"}{editable ? "" : ". This calendar is read only."}</p>}
         <label className={styles.switch}><input type="checkbox" checked={allDay} disabled={!editable} onChange={e => flip(e.target.checked)} />All day</label>
-        <div className={styles.field}><label htmlFor="ev-start">{allDay ? "Starts on" : "Starts"}</label><input id="ev-start" {...invalidProps(error, "ev-start")} type={allDay ? "date" : "datetime-local"} value={start} disabled={!editable} onChange={e => setStart(e.target.value)} /></div>
-        <div className={styles.field}><label htmlFor="ev-end">{allDay ? "Ends on" : "Ends"}</label><input id="ev-end" {...invalidProps(error, "ev-end")} type={allDay ? "date" : "datetime-local"} value={end} disabled={!editable} onChange={e => setEnd(e.target.value)} /></div>
+        <div className={styles.field}><label htmlFor="ev-start">{allDay ? "Starts on" : "Starts"}</label><DateField id="ev-start" {...invalidProps(error, "ev-start")} mode={allDay ? "date" : "datetime"} zone={zone} value={start} disabled={!editable} onChange={setStart} /></div>
+        <div className={styles.field}><label htmlFor="ev-end">{allDay ? "Ends on" : "Ends"}</label><DateField id="ev-end" {...invalidProps(error, "ev-end")} mode={allDay ? "date" : "datetime"} zone={zone} value={end} disabled={!editable} onChange={setEnd} partner={start} /></div>
         {event === null && (
           <div className={styles.field}>
             <label htmlFor="ev-repeat">Repeat</label>

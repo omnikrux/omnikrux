@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserZone } from "./api/hooks";
 import CalendarApp from "./CalendarApp";
+import { label, readValue } from "./picker/when";
+import { FOUR_COLUMNS } from "./testColumns";
 import { dayOf, fromZoned, zonedParts } from "./time";
 
 const zone = browserZone();
@@ -15,7 +17,7 @@ const cal = (over: object = {}) => ({
   key: "acc_g/ops", account_id: "acc_g", name: "Ops", provider: "google", address: "a@example.com", colour: null,
   writable: true, state: "ok", message: null, updated_at: iso(new Date()), ...over,
 });
-const task = { id: "t1", title: "Patch the gateway", column: "todo", position: 1, due_date: today, label: null, notes: "", steps: [], checklist: null, reminder: null };
+const task = { id: "t1", title: "Patch the gateway", column: "todo", done: false, position: 1, due_date: today, label: null, notes: "", steps: [], checklist: null, reminder: null };
 
 interface World { events: object; tasks: object }
 let calls: { url: string; method: string; body?: unknown }[];
@@ -27,6 +29,7 @@ function serve(world: World) {
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value, text: async () => JSON.stringify(value) }) as Response;
     if (url.startsWith("/api/calendar/events?")) return answer(world.events);
     if (url.startsWith("/api/calendar/events")) return answer(method === "PUT" ? { ...(world.events as { events: object[] }).events[0] } : {});
+    if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer(world.tasks);
     if (url.startsWith("/api/calendar/windows")) return answer([]);
     if (url.startsWith("/api/calendar/oncall")) return answer([]);
@@ -108,8 +111,8 @@ describe("Calendar defaults, filters and moving", () => {
     serve({ events: { calendars: [cal()], events: [] }, tasks: { tasks: [], labels: [] } });
     show();
     await userEvent.click(await screen.findByRole("button", { name: "New event" }));
-    expect((await screen.findByLabelText("Starts") as HTMLInputElement).value).toBe(`${today}T12:00`);
-    expect((screen.getByLabelText("Ends") as HTMLInputElement).value).toBe(`${today}T13:00`);
+    expect((await screen.findByLabelText("Starts") as HTMLInputElement).value).toBe(label(readValue(`${today}T12:00`)!, "datetime"));
+    expect((screen.getByLabelText("Ends") as HTMLInputElement).value).toBe(label(readValue(`${today}T13:00`)!, "datetime"));
     vi.useRealTimers();
   });
 
@@ -183,15 +186,37 @@ describe("Calendar defaults, filters and moving", () => {
     Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => top, set: v => { top = v; } });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 100, height: 0, top: 0, left: 0, right: 100, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
     fireEvent.pointerDown(lane, { button: 0, clientX: 50, clientY: 200, pointerId: 1 });
-    fireEvent.pointerMove(lane, { clientX: 50, clientY: 226, pointerId: 1 }); // half an hour down
+    fireEvent.pointerMove(lane, { clientX: 50, clientY: 226, pointerId: 1, buttons: 1 }); // half an hour down
     top += 52; // the wheel scrolls the grid an hour while the pointer stays still
     fireEvent.scroll(scroller);
-    fireEvent.pointerUp(lane, { clientX: 50, clientY: 226, pointerId: 1 });
+    fireEvent.pointerUp(lane, { clientX: 50, clientY: 226, pointerId: 1, buttons: 1 });
     await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
     const sent = calls.find(c => c.method === "PUT")!.body as { event: { start: string; end: string } };
     const e = ev();
     expect(new Date(sent.event.start).getTime() - new Date(e.start).getTime()).toBe(90 * 60_000);
     expect(new Date(sent.event.end).getTime() - new Date(e.end).getTime()).toBe(90 * 60_000);
+    vi.restoreAllMocks();
+  });
+
+  it("resizes from the bottom handle without opening the editor, even when the pointer leaves the handle", async () => {
+    serve({ events: { calendars: [cal()], events: [ev()] }, tasks: { tasks: [], labels: [] } });
+    show();
+    const chip = await screen.findByRole("button", { name: /Standup/ });
+    const lane = chip.parentElement!;
+    const handle = lane.querySelector<HTMLElement>("[class*=handle]")!;
+    const capture = vi.fn();
+    lane.setPointerCapture = capture;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 100, height: 0, top: 0, left: 0, right: 100, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerDown(handle, { button: 0, clientX: 50, clientY: 100, pointerId: 1 });
+    expect(capture).toHaveBeenCalledWith(1); // taken on press: a quick drag leaves the 6 px handle
+    fireEvent.pointerMove(lane, { clientX: 50, clientY: 152, pointerId: 1, buttons: 1 }); // an hour down
+    fireEvent.pointerUp(lane, { clientX: 50, clientY: 152, pointerId: 1, buttons: 1 });
+    fireEvent.click(lane);
+    await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
+    const sent = calls.find(c => c.method === "PUT")!.body as { event: { start: string; end: string } };
+    expect(new Date(sent.event.end).getTime() - new Date(ev().end).getTime()).toBe(3600_000);
+    expect(sent.event.start).toBe(ev().start);
+    expect(screen.queryByRole("dialog")).toBeNull();
     vi.restoreAllMocks();
   });
 

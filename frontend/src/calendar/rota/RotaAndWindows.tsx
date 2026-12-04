@@ -1,9 +1,11 @@
 import { useState, type CSSProperties } from "react";
 import { failure } from "../../api/http";
 import { addShifts, removeShift, updateShift } from "../api/client";
-import type { ShiftOut, WindowOut } from "../api/types";
+import { KIND_NAMES, isFreezeWin } from "../api/kinds";
+import type { ShiftOut, WindowKind, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import Panel from "../Panel";
+import { DateField } from "../picker/DateField";
 import { addDays, dayOf as dayOfZone, fromZoned, iso, longDay, weekStart, zonedParts } from "../time";
 import { weekdayIndex } from "../views/items";
 
@@ -13,7 +15,7 @@ const WEEKS = 5;
 
 const short = (at: string, zone: string) => new Date(at).toLocaleString("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).replace(/,/g, "");
 const shortDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-const range = (w: WindowOut, zone: string) => (w.kind === "freeze" ? `${longDay(w.start_date)} to ${longDay(w.end_date)}` : `${short(w.starts_at, zone)} to ${short(w.ends_at, zone)}`);
+const range = (w: WindowOut, zone: string) => (isFreezeWin(w) ? `${longDay(w.start_date)} to ${longDay(w.end_date)}` : `${short(w.starts_at, zone)} to ${short(w.ends_at, zone)}`);
 const initials = (name: string) => name.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
 const lengthText = (r: ShiftOut) => { const days = (new Date(r.ends_at).getTime() - new Date(r.starts_at).getTime()) / DAY; return days === 1 ? "1 day" : days === 7 ? "1 week" : days >= 1 ? `${Math.round(days * 10) / 10} days` : `${Math.round(days * 24)} hours`; };
 
@@ -24,7 +26,7 @@ interface Props {
   now: Date;
   zone: string;
   onWindow(w: WindowOut): void;
-  onNewWindow(kind: "maintenance" | "freeze"): void;
+  onNewWindow(kind: WindowKind): void;
   onChanged(): void;
 }
 
@@ -59,7 +61,7 @@ export default function RotaAndWindows({ rota, windows, today, now, zone, onWind
   const ms = (r: ShiftOut) => ({ a: new Date(r.starts_at).getTime(), b: new Date(r.ends_at).getTime() });
   const shown = [...rota].filter(r => ms(r).b > t).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
   const dayOf = (at: string) => dayOfZone(new Date(at), zone);
-  const frozen = (r: ShiftOut) => windows.some(w => w.kind === "freeze" && w.start_date <= dayOf(new Date(ms(r).b - 1).toISOString()) && w.end_date >= dayOf(r.starts_at));
+  const frozen = (r: ShiftOut) => windows.some(w => isFreezeWin(w) && w.start_date <= dayOf(new Date(ms(r).b - 1).toISOString()) && w.end_date >= dayOf(r.starts_at));
   const covered = (at: number) => rota.some(r => ms(r).a <= at && at < ms(r).b);
   const run = async (work: () => Promise<unknown>) => {
     setError(null);
@@ -107,7 +109,7 @@ export default function RotaAndWindows({ rota, windows, today, now, zone, onWind
   const dayStart = (day: string) => { const [y, m, d] = day.split("-").map(Number); return fromZoned(y, m, d, 0, 0, zone).getTime(); };
   const tlDays = Array.from({ length: WEEKS * 7 }, (_, i) => addDays(start, i));
   const todayPos = t >= startMs && t < endMs ? pct(t) : null;
-  const freezes = windows.flatMap(w => (w.kind === "freeze" && place(dayStart(w.start_date), dayStart(addDays(w.end_date, 1))) ? [w] : []));
+  const freezes = windows.flatMap(w => (isFreezeWin(w) && place(dayStart(w.start_date), dayStart(addDays(w.end_date, 1))) ? [w] : []));
   const marks = windows.flatMap(w => (w.kind === "maintenance" && new Date(w.starts_at).getTime() >= startMs && new Date(w.starts_at).getTime() < endMs ? [w] : []));
 
   // The drawer: a one-week strip of the shift and a note when it lands on someone else's.
@@ -198,15 +200,16 @@ export default function RotaAndWindows({ rota, windows, today, now, zone, onWind
 
         <div className={styles.card2}>
           <h3>Maintenance windows and freezes
-            <button type="button" className={styles.btn} onClick={() => onNewWindow("maintenance")}>New window or freeze</button>
-            <button type="button" className={styles.btn} style={{ marginLeft: 0 }} onClick={() => onNewWindow("freeze")}>New freeze</button>
+            <button type="button" className={styles.btn} onClick={() => onNewWindow("maintenance")}>New window</button>
+            <button type="button" className={styles.btn} style={{ marginLeft: 0 }} onClick={() => onNewWindow("code_freeze")}>New code freeze</button>
+            <button type="button" className={styles.btn} style={{ marginLeft: 0 }} onClick={() => onNewWindow("maintenance_freeze")}>New maintenance freeze</button>
           </h3>
           <div style={{ display: "grid", gap: 8, padding: "0 12px 12px" }}>
             {windows.map(w => {
-              const state = w.kind === "freeze" ? null : now < new Date(w.starts_at) ? "Planned" : now < new Date(w.ends_at) ? "In progress" : "Ended";
+              const state = isFreezeWin(w) ? null : now < new Date(w.starts_at) ? "Planned" : now < new Date(w.ends_at) ? "In progress" : "Ended";
               return (
                 <button key={w.id} type="button" className={styles.listCard} onClick={() => onWindow(w)}>
-                  <span><b>{w.kind === "freeze" ? "Freeze" : "Maintenance"}: {w.title}</b> {state && <span className={`okx-badge ${state === "Planned" ? "okx-badge--info" : state === "In progress" ? "okx-badge--warning" : ""}`}>{state}</span>}</span>
+                  <span><b>{KIND_NAMES[w.kind]}: {w.title}</b> {state && <span className={`okx-badge ${state === "Planned" ? "okx-badge--info" : state === "In progress" ? "okx-badge--warning" : ""}`}>{state}</span>}</span>
                   <span className={styles.hint}>{range(w, zone)}</span>
                 </button>
               );
@@ -231,11 +234,11 @@ export default function RotaAndWindows({ rota, windows, today, now, zone, onWind
           </div>
           <div className={styles.field}>
             <label htmlFor="shift-from">Shift starts</label>
-            <input id="shift-from" type="datetime-local" value={from} onChange={e => { setFrom(e.target.value); if (len !== "custom") setTo(endFor(len, e.target.value)); }} />
+            <DateField id="shift-from" mode="datetime" zone={zone} value={from} onChange={v => { setFrom(v); if (len !== "custom") setTo(endFor(len, v)); }} />
           </div>
           <div className={styles.field}>
             <label htmlFor="shift-to">Shift ends</label>
-            <input id="shift-to" type="datetime-local" value={to} onChange={e => { setTo(e.target.value); setLen("custom"); }} />
+            <DateField id="shift-to" mode="datetime" zone={zone} value={to} onChange={v => { setTo(v); setLen("custom"); }} partner={from} />
           </div>
           {!editing && (
             <div className={styles.field}>

@@ -1,4 +1,4 @@
-"""Tasks and the board: four columns, a position inside each, an optional due date, a label,
+"""Tasks and the board: columns the user sets (the last one is done), a position inside each, an optional due date, a label,
 notes and steps. Notes and steps never go into audit records."""
 
 from datetime import date, timedelta
@@ -11,12 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from omnikrux.calendar.audit import run_audited
+from omnikrux.calendar.columns import check, done_key, first_key
 from omnikrux.calendar.models import Reminder, Task, now
 from omnikrux.calendar.reminders import on_task_changed, reminder_of, reminder_out
 from omnikrux.calendar.web import Session, fail, new_id
 
 router = APIRouter()
-Column = Literal["todo", "doing", "waiting", "done"]
 DONE_STAYS = timedelta(days=30)  # done tasks older than this sit behind `?done=older`
 OLDER_PAGE = 200
 
@@ -28,7 +28,7 @@ class Step(BaseModel):
 
 class TaskIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    column: Column = "todo"
+    column: str | None = None  # None: the first column
     due_date: date | None = None
     label: str | None = Field(default=None, max_length=40)
     notes: str = Field(default="", max_length=20_000)
@@ -37,14 +37,15 @@ class TaskIn(BaseModel):
 
 
 class MoveIn(BaseModel):
-    column: Column
+    column: str
 
 
-def task_out(task: Task, reminder: dict | None = None) -> dict:
+def task_out(task: Task, last: str, reminder: dict | None = None) -> dict:
     return {
         "id": task.id,
         "title": task.title,
         "column": task.lane,
+        "done": task.lane == last,
         "position": task.position,
         "due_date": task.due_date.isoformat() if task.due_date else None,
         "label": task.label,
@@ -86,7 +87,9 @@ def fill(task: Task, body: TaskIn) -> None:
 
 
 async def out(session: AsyncSession, task: Task) -> dict:
-    return task_out(task, reminder_out(await reminder_of(session, "task", task.id)))
+    return task_out(
+        task, await done_key(session), reminder_out(await reminder_of(session, "task", task.id))
+    )
 
 
 @router.get("/tasks")
@@ -101,17 +104,18 @@ async def list_tasks(
     """Open tasks and done ones from the last 30 days; `?done=older` pages (200 at a time,
     newest first, `more` says if there are further ones) through the older done tasks."""
     cutoff = (request.app.state.clock() - DONE_STAYS).replace(tzinfo=None)
+    last = await done_key(session)
     query = select(Task).order_by(Task.lane, Task.position, Task.id)
     if done == "older":
         query = (
             select(Task)
-            .where(Task.lane == "done", Task.updated_at < cutoff)
+            .where(Task.lane == last, Task.updated_at < cutoff)
             .order_by(Task.updated_at.desc(), Task.id)
             .offset(offset)
             .limit(OLDER_PAGE + 1)
         )
     else:
-        query = query.where(or_(Task.lane != "done", Task.updated_at >= cutoff))
+        query = query.where(or_(Task.lane != last, Task.updated_at >= cutoff))
     if due_from is not None:
         query = query.where(Task.due_date >= due_from)
     if due_to is not None:
@@ -133,7 +137,7 @@ async def list_tasks(
         )
     }
     return {
-        "tasks": [task_out(t, reminder_out(reminders.get(t.id))) for t in tasks],
+        "tasks": [task_out(t, last, reminder_out(reminders.get(t.id))) for t in tasks],
         "labels": sorted(labels),
         "more": more,
     }
@@ -141,13 +145,14 @@ async def list_tasks(
 
 @router.post("/tasks")
 async def create_task(body: TaskIn, request: Request, session: Session) -> dict:
-    task = Task(id=new_id("t"), lane=body.column, position=await end_of(session, body.column))
+    column = await check(session, body.column) if body.column else await first_key(session)
+    task = Task(id=new_id("t"), lane=column, position=await end_of(session, column))
     fill(task, body)
 
     async def work() -> dict:
         session.add(task)
         await session.flush()
-        return task_out(task)
+        return task_out(task, await done_key(session))
 
     return await run_audited(request, session, "calendar_task_add", "task", task.title, None, work)
 
@@ -158,10 +163,12 @@ async def change_task(task_id: str, body: TaskIn, request: Request, session: Ses
     if body.version is not None and body.version != task.version:
         raise changed()
 
+    column = await check(session, body.column) if body.column else task.lane
+
     async def work() -> dict:
-        if body.column != task.lane:
-            task.position = await end_of(session, body.column)
-            task.lane = body.column
+        if column != task.lane:
+            task.position = await end_of(session, column)
+            task.lane = column
         fill(task, body)
         await session.flush()
         await on_task_changed(request.app.state, session, task)
@@ -178,6 +185,7 @@ async def change_task(task_id: str, body: TaskIn, request: Request, session: Ses
 @router.post("/tasks/{task_id}/move")
 async def move_task(task_id: str, body: MoveIn, request: Request, session: Session) -> dict:
     task = await find(session, task_id)
+    await check(session, body.column)
 
     async def work() -> dict:
         task.position = await end_of(session, body.column)

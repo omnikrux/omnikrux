@@ -1,5 +1,6 @@
 import type { ChannelsOut, ReminderIn, ReminderOut, ReminderWhen } from "../api/types";
 import styles from "../Calendar.module.css";
+import { DateField } from "../picker/DateField";
 import { invalidProps, type FormError } from "../Panel";
 import { fromZoned, zonedParts } from "../time";
 
@@ -57,8 +58,8 @@ export default function ReminderPicker({ value, channels, anchor, hasDate, zone,
       <select id="rem-when" value={value?.when ?? ""} onChange={e => onChange(e.target.value ? { ...(value ?? defaultReminder(channels)), when: e.target.value as ReminderWhen } : null)}>
         {options.map(([v, l, ok]) => <option key={v} value={v} disabled={!ok}>{l}</option>)}
       </select>
-      {value?.when === "day_before" && (<><label htmlFor="rem-time">Time</label><input id="rem-time" type="time" value={time} onChange={e => set({ time: e.target.value || "09:00" })} /></>)}
-      {value?.when === "at" && (<><label htmlFor="rem-at">Date and time</label><input id="rem-at" type="datetime-local" {...invalidProps(error ?? null, "rem-at")} value={toLocal(value.at, zone)} onChange={e => set({ at: toUtc(e.target.value, zone) })} /></>)}
+      {value?.when === "day_before" && (<><label htmlFor="rem-time">Time</label><DateField id="rem-time" mode="time" zone={zone} value={time} onChange={v => set({ time: v || "09:00" })} /></>)}
+      {value?.when === "at" && (<><label htmlFor="rem-at">Date and time</label><DateField id="rem-at" mode="datetime" zone={zone} {...invalidProps(error ?? null, "rem-at")} value={toLocal(value.at, zone)} onChange={v => set({ at: toUtc(v, zone) })} /></>)}
       {value && (
         <>
           <span>Send through</span>

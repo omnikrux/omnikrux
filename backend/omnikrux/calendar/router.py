@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 
 from omnikrux.calendar import (
     checklists,
+    columns,
     events,
     invites,
     notes,
@@ -18,6 +19,7 @@ from omnikrux.calendar.web import refuse_cross_origin
 router = APIRouter(prefix="/api/calendar", dependencies=[Depends(refuse_cross_origin)])
 router.include_router(zones.router)
 router.include_router(events.router)
+router.include_router(columns.router)
 router.include_router(tasks.router)
 router.include_router(notes.router)
 router.include_router(reminders.router)

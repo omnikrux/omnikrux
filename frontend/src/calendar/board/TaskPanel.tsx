@@ -4,10 +4,11 @@ import { failure, HttpError } from "../../api/http";
 import { createTask, removeTask, setReminder, updateTask } from "../api/client";
 import type { ChannelsOut, ChecklistOut, Column, ReminderIn, TaskOut, TasksOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import { DateField } from "../picker/DateField";
 import { fromZoned } from "../time";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import ReminderPicker, { reminderIn as asIn, reminderProblem } from "./ReminderPicker";
-import { COLUMNS } from "./Board";
+import { useColumns } from "../api/hooks";
 
 const sameReminder = (a: ReminderIn | null, b: ReminderIn | null) => JSON.stringify(a) === JSON.stringify(b);
 const dayText = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
@@ -43,7 +44,8 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
   const [reminder, setReminderValue] = useState<ReminderIn | null>(initial);
   const [touched, setTouched] = useState(false);
   // Counting back from a due date needs a due date; without one only a fixed time or no reminder makes sense.
-  const finished = col === "done";
+  const columns = useColumns().data ?? [];
+  const finished = col === columns.at(-1)?.key;
   // A finished task has nothing left to remind about.
   const shown = finished ? null : reminder && reminder.when !== "at" && !due ? null : reminder;
   const [error, setError] = useState<FormError | null>(null);
@@ -98,12 +100,12 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
         <div className={styles.field}>
           <span id="tk-col">Board column</span>
           <div className={styles.seg} role="group" aria-labelledby="tk-col">
-            {COLUMNS.map(([k, l]) => <button key={k} type="button" aria-pressed={col === k} onClick={() => setCol(k)}>{l}</button>)}
+            {columns.map(({ key: k, name: l }) => <button key={k} type="button" aria-pressed={col === k} onClick={() => setCol(k)}>{l}</button>)}
           </div>
         </div>
         <div className={styles.field}>
           <label htmlFor="tk-due">Due date</label>
-          <input id="tk-due" type="date" value={due} onChange={e => setDue(e.target.value)} />
+          <DateField id="tk-due" mode="date" zone={zone} value={due} onChange={setDue} />
           <span className={styles.hint}>{due ? `Shows on the calendar on ${dayText(due)}` : "No date, so it stays off the calendar"}</span>
         </div>
         <div className={styles.field}>

@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.calendar.audit import run_audited
+from omnikrux.calendar.columns import done_key
 from omnikrux.calendar.models import Reminder, Task, Window, utc
 from omnikrux.calendar.providers import ProviderError, as_utc
 from omnikrux.calendar.status import add_dropped, iso
@@ -152,7 +153,7 @@ async def resolve(state, session: AsyncSession, kind: str, key: str) -> Target:
         if window is None:
             raise fail(404, "not_found", "That window no longer exists.")
         link = f"/#/calendar/window/{window.id}"
-        if window.kind == "freeze":
+        if window.kind != "maintenance":
             return Target(window.title, link, window.title, anchor_day=window.start_date)
         starts = utc(window.starts_at)
         return Target(window.title, link, window.title, anchor=starts, when=iso(starts))
@@ -284,7 +285,7 @@ async def on_task_changed(state, session: AsyncSession, task: Task) -> None:
     r = await reminder_of(session, "task", task.id)
     if r is None or r.state != "pending":
         return
-    if task.lane == "done":
+    if task.lane == await done_key(session):
         r.state, r.message = "cancelled", "The task is done."
     elif r.when_kind != "at":
         if task.due_date is None:
@@ -406,6 +407,10 @@ class Scheduler:
                 if moved != utc(r.fire_at) and moved > state.clock():
                     return None, "", moved
             return target, None, None
+        if r.target_kind == "task":
+            task = await session.get(Task, r.target_key)
+            if task is not None and task.lane == await done_key(session):
+                return None, "The task is done.", None
         try:
             return await resolve(state, session, r.target_kind, r.target_key), None, None
         except Exception:  # noqa: BLE001 - deleted since

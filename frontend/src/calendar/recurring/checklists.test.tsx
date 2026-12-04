@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FOUR_COLUMNS } from "../testColumns";
 import CalendarApp from "../CalendarApp";
 
 const list = [{ id: "c1", title: "Patch Tuesday", label: "patching", steps: [{ text: "Snapshot", done: false }], schedule: { every: "week", day: 1, due_after_days: 2 }, during_freeze: false, next: "2027-01-01", last: { occurrence: "2026-12-25", state: "created", task_id: "t1" } }];
@@ -15,6 +16,7 @@ beforeEach(() => {
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = (v: unknown) => ({ ok: true, status: 200, json: async () => v, text: async () => "" }) as Response;
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events: [] });
+    if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
     if (url.startsWith("/api/calendar/checklists")) return answer(method === "GET" ? list : list[0]);
     if (url.startsWith("/api/calendar/windows") || url.startsWith("/api/calendar/oncall")) return answer([]);

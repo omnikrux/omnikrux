@@ -2,8 +2,11 @@ import { useState } from "react";
 import { failure } from "../../api/http";
 import { createWindow, removeWindow, setReminder, updateWindow } from "../api/client";
 import { useReminder } from "../api/hooks";
-import type { ChannelsOut, ReminderIn, ShiftOut, TaskOut, WindowIn, WindowOut } from "../api/types";
+import { KIND_HINTS, KIND_NAMES, isFreeze, isFreezeWin } from "../api/kinds";
+import type { ChannelsOut, ReminderIn, ShiftOut, TaskOut, WindowIn, WindowKind, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import { DateField } from "../picker/DateField";
+import { readValue, writeValue } from "../picker/when";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import { addDays, fromZoned, onCallAt, zonedParts } from "../time";
@@ -17,7 +20,7 @@ const utc = (value: string, zone: string) => {
 
 interface Props {
   window: WindowOut | null;
-  kind: "maintenance" | "freeze";
+  kind: WindowKind;
   day: string;
   zone: string;
   rota: ShiftOut[];
@@ -31,12 +34,19 @@ interface Props {
 export default function WindowPanel({ window: opened, kind, day, zone, rota, tasks, channels, onOpenChannels, onClose, onChanged }: Props) {
   const [made, setMade] = useState<WindowOut | null>(null);
   const w = opened ?? made;
-  const freeze = kind === "freeze";
+  const freeze = isFreeze(kind);
+  const kindName = KIND_NAMES[kind];
   const m = w?.kind === "maintenance" ? w : null;
-  const f = w?.kind === "freeze" ? w : null;
+  const f = w && isFreezeWin(w) ? w : null;
   const [title, setTitle] = useState(w?.title ?? "");
   const [start, setStart] = useState(m ? local(m.starts_at, zone) : f ? f.start_date : freeze ? day : `${day}T22:00`);
   const [end, setEnd] = useState(m ? local(m.ends_at, zone) : f ? f.end_date : freeze ? addDays(day, 6) : `${day}T23:00`);
+  // The end keeps its distance from the start when the start moves.
+  const moveStart = (v: string) => {
+    const [a, b, c] = [readValue(start), readValue(end), readValue(v)];
+    if (a && b && c && b >= a) setEnd(writeValue(new Date(c.getTime() + b.getTime() - a.getTime()), freeze ? "date" : "datetime"));
+    setStart(v);
+  };
   const [changeRef, setChangeRef] = useState(m?.change_ref ?? "");
   const [systems, setSystems] = useState(m?.systems ?? []);
   const [appliesTo, setAppliesTo] = useState(f?.applies_to ?? "");
@@ -82,21 +92,21 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
           systems: systems.filter(s => s.name.trim()).map(s => ({ name: s.name.trim(), impact: s.impact.trim() })), linked_task_id: linked || null, notes };
     return run(() => (w ? updateWindow(w.id, body) : createWindow(body)), true);
   };
-  const noun = freeze ? "freeze" : "window";
+  const noun = freeze ? kindName.toLowerCase() : "window";
 
   return (
-    <Panel label={w ? (freeze ? "Freeze" : "Window") : freeze ? "New freeze" : "New window"} title={w ? (freeze ? "Edit freeze" : "Edit window") : freeze ? "New freeze" : "New maintenance window"}
+    <Panel label={w ? kindName : `New ${noun}`} title={w ? `Edit ${noun}` : freeze ? `New ${noun}` : "New maintenance window"}
       error={error} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)}
       footer={(
         <>
-          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{freeze ? "Save freeze" : "Save window"}</button>
-          {w && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>{freeze ? "Delete freeze" : "Delete window"}</button>}
+          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{freeze ? `Save ${noun}` : "Save window"}</button>
+          {w && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>{freeze ? `Delete ${noun}` : "Delete window"}</button>}
         </>
       )}>
-        {freeze && <p className={styles.hint} style={{ margin: 0 }}>No planned changes while this is on. It shows as a red band on every calendar view and the rota keeps running.</p>}
+        {freeze && <p className={styles.hint} style={{ margin: 0 }}>{KIND_HINTS[kind as Exclude<WindowKind, "maintenance">]} It shows as a red band on every calendar view and the rota keeps running.</p>}
         <div className={styles.field}><label htmlFor="w-title">Title</label><input id="w-title" maxLength={200} {...invalidProps(error, "w-title")} value={title} onChange={e => setTitle(e.target.value)} /></div>
-        <div className={styles.field}><label htmlFor="w-start">{freeze ? "First day" : "Starts"}</label><input id="w-start" {...invalidProps(error, "w-start")} type={freeze ? "date" : "datetime-local"} value={start} onChange={e => setStart(e.target.value)} /></div>
-        <div className={styles.field}><label htmlFor="w-end">{freeze ? "Last day" : "Ends"}</label><input id="w-end" {...invalidProps(error, "w-end")} type={freeze ? "date" : "datetime-local"} value={end} onChange={e => setEnd(e.target.value)} /></div>
+        <div className={styles.field}><label htmlFor="w-start">{freeze ? "First day" : "Starts"}</label><DateField id="w-start" {...invalidProps(error, "w-start")} mode={freeze ? "date" : "datetime"} zone={zone} value={start} onChange={moveStart} /></div>
+        <div className={styles.field}><label htmlFor="w-end">{freeze ? "Last day" : "Ends"}</label><DateField id="w-end" {...invalidProps(error, "w-end")} mode={freeze ? "date" : "datetime"} zone={zone} value={end} onChange={setEnd} partner={start} /></div>
         {freeze ? (
           <>
             <div className={styles.field}><label htmlFor="w-applies">Applies to</label><input id="w-applies" maxLength={300} value={appliesTo} onChange={e => setAppliesTo(e.target.value)} /></div>
@@ -129,7 +139,7 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
         <ReminderPicker value={reminder} channels={channels} anchor="window" hasDate zone={zone} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />
         <div className={styles.field}><label htmlFor="w-notes">Notes</label><textarea id="w-notes" maxLength={20000} value={notes} onChange={e => setNotes(e.target.value)} /></div>
         {confirm && w && (
-          <div className={styles.dialog} role="alertdialog" aria-label={freeze ? "Delete freeze" : "Delete window"}>
+          <div className={styles.dialog} role="alertdialog" aria-label={freeze ? `Delete ${noun}` : "Delete window"}>
             <span>{freeze ? "Delete this freeze? Its reminder goes with it." : "Delete this window? Its reminder goes with it."}</span>
             <div className={styles.row}>
               <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void run(() => removeWindow(w.id))}>{freeze ? "Yes, delete freeze" : "Yes, delete window"}</button>

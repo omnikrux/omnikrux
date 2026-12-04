@@ -16,7 +16,11 @@ export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
 export type Scope = "this" | "all";
 export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null; keep_text?: boolean; zone?: string }
 
-export type Column = "todo" | "doing" | "waiting" | "done";
+/** A column key: todo, doing, waiting and done to begin with, then whatever the person made. */
+export type Column = string;
+export interface BoardColumn { key: string; name: string }
+export interface ColumnsIn { columns: { key: string | null; name: string }[]; move: Record<string, string> }
+export type WindowKind = "maintenance" | "code_freeze" | "maintenance_freeze";
 export interface Step { text: string; done: boolean }
 export type ReminderWhen = "day_before" | "hour_before" | "15_min_before" | "at_due" | "at";
 export interface ReminderOut {
@@ -25,7 +29,7 @@ export interface ReminderOut {
 }
 export interface ReminderIn { when: ReminderWhen; time: string | null; at: string | null; channels: string[] | null }
 export interface TaskOut {
-  id: string; title: string; column: Column; position: number; due_date: string | null; label: string | null; notes: string;
+  id: string; title: string; column: Column; /** In the last column of the board. */ done: boolean; position: number; due_date: string | null; label: string | null; notes: string;
   steps: Step[]; checklist: { id: string } | null; reminder: ReminderOut | null;
   /** Changes with every edit or move; sent back on save so a task changed elsewhere is not overwritten. */
   version: number;
@@ -33,7 +37,7 @@ export interface TaskOut {
 export interface TaskIn { title: string; column: Column; due_date: string | null; label: string | null; notes: string; steps: Step[]; version?: number }
 export interface TasksOut { tasks: TaskOut[]; labels: string[] }
 
-export interface FreezeOut { id: string; kind: "freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string | null; exceptions: string | null }
+export interface FreezeOut { id: string; kind: "code_freeze" | "maintenance_freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string | null; exceptions: string | null }
 export interface MaintenanceOut {
   id: string; kind: "maintenance"; title: string; notes: string; starts_at: string; ends_at: string; change_ref: string | null;
   systems: { name: string; impact: string }[]; linked_task_id: string | null;
@@ -62,7 +66,7 @@ export interface ChecklistOut extends ChecklistIn {
 }
 
 export interface WindowIn {
-  kind: "maintenance" | "freeze"; title: string; starts_at?: string; ends_at?: string; start_date?: string; end_date?: string;
+  kind: WindowKind; title: string; starts_at?: string; ends_at?: string; start_date?: string; end_date?: string;
   change_ref?: string | null; systems?: { name: string; impact: string }[]; applies_to?: string | null; exceptions?: string | null;
   linked_task_id?: string | null; notes: string;
 }

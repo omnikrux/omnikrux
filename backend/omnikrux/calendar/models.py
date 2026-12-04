@@ -31,7 +31,7 @@ class Task(Base):
     __tablename__ = "calendar_tasks"
     id: Mapped[str] = mapped_column(String, primary_key=True)
     title: Mapped[str] = mapped_column(String)
-    lane: Mapped[str] = mapped_column(String)  # todo, doing, waiting, done
+    lane: Mapped[str] = mapped_column(String)  # a calendar_columns key
     position: Mapped[int] = mapped_column(Integer)
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     label: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -43,6 +43,15 @@ class Task(Base):
     # goes up by one with every saved change; a form that saw an older one is refused
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     __mapper_args__: ClassVar[dict] = {"version_id_col": version}
+
+
+class BoardColumn(Base):
+    """The board's columns, in order. The last one counts as done."""
+
+    __tablename__ = "calendar_columns"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    position: Mapped[int] = mapped_column(Integer)
 
 
 class Note(Base):
@@ -105,7 +114,7 @@ class ChecklistRun(Base):
 class Window(Base):
     __tablename__ = "calendar_windows"
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    kind: Mapped[str] = mapped_column(String)  # maintenance, freeze
+    kind: Mapped[str] = mapped_column(String)  # maintenance, code_freeze, maintenance_freeze
     title: Mapped[str] = mapped_column(String)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

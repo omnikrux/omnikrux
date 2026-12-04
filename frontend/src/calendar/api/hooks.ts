@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getChannels, getReminder, getStatus, listChecklists, listEvents, listOncall, listTasks, listWindows } from "./client";
+import { getChannels, getReminder, getStatus, listChecklists, listColumns, listEvents, listOncall, listTasks, listWindows } from "./client";
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -12,6 +12,7 @@ export const eventsQuery = (start: string, end: string) => ({
 });
 export const useEvents = (start: string, end: string) =>
   useQuery({ ...eventsQuery(start, end), placeholderData: keepPreviousData, refetchInterval: q => (q.state.data?.syncing ? 1500 : 60_000) });
+export const useColumns = () => useQuery({ queryKey: ["calendar", "columns"], queryFn: () => listColumns() });
 export const useTasks = () => useQuery({ queryKey: ["calendar", "tasks"], queryFn: () => listTasks() });
 export const useWindows = (from: string, to: string) =>
   useQuery({ queryKey: ["calendar", "windows", from, to], queryFn: () => listWindows(from, to) });

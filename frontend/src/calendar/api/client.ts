@@ -1,7 +1,7 @@
 import { deleteEmpty, getJson, postEmpty, postJson, putJson } from "../../api/http";
 import type {
   ChecklistIn, ChecklistOut, WindowIn,
-  ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotationIn, Scope, ShiftIn, ShiftOut, StatusOut, TaskIn, TaskOut, TasksOut, Column, WindowOut,
+  ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotationIn, Scope, ShiftIn, ShiftOut, StatusOut, TaskIn, TaskOut, TasksOut, Column, BoardColumn, ColumnsIn, WindowOut,
 } from "./types";
 
 const BASE = "/api/calendar";
@@ -22,6 +22,8 @@ export const listTasks = (due_from?: string, due_to?: string, done?: "older") =>
 };
 export const createTask = (body: TaskIn) => postJson<TaskOut>(`${BASE}/tasks`, body);
 export const updateTask = (id: string, body: TaskIn) => putJson<TaskOut>(`${BASE}/tasks/${enc(id)}`, body);
+export const listColumns = () => getJson<BoardColumn[]>(`${BASE}/columns`);
+export const saveColumns = (body: ColumnsIn) => putJson<BoardColumn[]>(`${BASE}/columns`, body);
 export const moveTask = (id: string, column: Column) => postJson<TaskOut>(`${BASE}/tasks/${enc(id)}/move`, { column });
 export const removeTask = (id: string) => deleteEmpty(`${BASE}/tasks/${enc(id)}`);
 

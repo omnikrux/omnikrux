@@ -4,7 +4,7 @@ import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
 import { dismissDropped, editEvent, reminderSeen } from "./api/client";
 import { browserZone, eventsQuery, useChannels, useChecklists, useEvents, useOncall, useStatus, useTasks, useWindows } from "./api/hooks";
-import type { CalendarOut, Column, EventOut, Scope, TaskOut, WindowOut } from "./api/types";
+import type { CalendarOut, Column, EventOut, Scope, TaskOut, WindowKind, WindowOut } from "./api/types";
 import Board from "./board/Board";
 import TaskPanel from "./board/TaskPanel";
 import Checklists from "./recurring/Checklists";
@@ -136,7 +136,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     return () => window.clearTimeout(id);
   }, [notice]);
   const [panel, setPanel] = useState<{ event: EventOut | null; slot?: { day: string; time: string } } | null>(null);
-  const [winPanel, setWinPanel] = useState<{ window: WindowOut | null; kind: "maintenance" | "freeze" } | null>(null);
+  const [winPanel, setWinPanel] = useState<{ window: WindowOut | null; kind: WindowKind } | null>(null);
   const [taskPanel, setTaskPanel] = useState<{ task: TaskOut | null; column: Column } | null>(null);
 
   const { days, month } = rangeOf(view, anchor);
@@ -195,7 +195,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const names = Object.fromEntries(calendars.map(c => [c.key, c.name]));
   const toggle = (key: string) => setHidden(prev => { const n = new Set(prev); if (!n.delete(key)) n.add(key); keep("omnikrux.calendar.hidden", [...n]); return n; });
   const toggleKept = (k: keyof Kept) => setKept(prev => { const n = { ...prev, [k]: !prev[k] }; keep("omnikrux.calendar.kept", n); return n; });
-  const overdue = (tasks.data?.tasks ?? []).filter(t => t.column !== "done" && t.due_date !== null && t.due_date < today).length;
+  const overdue = (tasks.data?.tasks ?? []).filter(t => !t.done && t.due_date !== null && t.due_date < today).length;
 
   const setMove = (key: string, to: (Times & { job: number }) | null) => {
     if (to) moves.current.set(key, to);
@@ -346,7 +346,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {tab === "Board" && (
         <div className={`${styles.island} ${styles.main}`}>
           {tasks.isPending ? <div className={styles.scroll} aria-busy="true" aria-label="Loading tasks"><div className={styles.skeleton} style={{ width: "50%" }} /></div> : (
-            <Board shifted={taskPanel !== null} tasks={data.tasks} today={today} onOpen={t => setTaskPanel({ task: t, column: t.column })} onNew={column => setTaskPanel({ task: null, column: column ?? "todo" })} onMoved={() => void refresh()} />
+            <Board shifted={taskPanel !== null} tasks={data.tasks} today={today} onOpen={t => setTaskPanel({ task: t, column: t.column })} onNew={column => setTaskPanel({ task: null, column: column ?? "" })} onMoved={() => void refresh()} />
           )}
         </div>
       )}
