@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.audit.store import AuditUnavailable
 from omnikrux.calendar.audit import begin_as, run_audited
+from omnikrux.calendar.columns import first_key
 from omnikrux.calendar.models import Checklist, ChecklistRun, Reminder, Task, Window
 from omnikrux.calendar.reminders import fire_at
 from omnikrux.calendar.tasks import Step, end_of
@@ -171,7 +172,7 @@ async def _in_freeze(session: AsyncSession, day: date) -> bool:
     found = await session.scalar(
         select(func.count())
         .select_from(Window)
-        .where(Window.kind == "freeze", Window.start_date <= day, Window.end_date >= day)
+        .where(Window.kind != "maintenance", Window.start_date <= day, Window.end_date >= day)
     )
     return bool(found)
 
@@ -203,11 +204,12 @@ async def run_due(state, moment: datetime) -> int:
                 log.warning("Checklist task not made: the audit record could not be written")
                 continue
             try:
+                first = await first_key(session)
                 task = Task(
                     id=new_id("t"),
                     title=title,
-                    lane="todo",
-                    position=await end_of(session, "todo"),
+                    lane=first,
+                    position=await end_of(session, first),
                     due_date=occurrence + timedelta(days=row.due_after_days),
                     label=row.label,
                     steps=[{"text": s["text"], "done": False} for s in row.steps],

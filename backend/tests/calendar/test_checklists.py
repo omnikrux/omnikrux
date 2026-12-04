@@ -142,7 +142,7 @@ async def test_down_for_three_weeks_makes_only_the_latest(cal):
 
 async def test_freeze_skips_unless_allowed(cal):
     freeze = {
-        "kind": "freeze",
+        "kind": "code_freeze",
         "title": "Holiday",
         "start_date": "2026-11-28",
         "end_date": "2026-12-03",
@@ -166,7 +166,7 @@ async def test_freeze_skips_unless_allowed(cal):
 
 async def test_freeze_allowed_creates_it(cal):
     freeze = {
-        "kind": "freeze",
+        "kind": "code_freeze",
         "title": "Holiday",
         "start_date": "2026-11-28",
         "end_date": "2026-12-03",

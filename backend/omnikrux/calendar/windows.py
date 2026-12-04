@@ -27,7 +27,7 @@ class System(BaseModel):
 
 
 class WindowIn(BaseModel):
-    kind: Literal["maintenance", "freeze"]
+    kind: Literal["maintenance", "code_freeze", "maintenance_freeze"]
     title: str = Field(min_length=1, max_length=200)
     starts_at: datetime | None = None
     ends_at: datetime | None = None
@@ -59,9 +59,13 @@ class WindowIn(BaseModel):
         return self
 
 
+def audit_kind(w: Window) -> str:
+    return w.kind if w.kind == "maintenance" else "freeze"
+
+
 def window_out(w: Window) -> dict:
     base = {"id": w.id, "kind": w.kind, "title": w.title, "notes": w.notes}
-    if w.kind == "freeze":
+    if w.kind != "maintenance":
         return {
             **base,
             "start_date": w.start_date.isoformat(),
@@ -121,7 +125,7 @@ async def list_windows(
                     & (Window.ends_at > start)
                 )
                 | (
-                    (Window.kind == "freeze")
+                    (Window.kind != "maintenance")
                     & (Window.start_date <= last)
                     & (Window.end_date >= first)
                 )
@@ -144,14 +148,16 @@ async def create_window(body: WindowIn, request: Request, session: Session) -> d
         await session.flush()
         return window_out(w)
 
-    return await run_audited(request, session, "calendar_window_add", w.kind, w.title, None, work)
+    return await run_audited(
+        request, session, "calendar_window_add", audit_kind(w), w.title, None, work
+    )
 
 
 @router.put("/windows/{window_id}")
 async def change_window(window_id: str, body: WindowIn, request: Request, session: Session) -> dict:
     w = await find(session, window_id)
     if body.kind != w.kind:
-        raise fail(422, "kind_fixed", "A window can't become a freeze; make a new one.")
+        raise fail(422, "kind_fixed", "A window's kind can't change; make a new one.")
     fill(w, body)
 
     async def work() -> dict:
@@ -160,7 +166,7 @@ async def change_window(window_id: str, body: WindowIn, request: Request, sessio
         return window_out(w)
 
     return await run_audited(
-        request, session, "calendar_window_change", w.kind, w.title, None, work
+        request, session, "calendar_window_change", audit_kind(w), w.title, None, work
     )
 
 
@@ -174,7 +180,9 @@ async def delete_window(window_id: str, request: Request, session: Session) -> N
         )
         await session.delete(w)
 
-    await run_audited(request, session, "calendar_window_remove", w.kind, w.title, None, work)
+    await run_audited(
+        request, session, "calendar_window_remove", audit_kind(w), w.title, None, work
+    )
 
 
 MAX_SHIFT_DAYS = 366

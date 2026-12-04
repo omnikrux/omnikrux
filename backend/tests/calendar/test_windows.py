@@ -16,11 +16,11 @@ async def test_window_range_and_freeze_dates(cal):
     bad = await post(cal, **{**MAINT, "ends_at": "2026-12-03T21:00:00Z"})
     assert bad.status_code == 422 and bad.json()["detail"]["code"] == "bad_range"
     freeze = await post(
-        cal, kind="freeze", title="Holiday", start_date="2026-12-21", end_date="2027-01-03"
+        cal, kind="code_freeze", title="Holiday", start_date="2026-12-21", end_date="2027-01-03"
     )
     assert freeze.status_code == 200
     reversed_ = await post(
-        cal, kind="freeze", title="X", start_date="2026-12-05", end_date="2026-12-01"
+        cal, kind="code_freeze", title="X", start_date="2026-12-05", end_date="2026-12-01"
     )
     assert reversed_.json()["detail"]["code"] == "bad_range"
     await post(cal, **MAINT)
@@ -93,7 +93,9 @@ async def test_window_audit_has_no_notes(cal):
 
 
 async def test_freeze_audit_kind_is_freeze(cal):
-    await post(cal, kind="freeze", title="Holiday", start_date="2026-12-21", end_date="2026-12-22")
+    await post(
+        cal, kind="code_freeze", title="Holiday", start_date="2026-12-21", end_date="2026-12-22"
+    )
     assert cal.hub.audits[-1]["kind"] == "freeze"
 
 
@@ -131,3 +133,24 @@ async def test_oncall_list_is_a_window_around_today_and_can_be_widened(cal):
     assert [s["starts_at"][:10] for s in near] == ["2026-12-04"]
     wide = (await cal.client.get("/api/calendar/oncall?from=2025-12-01&to=2027-01-01")).json()
     assert len(wide) == 2
+
+
+async def test_maintenance_freeze_is_a_whole_day_kind_and_its_kind_is_fixed(cal):
+    made = await post(
+        cal,
+        kind="maintenance_freeze",
+        title="Quiet",
+        start_date="2026-12-21",
+        end_date="2026-12-22",
+    )
+    assert made.status_code == 200 and made.json()["kind"] == "maintenance_freeze"
+    clash = await cal.client.put(
+        f"/api/calendar/windows/{made.json()['id']}",
+        json={
+            "kind": "code_freeze",
+            "title": "Quiet",
+            "start_date": "2026-12-21",
+            "end_date": "2026-12-22",
+        },
+    )
+    assert clash.status_code == 422
