@@ -5,7 +5,11 @@
 import { durationText } from "./time";
 
 export type VarValue = string[] | "all";
-export type ResolvedVars = Record<string, { multi: boolean; value: VarValue }>;
+/**
+ * `allValue`: what All means when the variable sets one (used as written, as Grafana does).
+ * `noValues`: the variable has no values at all, so All must not demand a non-empty label.
+ */
+export type ResolvedVars = Record<string, { multi: boolean; value: VarValue; allValue?: string; noValues?: boolean }>;
 
 export const ALL_PATTERN = ".+";
 
@@ -63,7 +67,9 @@ function render(name: string, vars: ResolvedVars, quote: Quote): string | null {
   let text: string;
   let regex = false;
   if (v.value === "all") {
-    text = ALL_PATTERN;
+    // Without an `allValue`, Grafana's All lists every value: `.+`, or `.*` when there are none
+    // (series without the label still match).
+    text = v.allValue ?? (v.noValues ? ".*" : ALL_PATTERN);
     regex = true;
   } else if (v.multi) {
     regex = true;

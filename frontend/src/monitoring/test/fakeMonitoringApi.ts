@@ -271,7 +271,7 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
       const message = `This source isn't linked to ${owner.name}.`;
       const problems: Problem[] = [];
       v.spec.variables.forEach((x, i) => {
-        if (x.source.id !== null && !owner.linked.has(x.source.id)) problems.push({ path: `variables[${i}].source.id`, message });
+        if (x.source && x.source.id !== null && !owner.linked.has(x.source.id)) problems.push({ path: `variables[${i}].source.id`, message });
       });
       v.spec.panels.forEach((p, i) => p.queries.forEach((q, j) => {
         if (q.source.id !== null && !owner.linked.has(q.source.id)) problems.push({ path: `panels[${i}].queries[${j}].source.id`, message });
@@ -341,7 +341,7 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
   function adapted(spec: DashboardSpec, owner: Owner): DashboardSpec {
     const copy = structuredClone(spec);
     const fix = (s: { id: string | null }) => { if (owner.kind === "group" || (s.id !== null && !owner.linked.has(s.id))) s.id = null; };
-    copy.variables.forEach((v) => fix(v.source));
+    copy.variables.forEach((v) => { if (v.source) fix(v.source); });
     copy.panels.forEach((p) => p.queries.forEach((q) => fix(q.source)));
     return copy;
   }

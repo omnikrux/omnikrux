@@ -82,10 +82,10 @@ function suggestedMapping(p: ImportPreviewOut): Record<string, MappingIn> {
   return out;
 }
 
-/** Every importable dashboard chosen under its suggested title; each source as suggested. */
+/** Every importable dashboard with at least one panel chosen under its suggested title; each source as suggested. */
 export function initialReview(p: ImportPreviewOut, target: TargetIn | null): ReviewState {
   const chosen: ReviewState["chosen"] = {};
-  for (const d of p.dashboards) chosen[d.key] = { use: d.importable, title: d.suggested_title };
+  for (const d of p.dashboards) chosen[d.key] = { use: d.importable && d.panels > 0, title: d.suggested_title };
   return { preview: p, target, mapping: suggestedMapping(p), chosen };
 }
 

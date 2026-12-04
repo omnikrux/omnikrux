@@ -14,7 +14,8 @@ const MAX_NOT_ABOVE_MIN = "Max must be above Min.";
 const UNIT_LABELS: readonly [Unit, string][] = [
   ["none", "None"], ["short", "Number (short)"], ["percent", "Percent (0–100)"], ["percentunit", "Percent (0–1)"],
   ["s", "Seconds"], ["ms", "Milliseconds"], ["bytes", "Bytes"], ["Bps", "Bytes per second"], ["reqps", "Requests per second"],
-  ["cores", "CPU cores"],
+  ["cores", "CPU cores"], ["bps", "Bits per second"], ["pps", "Packets per second"], ["ops", "Operations per second"],
+  ["iops", "I/O operations per second"], ["opm", "Operations per minute"], ["rds", "Reads per second"],
 ];
 const COLOR_LABELS: readonly [ThresholdColor, string][] = [["ok", "Good"], ["warn", "Warning"], ["bad", "Bad"]];
 const DECIMALS = [0, 1, 2, 3, 4, 5, 6];

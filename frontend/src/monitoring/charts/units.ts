@@ -102,6 +102,18 @@ export function formatValue(v: number | null, unit: Unit, decimals: number | nul
       return `${bytes(v, decimals)}/s`;
     case "reqps":
       return `${si(v, decimals)} req/s`;
+    case "bps":
+      return `${si(v, decimals)}b/s`;
+    case "pps":
+      return `${si(v, decimals)} pkt/s`;
+    case "ops":
+      return `${si(v, decimals)} ops/s`;
+    case "iops":
+      return `${si(v, decimals)} IOPS`;
+    case "opm":
+      return `${si(v, decimals)} ops/min`;
+    case "rds":
+      return `${si(v, decimals)} reads/s`;
     case "cores": {
       if (inMillicores(Math.max(Math.abs(v), shared ?? 0), decimals)) return `${number(v * 1000, decimals)} m`;
       const text = number(v, decimals);

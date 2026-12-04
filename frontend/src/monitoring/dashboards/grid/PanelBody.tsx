@@ -23,6 +23,8 @@ interface Props {
   compact?: boolean;
   /** Its runs can be tried again here (not one held back by a variable: its menu has Try again). */
   retryable?: boolean;
+  /** A variable it uses holds a value that is gone: said when the answer is empty. */
+  missingNote?: string | null;
 }
 
 /** How long an empty panel waits for its reason before the generic words (Q12). */
@@ -61,7 +63,7 @@ function useHeldWords(empty: boolean, pending: boolean, reasonShown: boolean): b
   return holding;
 }
 
-export function PanelBody({ panel, run, result, waiting, changeId, animate, compact = false, retryable = true }: Props) {
+export function PanelBody({ panel, run, result, waiting, changeId, animate, compact = false, retryable = true, missingNote = null }: Props) {
   const { data } = result;
   // Before any return (hooks keep their order): why an empty answer was empty, once it is known.
   // A log query in a chart panel answers lines (so it is rarely empty): its note wins over any reason.
@@ -93,12 +95,13 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate, comp
     case "empty":
       // A reason as soon as it is proved; before it, nothing for a moment, then the generic words
       // (never a "checking" line).
+      if (missingNote) return <PanelNote text={missingNote} reason />;
       if (reason) return <PanelNote text={reason} reason />;
       return holding ? <PanelWait /> : <PanelNote text={PANEL_COPY.empty} />;
     case "unreachable":
       return <PanelFailure kind="unreachable" reason={data.problems[0]} onRetry={retryable ? result.refetch : undefined} compact={compact} />;
     case "error":
-      return <PanelFailure kind="error" reason={data.problems[0]} />;
+      return <PanelFailure kind={data.big ? "big" : "error"} reason={data.problems[0]} />;
     default:
       return (
         <Suspense fallback={<PanelNote text={PANEL_COPY.loading} busy />}>

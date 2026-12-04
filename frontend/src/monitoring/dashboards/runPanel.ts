@@ -153,6 +153,8 @@ export interface PanelData {
   logs: ChartLogLine[];
   /** Plain words: what failed (and where) or what is missing. */
   problems: string[];
+  /** An answer was over the size cap: the panel says "Too much data", not "Source unreachable". */
+  big?: boolean;
   summary: { series: number; points: number; tookMs: number };
   /**
    * `changes[panel.id]` when this answer's fetch began (0 outside edit mode). A newer value than
@@ -259,13 +261,14 @@ export function mergePanelResults(panel: PanelSpec, run: PanelRun, results: Batc
   const total = run.parts.length + run.skipped.length;
   let state: PanelState;
   if (total === 0) state = "noQuery";
-  else if (failed === total) state = codes.every((c) => c !== "skipped" && UNREACHABLE.has(c)) ? "unreachable" : "error";
+  else if (failed === total) state = codes.every((c) => c !== "skipped" && c !== "too_large" && UNREACHABLE.has(c)) ? "unreachable" : "error";
   // Some parts failed: partial even when the rest answered empty, so the failure is never read as "no data".
   else if (failed > 0) state = "partial";
   else if (series.length === 0 && logs.length === 0) state = "empty";
   else state = truncated ? "partial" : "ready";
 
-  return { state, series, logs, problems, summary: { series: series.length, points, tookMs }, editId: 0 };
+  const big = codes.includes("too_large");
+  return { state, series, logs, problems, ...(big && { big }), summary: { series: series.length, points, tookMs }, editId: 0 };
 }
 
 /** The panel after its whole request failed: the reason, never the previous data. */
@@ -275,10 +278,11 @@ function failedPanel(run: PanelRun, err: unknown): PanelData {
   const problems = [message];
   for (const s of run.skipped) if (!problems.includes(s.message)) problems.push(s.message);
   return {
-    state: UNREACHABLE.has(code as QueryErrorCode) ? "unreachable" : "error",
+    state: code !== "too_large" && UNREACHABLE.has(code as QueryErrorCode) ? "unreachable" : "error",
     series: [],
     logs: [],
     problems,
+    ...(code === "too_large" && { big: true }),
     summary: { series: 0, points: 0, tookMs: 0 },
     editId: 0,
   };

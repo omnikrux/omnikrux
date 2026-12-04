@@ -117,6 +117,12 @@ const SUFFIX: Record<Unit, string> = {
   Bps: " B/s",
   reqps: " req/s",
   cores: " cores",
+  bps: " b/s",
+  pps: " pkt/s",
+  ops: " ops/s",
+  iops: " IOPS",
+  opm: " ops/min",
+  rds: " reads/s",
 };
 
 /** What is written after a threshold in `unit`: ` s`, `%`, ` req/s`; "" for a plain count. */

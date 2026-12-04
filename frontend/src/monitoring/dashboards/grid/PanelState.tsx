@@ -7,6 +7,7 @@ export const PANEL_COPY = {
   empty: "No data in this time range.",
   unreachable: "Source unreachable",
   error: "Query error",
+  big: "Too much data",
 } as const;
 
 /** A quiet one-line state: loading, no query, no data, or why there is no data (`reason`). */
@@ -27,7 +28,7 @@ export function PanelNote({ text, busy = false, reason = false }: { text: string
  * reason stays in its title and description, so no panel loses it for assistive technology.
  */
 export function PanelFailure({ kind, reason, onRetry, compact = false }: {
-  kind: "unreachable" | "error";
+  kind: "unreachable" | "error" | "big";
   reason: string | undefined;
   onRetry?(): void;
   compact?: boolean;

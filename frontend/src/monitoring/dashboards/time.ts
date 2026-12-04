@@ -21,6 +21,8 @@ const UNIT: Record<string, number> = {
   h: 3600,
   d: 86400,
   w: 604800,
+  M: 2592000,
+  y: 31536000,
 };
 
 /** Seconds since the epoch for "now", "now-<n><unit>" or a UTC time; null when it is none. */
@@ -111,7 +113,7 @@ export function timeProblem(text: string, field: "From" | "To"): string | null {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (n: number) => String(n).padStart(2, "0");
-const WORDS: Record<string, [string, string]> = { s: ["second", "seconds"], m: ["minute", "minutes"], h: ["hour", "hours"], d: ["day", "days"], w: ["week", "weeks"] };
+const WORDS: Record<string, [string, string]> = { s: ["second", "seconds"], m: ["minute", "minutes"], h: ["hour", "hours"], d: ["day", "days"], w: ["week", "weeks"], M: ["month", "months"], y: ["year", "years"] };
 const howLong = (rel: RegExpExecArray) => `${Number(rel[1])} ${WORDS[rel[2]][Number(rel[1]) === 1 ? 0 : 1]}`;
 
 /**

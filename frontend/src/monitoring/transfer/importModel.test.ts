@@ -30,6 +30,12 @@ describe("the import review model", () => {
     expect(chosenCount(s)).toBe(1);
   });
 
+  it("does not choose a dashboard none of whose panels can be imported", () => {
+    const s = initialReview(preview({ dashboards: [dash("a", "Empty", { panels: 0, skipped: [item("Query")] }), dash("b", "Fine")] }), P1);
+    expect(s.chosen.a.use).toBe(false);
+    expect(s.chosen.b.use).toBe(true);
+  });
+
   it("commit body carries mapping, titles and digests", () => {
     const s = initialReview(preview({
       dashboards: [dash("a", "Overview"), dash("b", "Nodes"), dash("c", "Broken", { importable: false })],

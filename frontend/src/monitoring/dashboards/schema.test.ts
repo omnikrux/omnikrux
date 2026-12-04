@@ -87,6 +87,12 @@ describe("constants", () => {
       "Bps",
       "reqps",
       "cores",
+      "bps",
+      "pps",
+      "ops",
+      "iops",
+      "opm",
+      "rds",
     ]);
     expect(REFRESH_CHOICES).toEqual([null, "10s", "30s", "1m", "5m", "15m", "1h"]);
     expect(DEFAULT_SIZES).toEqual({

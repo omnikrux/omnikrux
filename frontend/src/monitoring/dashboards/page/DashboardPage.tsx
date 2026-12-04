@@ -1042,7 +1042,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
                 focusRequest={railFocus} onFocused={() => setRailFocus(null)} />
             ) : null}>
             <DashboardGrid dashboardId={dashboard.id} panels={spec.panels} owner={ctx.owner} ownerName={ctx.ownerName}
-              vars={ctx.vars} range={ctx.range} waiting={ctx.waiting} blocked={ctx.blocked} blockedDown={ctx.blockedDown} refreshSeq={ctx.refreshSeq} status={ctx.status}
+              vars={ctx.vars} range={ctx.range} waiting={ctx.waiting} blocked={ctx.blocked} blockedDown={ctx.blockedDown} missingWords={ctx.missingWords} refreshSeq={ctx.refreshSeq} status={ctx.status}
               editor={editing ? {
                 state: editing, dispatch: editor.dispatch, ownerKind: dashboard.owner_kind, onLeave: () => saveButton.current?.focus(),
                 saveProblems, openRule, onRemoved,
