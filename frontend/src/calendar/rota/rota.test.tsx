@@ -19,6 +19,7 @@ let windows: object[];
 let rota: object[];
 let people: object[];
 let pto: object[];
+let ptoRefusal = "";
 
 beforeEach(() => {
   localStorage.clear();
@@ -39,6 +40,7 @@ beforeEach(() => {
     shift("e1", "p_elena", "Elena", "primary", "2026-12-23T09:00", "2026-12-24T09:00", "m1"),
   ];
   pto = [];
+  ptoRefusal = "";
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -50,6 +52,7 @@ beforeEach(() => {
     if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25, national_days: 10 });
     if (url === "/api/calendar/people" && method === "GET") return answer(people);
     if (url === "/api/calendar/pto" && method === "GET") return answer(pto);
+    if (url === "/api/calendar/pto" && method === "POST" && ptoRefusal) return { ok: false, status: 422, json: async () => ({ detail: { code: "pto_overlap", message: ptoRefusal } }), text: async () => "" } as Response;
     if (url.startsWith("/api/calendar/oncall") && method === "GET") return answer(rota);
     if (url.startsWith("/api/calendar/checklists")) return answer([]);
     if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });
@@ -167,9 +170,9 @@ describe("On call", () => {
     windows = [{ id: "f1", kind: "code_freeze", title: "Year end", notes: "", start_date: "2026-12-21", end_date: "2027-01-03", applies_to: null, exceptions: null }];
     const user = await open();
     expect(await bar(/^Code freeze: Year end/)).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Add freeze or window" }));
     await user.click(screen.getByRole("button", { name: "Maintenance freeze" }));
-    const panel = within(await screen.findByRole("dialog", { name: /New maintenance freeze/ }));
+    const panel = within(await screen.findByRole("dialog", { name: /new maintenance freeze/ }));
     expect(panel.getByText(/No planned maintenance while this is on/)).toBeTruthy();
     expect(panel.getByLabelText("First day")).toBeTruthy();
     expect(panel.getByLabelText("Last day")).toBeTruthy();
@@ -177,9 +180,9 @@ describe("On call", () => {
 
   it("moves the end of a window along with its start", async () => {
     const user = await open();
-    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(await screen.findByRole("button", { name: "Add freeze or window" }));
     await user.click(screen.getByRole("button", { name: "Maintenance window" }));
-    const panel = within(await screen.findByRole("dialog", { name: /New/ }));
+    const panel = within(await screen.findByRole("dialog", { name: /new maintenance window/ }));
     typeDate(panel.getByLabelText("Starts"), "2026-12-10T10:00");
     typeDate(panel.getByLabelText("Ends"), "2026-12-10T12:30");
     typeDate(panel.getByLabelText("Starts"), "2026-12-11T09:00");
@@ -199,6 +202,16 @@ describe("People and PTO", () => {
     expect(screen.getByText("You are on call.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Add days off" }));
     await waitFor(() => expect(posted("/api/calendar/pto")).toEqual({ kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }));
+  });
+
+  it("shows the server's refusal when days off overlap existing ones (R2)", async () => {
+    ptoRefusal = "You already have days off on Thu 24 and Fri 25 Dec.";
+    const user = await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    typeDate(screen.getByLabelText("From"), "2026-12-24");
+    typeDate(screen.getByLabelText("To"), "2026-12-25");
+    await user.click(screen.getByRole("button", { name: "Add days off" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("You already have days off on Thu 24 and Fri 25 Dec.");
   });
 
   it("moves the month picker with the year and follows a picked date", async () => {

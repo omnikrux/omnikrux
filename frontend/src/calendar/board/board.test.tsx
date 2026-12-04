@@ -86,10 +86,22 @@ describe("Board", () => {
     await userEvent.selectOptions(within(panel).getByLabelText("When"), "hour_before");
     await userEvent.click(within(panel).getByRole("checkbox", { name: "Slack" }));
     await userEvent.click(within(panel).getByRole("button", { name: "Save task" }));
-    await waitFor(() => expect(calls.some(c => c.url.startsWith("/api/calendar/reminders"))).toBe(true));
-    expect(calls.find(c => c.url.startsWith("/api/calendar/reminders"))?.body).toEqual({
+    await waitFor(() => expect(calls.some(c => c.url === "/api/calendar/reminders")).toBe(true));
+    expect(calls.find(c => c.url === "/api/calendar/reminders/check")?.body).toMatchObject({ due_date: addDays(today, 3) }); // checked before the task is created (R1)
+    expect(calls.find(c => c.url === "/api/calendar/reminders")?.body).toEqual({
       target_kind: "task", target_key: "t9", reminder: { when: "hour_before", time: "09:00", at: null, channels: ["ch_default", "ch_slack"] },
     });
+  });
+
+  it("keeps relative reminders off until a due date is set (R1)", async () => {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "New task" }));
+    const panel = await screen.findByRole("dialog", { name: "New task" });
+    const dueBox = within(panel).getByLabelText("Due date");
+    fireEvent.change(dueBox, { target: { value: "" } });
+    fireEvent.blur(dueBox);
+    expect(await within(panel).findByText("Pick a due date first.")).toBeTruthy();
+    expect((within(panel).getByRole("option", { name: /hour before/i }) as HTMLOptionElement).disabled).toBe(true);
   });
 
   it("starts a new task due today with no reminder", async () => {
@@ -189,11 +201,10 @@ describe("Workflow editing", () => {
     await userEvent.selectOptions(ask.getByLabelText(/Its 1 task goes to/), "doing");
     await userEvent.click(ask.getByRole("button", { name: "Remove column" }));
     await userEvent.click(screen.getByRole("button", { name: "+ Add column" }));
-    const fresh = screen.getByLabelText("Name of column 4");
+    // The new column goes in before Done (column 3), and Done stays last (R11).
+    const fresh = screen.getByLabelText("Name of column 3");
     await userEvent.type(fresh, "Review");
-    // Review sits last, so move it before Done with the keyboard.
-    screen.getByRole("button", { name: /Move Review/ }).focus();
-    await userEvent.keyboard("{ArrowLeft}");
+    expect((screen.getByLabelText("Name of column 4") as HTMLInputElement).value).toBe("Done");
     await userEvent.click(screen.getByRole("button", { name: "Save workflow" }));
     await waitFor(() => expect(saved()).toEqual({
       columns: [{ key: "todo", name: "To do" }, { key: "doing", name: "In progress" }, { key: null, name: "Review" }, { key: "done", name: "Done" }],

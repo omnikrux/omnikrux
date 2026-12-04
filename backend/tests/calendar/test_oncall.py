@@ -268,3 +268,41 @@ async def test_national_day_is_a_pto_kind(cal):
     body = {"kind": "national", "start_date": "2026-12-01", "end_date": "2026-12-01", "note": ""}
     made = await cal.client.post(f"{API}/pto", json=body)
     assert made.status_code == 200 and made.json()["kind"] == "national" and me
+
+
+async def test_overlapping_days_off_are_refused_and_named(cal):
+    await person(cal, "Me", is_me=True)
+
+    def body(kind, start, end):
+        return {"kind": kind, "start_date": start, "end_date": end, "note": ""}
+
+    first = (
+        await cal.client.post(f"{API}/pto", json=body("vacation", "2026-12-07", "2026-12-11"))
+    ).json()
+    clash = await cal.client.post(f"{API}/pto", json=body("national", "2026-12-10", "2026-12-14"))
+    assert clash.status_code == 422 and clash.json()["detail"]["code"] == "pto_overlap"
+    assert "Thu 10 and Fri 11 Dec" in clash.json()["detail"]["message"]
+    # touching days are fine, and a row may be edited inside its own span
+    assert (
+        await cal.client.post(f"{API}/pto", json=body("national", "2026-12-12", "2026-12-14"))
+    ).status_code == 200
+    assert (
+        await cal.client.put(
+            f"{API}/pto/{first['id']}", json=body("sick", "2026-12-08", "2026-12-11")
+        )
+    ).status_code == 200
+    stretched = await cal.client.put(
+        f"{API}/pto/{first['id']}", json=body("sick", "2026-12-08", "2026-12-12")
+    )
+    assert stretched.status_code == 422 and "Sat 12 Dec" in stretched.json()["detail"]["message"]
+    assert len((await cal.client.get(f"{API}/pto")).json()) == 2
+
+
+def test_day_names_name_each_month_and_keep_gaps() -> None:
+    from datetime import date
+
+    from omnikrux.calendar.oncall import day_names
+
+    assert day_names([date(2026, 12, 10), date(2026, 12, 11)]) == "Thu 10 and Fri 11 Dec"
+    assert day_names([date(2026, 11, 30), date(2026, 12, 1)]) == "Mon 30 Nov and Tue 1 Dec"
+    assert day_names([date(2026, 12, d) for d in range(7, 12)]) == "Mon 7 Dec to Fri 11 Dec"

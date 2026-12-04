@@ -21,7 +21,7 @@ interface Props {
   now: Date;
   zone: string;
   onBack(): void;
-  onChanged(): void;
+  onChanged(what: "people" | "pto" | "oncall-settings"): void; // only that list is refetched (R20)
 }
 
 const EMPTY: PersonIn = { name: "", email: "", phone: "", pager: "", role: "", is_me: false };
@@ -51,9 +51,9 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
     if (!form) return;
     const body = { ...form.body, name: form.body.name.trim(), email: form.body.email.trim(), phone: form.body.phone.trim(), pager: form.body.pager.trim(), role: form.body.role.trim() };
     if (!body.name) return setPError("Type the person's name.");
-    try { await (form.id ? updatePerson(form.id, body) : addPerson(body)); setForm(null); onChanged(); } catch (err) { setPError(failure(err)); }
+    try { await (form.id ? updatePerson(form.id, body) : addPerson(body)); setForm(null); onChanged("people"); } catch (err) { setPError(failure(err)); }
   };
-  const dropP = async (p: PersonOut) => { try { await removePerson(p.id); setRemoving(null); setForm(null); onChanged(); } catch (err) { setPError(failure(err)); } };
+  const dropP = async (p: PersonOut) => { try { await removePerson(p.id); setRemoving(null); setForm(null); onChanged("people"); } catch (err) { setPError(failure(err)); } };
   const editing = form?.id ? people.find(p => p.id === form.id) : undefined;
   const busy = editing ? comingUp(editing.id) : 0;
 
@@ -84,9 +84,9 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
     if (!me) return setOError("Mark yourself as Me in the people list first.");
     if (!range) return setOError("Pick the first and the last day off.");
     const body = { kind, start_date: from, end_date: to, note: note.trim() };
-    try { await (ptoId ? updatePto(ptoId, body) : addPto(body)); resetO(); onChanged(); } catch (err) { setOError(failure(err)); }
+    try { await (ptoId ? updatePto(ptoId, body) : addPto(body)); resetO(); onChanged("pto"); } catch (err) { setOError(failure(err)); }
   };
-  const dropO = async (p: PtoOut) => { try { await removePto(p.id); setDropping(null); if (ptoId === p.id) resetO(); onChanged(); } catch (err) { setOError(failure(err)); } };
+  const dropO = async (p: PtoOut) => { try { await removePto(p.id); setDropping(null); if (ptoId === p.id) resetO(); onChanged("pto"); } catch (err) { setOError(failure(err)); } };
 
   // Balance
   const b = balance(mine, year, allowed, today);
@@ -96,14 +96,14 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const saveAllowance = async (field: "pto_days" | "national_days", v: number) => {
     if (!settings) return;
     await putOncallSettings({ ...settings, pto_days: allowed, national_days: nationalAllowed, [field]: v });
-    onChanged();
+    onChanged("oncall-settings");
   };
   const allowanceBox = (field: "pto_days" | "national_days", label: string, value: number) => stepping === field
     ? <div style={{ gridColumn: "1 / -1" }}><small>{label}</small><Stepper label={label} value={value} onSave={v => saveAllowance(field, v)} onClose={() => { back.current = field; setStepping(null); }} /></div>
     : <div><small>{label}</small><b>{value}<button type="button" ref={el => { if (el && back.current === field) { back.current = null; el.focus(); } }} className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Change ${label.toLowerCase()}`} title={`Change ${label.toLowerCase()}`} onClick={() => setStepping(field)}>{PEN}</button></b></div>;
   const taken = (k: PtoKind) => { const n = balance(mine, year, 0, today, k).taken; return `${n} ${n === 1 ? "day" : "days"}`; };
   const yearRows = mine.filter(p => p.start_date <= `${year}-12-31` && p.end_date >= `${year}-01-01`);
-  const next = mine.find(p => p.end_date >= today);
+  const next = yearRows.find(p => p.end_date >= today); // none when the shown year has no coming days off (R18)
   const nextClashes = next && me ? ptoClashes(rota, [next], me.id, zone) : [];
 
   return (

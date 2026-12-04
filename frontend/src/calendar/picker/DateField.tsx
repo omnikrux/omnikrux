@@ -131,9 +131,9 @@ export function DateField({ id, mode, value, onChange, zone, disabled, partner, 
           id={id} ref={input} className={styles.text} role="combobox" aria-haspopup="dialog" aria-expanded={open} aria-controls={`${uid}-pop`}
           aria-invalid={invalid || bad || undefined} aria-describedby={[describedBy, bad ? `${uid}-bad` : ""].filter(Boolean).join(" ") || undefined}
           autoComplete="off" disabled={disabled} value={shown} placeholder={mode === "time" ? "9:00" : mode === "date" ? `${eg}, tomorrow` : `${eg} 09:00, tomorrow 9, +2h`}
-          onChange={e => { setText(e.target.value); setBad(false); }} onBlur={commitText} onKeyDown={typed}
+          onChange={e => { setText(e.target.value); setBad(false); }} onFocus={e => e.currentTarget.select()} onBlur={commitText} onKeyDown={typed}
         />
-        <button type="button" className={styles.toggle} disabled={disabled} aria-label={`Choose ${mode === "time" ? "time" : mode === "date" ? "date" : "date and time"}`} aria-expanded={open}
+        <button type="button" data-keep className={styles.toggle} disabled={disabled} aria-label={`Choose ${mode === "time" ? "time" : mode === "date" ? "date" : "date and time"}`} aria-expanded={open}
           onClick={() => (open ? close(true) : openPicker())}>
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M2 6.5h12M5.5 1.8v2.6M10.5 1.8v2.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
         </button>
@@ -146,9 +146,9 @@ export function DateField({ id, mode, value, onChange, zone, disabled, partner, 
           {mode !== "time" && (
             <div className={styles.cal}>
               <div className={styles.calHead}>
-                <button type="button" className={styles.nav} aria-label="Previous month" onClick={() => setFocusDay(wall(first.getUTCFullYear(), first.getUTCMonth(), 1))}>‹</button>
+                <button type="button" data-keep className={styles.nav} aria-label="Previous month" onClick={() => setFocusDay(wall(first.getUTCFullYear(), first.getUTCMonth(), 1))}>‹</button>
                 <b id={`${uid}-month`} aria-live="polite">{monthLabel}</b>
-                <button type="button" className={styles.nav} aria-label="Next month" onClick={() => setFocusDay(wall(first.getUTCFullYear(), first.getUTCMonth() + 2, 1))}>›</button>
+                <button type="button" data-keep className={styles.nav} aria-label="Next month" onClick={() => setFocusDay(wall(first.getUTCFullYear(), first.getUTCMonth() + 2, 1))}>›</button>
               </div>
               <div role="grid" aria-labelledby={`${uid}-month`} ref={grid} onKeyDown={gridKey}>
                 <div role="row" className={styles.week}>{[1, 2, 3, 4, 5, 6, 0].map(n => <span key={n} role="columnheader" aria-label={DAY_NAMES[n]}>{DAY_NAMES[n].slice(0, 2)}</span>)}</div>
@@ -195,7 +195,7 @@ export function DateField({ id, mode, value, onChange, zone, disabled, partner, 
               </div>
             </div>
           )}
-          <div className={styles.foot}><button type="button" className={styles.done} onClick={() => close(true)}>Done</button></div>
+          <div className={styles.foot}><button type="button" data-keep className={styles.done} onClick={() => close(true)}>Done</button></div>
           <span className={styles.sr} role="status" aria-live="polite">{live}</span>
         </div>
       )}

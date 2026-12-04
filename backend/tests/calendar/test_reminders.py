@@ -295,3 +295,14 @@ async def test_two_identical_reminder_puts_both_answer_200(cal):
         remind(cal, "task", t["id"], body), remind(cal, "task", t["id"], body)
     )
     assert [a.status_code for a in answers] == [200, 200]
+
+
+async def test_reminder_check_refuses_before_a_task_exists(cal):
+    check = lambda body: cal.client.post("/api/calendar/reminders/check", json=body)
+    nodate = await check({"reminder": {"when": "hour_before"}})
+    assert nodate.status_code == 422 and nodate.json()["detail"]["code"] == "needs_due_date"
+    past = await check({"reminder": {"when": "hour_before"}, "due_date": "2026-12-01"})
+    assert past.json()["detail"]["code"] == "in_the_past"
+    assert (
+        await check({"reminder": {"when": "day_before"}, "due_date": "2026-12-20"})
+    ).status_code == 204

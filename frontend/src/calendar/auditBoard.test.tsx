@@ -134,9 +134,9 @@ describe("Freeze panel", () => {
     app();
     await userEvent.click(await screen.findByRole("tab", { name: "On call" }));
     await screen.findAllByText("Ana");
-    await userEvent.click(screen.getByRole("button", { name: "Add" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add freeze or window" }));
     await userEvent.click(screen.getByRole("button", { name: "Code freeze" }));
-    const panel = within(await screen.findByRole("dialog", { name: /New code freeze/ }));
+    const panel = within(await screen.findByRole("dialog", { name: /new code freeze/ }));
     await waitFor(() => expect(panel.getByText(/On call at the start: Ana/)).toBeTruthy());
     const first = panel.getByLabelText("First day");
     fireEvent.change(first, { target: { value: addDays(today, 90) } });

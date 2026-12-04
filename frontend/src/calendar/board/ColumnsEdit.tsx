@@ -35,7 +35,7 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
     return next;
   });
   const rename = (id: string, name: string) => setDraft(d => d.map(c => (c.id === id ? { ...c, name } : c)));
-  const add = () => { const id = `new-${++counter}`; setDraft(d => [...d, { id, key: null, name: "" }]); focus(id, "name"); };
+  const add = () => { const id = `new-${++counter}`; setDraft(d => [...d.slice(0, -1), { id, key: null, name: "" }, ...d.slice(-1)]); focus(id, "name"); }; // a new column goes before Done, which keeps the done role
   const remove = (c: Draft) => {
     if (draft.length < 2) return;
     // Only a column that exists can hold tasks. The last one may hold older done tasks the board does not show, so it always asks.
