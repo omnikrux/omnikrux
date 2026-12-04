@@ -10,6 +10,7 @@ import aiohttp
 import httpx
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -159,6 +160,7 @@ def create_app(
     app = FastAPI(title="OmniKrux hub", lifespan=lifespan)
     app.add_exception_handler(RequestValidationError, validation_error)
     app.state.settings = settings
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
     app.add_middleware(CrossOriginWriteGuard)
     app.add_middleware(
         PublicTrustedHost,

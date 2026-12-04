@@ -42,6 +42,10 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+# The apps that read clusters; the others never get a cluster's credentials (nor its uses and forget).
+CLUSTER_APPS = ("kubernetes", "monitoring")
+
+
 class Heartbeat(BaseModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")
     title: str = Field(min_length=1, max_length=60)
@@ -311,8 +315,12 @@ class AppDirectory:
                 return 204, None
             return response.status, await response.json(content_type=None)
 
+    def cluster_apps(self) -> list[RegisteredApp]:
+        return [app for app in self.reachable() if app.id in CLUSTER_APPS]
+
     async def call_all(self, method: str, path: str, *, body: Any = None) -> None:
-        """Tell every app something; one that can't be reached is logged and skipped."""
+        """Tell every app that gets cluster credentials something; one that can't be reached is
+        logged and skipped."""
 
         async def one(app: RegisteredApp) -> None:
             try:
@@ -320,7 +328,7 @@ class AppDirectory:
             except Exception as exc:  # noqa: BLE001 (the app catches up when it is back)
                 log.info("%s didn't take %s (%s)", app.title, path, type(exc).__name__)
 
-        await asyncio.gather(*(one(app) for app in self.reachable()))
+        await asyncio.gather(*(one(app) for app in self.cluster_apps()))
 
 
 class RemoteApps:

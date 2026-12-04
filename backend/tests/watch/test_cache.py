@@ -560,3 +560,30 @@ async def test_max_rows_keeps_the_newest_and_says_so():
     assert set(cache.rows) == {"u2", "u3", "u4"}
     assert cache._status_message()["capped"] == 3
     await cache.stop()
+
+
+async def test_unreachable_cluster_logs_one_line_per_change_without_traceback(caplog):
+    import aiohttp
+
+    err = OSError("Name does not resolve")
+    src = FakeSource(lists=[([p("a")], "1")], factory_errors=[err, err, err])
+    cache = WatchCache("cl", src.factory, backoff=(0,), label=lambda: _name("kbm-qa"))
+    with caplog.at_level(logging.INFO, logger="omnikrux.watch.cache"):
+        q = cache.subscribe()
+        await cache.start()
+        while (await asyncio.wait_for(q.get(), 2))["type"] != "snapshot":
+            pass
+        await cache.stop()
+    down = [r for r in caplog.records if "unreachable" in r.getMessage()]
+    assert len(down) == 1 and "kbm-qa" in down[0].getMessage() and down[0].exc_info is None
+    assert any("reachable again" in r.getMessage() for r in caplog.records)
+    assert isinstance(err, aiohttp.ClientError | OSError)
+
+
+async def _name(n):
+    return n
+
+
+def test_default_backoff_grows_and_is_capped():
+    steps = WatchCache("cl", FakeSource().factory)._backoff
+    assert list(steps) == sorted(steps) and steps[-1] <= 300 and steps[1] == 2 * steps[0]

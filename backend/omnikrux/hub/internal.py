@@ -22,7 +22,7 @@ from omnikrux.audit.store import (
 from omnikrux.clusters.registry import info_json
 from omnikrux.hub import HUB_VERSION
 from omnikrux.hub.address import public_address
-from omnikrux.hub.apps import AppDirectory, Heartbeat, HeartbeatRefused
+from omnikrux.hub.apps import CLUSTER_APPS, AppDirectory, Heartbeat, HeartbeatRefused
 from omnikrux.joinkey import caller
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable
@@ -32,8 +32,6 @@ router = APIRouter(prefix="/internal", include_in_schema=False)
 
 AppId = str  # checked by pattern where it is taken
 _APP_ID = r"^[a-z][a-z0-9-]{0,31}$"
-# The apps that read clusters; the others never get a cluster's credentials.
-CLUSTER_APPS = ("kubernetes", "monitoring")
 
 
 def not_yours(message: str) -> HTTPException:

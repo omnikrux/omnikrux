@@ -613,10 +613,10 @@ it("scope token tooltips follow the active split pane", async () => {
 it("a card never shows counts before its cluster is ready", async () => {
   show(); const card = await screen.findByRole("button", { name: /prod-east/ });
   act(() => FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [pod] }));
-  await waitFor(() => expect(within(card).getByText("Connecting…")).toBeTruthy());
+  await waitFor(() => expect(within(card).getByText("Not checked yet")).toBeTruthy());
   expect(card.textContent).not.toContain("1 pods");
   act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "syncing", message: null }));
-  expect(within(card).getByText("Connecting…")).toBeTruthy();
+  await waitFor(() => expect(within(card).getByText("Connecting…")).toBeTruthy());
 });
 it("a cluster that can't be reached says so", async () => {
   show(); await screen.findByRole("button", { name: /prod-east/ });

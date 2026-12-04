@@ -219,3 +219,35 @@ async def test_slow_cluster_does_not_hold_the_answer(client, monkeypatch):
     got = (await http.get("/api/metrics/pods")).json()["clusters"][cluster_id]
     assert got["state"] == "unavailable" and got["items"] == {}
     assert "next refresh" in got["message"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    ['pods "x" not found', 'nodes "x" not found', 'podmetrics.metrics.k8s.io "x" not found'],
+)
+def test_named_not_found_means_no_data_yet(message):
+    import json
+
+    from kubernetes_asyncio.client.exceptions import ApiException
+
+    from omnikrux.metrics.client import failure_of
+
+    exc = ApiException(status=404)
+    exc.body = json.dumps({"reason": "NotFound", "message": message})
+    assert failure_of(exc, "x")[1].startswith("No metrics yet")
+    exc.body = json.dumps(
+        {"reason": "NotFound", "message": "the server could not find the requested resource"}
+    )
+    assert "isn't installed" in failure_of(exc, "x")[1]
+    exc.body = "404 page not found"
+    assert "isn't installed" in failure_of(exc, "x")[1]
+
+
+async def test_terminated_pod_says_it_is_not_running(client, fake_api):
+    http, cluster_id, _ = client
+    fake_api.pods[("demo", "web-1")] = {
+        **fake_api.pods[("demo", "web-1")],
+        "status": {"phase": "Failed"},
+    }
+    body = (await http.get(f"/api/clusters/{cluster_id}/pods/demo/web-1/metrics")).json()
+    assert body["message"] == "No metrics: the pod isn't running."

@@ -202,9 +202,9 @@ describe("cluster band copy", () => {
     expect(screen.getByTestId("band-summary").textContent).toBe("No pods match. Clear a filter to see more.");
     expect(screen.queryByText(/5 pods/)).toBeNull();
   });
-  it.each([["syncing"], ["unknown"]])("%s shows Connecting…", (state) => {
+  it.each([["syncing", "Connecting…"], ["unknown", "Not checked yet"]])("%s shows %s", (state, words) => {
     render(<ClusterBand t={terr({ state })} kind={PODS} onRetry={() => {}} />);
-    expect(screen.getByText("Connecting…")).toBeTruthy();
+    expect(screen.getByText(words)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
   it("syncing after an error keeps the reason and the Retry button", () => {

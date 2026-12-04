@@ -23,6 +23,7 @@ NOT_ANSWERING = (
     "Check its pod in kube-system."
 )
 NO_DATA_YET = "No metrics yet: metrics-server hasn't measured {name}. Check again in a minute."
+NOT_RUNNING = "No metrics: the pod isn't running."
 UNKNOWN_CLUSTER = "Couldn't read metrics: that cluster isn't registered any more."
 
 
@@ -125,13 +126,17 @@ async def fetch_node_sizes(api: ApiClient, *, timeout: float) -> dict[str, NodeS
 
 
 def _names_missing_metrics(exc: ApiException) -> bool:
-    """A 404 that says one object has no metrics (`podmetrics.metrics.k8s.io "x" not found`), as
-    opposed to the whole API not being served."""
+    """A 404 that names one object (`pods "x" not found`, `nodes "x" not found`, the old
+    `podmetrics.metrics.k8s.io "x" not found`), as opposed to the whole API not being served."""
     try:
-        message = json.loads(exc.body or "").get("message", "")
+        body = json.loads(exc.body or "")
+        message = body.get("message", "")
+        named = (body.get("details") or {}).get("name")
     except (ValueError, AttributeError):
         return False
-    return isinstance(message, str) and 'metrics.metrics.k8s.io "' in message
+    return bool(named) or (
+        isinstance(message, str) and bool(re.search(r'"[^"]+" not found', message))
+    )
 
 
 def failure_of(exc: Exception, name: str = "it") -> tuple[State, str]:

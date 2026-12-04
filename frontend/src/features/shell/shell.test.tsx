@@ -172,12 +172,19 @@ it("the empty dock keeps the Kubernetes hint outside Monitoring", async () => {
   expect(await screen.findByText("Open logs (l) or a shell (s) from a pod")).toBeTruthy();
   expect(screen.queryByText("Press ? to see all keys.")).toBeNull();
 });
-it("Monitoring shows its own dock hint", async () => {
-  renderShell();
-  fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
-  await screen.findByRole("heading", { name: "Monitoring" });
-  expect(screen.getByText("Press ? to see all keys.")).toBeTruthy();
-  expect(screen.queryByText("Open logs (l) or a shell (s) from a pod")).toBeNull();
+it("the dock is hidden outside Kubernetes and back, with its stream, in Kubernetes", async () => {
+  await renderPods();
+  fireEvent.keyDown(startAtFirstPod(), { key: "l" });
+  await logTab(pods[0].name);
+  const slot = () => screen.getByTestId("dock-slot");
+  expect(slot().style.display).toBe("contents");
+  for (const key of ["2", "3", "4"]) {
+    fireEvent.keyDown(document.body, { key, code: `Digit${key}`, altKey: true });
+    await waitFor(() => expect(slot().style.display).toBe("none"));
+  }
+  fireEvent.keyDown(document.body, { key: "1", code: "Digit1", altKey: true });
+  await waitFor(() => expect(slot().style.display).toBe("contents"));
+  expect(await logTab(pods[0].name)).toBeTruthy();
 });
 it("Monitoring's tab keys work while a search box has the keyboard", async () => {
   renderShell();
@@ -1229,24 +1236,6 @@ it("a Home tab's pane has no keyboard zone outline", async () => {
   expect(zonePane().hasAttribute("data-keyboard-zone")).toBe(false);
 });
 
-it("the logs bar shows outside kubernetes too", async () => {
-  await renderPods();
-  const first = startAtFirstPod();
-  fireEvent.keyDown(first, { key: "l" });
-  await logTab(pods[0].name);
-  expect(screen.getByRole("navigation", { name: "Keyboard shortcuts: table" })).toBeTruthy();
-  fireEvent.keyDown(first, { key: "8", code: "Digit8", altKey: true });
-  await screen.findByRole("heading", { name: "Audit log" });
-  expect(screen.queryByRole("navigation", { name: /^Keyboard shortcuts/ })).toBeNull();
-  const main = screen.getByRole("main");
-  main.focus();
-  expect(document.activeElement).toBe(main);
-  fireEvent.keyDown(main, { key: "ArrowDown", altKey: true });
-  const strip = await screen.findByRole("navigation", { name: "Keyboard shortcuts: logs" });
-  expect(strip.textContent).toContain("back to the table");
-  expect(screen.queryByRole("navigation", { name: "Keyboard shortcuts: table" })).toBeNull();
-});
-
 it("no element carries the outline while a dialog or the ? sheet is open", async () => {
   const { serve } = serveDeletes();
   await renderPods(undefined, false, serve);
@@ -1473,4 +1462,21 @@ it("R9: after the command palette closes, focus is back on the row, not the filt
   expect(document.activeElement).not.toBe(filter);
   fireEvent.keyDown(document.activeElement!, { key: "?" });
   expect(filter.value).toBe("");
+});
+
+it("a Settings tab named in the address wins over the remembered one, from any app, and the address stays", async () => {
+  hubFixture.current = { ...bothRunning(), apps: [...bothRunning().apps, hubApp("calendar"), hubApp("calendar", { id: "email", title: "Email" } as never)] };
+  try {
+    history.replaceState(null, "", "/#/settings/calendar");
+    renderShell();
+    await screen.findByRole("tab", { name: "Calendar", selected: true });
+    fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
+    await screen.findByRole("heading", { name: "Audit log" });
+    expect(location.hash).toBe("#/audit");
+    history.pushState(null, "", "/#/settings/email");
+    window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(await screen.findByRole("tab", { name: "Email", selected: true })).toBeTruthy();
+    expect(location.hash).toBe("#/settings/email");
+  } finally { hubFixture.current = bothRunning(); }
 });

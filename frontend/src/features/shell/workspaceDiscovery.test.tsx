@@ -444,6 +444,7 @@ it.each(["watch", "Settings"] as const)("closes matching dock sockets and forwar
   }
   await waitFor(() => expect(removed).toBe(true));
   await frame(() => {});
+  if (source === "Settings") fireEvent.click(screen.getByRole("button", { name: "Kubernetes" })); // the dock shows in Kubernetes only
   expect.soft(eastLog.closedByClient).toBe(true);
   expect.soft(eastShell.closedByClient).toBe(true);
   expect(westLog.closedByClient).toBe(false);

@@ -164,7 +164,7 @@ describe("Console wiring", () => {
     vi.stubGlobal("fetch", routes(() => [cluster]));
     renderConsole();
     const token = await screen.findByTestId("scope-token");
-    expect(token.textContent).toBe("KINDkind-omnikrux-dev1 failing");
+    expect(token.textContent).toBe("KINDkind-omnikrux-dev1 failing pods");
     expect(within(screen.getByRole("tablist", { name: "Kinds" })).getByRole("tab", { selected: true }).textContent).toBe("Pods3");
     expect(screen.getByRole("button", { name: "Failing 1" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Pending 1" })).toBeTruthy();

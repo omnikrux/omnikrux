@@ -481,7 +481,7 @@ class FakeKubeApi:
                 )
             node = self.node_metrics.get(parts[1])
             if node is None:
-                return not_found(f'nodemetrics.metrics.k8s.io "{parts[1]}" not found')
+                return not_found(f'nodes "{parts[1]}" not found')
             return web.json_response(_metric_item("NodeMetrics", "", parts[1], node))
         ns = None
         if parts[0] == "namespaces" and len(parts) >= 3:
@@ -493,7 +493,7 @@ class FakeKubeApi:
             return web.json_response(_metric_list("PodMetricsList", items))
         pod = self.pod_metrics.get((ns or "", parts[1]))
         if pod is None:
-            return not_found(f'podmetrics.metrics.k8s.io "{parts[1]}" not found')
+            return not_found(f'pods "{parts[1]}" not found')
         return web.json_response(_metric_item("PodMetrics", ns or "", parts[1], pod))
 
     # --- discovery and generic reads ----------------------------------------------------

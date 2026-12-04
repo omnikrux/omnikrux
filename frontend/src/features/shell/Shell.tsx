@@ -84,8 +84,6 @@ const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar"]);
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
 const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: m.AuditView })));
 const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ default: m.SettingsView })));
-/** Monitoring's empty-dock words (a literal here: no Monitoring module joins the initial graph). */
-export const MONITORING_DOCK_HINT = "Press ? to see all keys.";
 /** In Monitoring, Ctrl K and the top bar's box go to its Find (MonitoringApp listens; the same literal there). */
 const findInMonitoring = () => window.dispatchEvent(new Event("omnikrux:monitoring-find"));
 const MONITORING_FIND_BOX = { hint: "projects, dashboards, sources…", label: "Find in Monitoring", prompt: "/", keys: "/ Control+K" };
@@ -379,9 +377,9 @@ export function Shell() {
             )}
           </main>
           {/* A shell is in the dock: the dock keeps its outline, the bar says how to leave the terminal. */}
-          {/* shortcut: one dock shared by all tabs, hidden on Home; key its sessions by tab id if users ask. Kept mounted (its sessions stay connected) but out of sight on a Kubernetes Home tab, which has no row to follow. */}
-          <div style={{ display: kube && active.view.page === "home" ? "none" : "contents" }} data-testid="dock-slot">
-            <Dock ref={dockRef} dock={dock} zoneActive={zone === "logs" || zone === "shell"} emptyHint={kube ? undefined : MONITORING_DOCK_HINT} onFocusWorkspace={focusWorkspaceFromDock} />
+          {/* shortcut: one dock shared by all tabs, hidden on Home; key its sessions by tab id if users ask. Kept mounted (its sessions stay connected) but out of sight on a Kubernetes Home tab, which has no row to follow, and in every other app (X30: the dock belongs to Kubernetes). */}
+          <div style={{ display: kube && active.view.page !== "home" ? "contents" : "none" }} data-testid="dock-slot">
+            <Dock ref={dockRef} dock={dock} zoneActive={zone === "logs" || zone === "shell"} onFocusWorkspace={focusWorkspaceFromDock} />
           </div>
           {(kind || zone === "logs" || zone === "shell") && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
           </div>
