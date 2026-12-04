@@ -15,8 +15,10 @@ export function FolderDialog({ job, onClose, done }: { job: FolderJob; onClose()
   const [name, setName] = useState(job.kind === "rename" ? job.folder.name : "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState(false);
   const trimmed = name.trim();
-  const problem = nameProblem(trimmed);
+  // a name typed and cleared again says why Create is off
+  const problem = nameProblem(trimmed) ?? (touched && !trimmed ? "Give the folder a name." : null);
   const unchanged = job.kind === "rename" && trimmed === job.folder.name;
   const submit = async () => {
     if (busy) return;
@@ -52,7 +54,7 @@ export function FolderDialog({ job, onClose, done }: { job: FolderJob; onClose()
       <form className={s.form} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <h2 className={s.dialogTitle}>{job.kind === "new" ? "New folder" : "Rename folder"}</h2>
         <label className={s.field}>Folder name
-          <input data-first value={name} onFocus={(e) => { if (job.kind === "rename") e.currentTarget.select(); }} onChange={(e) => { setName(e.target.value); setError(null); }} aria-invalid={error || problem ? true : undefined} aria-describedby="folder-name-error" />
+          <input data-first value={name} onFocus={(e) => { if (job.kind === "rename") e.currentTarget.select(); }} onChange={(e) => { setName(e.target.value); setTouched(true); setError(null); }} aria-invalid={error || problem ? true : undefined} aria-describedby="folder-name-error" />
         </label>
         <p id="folder-name-error" className={s.error} role="alert" style={{ minHeight: "1.45em" }}>{problem ?? error}</p>
         <div className={s.actions}>

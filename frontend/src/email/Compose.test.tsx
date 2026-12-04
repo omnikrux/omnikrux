@@ -23,6 +23,32 @@ describe("Compose", () => {
     expect(screen.getByText("Inserted: VPN access, what we need")).toBeTruthy();
   });
 
+  it("Escape in the Templates list closes only the list", () => {
+    const { onDone } = open();
+    fireEvent.click(screen.getByRole("button", { name: "Templates" }));
+    expect(screen.getByRole("button", { name: /VPN access, what we need/ })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("button", { name: /VPN access, what we need/ }), { key: "Escape" });
+    expect(screen.queryByRole("button", { name: /VPN access, what we need/ })).toBeNull();
+    expect(screen.getByLabelText("Message")).toBeTruthy();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("a template after text starts on its own line", () => {
+    open();
+    const area = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    area.focus(); area.setSelectionRange(5, 5);
+    fireEvent.click(screen.getByRole("button", { name: "Templates" }));
+    fireEvent.click(screen.getByRole("button", { name: /VPN access, what we need/ }));
+    expect(area.value.startsWith("Hello"+String.fromCharCode(10)+"Please send")).toBe(true);
+  });
+
+  it("closing a compose with text says it was saved to Drafts", async () => {
+    const { onDone } = open();
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hello again" } });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("Saved to Drafts"));
+  });
+
   it("/ and a template name offers it; Enter inserts it, Escape leaves the text as typed", () => {
     installFakeEmailApi();
     const onClose = vi.fn();
@@ -100,7 +126,7 @@ describe("Compose", () => {
     const onClose = vi.fn();
     const fake = installFakeEmailApi();
     const release = slowDrafts();
-    render(<Compose init={{ account_id: "acc_1", mode: "new" }} accounts={[account()]} templates={[]} onClose={onClose} onDone={() => {}} onSending={() => {}} />);
+    render(<Compose init={{ account_id: "acc_1", mode: "new" }} accounts={[account()]} templates={[]} onClose={onClose} onDone={onClose} onSending={() => {}} />);
     const area = screen.getByLabelText("Message");
     fireEvent.change(area, { target: { value: "one" } });
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });

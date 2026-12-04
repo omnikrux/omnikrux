@@ -46,14 +46,15 @@ export function ConversationList({ rows, accounts, selected, now, onSelect, onMo
           <ul className={s.rows}>
             {g.rows.map((c) => (
               <li key={keyOf(c)}>
-                <button type="button" data-row={keyOf(c)} tabIndex={keyOf(c) === stop ? 0 : -1} onFocus={() => setRoving(keyOf(c))} className={`${s.rowBtn} ${accountColour(accounts, c.account_id)}`} data-unread={c.unread || undefined} aria-current={selected === keyOf(c) ? "true" : undefined} disabled={c.sending} onClick={() => onSelect(c)}
+                <button type="button" data-row={keyOf(c)} tabIndex={keyOf(c) === stop ? 0 : -1} onFocus={() => setRoving(keyOf(c))} className={`${s.rowBtn} ${accountColour(accounts, c.account_id)}`} data-unread={c.unread || undefined} aria-current={selected === keyOf(c) ? "true" : undefined} disabled={c.sending || c.moving} onClick={() => onSelect(c)}
                   draggable={onDrag && !c.sending ? true : undefined} onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.subject); onDrag?.(c); }} onDragEnd={() => onDrag?.(null)}>
-                  <span className={s.avatar} aria-hidden="true">{initials(toColumn && c.to_name ? c.to_name : c.from_name || c.from_addr)}</span>
-                  <span className={s.from}>{c.unread && <span className={s.sr}>Unread, </span>}{toColumn && c.to_name ? `To ${c.to_name}` : c.from_name || c.from_addr}{c.count > 1 ? <span className={s.count2} aria-label={`${c.count} messages`}>{c.count}</span> : null}</span>
+                  <span className={s.avatar} aria-hidden="true">{initials(toColumn ? c.to_name || "?" : c.from_name || c.from_addr)}</span>
+                  <span className={s.from}>{c.unread && <span className={s.sr}>Unread, </span>}{toColumn ? (c.to_name ? `To ${c.to_name}` : "(no recipient)") : c.from_name || c.from_addr}{c.count > 1 ? <span className={s.count2} aria-label={`${c.count} messages`}>{c.count}</span> : null}</span>
                   <span className={s.time}>{clock(new Date(c.sent_at))}</span>
                   <span className={s.subject}>{c.subject || "(no subject)"}</span>
                   <span className={s.badges}>
                     {c.sending && <span className={s.badge} data-tone="neutral">Sending</span>}
+                    {c.moving && <span className={s.badge} data-tone="neutral">Moving</span>}
                     {c.wake_at && <span className={s.badge} data-tone="neutral">Back {whenText(new Date(c.wake_at))}</span>}
                     {c.back_from_snooze && <span className={s.badge} data-tone="neutral">Back from snooze</span>}
                     {c.flagged && <span className={s.badge} data-tone="warning">Flagged</span>}

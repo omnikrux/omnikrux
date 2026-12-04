@@ -11,6 +11,7 @@ export interface ComposeInit {
   account_id: string; mode: Draft["mode"]; reply_to?: string; to?: string; cc?: string; subject?: string; body?: string;
   draft_id?: string; replyName?: string; thread_id?: string; bcc?: string; files?: File[];
   note?: string;  // said above the text, for what a reopened draft cannot carry
+  kept?: string[];  // names of the attachments the reopened draft already holds
 }
 /** A mail on its way out, shown at once in its conversation and in Sent. */
 export interface OutgoingMail { account_id: string; thread_id?: string; to: string; subject: string; text: string }
@@ -24,8 +25,8 @@ const AUTOSAVE_FILES_MS = 30000;
 
 /** The writing box. The draft lives on the provider; every save replaces it. Send hands the sending
  * to `onSending` once the draft is saved, so the box closes while the provider sends. */
-export function Compose({ init, accounts, templates, onClose, onDone, onSending }: {
-  init: ComposeInit; accounts: MailAccount[]; templates: Template[]; onClose(): void; onDone(text: string): void;
+export function Compose({ init, accounts, templates, onClose, onDone, onSending, onSaved }: {
+  init: ComposeInit; accounts: MailAccount[]; templates: Template[]; onClose(): void; onDone(text: string): void; onSaved?(): void;
   onSending(work: Promise<string>, mail: OutgoingMail): void;
 }) {
   const [account, setAccount] = useState(init.account_id);
@@ -35,6 +36,8 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   const [subject, setSubject] = useState(init.subject ?? "");
   const [body, setBody] = useState(init.body ?? "");
   const [files, setFiles] = useState<File[]>(init.files ?? []);
+  const [kept, setKept] = useState<string[]>(init.kept ?? []);
+  const [noSubject, setNoSubject] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [inserted, setInserted] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,8 +56,8 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   const edits = useRef(0);
   const savedEdits = useRef(0);
   const [saveFailed, setSaveFailed] = useState(false);
-  const latest = useRef({ account, to, cc, bcc, subject, body, files });
-  latest.current = { account, to, cc, bcc, subject, body, files };
+  const latest = useRef({ account, to, cc, bcc, subject, body, files, kept });
+  latest.current = { account, to, cc, bcc, subject, body, files, kept };
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const address = accounts.find((a) => a.id === account)?.address ?? "";
 
@@ -63,8 +66,9 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
     const run = chain.current.catch(() => {}).then(async () => {
       const v = latest.current;
       const at = edits.current;
-      const out = await api.saveDraft({ ...v, account_id: v.account, mode: init.mode, reply_to: init.reply_to, draft_id: draft.current });
+      const out = await api.saveDraft({ ...v, keep: v.kept, account_id: v.account, mode: init.mode, reply_to: init.reply_to, draft_id: draft.current });
       draft.current = out.draft_id; savedEdits.current = at; setSaveFailed(false);
+      onSaved?.();
       setSaved(clock(new Date(out.saved_at)));
       return out.draft_id;
     });
@@ -86,14 +90,16 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
       try { while (edits.current !== savedEdits.current) await save(); }
       catch (e) { setSaveFailed(true); setError(`Draft not saved: ${words(e, "Something went wrong.")} Try again, or copy your text first.`); return; }
     }
-    onClose();
+    if (draft.current) onDone("Saved to Drafts"); else onClose();
   };
+  // an empty subject is asked about once, then it goes
+  const trySend = () => { if (busy) return; if (!latest.current.subject.trim()) setNoSubject(true); else send(); };
   // the box hands the mail over at once and the draft saves meanwhile; if that save fails, nothing
   // went out and `reopen` brings the box back with everything that was in it
   const send = () => {
     setBusy(true); setError(null);
     const v = latest.current;
-    const reopen: ComposeInit = { ...init, account_id: v.account, to: v.to, cc: v.cc, bcc: v.bcc, subject: v.subject, body: v.body, files: v.files, draft_id: draft.current };
+    const reopen: ComposeInit = { ...init, account_id: v.account, to: v.to, cc: v.cc, bcc: v.bcc, subject: v.subject, body: v.body, files: v.files, kept: v.kept, draft_id: draft.current };
     onSending(save().then(
       (id) => api.send(v.account, id, init.thread_id).then(
         (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),
@@ -107,6 +113,7 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
     window.clearTimeout(timer.current);
     await chain.current.catch(() => {});  // a running save would otherwise create the draft after the delete
     if (draft.current) await api.deleteDraft(account, draft.current).catch(() => {});
+    onSaved?.();
     onClose();
   };
   const askDiscard = () => {
@@ -116,9 +123,12 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   const insert = (t: Template, from?: number) => {
     const el = area.current;
     const at = el ? [from ?? el.selectionStart, el.selectionEnd] : [body.length, body.length];
-    const next = body.slice(0, at[0]) + t.body + body.slice(at[1]);
+    // a template never runs into the word before it
+    const lead = at[0] > 0 && !/\s$/.test(body.slice(0, at[0])) ? "\n" : "";
+    const next = body.slice(0, at[0]) + lead + t.body + body.slice(at[1]);
     setBody(next); setInserted(t.name); setPicker(false); touch();
-    window.setTimeout(() => { el?.focus(); el?.setSelectionRange(at[0] + t.body.length, at[0] + t.body.length); }, 0);
+    const end = at[0] + lead.length + t.body.length;
+    window.setTimeout(() => { el?.focus(); el?.setSelectionRange(end, end); }, 0);
   };
   // the "/" menu: what was typed after the slash, and the templates it matches
   const typed = caret === null ? null : SLASH.exec(body.slice(0, caret));
@@ -144,7 +154,7 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
   };
   const title = init.mode === "new" ? "New mail" : init.mode === "forward" ? "Forward" : init.mode === "reply_all" ? `Reply all to ${init.replyName ?? to}` : `Reply to ${init.replyName ?? to}`;
   return (
-    <Dialog label={title} onSubmit={() => { if (!busy) send(); }} onClose={() => void close()} wide>
+    <Dialog label={title} onSubmit={trySend} onClose={() => { if (picker) { setPicker(false); tplBtn.current?.focus(); } else void close(); }} wide>
       <h2 className={s.dialogTitle}>{title}{saveFailed ? <span className={s.dim} role="status"> Draft not saved</span> : saved && <span className={s.dim}> Draft saved {saved}</span>}</h2>
       <div className={s.form}>
         <label className={s.field}>From
@@ -173,8 +183,11 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
             </ul>
           )}
         </div>
-        {init.mode !== "new" && !init.draft_id && <p className={s.dim}>{init.mode === "forward" ? "The forwarded message" : "The quoted message"} and your signature are added when you send.</p>}
+        {!init.draft_id && <p className={s.dim}>{init.mode === "new" ? "Your signature is added when you send." : `${init.mode === "forward" ? "The forwarded message" : "The quoted message"} and your signature are added when you send.`}</p>}
         {inserted && <p className={s.dim} role="status">Inserted: {inserted}</p>}
+        {kept.length > 0 && <ul className={s.plain_list} aria-label="Saved attachments">{kept.map((n) => (
+          <li key={n}>{n} <button type="button" className={s.link} onClick={() => { setKept(kept.filter((k) => k !== n)); touch(); }} aria-label={`Remove ${n}`}>Remove</button></li>
+        ))}</ul>}
         {files.length > 0 && <ul className={s.plain_list}>{files.map((f, i) => (
           <li key={`${f.name}${i}`}>{f.name} <button type="button" className={s.link} onClick={() => { setFiles(files.filter((_, j) => j !== i)); touch(); }} aria-label={`Remove ${f.name}`}>Remove</button></li>
         ))}</ul>}
@@ -188,8 +201,9 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending 
         </div>
         <button type="button" className={s.ghost} disabled={busy} onClick={askDiscard}>Discard</button>
         <button type="button" ref={laterBtn} className={s.ghost} disabled={busy} onClick={() => setLater(true)}>Send later</button>
-        <button type="button" className={s.primary} disabled={busy} onClick={send}>{busy ? "Sending…" : "Send"}</button>
+        <button type="button" className={s.primary} disabled={busy} onClick={trySend}>{busy ? "Sending…" : "Send"}</button>
       </div>
+      {noSubject && <Confirm plain title="Send without a subject?" text="This mail has no subject. The people you send it to will see it as empty." action="Send anyway" onYes={() => { setNoSubject(false); send(); }} onNo={() => setNoSubject(false)} />}
       {asking && <Confirm title="Discard this draft?" text="The text you wrote and its saved draft are deleted. This cannot be undone." action="Discard draft" onYes={() => void discard()} onNo={() => setAsking(false)} />}
       {later && <WhenPicker kind="later" address={address} onCancel={() => { setLater(false); window.setTimeout(() => laterBtn.current?.focus(), 0); }} onPick={async (at) => {
         try { await api.schedule(account, await save(), at, localZone()); }

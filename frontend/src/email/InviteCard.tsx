@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { CalendarSaid, Invite } from "./api";
 import { words } from "./api";
-import { clock, whenText } from "./when";
+import { clock, localZone, whenText } from "./when";
 import s from "./EmailApp.module.css";
 
 type Answer = "accept" | "tentative" | "decline";
@@ -46,7 +46,7 @@ export function InviteCard({ invite, readOnly, onAnswer, onRemove }: { invite: I
     <section className={s.invite} aria-label="Invitation">
       <h3 className={s.inviteTitle}>{invite.title}</h3>
       <dl className={s.facts}>
-        <dt>When</dt><dd>{range(invite)}{invite.tz && invite.tz !== "UTC" ? ` (${invite.tz})` : " (UTC)"}</dd>
+        <dt>When</dt><dd>{range(invite)} ({localZone()})</dd>
         {invite.location && <><dt>Where</dt><dd>{invite.location}</dd></>}
         <dt>Organizer</dt><dd>{invite.organizer_name || invite.organizer_addr}</dd>
         {invite.guests > 0 && <><dt>Guests</dt><dd>{invite.guests}</dd></>}
