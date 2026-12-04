@@ -3,12 +3,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
 import { dismissDropped, editEvent, reminderSeen } from "./api/client";
-import { browserZone, eventsQuery, useChannels, useChecklists, useEvents, useOncall, useStatus, useTasks, useWindows } from "./api/hooks";
+import { browserZone, eventsQuery, useChannels, useChecklists, useEvents, useOncall, useOncallSettings, usePeople, usePto, useStatus, useTasks, useWindows } from "./api/hooks";
 import type { CalendarOut, Column, EventOut, Scope, TaskOut, WindowKind, WindowOut } from "./api/types";
 import Board from "./board/Board";
 import TaskPanel from "./board/TaskPanel";
 import Checklists from "./recurring/Checklists";
-import RotaAndWindows from "./rota/RotaAndWindows";
+import OnCall from "./rota/OnCallPage";
+import PeopleAndPto from "./rota/PeopleAndPto";
 import WindowPanel from "./rota/WindowPanel";
 import styles from "./Calendar.module.css";
 import EventPanel from "./events/EventPanel";
@@ -23,7 +24,7 @@ import MonthView from "./views/MonthView";
 import WeekView from "./views/WeekView";
 
 export interface CalendarAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void }
-export const TABS = ["Calendar", "Board", "Checklists", "On call"] as const;
+export const TABS = ["Calendar", "Board", "Checklists", "On call", "People and PTO"] as const;
 type View = "week" | "month" | "day" | "agenda";
 type Times = { start: string; end: string };
 const VIEWS: [View, string][] = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["agenda", "Agenda"]];
@@ -155,6 +156,12 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const allWindows = useWindows(addDays(today, -30), addDays(today, 365));
   // The rota is asked for by window: the days on show and the On call tab (from 30 days back to a year ahead).
   const oncall = useOncall(addDays(first < addDays(today, -30) ? first : addDays(today, -30), -7), addDays(last > addDays(today, 365) ? last : addDays(today, 365), 7));
+  const people = usePeople();
+  const pto = usePto();
+  const oncallSettings = useOncallSettings();
+  const me = people.data?.find(p => p.is_me);
+  // Days off are Me's only for now: other rows (none yet) are kept but not drawn.
+  const myPto = useMemo(() => (me ? (pto.data ?? []).filter(p => p.person_id === me.id) : []), [me, pto.data]);
   const status = useStatus();
   const channels = useChannels();
   const checklists = useChecklists();
@@ -242,7 +249,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   };
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
   const data: ViewData = {
-    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.data ?? [], show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
+    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.data ?? [], pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
     onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: (day, time) => setPanel({ event: null, slot: { day, time } }),
   };
   const anyPanel = panel !== null || winPanel !== null || taskPanel !== null;
@@ -353,7 +360,13 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {tab === "Checklists" && <div className={`${styles.island} ${styles.main}`}><Checklists checklists={checklists.data ?? []} onChanged={() => void refresh()} /></div>}
       {tab === "On call" && (
         <div className={`${styles.island} ${styles.main}`}>
-          <RotaAndWindows rota={data.rota} windows={allWindows.data ?? []} today={today} now={now} zone={zone} onWindow={w => setWinPanel({ window: w, kind: w.kind })} onNewWindow={kind => setWinPanel({ window: null, kind })} onChanged={() => void refresh()} />
+          <OnCall rota={data.rota} windows={allWindows.data ?? []} people={people.data ?? []} pto={myPto} settings={oncallSettings.data} today={today} now={now} zone={zone}
+            onWindow={w => setWinPanel({ window: w, kind: w.kind })} onNewWindow={kind => setWinPanel({ window: null, kind })} onPeople={() => setTab("People and PTO")} onChanged={() => void refresh()} />
+        </div>
+      )}
+      {tab === "People and PTO" && (
+        <div className={`${styles.island} ${styles.main}`}>
+          <PeopleAndPto people={people.data ?? []} pto={pto.data ?? []} settings={oncallSettings.data} rota={data.rota} today={today} now={now} zone={zone} onBack={() => setTab("On call")} onChanged={() => void refresh()} />
         </div>
       )}
       {pick && (

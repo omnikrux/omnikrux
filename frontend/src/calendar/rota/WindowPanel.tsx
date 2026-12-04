@@ -9,7 +9,8 @@ import { DateField } from "../picker/DateField";
 import { readValue, writeValue } from "../picker/when";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
-import { addDays, fromZoned, onCallAt, zonedParts } from "../time";
+import { addDays, fromZoned, zonedParts } from "../time";
+import { onCallAt } from "./oncall";
 
 const two = (n: number) => String(n).padStart(2, "0");
 const local = (iso: string, zone: string) => { const p = zonedParts(new Date(iso), zone); return `${p.y}-${two(p.m)}-${two(p.d)}T${two(p.h)}:${two(p.min)}`; };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventOut } from "./api/types";
-import { agoText, fromZoned, isStale, layoutLanes, monthGrid, nextSlot, onCallAt, onCallOnDay, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapStep, weekStart } from "./time";
+import { agoText, fromZoned, isStale, layoutLanes, monthGrid, nextSlot, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapStep, weekStart } from "./time";
 
 const base = { key: "a/b/c", calendar: "a/b", id: "c", series_id: null, title: "x", description: null };
 const allDay = (start: string, end: string): EventOut => ({ ...base, start, end, all_day: true });
@@ -30,18 +30,6 @@ describe("calendar time", () => {
   it("warns past three minutes", () => {
     expect(isStale("2026-12-02T10:00:00Z", new Date("2026-12-02T10:03:01Z"))).toBe(true);
     expect(isStale("2026-12-02T10:00:00Z", new Date("2026-12-02T10:02:59Z"))).toBe(false);
-  });
-  it("finds who is on call, the shift added last winning", () => {
-    const shifts = [
-      { name: "Maria", starts_at: "2026-12-03T08:00:00Z", ends_at: "2026-12-10T08:00:00Z", added_at: "2026-11-01T00:00:00Z" },
-      { name: "Dan", starts_at: "2026-12-08T00:00:00Z", ends_at: "2026-12-09T00:00:00Z", added_at: "2026-11-02T00:00:00Z" },
-    ];
-    expect(onCallAt(shifts, new Date("2026-12-03T07:59:00Z"))).toBeNull();
-    expect(onCallAt(shifts, new Date("2026-12-03T08:00:00Z"))?.name).toBe("Maria");
-    expect(onCallAt(shifts, new Date("2026-12-08T12:00:00Z"))?.name).toBe("Dan");
-    expect(onCallAt(shifts, new Date("2026-12-09T00:00:00Z"))?.name).toBe("Maria");
-    expect(onCallAt(shifts, new Date("2026-12-10T08:00:00Z"))).toBeNull();
-    expect(onCallOnDay(shifts, "2026-12-08", "UTC")).toEqual(["Maria", "Dan"]);
   });
   it("opens a new event at the next half hour", () => {
     expect(nextSlot(new Date("2026-12-03T11:37:00Z"), "UTC")).toEqual({ day: "2026-12-03", time: "12:00" });

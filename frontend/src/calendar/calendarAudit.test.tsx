@@ -39,6 +39,8 @@ function serve(events: object[], opts: { put?: () => Promise<Response>; calendar
     if (url.startsWith("/api/calendar/events")) return method === "PUT" && opts.put ? opts.put() : answer(method === "PUT" ? events[0] : {});
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
+    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25 });
+    if (url === "/api/calendar/people" || url === "/api/calendar/pto") return answer([]);
     if (url.startsWith("/api/calendar/windows") || url.startsWith("/api/calendar/oncall") || url.startsWith("/api/calendar/checklists")) return answer([]);
     if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });
     if (url.startsWith("/api/calendar/channels")) return answer({ channels: [], default_id: null });

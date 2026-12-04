@@ -129,13 +129,42 @@ class Window(Base):
 
 
 class Shift(Base):
-    """One on-call stretch: any start, any length. Where shifts overlap, the one added last wins."""
+    """One on-call stretch: any start, any length, Primary or Secondary. Within a role an override
+    wins over the shift it covers; otherwise, where shifts overlap, the one added last wins."""
 
     __tablename__ = "calendar_shifts"
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    name: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)  # the person's name, kept when the person is removed
+    person_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    role: Mapped[str] = mapped_column(String, default="primary")  # primary, secondary
+    override_of: Mapped[str | None] = mapped_column(String, nullable=True)
     starts_at: Mapped[datetime] = mapped_column(DateTime)
     ends_at: Mapped[datetime] = mapped_column(DateTime)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Person(Base):
+    __tablename__ = "calendar_people"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    email: Mapped[str] = mapped_column(String, default="")
+    phone: Mapped[str] = mapped_column(String, default="")
+    pager: Mapped[str] = mapped_column(String, default="")
+    role: Mapped[str] = mapped_column(String, default="")  # free text: SRE, DBA
+    is_me: Mapped[bool] = mapped_column(Boolean, default=False)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Pto(Base):
+    """Days off, whole local days. Kept in OmniKrux, never written to a provider."""
+
+    __tablename__ = "calendar_pto"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    person_id: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)  # vacation, sick, other
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    note: Mapped[str] = mapped_column(Text, default="")
     added_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 

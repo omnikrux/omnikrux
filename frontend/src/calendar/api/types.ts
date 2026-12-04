@@ -43,9 +43,17 @@ export interface MaintenanceOut {
   systems: { name: string; impact: string }[]; linked_task_id: string | null;
 }
 export type WindowOut = FreezeOut | MaintenanceOut;
-export interface ShiftOut { id: string; name: string; starts_at: string; ends_at: string; added_at: string }
-export interface ShiftIn { name: string; starts_at: string; ends_at: string }
-export interface RotationIn extends ShiftIn { names: string[]; repeat: { cycle_days: number; count: number } | null }
+export type Role = "primary" | "secondary";
+/** `name` is a snapshot of the person's name; `override_of` is the shift this one covers part of. */
+export interface ShiftOut { id: string; person_id: string | null; name: string; role: Role; override_of: string | null; starts_at: string; ends_at: string; added_at: string }
+export interface ShiftIn { person_id: string; role: Role; starts_at: string; ends_at: string }
+export interface RotationIn { person_ids: string[]; role: Role; override_of?: string | null; starts_at: string; ends_at: string; repeat: { cycle_days: number; count: number } | null }
+export interface PersonIn { name: string; email: string; phone: string; pager: string; role: string; is_me: boolean }
+export interface PersonOut extends PersonIn { id: string }
+export type PtoKind = "vacation" | "sick" | "other";
+export interface PtoIn { kind: PtoKind; start_date: string; end_date: string; note: string }
+export interface PtoOut extends PtoIn { id: string; person_id: string }
+export interface OncallSettings { handover: string; pto_days: number }
 
 export interface StatusOut {
   zone: string;
