@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, words, type MailAccount, type Template } from "./api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Confirm } from "./Confirm";
 import s from "./EmailApp.module.css";
 
 function SignatureEditor({ account }: { account: MailAccount }) {
@@ -45,6 +46,7 @@ export function EmailSettings() {
   const [shortcut, setShortcut] = useState("/");
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<Template | null>(null);
   const edit = (t: Template | null) => { setEditing(t); setName(t?.name ?? ""); setShortcut(t?.shortcut ?? "/"); setBody(t?.body ?? ""); setError(null); };
   const save = async () => {
     if (!/^\/[a-z0-9-]{1,20}$/.test(shortcut)) { setError("A shortcut starts with / and then 1 to 20 letters, digits or dashes, for example /thanks."); return; }
@@ -55,7 +57,7 @@ export function EmailSettings() {
     } catch (e) { setError(words(e)); }
   };
   const remove = async (t: Template) => {
-    if (!window.confirm(`Remove the template ${t.name}?`)) return;
+    setRemoving(null);
     try { await api.removeTemplate(t.id); if (editing?.id === t.id) edit(null); onChanged(); } catch (e) { setError(words(e)); }
   };
   return (
@@ -66,20 +68,22 @@ export function EmailSettings() {
         {templates.map((t) => (
           <li key={t.id} className={s.row}>
             <span>{t.name} <span className={s.dim}>{t.shortcut}</span></span>
-            <button type="button" className={s.link} onClick={() => edit(t)}>Edit {t.name}</button>
-            <button type="button" className={s.link} onClick={() => void remove(t)}>Remove {t.name}</button>
+            <button type="button" className={s.link} aria-label={`Edit ${t.name}`} onClick={() => edit(t)}>Edit</button>
+            <button type="button" className={s.link} aria-label={`Remove ${t.name}`} onClick={() => setRemoving(t)}>Remove</button>
           </li>
         ))}
       </ul>
       <div className={`${s.form} ${s.card}`}>
         <label className={s.field}>Template name<input aria-label="Template name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} data-first /></label>
-        <label className={s.field}>Shortcut<input aria-label="Shortcut" value={shortcut} maxLength={21} onChange={(e) => setShortcut(e.target.value)} /></label>
+        <label className={s.field}>Shortcut<input aria-label="Shortcut" aria-describedby="shortcut-rule" value={shortcut} maxLength={21} onChange={(e) => setShortcut(e.target.value)} /></label>
+        <p id="shortcut-rule" className={s.dim}>Starts with / and then 1 to 20 letters, digits or dashes, for example /thanks.</p>
         <label className={s.field}>Text<textarea aria-label="Template text" value={body} maxLength={5000} onChange={(e) => setBody(e.target.value)} /></label>
         <div className={s.row}>
           <button type="button" className={s.primary} disabled={!name.trim()} onClick={() => void save()}>{editing ? "Save template" : "Add template"}</button>
           {editing && <button type="button" className={s.ghost} onClick={() => edit(null)}>Cancel edit</button>}
         </div>
       </div>
+      {removing && <Confirm title="Remove template?" text={`The template ${removing.name} is deleted.`} action="Remove template" onYes={() => void remove(removing)} onNo={() => setRemoving(null)} />}
       {error && <p className={s.error} role="alert">{error}</p>}
       {accountsQ.isSuccess && <h2 className={s.sectionTitle}>Signatures</h2>}
       {accounts.length === 0 && accountsQ.isSuccess && <p className={s.dim}>Signatures belong to an account. Connect one first, then write its signature here.</p>}

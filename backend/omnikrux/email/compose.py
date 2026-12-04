@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import format_datetime, formataddr, getaddresses, make_msgid
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import nh3
 
@@ -77,26 +78,33 @@ def sender_of(original: EmailMessage) -> tuple[str, str]:
         return "", ""
 
 
-def when_of(original: EmailMessage) -> str:
+def when_of(original: EmailMessage, tz: str | None = None) -> str:
     try:
-        return original["Date"].datetime.strftime("%a, %d %b %Y %H:%M")
+        moment = original["Date"].datetime
+        if tz:
+            try:
+                if moment.tzinfo is not None:
+                    moment = moment.astimezone(ZoneInfo(tz))
+            except (ZoneInfoNotFoundError, ValueError, OSError):
+                pass  # an unknown zone keeps the sender's own clock
+        return moment.strftime("%a, %d %b %Y %H:%M")
     except Exception:  # noqa: BLE001
         return "an earlier date"
 
 
-def quoted(original: EmailMessage) -> str:
+def quoted(original: EmailMessage, tz: str | None = None) -> str:
     name, address = sender_of(original)
     lines = plain(original).splitlines()
     body = "\n".join(f"> {line}" if line else ">" for line in lines)
-    return f"On {when_of(original)}, {name or address} wrote:\n{body}"
+    return f"On {when_of(original, tz)}, {name or address} wrote:\n{body}"
 
 
-def forwarded(original: EmailMessage) -> str:
+def forwarded(original: EmailMessage, tz: str | None = None) -> str:
     name, address = sender_of(original)
     return (
         "---------- Forwarded message ----------\n"
         f"From: {f'{name} <{address}>' if name else address}\n"
-        f"Date: {when_of(original)}\n"
+        f"Date: {when_of(original, tz)}\n"
         f"Subject: {original['Subject'] or ''}\n"
         f"To: {original['To'] or ''}\n\n{plain(original)}"
     )
@@ -126,6 +134,7 @@ def build_message(
     mode: Mode,
     uploads: list[Upload],
     now: datetime | None = None,
+    tz: str | None = None,
 ) -> EmailMessage:
     message = EmailMessage()
     to, cc = recipients(draft, from_addr, original, mode)
@@ -151,9 +160,9 @@ def build_message(
     if signature:
         text += f"\n\n{signature}"
     if original is not None and mode in ("reply", "reply_all"):
-        text += f"\n\n{quoted(original)}"
+        text += f"\n\n{quoted(original, tz)}"
     elif original is not None and mode == "forward":
-        text += f"\n\n{forwarded(original)}"
+        text += f"\n\n{forwarded(original, tz)}"
     message.set_content(text)
     if original is not None and mode == "forward":
         for part in parts_of(original):

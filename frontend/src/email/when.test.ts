@@ -19,3 +19,11 @@ describe("whenOptions", () => {
     expect(show(whenOptions(new Date(2026, 11, 6, 9, 0), "snooze")).at(-1)).toBe("Next week 7 08:00");
   });
 });
+
+describe("whenOptions on a Friday", () => {
+  it("never offers Tomorrow and This weekend at the same time", () => {
+    const list = whenOptions(new Date(2026, 11, 4, 10, 0), "snooze");
+    expect(list.map((o) => o.label)).toEqual(["Later today", "Tomorrow", "Next week"]);
+    expect(new Set(list.map((o) => o.at.getTime())).size).toBe(list.length);
+  });
+});

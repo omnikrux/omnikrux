@@ -144,3 +144,40 @@ def test_nested_folders_are_refused():
         with pytest.raises(HTTPException) as caught:
             own_folder(rows, fid)
         assert caught.value.status_code == 409
+
+
+async def test_a_deleted_folder_the_server_still_lists_stays_gone(start_email, fake_hub):
+    """Yahoo keeps listing a deleted folder for 15 to 30 s: the sync must not bring it back."""
+    async with FakeImap().serving() as imap, start_email() as client:
+        imap.boxes["Trash"] = Box(attrs=(r"\Trash",))
+        await imap_account(client, fake_hub, imap)
+        await client.post(URL, json={"account_id": "acc_i", "name": "OmniKrux test stale"})
+        assert (await client.delete(f"{URL}/acc_i/OmniKrux test stale")).status_code == 200
+        imap.boxes["OmniKrux test stale"] = Box()  # the server lists it again
+        await client.email.state.sync.sync_account("acc_i")
+        assert "OmniKrux test stale" not in await names(client)
+
+
+async def test_a_deleted_folder_comes_back_after_the_grace_and_can_be_made_again(
+    start_email, fake_hub, monkeypatch
+):
+    from omnikrux.email import cache
+
+    async with FakeImap().serving() as imap, start_email() as client:
+        imap.boxes["Trash"] = Box(attrs=(r"\Trash",))
+        await imap_account(client, fake_hub, imap)
+        await client.post(URL, json={"account_id": "acc_i", "name": "OmniKrux test again"})
+        await client.delete(f"{URL}/acc_i/OmniKrux test again")
+        # made again inside the grace: it shows at once
+        made = await client.post(URL, json={"account_id": "acc_i", "name": "OmniKrux test again"})
+        assert made.status_code == 201
+        await client.email.state.sync.sync_account("acc_i")
+        assert "OmniKrux test again" in await names(client)
+        # deleted, and the server still lists it: gone until the grace has passed
+        await client.delete(f"{URL}/acc_i/OmniKrux test again")
+        imap.boxes["OmniKrux test again"] = Box()
+        await client.email.state.sync.sync_account("acc_i")
+        assert "OmniKrux test again" not in await names(client)
+        monkeypatch.setattr(cache, "REMOVED_GRACE", -1.0)
+        await client.email.state.sync.sync_account("acc_i")
+        assert "OmniKrux test again" in await names(client)

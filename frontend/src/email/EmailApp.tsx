@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api, EmailError, words, type Conversation, type MailAction, type MailMessage, type ScheduledJob } from "./api";
-import { AccountAlerts, isExpired, notGranted } from "./AccountAlerts";
+import { AccountAlerts, accountsEvery, isExpired, notGranted } from "./AccountAlerts";
+import { Confirm } from "./Confirm";
 import { Compose, type ComposeInit, type Outgoing } from "./Compose";
 import { ConversationList, keyOf } from "./ConversationList";
 import { FolderPane, type View } from "./FolderPane";
@@ -68,7 +69,11 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const reading = useRef(new Map<string, (ok: boolean) => Promise<void>>());  // open conversations still to be marked read, by key
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const outSeq = useRef(0);
+  const [discarding, setDiscarding] = useState<ScheduledJob | null>(null);
+  const [noTrash, setNoTrash] = useState<Conversation | null>(null);
   const box = useRef<HTMLInputElement>(null);
+  const goSearch = useRef<() => void>(() => {});
+  const isSearching = useRef(false);
   const middle = useRef<HTMLElement>(null);
   const [listWidth, setListWidth] = useListWidth();
 
@@ -83,7 +88,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if ((e.key === "/" || e.key === "z") && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName ?? "") && !t?.isContentEditable && !document.querySelector('[aria-modal="true"]')) {
-        if (e.key === "/") { e.preventDefault(); box.current?.focus(); }
+        if (e.key === "/") { e.preventDefault(); goSearch.current(); }
         else if (undo.current) { e.preventDefault(); undo.current(); }  // z undoes an Archive or Move, as in Gmail
       }
     };
@@ -113,7 +118,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     return () => window.removeEventListener("pagehide", onHide);
   }, []);
 
-  const accountsQ = useQuery({ queryKey: ["email", "accounts"], queryFn: () => api.accounts(), refetchInterval: 5000, retry: false });
+  const accountsQ = useQuery({ queryKey: ["email", "accounts"], queryFn: () => api.accounts(), refetchInterval: (q) => accountsEvery(q.state.data?.accounts), retry: false });
   // a page load asks each account for new mail now, not at the next minute tick
   const asked = useRef(false);
   useEffect(() => {
@@ -124,6 +129,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const templatesQ = useQuery({ queryKey: ["email", "templates"], queryFn: () => api.templates(), retry: false });
   const accounts = accountsQ.data?.accounts ?? [];
   const searching = search.trim() !== "" && view.kind !== "scheduled";
+  isSearching.current = searching;
   // a search ignores the tabs on the server (they filter its answer below), so they stay out of its key
   const listKey = ["email", "list", view, searching ? "search" : tab, search];
   const page = async (before: string | undefined, signal?: AbortSignal): Promise<Page> => {
@@ -155,6 +161,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       setPollError(false);
       if (old.pages.length > 1 && old.pages[0].next !== fresh.next) await client.invalidateQueries({ queryKey: listKey, exact: true, refetchType: "active" });
       else client.setQueryData<ListData>(listKey, (cur) => cur && { ...cur, pages: [fresh, ...cur.pages.slice(1)] });
+      // new or gone mail moves the folder counts too, so they follow the list instead of a fast poll of their own
+      if (fresh.conversations.map(keyOf).join() !== old.pages[0].conversations.map(keyOf).join()) void refreshAccounts();
     } catch { setPollError(true); }
   };
   const poll = useRef(pollFirst);
@@ -188,7 +196,12 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const refreshLists = () => { void client.invalidateQueries({ queryKey: ["email", "list"], refetchType: "none" }); return poll.current(); };
   const refreshAll = () => Promise.all([refreshAccounts(), refreshLists(), client.invalidateQueries({ queryKey: ["email", "thread"], refetchType: "active" }), client.invalidateQueries({ queryKey: ["email", "scheduled"], exact: true, refetchType: "active" })]);
   const say = (text: string, bad = false) => setToast({ text, bad });
-  const change = (v: View) => { setDrawer(false); setView(v); setSelected(null); setSearch(""); setTyped(""); setTab("all"); };
+  // a search stays when the folder changes: it runs in the new one, with its own searching state
+  const change = (v: View) => { setDrawer(false); setView(v); setSelected(null); setTab("all"); };
+  goSearch.current = () => {
+    if (view.kind !== "scheduled") { box.current?.focus(); return; }
+    change({ kind: "inbox" }); window.setTimeout(() => box.current?.focus(), 50);  // Scheduled has no search box
+  };
 
   // a read or flag change shows at once; settle(ok) hands the field back to the list once the server has it, or undoes it
   const mark = (c: Conversation, field: "unread" | "flagged", value: boolean) => {
@@ -271,11 +284,17 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       gone();
     } catch (e) {
       unhide();
-      if (e instanceof EmailError && e.code === "no_trash_folder" && window.confirm("This account has no Trash folder. Delete permanently?")) return act(c, "delete", "Deleted for good");
+      if (e instanceof EmailError && e.code === "no_trash_folder") { setNoTrash(c); return; }
       say(words(e), true); setSelected((cur) => cur ?? c);
       return;
     }
     unhide();
+  };
+  const unsnooze = async (c: Conversation) => {
+    const done = await Promise.allSettled((c.wake_jobs ?? []).map((j) => api.unsnooze(j)));
+    const bad = done.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (bad) { say(words(bad.reason), true); void refreshAll(); return; }
+    patchLists((x) => (keyOf(x) === keyOf(c) ? null : x)); setSelected(null); say("Back in your inbox"); void refreshAll();
   };
   const open = (mode: ReplyMode, message: MailMessage, subject: string, c: Conversation) => {
     const own = accounts.find((a) => a.id === c.account_id)?.address.toLowerCase();
@@ -350,7 +369,9 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     );
     if (accountsQ.isError) return <p className={s.error} role="alert">{accountsQ.error.message}</p>;
     if (list.isError) return <p className={s.error} role="alert">{list.error.message}</p>;
-    if (list.isPending) return <p className={s.empty} role="status">Loading…</p>;
+    if (list.isPending) return searching
+      ? <p className={`${s.empty} ${s.searchingNote}`} role="status"><i className={s.spinner} aria-hidden="true" />Searching your folders…</p>
+      : <p className={s.empty} role="status">Loading…</p>;
     if (view.kind === "snoozed" && !searching) return (
       <div className={s.empty}><h2>Nothing is snoozed</h2><p>Snooze a conversation and it waits here until it comes back to the top of your inbox.</p></div>
     );
@@ -380,7 +401,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
                 <li key={j.id} className={s.job}>
                   <div><strong>{j.subject || "(no subject)"}</strong>{j.to && <div className={s.dim}>To {j.to}</div>}<div className={s.dim}>{j.state === "missed" ? `Not sent: it was due at ${dueText(j)}` : `Due at ${dueText(j)}`}</div></div>
                   <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Send now: ${j.subject || "(no subject)"}`} onClick={() => void settleJob(j.id, () => api.sendNow(j.id), { sent: "Sent", gone: "Already sent or being sent", running: "Already sent or being sent" })}>Send now</button>
-                  <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Discard: ${j.subject || "(no subject)"}`} onClick={() => void settleJob(j.id, () => api.discard(j.id), { discarded: "Discarded", gone: "That mail is gone", running: "Already sent or being sent" })}>Discard</button>
+                  <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Discard: ${j.subject || "(no subject)"}`} onClick={() => setDiscarding(j)}>Discard</button>
                 </li>
               ))}
             </ul>
@@ -426,7 +447,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       <section className={s.right} aria-label="Reading pane">
         {current && selectedAccount ? (
           <ReadingPane key={keyOf(current)} accounts={accounts} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : undefined} onBack={() => { const k = keyOf(current); setSelected(null); focusRow(k); }}
-            onAct={(a, d, f) => void act(current, a, d, f)} onSnooze={() => setSnoozing(current)} onError={(t) => say(t, true)}
+            onAct={(a, d, f) => void act(current, a, d, f)} onSnooze={() => setSnoozing(current)} onUnsnooze={() => void unsnooze(current)} onError={(t) => say(t, true)}
             onOpened={(ok) => readDone(current, ok)} markRead={() => queue(() => api.markRead(current.account_id, current.thread_id))} sending={outgoing.filter((m) => m.account_id === current.account_id && m.thread_id === current.thread_id)}
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
         ) : <p className={s.empty}>Select a conversation to read it here.</p>}
@@ -440,7 +461,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
           setCompose(null); setToast({ text: "Sending…", stay: true }); void refreshAll();
           setOutgoing((o) => [...o, { ...mail, id, at: new Date().toISOString() }]);
           // the mail stays shown until the list and the conversation have the server's copy, so it never blinks out
-          work.then(async (t) => { say(t); await refreshAll(); }, (e: Error & { reopen?: ComposeInit }) => {
+          work.then(async (t) => { say(t); await refreshAll(); if (isSearching.current) void client.invalidateQueries({ queryKey: ["email", "list"], refetchType: "active" }); }, (e: Error & { reopen?: ComposeInit }) => {
             say(e.message, true); void refreshAll();
             // shortcut: a box opened since then keeps its place and this text stays only in Drafts if it was saved, rare enough for now
             if (e.reopen) setCompose((cur) => cur ?? e.reopen!);
@@ -448,10 +469,24 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             .finally(() => setOutgoing((o) => o.filter((m) => m.id !== id)));
         }} />}
       {snoozing && <WhenPicker kind="snooze" onCancel={() => setSnoozing(null)} onPick={async (at) => {
-        try { await api.snooze(snoozing.account_id, snoozing.message_ids, at, localZone()); }
+        let out: { jobs: number[] };
+        try { out = await api.snooze(snoozing.account_id, snoozing.message_ids, at, localZone()); }
         catch (e) { throw new Error(words(e)); }
-        setSnoozing(null); setSelected(null); say(`Snoozed until ${whenText(at)}`); void refreshAll();
+        setSnoozing(null); setSelected(null); void refreshAll();
+        if (out.jobs.length === 0) { say("Nothing to snooze", true); return; }
+        setToast({ text: `Snoozed until ${whenText(at)}`, undo: () => {
+          setToast(null);
+          Promise.allSettled(out.jobs.map((j) => api.unsnooze(j))).then((all) => {
+            const bad = all.find((r): r is PromiseRejectedResult => r.status === "rejected");
+            if (bad) say(words(bad.reason), true);
+            void refreshAll();
+          });
+        } });
       }} />}
+      {discarding && <Confirm title="Discard this scheduled mail?" text={`“${discarding.subject || "(no subject)"}” will not be sent. This cannot be undone.`} action="Discard mail"
+        onNo={() => setDiscarding(null)} onYes={() => { const j = discarding; setDiscarding(null); void settleJob(j.id, () => api.discard(j.id), { discarded: "Discarded", gone: "That mail is gone", running: "Already sent or being sent" }); }} />}
+      {noTrash && <Confirm title="Delete for good?" text="This account has no Trash folder, so the conversation would be deleted permanently. This cannot be undone." action="Delete for good"
+        onNo={() => setNoTrash(null)} onYes={() => { const c = noTrash; setNoTrash(null); void act(c, "delete", "Deleted for good"); }} />}
     </div>
   );
 }

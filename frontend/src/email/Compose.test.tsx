@@ -114,7 +114,6 @@ describe("Compose", () => {
 
   it("Discard waits for a running save, then deletes the draft it made", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.stubGlobal("confirm", () => true);
     try {
       const onClose = vi.fn();
       const fake = installFakeEmailApi();
@@ -123,6 +122,7 @@ describe("Compose", () => {
       fireEvent.change(screen.getByLabelText("Message"), { target: { value: "text" } });
       await vi.advanceTimersByTimeAsync(3100);
       fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+      fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
       release();
       await waitFor(() => expect(onClose).toHaveBeenCalled());
       expect(fake.calls.some((c) => c.method === "DELETE" && c.path === "/drafts/acc_1/d1")).toBe(true);
@@ -140,5 +140,12 @@ describe("Compose", () => {
       await vi.advanceTimersByTimeAsync(27000);
       expect(fake.calls.filter((c) => c.path === "/drafts")).toHaveLength(1);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("Compose field names", () => {
+  it("every address field and the subject have an accessible name", () => {
+    open();
+    for (const n of ["To", "Cc", "Bcc", "Subject"]) expect((screen.getByRole("textbox", { name: n }) as HTMLInputElement).name).toBe(n.toLowerCase());
   });
 });

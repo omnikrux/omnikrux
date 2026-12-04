@@ -8,7 +8,7 @@ import pytest
 from omnikrux.email.providers import Endpoints, ProviderError, Query
 from omnikrux.email.providers.imap import ImapProvider, LoginGate
 from omnikrux.email.providers.imapclient import AuthError
-from tests.email.fakeimap import FakeImap, mail
+from tests.email.fakeimap import Box, FakeImap, mail
 
 
 @pytest.fixture
@@ -332,3 +332,13 @@ async def test_a_big_backlog_is_read_in_steps_and_the_cursor_moves_each_time(ima
         if not step.more:
             break
     assert seen == 1200 and steps == 3
+
+
+async def test_search_covers_the_users_own_folders_but_not_trash(imap):
+    imap.boxes["OmniKrux test mine"] = Box()
+    imap.boxes["Trash"] = Box(attrs=(r"\Trash",))
+    imap.add("OmniKrux test mine", mail("Findable here"))
+    imap.add("Trash", mail("Findable in trash"))
+    await folders(imap)
+    hits = await imap.provider.search(Query(subject="Findable"))
+    assert [h.message_id.split("|")[0] for h in hits] == ["OmniKrux test mine"]

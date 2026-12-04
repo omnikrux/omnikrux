@@ -367,9 +367,11 @@ describe("EmailApp", () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard: Quarterly numbers" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard mail" }));
     expect(await screen.findByText("Already sent or being sent")).toBeTruthy();
     fake.discardResult = "gone";
     fireEvent.click(screen.getByRole("button", { name: "Discard: Quarterly numbers" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard mail" }));
     expect(await screen.findByText("That mail is gone")).toBeTruthy();
     expect(screen.queryByText("Discarded")).toBeNull();
   });
@@ -504,7 +506,7 @@ describe("EmailApp", () => {
     let release = () => {};
     const fake = installFakeEmailApi();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const props = { accounts: [account()], account: account(), inTrash: false, onBack() {}, onAct() {}, onSnooze() {}, onReply() {}, onError() {} };
+    const props = { accounts: [account()], account: account(), inTrash: false, onBack() {}, onAct() {}, onSnooze() {}, onUnsnooze() {}, onReply() {}, onError() {} };
     const view = (ids: string[]) => <QueryClientProvider client={client}><ReadingPane {...props} conversation={conversation(1, { message_ids: ids })} /></QueryClientProvider>;
     const { rerender } = render(view(["m1"]));
     await screen.findByText("Hello there");
@@ -514,6 +516,17 @@ describe("EmailApp", () => {
     expect(screen.getByText("Hello there")).toBeTruthy();
     expect(screen.queryByText("Opening the conversation…")).toBeNull();
     release();
+  });
+
+  it("a snoozed conversation says when it returns and Unsnooze takes every job back", async () => {
+    installFakeEmailApi();
+    const onUnsnooze = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const props = { accounts: [account()], account: account(), inTrash: false, onBack() {}, onAct() {}, onSnooze() {}, onUnsnooze, onReply() {}, onError() {} };
+    render(<QueryClientProvider client={client}><ReadingPane {...props} conversation={conversation(1, { wake_at: "2030-01-05T08:00:00Z", wake_jobs: [4, 5] })} /></QueryClientProvider>);
+    expect(await screen.findByText(/Snoozed until/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Unsnooze" }));
+    expect(onUnsnooze).toHaveBeenCalledTimes(1);
   });
 
   describe("folders", () => {
