@@ -516,14 +516,13 @@ async def kind_counts(cluster_id: str, request: Request, kinds: str) -> dict[str
     """How many objects each named kind has on this cluster, for the kind tabs. A kind the cluster
     doesn't serve, or whose count can't be read, is null."""
     keys = list(dict.fromkeys(k for k in kinds.split(",") if k))[:MAX_COUNTED_KINDS]
-    specs: dict[str, KindSpec | None] = {}
-    for key in keys:
-        try:
-            specs[key] = await request.app.state.catalog.spec(cluster_id, key)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Unknown cluster") from exc
-        except Exception:  # noqa: BLE001 (not served, or discovery failed: no count)
-            specs[key] = None
+    try:
+        served = (await request.app.state.catalog.cluster(cluster_id)).specs
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Unknown cluster") from exc
+    except Exception:  # noqa: BLE001 (discovery failed: no counts)
+        return dict.fromkeys(keys)
+    specs: dict[str, KindSpec | None] = {key: served.get(key) for key in keys}
 
     async def run(api: ApiClient) -> dict[str, int | None]:
         async def one(spec: KindSpec | None) -> int | None:
