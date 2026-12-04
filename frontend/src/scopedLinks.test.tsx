@@ -40,7 +40,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 it.each([ ["Same-kind link", "pods"], ["Cross-kind link", "deployments.apps"] ])("%s includes an excluded target and Back restores its origin", async (link, kind) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><Shell /></QueryClientProvider>);
-  await screen.findByRole("button", { name: link });
+  // The first render in the file loads lazy chunks, which is slow when other test files run beside it.
+  await screen.findByRole("button", { name: link }, { timeout: 5000 });
   fireEvent.click(screen.getByRole("button", { name: link }));
   await waitFor(() => expect(FakeWebSocket.instances.some(w => w.params.get("kind") === kind && !w.closedByClient)).toBe(true));
   const socket = FakeWebSocket.instances.filter(w => w.params.get("kind") === kind && !w.closedByClient).at(-1)!;
