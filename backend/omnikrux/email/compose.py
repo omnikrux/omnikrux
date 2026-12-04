@@ -83,8 +83,9 @@ def when_of(original: EmailMessage, tz: str | None = None) -> str:
         moment = original["Date"].datetime
         if tz:
             try:
-                moment = moment.astimezone(ZoneInfo(tz))
-            except (ZoneInfoNotFoundError, ValueError):
+                if moment.tzinfo is not None:
+                    moment = moment.astimezone(ZoneInfo(tz))
+            except (ZoneInfoNotFoundError, ValueError, OSError):
                 pass  # an unknown zone keeps the sender's own clock
         return moment.strftime("%a, %d %b %Y %H:%M")
     except Exception:  # noqa: BLE001
@@ -103,7 +104,7 @@ def forwarded(original: EmailMessage, tz: str | None = None) -> str:
     return (
         "---------- Forwarded message ----------\n"
         f"From: {f'{name} <{address}>' if name else address}\n"
-        f"Date: {when_of(original)}\n"
+        f"Date: {when_of(original, tz)}\n"
         f"Subject: {original['Subject'] or ''}\n"
         f"To: {original['To'] or ''}\n\n{plain(original)}"
     )

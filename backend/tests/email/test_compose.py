@@ -121,3 +121,16 @@ def test_the_quote_uses_the_readers_time_zone():
         tz="Europe/Berlin",
     ).get_content()
     assert "On Wed, 02 Dec 2026 10:00, Ana wrote:" in body  # the original says 09:00 UTC
+
+
+def test_a_forward_uses_the_readers_time_zone():
+    body = build_message(
+        DraftIn(body="FYI"),
+        from_addr=ME,
+        signature=None,
+        original=original("Fwd: Quote"),
+        mode="forward",
+        uploads=[],
+        tz="Europe/Berlin",
+    ).get_content()
+    assert "Date: Wed, 02 Dec 2026 10:00" in body

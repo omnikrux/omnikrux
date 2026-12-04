@@ -518,6 +518,17 @@ describe("EmailApp", () => {
     release();
   });
 
+  it("a snoozed conversation says when it returns and Unsnooze takes every job back", async () => {
+    installFakeEmailApi();
+    const onUnsnooze = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const props = { accounts: [account()], account: account(), inTrash: false, onBack() {}, onAct() {}, onSnooze() {}, onUnsnooze, onReply() {}, onError() {} };
+    render(<QueryClientProvider client={client}><ReadingPane {...props} conversation={conversation(1, { wake_at: "2030-01-05T08:00:00Z", wake_jobs: [4, 5] })} /></QueryClientProvider>);
+    expect(await screen.findByText(/Snoozed until/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Unsnooze" }));
+    expect(onUnsnooze).toHaveBeenCalledTimes(1);
+  });
+
   describe("folders", () => {
     const withProjects = () => account({ folders: [...account().folders, { folder_id: "f-proj", name: "Projects", role: "other", parent: null, unread: 0, total: 3 }] });
     const nav = () => within(screen.getByRole("navigation", { name: "Folders" }));

@@ -720,7 +720,9 @@ async def rename_folder(account_id: str, folder_id: str, body: FolderIn, request
         row = own_folder(rows, folder_id)
         free_name(rows, name, folder_id)
         made = await provider.rename_folder(Folder(row.folder_id, row.name, row.role, None), name)
-        cache.folder_gone(account_id, folder_id)
+        if made.folder_id != folder_id:  # IMAP: the id is the name, the old one may still be listed
+            cache.folder_deleted(account_id, folder_id)
+        cache.folder_made(account_id, made)
         return {"folder_id": made.folder_id, "name": made.name}
 
     return await change_folders(request, account_id, "mail_folder_change", work)
@@ -731,11 +733,15 @@ async def delete_folder(account_id: str, folder_id: str, request: Request) -> di
     async def work(provider, rows):
         row = own_folder(rows, folder_id)
         trash = next((r for r in rows if r.role == "trash"), None)
-        await provider.delete_folder(
-            Folder(row.folder_id, row.name, row.role, None),
-            trash and Folder(trash.folder_id, trash.name, trash.role, None),
-        )
-        cache.folder_deleted(account_id, folder_id)
+        cache.folder_deleted(account_id, folder_id)  # before the call: a sync in flight must not re-add it
+        try:
+            await provider.delete_folder(
+                Folder(row.folder_id, row.name, row.role, None),
+                trash and Folder(trash.folder_id, trash.name, trash.role, None),
+            )
+        except BaseException:
+            cache.folder_restored(account_id, folder_id)
+            raise
         return {"done": True}
 
     result = await change_folders(request, account_id, "mail_folder_remove", work)

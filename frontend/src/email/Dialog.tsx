@@ -4,7 +4,7 @@ import s from "./EmailApp.module.css";
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
 /** A modal box: focus moves in, Tab stays inside, Escape closes, focus goes back on close. */
-export function Dialog({ label, onClose, onSubmit, children, wide }: { label: string; onClose(): void; onSubmit?: () => void; children: ReactNode; wide?: boolean }) {
+export function Dialog({ label, onClose, onSubmit, children, wide, alert }: { label: string; onClose(): void; onSubmit?: () => void; children: ReactNode; wide?: boolean; alert?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const before = document.activeElement;
@@ -24,7 +24,7 @@ export function Dialog({ label, onClose, onSubmit, children, wide }: { label: st
   };
   return (
     <div className={s.scrim} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={box} className={wide ? `${s.dialog} ${s.wide}` : s.dialog} role="dialog" aria-modal="true" aria-label={label} onKeyDown={onKey}>{children}</div>
+      <div ref={box} className={wide ? `${s.dialog} ${s.wide}` : s.dialog} role={alert ? "alertdialog" : "dialog"} aria-modal="true" aria-label={label} onKeyDown={onKey}>{children}</div>
     </div>
   );
 }

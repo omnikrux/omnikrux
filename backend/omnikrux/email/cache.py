@@ -23,6 +23,7 @@ _made: dict[tuple[str, str], tuple[float, Folder]] = {}
 
 
 def folder_made(account_id: str, folder: Folder) -> None:
+    _removed.pop((account_id, folder.folder_id), None)  # made again: no longer hidden
     _made[account_id, folder.folder_id] = (time.monotonic(), folder)
 
 
@@ -31,6 +32,10 @@ _removed: dict[tuple[str, str], float] = {}  # folders deleted here: some server
 
 def folder_gone(account_id: str, folder_id: str) -> None:
     _made.pop((account_id, folder_id), None)
+
+
+def folder_restored(account_id: str, folder_id: str) -> None:
+    _removed.pop((account_id, folder_id), None)
 
 
 def folder_deleted(account_id: str, folder_id: str) -> None:

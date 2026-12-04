@@ -79,7 +79,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
         <button type="button" className={s.ghost} onClick={() => onAct("unread", "Marked unread")}>Mark unread</button>
       </div></div>
       {conversation.wake_at && (
-        <p className={`${s.answered} ${s.snoozedBar}`} role="status">Snoozed until {whenText(new Date(conversation.wake_at))}.{" "}
+        <p className={`${s.answered} ${s.snoozedBar}`}>Snoozed until {whenText(new Date(conversation.wake_at))}.{" "}
           <button type="button" className={s.link} onClick={onUnsnooze}>Unsnooze</button></p>
       )}
       {readOnly && <p className={s.answered}><span className={s.badge} data-tone="neutral">Read only</span> {why}</p>}

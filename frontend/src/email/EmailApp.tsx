@@ -291,8 +291,9 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     unhide();
   };
   const unsnooze = async (c: Conversation) => {
-    try { await Promise.all((c.wake_jobs ?? []).map((j) => api.unsnooze(j))); }
-    catch (e) { say(words(e), true); return; }
+    const done = await Promise.allSettled((c.wake_jobs ?? []).map((j) => api.unsnooze(j)));
+    const bad = done.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (bad) { say(words(bad.reason), true); void refreshAll(); return; }
     patchLists((x) => (keyOf(x) === keyOf(c) ? null : x)); setSelected(null); say("Back in your inbox"); void refreshAll();
   };
   const open = (mode: ReplyMode, message: MailMessage, subject: string, c: Conversation) => {
@@ -472,9 +473,14 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         try { out = await api.snooze(snoozing.account_id, snoozing.message_ids, at, localZone()); }
         catch (e) { throw new Error(words(e)); }
         setSnoozing(null); setSelected(null); void refreshAll();
+        if (out.jobs.length === 0) { say("Nothing to snooze", true); return; }
         setToast({ text: `Snoozed until ${whenText(at)}`, undo: () => {
           setToast(null);
-          Promise.all(out.jobs.map((j) => api.unsnooze(j))).then(() => refreshAll(), (e) => say(words(e), true));
+          Promise.allSettled(out.jobs.map((j) => api.unsnooze(j))).then((all) => {
+            const bad = all.find((r): r is PromiseRejectedResult => r.status === "rejected");
+            if (bad) say(words(bad.reason), true);
+            void refreshAll();
+          });
         } });
       }} />}
       {discarding && <Confirm title="Discard this scheduled mail?" text={`“${discarding.subject || "(no subject)"}” will not be sent. This cannot be undone.`} action="Discard mail"
