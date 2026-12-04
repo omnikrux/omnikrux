@@ -294,7 +294,7 @@ export function Shell() {
     if (app) { if (app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
     if (pressed("help", e)) { e.preventDefault(); setHelp(true); return; }
     // Alt+Down: into the logs, from any app (the dock is shared). Held, it moves in once.
-    if (pressed("enterLogs", e)) { e.preventDefault(); if (!e.repeat) dockRef.current?.enter(); return; }
+    if (pressed("enterLogs", e)) { e.preventDefault(); if (!e.repeat && !(kube && active.view.page === "home")) dockRef.current?.enter(); return; }
     if (monitoring) {
       // Monitoring's own tabs while it is shown; the Kubernetes tabs stay as they are.
       // A held key leaves the keyboard where it is: the app's leave dialog takes it.
@@ -377,7 +377,7 @@ export function Shell() {
             )}
           </main>
           {/* A shell is in the dock: the dock keeps its outline, the bar says how to leave the terminal. */}
-          {/* Kept mounted (its sessions stay connected) but out of sight on a Kubernetes Home tab, which has no row to follow. */}
+          {/* shortcut: one dock shared by all tabs, hidden on Home; key its sessions by tab id if users ask. Kept mounted (its sessions stay connected) but out of sight on a Kubernetes Home tab, which has no row to follow. */}
           <div style={{ display: kube && active.view.page === "home" ? "none" : "contents" }} data-testid="dock-slot">
             <Dock ref={dockRef} dock={dock} zoneActive={zone === "logs" || zone === "shell"} emptyHint={kube ? undefined : MONITORING_DOCK_HINT} onFocusWorkspace={focusWorkspaceFromDock} />
           </div>

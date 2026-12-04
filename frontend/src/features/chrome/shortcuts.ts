@@ -274,7 +274,7 @@ export function allGroups(kindKey?: string, app?: AppId, installed?: readonly st
   const monitoring = app === "monitoring";
   // Email, Calendar, Audit and Settings have no table keys: the app switch and "?" work everywhere, plus the app's own.
   const plain = app === "email" || app === "calendar" || app === "audit" || app === "settings";
-  const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global"] : ["shell", "row", "logs", "global", "dock"];
+  const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
   // Monitoring has no table, kinds, palette, dock or reviews, and the apps beside it only the switch and "?".
   const shown = (s: Shortcut, scope: Shortcut["scope"]) => s.scope === scope && (plain
     ? scope === "email" || scope === "calendar" || s.id === "apps" || s.id === "help"

@@ -300,10 +300,10 @@ describe("shortcut registry", () => {
 
   it("Monitoring's help leaves out the Kubernetes groups", () => {
     const groups = allGroups(undefined, "monitoring");
-    expect(groups.map(([t]) => t)).toEqual(["Apps and tabs", "Monitoring", "Dashboards", "Explore", "Alerts", "Anywhere"]);
+    expect(groups.map(([t]) => t)).toEqual(["Apps and tabs", "Monitoring", "Dashboards", "Explore", "Alerts", "Anywhere", "Logs", "Dock"]);
     const ids = groups.flatMap(([, list]) => list.map((s) => s.id));
-    for (const id of ["moveKind", "kinds", "palette", "filter", "move", "details", "yaml", "logs", "shell", "scale", "drain"] as const) expect(ids).not.toContain(id);
-    // Dock, logs and review keys are Kubernetes'.
+    for (const id of ["moveKind", "kinds", "palette", "filter", "move", "details", "yaml", "shell", "scale", "drain"] as const) expect(ids).not.toContain(id);
+    // The dock is shared, so its keys and the log pane's are listed; review keys are Kubernetes'.
     expect(groups.find(([t]) => t === "Anywhere")![1].map((s) => s.id)).toEqual(["help"]);
     expect(keysFor("monitoringFind", true)).toEqual(["/", "⌘ K"]);
     // Outside Monitoring the sheet is exactly what it was.
