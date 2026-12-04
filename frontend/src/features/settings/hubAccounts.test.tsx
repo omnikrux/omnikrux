@@ -183,7 +183,7 @@ it("reconnecting a password account opens the form prefilled with an empty passw
   wrap(<MailAccountsSection />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Sign in again" }));
-  const form = within(await screen.findByRole("dialog", { name: "IMAP and SMTP" }));
+  const form = within(await screen.findByRole("dialog", { name: /^Edit connection/ }));
   expect((form.getByLabelText("IMAP server") as HTMLInputElement).value).toBe("mail.example.org");
   expect((form.getByLabelText("App password") as HTMLInputElement).value).toBe("");
 });
@@ -285,7 +285,7 @@ it("a mailbox and its calendar saved with one app password are one card: rename,
   await user.click(card.getByRole("button", { name: "Edit connection" }));
   const form = within(await screen.findByRole("dialog"));
   await user.type(form.getByLabelText("App password"), "new-one");
-  await user.click(form.getByRole("button", { name: "Connect account" }));
+  await user.click(form.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(calls(f, "POST /accounts/password")).toHaveLength(2));
   expect(JSON.parse(String(calls(f, "POST /accounts/password")[1][1]!.body))).toMatchObject({ provider: "caldav", password: "new-one", caldav: { url: "https://caldav.calendar.yahoo.com" } });
 
@@ -311,4 +311,17 @@ it("a 422 from a hub account route is put in words, like the other API calls", a
   vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({ detail: [{ loc: ["body", "host"], msg: "Field required" }] }), { status: 422 }))));
   const { getAccounts } = await import("./api/hubAccounts");
   await expect(getAccounts()).rejects.toThrow("The console's server refused the request: host: Field required.");
+});
+
+it("Edit connection on a CalDAV account is an edit: URL and user filled in, a Save button, no password", async () => {
+  const cal = account({ id: "acc_k", provider: "caldav", address: "ana@example.org", signin: "password", needs: ["calendar"], server: { username: "ana", caldav: { url: "https://dav.example.org/cal/" } } });
+  fakeHub(list([cal]));
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit connection" }));
+  const form = within(await screen.findByRole("dialog", { name: /^Edit connection/ }));
+  expect((form.getByLabelText(/^CalDAV URL/) as HTMLInputElement).value).toBe("https://dav.example.org/cal/");
+  expect((form.getByLabelText(/^User name/) as HTMLInputElement).value).toBe("ana");
+  expect((form.getByLabelText("App password") as HTMLInputElement).value).toBe("");
+  expect(form.getByRole("button", { name: "Save" })).toBeTruthy();
 });

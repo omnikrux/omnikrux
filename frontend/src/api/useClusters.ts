@@ -16,6 +16,8 @@ export function useClusters(): UseQueryResult<Cluster[]> {
       return lifecycle.reconcile(registry, started);
     },
     refetchInterval: 15000,
+    // A page switch mounts readers again: fresh data is not fetched again. Changes invalidate the key, which ignores this.
+    staleTime: 10_000,
   });
 }
 

@@ -82,12 +82,12 @@
 
 /* The pill search: it opens the palette. The colon is the prompt you would type, the keycap the other way in. */
 .cmd {
-  flex: none;
+  flex: 0 1 340px;
+  min-width: 44px;
   display: flex;
   align-items: center;
   gap: 10px;
   box-sizing: border-box;
-  width: 340px;
   max-width: 40vw;
   height: 36px;
   margin-left: auto;

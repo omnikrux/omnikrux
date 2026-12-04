@@ -121,6 +121,12 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* Edge shadows show when more is scrolled out of sight (pure CSS, no scroll listener). */
+  background:
+    linear-gradient(to right, var(--surf) 30%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--surf) 30%, transparent) right / 32px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 22%, transparent), transparent) left / 10px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 22%, transparent), transparent) right / 10px 100% no-repeat scroll;
   padding: 0 16px;
 }
 

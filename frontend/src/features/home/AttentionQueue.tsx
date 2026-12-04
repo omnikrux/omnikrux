@@ -4,7 +4,7 @@ import type { TabNav } from "../shell/browserHistory";
 import { kindView, type KubeView } from "../shell/workspace";
 import { isFailing, NO_FILTER, rowKey, textColumn, type Territory } from "../territories/model";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
-import { connectionProblem } from "./incidentHealth";
+import { connectionDetails, connectionProblem } from "./incidentHealth";
 import s from "./AttentionQueue.module.css";
 
 export function AttentionQueue({ territories, nav, paneActive, searchRef, loading }: {
@@ -68,7 +68,10 @@ export function AttentionQueue({ territories, nav, paneActive, searchRef, loadin
   if (!loading && !territories.length) return null;
   return <section ref={section} aria-labelledby={`${id}-heading`} className={s.queue} onFocusCapture={e => { focused.current = e.target as HTMLElement; }}>
     <h2 id={`${id}-heading`} ref={heading} className={s.heading} tabIndex={-1}>Problems right now</h2>
-    {unavailable.map(t => <button type="button" className={s.connection} key={t.cluster.id} data-attention-target={`cluster:${t.cluster.id}`} onClick={() => openCluster(t)}><ProviderBadge provider={knownProvider(t.cluster.provider)} /><b>{t.cluster.name}</b><span>{connectionProblem(t)}</span><span>Open cluster</span></button>)}
+    {unavailable.map(t => <div key={t.cluster.id} className={s.connectionBox}>
+      <button type="button" className={s.connection} data-attention-target={`cluster:${t.cluster.id}`} onClick={() => openCluster(t)}><ProviderBadge provider={knownProvider(t.cluster.provider)} /><b>{t.cluster.name}</b><span>{connectionProblem(t)}</span><span>Open cluster</span></button>
+      {connectionDetails(t) && <details className={s.details}><summary>Details</summary><code>{connectionDetails(t)}</code></details>}
+    </div>)}
     {partial && ready.length > 0 && <p className={s.note}>Partial coverage: some clusters are updating or unavailable.</p>}
     {count > 0 ? <>
       <button

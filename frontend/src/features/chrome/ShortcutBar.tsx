@@ -76,12 +76,11 @@ export function ShortcutBar({ kind, zone = "table", onOpen }: { kind?: string; z
             <Keys keys={x.keys} /> {x.text}
           </li>
         ))}
-        <li className={s.item}>
-          <button type="button" className={s.more} aria-haspopup="dialog" onClick={onOpen}>
-            <span className={k.k}>{capsOf("help")[0]}</span> all shortcuts
-          </button>
-        </li>
       </ul>
+      {/* Outside the scrolling strip, so it stays reachable when the keys overflow. */}
+      <button type="button" className={s.more} aria-haspopup="dialog" onClick={onOpen}>
+        <span className={k.k}>{capsOf("help")[0]}</span> all shortcuts
+      </button>
     </nav>
   );
 }

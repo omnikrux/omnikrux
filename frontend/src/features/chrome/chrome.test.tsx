@@ -361,7 +361,7 @@ function ShortcutBar(props: Omit<ComponentProps<typeof Bar>, "onOpen">) {
 }
 
 describe("ShortcutBar per kind", () => {
-  const strip = () => Array.from(within(screen.getByRole("navigation", { name: /^Keyboard shortcuts/ })).getAllByRole("listitem")).map((li) => li.textContent);
+  const strip = () => { const nav = within(screen.getByRole("navigation", { name: /^Keyboard shortcuts/ })); return [...nav.getAllByRole("listitem").map((li) => li.textContent), nav.getByRole("button").textContent]; };
   it("shortcut bar follows the active kind", () => {
     const { rerender } = render(<ShortcutBar kind="pods" />);
     expect(strip()).toEqual([

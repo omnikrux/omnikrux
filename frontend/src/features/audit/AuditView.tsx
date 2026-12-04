@@ -32,6 +32,8 @@ const COLUMNS = [
   { key: "outcome", label: "Outcome", base: 112, min: 64 },
   { key: "message", label: "Message", base: 240, min: 64, flex: 2 },
 ];
+/** Narrow windows start with tighter columns so Outcome and Message are in view without a sideways scroll. */
+const COMPACT_BASE: Record<string, number> = { when: 104, who: 48, action: 132, where: 100, what: 100, outcome: 92, message: 150 };
 
 type Item = { type: "row"; record: AuditRecord } | { type: "detail"; record: AuditRecord };
 
@@ -178,7 +180,8 @@ export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFil
     let trackMin = 0;
     const tracks = COLUMNS.map(({ key, base, min, flex }) => {
       const saved = widths.get(key);
-      const width = saved === undefined ? base : Math.max(min, saved);
+      const start = window.innerWidth < 1000 ? Math.min(base, COMPACT_BASE[key] ?? base) : base;
+      const width = saved === undefined ? start : Math.max(min, saved);
       trackMin += width;
       return saved === undefined && flex !== undefined ? `minmax(${width}px, ${flex}fr)` : `${width}px`;
     });

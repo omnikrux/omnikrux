@@ -377,7 +377,10 @@ export function Shell() {
             )}
           </main>
           {/* A shell is in the dock: the dock keeps its outline, the bar says how to leave the terminal. */}
-          <Dock ref={dockRef} dock={dock} zoneActive={zone === "logs" || zone === "shell"} emptyHint={kube ? undefined : MONITORING_DOCK_HINT} onFocusWorkspace={focusWorkspaceFromDock} />
+          {/* Kept mounted (its sessions stay connected) but out of sight on a Kubernetes Home tab, which has no row to follow. */}
+          <div style={{ display: kube && active.view.page === "home" ? "none" : "contents" }} data-testid="dock-slot">
+            <Dock ref={dockRef} dock={dock} zoneActive={zone === "logs" || zone === "shell"} emptyHint={kube ? undefined : MONITORING_DOCK_HINT} onFocusWorkspace={focusWorkspaceFromDock} />
+          </div>
           {(kind || zone === "logs" || zone === "shell") && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
           </div>
         </div>

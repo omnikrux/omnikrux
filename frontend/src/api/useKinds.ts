@@ -10,6 +10,7 @@ export function useKinds(): UseQueryResult<KindsResponse> {
     queryKey: KINDS_QUERY_KEY,
     queryFn: () => getJson<KindsResponse>("/api/kinds"),
     refetchInterval: 60_000,
+    staleTime: 30_000,
   });
 }
 
