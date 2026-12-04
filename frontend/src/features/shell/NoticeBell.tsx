@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { canNotify, useNotices } from "./useNotices";
 import s from "./NoticeBell.module.css";
 
@@ -10,6 +10,13 @@ export function ago(iso: string, now = Date.now()): string {
 }
 const when = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); };
 
+const GAP = 8;
+/** Where the panel goes: under the bell, its right edge on the bell's, then kept at least 8 px inside the window on both sides. */
+export function panelPosition(bell: { right: number; bottom: number }, viewportWidth: number): { left: number; top: number; width: number } {
+  const width = Math.max(0, Math.min(360, viewportWidth - 2 * GAP));
+  return { left: Math.max(GAP, Math.min(bell.right - width, viewportWidth - width - GAP)), top: bell.bottom + 6, width };
+}
+
 /** The bell in the top bar: unread count, the notices, and the browser notifications switch. */
 export function NoticeBell() {
   const { notices, unread, failed, loadedAt, markRead, markAllRead } = useNotices();
@@ -17,6 +24,14 @@ export function NoticeBell() {
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "default" : Notification.permission);
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<CSSProperties>();
+  useLayoutEffect(() => {
+    if (!open) return;
+    const put = () => { const b = root.current?.getBoundingClientRect(); if (b) setPlace(panelPosition(b, window.innerWidth)); };
+    put();
+    window.addEventListener("resize", put);
+    return () => window.removeEventListener("resize", put);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     panel.current?.focus();
@@ -30,7 +45,7 @@ export function NoticeBell() {
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 17h12l-1.5-2v-4.5a4.5 4.5 0 0 0-9 0V15zM10 20h4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
       {failed ? <span className={s.badge} aria-hidden="true">!</span> : unread > 0 && <span className={s.badge} aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
     </button>
-    {open && <div className={s.panel} ref={panel} tabIndex={-1} role="dialog" aria-label="Notices">
+    {open && <div className={s.panel} ref={panel} style={place} tabIndex={-1} role="dialog" aria-label="Notices">
       <h2>Notices {unread > 0 && !failed && <button type="button" className={s.btn} onClick={() => void markAllRead()}>Mark all read</button>}</h2>
       {failed && <p className={s.err} role="alert">Could not load notices. {loadedAt ? `Last loaded at ${hhmm(loadedAt)}.` : "Nothing has loaded yet."}</p>}
       {!failed && notices.length === 0 && <p className={s.sm}>No notices.</p>}

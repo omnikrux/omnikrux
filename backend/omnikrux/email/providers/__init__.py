@@ -51,6 +51,7 @@ class Header:
     invite: bool
     labels: list[str] = field(default_factory=list)
     to_name: str = ""  # the first recipient, for Drafts and Sent where the sender is you
+    folder_id: str | None = None  # where a search found it, so a hit can join the cache
 
 
 @dataclass

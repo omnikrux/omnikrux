@@ -9,6 +9,7 @@ export interface FakeState {
   failNext?: { status: number; code: string; message: string };
   hold?: Promise<void>;  // actions wait for it, as a slow server would
   more?: Conversation[];  // a second page of /conversations
+  syncing?: boolean;  // /conversations says the server is still reading the folder
   holdThread?: Promise<void>; holdRead?: Promise<void>; holdList?: Promise<void>; holdSearch?: Promise<void>;  // those answers wait for it
   sendFails?: boolean;  // POST /send is refused
   down?: boolean;  // accounts and lists answer 502
@@ -57,7 +58,7 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
     if (state.failNext && method !== "GET") { const f = state.failNext; state.failNext = undefined; return json({ detail: { code: f.code, message: f.message } }, f.status); }
     if (path === "/accounts") return json({ accounts: state.accounts });
     if (path === "/conversations" && state.more) return url.searchParams.get("before") ? json({ conversations: state.more, next: null }) : json({ conversations: state.conversations, next: "p2" });
-    if (path === "/conversations") return json({ conversations: state.conversations, next: null });
+    if (path === "/conversations") return json({ conversations: state.conversations, next: null, syncing: !!state.syncing });
     if (path === "/search") return json({ conversations: state.conversations.slice(0, 2), problems: [] });
     if (path === "/templates") return json({ templates: state.templates });
     if (path === "/scheduled" && method === "GET") return json({ jobs: state.jobs });

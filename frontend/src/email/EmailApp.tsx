@@ -26,7 +26,7 @@ const initialView = (): View => {
 };
 const prefix = (p: string, subject: string) => `${p} ${subject.replace(/^((re|fwd?):\s*)+/i, "").trim()}`.trim();
 const chips = (q: string) => [...q.matchAll(/\b(from|to|subject|has):("[^"]+"|\S+)/gi)].map((m) => `${m[1].toLowerCase()}: ${m[2].replace(/"/g, "")}`);
-type Page = { conversations: Conversation[]; next: string | null; problems: { account_id: string; code: string; message: string }[] };
+type Page = { conversations: Conversation[]; next: string | null; syncing?: boolean; problems: { account_id: string; code: string; message: string }[] };
 type ListData = InfiniteData<Page, string | undefined>;
 
 function dueText(job: ScheduledJob): string {
@@ -53,13 +53,6 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     document.addEventListener("keydown", onEsc);
     return () => document.removeEventListener("keydown", onEsc);
   }, [drawer]);
-  // a folder just opened may still be syncing: age 0 says so for 8 s, and an empty one is polled fast until age 2 (20 s)
-  const [age, setAge] = useState(0);
-  useEffect(() => {
-    setAge(0);
-    const a = window.setTimeout(() => setAge(1), 8000), b = window.setTimeout(() => setAge(2), 20000);
-    return () => { window.clearTimeout(a); window.clearTimeout(b); };
-  }, [view]);
   const [toast, setToast] = useState<Toast | null>(null);
   const [hold, setHold] = useState(false);  // the toast has focus or the pointer: it stays
   useEffect(() => setHold(false), [toast]);
@@ -120,6 +113,13 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   }, []);
 
   const accountsQ = useQuery({ queryKey: ["email", "accounts"], queryFn: () => api.accounts(), refetchInterval: 5000, retry: false });
+  // a page load asks each account for new mail now, not at the next minute tick
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current || !accountsQ.data) return;
+    asked.current = true;
+    for (const a of accountsQ.data.accounts) if (!isExpired(a) && !notGranted(a)) void api.refresh(a.id).catch(() => undefined);
+  }, [accountsQ.data]);
   const templatesQ = useQuery({ queryKey: ["email", "templates"], queryFn: () => api.templates(), retry: false });
   const accounts = accountsQ.data?.accounts ?? [];
   const searching = search.trim() !== "" && view.kind !== "scheduled";
@@ -127,7 +127,6 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const listKey = ["email", "list", view, searching ? "search" : tab, search];
   const page = async (before: string | undefined, signal?: AbortSignal): Promise<Page> => {
     if (searching) return { ...(await api.search(search, view.account, signal)), next: null };
-    if (view.kind === "flagged") return { ...(await api.flagged(view.account, signal)), next: null };
     const kind = view.kind === "folder" ? "inbox" : view.kind;
     return { problems: [], ...(await api.conversations({ view: kind as "inbox", account: view.account, folder: view.folder, filter: tab, before }, signal)) };
   };
@@ -159,8 +158,9 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   };
   const poll = useRef(pollFirst);
   poll.current = pollFirst;
-  const emptyFolder = view.kind === "folder" && !!list.data && list.data.pages.every((p) => p.conversations.length === 0);
-  const delay = emptyFolder && age < 2 ? 3000 : 15000;
+  // the server says when a folder or Flagged is still being read: polled fast until it is done
+  const syncing = !searching && !!list.data?.pages[0]?.syncing;
+  const delay = !syncing ? 15000 : list.data?.pages[0]?.conversations.length ? 3000 : 1000; // a first open polls fast
   const polling = accountsQ.isSuccess && view.kind !== "scheduled" && !searching;
   useEffect(() => {
     if (!polling) return;
@@ -311,7 +311,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const current = selected ? rows.find((r) => keyOf(r) === keyOf(selected)) ?? selected : null;
   const selectedAccount = selected ? accounts.find((a) => a.id === selected.account_id) : undefined;
   const working = accounts.filter((a) => !isExpired(a) && !notGranted(a));
-  // only a first sync is "fetching": later passes and failed ones never hold the list (a failure shows above it)
+  // an account before its first pass ends is "fetching" only while the list is empty: cached rows show at once
   const fetching = working.filter((a) => !a.status.updated_at && !a.status.problem);
   const loading = fetching.length > 0 && rows.length === 0 && fetching.some((a) => a.status.phase !== "done");
 
@@ -351,7 +351,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       <div className={s.empty}><h2>Nothing is snoozed</h2><p>Snooze a conversation and it waits here until it comes back to the top of your inbox.</p></div>
     );
     const name = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.name ?? "this folder" : view.kind === "inbox" ? "your inbox" : view.kind === "drafts" ? "Drafts" : view.kind === "flagged" ? "Flagged" : view.kind;
-    if (!searching && view.kind === "folder" && age === 0) return <div className={s.empty} role="status"><p>Syncing {name}…</p></div>;
+    if (syncing) return <div className={s.empty} role="status"><p>Syncing {name}…</p></div>;
     return <div className={s.empty}><p>{searching ? "No conversation matches." : `No mail in ${name}`}</p></div>;
   };
 
@@ -384,6 +384,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             <div className={s.listTitle}>
               <button type="button" ref={drawerBtn} className={`${s.ghost} ${s.drawerBtn}`} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>Folders</button>
               <h2>{listTitle}</h2>{unreadTotal > 0 && <small>{unreadTotal} unread</small>}
+              {syncing && rows.length > 0 && <small className={s.refreshing} role="status">Refreshing</small>}
             </div>
             <div className={s.bar}>
               <div role="group" aria-label="Filter" className={s.tabs}>
