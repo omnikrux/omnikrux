@@ -11,6 +11,19 @@
 .nav:hover { background: var(--okx-hover); color: var(--okx-text); }
 .nav[aria-current="page"] { background: var(--okx-selected); color: var(--okx-text); font-weight: 600; }
 .sub { padding-left: 20px; }
+.folderRow { position: relative; display: flex; align-items: center; }
+.folderRow > .nav { flex: 1; min-width: 0; }
+.more { position: absolute; right: 6px; width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 8px; background: var(--okx-surface-2); color: var(--okx-text-muted); font: inherit; line-height: 1; cursor: pointer; opacity: 0; }
+.folderRow:hover .more, .folderRow:focus-within .more, .more[aria-expanded="true"] { opacity: 1; }
+.more:hover { background: var(--okx-hover); color: var(--okx-text); }
+.more:focus-visible, .menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (hover: none) { .more { opacity: 1; } }
+.menu { position: absolute; top: calc(100% - 2px); right: 6px; z-index: 25; display: flex; flex-direction: column; min-width: 140px; padding: 4px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); box-shadow: var(--okx-shadow-lg); }
+.menu button { padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.menu button:hover { background: var(--okx-hover); }
+.menu .danger { color: var(--okx-danger); }
+.newFolder { color: var(--okx-text-faint); font-size: 13px; }
+.nav[data-drop="ok"] { background: var(--okx-selected); color: var(--okx-text); outline: 2px dashed var(--focus); outline-offset: -2px; }
 .account { display: flex; flex-direction: column; }
 .account > .dim { padding: 0 8px 2px; font-size: 11px; }
 .count, .badge { padding: 0 8px; height: 20px; display: inline-flex; align-items: center; border-radius: 10px; background: var(--okx-surface-3); color: var(--okx-text-muted); font-size: 11.5px; font-weight: 600; }
@@ -76,8 +89,8 @@
 .reading > .message:last-of-type .frame, .reading > .message:last-of-type .plain { flex: 1 0 auto; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; position: sticky; top: 0; z-index: 1; margin: 0 -40px; padding: 14px 18px 8px; background: var(--okx-surface-1); }
 .toolbar select, .field select { height: 34px; padding: 0 8px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--ink); font: inherit; }
-.threadTitle { margin: 8px 0 0; font-size: 24px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.25; }
-.message { max-width: 760px; border: 1px solid var(--okx-border); border-radius: 16px; background: var(--okx-surface-2); overflow: hidden; }
+.threadTitle { width: 100%; max-width: 760px; margin: 8px auto 0; font-size: 24px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.25; }
+.message { max-width: 760px; width: 100%; margin-inline: auto; border: 1px solid var(--okx-border); border-radius: 16px; background: var(--okx-surface-2); overflow: hidden; }
 .messageHead { padding: 16px 22px 12px; }
 .body { padding: 0; }
 .imageNote { margin: 0; padding: 8px 22px; background: var(--okx-surface-3); color: var(--ink-2); }
@@ -161,7 +174,7 @@
 }
 /* 720 and below: Write is a floating button, hidden while a message is open (the rail is a bottom bar). */
 @media (max-width: 720px) {
-  .fab { display: inline-flex; position: fixed; right: 16px; bottom: 76px; z-index: 10; height: 48px; padding: 0 18px; border-radius: 16px; box-shadow: 0 8px 24px #0006; }
+  .fab { display: inline-flex; position: fixed; right: 16px; bottom: 76px; z-index: 10; height: 48px; padding: 0 18px; border-radius: 16px; box-shadow: var(--okx-shadow-lg); }
   .app[data-pane="message"] .fab, .app[data-drawer] .fab { display: none; }
   .list { padding-bottom: 80px; }
   .message { border-radius: 14px; }

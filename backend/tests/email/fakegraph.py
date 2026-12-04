@@ -102,6 +102,8 @@ class FakeGraph:
         r.add_get("/me/mailFolders", self.list_folders)
         r.add_post("/me/mailFolders", self.create_folder)
         r.add_get("/me/mailFolders/{fid}", self.get_folder)
+        r.add_patch("/me/mailFolders/{fid}", self.rename_folder)
+        r.add_delete("/me/mailFolders/{fid}", self.remove_folder)
         r.add_get("/me/mailFolders/{fid}/messages/delta", self.delta)
         r.add_get("/me/mailFolders/{fid}/messages", self.folder_messages)
         r.add_get("/me/messages", self.search)
@@ -150,6 +152,15 @@ class FakeGraph:
         if folder is None:
             return web.json_response({}, status=404)
         return web.json_response(self._folder_json(folder))
+
+    async def rename_folder(self, request):
+        folder = self.folders[request.match_info["fid"]]
+        folder["displayName"] = (await request.json())["displayName"]
+        return web.json_response(self._folder_json(folder))
+
+    async def remove_folder(self, request):
+        del self.folders[request.match_info["fid"]]
+        return web.Response(status=204)
 
     async def create_folder(self, request):
         body = await request.json()

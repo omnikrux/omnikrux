@@ -119,6 +119,14 @@ async def list_accounts(request: Request) -> dict:
                 .group_by(HeaderRow.account_id, HeaderRow.folder_id)
             )
         }
+        totals = {
+            (a, f): n
+            for a, f, n in await session.execute(
+                select(HeaderRow.account_id, HeaderRow.folder_id, func.count()).group_by(
+                    HeaderRow.account_id, HeaderRow.folder_id
+                )
+            )
+        }
     out = []
     for account in accounts:
         status = state.sync.status(account["id"])
@@ -133,6 +141,8 @@ async def list_accounts(request: Request) -> dict:
                         "role": f.role,
                         "parent": f.parent,
                         "unread": counts.get((f.account_id, f.folder_id), 0) if shown else 0,
+                        # shortcut: the cached count, a folder not fully synced holds more
+                        "total": totals.get((f.account_id, f.folder_id), 0),
                     }
                     for f in folders
                     if f.account_id == account["id"]
@@ -626,6 +636,105 @@ async def actions(body: ActionIn, request: Request) -> dict:
         await audit.finish(request, record, True)
     await mail.update_cache(state.sessionmaker, body.account_id, ids, **FLAGS.get(body.action, {}))
     return {"done": len(ids)}
+
+
+class FolderIn(BaseModel):
+    account_id: str
+    name: str = ""
+
+
+USER_ROLES = ("other", "label")  # Inbox, Sent, Trash and the other system folders stay as they are
+
+
+def clean_name(name: str) -> str:
+    name = name.strip()
+    if not name or len(name) > 100 or "/" in name or "\\" in name or not name.isprintable():
+        raise fail(
+            422, "bad_folder_name", "Give the folder a name without slashes, up to 100 letters."
+        )
+    return name
+
+
+async def change_folders(request: Request, account_id: str, action, work):
+    """Audits, runs `work(provider, rows)` on the account, then brings the cached folder list in
+    line with what the server says."""
+    state = request.app.state
+    address = await address_of(request, account_id)
+    async with state.sessionmaker() as session:
+        rows = (
+            await session.scalars(select(FolderRow).where(FolderRow.account_id == account_id))
+        ).all()
+    record = await audit.begin(request, action, "mail", None, {"account": address})
+
+    async def run(provider):
+        result = await work(provider, rows)
+        folders = await provider.folders()
+        async with state.sessionmaker() as session, session.begin():
+            await cache.write_folders(session, account_id, folders)
+        return result
+
+    try:
+        result = await state.sync.use(account_id, run)
+    except BaseException as error:
+        await audit.finish(request, record, False, getattr(error, "message", None))
+        raise
+    await audit.finish(request, record, True)
+    return result
+
+
+def own_folder(rows, folder_id: str):
+    row = next((r for r in rows if r.folder_id == folder_id), None)
+    if row is None:
+        raise fail(404, "folder_not_found", "That folder is not in this account.")
+    if row.role not in USER_ROLES:
+        raise fail(409, "system_folder", "Inbox, Sent, Trash and the other built in folders stay.")
+    return row
+
+
+def free_name(rows, name: str, ignore: str | None = None) -> None:
+    if any(r.name.lower() == name.lower() and r.folder_id != ignore for r in rows):
+        raise fail(409, "folder_exists", "This account already has a folder with that name.")
+
+
+@router.post("/folders", status_code=201)
+async def create_folder(body: FolderIn, request: Request) -> dict:
+    name = clean_name(body.name)
+
+    async def work(provider, rows):
+        free_name(rows, name)
+        made = await provider.create_folder(name)
+        return {"folder_id": made.folder_id, "name": made.name}
+
+    return await change_folders(request, body.account_id, "mail_folder_add", work)
+
+
+@router.patch("/folders/{account_id}/{folder_id:path}")
+async def rename_folder(account_id: str, folder_id: str, body: FolderIn, request: Request) -> dict:
+    name = clean_name(body.name)
+
+    async def work(provider, rows):
+        row = own_folder(rows, folder_id)
+        free_name(rows, name, folder_id)
+        made = await provider.rename_folder(Folder(row.folder_id, row.name, row.role, None), name)
+        return {"folder_id": made.folder_id, "name": made.name}
+
+    return await change_folders(request, account_id, "mail_folder_change", work)
+
+
+@router.delete("/folders/{account_id}/{folder_id:path}")
+async def delete_folder(account_id: str, folder_id: str, request: Request) -> dict:
+    async def work(provider, rows):
+        row = own_folder(rows, folder_id)
+        trash = next((r for r in rows if r.role == "trash"), None)
+        await provider.delete_folder(
+            Folder(row.folder_id, row.name, row.role, None),
+            trash and Folder(trash.folder_id, trash.name, trash.role, None),
+        )
+        return {"done": True}
+
+    result = await change_folders(request, account_id, "mail_folder_remove", work)
+    request.app.state.sync.refresh(account_id)  # Trash now holds the mail
+    return result
 
 
 _draft_locks: dict[tuple[str, str], asyncio.Lock] = {}  # saves of one draft run one at a time

@@ -43,6 +43,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Conversation | null>(null);
   const [compose, setCompose] = useState<ComposeInit | null>(null);
+  const [dragging, setDragging] = useState<Conversation | null>(null);
   const [snoozing, setSnoozing] = useState<Conversation | null>(null);
   const [drawer, setDrawer] = useState(false);
   const drawerBtn = useRef<HTMLButtonElement>(null);
@@ -357,7 +358,9 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
 
   return (
     <div className={s.app} data-testid="email-app" data-pane={selected ? "message" : "list"} data-drawer={drawer || undefined} style={{ "--list": `${listWidth}px` } as CSSProperties}>
-      <FolderPane accounts={accounts} view={view} templates={templatesQ.data?.templates.length ?? 0}
+      <FolderPane accounts={accounts} view={view} dragging={dragging}
+        onDrop={(c, f) => { setDragging(null); if (!(view.kind === "folder" && view.folder === f.folder_id) && !(f.role === "inbox" && view.kind === "inbox")) void act(c, "move", `Moved to ${f.name}`, f.folder_id); }}
+        onFolderChanged={(oldId, newId) => { if (oldId && view.kind === "folder" && view.folder === oldId) change(newId ? { ...view, folder: newId } : { kind: "inbox", account: view.account }); void refreshAccounts(); }} templates={templatesQ.data?.templates.length ?? 0}
         onView={change} onCompose={newMail} onTemplates={() => onOpenAppSettings?.()} onSettings={() => onOpenSettings("mail-accounts")} />
       {drawer && <button type="button" className={s.drawerScrim} aria-label="Close folders" tabIndex={-1} onClick={closeDrawer} />}
       <section ref={middle} className={s.middle} aria-label="Mail">
@@ -409,6 +412,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             {failedSearch.map((p) => <p key={p.account_id} className={s.error} role="alert">{p.message}</p>)}
             {rows.length === 0 ? empty() : (
               <ConversationList accounts={accounts} toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
+                onDrag={view.kind === "drafts" || view.kind === "scheduled" ? undefined : setDragging}
                 onSelect={(c) => (view.kind === "drafts" ? void openDraft(c) : select(c))}
                 onMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined} moreLoading={list.isFetchingNextPage} moreError={list.isFetchNextPageError ? words(list.error) : null} />
             )}

@@ -217,6 +217,10 @@ class FakeImap:
                     ]
                 elif command == "CREATE":
                     self.boxes[words[1]] = Box()
+                elif command == "RENAME":
+                    self.boxes[words[2]] = self.boxes.pop(words[1])
+                elif command == "DELETE":
+                    del self.boxes[words[1]]
                 elif command == "APPEND":
                     box = self.boxes[words[1]]
                     uid = self.add(words[1], literals[0], flags=("\\Seen", "\\Draft"))

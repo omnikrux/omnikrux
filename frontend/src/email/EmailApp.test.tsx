@@ -515,4 +515,52 @@ describe("EmailApp", () => {
     expect(screen.queryByText("Opening the conversation…")).toBeNull();
     release();
   });
+
+  describe("folders", () => {
+    const withProjects = () => account({ folders: [...account().folders, { folder_id: "f-proj", name: "Projects", role: "other", parent: null, unread: 0, total: 3 }] });
+    const nav = () => within(screen.getByRole("navigation", { name: "Folders" }));
+    const drag = (row: HTMLElement, onto: HTMLElement) => {
+      const data = { effectAllowed: "", dropEffect: "", setData: () => {} };
+      fireEvent.dragStart(row, { dataTransfer: data });
+      fireEvent.dragOver(onto, { dataTransfer: data });
+      fireEvent.drop(onto, { dataTransfer: data });
+      return data;
+    };
+
+    it("dropping a conversation on a folder of its account moves it, with Undo", async () => {
+      installFakeEmailApi({ accounts: [withProjects()] });
+      show();
+      const row = (await screen.findByText("Subject 1")).closest("button")!;
+      const data = drag(row, await nav().findByRole("button", { name: "Projects" }));
+      expect(data.dropEffect).toBe("move");
+      expect(await screen.findByText("Moved to Projects")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    });
+
+    it("a drop on Flagged or on another account's folder is refused and nothing moves", async () => {
+      const other = account({ id: "acc_2", address: "b@x.test", folders: [{ folder_id: "g-proj", name: "Elsewhere", role: "other", parent: null, unread: 0 }] });
+      installFakeEmailApi({ accounts: [withProjects(), other] });
+      show();
+      const row = (await screen.findByText("Subject 1")).closest("button")!;
+      expect(drag(row, nav().getByRole("button", { name: "Flagged" })).dropEffect).toBe("");
+      expect(drag(row, await nav().findByRole("button", { name: "Elsewhere" })).dropEffect).toBe("");
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    });
+
+    it("system folders have no menu; a user folder can be renamed and deleted, and a new one created", async () => {
+      const fake = installFakeEmailApi({ accounts: [withProjects()] });
+      show();
+      await nav().findByRole("button", { name: "Projects" });
+      expect(nav().queryByRole("button", { name: "Folder options for Trash" })).toBeNull();
+      fireEvent.click(nav().getByRole("button", { name: "New folder" }));
+      fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "Receipts" } });
+      fireEvent.click(screen.getByRole("button", { name: "Create folder" }));
+      await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path === "/folders")!.body).toEqual({ account_id: "acc_1", name: "Receipts" }));
+      fireEvent.click(await nav().findByRole("button", { name: "Folder options for Projects" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+      expect(screen.getByText("3 messages go to Trash first, then the folder is removed.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Delete folder" }));
+      await waitFor(() => expect(fake.calls.some((c) => c.method === "DELETE" && c.path === "/folders/acc_1/f-proj")).toBe(true));
+    });
+  });
 });

@@ -256,6 +256,38 @@ class GraphProvider:
                 out.append(error or response.get("body") or {})
         return out
 
+    async def create_folder(self, name: str) -> Folder:
+        item = await self._call("POST", "/me/mailFolders", json={"displayName": name})
+        _folders.pop((self._base, self._token), None)
+        return Folder(item["id"], item["displayName"], "other", None)
+
+    async def rename_folder(self, folder: Folder, name: str) -> Folder:
+        item = await self._call(
+            "PATCH", f"/me/mailFolders/{folder.folder_id}", json={"displayName": name}
+        )
+        _folders.pop((self._base, self._token), None)
+        return Folder(item["id"], item["displayName"], folder.role, None)
+
+    async def delete_folder(self, folder: Folder, trash: Folder | None) -> None:
+        """Every message goes to `trash` first; the folder is removed only when that worked."""
+        ids: list[str] = []
+        page = await self._call(
+            "GET",
+            f"/me/mailFolders/{folder.folder_id}/messages",
+            params={"$select": "id", "$top": "100"},
+        )
+        while True:
+            ids += [m["id"] for m in page["value"]]
+            if not page.get("@odata.nextLink"):
+                break
+            page = await self._call("GET", page["@odata.nextLink"])
+        if ids:
+            if trash is None:
+                raise ProviderError("rejected", "This account has no Trash folder.")
+            await self.move(ids, trash)
+        await self._call("DELETE", f"/me/mailFolders/{folder.folder_id}")
+        _folders.pop((self._base, self._token), None)
+
     async def ensure_folder(self, role: Literal["snoozed"]) -> Folder:
         if self._snoozed is None:
             for folder in await self.folders():
