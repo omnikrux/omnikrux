@@ -99,7 +99,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
         <div className={styles.field}><label htmlFor="tk-title">Title</label><input id="tk-title" maxLength={200} {...invalidProps(error, "tk-title")} value={title} onChange={e => setTitle(e.target.value)} /></div>
         <div className={styles.field}>
           <span id="tk-col">Board column</span>
-          <div className={styles.seg} role="group" aria-labelledby="tk-col">
+          <div className={styles.segWrap} role="group" aria-labelledby="tk-col">
             {columns.map(({ key: k, name: l }) => <button key={k} type="button" aria-pressed={col === k} onClick={() => setCol(k)}>{l}</button>)}
           </div>
         </div>

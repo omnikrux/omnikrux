@@ -2,9 +2,9 @@ import type { CSSProperties, KeyboardEvent } from "react";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
 import type { EventOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
-import { PTO_NAMES } from "../rota/bits";
+import { PTO_NAMES, ptoTone } from "../rota/bits";
 import { onCallOnDay } from "../rota/oncall";
-import { clocksOf, placeEvent, type Placed, snapResize, snapStep, zonedParts } from "../time";
+import { clocksOf, placeEvent, type Placed, type Resize, snapResize, snapStep, zonedParts } from "../time";
 
 export interface ViewData {
   zone: string;
@@ -25,7 +25,7 @@ export interface ViewData {
   /** Calendars that take changes, by key: only their events can be dragged. */
   writable: Record<string, boolean>;
   /** Move or resize an event by whole days and minutes (a drag, or Alt with the arrow keys). */
-  onShift?(e: EventOut, days: number, minutes: number, resize: boolean, keyboard?: boolean): void;
+  onShift?(e: EventOut, days: number, minutes: number, resize: Resize, keyboard?: boolean): void;
   onEvent(e: EventOut): void;
   onTask(t: TaskOut): void;
   onWindow?(w: WindowOut): void;
@@ -65,10 +65,10 @@ function windowParts(w: WindowOut, day: string, zone: string): Placed[] {
   return partsOf(w, { start: w.starts_at, end: w.ends_at, all_day: false } as EventOut, zone).filter(p => p.day === day);
 }
 
-export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[]; pto: PtoOut[] }
+export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[]; pto: PtoOut[]; /** Ids of the PTO that carries its name on this day: a run is named once, on its first day, on Monday, or on the first day shown. */ ptoNamed: Set<string> }
 
-export function dayItems(d: ViewData, day: string): DayItems {
-  const out: DayItems = { allDay: [], timed: [], tasks: [], freezes: [], maint: [], pto: [] };
+export function dayItems(d: ViewData, day: string, lead = true): DayItems {
+  const out: DayItems = { allDay: [], timed: [], tasks: [], freezes: [], maint: [], pto: [], ptoNamed: new Set() };
   for (const event of d.events) {
     for (const part of partsOf(event, event, d.zone)) {
       if (part.day !== day) continue;
@@ -81,6 +81,7 @@ export function dayItems(d: ViewData, day: string): DayItems {
   out.tasks = d.tasks.filter(t => t.due_date === day && (t.checklist ? d.show.checklists : d.show.tasks) && match(t.title));
   if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (isFreezeWin(w)) out.freezes.push(w); else out.maint.push({ w, part }); }
   if (d.show.oncall) out.pto = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date);
+  for (const p of out.pto) if (lead || day === p.start_date || weekdayIndex(day) === 0) out.ptoNamed.add(p.id);
   return out;
 }
 
@@ -162,7 +163,10 @@ export function rotaSegments(d: ViewData, days: string[]): RotaSegment[] {
   return out;
 }
 
-export const PtoChip = ({ p }: { p: PtoOut }) => <span className={`${styles.item} ${styles.pto}`} title={p.note || undefined}>PTO, {PTO_NAMES[p.kind]}</span>;
+/** One bar over a run of days: only the day that is `named` says what it is, the others are the same bar without text. */
+export const PtoChip = ({ p, named = true }: { p: PtoOut; named?: boolean }) => (
+  <span className={`${styles.item} ${styles.pto} ${ptoTone(p.kind)} ${named ? "" : styles.ptoCont}`} title={p.note || undefined}>{named ? `PTO, ${PTO_NAMES[p.kind]}` : <span className={styles.sr}>{`PTO, ${PTO_NAMES[p.kind]}`}</span>}</span>
+);
 
 /** Everything that has no time of day, for one day. `grid` leaves maintenance windows out: the hour grid draws them at their time. */
 
@@ -170,7 +174,7 @@ export function AllDayCell({ d, items, grid, detail, keys, drag }: { d: ViewData
   return (
     <>
       {items.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />)}
-      {items.pto.map(p => <PtoChip key={p.id} p={p} />)}
+      {items.pto.map(p => <PtoChip key={p.id} p={p} named={items.ptoNamed.has(p.id)} />)}
       {items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} keys={keys === "grid" ? "days" : keys} drag={drag} />)}
       {items.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />)}
       {!grid && items.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />)}

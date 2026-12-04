@@ -48,10 +48,14 @@ describe("days off", () => {
     expect(workdaysByYear("2026-12-28", "2027-01-05")).toEqual({ "2026": 4, "2027": 3 });
     expect(workdays("2026-12-26", "2026-12-27")).toBe(0);
   });
-  it("takes Vacation and Other from the balance, not Sick, split into taken and planned", () => {
+  it("counts each type apart: Vacation and National days have their own balance, Sick and Other none", () => {
     const rows = [pto("2026-12-24", "2026-12-31"), pto("2026-11-09", "2026-11-09", "sick"), pto("2026-06-02", "2026-06-02", "other"), pto("2026-12-30", "2027-01-04")];
-    // 24 to 31 Dec: 6; 2 Jun: 1; 30 and 31 Dec of the last one: 2 (its 1 and 4 Jan count in 2027).
-    expect(balance(rows, 2026, 25, "2026-12-04")).toEqual({ allowed: 25, taken: 1, planned: 8, used: 9, left: 16 });
+    // 24 to 31 Dec: 6; 30 and 31 Dec of the last one: 2 (its 1 and 4 Jan count in 2027). Other and Sick stay out.
+    expect(balance(rows, 2026, 25, "2026-12-04")).toEqual({ allowed: 25, taken: 0, planned: 8, used: 8, left: 17 });
+    const nat = [...rows, pto("2026-12-07", "2026-12-12", "national")];
+    expect(balance(nat, 2026, 25, "2026-12-04").used).toBe(8);
+    expect(balance(nat, 2026, 10, "2026-12-04", "national")).toEqual({ allowed: 10, taken: 0, planned: 5, used: 5, left: 5 });
+    expect(balance(rows, 2026, 0, "2026-12-04", "other").taken).toBe(1);
     expect(balance(rows, 2027, 25, "2026-12-04").used).toBe(2);
     expect(balance([pto("2026-12-01", "2026-12-08")], 2026, 25, "2026-12-04")).toMatchObject({ taken: 3, planned: 3 });
   });

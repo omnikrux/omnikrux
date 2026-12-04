@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { failure } from "../../api/http";
 import { addShifts, updateShift } from "../api/client";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
@@ -46,7 +46,9 @@ interface Props {
 
 export default function ShiftDrawer({ people, rota, pto, windows, handover, zone, now, editing, prefill, onPeople, onClose, onSaved }: Props) {
   const start = editing ? stamp(editing.starts_at, zone) : prefill?.from ?? nextHandover(now, zone, handover);
-  const [picked, setPicked] = useState<string[]>(editing?.person_id ? [editing.person_id] : []);
+  const [picked, setPicked] = useState<string[]>(editing?.person_id ? [editing.person_id] : people.length === 1 ? [people[0].id] : []);
+  const [personError, setPersonError] = useState<string | null>(null);
+  const tilesRef = useRef<HTMLDivElement>(null);
   const [role, setRole] = useState<Role>(editing?.role ?? "primary");
   const [len, setLen] = useState<Length>(editing || prefill ? "custom" : "week");
   const [from, setFrom] = useState(start);
@@ -57,7 +59,7 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
   const [error, setError] = useState<string | null>(null);
   const many = !editing && repeat !== "none";
 
-  const pick = (id: string) => setPicked(p => (many ? (p.includes(id) ? p.filter(x => x !== id) : [...p, id]) : [id]));
+  const pick = (id: string) => { setPersonError(null); setPicked(p => (many ? (p.includes(id) ? p.filter(x => x !== id) : [...p, id]) : [id])); };
   const pickLen = (l: Length) => { setLen(l); if (l !== "custom") { const [a, b] = preset(l, from, handover); setFrom(a); setTo(b); } };
   const pickRepeat = (r: typeof repeat) => { setRepeat(r); if (r === "none") setPicked(p => p.slice(0, 1)); };
 
@@ -87,7 +89,7 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
   }
 
   const save = async () => {
-    if (!named.length) return setError(many ? "Pick who is on call, in turn order." : "Pick who is on call.");
+    if (!named.length) { setPersonError(many ? "Pick who is on call, in turn order." : "Pick who is on call."); tilesRef.current?.querySelector<HTMLElement>("button")?.focus(); return; }
     if (!a || !b) return setError("The end must be after the start.");
     const times = { starts_at: a.toISOString(), ends_at: b.toISOString() };
     try {
@@ -101,19 +103,20 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
   return (
     <Panel label={title} title={title} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)} error={error ? { text: error } : null}
       footer={<><span className={styles.hint} style={{ marginRight: "auto" }}>Handover time {handover}</span><button type="button" className={styles.btn} data-keep onClick={onClose}>Cancel</button><button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>{editing ? "Save shift" : "Add shift"}</button></>}>
-      <div className={styles.field} role="group" aria-labelledby="shift-person">
+      <div className={styles.field} role="group" aria-labelledby="shift-person" aria-describedby={personError ? "shift-person-err" : undefined}>
         <span id="shift-person">{many ? "People, in turn order" : "Person"}</span>
         {people.length ? (
-          <div className={css.tiles}>
+          <div className={css.tiles} ref={tilesRef}>
             {people.map(p => (
               <button key={p.id} type="button" data-keep className={css.tile} aria-pressed={picked.includes(p.id)} onClick={() => pick(p.id)}>
                 <Avatar id={p.id} name={p.name} size={28} />
                 <span><b>{p.name}</b><small>{personLine(p) || "No role set"}</small></span>
-                {many && picked.includes(p.id) && <span className={css.order}>{picked.indexOf(p.id) + 1}</span>}
+                {many ? picked.includes(p.id) && <span className={css.order}>{picked.indexOf(p.id) + 1}</span> : <i className={css.radio} aria-hidden="true" />}
               </button>
             ))}
           </div>
         ) : <p className={styles.note} role="note">Nobody is on the people list yet.</p>}
+        {personError && <span id="shift-person-err" className={styles.err} role="alert">{personError}</span>}
         <span className={styles.hint}>Picked from On-call people. <button type="button" className={`${styles.btn} ${styles.btnGhost}`} style={{ height: 24, padding: "0 6px" }} onClick={onPeople}>Add a person</button></span>
       </div>
       {!editing?.override_of && <div className={styles.field} role="group" aria-labelledby="shift-role">

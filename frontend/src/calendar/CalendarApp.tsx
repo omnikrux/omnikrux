@@ -17,7 +17,7 @@ import DayNotes from "./notes/DayNotes";
 import CalendarList, { DEFAULT_KEPT, DEFAULT_OPTIONS, type Kept, type Options, PROVIDER } from "./side/CalendarList";
 import { parseCalendarHash } from "./route";
 import MiniMonth from "./side/MiniMonth";
-import { addDays, agoText, dayOf, fromZoned, monthGrid, nextSlot, shiftedTimes, weekStart } from "./time";
+import { addDays, agoText, dayOf, fromZoned, monthGrid, nextSlot, shiftedTimes, weekStart, type Resize } from "./time";
 import AgendaView from "./views/AgendaView";
 import type { ViewData } from "./views/items";
 import MonthView from "./views/MonthView";
@@ -114,7 +114,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const [options, setOptionsState] = useState<Options>(() => ({ ...DEFAULT_OPTIONS, ...stored<Partial<Options>>("omnikrux.calendar.options", {}) }));
   const setOptions = (o: Options) => { keep("omnikrux.calendar.options", o); setOptionsState(o); };
   const [notice, setNotice] = useState<{ text: string; tone?: "bad"; undo?: () => void } | null>(null);
-  const [pick, setPick] = useState<{ event: EventOut; days: number; minutes: number; resize: boolean; keyboard?: boolean } | null>(null);
+  const [pick, setPick] = useState<{ event: EventOut; days: number; minutes: number; resize: Resize; keyboard?: boolean } | null>(null);
   // The chip that opened the "Which events?" question gets the focus back when it closes.
   const opener = useRef<HTMLElement | null>(null);
   const closePick = () => { setPick(null); opener.current?.focus?.(); opener.current = null; };
@@ -133,9 +133,10 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   // A move notice is only worth an Undo for a while: later the event may have changed again.
   useEffect(() => {
     if (!notice?.undo) return;
-    const id = window.setTimeout(() => setNotice(null), 15_000);
+    const id = window.setTimeout(() => setNotice(null), 8_000);
     return () => window.clearTimeout(id);
   }, [notice]);
+  useEffect(() => setNotice(n => (n?.tone === "bad" ? n : null)), [tab]);
   const [panel, setPanel] = useState<{ event: EventOut | null; slot?: { day: string; time: string } } | null>(null);
   const [winPanel, setWinPanel] = useState<{ window: WindowOut | null; kind: WindowKind } | null>(null);
   const [taskPanel, setTaskPanel] = useState<{ task: TaskOut | null; column: Column } | null>(null);
@@ -211,10 +212,10 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   };
   // The event lands where it was dropped at once; the calendar is written in the background, one
   // move at a time, since a second move carries the times the first one wrote.
-  const write = (e: EventOut, scope: Scope, next: Times, seen: Times, back?: Times, undoing = false) => {
+  const write = (e: EventOut, scope: Scope, next: Times, seen: Times, back?: Times, undoing = false, verb = "Moved") => {
     const job = ++jobs.current.last;
     setMove(e.key, { ...next, job });
-    setNotice({ text: undoing ? `Put "${e.title}" back.` : `Moved "${e.title}".`, undo: back ? () => write(e, scope, back, next, undefined, true) : undefined });
+    setNotice({ text: undoing ? `Put "${e.title}" back.` : `${verb} "${e.title}".`, undo: back ? () => write(e, scope, back, next, undefined, true, verb) : undefined });
     const at = e.calendar.indexOf("/");
     jobs.current.pending += 1;
     jobs.current.chain = jobs.current.chain.then(async () => {
@@ -241,11 +242,11 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       }
     });
   };
-  const shift = (e: EventOut, days: number, minutes: number, resize: boolean, scope?: Scope, keyboard?: boolean) => {
+  const shift = (e: EventOut, days: number, minutes: number, resize: Resize, scope?: Scope, keyboard?: boolean) => {
     if (e.series_id && !scope) { opener.current = document.activeElement as HTMLElement | null; return setPick({ event: e, days, minutes, resize, keyboard }); }
     if (keyboard) refocus.current = e.key;
     const seen = { start: e.start, end: e.end };
-    write(e, scope ?? "this", shiftedTimes(e, days, minutes, resize, zone), seen, scope === "all" ? undefined : seen);
+    write(e, scope ?? "this", shiftedTimes(e, days, minutes, resize, zone), seen, scope === "all" ? undefined : seen, false, resize ? "Resized" : "Moved");
   };
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
   const data: ViewData = {

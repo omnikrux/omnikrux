@@ -199,11 +199,12 @@ async def test_settings_have_defaults_and_are_checked(cal):
     assert (await cal.client.get(f"{API}/oncall-settings")).json() == {
         "handover": "09:00",
         "pto_days": 25,
+        "national_days": 10,
     }
     saved = await cal.client.put(
-        f"{API}/oncall-settings", json={"handover": "08:30", "pto_days": 21}
+        f"{API}/oncall-settings", json={"handover": "08:30", "pto_days": 21, "national_days": 12}
     )
-    assert saved.json() == {"handover": "08:30", "pto_days": 21}
+    assert saved.json() == {"handover": "08:30", "pto_days": 21, "national_days": 12}
     assert (await cal.client.get(f"{API}/oncall-settings")).json()["handover"] == "08:30"
     bad = await cal.client.put(f"{API}/oncall-settings", json={"handover": "25:00", "pto_days": 21})
     assert bad.status_code == 422
@@ -242,3 +243,28 @@ def test_old_shifts_are_kept_and_linked_to_people(tmp_path):
         ("o_4", "Unknown", people["Unknown"], "primary", None),
     ]
     assert set(contact) == {("", "", "", 0)}
+
+
+def test_national_days_setting_is_added_and_old_data_kept(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with engine.begin() as conn:
+        upgrade_chain(conn, CALENDAR_CHAIN, "c0005")
+        conn.execute(text("INSERT INTO calendar_settings (key, value) VALUES ('pto_days', '21')"))
+        conn.execute(
+            text(
+                "INSERT INTO calendar_pto (id, person_id, kind, start_date, end_date, note, added_at) "
+                "VALUES ('p1', 'x', 'sick', '2026-12-01', '2026-12-02', '', '2026-11-01 10:00:00')"
+            )
+        )
+        upgrade_chain(conn, CALENDAR_CHAIN)
+        settings = dict(conn.execute(text("SELECT key, value FROM calendar_settings")).all())
+        kinds = conn.execute(text("SELECT kind FROM calendar_pto")).all()
+    assert settings == {"pto_days": "21", "national_days": "10"}
+    assert [tuple(k) for k in kinds] == [("sick",)]
+
+
+async def test_national_day_is_a_pto_kind(cal):
+    me = (await cal.client.post(f"{API}/people", json={"name": "Me", "is_me": True})).json()["id"]
+    body = {"kind": "national", "start_date": "2026-12-01", "end_date": "2026-12-01", "note": ""}
+    made = await cal.client.post(f"{API}/pto", json=body)
+    assert made.status_code == 200 and made.json()["kind"] == "national" and me

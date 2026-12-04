@@ -50,10 +50,10 @@ export interface ShiftIn { person_id: string; role: Role; starts_at: string; end
 export interface RotationIn { person_ids: string[]; role: Role; override_of?: string | null; starts_at: string; ends_at: string; repeat: { cycle_days: number; count: number } | null }
 export interface PersonIn { name: string; email: string; phone: string; pager: string; role: string; is_me: boolean }
 export interface PersonOut extends PersonIn { id: string }
-export type PtoKind = "vacation" | "sick" | "other";
+export type PtoKind = "vacation" | "national" | "sick" | "other";
 export interface PtoIn { kind: PtoKind; start_date: string; end_date: string; note: string }
 export interface PtoOut extends PtoIn { id: string; person_id: string }
-export interface OncallSettings { handover: string; pto_days: number }
+export interface OncallSettings { handover: string; pto_days: number; national_days: number }
 
 export interface StatusOut {
   zone: string;

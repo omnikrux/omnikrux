@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { PersonOut, PtoKind, Role } from "../api/types";
 import { fromZoned, iso, zonedParts } from "../time";
+import styles from "../Calendar.module.css";
 import css from "./OnCall.module.css";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -23,7 +24,9 @@ export function lengthText(ms: number): string {
   return r ? `${d} d ${r} h` : `${d} days`;
 }
 export const ROLE_NAMES: Record<Role, string> = { primary: "Primary", secondary: "Secondary" };
-export const PTO_NAMES: Record<PtoKind, string> = { vacation: "Vacation", sick: "Sick", other: "Other" };
+export const PTO_NAMES: Record<PtoKind, string> = { vacation: "Vacation", national: "National day", sick: "Sick", other: "Other" };
+/** One colour per type: the class sets --pto, which every PTO band, bar, meter and legend dot reads. */
+export const ptoTone = (k: PtoKind) => styles[`t_${k}`];
 
 /** Local "YYYY-MM-DDTHH:MM" of an instant, and back. */
 export const stamp = (at: Date | string, zone: string) => { const p = zonedParts(new Date(at), zone); return `${iso(p.y, p.m, p.d)}T${two(p.h)}:${two(p.min)}`; };
