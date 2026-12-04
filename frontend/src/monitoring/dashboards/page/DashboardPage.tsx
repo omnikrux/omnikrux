@@ -101,6 +101,13 @@ export interface RereadFailure {
 
 /** Said above the tabs while the dashboard couldn't be read again; the page shows it as last read. */
 function RereadNotice({ failed, buttonRef }: { failed: RereadFailure; buttonRef: RefObject<HTMLButtonElement | null> }) {
+  if (failed.error.code === "not_found") {
+    return (
+      <div className={e.notice} data-kind="reread" role="alert">
+        <p className={e.noticeLine}>This dashboard was deleted somewhere else. You see the last copy, and it can't be saved here.</p>
+      </div>
+    );
+  }
   return (
     <div className={e.notice} data-kind="reread" role="alert">
       <p className={e.noticeLine}>Couldn't read this dashboard again, so it shows as last read. {failure(failed.error, "try again")}</p>
@@ -936,7 +943,8 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       <DashboardHeader title={spec.title || dashboard.title} titleId={titleId} titleRef={title}
         ownerName={dashboard.owner_name || ctx.ownerName} onOwner={openOwner} readyMade={ready}
         tabs={tabs} tab={tab} tabIds={tabIds} onTab={selectTab} tabRefs={tabRefs}
-        timeControl={<TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton} />}
+        timeControl={<TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton}
+          note={editing ? "For viewing only. The range isn't saved with the dashboard." : undefined} />}
         refreshControl={<RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
           onChange={(r: RefreshSpec) => replace({ refresh: r })} />}
         editRef={editButton} onEdit={copyToEdit.busy ? undefined : edit} moreRef={moreButton} actions={actions}

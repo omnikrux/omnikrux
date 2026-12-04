@@ -415,6 +415,7 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
             onChange={(e) => pickOwner(e.target.value)}>
             {owner === null && <option value="">{projects.isError || groups.isError ? "Couldn't read the projects" : "Loading…"}</option>}
             {owners.map((o) => <option key={ownerKey(o.owner)} value={ownerKey(o.owner)}>{o.label}</option>)}
+            {groups.data === undefined && !groups.isError && <option disabled>Loading groups…</option>}
           </select>
           {err("scope") && <p id={`${id}-owner-e`} className={s.fieldError}>{err("scope")}</p>}
         </div>

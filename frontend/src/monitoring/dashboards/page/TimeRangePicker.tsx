@@ -14,11 +14,13 @@ interface Props {
   onClose(restore: boolean): void;
   onPick(time: TimeSpec): void;
   buttonRef: RefObject<HTMLButtonElement | null>;
+  /** A short line under the menu (while editing: the range is for viewing, not saved). */
+  note?: string;
 }
 
 const AFTER = "Pick a To time after From.";
 
-export function TimeRangePicker({ time, open, onOpen, onClose, onPick, buttonRef }: Props) {
+export function TimeRangePicker({ time, open, onOpen, onClose, onPick, buttonRef, note }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const fromField = useRef<HTMLInputElement>(null);
@@ -93,6 +95,7 @@ export function TimeRangePicker({ time, open, onOpen, onClose, onPick, buttonRef
               <span className={s.check} aria-hidden="true" />Custom range…
             </button>
           </div>
+          {note && <p className={s.formats}>{note}</p>}
           {custom && (
             <form className={s.custom} onSubmit={apply} noValidate>
               <p id={`${id}-formats`} className={s.formats}>{LOCAL_TIME_COPY}</p>
