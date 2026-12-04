@@ -236,6 +236,7 @@ async def test_edit_review_again_rebases_onto_the_live_version(env):
     obj = await opened(env)
     text = edited(obj, replicas=4)
     live(env)["metadata"]["resourceVersion"] = "8"  # someone else changed it
+    live(env)["metadata"]["labels"] = {"other": "x"}  # ... and added a label the YAML lacks
 
     # Without `rebase` the stale YAML is still refused ...
     assert (await plan_edit(env, text)).status_code == 409
@@ -244,6 +245,7 @@ async def test_edit_review_again_rebases_onto_the_live_version(env):
     assert r.status_code == 200, r.text
     body = r.json()
     assert any("changed while you were editing" in w for w in body["warnings"])
+    assert "other" in str(body["diff"])  # the revert of their label is in the diff, not hidden
     assert (await apply(env, body["plan_id"])).status_code == 200
     assert live(env)["spec"]["replicas"] == 4
     assert puts(env)[-1]["body"]["metadata"]["resourceVersion"] == "8"

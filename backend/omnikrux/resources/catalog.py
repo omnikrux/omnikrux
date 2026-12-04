@@ -235,15 +235,19 @@ class KindCatalog:
         self, cluster_id: str, refresh: bool
     ) -> tuple[ClusterKindsStatus | None, ClusterKinds | None]:
         try:
-            found = await asyncio.wait_for(
-                self.cluster(cluster_id, refresh=refresh), self._union_wait
-            )
+            async with asyncio.timeout(self._union_wait) as cap:
+                found = await self.cluster(cluster_id, refresh=refresh)
         except KeyError:
             return None, None
-        except TimeoutError:  # the discovery goes on and the next call joins it
-            return ClusterKindsStatus(
-                state="loading", message="Still reading this cluster.", failed_groups={}
-            ), None
+        except TimeoutError as exc:
+            if cap.expired():  # our cap: the discovery goes on and the next call joins it
+                return ClusterKindsStatus(
+                    state="loading", message="Still reading this cluster.", failed_groups={}
+                ), None
+            message = kube_error_message(
+                exc, "read which kinds the cluster serves"
+            )  # the cluster's own timeout
+            return ClusterKindsStatus(state="error", message=message, failed_groups={}), None
         except Exception as exc:  # noqa: BLE001 (one cluster's failure is its own entry)
             message = kube_error_message(exc, "read which kinds the cluster serves")
             return ClusterKindsStatus(state="error", message=message, failed_groups={}), None

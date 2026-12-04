@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { hashFor, parseHash } from "../../route";
 import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
-import { kindView, sameView, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
+import { kindView, sameView, type AppId, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
 
 type Move<V> = V | ((view: V) => V);
 type Mode = "push" | "replace";
@@ -22,9 +22,9 @@ export interface TabNav<V> {
  * Browsers rate-limit history writes (WebKit throws, Chromium drops them), so a refused write
  * leaves the in-app history as the only history rather than breaking navigation.
  */
-function write(kind: "pushState" | "replaceState", entry: number, hash: string): void {
+function write(kind: "pushState" | "replaceState", entry: number, hash: string, app?: string): void {
   try {
-    history[kind]({ omnikrux: entry }, "", hash);
+    history[kind]({ omnikrux: entry, app }, "", hash);
   } catch {
     // Throttled: the browser's Back and Forward lag behind until the next write lands.
   }
@@ -37,14 +37,17 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
 
   // Only a changed address or entry number is written: a row move or filter keystroke that
   // keeps the tab needs no browser write at all.
-  const replace = useCallback(() => {
+  const addressNow = useCallback(() => {
     const state = current.current;
     // Settings keeps its tab or section address, Email and Calendar the part after #/email or #/calendar (#/calendar/task/5): their own views or a link wrote them.
-    const own = (state.app === "settings" && parseHash(location.hash)?.hasOwnProperty("settingsTab")) || (state.app === "email" && location.hash.startsWith("#/email")) || (state.app === "calendar" && location.hash.startsWith("#/calendar"));
-    const hash = own ? location.hash : hashFor(state.app, state.app === "monitoring" ? state.monitoring.active : state.kubernetes.active);
-    if (location.hash === hash && history.state?.omnikrux === seq.current) return;
-    write("replaceState", seq.current, hash);
+    const own = (state.app === "settings" && (() => { const t = parseHash(location.hash); return !!t && "app" in t && t.app === "settings" && (t.settingsTab !== undefined || t.section !== undefined); })()) || (state.app === "email" && location.hash.startsWith("#/email")) || (state.app === "calendar" && location.hash.startsWith("#/calendar"));
+    return own ? location.hash : hashFor(state.app, state.app === "monitoring" ? state.monitoring.active : state.kubernetes.active);
   }, []);
+  const replace = useCallback(() => {
+    const hash = addressNow();
+    if (location.hash === hash && history.state?.omnikrux === seq.current && history.state?.app === current.current.app) return;
+    write("replaceState", seq.current, hash, current.current.app);
+  }, [addressNow]);
 
   const applyLink = useCallback(() => {
     const target = parseHash(location.hash);
@@ -83,12 +86,17 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
         seq.current++;
       } else {
         const state = current.current;
-        if (state.app === "kubernetes" && n !== seq.current) {
+        const entryApp = e.state?.app as AppId | undefined;
+        if (entryApp && entryApp !== state.app) {
+          // Back or Forward across an app switch: show that app, leave tab histories as they are.
+          const action = { type: "switchApp", app: entryApp } as const;
+          current.current = workspaceReducer(state, action);
+          dispatch(action);
+        } else if (state.app === "kubernetes" && n !== seq.current) {
           const action = { type: n < seq.current ? "back" : "forward", id: state.kubernetes.active } as const;
           current.current = workspaceReducer(state, action);
           dispatch(action);
-        }
-        if (state.app === "monitoring" && n !== seq.current) {
+        } else if (state.app === "monitoring" && n !== seq.current) {
           const action = { type: "monitoring", action: { type: n < seq.current ? "back" : "forward", id: state.monitoring.active } } as const;
           current.current = workspaceReducer(state, action);
           dispatch(action);
@@ -101,7 +109,16 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     return () => window.removeEventListener("popstate", onPopState);
   }, [applyLink, dispatch, replace]);
 
-  useEffect(() => { replace(); }, [ws.app, ws.kubernetes.active, ws.monitoring.active, replace]);
+  // Switching apps adds an entry (Back returns to the app before); anything else rewrites the current one.
+  // An entry with no app (a typed or followed link) is rewritten in place, never pushed.
+  const shownApp = useRef(ws.app);
+  useEffect(() => {
+    const was = history.state?.app;
+    const changed = shownApp.current !== ws.app; // not on mount: a reload restores the app, it does not switch
+    shownApp.current = ws.app;
+    if (changed && typeof was === "string" && was !== ws.app) write("pushState", ++seq.current, addressNow(), ws.app);
+    else replace();
+  }, [ws.app, ws.kubernetes.active, ws.monitoring.active, replace, addressNow]);
 
   const navigate = useCallback((id: string, view: Move<KubeView>, mode: Mode) => {
     const state = current.current;
@@ -113,7 +130,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     current.current = workspaceReducer(state, action);
     dispatch(action);
     if (state.app !== "kubernetes" || id !== state.kubernetes.active) return;
-    if (mode === "push") write("pushState", ++seq.current, hashFor("kubernetes", id));
+    if (mode === "push") write("pushState", ++seq.current, hashFor("kubernetes", id), "kubernetes");
     else replace();
   }, [dispatch, replace]);
 
@@ -144,7 +161,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     current.current = workspaceReducer(state, action);
     dispatch(action);
     if (state.app !== "monitoring" || id !== state.monitoring.active) return false;
-    if (mode === "push") write("pushState", ++seq.current, hashFor("monitoring", id));
+    if (mode === "push") write("pushState", ++seq.current, hashFor("monitoring", id), "monitoring");
     else replace();
     return false;
   }, [dispatch, replace]);

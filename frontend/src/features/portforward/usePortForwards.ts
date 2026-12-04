@@ -24,7 +24,7 @@ export interface PortForwards {
 }
 
 /** The running forwards, read every 5 s, with start and stop. A start or stop also refreshes the audit log. */
-export function usePortForwards(): PortForwards {
+export function usePortForwards(poll = true): PortForwards {
   const queryClient = useQueryClient();
   const lifecycle = clusterLifecycle(queryClient);
   const query = useQuery({
@@ -37,7 +37,7 @@ export function usePortForwards(): PortForwards {
         !lifecycle.isRemoved(cluster_id) && !lifecycle.wasRemovedSince(cluster_id, started) &&
         (!lifecycle.wasRemovedSince(cluster_id, 0) || registry?.some(cluster => cluster.id === cluster_id)));
     },
-    refetchInterval: (q) => (q.state.data?.length ? FORWARDS_POLL_MS : IDLE_POLL_MS), // nothing forwarded: a start refreshes at once
+    refetchInterval: (q) => !poll ? false : (q.state.data?.length ? FORWARDS_POLL_MS : IDLE_POLL_MS), // nothing forwarded: a start refreshes at once
     staleTime: 2000, // many parts of the page ask at once on a load: they share one read
     retry: false,
   });

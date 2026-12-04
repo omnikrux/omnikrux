@@ -45,7 +45,8 @@ def default_watch_error(exc: Exception) -> str:
     if isinstance(exc, ClusterUnavailable):
         return exc.message
     if isinstance(exc, aiohttp.ClientConnectorError):
-        where = f"{exc.host}:{exc.port}"
+        host = f"[{exc.host}]" if ":" in str(exc.host) else exc.host
+        where = f"{host}:{exc.port}"
         return f"Can't reach this cluster at {where}. Check that it is running and that the address is right."
     return f"Can't reach this cluster: {str(exc) or type(exc).__name__}"
 

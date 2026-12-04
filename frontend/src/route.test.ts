@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { parseHash, hashFor } from "./route";
 
 describe("hash routing", () => {
+  it("takes any Email address as Email", () => {
+    for (const h of ["#/email", "#/email/scheduled", "#/email/folder/INBOX%2FSub", "#/email/folder/Dr%C3%A4fte", "#/email/Search?q=a"]) expect(parseHash(h)).toEqual({ app: "email" });
+    expect(parseHash("#/emailx")).toBeNull();
+  });
   it("parses new hashes", () => {
     expect(parseHash("#/kubernetes/tab-1")).toEqual({ app: "kubernetes", tab: "tab-1" });
     expect(parseHash("#/kubernetes")).toEqual({ app: "kubernetes" });
