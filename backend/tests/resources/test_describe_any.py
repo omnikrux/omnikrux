@@ -257,7 +257,11 @@ def test_node_describe_capacity_taints_and_pods():
     }
     cap = section(d, "Capacity")
     assert cap.columns == ["Resource", "Capacity", "Allocatable"]
-    assert texts(cap) == [["cpu", "8", "7800m"], ["memory", "16 Gi", "15 Gi"], ["pods", "110", "110"]]
+    assert texts(cap) == [
+        ["cpu", "8", "7800m"],
+        ["memory", "16 Gi", "15 Gi"],
+        ["pods", "110", "110"],
+    ]
     taints = section(d, "Taints")
     assert texts(taints) == [
         ["dedicated", "gpu", "NoSchedule"],
