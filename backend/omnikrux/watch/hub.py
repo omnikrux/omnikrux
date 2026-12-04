@@ -133,6 +133,9 @@ class WatchHub:
         self._idle_seconds = idle_seconds
         self._on_forget = on_forget
         self._caches: dict[Key, WatchCache] = {}
+        # shortcut: a cluster whose last watch is evicted while down stays "reported down" until
+        # it comes back, so a later failure is not logged again; fine, upgrade if it hides outages.
+        self._down: set[str] = set()
         self._refs: dict[Key, int] = {}
         self._evictions: dict[Key, asyncio.Task] = {}
         self._subscriptions: set[Subscription] = set()
@@ -252,6 +255,9 @@ class WatchHub:
             except Exception:
                 logger.warning("forgetting cluster %s elsewhere failed", cluster_id, exc_info=True)
 
+    async def _cluster_name(self, cluster_id: str) -> str:
+        return next(c.name for c in await self._registry.list() if c.id == cluster_id)
+
     async def _watch_error(self, cluster_id: str, exc: Exception) -> str:
         """Words a failed watch. A cloud cluster's raw error can name its private API endpoint
         (Plan 5 R48), so only cloud-safe wording is published for it; a file cluster keeps its
@@ -273,6 +279,8 @@ class WatchHub:
                 cid,
                 lambda: self._source_for(cid, kind_key),
                 describe_error=lambda exc: self._watch_error(cid, exc),
+                label=lambda: self._cluster_name(cid),
+                down=self._down,
                 max_rows=EVENTS_MAX_ROWS if kind_key == "events" else None,
             )
         self._refs[key] = self._refs.get(key, 0) + 1

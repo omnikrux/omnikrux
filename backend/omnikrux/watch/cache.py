@@ -2,8 +2,11 @@ import asyncio
 import contextlib
 import json
 import logging
+import ssl
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal
+
+import aiohttp
 
 from omnikrux.kube.client import ClusterUnavailable
 from omnikrux.resources.catalog import KindNotServed
@@ -30,6 +33,9 @@ class Message(dict):
         return self._text
 
 
+# Failures that mean "can't reach the cluster": one line, no traceback.
+CONNECTIVITY_ERRORS = (OSError, TimeoutError, ssl.SSLError, aiohttp.ClientError)
+
 # How often to ask again whether a cluster that doesn't serve the kind serves it now.
 ABSENT_RECHECK_SECONDS = 300
 
@@ -53,17 +59,22 @@ class WatchCache:
         cluster_id: str,
         source_factory: Callable[[], Awaitable[ResourceSource]],
         *,
-        backoff: Sequence[float] = (1, 2, 5, 10, 30),
+        backoff: Sequence[float] = (1, 2, 4, 8, 16, 32, 64, 128, 300),
         stable_seconds: float = 30,
         min_watch_interval: float = 1,
         describe_error: Callable[[Exception], Awaitable[str]] | None = None,
         max_rows: int | None = None,
+        label: Callable[[], Awaitable[str]] | None = None,
+        down: set[str] | None = None,
     ):
         """`backoff` steps reset only once a watch proved stable: it delivered an event or stayed
         up for `stable_seconds`. Watches restart at most once per `min_watch_interval` seconds."""
         self.cluster_id = cluster_id
         self._source_factory = source_factory
         self._describe_error = describe_error
+        self._label = label
+        # Cluster ids already reported down, shared by every kind of a cluster: one line per change.
+        self._down = down if down is not None else set()
         self._backoff = tuple(backoff)
         self._stable_seconds = stable_seconds
         self._min_watch_interval = min_watch_interval
@@ -172,17 +183,32 @@ class WatchCache:
                 await self._discard_source()
                 if self._stable:
                     step = 0
-                if isinstance(exc, ClusterUnavailable):
-                    logger.warning("cluster %s unavailable: %s", self.cluster_id, exc.message)
-                else:
-                    logger.warning("watch failed for cluster %s", self.cluster_id, exc_info=True)
                 message = await self._error_message(exc)
+                await self._log_down(exc, message)
                 self._retry.clear()
                 self._set_state("error", message)
                 last_error = message
                 delay = self._backoff[min(step, len(self._backoff) - 1)]
                 step += 1
                 await self._wait_backoff(delay)
+
+    async def _cluster_name(self) -> str:
+        if self._label is not None:
+            with contextlib.suppress(Exception):
+                return await self._label()
+        return self.cluster_id
+
+    async def _log_down(self, exc: Exception, message: str) -> None:
+        """One line when a cluster goes down (the reason, no traceback for a known connectivity
+        failure); retries stay quiet."""
+        if self.cluster_id in self._down:
+            return
+        self._down.add(self.cluster_id)
+        name = await self._cluster_name()
+        if isinstance(exc, (ClusterUnavailable, *CONNECTIVITY_ERRORS)):
+            logger.warning("cluster %s is unreachable: %s", name, message)
+        else:
+            logger.warning("watch failed for cluster %s", name, exc_info=True)
 
     async def _error_message(self, exc: Exception) -> str:
         if self._describe_error is not None:
@@ -199,6 +225,9 @@ class WatchCache:
         self.rows = {row["uid"]: row for row in built if row is not None}
         self._cap()
         self._set_state("ready", None)
+        if self.cluster_id in self._down:
+            self._down.discard(self.cluster_id)
+            logger.info("cluster %s is reachable again", await self._cluster_name())
         for msg in self._snapshot_messages():
             self._broadcast(msg)
         return rv
