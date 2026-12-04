@@ -543,6 +543,7 @@ def _applied(old: SourceConfig, change: SourceChange) -> SourceConfig:
     )
     return replace(
         old,
+        id="",  # unsaved: an id would let the SSL context cache keep or poison the stored source's
         url=(change.url or None) if change.url is not None else old.url,
         cluster=change.cluster or old.cluster,
         path_prefix=old.path_prefix if change.path_prefix is None else change.path_prefix,
