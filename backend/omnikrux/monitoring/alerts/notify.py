@@ -265,7 +265,9 @@ class Notifier:
         self._belled.add(target.id)
         body = {
             "app": "monitoring",
-            "title": BELL_TITLE.format(rule=rule.name, project=project_name),
+            "title": BELL_TITLE.format(rule=rule.name, project=project_name)[
+                :200
+            ],  # the hub's limit
             "when": now.isoformat(),
             "link": f"/#/monitoring/alerts/{quote(rule.id, safe='')}",
             "level": "warning",
