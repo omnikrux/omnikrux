@@ -501,9 +501,9 @@ async def test_a_series_made_here_can_end_after_n_times_or_on_a_day(dav):
     assert len(standups(found, "Three")) == 3 and len(standups(found, "Until")) == 3
     assert "COUNT=3" in raw_of(dav, first.id.split("|")[0].rsplit("/", 1)[1][:-4])
     assert "UNTIL=20261221T235959Z" in raw_of(dav, second.id.split("|")[0].rsplit("/", 1)[1][:-4])
-    got = await dav.provider.get_event(dav.ops, standups(found, "Three")[1].id)
+    got = await dav.provider.get_event(dav.ops, standups(found, "Three")[1].id, with_rule=True)
     assert (got.repeat, got.count, got.until) == ("weekly", 3, None)
-    got = await dav.provider.get_event(dav.ops, standups(found, "Until")[1].id)
+    got = await dav.provider.get_event(dav.ops, standups(found, "Until")[1].id, with_rule=True)
     assert (got.repeat, got.count, got.until) == ("weekly", None, date(2026, 12, 21))
 
 
@@ -512,7 +512,7 @@ async def test_an_end_made_elsewhere_shows_and_survives_a_save(dav):
     start = datetime(2026, 11, 30, tzinfo=UTC)
     found = await dav.provider.events(dav.ops, start, start + timedelta(days=14))
     mine = standups(found, "Weekdays")
-    got = await dav.provider.get_event(dav.ops, mine[0].id)
+    got = await dav.provider.get_event(dav.ops, mine[0].id, with_rule=True)
     assert (got.repeat, got.until) == ("weekly", date(2026, 12, 31))
     save = EventIn(title="Renamed", start=mine[0].start, end=mine[0].end, all_day=False)
     await dav.provider.update(dav.ops, mine[0].id, save, "all")
@@ -583,3 +583,55 @@ async def test_location_round_trips_and_clears(dav):
     assert (await dav.provider.get_event(dav.ops, made.id)).location == "Hall B"
     await dav.provider.update(dav.ops, made.id, event.model_copy(update={"location": None}), "all")
     assert (await dav.provider.get_event(dav.ops, made.id)).location is None
+
+
+MOVED = (
+    DAILY.replace("daily-1", "moved-1")
+    .replace("Standup", "Moved")
+    .replace("COUNT=5", "COUNT=6")
+    .replace("T093000Z", "T100000Z")
+    .replace("T103000Z", "T110000Z")
+    .replace(
+        "END:VEVENT\nEND:VCALENDAR",
+        "EXDATE:20261203T100000Z\n"
+        "END:VEVENT\nBEGIN:VEVENT\nUID:moved-1\nDTSTAMP:20261101T000000Z\n"
+        "RECURRENCE-ID:20261201T100000Z\nDTSTART:20261201T140000Z\nDTEND:20261201T150000Z\n"
+        "SUMMARY:Moved\nEND:VEVENT\nEND:VCALENDAR",
+    )
+)
+
+
+async def test_splitting_at_a_moved_occurrence_keeps_the_series_slot_and_exceptions(dav):
+    await put_raw(dav, MOVED)
+    found = await dav.provider.events(dav.ops, T0, T0 + timedelta(days=10))
+    moved = standups(found, "Moved")[1]
+    assert moved.start == datetime(2026, 12, 1, 14, 0, tzinfo=UTC)
+    edit = EventIn(title="Fresh", start=moved.start, end=moved.end, all_day=False)
+    await dav.provider.update(dav.ops, moved.id, edit, "following")
+    found = standups(await dav.provider.events(dav.ops, T0, T0 + timedelta(days=10)), "Fresh")
+    assert [(e.start.day, e.start.hour) for e in found] == [(1, 14), (2, 10), (4, 10), (5, 10)]
+
+
+async def test_a_file_holding_only_a_changed_occurrence_can_still_be_read(dav):
+    only = (
+        DAILY.replace("daily-1", "lone-1")
+        .replace(
+            "DTSTART:20261130T093000Z", "RECURRENCE-ID:20261201T093000Z\nDTSTART:20261201T110000Z"
+        )
+        .replace("DTEND:20261130T103000Z", "DTEND:20261201T120000Z")
+        .replace("RRULE:FREQ=DAILY;COUNT=5\n", "")
+    )
+    await put_raw(dav, only)
+    got = await dav.provider.get_event(dav.ops, f"{dav.ops}lone-1.ics|", with_rule=True)
+    assert got is None  # no master: absent, not an error
+    got = await dav.provider.get_event(
+        dav.ops, f"{dav.ops}lone-1.ics|20261201T093000Z", with_rule=True
+    )
+    assert got is not None and got.start == datetime(2026, 12, 1, 11, 0, tzinfo=UTC)
+
+
+async def test_a_single_event_made_to_repeat_keeps_its_zone(dav):
+    made = await dav.provider.create(dav.ops, timed(8, 22, "Late"))
+    edit = timed(8, 22, "Late").model_copy(update={"repeat": "weekly", "zone": "Europe/Berlin"})
+    await dav.provider.update(dav.ops, made.id, edit, "all")
+    assert "TZID=Europe/Berlin" in raw_of(dav, made.id.split("|")[0].rsplit("/", 1)[1][:-4])

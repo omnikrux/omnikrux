@@ -92,7 +92,7 @@ describe("Calendar tab", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Standup/ }));
     const panel = await screen.findByRole("dialog", { name: "Event" });
     await userEvent.click(within(panel).getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByText("Change only this event, or all events in the series?")).toBeTruthy();
+    expect(await screen.findByText("Change only this event, this and the events after it, or all events in the series?")).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
     await userEvent.click(screen.getByRole("button", { name: "All events" }));
     await waitFor(() => expect(calls.some(c => c.method === "PUT")).toBe(true));
@@ -313,15 +313,30 @@ describe("Calendar C13: requests, remembered tab, delete toast", () => {
   it("offers Undo after deleting one event, which creates it again, and the Put back notice goes away", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
-      await deleteOne();
+      await deleteOne({ location: "Room 4" });
       await userEvent.click(await screen.findByRole("button", { name: "Yes, delete event" }));
       await waitFor(() => expect(calls.some(c => c.url === "/api/calendar/events/delete")).toBe(true));
       await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
-      await waitFor(() => expect(calls.find(c => c.method === "POST" && c.url === "/api/calendar/events")?.body).toMatchObject({ account_id: "acc_g", calendar_id: "ops", event: { title: "Standup", start: ev().start, end: ev().end } }));
+      await waitFor(() => expect(calls.find(c => c.method === "POST" && c.url === "/api/calendar/events")?.body).toMatchObject({ account_id: "acc_g", calendar_id: "ops", event: { title: "Standup", start: ev().start, end: ev().end, location: "Room 4" } }));
       expect(await screen.findByText(/Put "Standup" back/)).toBeTruthy();
       act(() => { vi.advanceTimersByTime(8_100); });
       expect(screen.queryByText(/Put "Standup" back/)).toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+
+  it("saves and deletes with the scope this and following", async () => {
+    await deleteOne({ series_id: "s1" });
+    await userEvent.click(await screen.findByRole("button", { name: "Delete this and following" }));
+    await waitFor(() => expect(calls.find(c => c.url === "/api/calendar/events/delete")?.body).toMatchObject({ scope: "following", event_id: "e1" }));
+    cleanup();
+    calls.length = 0;
+    serve({ ...world(), events: { calendars: [cal()], events: [ev({ series_id: "s1" })] } });
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: /Standup/ }));
+    const panel = await screen.findByRole("dialog", { name: "Event" });
+    await userEvent.click(within(panel).getByRole("button", { name: "Save changes" }));
+    await userEvent.click(await screen.findByRole("button", { name: "This and following" }));
+    await waitFor(() => expect(calls.find(c => c.method === "PUT")?.body).toMatchObject({ scope: "following", event_id: "e1" }));
   });
 
   it("offers no Undo after deleting one occurrence of a series", async () => {

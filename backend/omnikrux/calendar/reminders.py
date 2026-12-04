@@ -182,6 +182,8 @@ def notice_title(target: Target, now: datetime, zone: ZoneInfo) -> str:
     if target.anchor is None:
         return target.title
     minutes = round((target.anchor - now).total_seconds() / 60)
+    if minutes < -3:  # a notice that came late must not say "now"
+        return f"{target.title} started {-minutes} min ago"
     if minutes < 1:
         return f"{target.title} starts now"
     if minutes < 90:

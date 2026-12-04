@@ -265,3 +265,18 @@ async def test_a_failed_cut_takes_the_new_series_back(google):
         await provider.update("a", "m1_8", data, "following")
     assert err.value.code == "split_failed" and "Nothing was changed" in err.value.message
     assert [e["id"] for e in fake.events.values() if e["summary"] == "New"] == []
+
+
+async def test_split_count_is_taken_in_the_series_zone_across_a_clock_change(google):
+    provider, fake, _ = google
+    series(fake)
+    fake.events["m1"]["start"] = {
+        "dateTime": "2026-10-20T09:00:00+02:00",
+        "timeZone": "Europe/Berlin",
+    }
+    fake.events["m1"]["recurrence"] = ["RRULE:FREQ=WEEKLY;COUNT=8"]
+    fake.events["m1_8"]["start"] = {"dateTime": "2026-11-10T09:00:00+01:00"}
+    start = datetime(2026, 11, 10, 8, 0, tzinfo=UTC)
+    data = EventIn(title="New", start=start, end=start + timedelta(hours=1), all_day=False)
+    made = await provider.update("a", "m1_8", data, "following")
+    assert fake.events[made.id]["recurrence"] == ["RRULE:FREQ=WEEKLY;COUNT=5"]

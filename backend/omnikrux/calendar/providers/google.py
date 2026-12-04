@@ -256,6 +256,8 @@ class GoogleCalendar:
             rule = rule_for(old, data, zone_named(zone) or zone_named(data.zone))
         elif old is not None and old.get("COUNT"):
             first = _parse_edge(master["start"])[0]
+            if zone_named(zone) and isinstance(first, datetime):  # count in the series' zone
+                first = first.astimezone(zone_named(zone))
             left = int(old["COUNT"][0]) - count_before(old, first, at)
             rule = {**old, "COUNT": [max(left, 1)]}
         else:

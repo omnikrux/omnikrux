@@ -84,6 +84,12 @@ class FakeGraph:
                     return {**raw, **view}
             return raw
 
+        @api.get("/me/events/{eid}/instances")
+        async def instances(eid: str, request: Request):
+            if (refused := await enter(request)) is not None:
+                return refused
+            return page(fake.events[eid].get("_instances", []), request)
+
         @api.post("/me/calendars/{cid}/events")
         async def create(cid: str, request: Request):
             body = await request.json()

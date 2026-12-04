@@ -290,7 +290,13 @@ class GraphCalendar:
                 "$top": "100",
             },
         )
-        return sum(1 for item in found if not item.get("isCancelled"))
+        # The list skips deleted occurrences, a count limit includes them: add those before `before`.
+        gone = await self._api.call(
+            "GET", self._event_url(master_id), params={"$select": "cancelledOccurrences"}
+        )
+        cut = as_utc(before).date().isoformat()
+        deleted = sum(1 for item in gone.get("cancelledOccurrences") or [] if item[-10:] < cut)
+        return sum(1 for item in found if not item.get("isCancelled")) + deleted
 
     async def _split(
         self, calendar_id: str, occurrence: dict, master: dict, data: EventIn

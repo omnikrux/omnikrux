@@ -323,3 +323,18 @@ def test_the_notice_says_how_long_to_go_and_uses_24_hour_time():
     assert notice_title(later, now, berlin) == "Review starts at 15:05"
     assert notice_title(tomorrow, now, berlin) == "Demo starts Sun 6 Dec at 15:05"
     assert notice_title(Target("Task", "/x", "ops"), now, berlin) == "Task"
+
+
+def test_a_late_notice_says_it_started_rather_than_starts_now():
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from omnikrux.calendar.reminders import Target, notice_title
+
+    zone = ZoneInfo("Europe/Berlin")
+    now = datetime(2026, 12, 5, 9, 12, tzinfo=UTC)
+    target = Target("Standup", "/x", "ops", anchor=datetime(2026, 12, 5, 9, 0, tzinfo=UTC))
+    assert notice_title(target, now, zone) == "Standup started 12 min ago"
+    assert (
+        notice_title(target, datetime(2026, 12, 5, 9, 1, tzinfo=UTC), zone) == "Standup starts now"
+    )

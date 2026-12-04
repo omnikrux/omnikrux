@@ -252,7 +252,7 @@ def rule_fields(rule, zone: tzinfo | None) -> dict:
     }
 
 
-def rule_for(old, data: EventIn, zone: tzinfo | None) -> dict:
+def rule_for(old, data: EventIn, zone: tzinfo | None, floating: bool = False) -> dict:
     """The rule `data` asks for. Same frequency as `old`: its other parts (BYDAY, INTERVAL) stay
     and only the end changes; another frequency starts a plain rule."""
     freq = data.repeat.upper() if data.repeat else "DAILY"
@@ -261,7 +261,10 @@ def rule_for(old, data: EventIn, zone: tzinfo | None) -> dict:
     rule.pop("UNTIL", None)
     rule.pop("COUNT", None)
     if data.until:
-        rule["UNTIL"] = [until_value(data.until, data.all_day, zone)]
+        last = until_value(data.until, data.all_day, zone)
+        if floating and isinstance(last, datetime):  # a floating series ends in floating time
+            last = datetime.combine(data.until, time(23, 59, 59))
+        rule["UNTIL"] = [last]
     if data.count:
         rule["COUNT"] = [data.count]
     return rule

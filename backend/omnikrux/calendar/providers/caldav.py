@@ -215,7 +215,10 @@ def _apply_rule(master: icalendar.Event, data: EventIn) -> None:
     old = rules_of(master)
     first = master.decoded("DTSTART")
     zone = first.tzinfo if isinstance(first, datetime) else None
-    _set(master, "RRULE", rule_for(old[0] if old else None, data, zone))
+    floating = isinstance(first, datetime) and first.tzinfo is None
+    if not old and data.zone and isinstance(first, datetime):  # a new series: local time zone
+        zone = ZoneInfo(data.zone)
+    _set(master, "RRULE", rule_for(old[0] if old else None, data, zone, floating))
 
 
 def _rule_fields(master: icalendar.Event) -> dict:
@@ -385,6 +388,21 @@ def _shift_series(
             master.add(name, [later(d.dt) for item in items for d in item.dts])
 
 
+def _slot_of(cal, recid, data: EventIn, zone: tzinfo | None):
+    """Start and end of the split occurrence's original slot, moved by the edit in wall time."""
+    if not isinstance(data.start, datetime):
+        return recid, recid + (data.end - data.start)
+
+    def local(value) -> datetime:
+        return _utc(value).astimezone(zone or UTC).replace(tzinfo=None)
+
+    moved = _override_of(cal, recid)
+    shift = local(data.start) - local(moved.decoded("DTSTART") if moved is not None else recid)
+    begin = local(recid) + shift
+    back = lambda v: v.replace(tzinfo=zone or UTC)
+    return back(begin), back(begin + (local(data.end) - local(data.start)))
+
+
 def _merged(old: icalendar.Calendar, text: str) -> str:
     """`text` is the new content of a stored event. When it holds only changed occurrences, they
     replace those of the stored series and its master stays; otherwise it replaces everything."""
@@ -516,8 +534,12 @@ class CalDavCalendar:
         def work(client: DAVClient) -> Event | None:
             try:
                 obj = self._load(client, calendar_id, href)
-                master = _master_of(obj.icalendar_instance)
-                rule = _rule_fields(master)
+                # a file with only a changed occurrence has no master: the rule stays empty
+                master = next(
+                    (c for c in obj.icalendar_instance.walk("VEVENT") if "RECURRENCE-ID" not in c),
+                    None,
+                )
+                rule = _rule_fields(master) if with_rule and master is not None else {}
 
                 def shown(event: Event) -> Event:
                     for name, value in rule.items():
@@ -525,6 +547,8 @@ class CalDavCalendar:
                     return event
 
                 if recid is None:
+                    if master is None:
+                        return None
                     return shown(_event_of(href, master, None, _etag_of(obj)))
                 # A moved occurrence is no longer at its original time: its own override has the times.
                 override = _override_of(obj.icalendar_instance, recid)
@@ -670,11 +694,22 @@ class CalDavCalendar:
             _set(comp, "UID", uid)
         self._edit_all(new, new_master, recid, data)  # also checks the move stays on the same day
         _text(new_master, data)
-        _times(new_master, data.start, data.end)
-        begins = _day(data.start)
+        # The new series starts at the split occurrence's original slot, shifted like its copied
+        # overrides and EXDATEs, so a moved occurrence does not drag the whole series along.
+        start, end = _slot_of(
+            cal, recid, data, first.tzinfo if isinstance(first, datetime) else None
+        )
+        _times(new_master, start, end)
+        begins = _day(start)
         for comp in list(new.walk("VEVENT")):
-            if "RECURRENCE-ID" in comp and _day(comp.decoded("RECURRENCE-ID")) <= begins:
+            if "RECURRENCE-ID" not in comp:
+                continue
+            at = _day(comp.decoded("RECURRENCE-ID"))
+            if at < begins:
                 new.subcomponents.remove(comp)
+            elif at == begins:  # the split occurrence's own changed copy stays, with the new values
+                _text(comp, data)
+                _times(comp, data.start, data.end)
         found = new_master.get("EXDATE")
         if found:
             items = found if isinstance(found, list) else [found]
@@ -724,8 +759,18 @@ class CalDavCalendar:
             master = _master_of(cal)
             if scope == "following" and recid is not None and rules_of(master):
                 return self._split(client, calendar_id, href, obj, data, recid)
+            fresh = False
             if recid is None or scope != "this":
                 start, end = self._edit_all(cal, master, recid, data)
+                if (
+                    data.repeat
+                    and data.zone
+                    and not rules_of(master)
+                    and isinstance(start, datetime)
+                ):
+                    zone = ZoneInfo(data.zone)  # a new series keeps its local time, like create
+                    start, end = _utc(start).astimezone(zone), _utc(end).astimezone(zone)
+                    fresh = True
                 target = master
                 _apply_rule(master, data)
             else:
@@ -738,7 +783,13 @@ class CalDavCalendar:
                     cal.add_component(target)
                 start, end = data.start, data.end
             _text(target, data)
-            _times(target, start, end)
+            if fresh:  # a new series, moved into its zone: written as it is, with its time zone
+                _set(target, "DTSTART", start)
+                _set(target, "DURATION", None)
+                _set(target, "DTEND", end)
+                cal.add_missing_timezones()
+            else:
+                _times(target, start, end)
             obj.save(precondition="etag", increase_seqno=False)
             return _event_of(href, target, None, _etag_of(obj))
 

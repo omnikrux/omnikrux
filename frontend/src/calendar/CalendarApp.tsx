@@ -199,12 +199,12 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   // Tasks, checklists, rota and windows are Calendar's own: their changes never wait on a calendar server.
   const refresh = () => client.invalidateQueries({ queryKey: ["calendar"], predicate: q => q.queryKey[1] !== "events" });
   // An event save changes the events, its reminder and the notices, nothing else: the other lists are not asked again.
-  const refreshEvents = () => client.invalidateQueries({ queryKey: ["calendar"], predicate: q => ["events", "reminder", "status"].includes(q.queryKey[1] as string) });
+  const refreshEvents = () => client.invalidateQueries({ queryKey: ["calendar"], predicate: q => ["events", "reminder", "status", "event-rule"].includes(q.queryKey[1] as string) });
   // shortcut: the undo recreates title, time and text only (not the reminder or notes), and a series is not undoable; upgrade when delete moves to the server as a trash.
   const deleted = (e: EventOut) => {
     if (e.series_id) { setNotice({ text: `Deleted "${e.title}".` }); return; }
     const at = e.calendar.indexOf("/");
-    const back = () => createEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), { title: e.title, all_day: e.all_day, start: e.start, end: e.end, description: e.description, repeat: null, zone })
+    const back = () => createEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), { title: e.title, all_day: e.all_day, start: e.start, end: e.end, description: e.description, location: e.location, repeat: null, zone })
       .then(() => { setNotice({ text: `Put "${e.title}" back.` }); return refreshEvents(); })
       .catch(err => setNotice({ text: `"${e.title}" could not be put back. ${failure(err)}`, tone: "bad" }));
     setNotice({ text: `Deleted "${e.title}".`, undo: () => void back() });
