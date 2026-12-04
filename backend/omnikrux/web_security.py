@@ -68,7 +68,7 @@ def content_policy(static_dir: Path | None) -> bytes:
     """The page's policy. Scripts run only from this origin, plus the inline scripts of the
     built index.html (the import map), allowed by their hash and nothing else."""
     page = static_dir / "index.html" if static_dir else None
-    html = page.read_bytes().decode("utf-8") if page and page.is_file() else ""
+    html = page.read_text(encoding="utf-8") if page and page.is_file() else ""
     hashes = [
         "'sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode() + "'"
         for body in _INLINE_SCRIPT.findall(html)
