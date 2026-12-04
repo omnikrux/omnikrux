@@ -130,11 +130,16 @@
   padding: 0 16px;
 }
 
+@media (max-width: 1000px) {
+  .who { display: none; }
+  .scroll { padding: 0 8px; }
+}
+
 .table {
   --audit-gap: 12px;
   --audit-start: 18px;
   --audit-end: 14px;
-  min-width: calc(var(--audit-track-min) + 6 * var(--audit-gap) + var(--audit-start) + var(--audit-end) + 2px);
+  min-width: calc(var(--audit-track-min) + var(--audit-count, 6) * var(--audit-gap) + var(--audit-start) + var(--audit-end) + 2px);
 }
 
 .head {

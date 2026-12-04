@@ -16,11 +16,12 @@
   white-space: nowrap;
 }
 
+/* Its own row under the table, so it never covers the last rows. */
 .bulkBar {
-  position: absolute;
+  position: relative;
   z-index: 3;
-  inset-inline: 8px;
-  bottom: 16px;
+  flex: none;
+  margin-block: 8px;
   display: flex;
   align-items: center;
   width: max-content;
