@@ -41,3 +41,15 @@ def test_the_policy_lets_the_built_page_run(tmp_path):
     assert directives["script-src"] == ["'self'", f"'sha256-{digest}'"]
     assert "data:" in directives["font-src"]
     assert "'unsafe-inline'" not in directives["script-src"]
+
+
+def test_the_hash_covers_the_inline_script_as_served_with_windows_line_ends(tmp_path):
+    """A page built on Windows keeps CRLF inside the inline script; the browser hashes those bytes."""
+    static = tmp_path / "static"
+    static.mkdir()
+    body = "\r\n  var a = 1;\r\n  var b = 2;\r\n"
+    (static / "index.html").write_bytes(f"<!doctype html><script>{body}</script>".encode())
+    digest = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
+    settings = Settings(data_dir=tmp_path, kubeconfig="", static_dir=static, **HUB_KEYS)
+    with TestClient(create_app(settings), base_url="http://localhost") as client:
+        assert f"'sha256-{digest}'" in client.get("/").headers["content-security-policy"]

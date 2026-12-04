@@ -40,9 +40,9 @@ export function ThemeSection() {
   const [accent, setAccentChoice] = useState(savedAccent);
   const chooseTheme = (id: ThemeChoice) => { setTheme(id); setChoice(id); };
   const chooseAccent = (id: AccentId) => { setAccent(id); setAccentChoice(id); };
-  return <section id="look" aria-labelledby="look-heading" className={`${st.section} okx-card`} style={{ padding: 24 }}>
-    <div className={s.lab} style={{ display: "flex", alignItems: "center", gap: 8 }}><h2 id="look-heading" style={{ margin: 0, fontSize: 18 }}>Look</h2><HelpTip label="About the look">System follows your device between Dark and Light. The choice is kept in this browser only.</HelpTip></div>
-    <p className={s.lab} id="theme-label" style={{ marginTop: 14 }}>Theme</p>
+  return <section id="look" aria-labelledby="look-heading" className={`${st.section} ${s.section} okx-card`}>
+    <div className={s.head}><h2 id="look-heading">Look</h2><HelpTip label="About the look">System follows your device between Dark and Light. The choice is kept in this browser only.</HelpTip></div>
+    <p className={s.lab} id="theme-label">Theme</p>
     <p className={s.sub}>Each tile is a small picture of the app in that theme.</p>
     <div className={s.tiles} role="radiogroup" aria-labelledby="theme-label">
       {TILES.map((id, i) => <button key={id} type="button" role="radio" aria-checked={theme === id} tabIndex={theme === id ? 0 : -1} className={s.tile}

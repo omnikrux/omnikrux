@@ -12,10 +12,10 @@ const BG: Record<ThemeId, string> = { dark: "#0b0e17", light: "#f5f7fb", dim: "#
 const dark = () => typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)").matches : true;
 
 export function savedTheme(): ThemeChoice {
-  try { const v = localStorage.getItem(THEME_KEY); return v === "light" || v === "dim" || v === "hc" || v === "system" ? v : "dark"; } catch { return "dark"; }
+  try { const v = localStorage.getItem(THEME_KEY); return (THEMES as readonly string[]).includes(v ?? "") || v === "system" ? (v as ThemeChoice) : "dark"; } catch { return "dark"; }
 }
 export function savedAccent(): AccentId {
-  try { const v = localStorage.getItem(ACCENT_KEY); return v === "blue" || v === "violet" || v === "amber" ? v : "green"; } catch { return "green"; }
+  try { const v = localStorage.getItem(ACCENT_KEY); return (ACCENTS as readonly string[]).includes(v ?? "") ? (v as AccentId) : "green"; } catch { return "green"; }
 }
 
 export function applyTheme(choice: ThemeChoice = savedTheme(), accent: AccentId = savedAccent()): void {

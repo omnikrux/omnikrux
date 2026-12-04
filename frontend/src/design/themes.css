@@ -123,14 +123,6 @@
   --okx-selected: rgb(226 154 26 / 0.09);
 }
 
-[data-theme="light"]:not([data-accent]) {
-  --okx-accent: #12a46b;
-  --okx-accent-hover: #0e8f5d;
-  --okx-text-on-accent: #04130d;
-  --okx-accent-text: #0a7a4f;
-  --okx-selected: rgb(18 164 107 / 0.09);
-}
-
 [data-theme="dim"] {
   --okx-bg: #1b2030;
   --okx-surface-1: #202638;
@@ -192,14 +184,6 @@
   --okx-selected: rgb(232 184 102 / 0.14);
 }
 
-[data-theme="dim"]:not([data-accent]) {
-  --okx-accent: #5bd6a2;
-  --okx-accent-hover: #74e0b3;
-  --okx-text-on-accent: #06180f;
-  --okx-accent-text: #5bd6a2;
-  --okx-selected: rgb(91 214 162 / 0.14);
-}
-
 [data-theme="hc"] {
   --okx-bg: #000000;
   --okx-surface-1: #05070b;
@@ -259,14 +243,6 @@
   --okx-text-on-accent: #000000;
   --okx-accent-text: #ffc94d;
   --okx-selected: rgb(255 201 77 / 0.24);
-}
-
-[data-theme="hc"]:not([data-accent]) {
-  --okx-accent: #5cf2b0;
-  --okx-accent-hover: #8af7c6;
-  --okx-text-on-accent: #000000;
-  --okx-accent-text: #5cf2b0;
-  --okx-selected: rgb(92 242 176 / 0.24);
 }
 
 :root, [data-theme="dark"]:not([data-accent]) {
