@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime
 from urllib.parse import quote
 
 import aiohttp
+from icalendar import vRecur
 
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
@@ -22,12 +23,29 @@ from omnikrux.calendar.providers import (
     ProviderError,
     Scope,
     as_utc,
+    count_before,
+    cut_rule,
+    rule_fields,
+    rule_for,
     shifted_series,
+    undo_split,
     zone_named,
 )
 from omnikrux.calendar.providers.http import Bearer
 
-RRULE = {"daily": "DAILY", "weekly": "WEEKLY", "monthly": "MONTHLY", "yearly": "YEARLY"}
+
+def _rule_of(raw: dict | None):
+    """The series' RRULE of an event as the API shows it, or None."""
+    for line in (raw or {}).get("recurrence") or []:
+        if line.upper().startswith("RRULE:"):
+            return vRecur.from_ical(line[6:])
+    return None
+
+
+def _lines(master: dict | None, rule) -> list[str]:
+    """The recurrence lines with the RRULE replaced; EXDATE and RDATE lines stay."""
+    kept = [x for x in (master or {}).get("recurrence") or [] if not x.upper().startswith("RRULE:")]
+    return [f"RRULE:{vRecur(rule).to_ical().decode()}", *kept]
 
 
 def _stamp(moment: datetime) -> str:
@@ -67,6 +85,7 @@ def parse_event(raw: dict) -> Event:
         end=end,
         all_day=all_day,
         description=raw.get("description"),
+        location=raw.get("location") or None,
         etag=raw.get("etag"),
         status=_status(raw),
     )
@@ -140,9 +159,23 @@ class GoogleCalendar:
                 return None
             raise
 
-    async def get_event(self, calendar_id: str, event_id: str) -> Event | None:
+    async def get_event(
+        self, calendar_id: str, event_id: str, with_rule: bool = False
+    ) -> Event | None:
         raw = await self._raw(calendar_id, event_id)
-        return parse_event(raw) if raw and raw.get("status") != "cancelled" else None
+        if not raw or raw.get("status") == "cancelled":
+            return None
+        event = parse_event(raw)
+        if with_rule:  # one more request, only for the edit form
+            master = raw
+            if not raw.get("recurrence") and raw.get("recurringEventId"):
+                master = await self._raw(calendar_id, raw["recurringEventId"])
+            rule = _rule_of(master)
+            if rule is not None:
+                zone = zone_named(master["start"].get("timeZone"))
+                for name, value in rule_fields(rule, zone).items():
+                    setattr(event, name, value)
+        return event
 
     def _body(self, data: EventIn) -> dict:
         # a repeating event names its zone, so it repeats at the same local time all year
@@ -154,12 +187,13 @@ class GoogleCalendar:
         if not data.keep_text:
             body["summary"] = data.title
             body["description"] = data.description or ""
+            body["location"] = data.location or ""
         return body
 
     async def create(self, calendar_id: str, data: EventIn) -> Event:
         body = self._body(data)
         if data.repeat:
-            body["recurrence"] = [f"RRULE:FREQ={RRULE[data.repeat]}"]
+            body["recurrence"] = _lines(None, rule_for(None, data, zone_named(data.zone)))
         if data.uid:  # a retry of a create that may have reached Google finds the same event
             body["id"] = data.uid
         try:
@@ -175,7 +209,7 @@ class GoogleCalendar:
     async def update(self, calendar_id: str, event_id: str, data: EventIn, scope: Scope) -> Event:
         body = self._body(data)
         target = event_id
-        if scope == "all":
+        if scope != "this":
             occurrence = await self._raw(calendar_id, event_id)
             if occurrence is None:
                 raise ProviderError("not_found", "This event is no longer in the calendar.")
@@ -185,6 +219,8 @@ class GoogleCalendar:
                 if master is None:
                     raise ProviderError("not_found", "This event is no longer in the calendar.")
                 zone = master["start"].get("timeZone")
+                if scope == "following":
+                    return await self._split(calendar_id, occurrence, master, data)
                 start, end, _ = shifted_series(
                     _parse_edge(occurrence["start"])[0],
                     _parse_edge(master["start"])[0],
@@ -193,15 +229,73 @@ class GoogleCalendar:
                 )
                 body["start"] = _edge(start, data.all_day, zone)
                 body["end"] = _edge(end, data.all_day, zone)
+                if data.repeat:
+                    rule = rule_for(
+                        _rule_of(master), data, zone_named(zone) or zone_named(data.zone)
+                    )
+                    body["recurrence"] = _lines(master, rule)
                 target = master_id
+            elif data.repeat:  # a single event that starts to repeat
+                body["recurrence"] = _lines(None, rule_for(None, data, zone_named(data.zone)))
         return parse_event(
             await self._api.call("PATCH", self._events_url(calendar_id, target), json=body)
         )
 
+    async def _split(
+        self, calendar_id: str, occurrence: dict, master: dict, data: EventIn
+    ) -> Event:
+        """ "This and following": the new series is written first, then the old one is cut short;
+        if that fails the new one is taken back. shortcut: the new series carries what Calendar
+        edits (title, text, location, times, repeat), not guests or a meeting link, and changed
+        occurrences after the split stay with the old series; upgrade if users miss them."""
+        zone = master["start"].get("timeZone")
+        at = _parse_edge(occurrence.get("originalStartTime") or occurrence["start"])[0]
+        shifted_series(at, at, data, zone_named(zone) or zone_named(data.zone))  # same day only
+        old = _rule_of(master)
+        if data.repeat:
+            rule = rule_for(old, data, zone_named(zone) or zone_named(data.zone))
+        elif old is not None and old.get("COUNT"):
+            first = _parse_edge(master["start"])[0]
+            left = int(old["COUNT"][0]) - count_before(old, first, at)
+            rule = {**old, "COUNT": [max(left, 1)]}
+        else:
+            rule = old
+        body = self._body(data)
+        body["start"] = _edge(data.start, data.all_day, zone)
+        body["end"] = _edge(data.end, data.all_day, zone)
+        body["recurrence"] = _lines(master, rule)
+        made = await self._api.call("POST", self._events_url(calendar_id), json=body)
+        try:
+            await self._cut(calendar_id, master, at)
+        except ProviderError as exc:
+            raise await undo_split(lambda: self._delete(calendar_id, made["id"]), exc) from None
+        return parse_event(made)
+
+    async def _delete(self, calendar_id: str, event_id: str) -> None:
+        await self._api.call("DELETE", self._events_url(calendar_id, event_id))
+
+    async def _cut(self, calendar_id: str, master: dict, at: datetime | date) -> None:
+        """End the series just before `at`; one with nothing before it goes whole."""
+        if _parse_edge(master["start"])[0] >= at:
+            await self._delete(calendar_id, master["id"])
+            return
+        rule = cut_rule(_rule_of(master), at, "date" in master["start"])
+        await self._api.call(
+            "PATCH",
+            self._events_url(calendar_id, master["id"]),
+            json={"recurrence": _lines(master, rule)},
+        )
+
     async def delete(self, calendar_id: str, event_id: str, scope: Scope) -> None:
         target = event_id
-        if scope == "all":
+        if scope != "this":
             occurrence = await self._raw(calendar_id, event_id)
             if occurrence is not None and occurrence.get("recurringEventId"):
+                if scope == "following":
+                    master = await self._raw(calendar_id, occurrence["recurringEventId"])
+                    if master is None:
+                        raise ProviderError("not_found", "This event is no longer in the calendar.")
+                    at = _parse_edge(occurrence.get("originalStartTime") or occurrence["start"])[0]
+                    return await self._cut(calendar_id, master, at)
                 target = occurrence["recurringEventId"]
-        await self._api.call("DELETE", self._events_url(calendar_id, target))
+        await self._delete(calendar_id, target)

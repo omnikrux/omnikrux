@@ -34,6 +34,11 @@ async function open() {
   await userEvent.click(screen.getByRole("tab", { name: "Checklists" }));
 }
 
+async function addStep(text = "Check it") {
+  await userEvent.click(screen.getByRole("button", { name: "Add step" }));
+  await userEvent.type(await screen.findByLabelText(/^Step \d+$/, undefined, { timeout: 2000 }), text);
+}
+
 describe("Recurring checklists", () => {
   it("shows next and last of a checklist", async () => {
     await open();
@@ -53,6 +58,7 @@ describe("Recurring checklists", () => {
     await open();
     await userEvent.click(await screen.findByRole("button", { name: "New" }));
     await userEvent.type(screen.getByLabelText("Checklist name"), "Backups");
+    await addStep();
     await userEvent.clear(screen.getByLabelText("Due after (days)"));
     await userEvent.type(screen.getByLabelText("Due after (days)"), "2");
     await userEvent.click(screen.getByRole("button", { name: "Save checklist" }));
@@ -63,6 +69,7 @@ describe("Recurring checklists", () => {
     await open();
     await userEvent.click(await screen.findByRole("button", { name: "New" }));
     await userEvent.type(screen.getByLabelText("Checklist name"), "Rounds");
+    await addStep();
     await userEvent.selectOptions(screen.getByLabelText("Repeats"), "day");
     await userEvent.click(screen.getByRole("button", { name: "Save checklist" }));
     await waitFor(() => expect(calls.find(c => c.method === "POST" && c.url === "/api/calendar/checklists")?.body.schedule).toMatchObject({ every: "day" }));
@@ -72,6 +79,7 @@ describe("Recurring checklists", () => {
     await open();
     await userEvent.click(await screen.findByRole("button", { name: "New" }));
     await userEvent.type(screen.getByLabelText("Checklist name"), "Odd");
+    await addStep();
     await userEvent.selectOptions(screen.getByLabelText("Repeats"), "custom");
     await userEvent.clear(screen.getByLabelText("Every how many"));
     await userEvent.type(screen.getByLabelText("Every how many"), "3");
@@ -80,10 +88,39 @@ describe("Recurring checklists", () => {
     calls.length = 0;
     await userEvent.click(await screen.findByRole("button", { name: "New" }));
     await userEvent.type(screen.getByLabelText("Checklist name"), "Days");
+    await addStep();
     await userEvent.selectOptions(screen.getByLabelText("Repeats"), "custom");
     await userEvent.selectOptions(screen.getByLabelText("Unit"), "weekdays");
     await userEvent.click(screen.getByLabelText("Wednesday"));
     await userEvent.click(screen.getByRole("button", { name: "Save checklist" }));
     await waitFor(() => expect(calls.find(c => c.method === "POST")?.body.schedule).toMatchObject({ every: "custom", every_unit: "weekdays", weekdays: [0, 2] }));
+  });
+
+  it("refuses a checklist without steps and says where to fix it (R29)", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.type(screen.getByLabelText("Checklist name"), "Empty");
+    await userEvent.click(screen.getByRole("button", { name: "Save checklist" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/at least one step/);
+    expect(calls.some(c => c.method === "POST")).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add step" })));
+  });
+
+  it("adds a step on Enter instead of saving (R26)", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add step" }));
+    await userEvent.type(await screen.findByLabelText("Step 1"), "First{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Step 2")));
+    expect(calls.some(c => c.method === "POST")).toBe(false);
+  });
+
+  it("words the reminder line by Due after (R28)", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    expect(screen.getByText(/with no reminder/)).toBeTruthy();
+    await userEvent.clear(screen.getByLabelText("Due after (days)"));
+    await userEvent.type(screen.getByLabelText("Due after (days)"), "2");
+    expect(screen.getByText(/reminder 1 day before the due date/)).toBeTruthy();
   });
 });

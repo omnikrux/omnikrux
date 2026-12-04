@@ -13,8 +13,9 @@
   (`originalStartTimeZone`), so it keeps its local time across daylight saving.
 """
 
+import copy
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -30,11 +31,18 @@ from omnikrux.calendar.providers import (
     Scope,
     as_utc,
     shifted_series,
+    undo_split,
     zone_named,
 )
 from omnikrux.calendar.providers.http import Bearer
 
 UTC_HEADER = {"Prefer": 'outlook.timezone="UTC"'}
+KINDS = {
+    "daily": "daily",
+    "weekly": "weekly",
+    "absoluteMonthly": "monthly",
+    "absoluteYearly": "yearly",
+}
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 _FRACTION = re.compile(r"(\.\d{6})\d+")
 
@@ -66,6 +74,7 @@ def parse_event(raw: dict) -> Event:
         end=end.date() if all_day else end,
         all_day=all_day,
         description=text or None,
+        location=(raw.get("location") or {}).get("displayName") or None,
         etag=raw.get("@odata.etag"),
         status=(
             "cancelled"
@@ -95,9 +104,44 @@ def _recurrence(data: EventIn) -> dict | None:
         },
     }[data.repeat]
     window = {"type": "noEnd", "startDate": first.isoformat()}
+    if data.until:
+        window |= {"type": "endDate", "endDate": data.until.isoformat()}
+    elif data.count:
+        window |= {"type": "numbered", "numberOfOccurrences": data.count}
     if data.zone and isinstance(data.start, datetime):
         window["recurrenceTimeZone"] = data.zone
     return {"pattern": pattern, "range": window}
+
+
+def _fields(master: dict) -> dict:
+    """repeat, until and count of a series master's recurrence."""
+    rec = master.get("recurrence")
+    if not rec:
+        return {}
+    pattern, window = rec["pattern"], rec["range"]
+    kind = KINDS.get(pattern.get("type"), "custom")
+    if pattern.get("interval", 1) != 1:
+        kind = "custom"
+    until = date.fromisoformat(window["endDate"]) if window.get("type") == "endDate" else None
+    count = window.get("numberOfOccurrences") if window.get("type") == "numbered" else None
+    return {"repeat": kind, "until": until, "count": count}
+
+
+def _renewed(old: dict | None, data: EventIn, start_date: str | None = None) -> dict:
+    """The recurrence `data` asks for: the same kind keeps its pattern (days, interval) and only
+    the end changes; another kind starts a plain one."""
+    new = _recurrence(data)
+    if old and KINDS.get(old["pattern"].get("type")) == data.repeat:
+        window = {
+            k: v for k, v in old["range"].items() if k not in ("endDate", "numberOfOccurrences")
+        }
+        window.update(
+            {k: v for k, v in new["range"].items() if k not in ("startDate", "recurrenceTimeZone")}
+        )
+        return {"pattern": old["pattern"], "range": window}
+    if old and start_date:
+        new["range"]["startDate"] = start_date
+    return new
 
 
 class GraphCalendar:
@@ -162,9 +206,20 @@ class GraphCalendar:
                 return None
             raise
 
-    async def get_event(self, calendar_id: str, event_id: str) -> Event | None:
+    async def get_event(
+        self, calendar_id: str, event_id: str, with_rule: bool = False
+    ) -> Event | None:
         raw = await self._raw(event_id)
-        return parse_event(raw) if raw and not raw.get("isCancelled") else None
+        if not raw or raw.get("isCancelled"):
+            return None
+        event = parse_event(raw)
+        if with_rule:  # one more request, only for the edit form
+            master = raw
+            if not raw.get("recurrence") and raw.get("seriesMasterId"):
+                master = await self._raw(raw["seriesMasterId"]) or {}
+            for name, value in _fields(master).items():
+                setattr(event, name, value)
+        return event
 
     def _body(self, data: EventIn) -> dict:
         zone = data.zone if data.repeat and not data.all_day else None
@@ -176,6 +231,7 @@ class GraphCalendar:
         if not data.keep_text:
             body["subject"] = data.title
             body["body"] = {"contentType": "text", "content": data.description or ""}
+            body["location"] = {"displayName": data.location or ""}
         return body
 
     async def create(self, calendar_id: str, data: EventIn) -> Event:
@@ -195,7 +251,7 @@ class GraphCalendar:
     async def update(self, calendar_id: str, event_id: str, data: EventIn, scope: Scope) -> Event:
         body = self._body(data)
         target = event_id
-        if scope == "all":
+        if scope != "this":
             occurrence = await self._raw(event_id)
             if occurrence is None:
                 raise ProviderError("not_found", "This event is no longer in the calendar.")
@@ -204,18 +260,94 @@ class GraphCalendar:
                 master = await self._raw(master_id)
                 if master is None:
                     raise ProviderError("not_found", "This event is no longer in the calendar.")
+                if scope == "following" and master.get("recurrence"):
+                    return await self._split(calendar_id, occurrence, master, data)
                 moment = lambda e: _moment(e).date() if occurrence.get("isAllDay") else _moment(e)
                 was = moment(master["start"]), moment(master["end"])
                 # shortcut: Windows zone names fall back to the saved zone, map them if users report wrong day checks
                 zone = zone_named(master.get("originalStartTimeZone")) or zone_named(data.zone)
                 start, end, _ = shifted_series(moment(occurrence["start"]), was[0], data, zone)
-                if (start, end) == was:
+                if (start, end) == was and not data.repeat:
                     del body["start"], body["end"]  # the series keeps its own times and zone
                 else:
                     await self._write_times(body, master_id, master, start, end)
+                if data.repeat:
+                    first = (master.get("recurrence") or {}).get("range", {}).get("startDate")
+                    body["recurrence"] = _renewed(master.get("recurrence"), data, first)
                 target = master_id
+            elif data.repeat:  # a single event that starts to repeat
+                body["recurrence"] = _recurrence(data)
         raw = await self._api.call("PATCH", self._event_url(target), json=body, headers=UTC_HEADER)
         return parse_event(raw)
+
+    async def _instances(self, master_id: str, first: datetime, before: datetime) -> int:
+        """How many occurrences the series has from its start to `before`."""
+        found = await self._pages(
+            f"{self._event_url(master_id)}/instances",
+            {
+                "startDateTime": as_utc(first - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "endDateTime": as_utc(before).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "$top": "100",
+            },
+        )
+        return sum(1 for item in found if not item.get("isCancelled"))
+
+    async def _split(
+        self, calendar_id: str, occurrence: dict, master: dict, data: EventIn
+    ) -> Event:
+        """ "This and following": the new series is written first, then the old one is cut short;
+        if that fails the new one is taken back. shortcut: the new series carries what Calendar
+        edits (title, text, location, times, repeat), not guests or reminders, and changed
+        occurrences after the split stay with the old series; upgrade if users miss them."""
+        all_day = bool(occurrence.get("isAllDay"))
+        name = master.get("originalStartTimeZone")
+        zone = zone_named(name) or zone_named(data.zone)
+        moment = lambda e: _moment(e).date() if all_day else _moment(e)
+        at, first = moment(occurrence["start"]), moment(master["start"])
+        shifted_series(at, at, data, zone)  # same day only
+        day = lambda m: m.astimezone(zone or UTC).date() if isinstance(m, datetime) else m
+        old = master["recurrence"]
+        if data.repeat:
+            recurrence = _renewed(old, data, day(first).isoformat())
+        else:
+            recurrence = copy.deepcopy(old)
+            if old["range"].get("type") == "numbered":
+                left = old["range"]["numberOfOccurrences"] - await self._instances(
+                    master["id"], first, at
+                )
+                recurrence["range"]["numberOfOccurrences"] = max(left, 1)
+        recurrence["range"]["startDate"] = day(data.start).isoformat()
+        body = self._body(data)
+        edge_zone = None if all_day else (name if zone_named(name) else data.zone)
+        body["start"], body["end"] = _edge(data.start, edge_zone), _edge(data.end, edge_zone)
+        body["recurrence"] = recurrence
+        made = await self._api.call(
+            "POST",
+            f"{self._base}/me/calendars/{quote(calendar_id, safe='')}/events",
+            json=body,
+            headers=UTC_HEADER,
+        )
+        try:
+            await self._cut(master, day(at), day(first), old)
+        except ProviderError as exc:
+            raise await undo_split(lambda: self._delete(made["id"]), exc) from None
+        return parse_event(made)
+
+    async def _delete(self, event_id: str) -> None:
+        await self._api.call("DELETE", self._event_url(event_id))
+
+    async def _cut(self, master: dict, at_day: date, first_day: date, old: dict) -> None:
+        """End the series the day before `at_day`; one with nothing before it goes whole."""
+        if first_day >= at_day:
+            await self._delete(master["id"])
+            return
+        window = {k: v for k, v in old["range"].items() if k in ("startDate", "recurrenceTimeZone")}
+        window |= {"type": "endDate", "endDate": (at_day - timedelta(days=1)).isoformat()}
+        await self._api.call(
+            "PATCH",
+            self._event_url(master["id"]),
+            json={"recurrence": {"pattern": old["pattern"], "range": window}},
+        )
 
     async def _write_times(self, body: dict, master_id: str, master: dict, start, end) -> None:
         """New times for a series, in the zone it was created in; UTC for what has none."""
@@ -237,8 +369,20 @@ class GraphCalendar:
 
     async def delete(self, calendar_id: str, event_id: str, scope: Scope) -> None:
         target = event_id
-        if scope == "all":
+        if scope != "this":
             occurrence = await self._raw(event_id)
             if occurrence is not None and occurrence.get("seriesMasterId"):
+                if scope == "following":
+                    master = await self._raw(occurrence["seriesMasterId"])
+                    if master is None or not master.get("recurrence"):
+                        raise ProviderError("not_found", "This event is no longer in the calendar.")
+                    zone = zone_named(master.get("originalStartTimeZone")) or UTC
+                    all_day = bool(occurrence.get("isAllDay"))
+                    day = lambda e: (
+                        _moment(e).date() if all_day else _moment(e).astimezone(zone).date()
+                    )
+                    return await self._cut(
+                        master, day(occurrence["start"]), day(master["start"]), master["recurrence"]
+                    )
                 target = occurrence["seriesMasterId"]
-        await self._api.call("DELETE", self._event_url(target))
+        await self._delete(target)

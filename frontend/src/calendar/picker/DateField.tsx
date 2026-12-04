@@ -60,7 +60,9 @@ export function DateField({ id, mode, value, onChange, zone, disabled, partner, 
   function commitText() {
     if (text === null) return;
     if (text.trim() === "") { onChange(""); setText(null); setBad(false); return; }
-    const w = parseWhen(text, current ?? nowWall(), nowWall(), mode);
+    // "+2h" in an end field counts from the start, not from now.
+    const from = partner && text.trim().startsWith("+") ? readValue(partner) : null;
+    const w = parseWhen(text, current ?? nowWall(), from ?? nowWall(), mode);
     if (!w) { setBad(true); return; }
     set(w);
     setFocusDay(startOfDay(w));

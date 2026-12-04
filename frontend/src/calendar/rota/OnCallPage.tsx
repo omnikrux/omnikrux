@@ -7,7 +7,7 @@ import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
 import { addDays, dayOf, fromZoned, nextSlot, weekStart } from "../time";
 import { weekdayIndex } from "../views/items";
-import { Avatar, Copy, PTO_NAMES, ROLE_NAMES, dayText, initials, instant, lengthText, ptoTone, stamp, valid, when, wkTime } from "./bits";
+import { Avatar, Copy, PTO_NAMES, ROLE_NAMES, dayText, initials, instant, intent, lengthText, overlapList, ptoTone, stamp, useLoading, valid, when, wkTime } from "./bits";
 import { covered, gaps, onCallAt, ptoClashes, segments, winner, workdays } from "./oncall";
 import css from "./OnCall.module.css";
 import ShiftDrawer from "./ShiftDrawer";
@@ -16,7 +16,7 @@ type Mode = "week" | "16" | "quarter";
 const SPAN: Record<Mode, number> = { week: 7, "16": 16, quarter: 91 };
 const ROW = 34;
 const DAY = 86_400_000;
-const KIND_TONE: Record<WindowKind, string> = { maintenance: "okx-badge--info", code_freeze: "okx-badge--warning", maintenance_freeze: "okx-badge--danger" };
+const KIND_TONE: Record<WindowKind, string> = { maintenance: "okx-badge--warning", code_freeze: "okx-badge--warning", maintenance_freeze: "okx-badge--warning" };
 const ms = (t: string) => new Date(t).getTime();
 const overlaps = (a: ShiftOut, b: ShiftOut) => ms(a.starts_at) < ms(b.ends_at) && ms(b.starts_at) < ms(a.ends_at);
 
@@ -36,10 +36,15 @@ interface Props {
   onChanged(): void;
 }
 
-type Pane = "details" | "override" | "remove";
+type Pane = "details" | "override" | "remove" | "done";
 
-export default function OnCall({ rota, windows, people, pto, settings, today, now, zone, onWindow, onNewWindow, onPeople, onChanged }: Props) {
+export default function OnCall({ rota: loaded, windows, people, pto, settings, today, now, zone, onWindow, onNewWindow, onPeople, onChanged }: Props) {
   const handover = settings?.handover ?? "09:00";
+  // A new override shows at once: the server's answer is kept here until the refetched rota carries it.
+  const [fresh, setFresh] = useState<ShiftOut[]>([]);
+  useEffect(() => setFresh([]), [loaded]);
+  const rota = fresh.length ? [...loaded, ...fresh.filter(f => !loaded.some(r => r.id === f.id))] : loaded;
+  const loading = useLoading("oncall", "windows", "people");
   const [mode, setMode] = useState<Mode>("16");
   const [offset, setOffset] = useState(0);
   const [pop, setPop] = useState<{ shift: ShiftOut; from: HTMLElement | null } | null>(null);
@@ -48,6 +53,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
   const [error, setError] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [said, setSaid] = useState("");
 
   const t = now.getTime();
   const me = people.find(p => p.is_me) ?? null;
@@ -82,10 +88,11 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
   const nextAt = p1 ? p1.until : segments(rota, "primary", now, new Date(t + 400 * DAY))[0]?.start;
   const nextWho = nextAt ? winner(rota, "primary", nextAt) : null;
   // Gaps that start in the next 14 days, measured to their real end; one that runs past the horizon has no later shift.
-  const isOpen = (g: { end: Date }) => g.end.getTime() >= far; // after the last planned shift: nobody planned it yet, so no alert
-  const soonGaps = allGaps.filter(g => !isOpen(g) && g.start.getTime() < t + 14 * DAY);
+  const isOpen = (g: { end: Date }) => g.end.getTime() >= far; // after the last planned shift
+  const soonGaps = allGaps.filter(g => g.start.getTime() < t + 14 * DAY);
   const soonGap = soonGaps[0];
   const gapEnd = (g: { start: Date; end: Date }) => `${when(g.end, zone)} (${lengthText(g.end.getTime() - g.start.getTime())})`;
+  const gapRange = (g: { start: Date; end: Date }) => (isOpen(g) ? `from ${when(g.start, zone)}, nothing is planned after the last shift` : `${when(g.start, zone)} to ${gapEnd(g)}`);
 
   const open = (shift: ShiftOut, from: HTMLElement | null) => { setPop({ shift, from }); setPane("details"); setError(null); };
   const close = () => { const back = pop && (document.querySelector<HTMLElement>(`[data-shift-id="${pop.shift.id}"]`) ?? pop.from); setPop(null); back?.focus(); };
@@ -189,7 +196,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
               </div>
             )}
           </>
-        ) : <div className={css.who}><b>Nobody</b></div>}
+        ) : <div className={css.who}><b>{loading ? "Loading..." : "Nobody"}</b></div>}
       </div>
     );
   };
@@ -224,20 +231,20 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
               <b style={{ fontSize: 16 }}>{when(nextAt, zone)}</b>
               <span className={css.muted} style={{ fontSize: 12.5 }}>in {lengthText(nextAt.getTime() - t)}, {nextWho ? `${nextWho.name} takes Primary` : "nobody takes Primary"}</span>
             </>
-          ) : <span className={css.muted}>No shift planned.</span>}
+          ) : <span className={css.muted}>{loading ? "Loading..." : "No shift planned."}</span>}
         </div>
       </div>
 
       <div className={css.alerts2}>
         {soonGap && (
           <div className={styles.alert} data-tone="bad" role="alert">
-            <div><b>No Primary on call</b>{when(soonGap.start, zone)} to {gapEnd(soonGap)}</div>
+            <div><b>No Primary on call</b>{gapRange(soonGap)}</div>
             <button type="button" className={styles.btn} onClick={() => gapFill(soonGap.start, soonGap.end)}>Add shift</button>
           </div>
         )}
         {clashes[0] && (
           <div className={styles.alert} data-tone="warn" role="alert">
-            <div><b>You are on call during your PTO.</b>{ROLE_NAMES[clashes[0].shift.role]} {when(clashes[0].start, zone)} to {when(clashes[0].end, zone)} overlaps your {PTO_NAMES[clashes[0].pto.kind].toLowerCase()} from {dayText(clashes[0].pto.start_date)} to {dayText(clashes[0].pto.end_date)}.</div>
+            <div><b>You are on call during your PTO.</b>{overlapList(clashes.map(c => ({ role: c.shift.role, start: c.start, end: c.end })), zone)} {clashes.length === 1 ? "overlaps" : "overlap"} your {clashes.every(c => c.pto.id === clashes[0].pto.id) ? `${PTO_NAMES[clashes[0].pto.kind].toLowerCase()} from ${dayText(clashes[0].pto.start_date)} to ${dayText(clashes[0].pto.end_date)}` : "days off"}.</div>
             <button type="button" className={styles.btn} onClick={() => { move(dayOf(clashes[0].start, zone)); open(clashes[0].shift, null); }}>Review</button>
           </div>
         )}
@@ -259,7 +266,7 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
                       {segments(rota, "primary", new Date(oLo), new Date(oHi)).map(s => mini(s.start.getTime(), s.end.getTime(), 4, s.shift.override_of ? "var(--okx-cyan)" : "var(--okx-green)", `p${s.start.getTime()}`))}
                       {allGaps.filter(g => !isOpen(g)).map(g => mini(g.start.getTime(), g.end.getTime(), 4, "var(--okx-danger)", `g${g.start.getTime()}`))}
                       {segments(rota, "secondary", new Date(oLo), new Date(oHi)).map(s => mini(s.start.getTime(), s.end.getTime(), 12, "color-mix(in srgb, var(--okx-green) 50%, transparent)", `s${s.start.getTime()}`))}
-                      {windows.map(w => (isFreezeWin(w) ? mini(dayStart(w.start_date), dayStart(addDays(w.end_date, 1)), 20, "var(--okx-warning)", w.id) : mini(ms(w.starts_at), ms(w.ends_at), 20, "var(--okx-blue)", w.id)))}
+                      {windows.map(w => (isFreezeWin(w) ? mini(dayStart(w.start_date), dayStart(addDays(w.end_date, 1)), 20, "var(--okx-warning)", w.id) : mini(ms(w.starts_at), ms(w.ends_at), 20, "var(--okx-warning)", w.id)))}
                       {pto.map(p => mini(dayStart(p.start_date), dayStart(addDays(p.end_date, 1)), 28, "var(--pto)", p.id, ptoTone(p.kind)))}
                       <span className={css.ovBox} style={{ left: `${pct(lo, oLo, oHi)}%`, width: `${pct(hi, oLo, oHi) - pct(lo, oLo, oHi)}%` }} />
                     </div>
@@ -326,13 +333,13 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
                   <span className={styles.row}>{c.shift.override_of && <span className="okx-badge okx-badge--info">Override</span>}{me && c.shift.person_id === me.id && <span className="okx-badge okx-badge--plain">Me</span>}</span>
                 </button>
               ) : (
-                <button key={`gap-${c.at}`} type="button" className={css.rowBtn} onClick={() => gapFill(c.a, c.b)} aria-label={`No Primary from ${when(c.a, zone)} to ${gapEnd({ start: c.a, end: c.b })}. Add a shift.`}>
+                <button key={`gap-${c.at}`} type="button" className={css.rowBtn} onClick={() => gapFill(c.a, c.b)} aria-label={`No Primary ${gapRange({ start: c.a, end: c.b })}. Add a shift.`}>
                   <span className={css.dot} style={{ background: "var(--okx-danger)" }} />
-                  <div><b>No Primary</b><small>{when(c.a, zone)} to {gapEnd({ start: c.a, end: c.b })}</small></div>
+                  <div><b>No Primary</b><small>{gapRange({ start: c.a, end: c.b })}</small></div>
                   <span className="okx-badge okx-badge--danger">Gap</span>
                 </button>
               ))}
-              {coming.length === 0 && <p className={styles.hint} style={{ margin: 0 }}>No shifts coming up. Add one to start the rota.</p>}
+              {coming.length === 0 && <p className={styles.hint} style={{ margin: 0 }} aria-busy={loading || undefined}>{loading ? "Loading the rota..." : "No shifts coming up. Add one to start the rota."}</p>}
             </div>
           </section>
 
@@ -346,19 +353,19 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
             <div className={css.list}>
               {upcomingWindows.map(w => (
                 <button key={w.id} type="button" className={css.rowBtn} onClick={() => onWindow(w)}>
-                  <span className={css.dot} style={{ background: w.kind === "maintenance" ? "var(--okx-blue)" : w.kind === "code_freeze" ? "var(--okx-warning)" : "color-mix(in srgb, var(--okx-danger) 50%, var(--okx-violet))" }} />
+                  <span className={css.dot} style={{ background: "var(--okx-warning)" }} />
                   <div><b>{w.title}</b><small>{winRange(w)}</small></div>
                   <span className={`okx-badge ${KIND_TONE[w.kind]}`}>{KIND_NAMES[w.kind]}</span>
                 </button>
               ))}
-              {upcomingWindows.length === 0 && <p className={styles.hint} style={{ margin: 0 }}>No windows or freezes planned.</p>}
+              {upcomingWindows.length === 0 && <p className={styles.hint} style={{ margin: 0 }} aria-busy={loading || undefined}>{loading ? "Loading..." : "No windows or freezes planned."}</p>}
             </div>
           </section>
 
           <section className={`${css.panel} ${css.sec}`} aria-labelledby="oc-handover">
             <h3 id="oc-handover"><label htmlFor="oc-handover-time">Handover time</label></h3>
             <DateField id="oc-handover-time" mode="time" zone={zone} value={handover} onChange={v => { if (v && settings && v !== settings.handover) void run(() => putOncallSettings({ ...settings, handover: v })); }} />
-            <p className={styles.hint} style={{ margin: 0 }}>One day runs from handover to handover, so it is 24 h, not two full days.</p>
+            <p className={styles.hint} style={{ margin: 0 }}>One day runs from handover to handover, so it is 24 h, not two full days. A new handover time is used for shifts you add from now on. Shifts already planned keep their times.</p>
           </section>
         </div>
       </div>
@@ -402,7 +409,13 @@ export default function OnCall({ rota, windows, people, pto, settings, today, no
               </div>
             </div>
           )}
-          {pane === "override" && <Override shift={shift} people={people} zone={zone} now={now} onPeople={() => { setPop(null); onPeople(); }} onBack={() => setPane("details")} onDone={() => { setPop(null); onChanged(); }} />}
+          {pane === "override" && <Override shift={shift} people={people} zone={zone} now={now} onPeople={() => { setPop(null); intent.addPerson = true; onPeople(); }} onBack={() => setPane("details")} onDone={(made, text) => { setFresh(made); setSaid(text); setPane("done"); onChanged(); }} />}
+          {pane === "done" && (
+            <div className={css.col} style={{ gap: 12 }}>
+              <div className={styles.alert} data-tone="ok" role="status"><div><b>Override added.</b>{said}</div></div>
+              <div className={css.pa}><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} autoFocus onClick={close}>Done</button></div>
+            </div>
+          )}
         </div>
       )}
 
@@ -419,7 +432,7 @@ function ContactRow({ name, value, who }: { name: string; value: string; who: st
 }
 
 /** Someone covers part of a shift. The original stays, greyed where the override counts. */
-function Override({ shift, people, zone, now, onPeople, onBack, onDone }: { shift: ShiftOut; people: PersonOut[]; zone: string; now: Date; onPeople(): void; onBack(): void; onDone(): void }) {
+function Override({ shift, people, zone, now, onPeople, onBack, onDone }: { shift: ShiftOut; people: PersonOut[]; zone: string; now: Date; onPeople(): void; onBack(): void; onDone(made: ShiftOut[], text: string): void }) {
   const slot = nextSlot(now, zone);
   const soon = `${slot.day}T${slot.time}`;
   const start = stamp(shift.starts_at, zone);
@@ -436,7 +449,10 @@ function Override({ shift, people, zone, now, onPeople, onBack, onDone }: { shif
     if (!cover) return setError("Pick who covers.");
     if (!ok) return setError("The end must be after the start.");
     if (!inside) return setError("An override must fit inside the shift it covers.");
-    try { await addShifts({ person_ids: [cover.id], role: shift.role, override_of: shift.id, starts_at: a.toISOString(), ends_at: b.toISOString(), repeat: null }); onDone(); } catch (err) { setError(failure(err)); }
+    try {
+      const made = await addShifts({ person_ids: [cover.id], role: shift.role, override_of: shift.id, starts_at: a.toISOString(), ends_at: b.toISOString(), repeat: null });
+      onDone(Array.isArray(made) ? made : [], `${cover.name} covers ${wkTime(a, zone)} to ${wkTime(b, zone)}.`);
+    } catch (err) { setError(failure(err)); }
   };
   return (
     <form className={css.col} style={{ gap: 12 }} onSubmit={e => { e.preventDefault(); void add(); }}>

@@ -61,9 +61,8 @@
 .bar.gap { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--okx-danger) 18%, transparent) 0 6px, transparent 6px 12px); border-color: color-mix(in srgb, var(--okx-danger) 55%, transparent); color: var(--okx-danger); cursor: default; font-weight: 600; }
 .bar.unplanned { background: transparent; border: 1px dashed var(--okx-border-strong); color: var(--okx-text-muted); font-weight: 500; }
 .bar.pto { background: color-mix(in srgb, var(--pto, var(--okx-violet)) 20%, var(--okx-surface-2)); border-color: color-mix(in srgb, var(--pto, var(--okx-violet)) 55%, transparent); }
-.bar.win { background: color-mix(in srgb, var(--okx-blue) 32%, var(--okx-surface-2)); border-color: var(--okx-blue); }
-.bar.cf { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--okx-warning) 26%, transparent) 0 6px, color-mix(in srgb, var(--okx-warning) 10%, transparent) 6px 12px); border-color: color-mix(in srgb, var(--okx-warning) 60%, transparent); }
-.bar.mf { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--okx-danger) 30%, var(--okx-violet)) 0 2px, transparent 2px 8px), color-mix(in srgb, color-mix(in srgb, var(--okx-danger) 50%, var(--okx-violet)) 12%, transparent); border-color: color-mix(in srgb, color-mix(in srgb, var(--okx-danger) 50%, var(--okx-violet)) 60%, transparent); }
+.bar.win { background: var(--okx-warning-bg); border-color: var(--okx-warning); } /* same orange as Calendar */
+.bar.cf, .bar.mf { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--okx-warning) 26%, transparent) 0 6px, color-mix(in srgb, var(--okx-warning) 10%, transparent) 6px 12px); border-color: color-mix(in srgb, var(--okx-warning) 60%, transparent); }
 .bar.warnout { box-shadow: 0 0 0 2px var(--okx-warning); }
 .bar.cl { border-left-style: dashed; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .bar.cr { border-right-style: dashed; border-top-right-radius: 0; border-bottom-right-radius: 0; }

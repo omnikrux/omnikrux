@@ -109,7 +109,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
         <div className={styles.field}>
           <label htmlFor="tk-due">Due date</label>
           <DateField id="tk-due" mode="date" zone={zone} value={due} onChange={setDue} />
-          <span className={styles.hint}>{due ? `Shows on the calendar on ${dayText(due)}` : "No date, so it stays off the calendar"}</span>
+          <span className={styles.hint}>{due ? `${due === today ? "Due today. " : ""}Shows on the calendar on ${dayText(due)}` : "No date, so it stays off the calendar"}</span>
         </div>
         <div className={styles.field}>
           <label htmlFor="tk-label">Label</label>
@@ -125,11 +125,11 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
           {steps.map((s, i) => (
             <div key={i} className={styles.row}>
               <input type="checkbox" checked={s.done} aria-label={`Step ${i + 1} done`} onChange={e => setStep(i, { done: e.target.checked })} />
-              <input style={{ flex: 1 }} value={s.text} aria-label={`Step ${i + 1}`} maxLength={300} onChange={e => setStep(i, { text: e.target.value })} />
+              <input id={`tk-step-${i}`} style={{ flex: 1 }} value={s.text} aria-label={`Step ${i + 1}`} maxLength={300} onChange={e => setStep(i, { text: e.target.value })} />
               <button type="button" className={styles.btn} aria-label={`Remove step ${i + 1}`} onClick={() => setSteps(x => x.filter((_, j) => j !== i))}>Remove</button>
             </div>
           ))}
-          <button type="button" className={styles.btn} onClick={() => setSteps(x => [...x, { text: "", done: false }])}>Add a step</button>
+          <button type="button" className={styles.btn} onClick={() => { setSteps(x => [...x, { text: "", done: false }]); focusField(`tk-step-${steps.length}`); }}>Add a step</button>
         </div>
         {from && <p className={styles.hint} style={{ margin: 0 }}>Created by the recurring checklist "{from.title}".</p>}
         {confirm && (

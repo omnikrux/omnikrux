@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserZone } from "./api/hooks";
@@ -267,3 +267,78 @@ describe("Calendar defaults, filters and moving", () => {
   });
 });
 
+describe("Calendar C13: requests, remembered tab, delete toast", () => {
+  const world = () => ({ events: { calendars: [cal()], events: [ev()] }, tasks: { tasks: [], labels: [] } });
+  const eventLoads = () => calls.filter(c => c.url.startsWith("/api/calendar/events?")).map(c => c.url);
+
+  it("asks for each range once", async () => {
+    serve(world());
+    show();
+    await screen.findByRole("button", { name: /Standup/ });
+    await waitFor(() => expect(new Set(eventLoads()).size).toBe(3));
+    expect(eventLoads()).toHaveLength(3);
+  });
+
+  it("an event save asks again for the events only, not for every list", async () => {
+    serve(world());
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: /Standup/ }));
+    const panel = await screen.findByRole("dialog", { name: "Event" });
+    await waitFor(() => expect(calls.some(c => c.url.startsWith("/api/calendar/reminders"))).toBe(true));
+    const before = calls.length;
+    await userEvent.click(within(panel).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(calls.slice(before).some(c => c.method === "PUT")).toBe(true));
+    await waitFor(() => expect(eventLoads().length).toBeGreaterThan(3));
+    const after = calls.slice(before).filter(c => c.method === "GET").map(c => c.url.split("?")[0]);
+    expect(after.filter(u => !u.endsWith("/events") && !u.includes("/reminders") && !u.endsWith("/status"))).toEqual([]);
+  });
+
+  it("remembers the last tab after a reload", async () => {
+    serve(world());
+    show();
+    await userEvent.click(await screen.findByRole("tab", { name: "Checklists" }));
+    cleanup();
+    show();
+    expect((await screen.findByRole("tab", { name: "Checklists" })).getAttribute("aria-selected")).toBe("true");
+  });
+
+  async function deleteOne(over: object = {}) {
+    serve({ ...world(), events: { calendars: [cal()], events: [ev(over)] } });
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: /Standup/ }));
+    const panel = await screen.findByRole("dialog", { name: "Event" });
+    await userEvent.click(within(panel).getByRole("button", { name: "Delete" }));
+  }
+
+  it("offers Undo after deleting one event, which creates it again, and the Put back notice goes away", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      await deleteOne();
+      await userEvent.click(await screen.findByRole("button", { name: "Yes, delete event" }));
+      await waitFor(() => expect(calls.some(c => c.url === "/api/calendar/events/delete")).toBe(true));
+      await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(calls.find(c => c.method === "POST" && c.url === "/api/calendar/events")?.body).toMatchObject({ account_id: "acc_g", calendar_id: "ops", event: { title: "Standup", start: ev().start, end: ev().end } }));
+      expect(await screen.findByText(/Put "Standup" back/)).toBeTruthy();
+      act(() => { vi.advanceTimersByTime(8_100); });
+      expect(screen.queryByText(/Put "Standup" back/)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("offers no Undo after deleting one occurrence of a series", async () => {
+    await deleteOne({ series_id: "s1" });
+    await userEvent.click(await screen.findByRole("button", { name: "Delete this event" }));
+    expect(await screen.findByText('Deleted "Standup".')).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("offers to search further when an agenda search finds nothing", async () => {
+    localStorage.setItem("omnikrux.calendar.view", JSON.stringify("agenda"));
+    serve(world());
+    show();
+    await userEvent.type(await screen.findByLabelText("Search calendar"), "zzz");
+    expect(await screen.findByText(/in the 14 days shown/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Search the next 2 months" }));
+    expect(await screen.findByText(/in the 60 days shown/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Search the next 2 months" })).toBeNull();
+  });
+});

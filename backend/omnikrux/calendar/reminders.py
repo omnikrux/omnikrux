@@ -176,6 +176,23 @@ async def resolve(state, session: AsyncSession, kind: str, key: str) -> Target:
     return Target(event.title, link, name, anchor=event.start, when=iso(event.start))
 
 
+def notice_title(target: Target, now: datetime, zone: ZoneInfo) -> str:
+    """The notice's title: for a start with a time, how long to go ("starts in 15 min") or the
+    start in 24-hour time in the person's zone."""
+    if target.anchor is None:
+        return target.title
+    minutes = round((target.anchor - now).total_seconds() / 60)
+    if minutes < 1:
+        return f"{target.title} starts now"
+    if minutes < 90:
+        return f"{target.title} starts in {minutes} min"
+    local = target.anchor.astimezone(zone)
+    day = (
+        "" if local.date() == now.astimezone(zone).date() else f"{local:%a} {local.day} {local:%b} "
+    )
+    return f"{target.title} starts {day}at {local:%H:%M}"
+
+
 def when_of(r: Reminder, target: Target, zone: ZoneInfo) -> datetime:
     return fire_at(r.when_kind, r.time_of_day, utc(r.at), target.anchor_day, target.anchor, zone)
 
@@ -480,8 +497,8 @@ class Scheduler:
             return names
         body = {
             "app": "calendar",
-            "title": target.title,
-            "when": target.when,
+            "title": notice_title(target, moment, zone),
+            "when": None if target.anchor is not None else target.when,  # the title says it
             "link": target.link,
             "level": "info",
             "channels": r.channels,

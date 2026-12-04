@@ -1,11 +1,15 @@
 """What a calendar provider is to Calendar: the types, the errors and the interface the three
 adapters (Google, Microsoft Graph, CalDAV) implement."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from itertools import islice
 from typing import TYPE_CHECKING, Literal, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from dateutil.rrule import rrulestr
+from icalendar import vRecur
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
@@ -13,7 +17,7 @@ if TYPE_CHECKING:
 
     from omnikrux.calendar.accounts import HubAccounts
 
-Scope = Literal["this", "all"]
+Scope = Literal["this", "following", "all"]
 ErrorCode = Literal[
     "sign_in_expired",
     "need_missing",
@@ -23,6 +27,7 @@ ErrorCode = Literal[
     "rejected",
     "series_move",
     "event_changed",
+    "split_failed",
 ]
 PROVIDER_SECONDS = 15
 DEFAULT_COLOUR = "#4f7cff"
@@ -55,6 +60,12 @@ class Event:
     description: str | None
     etag: str | None = None
     status: Literal["declined", "cancelled"] | None = None  # None: shown normally
+    location: str | None = None
+    # The series' rule, filled by `get_event` only: "daily".."yearly", or "custom" for a rule
+    # Calendar can't draw (kept as it is on save); `until` is the last day, in the event's zone.
+    repeat: str | None = None
+    until: date | None = None
+    count: int | None = None
 
 
 class ProviderError(Exception):
@@ -70,7 +81,11 @@ class EventIn(BaseModel):
     end: datetime | date
     all_day: bool
     description: str | None = Field(default=None, max_length=20_000)
+    location: str | None = Field(default=None, max_length=500)
     repeat: Literal["daily", "weekly", "monthly", "yearly"] | None = None
+    # How the repeat ends (standard UNTIL, the last day, or COUNT); neither: never.
+    until: date | None = None
+    count: int | None = Field(default=None, ge=1, le=999)
     # A move or resize writes the times only: the title and body in the browser may be stale or partial.
     keep_text: bool = False
     # The zone name of a repeating event ("Europe/Berlin"): it repeats at the same local time all
@@ -106,6 +121,13 @@ class EventIn(BaseModel):
                 raise ValueError("a timed event uses times with a zone")
         if self.end <= self.start:
             raise ValueError("The end must be after the start.")
+        if (self.until or self.count) and not self.repeat:
+            raise ValueError("Only a repeating event can end.")
+        if self.until and self.count:
+            raise ValueError("Choose a last day or a number of times, not both.")
+        first = self.start if not isinstance(self.start, datetime) else self.start.date()
+        if self.until and self.until < first - timedelta(days=1):
+            raise ValueError("The repeat can't end before the event starts.")
         return self
 
 
@@ -114,7 +136,9 @@ class Provider(Protocol):
 
     async def events(self, calendar_id: str, start: datetime, end: datetime) -> list[Event]: ...
 
-    async def get_event(self, calendar_id: str, event_id: str) -> Event | None: ...
+    async def get_event(
+        self, calendar_id: str, event_id: str, with_rule: bool = False
+    ) -> Event | None: ...
 
     async def create(self, calendar_id: str, data: EventIn) -> Event: ...
 
@@ -191,3 +215,95 @@ def shifted_series(
     shift = local(data.start) - local(occurrence_start)
     start = local(master_start) + shift
     return back(start), back(start + (local(data.end) - local(data.start))), shift
+
+
+SPLIT_FAILED = (
+    "Nothing was changed: the new series could not be written, so the old one stays as it was."
+)
+SPLIT_HALF = (
+    "The new series was written but the old one could not be shortened, and the new one could "
+    "not be removed again. Both show now: delete the extra events by hand."
+)
+FIELDS = {"daily", "weekly", "monthly", "yearly"}
+
+
+def until_value(day: date, all_day: bool, zone: tzinfo | None) -> datetime | date:
+    """UNTIL for "last on this day": the end of that day in the event's zone, as UTC."""
+    if all_day:
+        return day
+    return datetime.combine(day, time(23, 59, 59), zone or UTC).astimezone(UTC)
+
+
+def until_day(value: datetime | date, zone: tzinfo | None) -> date:
+    if isinstance(value, datetime):
+        value = (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(zone or UTC)
+        return value.date()
+    return value
+
+
+def rule_fields(rule, zone: tzinfo | None) -> dict:
+    """repeat, until and count of a stored rule (a vRecur or the dict `vRecur.from_ical` makes)."""
+    freq = str((rule.get("FREQ") or [""])[0]).lower()
+    until, count = (rule.get("UNTIL") or [None])[0], (rule.get("COUNT") or [None])[0]
+    return {
+        "repeat": freq if freq in FIELDS else "custom",
+        "until": until_day(until, zone) if until else None,
+        "count": int(count) if count else None,
+    }
+
+
+def rule_for(old, data: EventIn, zone: tzinfo | None) -> dict:
+    """The rule `data` asks for. Same frequency as `old`: its other parts (BYDAY, INTERVAL) stay
+    and only the end changes; another frequency starts a plain rule."""
+    freq = data.repeat.upper() if data.repeat else "DAILY"
+    keep = old is not None and str((old.get("FREQ") or [""])[0]).upper() == freq
+    rule = {k: list(v) for k, v in old.items()} if keep else {"FREQ": [freq]}
+    rule.pop("UNTIL", None)
+    rule.pop("COUNT", None)
+    if data.until:
+        rule["UNTIL"] = [until_value(data.until, data.all_day, zone)]
+    if data.count:
+        rule["COUNT"] = [data.count]
+    return rule
+
+
+def count_before(rule, first: datetime | date, when: datetime | date, limit: int = 50_000) -> int:
+    """How many occurrences the rule makes before `when` (COUNT counts them all, EXDATE or not)."""
+
+    def plain(v):
+        if not isinstance(v, datetime):
+            return datetime(v.year, v.month, v.day)
+        return v if v.tzinfo else v.replace(tzinfo=UTC)
+
+    stop, start = plain(when), plain(first)
+    n = 0
+    for at in islice(rrulestr(vRecur(rule).to_ical().decode(), dtstart=start), limit):
+        if plain(at) >= stop:
+            break
+        n += 1
+    return n
+
+
+def cut_rule(rule, before: datetime | date, all_day: bool, floating: bool = False) -> dict:
+    """The rule of a series that stops just before `before` (UNTIL replaces COUNT)."""
+    out = {k: list(v) for k, v in rule.items() if k not in ("COUNT", "UNTIL")}
+    if all_day:
+        day = before.date() if isinstance(before, datetime) else before
+        out["UNTIL"] = [day - timedelta(days=1)]
+    else:
+        last = as_utc(before) - timedelta(seconds=1)
+        out["UNTIL"] = [last.replace(tzinfo=None) if floating else last]
+    return out
+
+
+async def undo_split(
+    delete_new: Callable[[], Awaitable[None]], failure: ProviderError
+) -> ProviderError:
+    """The old series could not be cut: take the new one back, and say plainly how it ended."""
+    try:
+        await delete_new()
+    except Exception:  # noqa: BLE001 - the answer is the message, whatever broke
+        return ProviderError("split_failed", SPLIT_HALF)
+    if failure.code in ("sign_in_expired", "conflict"):
+        return failure
+    return ProviderError("split_failed", SPLIT_FAILED)

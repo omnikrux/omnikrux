@@ -67,3 +67,15 @@ describe("days off", () => {
     expect(ptoClashes([maria], off, null, "UTC")).toEqual([]);
   });
 });
+
+describe("names", () => {
+  it("gives initials that ignore tags and symbols", async () => {
+    const { initials, overlapList } = await import("./bits");
+    expect(initials("Ben <b>")).toBe("B");
+    expect(initials("Ana-Maria Popescu")).toBe("AP");
+    expect(initials("  ")).toBe("");
+    const o = (d: number) => ({ role: "primary" as const, start: new Date(Date.UTC(2026, 11, d, 9)), end: new Date(Date.UTC(2026, 11, d, 18)) });
+    expect(overlapList([o(1)], "UTC")).toBe("Primary Tue 1 Dec 09:00 to Tue 1 Dec 18:00");
+    expect(overlapList([o(1), o(2), o(3), o(4), o(5)], "UTC")).toMatch(/Tue 1 Dec 09:00.*, Primary Wed 2 Dec.*, Primary Thu 3 Dec.* and 2 more$/);
+  });
+});

@@ -44,15 +44,20 @@ from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
     DEFAULT_COLOUR,
     PROVIDER_SECONDS,
+    SPLIT_FAILED,
+    SPLIT_HALF,
     CalendarInfo,
     Event,
     EventIn,
     ProviderError,
     Scope,
+    count_before,
+    cut_rule,
+    rule_fields,
+    rule_for,
     shifted_series,
 )
 
-RULE = {"daily": "DAILY", "weekly": "WEEKLY", "monthly": "MONTHLY", "yearly": "YEARLY"}
 GONE = "This event is no longer in the calendar."
 log = logging.getLogger(__name__)
 
@@ -150,6 +155,7 @@ def _event_of(url: str, comp: icalendar.Event, me: str | None = None, etag: str 
     end_raw = _end_of(comp)
     rec = comp.decoded("RECURRENCE-ID") if "RECURRENCE-ID" in comp else None
     description = str(comp["DESCRIPTION"]) if "DESCRIPTION" in comp else None
+    location = str(comp["LOCATION"]) if "LOCATION" in comp else None
     return Event(
         id=f"{url}|{recurrence_id(rec) if rec is not None else ''}",
         series_id=url if rec is not None else None,
@@ -158,6 +164,7 @@ def _event_of(url: str, comp: icalendar.Event, me: str | None = None, etag: str 
         end=_utc(end_raw),
         all_day=all_day,
         description=description or None,
+        location=location or None,
         etag=etag,
         status=_status_of(comp, me),
     )
@@ -174,6 +181,7 @@ def _text(comp: icalendar.Event, data: EventIn) -> None:
     if not data.keep_text:
         _set(comp, "SUMMARY", data.title)
         _set(comp, "DESCRIPTION", data.description or None)
+        _set(comp, "LOCATION", data.location or None)
 
 
 def _times(comp: icalendar.Event, start, end) -> None:
@@ -197,6 +205,59 @@ def _times(comp: icalendar.Event, start, end) -> None:
 def rules_of(comp: icalendar.Event) -> list:
     rules = comp.get("RRULE")
     return rules if isinstance(rules, list) else [rules] if rules else []
+
+
+def _apply_rule(master: icalendar.Event, data: EventIn) -> None:
+    """A repeat asked for on a master: its rule gets the frequency and the end of `data`, keeping
+    the other parts (days, interval) when the frequency is the same. None asked: left as it is."""
+    if data.repeat is None:
+        return
+    old = rules_of(master)
+    first = master.decoded("DTSTART")
+    zone = first.tzinfo if isinstance(first, datetime) else None
+    _set(master, "RRULE", rule_for(old[0] if old else None, data, zone))
+
+
+def _rule_fields(master: icalendar.Event) -> dict:
+    rules = rules_of(master)
+    first = master.decoded("DTSTART")
+    zone = first.tzinfo if isinstance(first, datetime) else None
+    return rule_fields(rules[0], zone) if rules else {}
+
+
+def _stop_before(cal: icalendar.Calendar, master: icalendar.Event, recid: datetime | date) -> None:
+    """End the series just before `recid`: UNTIL instead of COUNT, and the exceptions and EXDATEs
+    from there on go (they belong to the part that is cut away)."""
+    first = master.decoded("DTSTART")
+    rule = rules_of(master)[0]
+    _set(
+        master,
+        "RRULE",
+        cut_rule(
+            rule,
+            recid,
+            not isinstance(first, datetime),
+            isinstance(first, datetime) and first.tzinfo is None,
+        ),
+    )
+    for comp in list(cal.walk("VEVENT")):
+        if "RECURRENCE-ID" in comp and _day(comp.decoded("RECURRENCE-ID")) >= _day(recid):
+            cal.subcomponents.remove(comp)
+    found = master.get("EXDATE")
+    if found:
+        items = found if isinstance(found, list) else [found]
+        keep = [d.dt for item in items for d in item.dts if _day(d.dt) < _day(recid)]
+        _set(master, "EXDATE", None)
+        if keep:
+            master.add("EXDATE", keep)
+
+
+def _day(value: datetime | date) -> datetime:
+    """A recurrence id as a UTC moment (a date is its midnight), to compare with others."""
+    value = _utc(value)
+    if isinstance(value, datetime):
+        return value
+    return datetime.combine(value, datetime.min.time(), UTC)
 
 
 def steps(comp: icalendar.Event, end: datetime) -> int:
@@ -446,20 +507,29 @@ class CalDavCalendar:
         obj.load()
         return obj
 
-    async def get_event(self, calendar_id: str, event_id: str) -> Event | None:
+    async def get_event(
+        self, calendar_id: str, event_id: str, with_rule: bool = False
+    ) -> Event | None:
         href, _, text = event_id.partition("|")
         recid = parse_recurrence_id(text)
 
         def work(client: DAVClient) -> Event | None:
             try:
-                if recid is None:
-                    obj = self._load(client, calendar_id, href)
-                    return _event_of(href, _master_of(obj.icalendar_instance), None, _etag_of(obj))
-                # A moved occurrence is no longer at its original time: its own override has the times.
                 obj = self._load(client, calendar_id, href)
+                master = _master_of(obj.icalendar_instance)
+                rule = _rule_fields(master)
+
+                def shown(event: Event) -> Event:
+                    for name, value in rule.items():
+                        setattr(event, name, value)
+                    return event
+
+                if recid is None:
+                    return shown(_event_of(href, master, None, _etag_of(obj)))
+                # A moved occurrence is no longer at its original time: its own override has the times.
                 override = _override_of(obj.icalendar_instance, recid)
                 if override is not None:
-                    return _event_of(href, override, None, _etag_of(obj))
+                    return shown(_event_of(href, override, None, _etag_of(obj)))
                 moment = (
                     recid
                     if isinstance(recid, datetime)
@@ -476,7 +546,7 @@ class CalDavCalendar:
                 for comp in obj.icalendar_instance.walk("VEVENT"):
                     event = _event_of(str(obj.url), comp, None, _etag_of(obj))
                     if event.id == event_id:
-                        return event
+                        return shown(event)
             return None
 
         try:
@@ -505,10 +575,10 @@ class CalDavCalendar:
             _text(comp, data)
             start, end = _utc(data.start), _utc(data.end)
             if data.repeat:
-                comp.add("RRULE", {"FREQ": RULE[data.repeat]})
-                if data.zone and isinstance(start, datetime):  # a series keeps its local time
-                    zone = ZoneInfo(data.zone)
+                zone = ZoneInfo(data.zone) if data.zone and isinstance(start, datetime) else None
+                if zone:  # a series keeps its local time
                     start, end = start.astimezone(zone), end.astimezone(zone)
+                comp.add("RRULE", rule_for(None, data, zone))
             comp.add("DTSTART", start)
             comp.add("DTEND", end)
             ics.add_component(comp)
@@ -566,6 +636,84 @@ class CalDavCalendar:
         async with _INVITE_LOCKS.setdefault(f"{calendar_id}|{uid}", asyncio.Lock()):
             return await self._run(work)
 
+    @staticmethod
+    def _edit_all(cal, master, recid, data: EventIn):
+        """The new start and end of a series edited as a whole through one occurrence: the master
+        moves by the same local time of day, and its overrides and EXDATEs go along."""
+        master_start = _utc(master.decoded("DTSTART"))
+        if recid is None and "RRULE" not in master:
+            return data.start, data.end
+        moved = _override_of(cal, recid) if recid is not None else None
+        now_start = _utc(moved.decoded("DTSTART")) if moved is not None else None
+        own = master.decoded("DTSTART")
+        zone = own.tzinfo if isinstance(own, datetime) else None
+        start, end, shift = shifted_series(
+            now_start or recid or master_start, master_start, data, zone
+        )
+        if shift:
+            _shift_series(cal, master, shift, zone)
+            if moved is not None:
+                _times(moved, data.start, data.end)
+        return start, end
+
+    def _split(self, client: DAVClient, calendar_id: str, href: str, obj, data: EventIn, recid):
+        """ "This and following": the new series is written first, then the old one is cut short,
+        so a failure in between never loses events (the new one is taken back again)."""
+        cal = obj.icalendar_instance
+        master = _master_of(cal)
+        first = master.decoded("DTSTART")
+        rule = rules_of(master)[0]
+        new = copy.deepcopy(cal)
+        new_master = _master_of(new)
+        uid = str(uuid.uuid4())
+        for comp in new.walk("VEVENT"):
+            _set(comp, "UID", uid)
+        self._edit_all(new, new_master, recid, data)  # also checks the move stays on the same day
+        _text(new_master, data)
+        _times(new_master, data.start, data.end)
+        begins = _day(data.start)
+        for comp in list(new.walk("VEVENT")):
+            if "RECURRENCE-ID" in comp and _day(comp.decoded("RECURRENCE-ID")) <= begins:
+                new.subcomponents.remove(comp)
+        found = new_master.get("EXDATE")
+        if found:
+            items = found if isinstance(found, list) else [found]
+            _set(new_master, "EXDATE", None)
+            keep = [d.dt for item in items for d in item.dts if _day(d.dt) > begins]
+            if keep:
+                new_master.add("EXDATE", keep)
+        if data.repeat:
+            _apply_rule(new_master, data)
+        elif rule.get("COUNT"):  # the times left from here on
+            left = int(rule["COUNT"][0]) - count_before(rule, first, recid)
+            _set(new_master, "RRULE", {**rule, "COUNT": [max(left, 1)]})
+        cal_obj = client.calendar(url=calendar_id)
+        saved = cal_obj.save_event(new.to_ical().decode())
+        try:
+            self._cut(obj, cal, master, recid)
+        except Exception as exc:  # noqa: BLE001 - whatever failed, the new series must not stay
+            try:
+                saved.delete()
+            except Exception:  # noqa: BLE001
+                raise ProviderError("split_failed", SPLIT_HALF) from None
+            problem = _mapped(exc)
+            if problem.code in ("conflict", "sign_in_expired"):
+                raise problem from None
+            raise ProviderError("split_failed", SPLIT_FAILED) from None
+        event = _event_of(str(saved.url), new_master, None, _etag_of(saved))
+        event.id += recurrence_id(event.start)
+        event.series_id = str(saved.url)
+        return event
+
+    @staticmethod
+    def _cut(obj, cal, master, recid) -> None:
+        """Remove the series from `recid` on: nothing before it left means the whole resource goes."""
+        if _day(master.decoded("DTSTART")) >= _day(recid):
+            obj.delete()
+            return
+        _stop_before(cal, master, recid)
+        obj.save(precondition="etag", increase_seqno=False)
+
     async def update(self, calendar_id: str, event_id: str, data: EventIn, scope: Scope) -> Event:
         href, _, text = event_id.partition("|")
         recid = parse_recurrence_id(text)
@@ -574,24 +722,12 @@ class CalDavCalendar:
             obj = self._load(client, calendar_id, href)
             cal = obj.icalendar_instance
             master = _master_of(cal)
-            moved = None
-            if recid is None or scope == "all":
-                master_start = _utc(master.decoded("DTSTART"))
-                if recid is None and "RRULE" not in master:
-                    start, end = data.start, data.end
-                else:
-                    moved = _override_of(cal, recid) if recid is not None else None
-                    now_start = _utc(moved.decoded("DTSTART")) if moved is not None else None
-                    own = master.decoded("DTSTART")
-                    zone = own.tzinfo if isinstance(own, datetime) else None
-                    start, end, shift = shifted_series(
-                        now_start or recid or master_start, master_start, data, zone
-                    )
-                    if shift:
-                        _shift_series(cal, master, shift, zone)
-                        if moved is not None:
-                            _times(moved, data.start, data.end)
+            if scope == "following" and recid is not None and rules_of(master):
+                return self._split(client, calendar_id, href, obj, data, recid)
+            if recid is None or scope != "this":
+                start, end = self._edit_all(cal, master, recid, data)
                 target = master
+                _apply_rule(master, data)
             else:
                 target = _override_of(cal, recid)
                 if target is None:
@@ -614,10 +750,13 @@ class CalDavCalendar:
 
         def work(client: DAVClient) -> None:
             obj = self._load(client, calendar_id, href)
+            cal = obj.icalendar_instance
             if recid is None or scope == "all":
                 obj.delete()
                 return
-            cal = obj.icalendar_instance
+            if scope == "following" and rules_of(_master_of(cal)):
+                self._cut(obj, cal, _master_of(cal), recid)
+                return
             override = _override_of(cal, recid)
             if override is not None:
                 cal.subcomponents.remove(override)

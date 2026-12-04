@@ -473,3 +473,113 @@ async def test_a_series_across_a_clock_change_keeps_its_local_length(dav):
     raw = raw_of(dav, "berlin-2")
     assert "DTSTART;TZID=Europe/Berlin:20261003T233000" in raw
     assert "DTEND;TZID=Europe/Berlin:20261004T033000" in raw
+
+
+# Where a series ends, the split ("this and following") and the location.
+
+WEEKDAYS = (
+    DAILY.replace("daily-1", "weekdays-1")
+    .replace("Standup", "Weekdays")
+    .replace("FREQ=DAILY;COUNT=5", "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261231T000000Z")
+)
+
+
+def standups(found: list, title: str = "Standup") -> list:
+    return sorted((e for e in found if e.title == title), key=lambda e: e.start)
+
+
+async def test_a_series_made_here_can_end_after_n_times_or_on_a_day(dav):
+    start = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+    weekly = EventIn(
+        title="Three", start=start, end=start + timedelta(hours=1), all_day=False, repeat="weekly"
+    )
+    counted = weekly.model_copy(update={"count": 3})
+    dated = weekly.model_copy(update={"title": "Until", "until": date(2026, 12, 21)})
+    first = await dav.provider.create(dav.ops, counted)
+    second = await dav.provider.create(dav.ops, dated)
+    found = await dav.provider.events(dav.ops, start, start + timedelta(days=60))
+    assert len(standups(found, "Three")) == 3 and len(standups(found, "Until")) == 3
+    assert "COUNT=3" in raw_of(dav, first.id.split("|")[0].rsplit("/", 1)[1][:-4])
+    assert "UNTIL=20261221T235959Z" in raw_of(dav, second.id.split("|")[0].rsplit("/", 1)[1][:-4])
+    got = await dav.provider.get_event(dav.ops, standups(found, "Three")[1].id)
+    assert (got.repeat, got.count, got.until) == ("weekly", 3, None)
+    got = await dav.provider.get_event(dav.ops, standups(found, "Until")[1].id)
+    assert (got.repeat, got.count, got.until) == ("weekly", None, date(2026, 12, 21))
+
+
+async def test_an_end_made_elsewhere_shows_and_survives_a_save(dav):
+    await put_raw(dav, WEEKDAYS)
+    start = datetime(2026, 11, 30, tzinfo=UTC)
+    found = await dav.provider.events(dav.ops, start, start + timedelta(days=14))
+    mine = standups(found, "Weekdays")
+    got = await dav.provider.get_event(dav.ops, mine[0].id)
+    assert (got.repeat, got.until) == ("weekly", date(2026, 12, 31))
+    save = EventIn(title="Renamed", start=mine[0].start, end=mine[0].end, all_day=False)
+    await dav.provider.update(dav.ops, mine[0].id, save, "all")
+    raw = raw_of(dav, "weekdays-1")
+    assert "BYDAY=MO,WE" in raw and "UNTIL=20261231T000000Z" in raw
+    # a changed end keeps the days
+    again = save.model_copy(update={"repeat": "weekly", "count": 4})
+    await dav.provider.update(dav.ops, mine[0].id, again, "all")
+    raw = raw_of(dav, "weekdays-1")
+    assert "BYDAY=MO,WE" in raw and "COUNT=4" in raw and "UNTIL" not in raw
+
+
+async def test_this_and_following_splits_the_series_at_the_third_occurrence(dav):
+    third = standups(await week(dav))[2]
+    assert third.start == datetime(2026, 12, 2, 9, 30, tzinfo=UTC)
+    edit = EventIn(
+        title="New plan",
+        start=third.start + timedelta(hours=1),
+        end=third.end + timedelta(hours=1),
+        all_day=False,
+        location="Room 4",
+    )
+    made = await dav.provider.update(dav.ops, third.id, edit, "following")
+    assert made.id.endswith("|20261202T103000Z") and made.series_id
+    found = await week(dav)
+    assert [e.start.day for e in standups(found)] == [30, 1]
+    assert [e.start.day for e in standups(found, "New plan")] == [2, 3, 4]
+    assert {e.start.hour for e in standups(found, "New plan")} == {10}
+    assert {e.location for e in standups(found, "New plan")} == {"Room 4"}
+    old = raw_of(dav, "daily-1")
+    assert "COUNT" not in old and "UNTIL=20261202T092959Z" in old  # the instant before
+
+
+async def test_splitting_the_first_occurrence_replaces_the_series(dav):
+    first = standups(await week(dav))[0]
+    edit = EventIn(title="All new", start=first.start, end=first.end, all_day=False)
+    await dav.provider.update(dav.ops, first.id, edit, "following")
+    found = await week(dav)
+    assert standups(found) == [] and len(standups(found, "All new")) == 5
+
+
+async def test_a_split_that_fails_in_the_second_write_leaves_the_calendar_as_it_was(
+    dav, monkeypatch
+):
+    third = standups(await week(dav))[2]
+
+    def refuse(*args):
+        raise ProviderError("rejected", "no")
+
+    monkeypatch.setattr(CalDavCalendar, "_cut", staticmethod(refuse))
+    edit = EventIn(title="New plan", start=third.start, end=third.end, all_day=False)
+    with pytest.raises(ProviderError) as err:
+        await dav.provider.update(dav.ops, third.id, edit, "following")
+    assert err.value.code == "split_failed" and "Nothing was changed" in err.value.message
+    found = await week(dav)
+    assert len(standups(found)) == 5 and standups(found, "New plan") == []
+
+
+async def test_deleting_this_and_following_ends_the_series_before_it(dav):
+    third = standups(await week(dav))[2]
+    await dav.provider.delete(dav.ops, third.id, "following")
+    assert [e.start.day for e in standups(await week(dav))] == [30, 1]
+
+
+async def test_location_round_trips_and_clears(dav):
+    event = timed(3, 14, "Review").model_copy(update={"location": "Hall B"})
+    made = await dav.provider.create(dav.ops, event)
+    assert (await dav.provider.get_event(dav.ops, made.id)).location == "Hall B"
+    await dav.provider.update(dav.ops, made.id, event.model_copy(update={"location": None}), "all")
+    assert (await dav.provider.get_event(dav.ops, made.id)).location is None

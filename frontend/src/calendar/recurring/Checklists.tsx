@@ -51,6 +51,7 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
   const patch = (p: Partial<ChecklistIn>) => setForm(f => ({ ...f, ...p }));
   const sched = (p: Partial<ChecklistIn["schedule"]>) => setForm(f => ({ ...f, schedule: { ...f.schedule, ...p } }));
   const setStep = (i: number, text: string) => patch({ steps: form.steps.map((x, j) => (j === i ? { ...x, text } : x)) });
+  const addStep = (at = form.steps.length) => { patch({ steps: [...form.steps.slice(0, at), { text: "", done: false }, ...form.steps.slice(at)] }); focusField(`cl-step-${at}`); };
   const swap = (i: number, by: number) => { const n = [...form.steps]; [n[i], n[i + by]] = [n[i + by], n[i]]; patch({ steps: n }); };
 
   const run = async (work: () => Promise<unknown>) => {
@@ -65,6 +66,7 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
     if (s.every === "custom") {
       if (s.every_unit === "weekdays" ? !s.weekdays?.length : !Number.isInteger(s.every_n) || (s.every_n ?? 0) < 1 || (s.every_n ?? 0) > 365) return problem("cl-n", s.every_unit === "weekdays" ? "Choose at least one weekday." : "Every has to be a whole number from 1 to 365.");
     } else if (s.every !== "week" && s.every !== "day" && (!Number.isInteger(s.day) || s.day < 1 || s.day > 31)) return problem("cl-day", "The day of the month has to be from 1 to 31.");
+    if (!form.steps.some(x => x.text.trim())) return problem("cl-add-step", "Add at least one step. A checklist without steps makes empty tasks.");
     const empty = form.steps.findIndex(x => !x.text.trim());
     if (empty >= 0) return problem(`cl-step-${empty}`, `Step ${empty + 1} is empty. Type it or remove it.`);
     const body = { ...form, title: form.title.trim(), label: form.label?.trim() || null, steps: form.steps.filter(x => x.text.trim()).map(x => ({ text: x.text.trim(), done: false })) };
@@ -112,13 +114,13 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
         <span>Steps, copied into every new task</span>
         {form.steps.map((st, i) => (
           <div key={i} className={styles.row}>
-            <input id={`cl-step-${i}`} {...invalidProps(error, `cl-step-${i}`)} style={{ flex: 1 }} maxLength={300} aria-label={`Step ${i + 1}`} value={st.text} onChange={e => setStep(i, e.target.value)} />
+            <input id={`cl-step-${i}`} {...invalidProps(error, `cl-step-${i}`)} style={{ flex: 1 }} maxLength={300} aria-label={`Step ${i + 1}`} value={st.text} onChange={e => setStep(i, e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); addStep(i + 1); } }} />
             <button type="button" className={styles.btn} disabled={i === 0} aria-label={`Move step ${i + 1} up`} onClick={() => swap(i, -1)}>Up</button>
             <button type="button" className={styles.btn} disabled={i === form.steps.length - 1} aria-label={`Move step ${i + 1} down`} onClick={() => swap(i, 1)}>Down</button>
             <button type="button" className={styles.btn} aria-label={`Remove step ${i + 1}`} onClick={() => patch({ steps: form.steps.filter((_, j) => j !== i) })}>Remove</button>
           </div>
         ))}
-        <button type="button" className={styles.btn} onClick={() => { patch({ steps: [...form.steps, { text: "", done: false }] }); focusField(`cl-step-${form.steps.length}`); }}>Add step</button>
+        <button type="button" id="cl-add-step" {...invalidProps(error, "cl-add-step")} className={styles.btn} onClick={() => addStep()}>Add step</button>
       </div>
       <label className={styles.switch}><input type="checkbox" checked={form.during_freeze} onChange={e => patch({ during_freeze: e.target.checked })} />Also create the task during a change freeze</label>
       {existing && (
@@ -127,7 +129,7 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
           <div>Last: {existing.last ? `${longDay(existing.last.occurrence)} (${existing.last.state === "created" ? "task created" : existing.last.state})` : "Never"}</div>
         </div>
       )}
-      <p className={styles.hint} style={{ margin: 0 }}>New tasks start in To do, reminder 1 day before, 09:00</p>
+      <p className={styles.hint} style={{ margin: 0 }}>New tasks start in To do{s.due_after_days === 0 ? ", with no reminder (due the day they are made)" : ", reminder 1 day before the due date, 09:00"}</p>
       {error && <p id="panel-error" className={styles.err} role="alert">{error.text}</p>}
       {confirm && (
         <div className={styles.dialog} role="alertdialog" aria-label="Delete checklist">

@@ -10,11 +10,14 @@ export interface EventOut {
   start: string; end: string; all_day: boolean; description: string | null; status?: "declined" | "cancelled" | null;
   /** The provider's version of the event; sent back with an edit so a change made elsewhere is not overwritten. */
   etag?: string | null;
+  location?: string | null;
+  /** The series' rule, set only on the answer of `getEvent`: "custom" is a rule made elsewhere that is kept as it is. */
+  repeat?: Repeat | "custom" | null; until?: string | null; count?: number | null;
 }
 export interface EventsOut { calendars: CalendarOut[]; events: EventOut[]; syncing?: boolean }
 export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
-export type Scope = "this" | "all";
-export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null; keep_text?: boolean; zone?: string }
+export type Scope = "this" | "following" | "all";
+export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null; until?: string | null; count?: number | null; location?: string | null; keep_text?: boolean; zone?: string }
 
 /** A column key: todo, doing, waiting and done to begin with, then whatever the person made. */
 export type Column = string;

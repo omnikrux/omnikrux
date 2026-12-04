@@ -306,3 +306,20 @@ async def test_reminder_check_refuses_before_a_task_exists(cal):
     assert (
         await check({"reminder": {"when": "day_before"}, "due_date": "2026-12-20"})
     ).status_code == 204
+
+
+def test_the_notice_says_how_long_to_go_and_uses_24_hour_time():
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from omnikrux.calendar.reminders import Target, notice_title
+
+    berlin = ZoneInfo("Europe/Berlin")
+    now = datetime(2026, 12, 5, 8, 45, tzinfo=UTC)
+    soon = Target("Standup", "/x", "ops", anchor=datetime(2026, 12, 5, 9, 0, tzinfo=UTC))
+    later = Target("Review", "/x", "ops", anchor=datetime(2026, 12, 5, 14, 5, tzinfo=UTC))
+    tomorrow = Target("Demo", "/x", "ops", anchor=datetime(2026, 12, 6, 14, 5, tzinfo=UTC))
+    assert notice_title(soon, now, berlin) == "Standup starts in 15 min"
+    assert notice_title(later, now, berlin) == "Review starts at 15:05"
+    assert notice_title(tomorrow, now, berlin) == "Demo starts Sun 6 Dec at 15:05"
+    assert notice_title(Target("Task", "/x", "ops"), now, berlin) == "Task"

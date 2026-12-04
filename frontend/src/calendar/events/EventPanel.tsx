@@ -1,10 +1,12 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { failure, HttpError } from "../../api/http";
-import { createEvent, editEvent, removeEvent, setReminder } from "../api/client";
+import { createEvent, editEvent, getEvent, removeEvent, setReminder } from "../api/client";
 import { useReminder } from "../api/hooks";
 import type { CalendarOut, ChannelsOut, EventIn, EventOut, ReminderIn, Repeat, Scope } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
+import { addMinutes, readValue, writeValue } from "../picker/when";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import { NoteBox } from "../notes/DayNotes";
@@ -18,14 +20,16 @@ const utc = (value: string, zone: string) => {
   return fromZoned(y, m, d, h, min, zone).toISOString().replace(/\.\d{3}Z$/, "Z");
 };
 const REPEATS: [Repeat | "", string][] = [["", "None"], ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"], ["yearly", "Yearly"]];
+type EndKind = "never" | "date" | "count";
+interface Ends { kind: EndKind; until: string; count: string }
 const split = (key: string): [string, string] => { const i = key.indexOf("/"); return [key.slice(0, i), key.slice(i + 1)]; };
 
 interface Props {
   calendars: CalendarOut[]; event: EventOut | null; day: string; time?: string; zone: string; channels: ChannelsOut | undefined;
-  onOpenChannels(): void; onClose(): void; onChanged(): void;
+  onOpenChannels(): void; onClose(): void; onChanged(): void; onDeleted?(event: EventOut): void;
 }
 
-export default function EventPanel({ calendars, event: opened, day, time, zone, channels, onOpenChannels, onClose, onChanged }: Props) {
+export default function EventPanel({ calendars, event: opened, day, time, zone, channels, onOpenChannels, onClose, onChanged, onDeleted }: Props) {
   // A new event that was saved but whose reminder was refused turns into an edit of the saved one.
   const [made, setMade] = useState<EventOut | null>(null);
   const event = opened ?? made;
@@ -39,7 +43,16 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   const [allDay, setAllDay] = useState(event?.all_day ?? false);
   const [start, setStart] = useState(event ? (event.all_day ? event.start : local(event.start, zone)) : `${day}T${time ?? "09:00"}`);
   const [end, setEnd] = useState(event ? (event.all_day ? addDays(event.end, -1) : local(event.end, zone)) : (() => { const e = plusMinutes(day, time ?? "09:00", 60); return `${e.day}T${e.time}`; })());
-  const [repeat, setRepeat] = useState<Repeat | "">("");
+  const [location, setLocation] = useState(event?.location ?? "");
+  // A series made elsewhere has its rule read from the calendar; what the person did not touch is never sent, so a rule this app cannot draw is kept as it is.
+  const series = !!event?.series_id;
+  const loaded = useQuery({ queryKey: ["calendar", "event-rule", event?.key], enabled: series, queryFn: () => { const [a, c] = split(event!.calendar); return getEvent(a, c, event!.id); } }).data;
+  const [repeatEdit, setRepeatEdit] = useState<Repeat | "" | undefined>(undefined);
+  const [endsEdit, setEndsEdit] = useState<Ends | undefined>(undefined);
+  const repeat: Repeat | "" | "custom" = repeatEdit ?? loaded?.repeat ?? "";
+  const ends: Ends = endsEdit ?? { kind: loaded?.until ? "date" : loaded?.count ? "count" : "never", until: loaded?.until ?? "", count: String(loaded?.count ?? 5) };
+  const ruleChanged = repeatEdit !== undefined || endsEdit !== undefined;
+  const ruleSent = !!repeat && repeat !== "custom" && (!event || ruleChanged);
   const [description, setDescription] = useState(event?.description ?? "");
   const [error, setError] = useState<FormError | null>(null);
   const [ask, setAsk] = useState<"save" | "delete" | "confirm" | null>(null);
@@ -67,9 +80,23 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
     start: allDay ? start : instant(start, event?.start),
     end: allDay ? addDays(end, 1) : instant(end, event?.end),
     description: description.trim() || null,
-    repeat: event ? null : repeat || null,
-    zone: event ? undefined : zone,
+    location: location.trim() || null,
+    repeat: ruleSent ? (repeat as Repeat) : null,
+    until: ruleSent && ends.kind === "date" ? ends.until : null,
+    count: ruleSent && ends.kind === "count" ? Number(ends.count) : null,
+    zone: ruleSent ? zone : undefined,
   });
+
+  // Moving the start moves the end by the same length, so the event keeps its duration.
+  const onStart = (value: string) => {
+    const [from, to, next] = [readValue(start), readValue(end), readValue(value)];
+    if (next && from && to) {
+      const minutes = (to.getTime() - from.getTime()) / 60_000;
+      setEnd(writeValue(addMinutes(next, minutes >= 0 ? minutes : allDay ? 0 : 60), allDay ? "date" : "datetime"));
+    }
+    setStart(value);
+  };
+  const setEnds = (change: Partial<Ends>) => setEndsEdit({ ...ends, ...change });
 
   const run = async (work: () => Promise<EventOut | void>, withReminder = false) => {
     setBusy(true);
@@ -91,7 +118,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   };
   const remove = (scope: Scope) => {
     const [account, cal] = split(event!.calendar);
-    return run(() => removeEvent(account, cal, event!.id, scope));
+    return run(async () => { await removeEvent(account, cal, event!.id, scope); onDeleted?.(event!); });
   };
   const problem = (field: string, text: string) => { setError({ field, text }); focusField(field); };
   const onSave = () => {
@@ -102,7 +129,9 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
     if (allDay ? end < start : Date.parse(instant(end, event?.end)) <= Date.parse(instant(start, event?.start))) return problem("ev-end", "The event has to end after it starts.");
     const bad = picked !== undefined ? reminderProblem(reminder) : null;
     if (bad) { setError(bad); focusField(bad.field!); return; }
-    if (event?.series_id) setAsk("save"); else void save("this");
+    if (ruleSent && ends.kind === "date" && (!ends.until || ends.until < start.slice(0, 10))) return problem("ev-until", "Pick a last day on or after the start.");
+    if (ruleSent && ends.kind === "count" && !(Number.isInteger(Number(ends.count)) && Number(ends.count) >= 1 && Number(ends.count) <= 999)) return problem("ev-count", "Give a number of times from 1 to 999.");
+    if (series) setAsk("save"); else void save(event && ruleChanged ? "all" : "this");
   };
 
   return (
@@ -111,7 +140,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
         <>
           <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{event ? "Save changes" : "Create event"}</button>
           {stale && <button type="button" className={styles.btn} onClick={() => { onChanged(); onClose(); }}>Reload event</button>}
-          {event && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => setAsk(event.series_id ? "delete" : "confirm")}>Delete</button>}
+          {event && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => setAsk(series ? "delete" : "confirm")}>Delete</button>}
         </>
       )}>
         {event === null && writable.length === 0 && <p className={styles.err} role="alert">No connected calendar can take new events. Connect one in Settings.</p>}
@@ -125,24 +154,37 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
           </div>
         ) : <p className={styles.hint} style={{ margin: 0 }}>Calendar: {current?.name ?? "no longer connected"}{editable ? "" : ". This calendar is read only."}</p>}
         <label className={styles.switch}><input type="checkbox" checked={allDay} disabled={!editable} onChange={e => flip(e.target.checked)} />All day</label>
-        <div className={styles.field}><label htmlFor="ev-start">{allDay ? "Starts on" : "Starts"}</label><DateField id="ev-start" {...invalidProps(error, "ev-start")} mode={allDay ? "date" : "datetime"} zone={zone} value={start} disabled={!editable} onChange={setStart} /></div>
+        <div className={styles.field}><label htmlFor="ev-start">{allDay ? "Starts on" : "Starts"}</label><DateField id="ev-start" {...invalidProps(error, "ev-start")} mode={allDay ? "date" : "datetime"} zone={zone} value={start} disabled={!editable} onChange={onStart} /></div>
         <div className={styles.field}><label htmlFor="ev-end">{allDay ? "Ends on" : "Ends"}</label><DateField id="ev-end" {...invalidProps(error, "ev-end")} mode={allDay ? "date" : "datetime"} zone={zone} value={end} disabled={!editable} onChange={setEnd} partner={start} /></div>
-        {event === null && (
+        <div className={styles.field}><label htmlFor="ev-loc">Location</label><input id="ev-loc" maxLength={500} value={location} disabled={!editable} onChange={e => setLocation(e.target.value)} /></div>
+        <div className={styles.field}>
+          <label htmlFor="ev-repeat">Repeat</label>
+          <select id="ev-repeat" value={repeat} disabled={!editable || (series && !loaded)} onChange={e => setRepeatEdit(e.target.value as Repeat | "")}>
+            {repeat === "custom" && <option value="custom" disabled>Custom (set elsewhere, kept)</option>}
+            {(series ? REPEATS.slice(1) : REPEATS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </div>
+        {ruleSent || (repeat && repeat !== "custom") ? (
           <div className={styles.field}>
-            <label htmlFor="ev-repeat">Repeat</label>
-            <select id="ev-repeat" value={repeat} onChange={e => setRepeat(e.target.value as Repeat | "")}>{REPEATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            <label htmlFor="ev-ends">Ends</label>
+            <select id="ev-ends" value={ends.kind} disabled={!editable} onChange={e => { const kind = e.target.value as EndKind; setEnds({ kind, until: ends.until || addDays(start.slice(0, 10), 30) }); }}>
+              <option value="never">Never</option><option value="date">On a date</option><option value="count">After a number of times</option>
+            </select>
+            {ends.kind === "date" && <DateField id="ev-until" {...invalidProps(error, "ev-until")} mode="date" zone={zone} value={ends.until} disabled={!editable} onChange={v => setEnds({ until: v })} />}
+            {ends.kind === "count" && <input id="ev-count" aria-label="Number of times" type="number" min={1} max={999} {...invalidProps(error, "ev-count")} value={ends.count} disabled={!editable} onChange={e => setEnds({ count: e.target.value })} />}
           </div>
-        )}
+        ) : null}
         <div className={styles.field}><label htmlFor="ev-desc">Description</label><textarea id="ev-desc" maxLength={20000} value={description} disabled={!editable} onChange={e => setDescription(e.target.value)} /></div>
         {editable && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} allDay={allDay} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />}
         {event && <NoteBox kind="event" noteKey={event.key} label="OmniKrux note" hint="Stays in OmniKrux. It is not sent to the calendar." />}
         {ask && (
           <div className={styles.dialog} role="alertdialog" aria-label={ask === "confirm" ? "Delete event" : "Which events?"}>
-            <span>{ask === "confirm" ? "Delete this event? This cannot be undone." : ask === "delete" ? "Delete only this event, or all events in the series?" : "Change only this event, or all events in the series?"}</span>
+            <span>{ask === "confirm" ? "Delete this event?" : ask === "delete" ? "Delete only this event, this and the events after it, or all events in the series?" : ruleChanged ? "The repeat changed. Apply it from this event on, or to all events in the series?" : "Change only this event, this and the events after it, or all events in the series?"}</span>
             <div className={styles.row}>
               {ask === "confirm" ? <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void remove("this")}>Yes, delete event</button> : (
                 <>
-                  <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("this") : remove("this"))}>{ask === "delete" ? "Delete this event" : "This event"}</button>
+                  {!(ask === "save" && ruleChanged) && <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("this") : remove("this"))}>{ask === "delete" ? "Delete this event" : "This event"}</button>}
+                  <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("following") : remove("following"))}>{ask === "delete" ? "Delete this and following" : "This and following"}</button>
                   <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("all") : remove("all"))}>{ask === "delete" ? "Delete all events" : "All events"}</button>
                 </>
               )}

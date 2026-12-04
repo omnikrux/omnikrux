@@ -147,12 +147,72 @@ describe("On call", () => {
     expect(alert.textContent).toMatch(/to Wed 30 Dec 09:00 \(/);
   });
 
-  it("shows time after the last shift as Not planned, with no alert", async () => {
+  it("shows time after the last shift as Not planned and alerts about it (R34)", async () => {
     rota = rota.filter(s => (s as { id: string }).id !== "m2");
     await open();
     expect(await screen.findAllByRole("button", { name: /^Not planned from/ })).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByText(/No Primary on call/)).toBeNull();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/nothing is planned after the last shift/);
+  });
+
+  it("names every overlap with PTO, the first ones and a count (R7)", async () => {
+    pto = [{ id: "t1", person_id: "p_maria", kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }];
+    rota = [
+      shift("m1", "p_maria", "Maria", "primary", "2026-12-21T09:00", "2026-12-24T12:00"),
+      shift("m2", "p_maria", "Maria", "primary", "2026-12-26T09:00", "2026-12-27T09:00"),
+      shift("m3", "p_maria", "Maria", "primary", "2026-12-28T09:00", "2026-12-29T09:00"),
+      shift("m4", "p_maria", "Maria", "primary", "2026-12-30T09:00", "2026-12-31T09:00"),
+      shift("a1", "p_andrei", "Andrei", "primary", "2026-12-24T12:00", "2026-12-26T09:00"),
+      shift("a2", "p_andrei", "Andrei", "primary", "2026-12-27T09:00", "2026-12-28T09:00"),
+      shift("a3", "p_andrei", "Andrei", "primary", "2026-12-29T09:00", "2026-12-30T09:00"),
+    ];
+    await open();
+    const alert = (await screen.findByText("You are on call during your PTO.")).parentElement!;
+    expect(alert.textContent).toMatch(/Thu 24 Dec 12:00 to Thu 24 Dec 12:00|Thu 24 Dec/);
+    expect(alert.textContent).toMatch(/Sat 26 Dec 09:00 to Sun 27 Dec 09:00/);
+    expect(alert.textContent).toMatch(/and 1 more overlap your vacation/);
+  });
+
+  it("saves a handover with minutes and says planned shifts keep their times (R8, R35)", async () => {
+    await open();
+    await screen.findAllByText("Elena");
+    expect(screen.getByText(/Shifts already planned keep their times/)).toBeTruthy();
+    typeDate(document.getElementById("oc-handover-time")!, "10:30");
+    await waitFor(() => expect(calls.find(c => c.method === "PUT" && c.url === "/api/calendar/oncall-settings")?.body).toMatchObject({ handover: "10:30" }));
+  });
+
+  it("says who covers, in the popover, once an override is added; with nobody picked it says so (R31)", async () => {
+    const user = await open();
+    await user.click(await bar(/^Maria, Primary, Mon 21 Dec/));
+    const pop = within(await screen.findByRole("dialog", { name: "Shift of Maria" }));
+    await user.click(pop.getByRole("button", { name: "Override this shift" }));
+    await user.click(pop.getByRole("button", { name: "Add override" }));
+    expect((await pop.findByRole("alert")).textContent).toBe("Pick who covers.");
+    await user.click(pop.getByRole("button", { name: /Andrei/ }));
+    await user.click(pop.getByRole("button", { name: "Add override" }));
+    expect((await pop.findByRole("status")).textContent).toMatch(/Override added.Andrei covers/);
+  });
+
+  it("opens the Add person form from Add a person in the override popover (R31)", async () => {
+    people = [person("p_maria", "Maria", { is_me: true })];
+    const user = await open();
+    await user.click(await bar(/^Maria, Primary, Mon 21 Dec/));
+    const pop = within(await screen.findByRole("dialog", { name: "Shift of Maria" }));
+    await user.click(pop.getByRole("button", { name: "Override this shift" }));
+    await user.click(pop.getByRole("button", { name: "Add a person" }));
+    expect(await screen.findByRole("form", { name: "Add person" })).toBeTruthy();
+  });
+
+  it("shows a freeze title error next to Title (R36)", async () => {
+    const user = await open();
+    await user.click(await screen.findByRole("button", { name: "Add freeze or window" }));
+    await user.click(screen.getByRole("button", { name: "Code freeze" }));
+    const panel = within(await screen.findByRole("dialog", { name: /new code freeze/ }));
+    await user.click(panel.getByRole("button", { name: "Save code freeze" }));
+    const err = await panel.findByRole("alert");
+    expect(err.textContent).toBe("Give it a title.");
+    expect(panel.getByLabelText("Title").parentElement!.contains(err)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(panel.getByLabelText("Title")));
   });
 
   it("shows days off in the PTO lane, warns of the shift, and shows them in the month", async () => {
@@ -214,6 +274,26 @@ describe("People and PTO", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("You already have days off on Thu 24 and Fri 25 Dec.");
   });
 
+  it("says the days overlap existing days off instead of showing a count (R32)", async () => {
+    pto = [{ id: "t1", person_id: "p_maria", kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-25", note: "" }];
+    await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    typeDate(screen.getByLabelText("From"), "2026-12-24");
+    typeDate(screen.getByLabelText("To"), "2026-12-28");
+    expect(await screen.findByText("These days overlap days off you already have.")).toBeTruthy();
+    expect(screen.queryByText(/working days?\./)).toBeNull();
+  });
+
+  it("shows one message near the button when a person with shifts is removed (R37)", async () => {
+    const user = await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    await user.click(screen.getByRole("button", { name: "Remove Maria" }));
+    const msgs = await screen.findAllByText(/Removing this person leaves/);
+    expect(msgs.length).toBe(1);
+    expect(screen.queryByRole("alertdialog", { name: "Remove person" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Edit person" })).toBeNull();
+  });
+
   it("moves the month picker with the year and follows a picked date", async () => {
     const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
@@ -250,6 +330,7 @@ describe("People and PTO", () => {
   });
 
   it("adds a person and removes one after asking", async () => {
+    rota = rota.filter(s => (s as { id: string }).id !== "a1"); // Andrei has no shift coming up, so he can go
     const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
     await user.click(screen.getByRole("button", { name: "Add person" }));
