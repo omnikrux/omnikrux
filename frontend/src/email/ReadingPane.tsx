@@ -70,13 +70,13 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
         <span style={{ flex: 1 }} />
         <button type="button" className={s.ghost} onClick={() => onAct("archive", "Archived")}>Archive</button>
         {!(inTrash && account.provider === "google") && <button type="button" className={s.ghost} onClick={del}>Delete</button>}
-        <select aria-label="Move" value="" onChange={(e) => { if (e.target.value) onAct("move", "Moved", e.target.value); }}>
+        <select aria-label="Move" value="" onChange={(e) => { if (e.target.value) onAct("move", `Moved to ${others.find((f) => f.folder_id === e.target.value)?.name ?? "the folder"}`, e.target.value); }}>
           <option value="">Move</option>
           {others.map((f) => <option key={f.folder_id} value={f.folder_id}>{f.name}</option>)}
         </select>
         <button type="button" className={s.ghost} aria-pressed={conversation.flagged} onClick={() => onAct(conversation.flagged ? "unflag" : "flag", conversation.flagged ? "Flag removed" : "Flagged")}>Flag</button>
         <button type="button" className={s.ghost} onClick={onSnooze}>Snooze</button>
-        <button type="button" className={s.ghost} onClick={() => onAct("unread", "Marked unread")}>Mark unread</button>
+        <button type="button" className={s.ghost} onClick={() => onAct(conversation.unread ? "read" : "unread", conversation.unread ? "Marked read" : "Marked unread")}>{conversation.unread ? "Mark read" : "Mark unread"}</button>
       </div></div>
       {conversation.wake_at && (
         <p className={`${s.answered} ${s.snoozedBar}`}>Snoozed until {whenText(new Date(conversation.wake_at))}.{" "}

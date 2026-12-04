@@ -11,6 +11,7 @@ export interface FakeState {
   more?: Conversation[];  // a second page of /conversations
   syncing?: boolean;  // /conversations says the server is still reading the folder
   holdThread?: Promise<void>; holdRead?: Promise<void>; holdList?: Promise<void>; holdSearch?: Promise<void>;  // those answers wait for it
+  signature?: string;  // GET /signatures answers it
   sendFails?: boolean;  // POST /send is refused
   down?: boolean;  // accounts and lists answer 502
   sendResult?: "sent" | "gone" | "running"; discardResult?: "discarded" | "gone" | "running";
@@ -67,7 +68,7 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
     if (path === "/scheduled") return json({ id: 1 });
     if (path === "/threads-read") return json({ done: 1 });
     if (path.startsWith("/threads/")) return json({ subject: "Subject 1", messages: state.messages });
-    if (path.startsWith("/signatures/")) return json({ text: "" });
+    if (path.startsWith("/signatures/")) return json({ text: state.signature ?? "" });
     if (path === "/drafts") return json({ account_id: "acc_1", draft_id: `d${++state.draftCount}`, saved_at: new Date().toISOString() });
     if (path === "/messages/actions") {
       const { message_ids, action } = body as { message_ids: string[]; action: string };

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { api, EmailError, words, type Conversation, type MailAction, type MailMessage, type ScheduledJob } from "./api";
+import { api, EmailError, words, type Conversation, type MailAccount, type MailAction, type MailMessage, type ScheduledJob } from "./api";
 import { AccountAlerts, accountsEvery, isExpired, notGranted } from "./AccountAlerts";
 import { Confirm } from "./Confirm";
 import { Compose, type ComposeInit, type Outgoing } from "./Compose";
 import { ConversationList, keyOf } from "./ConversationList";
-import { FolderPane, type View } from "./FolderPane";
+import { FolderPane, sameView, type View } from "./FolderPane";
 import { ListResizer, useListWidth } from "./ListResizer";
 import { ReadingPane, type ReplyMode } from "./ReadingPane";
+import { ScheduledMail } from "./ScheduledMail";
+import { hashView, viewHash } from "./viewAddress";
 import { WhenPicker } from "./WhenPicker";
 import { clock, localZone, whenText } from "./when";
 import { useNow } from "../hooks/useNow";
@@ -21,10 +23,9 @@ type Marks = Record<string, Partial<Pick<Conversation, "unread" | "flagged">>>;
 // the actions shown at once, before the server answers: which field each one sets
 const FIELD: Partial<Record<MailAction, ["unread" | "flagged", boolean]>> = { read: ["unread", false], unread: ["unread", true], flag: ["flagged", true], unflag: ["flagged", false] };
 
-const initialView = (): View => {
-  const part = window.location.hash.split("/")[2];
-  return part === "scheduled" ? { kind: "scheduled" } : part === "snoozed" ? { kind: "snoozed" } : { kind: "inbox" };
-};
+// a moved conversation shows in its new folder for this long if the server has not listed it there by then
+const ARRIVE_MS = 120000;
+type Arrival = { c: Conversation; folder: string; at: number };
 const prefix = (p: string, subject: string) => `${p} ${subject.replace(/^((re|fwd?):\s*)+/i, "").trim()}`.trim();
 const chips = (q: string) => [...q.matchAll(/\b(from|to|subject|has):("[^"]+"|\S+)/gi)].map((m) => `${m[1].toLowerCase()}: ${m[2].replace(/"/g, "")}`);
 type Page = { conversations: Conversation[]; next: string | null; syncing?: boolean; problems: { account_id: string; code: string; message: string }[] };
@@ -38,7 +39,13 @@ function dueText(job: ScheduledJob): string {
 export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailAppProps) {
   const client = useQueryClient();
   const now = useNow(60000);  // the list and the alerts only need the minute; FolderPane keeps its own second clock
-  const [view, setView] = useState<View>(initialView);
+  const [view, setView] = useState<View>(() => hashView(window.location.hash).view);
+  // a folder in the address waits for the accounts before it is known to exist
+  const [checked, setChecked] = useState(view.kind !== "folder");
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const [arrived, setArrived] = useState<Arrival[]>([]);
+  const [peek, setPeek] = useState<ScheduledJob | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
@@ -78,10 +85,16 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const [listWidth, setListWidth] = useListWidth();
 
   useEffect(() => {
-    const onHash = () => { if (window.location.hash.startsWith("#/email/")) setView(initialView()); };
+    const onHash = () => {
+      if (!/^#\/email(\/|$)/.test(window.location.hash)) return;
+      const r = hashView(window.location.hash, accountsRef.current.length ? accountsRef.current : undefined);
+      if (!sameView(viewRef.current, r.view)) change(r.view);
+      if (r.missing) say("That folder was not found. Showing All inboxes.");
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+  const accountsRef = useRef<MailAccount[]>([]);
   const undo = useRef<(() => void) | undefined>(undefined);
   undo.current = toast?.undo;
   useEffect(() => {
@@ -128,6 +141,21 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   }, [accountsQ.data]);
   const templatesQ = useQuery({ queryKey: ["email", "templates"], queryFn: () => api.templates(), retry: false });
   const accounts = accountsQ.data?.accounts ?? [];
+  accountsRef.current = accounts;
+  // the address names a folder: find it once the accounts are known, and fall back with a notice when it is not there
+  useEffect(() => {
+    if (checked || !accountsQ.data) return;
+    setChecked(true);
+    const r = hashView(window.location.hash, accountsQ.data.accounts);
+    setView(r.view);
+    if (r.missing) say("That folder was not found. Showing All inboxes.");
+  }, [accountsQ.data, checked]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // the address follows the view, without a history entry of its own
+  useEffect(() => {
+    if (!checked || !window.location.hash.startsWith("#/email")) return;
+    if (sameView(hashView(window.location.hash, accounts).view, view)) return;
+    window.history.replaceState(window.history.state, "", viewHash(view, accounts));
+  }, [view, checked, accounts]);
   const searching = search.trim() !== "" && view.kind !== "scheduled";
   isSearching.current = searching;
   // a search ignores the tabs on the server (they filter its answer below), so they stay out of its key
@@ -139,7 +167,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   };
   const list = useInfiniteQuery({
     queryKey: listKey,
-    enabled: accountsQ.isSuccess && view.kind !== "scheduled",
+    enabled: accountsQ.isSuccess && checked && view.kind !== "scheduled",
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: Page) => last.next ?? undefined,
     queryFn: ({ pageParam, signal }) => page(pageParam, signal),
@@ -186,7 +214,12 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   })) : [];
   const seen = new Set<string>();  // a page boundary can repeat a conversation after a first-page refresh
   const fromServer = (list.data?.pages.flatMap((p) => p.conversations) ?? []).filter((c) => !hidden.includes(keyOf(c)) && !seen.has(keyOf(c)) && !!seen.add(keyOf(c))).map(marked);
-  const rows = [...leaving, ...(searching && tab !== "all" ? fromServer.filter((c) => (tab === "unread" ? c.unread : c.flagged)) : fromServer)];
+  // moved here a moment ago and not yet listed by the server: shown at once, read only until the server has it
+  const here = (a: Arrival) => view.kind === "folder" ? view.account === a.c.account_id && view.folder === a.folder
+    : view.kind === "inbox" && (!view.account || view.account === a.c.account_id) && accounts.find((x) => x.id === a.c.account_id)?.folders.find((f) => f.folder_id === a.folder)?.role === "inbox";
+  const landed = searching ? [] : arrived.filter((a) => here(a) && !seen.has(keyOf(a.c)) && Date.now() - a.at < ARRIVE_MS).map((a) => marked(a.c))
+    .filter((c) => tab === "all" || (tab === "unread" ? c.unread : c.flagged));
+  const rows = [...leaving, ...landed, ...(searching && tab !== "all" ? fromServer.filter((c) => (tab === "unread" ? c.unread : c.flagged)) : fromServer)];
   const failedSearch = list.data?.pages.flatMap((p) => p.problems ?? []) ?? [];
 
   // only what is on screen is fetched again, and the open list only for its first page
@@ -262,22 +295,28 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     const unhide = () => setHidden((h) => h.filter((k) => k !== key));
     // out of every cached list at once, so a view opened next never shows it while its refetch is on the way
     const gone = () => { patchLists((x) => (keyOf(x) === key ? null : x)); void refreshAccounts(); void refreshLists(); };
-    if (action === "archive" || action === "move") {
+    const role = action === "archive" ? "archive" : "trash";
+    const target = action === "move" ? folder : accounts.find((a) => a.id === c.account_id)?.folders.find((f) => f.role === role)?.folder_id;
+    // a Trash with no folder asks first (below); every other move waits for Undo
+    if (action === "archive" || action === "move" || (action === "trash" && target)) {
+      const land = () => setArrived((a) => a.filter((x) => keyOf(x.c) !== key));
       const run = async () => {
-        try { await queue(() => api.act(c.account_id, c.message_ids, action, folder)); gone(); }
-        catch (e) { say(words(e), true); }
+        try { await queue(() => api.act(c.account_id, c.message_ids, action, folder)); setArrived((a) => a.map((x) => (keyOf(x.c) === key ? { ...x, c: { ...x.c, moving: false } } : x))); gone(); }
+        catch (e) { land(); say(words(e), true); }
         unhide();
       };
+      if (target) setArrived((a) => [...a.filter((x) => keyOf(x.c) !== key && Date.now() - x.at < ARRIVE_MS), { c: { ...c, moving: true }, folder: target, at: Date.now() }]);
       setHidden((h) => [...h, key]); setSelected(null); focusRow();
       pending.current = { key, run, timer: 0, c, action, folder };
       setToast({ text: done, undo: () => {
         const p = pending.current; if (!p) return;
         pending.current = null; window.clearTimeout(p.timer);
-        setHidden((h) => h.filter((k) => k !== key)); setToast(null); focusRow(key);
+        land(); setHidden((h) => h.filter((k) => k !== key)); setToast(null); focusRow(key);
       } });
       return;
     }
-    // Trash and Delete: gone at once, back with a notice if the server says no
+    // Delete for good (and a Trash with no folder): gone at once, back with a notice if the server says no
+    setArrived((a) => a.filter((x) => keyOf(x.c) !== key));
     setHidden((h) => [...h, key]); setSelected(null); focusRow(); say(done);
     try {
       await queue(() => api.act(c.account_id, c.message_ids, action, folder));
@@ -308,17 +347,19 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       subject: prefix(mode === "forward" ? "Fwd:" : "Re:", subject),
     });
   };
-  // shortcut: a reopened draft carries Bcc but not its attachments or thread headers (the box says so); carry them over when drafts matter more.
+  // shortcut: a reopened draft carries Bcc and its attachments but not its thread headers; carry them over when drafts matter more.
   const openDraft = async (c: Conversation) => {
     try {
       const [{ messages, subject }, signature] = await Promise.all([api.thread(c.account_id, c.thread_id, { ids: c.message_ids }), api.signature(c.account_id)]);
       const m = messages.at(-1)!;
-      let body = m.text ?? "";
+      // the saved text ends with a line break after the signature: compare both without it, so the signature is cut once
+      let body = (m.text ?? "").trimEnd();
+      const sig = signature.text.trimEnd();
       const cut = body.lastIndexOf("\n-- \n");
-      if (cut >= 0 && signature.text && body.slice(cut + 5).trimEnd() === signature.text.trimEnd()) body = body.slice(0, cut);
-      else if (signature.text && body.endsWith(signature.text)) body = body.slice(0, -signature.text.length);
+      if (cut >= 0 && sig && body.slice(cut + 5).trimEnd() === sig) body = body.slice(0, cut);
+      else if (sig && body.endsWith(sig)) body = body.slice(0, -sig.length);
       body = body.trimEnd();
-      setCompose({ account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject, body, note: m.attachments.length ? `This draft has ${m.attachments.length === 1 ? "an attachment" : `${m.attachments.length} attachments`} (${m.attachments.map((a) => a.filename).join(", ")}) that is not kept if you save or send it here. Add ${m.attachments.length === 1 ? "it" : "them"} again.` : undefined });
+      setCompose({ account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject, body, kept: m.attachments.map((a) => a.filename) });
     } catch (e) { say(words(e), true); }
   };
   const newMail = () => {
@@ -399,7 +440,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             <ul className={s.plain_list}>
               {scheduled.data?.jobs.map((j) => (
                 <li key={j.id} className={s.job}>
-                  <div><strong>{j.subject || "(no subject)"}</strong>{j.to && <div className={s.dim}>To {j.to}</div>}<div className={s.dim}>{j.state === "missed" ? `Not sent: it was due at ${dueText(j)}` : `Due at ${dueText(j)}`}</div></div>
+                  <div><button type="button" className={s.link} aria-label={`Read: ${j.subject || "(no subject)"}`} onClick={() => setPeek(j)}><strong>{j.subject || "(no subject)"}</strong></button>{j.to && <div className={s.dim}>To {j.to}</div>}<div className={s.dim}>{j.state === "missed" ? `Not sent: it was due at ${dueText(j)}` : `Due at ${dueText(j)}`}</div></div>
                   <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Send now: ${j.subject || "(no subject)"}`} onClick={() => void settleJob(j.id, () => api.sendNow(j.id), { sent: "Sent", gone: "Already sent or being sent", running: "Already sent or being sent" })}>Send now</button>
                   <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Discard: ${j.subject || "(no subject)"}`} onClick={() => setDiscarding(j)}>Discard</button>
                 </li>
@@ -446,7 +487,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       <ListResizer list={middle} width={listWidth} onWidth={setListWidth} />
       <section className={s.right} aria-label="Reading pane">
         {current && selectedAccount ? (
-          <ReadingPane key={keyOf(current)} accounts={accounts} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : undefined} onBack={() => { const k = keyOf(current); setSelected(null); focusRow(k); }}
+          <ReadingPane key={keyOf(current)} accounts={accounts} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : view.kind === "inbox" ? selectedAccount.folders.find((f) => f.role === "inbox")?.folder_id : undefined} onBack={() => { const k = keyOf(current); setSelected(null); focusRow(k); }}
             onAct={(a, d, f) => void act(current, a, d, f)} onSnooze={() => setSnoozing(current)} onUnsnooze={() => void unsnooze(current)} onError={(t) => say(t, true)}
             onOpened={(ok) => readDone(current, ok)} markRead={() => queue(() => api.markRead(current.account_id, current.thread_id))} sending={outgoing.filter((m) => m.account_id === current.account_id && m.thread_id === current.thread_id)}
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
@@ -454,8 +495,10 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       </section>
       {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} onClick={newMail}>Write</button>}
       {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
+      {peek && <ScheduledMail job={peek} due={dueText(peek)} onClose={() => setPeek(null)} />}
       {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
         onClose={() => { setCompose(null); void refreshAll(); }} onDone={(t) => { setCompose(null); say(t); void refreshAll(); }}
+        onSaved={() => { void refreshAccounts(); if (viewRef.current.kind === "drafts") void refreshLists(); }}
         onSending={(work, mail) => {
           const id = ++outSeq.current;
           setCompose(null); setToast({ text: "Sending…", stay: true }); void refreshAll();
