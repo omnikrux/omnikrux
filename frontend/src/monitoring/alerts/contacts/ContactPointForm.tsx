@@ -153,7 +153,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
     const sent: Record<string, string | null> = {};
     for (const spec of SECRETS[type]) {
       const typed = secrets[spec.key] ?? "";
-      if (typed !== "") sent[spec.key] = typed;
+      if (typed !== "") sent[spec.key] = spec.key === ADDRESS_SECRET[type] ? typed.trim() : typed;
       else if (removed[spec.key] && !spec.required) sent[spec.key] = "";
       else if (spec.required && !stored.includes(spec.key)) return { key: `secrets.${spec.key}`, text: `Enter the ${spec.noun}.` };
     }
