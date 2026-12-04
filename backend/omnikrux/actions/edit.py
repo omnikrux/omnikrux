@@ -145,7 +145,9 @@ class EditAction:
         return Planned(
             title=f"Edit {spec.kind} {target.name}",
             summary=[f"Save the edited YAML of {spec.kind} {where}."],
-            warnings=[CHANGED_IN_BETWEEN.format(kind=spec.kind, name=target.name)] if rebased else [],
+            warnings=[CHANGED_IN_BETWEEN.format(kind=spec.kind, name=target.name)]
+            if rebased
+            else [],
             blocked=[NOTHING_CHANGES] if _reviewed(live) == _reviewed(dry_run) else [],
             before=live,
             after=dry_run,

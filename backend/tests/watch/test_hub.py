@@ -431,6 +431,7 @@ async def test_a_subscriber_that_never_reads_is_cut_off_instead_of_queueing(monk
 def test_an_unreachable_address_is_said_in_plain_words():
     import aiohttp
     from aiohttp.client_reqrep import ConnectionKey
+
     from omnikrux.watch.cache import default_watch_error
 
     key = ConnectionKey("10.0.0.9", 6443, False, None, None, None, None)
