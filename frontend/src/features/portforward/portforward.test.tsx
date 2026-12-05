@@ -269,6 +269,20 @@ describe("forwards menu", () => {
     }
   });
 
+  it("does not poll when its app is not kubernetes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const calls = serve((c) => (c.url === "/api/port-forwards" ? { body: [FORWARD] } : undefined));
+      wrap(<ForwardsMenu poll={false} />);
+      await screen.findByRole("button", { name: /1 port-forward/ });
+      const before = calls.filter((c) => c.url === "/api/port-forwards").length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(31000); });
+      expect(calls.filter((c) => c.url === "/api/port-forwards").length).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("is absent while no forward exists", async () => {
     const calls = serve((c) => (c.url === "/api/port-forwards" ? { body: [] } : undefined));
     wrap(<ForwardsMenu />);

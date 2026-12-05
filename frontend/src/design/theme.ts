@@ -11,11 +11,14 @@ export const ACCENT_KEY = "omnikrux.accent";
 const BG: Record<ThemeId, string> = { dark: "#0b0e17", light: "#f5f7fb", dim: "#1b2030", hc: "#000000" };
 const dark = () => typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)").matches : true;
 
+// What this page chose, for a browser that refuses storage: the other setting must not fall back to the default.
+let chosenTheme: ThemeChoice | undefined, chosenAccent: AccentId | undefined;
+
 export function savedTheme(): ThemeChoice {
-  try { const v = localStorage.getItem(THEME_KEY); return (THEMES as readonly string[]).includes(v ?? "") || v === "system" ? (v as ThemeChoice) : "dark"; } catch { return "dark"; }
+  try { const v = localStorage.getItem(THEME_KEY); return (THEMES as readonly string[]).includes(v ?? "") || v === "system" ? (v as ThemeChoice) : "dark"; } catch { return chosenTheme ?? "dark"; }
 }
 export function savedAccent(): AccentId {
-  try { const v = localStorage.getItem(ACCENT_KEY); return (ACCENTS as readonly string[]).includes(v ?? "") ? (v as AccentId) : "green"; } catch { return "green"; }
+  try { const v = localStorage.getItem(ACCENT_KEY); return (ACCENTS as readonly string[]).includes(v ?? "") ? (v as AccentId) : "green"; } catch { return chosenAccent ?? "green"; }
 }
 
 export function applyTheme(choice: ThemeChoice = savedTheme(), accent: AccentId = savedAccent()): void {
@@ -30,8 +33,8 @@ export function applyTheme(choice: ThemeChoice = savedTheme(), accent: AccentId 
 function save(key: string, value: string, fallback: string): void {
   try { if (value === fallback) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* not saved */ }
 }
-export function setTheme(choice: ThemeChoice): void { save(THEME_KEY, choice, "dark"); applyTheme(choice); }
-export function setAccent(accent: AccentId): void { save(ACCENT_KEY, accent, "green"); applyTheme(savedTheme(), accent); }
+export function setTheme(choice: ThemeChoice): void { chosenTheme = choice; save(THEME_KEY, choice, "dark"); applyTheme(choice); }
+export function setAccent(accent: AccentId): void { chosenAccent = accent; save(ACCENT_KEY, accent, "green"); applyTheme(savedTheme(), accent); }
 
 /** Applies the saved choice now and follows the system while "System" is chosen. */
 export function startTheme(): void {

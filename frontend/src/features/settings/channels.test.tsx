@@ -68,6 +68,19 @@ it("adds a Slack channel with the secret in secrets, and shows a refusal", async
   expect(JSON.parse(String(calls(f, "POST /channels")[0][1]!.body))).toEqual({ kind: "slack", name: "#ops", settings: {}, secrets: { webhook_url: "https://example.org/x" } });
 });
 
+it("a stored optional token can be removed, and an empty optional field is not sent", async () => {
+  const ntfy = ch({ id: "ch_ntfy", kind: "ntfy", name: "phone", settings: { topic: "ops" }, secret_set: { token: true } });
+  const f = fakeHub({ "GET /channels": { channels: [base[0], ntfy], default_id: "ch_omnikrux" }, "PATCH /channels/ch_ntfy": ntfy });
+  wrap();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit phone" }));
+  const form = within(await screen.findByRole("dialog", { name: "Edit phone" }));
+  await user.click(form.getByLabelText("Remove the stored value"));
+  await user.click(form.getByRole("button", { name: "Save channel" }));
+  await waitFor(() => expect(calls(f, "PATCH /channels/ch_ntfy")).toHaveLength(1));
+  expect(JSON.parse(String(calls(f, "PATCH /channels/ch_ntfy")[0][1]!.body))).toEqual({ name: "phone", settings: { topic: "ops" }, secrets: { token: "" } });
+});
+
 it("remove asks first with focus on Cancel", async () => {
   const f = fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" }, "DELETE /channels/ch_slack": { status: 204 } });
   wrap();

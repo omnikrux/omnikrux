@@ -50,8 +50,8 @@ function ForwardItem({
  * reaches, the address on this computer, why it failed if it did, and a way to stop it. The list is
  * read every 5 s; when a read fails it says the list may be out of date rather than pass it off as live.
  */
-export function ForwardsMenu({ openRequest = 0 }: { openRequest?: number } = {}) {
-  const { query, stop } = usePortForwards();
+export function ForwardsMenu({ openRequest = 0, poll = true }: { openRequest?: number; poll?: boolean } = {}) {
+  const { query, stop } = usePortForwards(poll);
   const [open, setOpen] = useState(false);
   const [stopping, setStopping] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

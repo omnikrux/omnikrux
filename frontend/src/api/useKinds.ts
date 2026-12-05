@@ -9,8 +9,9 @@ export const KINDS_QUERY_KEY = ["kinds"] as const;
 /**
  * Every kind some cluster serves (GET /api/kinds, about 200 KB). Fetched once, and again only when the set of
  * clusters changes or the Refresh kinds action asks; the server caches each cluster's answer for 5 min.
+ * `poll` false (outside Kubernetes) never re-asks on a timer while a cluster is still loading.
  */
-export function useKinds(): UseQueryResult<KindsResponse> {
+export function useKinds(poll = true): UseQueryResult<KindsResponse> {
   const client = useQueryClient();
   const clusterSet = useClusters().data?.map(c => c.id).sort().join(",");
   const seen = useRef(clusterSet);
@@ -25,7 +26,7 @@ export function useKinds(): UseQueryResult<KindsResponse> {
     queryFn: () => getJson<KindsResponse>("/api/kinds"),
     staleTime: 10 * 60_000, // the hub caches kinds for 5 minutes; a changed cluster set refetches sooner
     // A slow cluster is answered as "loading" after a few seconds; ask again until it has answered.
-    refetchInterval: (q) => Object.values(q.state.data?.clusters ?? {}).some(c => c.state === "loading") ? 3000 : false,
+    refetchInterval: (q) => !poll ? false : Object.values(q.state.data?.clusters ?? {}).some(c => c.state === "loading") ? 3000 : false,
   });
 }
 
