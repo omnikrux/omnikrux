@@ -1,7 +1,7 @@
 // The dashboard's header, one row: where it lives and its title, its views, the time range,
 // refreshing, Edit (or Copy to edit) and More actions; in edit mode, Undo, Discard and Save
 // dashboard, and the title becomes a field (inside the same h1, so the page's landings still work).
-import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { escapeCloses } from "../../focus";
 import { closesOnLeave, menuKeys, POPUP, useCloseOutside } from "./popover";
 import s from "./DashboardPage.module.css";
@@ -117,6 +117,29 @@ function TitleInput({ field, problemId }: { field: TitleField; problemId: string
   );
 }
 
+/** Copies the address of the dashboard as it is now (range, refresh and variables included); the clipboard only, never a download. */
+function CopyLink() {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, []);
+  const say = (next: "copied" | "failed") => {
+    setState(next);
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 1500);
+  };
+  const copy = () => {
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    if (!clipboard) return say("failed");
+    clipboard.writeText(location.href).then(() => say("copied"), () => say("failed"));
+  };
+  return (
+    <button type="button" className={`${s.edit} ${s.copyLink}`} onClick={copy}
+      title={state === "failed" ? "The browser didn't allow the clipboard. Copy the address from the address bar instead." : "Copy a link to this dashboard with its time range, refresh and variables"}>
+      <span aria-live="polite">{state === "copied" ? "Link copied" : state === "failed" ? "Couldn't copy" : "Copy link"}</span>
+    </button>
+  );
+}
+
 export function DashboardHeader(p: Props) {
   const problemId = useId();
   const field = p.titleField;
@@ -140,6 +163,7 @@ export function DashboardHeader(p: Props) {
       {p.refreshControl}
       {p.editControls ?? (
         <>
+          <CopyLink />
           <button ref={p.editRef} type="button" className={s.edit} aria-keyshortcuts={p.readyMade ? undefined : "e"}
             aria-disabled={p.onEdit ? undefined : true} onClick={() => p.onEdit?.()}>
             {p.readyMade ? "Copy to edit" : "Edit"}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { hashFor, parseHash } from "../../route";
+import { dashboardHash, hashFor, parseHash } from "../../route";
 import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
 import { kindView, sameView, type AppId, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
 
@@ -41,7 +41,12 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     const state = current.current;
     // Settings keeps its tab or section address, Email and Calendar the part after #/email or #/calendar (#/calendar/task/5): their own views or a link wrote them.
     const own = (state.app === "settings" && (() => { const t = parseHash(location.hash); return !!t && "app" in t && t.app === "settings" && (t.settingsTab !== undefined || t.section !== undefined); })()) || (state.app === "email" && location.hash.startsWith("#/email")) || (state.app === "calendar" && location.hash.startsWith("#/calendar"));
-    return own ? location.hash : hashFor(state.app, state.app === "monitoring" ? state.monitoring.active : state.kubernetes.active);
+    if (own) return location.hash;
+    if (state.app === "monitoring") {
+      const view = state.monitoring.tabs.find((t) => t.id === state.monitoring.active)?.view;
+      if (view?.page === "dashboard") return dashboardHash(view);
+    }
+    return hashFor(state.app, state.app === "monitoring" ? state.monitoring.active : state.kubernetes.active);
   }, []);
   const replace = useCallback(() => {
     const hash = addressNow();
@@ -70,6 +75,17 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     if (target.app === "monitoring" && target.rule) {
       const id = current.current.monitoring.active;
       send({ type: "monitoring", action: { type: "navigate", id, view: { page: "alerts", tab: "rules", rule: target.rule }, mode: "push" } });
+    }
+    if (target.app === "monitoring" && target.dashboard) {
+      const { id, ...link } = target.dashboard;
+      const { tabs, active } = current.current.monitoring;
+      const open = [tabs.find((t) => t.id === active), ...tabs].find((t) => t?.view.page === "dashboard" && t.view.id === id);
+      if (open && open.view.page === "dashboard") {
+        // A link's range, refresh and variables go over the tab's own; nothing is saved to the dashboard.
+        const view = { ...open.view, ...link, vars: link.vars ? { ...open.view.vars, ...link.vars } : open.view.vars };
+        send({ type: "monitoring", action: { type: "activateTab", id: open.id } });
+        send({ type: "monitoring", action: { type: "navigate", id: open.id, view, mode: "replace" } });
+      } else dispatch({ type: "monitoring", action: { type: "newTab", view: { page: "dashboard", id, ...link } } }); // its id is made in the dispatcher: the app-active effect writes the address
     }
     if (target.app === "monitoring" && target.tab && state.monitoring.tabs.some((t) => t.id === target.tab)) {
       send({ type: "monitoring", action: { type: "activateTab", id: target.tab } });
@@ -161,10 +177,10 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     current.current = workspaceReducer(state, action);
     dispatch(action);
     if (state.app !== "monitoring" || id !== state.monitoring.active) return false;
-    if (mode === "push") write("pushState", ++seq.current, hashFor("monitoring", id), "monitoring");
+    if (mode === "push") write("pushState", ++seq.current, addressNow(), "monitoring");
     else replace();
     return false;
-  }, [dispatch, replace]);
+  }, [dispatch, replace, addressNow]);
 
   /** Back or Forward in a Monitoring tab, after the leave check when there is somewhere to go. */
   const stepMonitoring = useCallback((id: string, direction: Direction): boolean => {

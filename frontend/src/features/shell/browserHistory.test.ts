@@ -184,3 +184,34 @@ it("pushes an entry when the app changes, and Back and Forward move between apps
   expect(result.current.ws.app).toBe("monitoring");
   expect(history.length).toBe(length + 2);
 });
+
+const dashboardTabs = (ws: { monitoring: { tabs: { view: { page: string; id?: string } }[] } }) => ws.monitoring.tabs.filter((t) => t.view.page === "dashboard");
+
+it("an open dashboard's address carries its range, refresh and variables: opening pushes, changing replaces", () => {
+ history.replaceState(null,"","#/monitoring");
+ const {result}=renderHook(()=>{const {ws,dispatch}=useWorkspace(null);const h=useWorkspaceNav(ws,dispatch);return {ws,nav:useMonitoringNav(h,ws.monitoring.tabs.find(t=>t.id===ws.monitoring.active)!)};});
+ const start=history.length;
+ act(()=>result.current.nav.navigate({page:"dashboard",id:"d1"},"push"));
+ expect(location.hash).toBe("#/monitoring/dashboard/d1");
+ expect(history.length).toBe(start+1);
+ act(()=>result.current.nav.navigate(v=>v.page==="dashboard"?{...v,time:{from:"now-6h",to:"now"},refresh:"30s",vars:{env:["prod"]}}:v,"replace"));
+ expect(location.hash).toBe("#/monitoring/dashboard/d1?from=now-6h&to=now&refresh=30s&var-env=prod");
+ expect(history.length).toBe(start+1);
+ act(()=>result.current.nav.back());
+ expect(location.hash).toBe(`#/monitoring/${result.current.ws.monitoring.active}`);
+});
+
+it("a dashboard link opens one tab, applies its values over the tab's and ignores bad ones", () => {
+ history.replaceState(null,"","#/monitoring");
+ const {result}=renderHook(()=>{const {ws,dispatch}=useWorkspace(null);const h=useWorkspaceNav(ws,dispatch);return {ws,h};});
+ act(()=>{ history.replaceState(null,"","#/monitoring/dashboard/d1?from=now-6h&to=now&refresh=30s&var-env=prod");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ expect(dashboardTabs(result.current.ws)).toHaveLength(1);
+ const open=()=>result.current.ws.monitoring.tabs.find(t=>t.id===result.current.ws.monitoring.active)!;
+ expect(open().view).toEqual({page:"dashboard",id:"d1",time:{from:"now-6h",to:"now"},refresh:"30s",vars:{env:["prod"]}});
+ expect(location.hash).toBe("#/monitoring/dashboard/d1?from=now-6h&to=now&refresh=30s&var-env=prod");
+ // The same dashboard again, with a bad range and another variable: the tab is reused, the bad range ignored, the address corrected.
+ act(()=>{ history.replaceState(null,"","#/monitoring/dashboard/d1?from=garbage&to=now&var-zone=a");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ expect(dashboardTabs(result.current.ws)).toHaveLength(1);
+ expect(open().view).toEqual({page:"dashboard",id:"d1",time:{from:"now-6h",to:"now"},refresh:"30s",vars:{env:["prod"],zone:["a"]}});
+ expect(location.hash).toBe("#/monitoring/dashboard/d1?from=now-6h&to=now&refresh=30s&var-env=prod&var-zone=a");
+});

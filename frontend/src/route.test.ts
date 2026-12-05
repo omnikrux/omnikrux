@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseHash, hashFor } from "./route";
+import { parseHash, hashFor, dashboardHash } from "./route";
 
 describe("hash routing", () => {
   it("takes any Email address as Email", () => {
@@ -43,4 +43,28 @@ describe("settings sections", () => {
     expect(parseHash("#/settings/address")).toEqual({ app: "settings", section: "address", query: {} });
   });
   it("ignores an unknown section", () => { expect(parseHash("#/settings/other")).toBeNull(); });
+});
+
+describe("dashboard address", () => {
+  const view = { id: "d 1", time: { from: "now-6h", to: "now" }, refresh: "30s", vars: { env: ["prod", "a b"], all: "all" as const, none: [] as string[] } };
+  it("writes the id and only what differs from the saved dashboard", () => {
+    expect(dashboardHash({ id: "d1" })).toBe("#/monitoring/dashboard/d1");
+    expect(dashboardHash({ id: "d1", refresh: null })).toBe("#/monitoring/dashboard/d1?refresh=off");
+    expect(dashboardHash(view)).toContain("?from=now-6h&to=now&refresh=30s&var-env=prod&var-env=a+b&var-all=%24__all&var-none=");
+  });
+  it("reads back what it wrote", () => {
+    expect(parseHash(dashboardHash(view))).toEqual({ app: "monitoring", dashboard: view });
+    expect(parseHash(dashboardHash({ id: "d1", refresh: null }))).toEqual({ app: "monitoring", dashboard: { id: "d1", refresh: null } });
+    expect(parseHash("#/monitoring/dashboard/d1?from=2026-01-01T00:00:00Z&to=now")).toEqual({ app: "monitoring", dashboard: { id: "d1", time: { from: "2026-01-01T00:00:00Z", to: "now" } } });
+  });
+  it("leaves out what does not read, keeping the rest", () => {
+    expect(parseHash("#/monitoring/dashboard/d1?from=garbage&to=now&refresh=2s&var-a=1")).toEqual({ app: "monitoring", dashboard: { id: "d1", vars: { a: ["1"] } } });
+    expect(parseHash("#/monitoring/dashboard/d1?from=now-6h")).toEqual({ app: "monitoring", dashboard: { id: "d1" } });
+    expect(parseHash("#/monitoring/dashboard/d1?from=2026-02-31T00:00:00Z&to=now")).toEqual({ app: "monitoring", dashboard: { id: "d1" } });
+  });
+  it("keeps the other Monitoring addresses", () => {
+    expect(parseHash("#/monitoring/tab-1")).toEqual({ app: "monitoring", tab: "tab-1" });
+    expect(parseHash("#/monitoring/alerts/r1")).toEqual({ app: "monitoring", rule: "r1" });
+    expect(parseHash("#/monitoring")).toEqual({ app: "monitoring" });
+  });
 });

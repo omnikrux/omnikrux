@@ -289,6 +289,14 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const setVar = useCallback((name: string, value: VarValue) => {
     nav.navigate((v) => (v.page === "dashboard" && v.id === view.id ? { ...v, vars: { ...v.vars, [name]: value } } : v), "replace");
   }, [nav, view.id]);
+  // A link naming a variable this dashboard doesn't have is corrected: the address drops it.
+  const known = new Set([PROJECTS_VAR, ...spec.variables.map((v) => v.name)]);
+  const unknown = editing ? [] : Object.keys(view.vars ?? {}).filter((n) => !known.has(n));
+  useEffect(() => {
+    if (unknown.length > 0) nav.navigate((v) => v.page === "dashboard" && v.id === view.id && v.vars
+      ? { ...v, vars: Object.fromEntries(Object.entries(v.vars).filter(([n]) => known.has(n))) } : v, "replace");
+    // `unknown` is the only trigger: it is recomputed from the view and spec each render.
+  }, [unknown.join(",")]);
   const selectTab = useCallback((t: DashboardTab) => {
     setRailFocus(null); // a pending ask for the column's cards must not outlive the tab it was made on
     replace({ tab: t });
@@ -644,7 +652,6 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     const ids = [...Object.keys(newer.panels), ...Object.values(newer.panels)].filter((id) => id !== READY_REMOVED);
     editor.dispatch({ type: "reserve", ids });
     // The dispatch is stable for this dashboard and tab.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingNow, newer]);
   const reserved = editing ? reservedIds(editing) : [];
 
@@ -824,7 +831,6 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       setAlertSeq((n) => n + 1);
     }
     // Acted on as each link arrives.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkKey]);
   // Once edit mode is on and the grid can take it: the panel's settings, on its Alert tab.
   useLayoutEffect(() => {
@@ -845,7 +851,6 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     alertArrival.current = panel.id;
     setAlertSeq((n) => n + 1);
     // Once per refusal.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refusal]);
   // Save refused because an alert's threshold isn't a number: that panel's Alert tab, keyboard on
   // Threshold (each press of Save brings it back there).
@@ -855,7 +860,6 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     alertArrival.current = alertRefused.panelId;
     setAlertSeq((n) => n + 1);
     // Once per refused save.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alertRefused]);
   const ownerView = { page: dashboard.owner_kind, id: dashboard.owner_id } as const;
   const openOwner = (e: MouseEvent<HTMLAnchorElement>) => openPage(ownerView, e);
