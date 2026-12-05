@@ -677,4 +677,60 @@ describe("the Alerts page", () => {
     expect(await screen.findByText("OmniKrux didn't answer. Check that it's running, then try again.")).toBeTruthy();
     expect(screen.queryByText("Failed to fetch")).toBeNull();
   });
+
+  it("pause sends one request when chosen twice", async () => {
+    const user = userEvent.setup();
+    const { api } = open();
+    await waitFor(() => expect(details().textContent).toBe("PodCrashLooping"));
+    const real = globalThis.fetch;
+    let release: () => void = () => {};
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith("/pause")
+      ? new Promise<Response>((done) => { release = () => done(real(url, init)); }) : real(url, init)));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Pause" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Pause" }));
+    release();
+    await waitFor(() => expect(api.requests.filter((r) => r.url.endsWith("/pause"))).toHaveLength(1));
+  });
+
+  it("a target with more instances than it carries offers Show all (N) and lists them", async () => {
+    const user = userEvent.setup();
+    const many = rule("r1", "PodCrashLooping", dev, {
+      state: "firing", firing_since: ago(12),
+      targets: [target("t-r1", dev, {
+        state: "firing", state_since: ago(12), instances_total: 3,
+        instances: [{ labels: { namespace: "demo", pod: "crasher" }, state: "firing", active_since: ago(12), fired_at: ago(12), value: 7, silenced: false, message: null }],
+      })],
+    });
+    const { api } = open({ rules: [many] });
+    await waitFor(() => expect(details().textContent).toBe("PodCrashLooping"));
+    await user.click(await screen.findByRole("button", { name: "Show all (3)" }));
+    expect(await screen.findByText("demo/crasher: firing")).toBeTruthy();
+    expect(api.requests.some((r) => r.url.includes("/alerts/targets/t-r1/instances?offset=0&limit=3"))).toBe(true);
+  });
+
+  describe("the rule list refresh", () => {
+    afterEach(() => vi.useRealTimers());
+    const listReads = (api: ReturnType<typeof open>["api"]) => api.requests.filter((r) => r.method === "GET" && r.url.endsWith("/alerts/rules")).length;
+
+    it("a rule waiting for its first check is read again after 5 seconds", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const waiting = rule("r4", "Fresh", dev, { state: "waiting" });
+      const { api } = open({ rules: [waiting] });
+      await waitFor(() => expect(listReads(api)).toBe(1));
+      await vi.advanceTimersByTimeAsync(5_000);
+      await waitFor(() => expect(listReads(api)).toBe(2));
+    });
+
+    it("a settled list waits for the 15 second tick", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const { api } = open();
+      await waitFor(() => expect(listReads(api)).toBe(1));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(listReads(api)).toBe(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await waitFor(() => expect(listReads(api)).toBe(2));
+    });
+  });
 });

@@ -38,6 +38,7 @@ from omnikrux.monitoring.alerts.types import (
     ScopeKind,
 )
 from omnikrux.monitoring.projects.types import Project, UnknownGroup, UnknownProject
+from omnikrux.monitoring.query.filters import BAD_FILTER, NO_METRIC_NAME
 from omnikrux.monitoring.query.run import (
     NOT_LINKED,
     QUERY_LENGTH,
@@ -47,6 +48,7 @@ from omnikrux.monitoring.query.run import (
     run_query,
 )
 from omnikrux.monitoring.query.series import MAX_QUERY_CHARS, MAX_SERIES, QueryRequest, Series
+from omnikrux.monitoring.query.words import UNREADABLE
 from omnikrux.monitoring.services import MonitoringServices
 from omnikrux.monitoring.sources.types import QUERYABLE_TYPES
 
@@ -418,6 +420,11 @@ async def _plan(services: MonitoringServices, body: DryRunIn) -> list[_Planned]:
     return [_Planned(project, source_type, source.id)]
 
 
+def _is_query_mistake(message: str) -> bool:
+    """True for a parse error (in `plain_query_error` words) or a filter that can't be placed."""
+    return message.startswith(UNREADABLE.split(":")[0]) or message in (BAD_FILTER, NO_METRIC_NAME)
+
+
 async def _read(
     services: MonitoringServices,
     planned: _Planned,
@@ -444,7 +451,11 @@ async def _read(
         async with running:
             answer = await run_query(services, req)
     except QueryError as exc:
-        return _Read(project, None, DryRunError(code=exc.code, message=exc.message))
+        code = exc.code
+        if code == "bad_query" and not _is_query_mistake(exc.message):
+            # A tool limit ("too many samples", a time range cap) is not a mistake in the query.
+            code = "tool_error"
+        return _Read(project, None, DryRunError(code=code, message=exc.message))
     except Exception:
         # A fault in OmniKrux, not in the source: this project fails alone. The log names where
         # it ran, never the query text.
@@ -565,6 +576,30 @@ def _replay_all(
         candidates.append(CandidateOut(threshold=threshold, fired=len(_merged(found))))
     holding = any(_holds_at_end(r.series, cond, end) for r in reads if r.series is not None)
     return projects, merged, candidates, holding
+
+
+PARSE_CHECK_SECONDS = 8
+
+
+async def parse_error(services: MonitoringServices, body: DryRunIn, now: float) -> str | None:
+    """The words of the tool's parse error when the rule's query doesn't read, else None. Any
+    other outcome (no source, source down, a tool limit, a timeout) is None: a save goes through.
+    Asks one project's source for a short range, never the whole replay."""
+    every = EVERY_CHOICES[body.every]
+    try:
+        text = _query_text(body, every)
+        planned = [p for p in await _plan(services, body) if p.source_id is not None]
+        if not planned:
+            return None
+        end = math.floor(now / every) * every
+        async with asyncio.timeout(PARSE_CHECK_SECONDS):
+            read = await _read(
+                services, planned[0], text, end - 10 * every, end, every, asyncio.Semaphore(1)
+            )
+    except (DryRunRefused, TimeoutError):
+        return None
+    error = read.error
+    return error.message if error is not None and error.code == "bad_query" else None
 
 
 async def dry_run(services: MonitoringServices, body: DryRunIn, now: float) -> DryRunOut:

@@ -35,6 +35,7 @@ from omnikrux.monitoring.alerts.dry_run import (
     DryRunOut,
     DryRunRefused,
     dry_run,
+    parse_error,
     wrong_type_copy,
 )
 from omnikrux.monitoring.alerts.engine import engine_note, no_source_copy
@@ -311,10 +312,16 @@ class TargetOut(BaseModel):
     tool_state: ToolState | None
     tool_message: str | None
     leaving: bool
-    instances: list[InstanceOut]
+    instances: list[InstanceOut]  # the first INSTANCE_CAP; the rest from `/targets/{id}/instances`
+    instances_total: int
     # The tool that holds (or may hold) a copy of the target's rule, whatever checks it now: a
     # Loki group or PrometheusRule left behind after a move to OmniKrux stays visible.
     tool_copy: ToolKind | None = None
+
+
+class InstancesPageOut(BaseModel):
+    items: list[InstanceOut]
+    total: int
 
 
 class PanelLinkOut(BaseModel):
@@ -605,23 +612,30 @@ def _rule_state(rule: RuleRecord, targets: list[TargetRecord]) -> TargetState:
     return worst(shown_state(t, rule) for t in staying)
 
 
+# How many instances of a target the pages carry; the rest come page by page.
+INSTANCE_CAP = 50
+PAGE_MAX = 200
+
+
+def _hold_silenced(rows: list[InstanceRecord], active: list[Silence]) -> list[InstanceRecord]:
+    return [
+        replace(i, silenced=True) if not i.silenced and silenced_by(active, i.labels) else i
+        for i in rows
+    ]
+
+
 async def _held(
     services: MonitoringServices, target_ids: list[str]
-) -> dict[str, list[InstanceRecord]]:
-    """The instances of the targets as the pages show them: one an active silence matches reads
-    silenced at once, not at the next check (which also settles the notifications; nothing is
-    written here)."""
-    held = await services.alerts.instances_for(target_ids)
+) -> tuple[dict[str, list[InstanceRecord]], dict[str, int]]:
+    """The first INSTANCE_CAP instances of each target as the pages show them (one an active
+    silence matches reads silenced at once, not at the next check; nothing is written here), and
+    how many instances each target has."""
+    held = await services.alerts.instances_for(target_ids, per_target=INSTANCE_CAP)
+    totals = {tid: s.total for tid, s in (await services.alerts.instance_stats(target_ids)).items()}
     active = await services.silences.active(now_utc())
-    if not active:
-        return held
-    return {
-        tid: [
-            replace(i, silenced=True) if not i.silenced and silenced_by(active, i.labels) else i
-            for i in rows
-        ]
-        for tid, rows in held.items()
-    }
+    if active:
+        held = {tid: _hold_silenced(rows, active) for tid, rows in held.items()}
+    return held, totals
 
 
 def _instance_out(rule: RuleRecord, i: InstanceRecord) -> InstanceOut:
@@ -644,7 +658,11 @@ def _tool_copy(target: TargetRecord) -> ToolKind | None:
 
 
 def _target_out(
-    rule: RuleRecord, target: TargetRecord, instances: list[InstanceRecord], names: _Names
+    rule: RuleRecord,
+    target: TargetRecord,
+    instances: list[InstanceRecord],
+    names: _Names,
+    total: int | None = None,
 ) -> TargetOut:
     return TargetOut(
         id=target.id,
@@ -667,6 +685,7 @@ def _target_out(
         tool_message=target.tool_message,
         leaving=target.leaving,
         instances=[_instance_out(rule, i) for i in instances],
+        instances_total=len(instances) if total is None else total,
         tool_copy=_tool_copy(target),
     )
 
@@ -718,20 +737,22 @@ async def _rule_out(
     rule: RuleRecord,
     names: _Names,
     targets: list[TargetRecord] | None = None,
-    held: dict[str, list[InstanceRecord]] | None = None,
+    held: tuple[dict[str, list[InstanceRecord]], dict[str, int]] | None = None,
 ) -> RuleOut:
-    """`held`: the instances of the targets when the caller already read them in one go."""
+    """`held`: the instances of the targets (see `_held`) when the caller already read them in
+    one go."""
     alerts = services.alerts
     if targets is None:
         targets = await alerts.targets(rule_id=rule.id)
     if held is None:
         held = await _held(services, [t.id for t in targets])
+    held, totals = held
     targets = sorted(targets, key=lambda t: (names.project(t.project_id).casefold(), t.project_id))
     outs: list[TargetOut] = []
     firing_at: list[datetime] = []
     for target in targets:
         instances = held.get(target.id, [])
-        outs.append(_target_out(rule, target, instances, names))
+        outs.append(_target_out(rule, target, instances, names, totals.get(target.id)))
         if not target.leaving:
             firing_at += [i.fired_at or i.active_since for i in instances if i.state == "firing"]
             if shown_state(target, rule) == "firing" and not instances:
@@ -826,6 +847,23 @@ def _contact_point_ids(body: RuleIn) -> tuple[str, ...]:
     return tuple(ids)
 
 
+async def _unparsable(services: MonitoringServices, body: RuleIn) -> RuleRefused | None:
+    """A refusal when the rule's source says the query doesn't read (never when it can't say)."""
+    check = DryRunIn(
+        scope=body.scope.model_dump(),
+        source=body.source.model_dump(),
+        expr=body.expr,
+        of=body.condition.of,
+        op=body.condition.op,
+        threshold=body.condition.threshold,
+        **{"for": body.condition.for_},
+        every=body.condition.every,
+    )
+    if (message := await parse_error(services, check, time.time())) is None:
+        return None
+    return RuleRefused(422, "bad_query", message, field="query")
+
+
 async def _spec(services: MonitoringServices, body: RuleIn) -> RuleSpec:
     """The rule as stored, or a refusal naming the field. The query is stored with the built-ins
     placed (`$__interval`, `$__rate_interval`); any other `$name` is refused."""
@@ -851,7 +889,7 @@ async def _spec(services: MonitoringServices, body: RuleIn) -> RuleSpec:
     if len(body.message) > MAX_MESSAGE:
         raise _invalid(MESSAGE_COPY, "message")
     contact_points = _contact_point_ids(body)
-    known = {cp.id for cp in await services.contact_points.list()}
+    known = {cp.id for cp in await services.contact_points.list(decrypt=False)}
     if any(id not in known for id in contact_points):
         raise _invalid(CONTACT_POINT_GONE, "contact_point_ids")
     channel = _channel(body)
@@ -989,6 +1027,28 @@ async def get_rule(id: str, request: Request) -> RuleOut:
     return await _rule_out(services, rule, await _names(services))
 
 
+@router.get("/targets/{id}/instances")
+async def target_instances(
+    id: str,
+    request: Request,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(INSTANCE_CAP, ge=1, le=PAGE_MAX),
+) -> InstancesPageOut:
+    """A page of a target's instances (firing first, the longest firing first) and how many it
+    has: the rest of what the rule list cuts at INSTANCE_CAP."""
+    services = _services(request)
+    try:
+        target = await services.alerts.get_target(id)
+        rule = await services.alerts.get_rule(target.rule_id)
+    except (UnknownTarget, UnknownRule):
+        raise RuleRefused(404, "not_found", RULE_GONE).http() from None
+    rows, total = await services.alerts.instances_page(id, offset, limit)
+    active = await services.silences.active(now_utc())
+    if active:
+        rows = _hold_silenced(rows, active)
+    return InstancesPageOut(items=[_instance_out(rule, i) for i in rows], total=total)
+
+
 @router.get("/rules/{id}/history")
 async def rule_history(
     id: str, request: Request, limit: int = Query(50, ge=1, le=MAX_HISTORY)
@@ -1032,6 +1092,8 @@ async def add_rule(body: RuleIn, request: Request) -> RuleChangeOut:
     services = _services(request)
     try:
         spec = await _spec(services, body)
+        if (bad := await _unparsable(services, body)) is not None:
+            raise bad
     except RuleRefused as exc:
         raise exc.http() from None
     names = await _names(services)
@@ -1067,6 +1129,8 @@ async def save_rule(id: str, body: RuleSaveIn, request: Request) -> RuleChangeOu
         if rule.version != body.base_version:
             raise _stale(rule.version)
         spec = await _spec(services, body)
+        if (bad := await _unparsable(services, body)) is not None:
+            raise bad
     except RuleRefused as exc:
         raise exc.http() from None
     names = await _names(services)
@@ -1396,8 +1460,10 @@ async def _done(services: MonitoringServices, target_id: str, rule: RuleRecord) 
     except UnknownTarget:
         return SyncDoneOut(kind="done", target=None)
     names = await _names(services, contact_points=False)
-    instances = await services.alerts.instances(target.id)
-    return SyncDoneOut(kind="done", target=_target_out(rule, target, instances, names))
+    held, totals = await _held(services, [target.id])
+    return SyncDoneOut(
+        kind="done", target=_target_out(rule, target, held[target.id], names, totals[target.id])
+    )
 
 
 @router.post("/targets/{target_id}/sync")
@@ -1622,13 +1688,14 @@ async def _state_since(
         return rule.updated_at
     staying = [t for t in targets if not t.leaving] or targets
     times: list[datetime] = []
-    held = await _held(services, [t.id for t in staying]) if state == "firing" else {}
+    stats = (
+        await services.alerts.instance_stats([t.id for t in staying]) if state == "firing" else {}
+    )
     for target in staying:
         if shown_state(target, rule) != state:
             continue
         if state == "firing":
-            firing = [i.fired_at or i.active_since for i in held[target.id] if i.state == "firing"]
-            times += firing or [target.state_since]
+            times.append(stats[target.id].since or target.state_since)
         else:
             times.append(target.state_since)
     return min(times, default=None)
@@ -1671,15 +1738,20 @@ def duration_words(seconds: float) -> str:
 
 
 def firing_summary(
-    rule: RuleRecord, firing: list[InstanceRecord], since: datetime, now: datetime
+    rule: RuleRecord,
+    firing: list[InstanceRecord],
+    since: datetime,
+    now: datetime,
+    count: int | None = None,
 ) -> str:
-    """The first firing instance's message, or how many series fire; then for how long and the
-    severity unless critical (the colour says so)."""
+    """The first firing instance's message, or how many series fire (`count`, when `firing` holds
+    only some of them); then for how long and the severity unless critical (the colour says
+    so)."""
     first = min(firing, key=lambda i: (i.fired_at or i.active_since, i.fingerprint), default=None)
     if rule.message and first is not None:
         text = render_message(rule.message, first.labels, first.value)
     else:
-        text = f"{len(firing)} series firing"
+        text = f"{len(firing) if count is None else count} series firing"
     text = f"{text} · for {duration_words((now - since).total_seconds())}"
     if rule.severity != "critical":
         text = f"{text} · {rule.severity}"
@@ -1698,7 +1770,10 @@ async def overview(request: Request) -> OverviewOut:
     for target in await alerts.targets():
         by_rule.setdefault(target.rule_id, []).append(target)
     names = await _names(services, contact_points=False)
-    held = await _held(services, [t.id for ts in by_rule.values() for t in ts])
+    all_ids = [t.id for ts in by_rule.values() for t in ts]
+    stats = await alerts.instance_stats(all_ids)
+    first = await alerts.instances_for(all_ids, per_target=1)
+    active = await services.silences.active(moment)
     counts = {
         "rules": len(rules),
         "firing": 0,
@@ -1721,11 +1796,20 @@ async def overview(request: Request) -> OverviewOut:
         for target in targets:
             if target.leaving or shown_state(target, rule) != "firing":
                 continue
-            instances = [i for i in held[target.id] if i.state == "firing"]
-            since = min(
-                (i.fired_at or i.active_since for i in instances), default=target.state_since
-            )
-            muted = sum(1 for i in instances if i.silenced)
+            stat = stats[target.id]
+            instances = [i for i in first[target.id] if i.state == "firing"]
+            since = stat.since or target.state_since
+            muted = stat.silenced
+            if active and stat.firing > muted:
+                # Marked at the next check; a silence that matches already reads as muted.
+                rows = await alerts.instances(target.id)
+                muted += await asyncio.to_thread(
+                    lambda rows=rows: sum(
+                        1
+                        for i in rows
+                        if i.state == "firing" and not i.silenced and silenced_by(active, i.labels)
+                    )
+                )
             firing.append(
                 FiringOut(
                     rule_id=rule.id,
@@ -1735,14 +1819,14 @@ async def overview(request: Request) -> OverviewOut:
                     project_name=names.project(target.project_id),
                     severity=rule.severity,
                     since=since,
-                    instances=len(instances),
+                    instances=stat.firing,
                     silenced=muted,
-                    summary=firing_summary(rule, instances, since, moment),
+                    summary=firing_summary(rule, instances, since, moment, stat.firing),
                     where=where(target),
                 )
             )
             # A firing target without a firing row can't be shown muted: it counts.
-            loud = loud or not instances or muted < len(instances)
+            loud = loud or not stat.firing or muted < stat.firing
             by_project[target.project_id] = by_project.get(target.project_id, 0) + 1
             if rule.scope_kind == "group":
                 by_group[rule.scope_id] = by_group.get(rule.scope_id, 0) + 1
@@ -2070,18 +2154,10 @@ def _am_client(services: MonitoringServices, source: SourceConfig) -> Alertmanag
 
 async def _linked_alertmanagers(services: MonitoringServices) -> list[SourceConfig]:
     """Every Alertmanager linked to a project, by name."""
-    found: dict[str, SourceConfig] = {}
-    for project in await services.projects.list():
-        for link in project.links:
-            if link.source_id in found:
-                continue
-            try:
-                source = await services.sources.get(link.source_id)
-            except KeyError:
-                continue
-            if source.type == "alertmanager":
-                found[source.id] = source
-    return sorted(found.values(), key=lambda s: (s.name.casefold(), s.id))
+    linked = {
+        link.source_id for project in await services.projects.list() for link in project.links
+    }
+    return [s for s in await services.sources.list() if s.type == "alertmanager" and s.id in linked]
 
 
 async def _checked_instances(
@@ -2141,6 +2217,13 @@ def _tool_out(s: ToolSilence, source: SourceConfig) -> SilenceOut:
     )
 
 
+# An Alertmanager's silences as last read: (source id, source updated_at) -> (when, silences).
+# Kept AM_CACHE_SECONDS, so a page polling the list does not call every Alertmanager each time;
+# a silence added or removed through OmniKrux clears it.
+AM_CACHE_SECONDS = 10.0
+_am_answers: dict[tuple[str, datetime], tuple[float, list[ToolSilence]]] = {}
+
+
 @router.get("/silences")
 async def list_silences(request: Request) -> SilencesOut:
     """OmniKrux's silences and every linked Alertmanager's, newest first; ended ones only from
@@ -2165,14 +2248,24 @@ async def list_silences(request: Request) -> SilencesOut:
         out.append(_omnikrux_out(s, moment, affects))
     problems: list[SilenceProblemOut] = []
     managers = await _linked_alertmanagers(services)
+    for key in [
+        k for k, (at, _) in _am_answers.items() if time.monotonic() - at >= AM_CACHE_SECONDS
+    ]:
+        del _am_answers[key]
     slots = asyncio.Semaphore(CONCURRENT_AM_READS)
 
     async def read(source: SourceConfig) -> list[ToolSilence] | AlertmanagerFailed:
+        key = (source.id, source.updated_at)
+        kept = _am_answers.get(key)
+        if kept is not None and time.monotonic() - kept[0] < AM_CACHE_SECONDS:
+            return kept[1]
         async with slots:
             try:
-                return await _am_client(services, source).list(moment)
+                found = await _am_client(services, source).list(moment)
             except AlertmanagerFailed as exc:
                 return exc
+        _am_answers[key] = (time.monotonic(), found)
+        return found
 
     # At once (bounded), so one Alertmanager that doesn't answer costs one timeout in all.
     for source, held in zip(
@@ -2217,10 +2310,13 @@ async def preview_silence(body: SilenceIn, request: Request) -> SilencePreviewOu
                 if labels.get("alertname"):
                     names.add(labels["alertname"])
     else:
-        for rule, instance in await _checked_instances(services):
-            if silence_matches(silence, instance.labels):
-                affects += 1
-                names.add(rule.name)
+        checked = await _checked_instances(services)
+
+        def count() -> tuple[int, set[str]]:  # off the event loop: it can be many thousands
+            hit = [rule.name for rule, i in checked if silence_matches(silence, i.labels)]
+            return len(hit), set(hit)
+
+        affects, names = await asyncio.to_thread(count)
     rules = sorted(names, key=lambda n: (n.casefold(), n))[:PREVIEW_RULES]
     return SilencePreviewOut(affects=affects, rules=rules)
 
@@ -2265,8 +2361,11 @@ async def add_silence(body: SilenceIn, request: Request) -> SilenceOut:
             raise
         await finish_change(request, record, True)
         instances = await _checked_instances(services)
-        affects = sum(1 for _, i in instances if silence_matches(stored, i.labels))
+        affects = await asyncio.to_thread(
+            lambda: sum(1 for _, i in instances if silence_matches(stored, i.labels))
+        )
         return _omnikrux_out(stored, now_utc(), affects)
+    _am_answers.clear()
     try:
         silence_id = await _am_client(services, source).create(silence)
     except AlertmanagerFailed as exc:
@@ -2275,6 +2374,7 @@ async def add_silence(body: SilenceIn, request: Request) -> SilenceOut:
         )
         code = "refused" if exc.status == 422 else "unreachable"
         raise _silence_error(exc.status, code, exc.message) from None
+    _am_answers.clear()
     await finish_change(request, record, True)
     return SilenceOut(
         id=silence_id,
@@ -2370,6 +2470,7 @@ async def remove_silence(
         raise _silence_error(422, "invalid_silence", NEEDS_ALERTMANAGER, "source_id")
     source = await _alertmanager(services, source_id)
     client = _am_client(services, source)
+    _am_answers.clear()
     # The silence is looked up first: an id it doesn't hold answers 404 with no audit record.
     try:
         held = await client.find(id, now_utc())
@@ -2392,5 +2493,6 @@ async def remove_silence(
         )
         code = {404: "not_found", 422: "refused"}.get(exc.status, "unreachable")
         raise _silence_error(exc.status, code, exc.message) from None
+    _am_answers.clear()
     await finish_change(request, record, True)
     return Response(status_code=204)

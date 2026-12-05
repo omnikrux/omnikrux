@@ -136,7 +136,7 @@ export function ImportInputPicker(p: ImportInputPickerProps) {
             </div>
           )}
           {chosen && (
-            <GrafanaDashboardList load={() => grafanaDashboards(chosen.id)} loadKey={chosen.id} selected={p.uids} onChange={p.onUids} name={chosen.name} />
+            <GrafanaDashboardList load={(signal) => grafanaDashboards(chosen.id, signal)} loadKey={chosen.id} selected={p.uids} onChange={p.onUids} name={chosen.name} />
           )}
         </div>
       )}

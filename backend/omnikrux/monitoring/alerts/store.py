@@ -13,17 +13,17 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import Select, delete, func, or_, select, update
+from sqlalchemy import Select, and_, case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from omnikrux.monitoring.alerts.owed import OWED_KEEP, next_try, owe, owe_closing
 from omnikrux.monitoring.alerts.owed import load as load_notice
-from omnikrux.monitoring.alerts.owed import next_try, owe, owe_closing
 from omnikrux.monitoring.alerts.rule_expr import same_query_text
 from omnikrux.monitoring.alerts.types import (
     ChannelPick,
@@ -229,6 +229,16 @@ class InstanceRecord:
     silenced: bool = False
     # When each contact point took the firing notice (by contact point id).
     told_to: Mapping[str, datetime] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class InstanceStats:
+    """What a target's instances add up to, counted in the database (no rows loaded)."""
+
+    total: int = 0
+    firing: int = 0
+    silenced: int = 0  # firing and marked silenced
+    since: datetime | None = None  # the earliest firing instance
 
 
 @dataclass(frozen=True)
@@ -912,9 +922,12 @@ class AlertStore:
             )
             return [_instance(row) for row in rows]
 
-    async def instances_for(self, target_ids: Sequence[str]) -> dict[str, list[InstanceRecord]]:
+    async def instances_for(
+        self, target_ids: Sequence[str], *, per_target: int | None = None
+    ) -> dict[str, list[InstanceRecord]]:
         """The pending and firing series of many targets in one read, by target id (every asked
-        id has a key), each list by fingerprint."""
+        id has a key), each list by fingerprint. With `per_target`, only that many of each, in
+        the order of `instances_page` (firing first, the longest firing first)."""
         found: dict[str, list[InstanceRecord]] = {id: [] for id in target_ids}
         if not found:
             return found
@@ -923,13 +936,83 @@ class AlertStore:
             # targets reads in a few statements, not one per target.
             ids = list(found)
             for at in range(0, len(ids), 500):
-                rows = await session.scalars(
-                    select(AlertInstanceRow)
-                    .where(AlertInstanceRow.target_id.in_(ids[at : at + 500]))
-                    .order_by(AlertInstanceRow.fingerprint)
-                )
-                for row in rows:
+                chunk = AlertInstanceRow.target_id.in_(ids[at : at + 500])
+                if per_target is None:
+                    query = (
+                        select(AlertInstanceRow).where(chunk).order_by(AlertInstanceRow.fingerprint)
+                    )
+                else:
+                    rank = (
+                        select(
+                            AlertInstanceRow.target_id.label("t"),
+                            AlertInstanceRow.fingerprint.label("f"),
+                            func.row_number()
+                            .over(partition_by=AlertInstanceRow.target_id, order_by=_SHOWN_ORDER)
+                            .label("n"),
+                        )
+                        .where(chunk)
+                        .subquery()
+                    )
+                    query = (
+                        select(AlertInstanceRow)
+                        .join(
+                            rank,
+                            and_(
+                                rank.c.t == AlertInstanceRow.target_id,
+                                rank.c.f == AlertInstanceRow.fingerprint,
+                            ),
+                        )
+                        .where(rank.c.n <= per_target)
+                        .order_by(AlertInstanceRow.target_id, rank.c.n)
+                    )
+                for row in await session.scalars(query):
                     found[row.target_id].append(_instance(row))
+        return found
+
+    async def instances_page(
+        self, target_id: str, offset: int, limit: int
+    ) -> tuple[list[InstanceRecord], int]:
+        """One page of the target's instances (firing first, the longest firing first) and how
+        many there are."""
+        async with self._sessionmaker() as session:
+            total = await session.scalar(
+                select(func.count()).where(AlertInstanceRow.target_id == target_id)
+            )
+            rows = await session.scalars(
+                select(AlertInstanceRow)
+                .where(AlertInstanceRow.target_id == target_id)
+                .order_by(*_SHOWN_ORDER)
+                .offset(offset)
+                .limit(limit)
+            )
+            return [_instance(row) for row in rows], total or 0
+
+    async def instance_stats(self, target_ids: Sequence[str]) -> dict[str, InstanceStats]:
+        """Counts of the targets' instances (every asked id has a key), by COUNT queries."""
+        found = {id: InstanceStats() for id in target_ids}
+        firing = AlertInstanceRow.state == "firing"
+        ids = list(found)
+        async with self._sessionmaker() as session:
+            for at in range(0, len(ids), 500):  # shortcut: see `instances_for`
+                rows = await session.execute(
+                    select(
+                        AlertInstanceRow.target_id,
+                        func.count(),
+                        func.sum(case((firing, 1), else_=0)),
+                        func.sum(
+                            case((and_(firing, AlertInstanceRow.silenced.is_(True)), 1), else_=0)
+                        ),
+                        func.min(
+                            func.coalesce(AlertInstanceRow.fired_at, AlertInstanceRow.active_since)
+                        ).filter(firing),
+                    )
+                    .where(AlertInstanceRow.target_id.in_(ids[at : at + 500]))
+                    .group_by(AlertInstanceRow.target_id)
+                )
+                for tid, total, n_firing, n_silenced, since in rows:
+                    found[tid] = InstanceStats(
+                        total, n_firing or 0, n_silenced or 0, utc(_moment(since))
+                    )
         return found
 
     async def replace_instances(
@@ -937,26 +1020,51 @@ class AlertStore:
         target_id: str,
         items: Sequence[InstanceRecord],
         *,
+        only_existing: bool = False,
         session: AsyncSession | None = None,
     ) -> None:
-        """The target's instances become `items` (each item's own `target_id` is ignored)."""
+        """The target's instances become `items` (each item's own `target_id` is ignored): rows
+        are inserted, updated where they differ and deleted where missing, so an unchanged series
+        is not rewritten. With `only_existing`, only the stored rows `items` name are updated,
+        none is added or removed (marking what was told must never bring back a row that a
+        restart cleared)."""
         async with writing(self._sessionmaker, session) as s:
-            await s.execute(delete(AlertInstanceRow).where(AlertInstanceRow.target_id == target_id))
-            s.add_all(
-                AlertInstanceRow(
-                    target_id=target_id,
-                    fingerprint=item.fingerprint,
-                    labels=json.dumps(dict(item.labels), sort_keys=True),
-                    state=item.state,
-                    active_since=item.active_since,
-                    fired_at=item.fired_at,
-                    value=item.value,
-                    last_notified_at=item.last_notified_at,
-                    silenced=item.silenced,
-                    told_to=json.dumps({k: v.isoformat() for k, v in item.told_to.items()}),
+            stored = {
+                row.fingerprint: row
+                for row in await s.scalars(
+                    select(AlertInstanceRow).where(AlertInstanceRow.target_id == target_id)
                 )
-                for item in items
-            )
+            }
+            wanted = set()
+            for item in items:
+                wanted.add(item.fingerprint)
+                values = {
+                    "labels": json.dumps(dict(item.labels), sort_keys=True),
+                    "state": item.state,
+                    "active_since": item.active_since,
+                    "fired_at": item.fired_at,
+                    "value": item.value,
+                    "last_notified_at": item.last_notified_at,
+                    "silenced": item.silenced,
+                    "told_to": json.dumps({k: v.isoformat() for k, v in item.told_to.items()}),
+                }
+                row = stored.get(item.fingerprint)
+                if row is None:
+                    if not only_existing:
+                        s.add(
+                            AlertInstanceRow(
+                                target_id=target_id, fingerprint=item.fingerprint, **values
+                            )
+                        )
+                    continue
+                for key, value in values.items():
+                    old = getattr(row, key)
+                    if (utc(old) if isinstance(old, datetime) else old) != value:
+                        setattr(row, key, value)
+            if not only_existing:
+                for fingerprint, row in stored.items():
+                    if fingerprint not in wanted:
+                        await s.delete(row)
             await s.flush()
 
     # -- notices owed -------------------------------------------------------------------------
@@ -967,12 +1075,15 @@ class AlertStore:
         async with writing(self._sessionmaker, None) as s:
             await owe(s, target_id, [cp_id], notice, at, attempts)
 
-    async def owed(self, at: datetime, limit: int = 100) -> list[OwedRecord]:
-        """Owed notices whose time to try has come."""
+    async def owed(
+        self, at: datetime, limit: int = 100, *, skip: Collection[int] = ()
+    ) -> list[OwedRecord]:
+        """Owed notices whose time to try has come, but not the ids in `skip` (rows being sent
+        now must not fill the batch)."""
         async with self._sessionmaker() as session:
             rows = await session.scalars(
                 select(AlertOwedRow)
-                .where(AlertOwedRow.next_at <= at)
+                .where(AlertOwedRow.next_at <= at, AlertOwedRow.id.not_in(list(skip)))
                 .order_by(AlertOwedRow.id)
                 .limit(limit)
             )
@@ -1039,6 +1150,21 @@ class AlertStore:
                 for e in entries
             )
             await s.flush()
+
+    async def applied_times(self) -> dict[tuple[str, str], datetime]:
+        """When each (rule, project) was last applied in its tool, from the history (one target
+        per pair, so the newest "applied" of the pair is its target's)."""
+        async with self._sessionmaker() as session:
+            rows = await session.execute(
+                select(
+                    AlertHistoryRow.rule_id,
+                    AlertHistoryRow.project_id,
+                    func.max(AlertHistoryRow.at),
+                )
+                .where(AlertHistoryRow.kind == "applied")
+                .group_by(AlertHistoryRow.rule_id, AlertHistoryRow.project_id)
+            )
+            return {(r, p): utc(_moment(at)) for r, p, at in rows}
 
     async def history(
         self,
@@ -1115,6 +1241,9 @@ class AlertStore:
                         )
                     )
                 ),
+            )
+            removed += await _delete_count(
+                session, delete(AlertOwedRow).where(AlertOwedRow.created_at < now - OWED_KEEP)
             )
             removed += await _delete_count(
                 session,
@@ -1220,6 +1349,19 @@ class AlertStore:
         async with self._sessionmaker.begin() as own:
             await lock_first(own)
             yield own
+
+
+# Instances as the pages show them: firing first, the longest firing first.
+_SHOWN_ORDER = (
+    case((AlertInstanceRow.state == "firing", 0), else_=1),
+    func.coalesce(AlertInstanceRow.fired_at, AlertInstanceRow.active_since),
+    AlertInstanceRow.fingerprint,
+)
+
+
+def _moment(value: Any) -> datetime | None:
+    """A datetime that came out of an aggregate (SQLite gives it back as text)."""
+    return datetime.fromisoformat(value) if isinstance(value, str) else value
 
 
 def _beyond(ordered: Select, keep: int) -> Select:

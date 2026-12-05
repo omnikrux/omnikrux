@@ -484,3 +484,13 @@ async def test_query_route_uses_the_plain_words(monitoring_app, linked_project, 
         "bad_query",
         "The query doesn't read at line 1, column 5: a bracket is never closed.",
     )
+
+
+async def test_long_query_sent_as_post(monitoring_app, fake_prometheus):
+    http, _ = monitoring_app
+    source = await add_source(http, fake_prometheus.url)
+    text = "up" + " or up" * 1000
+    r = await http.post(QUERY, json={"source_id": source["id"], "kind": "instant", "query": text})
+    assert r.status_code == 200, r.text
+    sent = fake_prometheus.requests[-1]
+    assert sent.method == "POST" and sent.params["query"] == [text]

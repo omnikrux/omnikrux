@@ -599,7 +599,9 @@ class EmailSender:
             code, _ = next(iter(refused.values()))
             total = len(cp.settings.get("to") or [])  # type: ignore[arg-type]
             raise DeliveryFailed(
-                SMTP_REFUSED_SOME.format(count=len(refused), total=total, code=code), retry=False
+                SMTP_REFUSED_SOME.format(count=len(refused), total=total, code=code),
+                retry=False,
+                delivered_some=len(refused) < total,
             )
 
 
@@ -682,7 +684,13 @@ class SenderSet:
         except (aiohttp.ClientError, HttpProcessingError, OSError, TimeoutError, ValueError) as exc:
             raise _http_failure(exc, name) from None
         text = raw.decode("utf-8", "replace")
-        detail = "" if _looks_like_html(text, kind) else _detail(text, secrets, cut=cut)
+        # Only a custom webhook shows the start of the answer: the others' addresses may point at
+        # an internal service whose error text must not be echoed.
+        detail = (
+            ""
+            if cp.type != "webhook" or _looks_like_html(text, kind)
+            else _detail(text, secrets, cut=cut)
+        )
         if detail:
             raise DeliveryFailed(HTTP_STATUS_DETAIL.format(name=name, status=status, detail=detail))
         raise DeliveryFailed(HTTP_STATUS.format(name=name, status=status))

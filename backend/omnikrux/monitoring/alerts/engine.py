@@ -38,6 +38,7 @@ from pydantic import ValidationError
 
 from omnikrux.monitoring.alerts.evaluate import Sample, StepResult, restored, step
 from omnikrux.monitoring.alerts.notify import REPEAT_SECONDS
+from omnikrux.monitoring.alerts.owed import owe
 from omnikrux.monitoring.alerts.rule_expr import LOG_QUERY_COPY
 from omnikrux.monitoring.alerts.store import (
     HistoryKind,
@@ -47,7 +48,7 @@ from omnikrux.monitoring.alerts.store import (
     UnknownRule,
     UnknownTarget,
 )
-from omnikrux.monitoring.models import AlertTargetRow, lock_first, utc
+from omnikrux.monitoring.models import AlertRuleRow, AlertTargetRow, lock_first, utc
 from omnikrux.monitoring.models import now as now_utc
 from omnikrux.monitoring.projects.types import Project, UnknownProject
 from omnikrux.monitoring.query.run import SOURCE_GONE, QueryError, field_words, run_query
@@ -75,6 +76,9 @@ HOLD_SECONDS = 60
 CANT_CHECK_AFTER = 3
 # How often the state of rules that run in a tool is read from the tools.
 TOOL_STATE_SECONDS = 30
+# Every rule is brought in line with its targets again this often (a save whose reconcile
+# failed is not left behind until a restart); cheap when nothing changed.
+RECONCILE_SECONDS = 300
 
 UNREACHABLE_CODES = frozenset({"unreachable", "timeout", "unauthorized", "too_large", "tool_error"})
 ERROR_CODES = frozenset({"bad_query", "bad_request", "not_found", "not_linked"})
@@ -187,6 +191,8 @@ class AlertEngine:
         self._pruned_at: datetime | None = None
         self._tools_read_at: datetime | None = None
         self._tools_task: asyncio.Task | None = None
+        self._reconciled_at: datetime | None = None
+        self._reconcile_task: asyncio.Task | None = None
 
     # -- the loop ------------------------------------------------------------------------------
 
@@ -196,6 +202,7 @@ class AlertEngine:
             return
         first = PRUNE_SECONDS - FIRST_PRUNE_SECONDS
         self._pruned_at = self._clock() - timedelta(seconds=first)
+        self._reconciled_at = self._clock()  # `start_alerts` has just reconciled
         self._loop_task = asyncio.create_task(self._loop(), name="omnikrux-alert-engine")
 
     async def stop(self) -> None:
@@ -205,10 +212,12 @@ class AlertEngine:
         if loop_task is not None:
             loop_task.cancel()
             await asyncio.gather(loop_task, return_exceptions=True)
-        tools_task, self._tools_task = self._tools_task, None
-        if tools_task is not None:
-            tools_task.cancel()
-            await asyncio.gather(tools_task, return_exceptions=True)
+        background = [self._tools_task, self._reconcile_task]
+        self._tools_task = self._reconcile_task = None
+        for task in background:
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
         running = list(self._running.values())
         for task in running:
             task.cancel()
@@ -222,7 +231,9 @@ class AlertEngine:
             try:
                 now = self._clock()
                 await self._launch(now, None)
+                await self._services.notifier.send_owed(now)
                 self._read_tools(now)
+                self._reconcile(now)
                 await self._prune(now)
             except Exception as exc:  # noqa: BLE001 (the loop carries on; the next tick tries again)
                 log.warning("An alert engine tick failed (%s); trying again.", type(exc).__name__)
@@ -240,6 +251,20 @@ class AlertEngine:
         self._tools_read_at = now
         self._tools_task = asyncio.create_task(
             self._services.tool_state.refresh(now), name="omnikrux-alert-tool-state"
+        )
+
+    def _reconcile(self, now: datetime) -> None:
+        """Every RECONCILE_SECONDS, in the background and never two at once, bring every rule's
+        targets in line again (`reconcile_all` never raises)."""
+        if self._reconcile_task is not None and not self._reconcile_task.done():
+            return
+        if self._reconciled_at is not None and 0 <= (now - self._reconciled_at).total_seconds() < (
+            RECONCILE_SECONDS
+        ):
+            return
+        self._reconciled_at = now
+        self._reconcile_task = asyncio.create_task(
+            self._services.alert_sync.reconcile_all(), name="omnikrux-alert-reconcile"
         )
 
     async def _prune(self, now: datetime) -> None:
@@ -346,6 +371,7 @@ class AlertEngine:
             {t.id for t in live}
         )  # a paused or gone rule fires anew
         ids = {t.id for t in targets}
+        self._services.notifier.forget_targets(ids)
         self._seen &= ids
         for kept in (self._cant_check_at, self._hold):
             for gone in [id for id in kept if id not in ids]:
@@ -541,6 +567,9 @@ class AlertEngine:
                 row = await session.get(AlertTargetRow, target.id)
                 if row is None or utc(row.updated_at) != fresh.updated_at:
                     return  # removed or changed meanwhile
+                rule_row = await session.get(AlertRuleRow, rule.id)
+                if rule_row is None or rule_row.paused or rule_row.deleted_at is not None:
+                    return  # paused or deleted while this check ran: its result is dropped
                 await alerts.set_eval(
                     target.id,
                     state=state,
@@ -552,6 +581,12 @@ class AlertEngine:
                 )
                 if result is not None:
                     await alerts.replace_instances(target.id, result.instances, session=session)
+                    told = [r for r in result.resolved if r.last_notified_at is not None]
+                    if told and rule.contact_point_ids:
+                        # Owed in this transaction (due in a minute: the delivery below gets the
+                        # first go and clears it), so a stop before the delivery loses no resolve.
+                        notice = notifier.resolved_notice(rule, project.name, target.id, told, now)
+                        await owe(session, target.id, rule.contact_point_ids, notice, now, 1)
                 await alerts.add_history(history, session=session)
         if result is not None:
             self._seen.add(target.id)

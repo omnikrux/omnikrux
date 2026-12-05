@@ -1261,3 +1261,37 @@ describe("Project page, audit fixes", () => {
     await waitFor(() => expect(api.state.projects[0].links).toHaveLength(0));
   });
 });
+
+describe("Project page refetch failures", () => {
+  function breakProject(status: number) {
+    const real = globalThis.fetch;
+    let down = false;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      down && String(input).endsWith("/api/monitoring/projects/p1")
+        ? Promise.resolve(new Response(JSON.stringify({ detail: "gone" }), { status, headers: { "content-type": "application/json" } }))
+        : real(input, init));
+    return () => { down = true; };
+  }
+
+  it("a failed refetch of a loaded project says how old the page is", async () => {
+    installFakeMonitoringApi({ projects: [project("p1", "Dev")] }, fallback);
+    const fail = breakProject(500);
+    const view = open("p1");
+    expect(await screen.findByRole("heading", { name: "Dev" })).toBeTruthy();
+    fail();
+    await view.client.invalidateQueries();
+    expect((await screen.findByText(/Couldn't refresh: showing this project as of/)).getAttribute("role")).toBe("status");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Dev" })).toBeTruthy();
+  });
+
+  it("a refetch that answers 404 leaves the page", async () => {
+    installFakeMonitoringApi({ projects: [project("p1", "Dev")] }, fallback);
+    const fail = breakProject(404);
+    const view = open("p1");
+    expect(await screen.findByRole("heading", { name: "Dev" })).toBeTruthy();
+    fail();
+    await view.client.invalidateQueries();
+    await waitFor(() => expect(view.current().tabs[0].view.page).toBe("home"));
+  });
+});

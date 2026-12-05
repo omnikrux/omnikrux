@@ -592,3 +592,17 @@ async def test_more_html_answers_are_not_shown(senders):
             with pytest.raises(DeliveryFailed) as failed:
                 await senders.send(hook, notice_for_test("Hook"))
         assert failed.value.message == "Hook answered HTTP 405.", page
+
+
+async def test_only_a_custom_webhook_shows_the_receivers_error(senders, fake_webhook):
+    fake_webhook.mode = "error500"
+    fake_webhook.error_text = "secret-internal-text"
+    for kind in ("slack", "teams"):
+        point = cp(kind, secrets={"webhook_url": f"{fake_webhook.url}/x"})
+        with pytest.raises(DeliveryFailed) as hidden:
+            await senders.send(point, firing())
+        assert "secret-internal-text" not in hidden.value.message and "500" in hidden.value.message
+    hook = cp("webhook", secrets={"url": f"{fake_webhook.url}/x"})
+    with pytest.raises(DeliveryFailed) as shown:
+        await senders.send(hook, firing())
+    assert "secret-internal-text" in shown.value.message

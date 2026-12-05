@@ -189,6 +189,11 @@ export function alertsRoute(
   }
 
   // --- reading
+  if (is("GET", "targets", null, "instances")) {
+    const all = state.rules.flatMap((r) => r.targets).find((t) => t.id === b)?.instances ?? [];
+    const off = Number(query.get("offset") ?? 0), lim = Number(query.get("limit") ?? 50);
+    return json({ items: all.slice(off, off + lim), total: all.length });
+  }
   if (is("GET", "overview")) return json(state.overview);
   if (is("GET", "panel-states")) return json(state.panelStates[query.get("dashboard_id") ?? ""] ?? {});
   if (is("GET", "capabilities")) return json(state.capabilities);
@@ -213,7 +218,7 @@ export function alertsRoute(
       if (taken(name)) return refuse(`A contact point named "${name}" already exists. Pick another name.`, 409);
       const made: ContactPointOut = {
         id: ctx.nextId("c"), name, type: body.type as ContactPointOut["type"], settings: (body.settings ?? {}) as Obj,
-        secrets_set: secretsOf(body.secrets), summary: String(body.type), used_by: [], last_delivery: null, created_at: NOW, updated_at: NOW,
+        secrets_set: secretsOf(body.secrets), summary: String(body.type), address_hint: null, used_by: [], last_delivery: null, created_at: NOW, updated_at: NOW,
       };
       points.push(made);
       return json(made, 201);

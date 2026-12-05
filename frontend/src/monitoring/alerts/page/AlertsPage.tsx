@@ -44,6 +44,8 @@ const TABS: readonly { id: Tab; label: string }[] = [
 ];
 
 const REFETCH_MS = 15_000;
+// A rule waiting for its first check (or a pending one) changes state within seconds: read it that often meanwhile.
+const SETTLING_MS = 5_000;
 /** Under this width the list and the details stack: Enter opens the details, Esc goes back. */
 const NARROW_QUERY = "(max-width: 719px)";
 export const NO_RULES = "No alert rules yet. Make one here, or from a panel's Alert tab.";
@@ -273,7 +275,8 @@ function RulesView({
   const detailsId = useId();
   const narrow = useNarrow();
   const rules = useQuery<RuleOut[], AlertRequestError>({
-    queryKey: alertsKeys.rules(), queryFn: ({ signal }) => listRules(undefined, signal), refetchInterval: REFETCH_MS, retry: false,
+    queryKey: alertsKeys.rules(), queryFn: ({ signal }) => listRules(undefined, signal), retry: false,
+    refetchInterval: (q) => (q.state.data?.some((r) => r.state === "pending" || r.state === "waiting") ? SETTLING_MS : REFETCH_MS),
   });
   // "Now" for the list's and the details' durations, moved on with each read.
   const [now, setNow] = useState(() => Date.now());

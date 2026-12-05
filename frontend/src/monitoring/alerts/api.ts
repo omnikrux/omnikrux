@@ -86,6 +86,8 @@ export interface TargetOut {
   tool_message: string | null;
   leaving: boolean;
   instances: InstanceOut[];
+  /** How many instances the target has in all; `instances` holds the first few. Absent from older answers. */
+  instances_total?: number;
   /** The tool that holds (or may hold) a copy of the rule, whatever checks it now: a Loki group
    * or PrometheusRule left behind after a move to OmniKrux. Absent from older answers. */
   tool_copy?: ToolKind | null;
@@ -333,6 +335,8 @@ export interface ContactPointOut {
   /** The names of the secrets that are set, never their values. */
   secrets_set: string[];
   summary: string;
+  /** Where a webhook sends, token part masked (hooks.slack.com/services/•••); null when there is none to show. */
+  address_hint?: string | null;
   used_by: RuleRefOut[];
   last_delivery: { at: string; ok: boolean; message: string | null } | null;
   /** What is wrong with the stored address, in words (a Slack address that isn't Slack's); it still sends. */
@@ -522,6 +526,12 @@ export const ruleHistory = (id: string, limit = 50, signal?: AbortSignal) =>
 export const createRule = (body: RuleIn) => request<RuleChangeOut>("POST", "/rules", body);
 /** 409 `rule_changed` (with `currentVersion`) when another save landed since `base_version`. */
 export const saveRule = (id: string, body: RuleSaveIn) => request<RuleChangeOut>("PUT", `/rules/${enc(id)}`, body);
+export interface InstancesPageOut {
+  items: InstanceOut[];
+  total: number;
+}
+export const listTargetInstances = (id: string, offset: number, limit: number, signal?: AbortSignal) =>
+  request<InstancesPageOut>("GET", `/targets/${enc(id)}/instances?offset=${offset}&limit=${limit}`, undefined, signal);
 export const pauseRule = (id: string) => request<RuleOut>("POST", `/rules/${enc(id)}/pause`);
 export const resumeRule = (id: string) => request<RuleOut>("POST", `/rules/${enc(id)}/resume`);
 export const ruleDeleteReview = (id: string) => request<RuleDeleteReviewOut>("GET", `/rules/${enc(id)}/delete-review`);
@@ -598,8 +608,6 @@ export const alertsKeys = {
 };
 
 const REFETCH_MS = 15_000;
-// A rule's state changes within seconds of a silence or a first check: read it often enough to show that.
-const RULE_REFETCH_MS = 5_000;
 
 type Result<T> = UseQueryResult<T, AlertRequestError>;
 
@@ -609,10 +617,7 @@ export const useAlertOverview = (): Result<OverviewOut> =>
   });
 
 export const useRules = (scope?: { kind: ScopeKind; id: string }): Result<RuleOut[]> =>
-  useQuery<RuleOut[], AlertRequestError>({ queryKey: alertsKeys.rules(scope), queryFn: ({ signal }) => listRules(scope, signal), refetchInterval: RULE_REFETCH_MS, retry: false });
-
-export const useRule = (id: string): Result<RuleOut> =>
-  useQuery<RuleOut, AlertRequestError>({ queryKey: alertsKeys.rule(id), queryFn: ({ signal }) => getRule(id, signal), refetchInterval: RULE_REFETCH_MS, retry: false });
+  useQuery<RuleOut[], AlertRequestError>({ queryKey: alertsKeys.rules(scope), queryFn: ({ signal }) => listRules(scope, signal), retry: false });
 
 export const usePanelStates = (dashboardId: string): Result<Record<string, PanelAlertStateOut>> =>
   useQuery<Record<string, PanelAlertStateOut>, AlertRequestError>({

@@ -730,3 +730,23 @@ async def test_contact_settings_written_after_the_review_are_removed(env, monkey
     assert (await wait_job(http, out["job_id"]))["state"] == "succeeded"
     assert (NS, AMC_NAME) not in fake_api.objects["secrets"]
     assert (NS, AMC_NAME) not in fake_api.objects["alertmanagerconfigs.monitoring.coreos.com"]
+
+
+async def test_retry_after_release_gone_still_removes_admission_secret(env):
+    http, _, installed, fake_api, _, _ = env
+    key = (NS, "omnikrux-metrics-admission")
+    fake_api.objects["secrets"][key] = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": key[1], "namespace": NS, "uid": "u-admission"},
+        "data": {},
+    }
+    # A first run removed the metrics release and failed later: its record is gone.
+    for name in [
+        k for k in fake_api.objects["secrets"] if "sh.helm.release.v1.omnikrux-metrics" in k[1]
+    ]:
+        del fake_api.objects["secrets"][name]
+    plan = await uninstall_plan(http, installed.cluster_id)
+    job = await wait_job(http, (await apply(http, plan))["job_id"])
+    assert job["state"] == "succeeded", job
+    assert key not in fake_api.objects["secrets"]

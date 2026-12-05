@@ -37,7 +37,7 @@ from omnikrux.monitoring.dashboards.schema import (
     validate_dashboard,
 )
 from omnikrux.monitoring.dashboards.source_fill import fill_all
-from omnikrux.monitoring.dashboards.store import MAX_TITLE
+from omnikrux.monitoring.dashboards.store import MAX_TITLE, title_key
 from omnikrux.monitoring.dashboards.writes import SyncFailed, reconcile_alerts
 from omnikrux.monitoring.models import GrafanaRow, lock_first, now
 from omnikrux.monitoring.projects.api import CHOSEN_PROJECT_GONE, new_group_checked
@@ -437,7 +437,7 @@ async def _read_text(
     services: MonitoringServices, registry: ClusterRegistry, input: TextInput
 ) -> ReadResult:
     via, label = _text_label(input)
-    found, value = detect_format(parse_import_text(input.text))
+    found, value = await asyncio.to_thread(lambda: detect_format(parse_import_text(input.text)))
     if found == "omnikrux_export":
         read = read_envelope(cast(dict, value))
         fmt, fmt_label, kinds = _envelope_format(read)
@@ -602,7 +602,7 @@ def unique_title(base: str, taken: set[str]) -> str:
     characters (as `DashboardStore.unique_title` numbers them)."""
     base = base.strip()[:MAX_TITLE]
     title, n = base, 1
-    while title in taken:
+    while title_key(title) in taken:  # `taken` holds title keys: case and outer spaces don't count
         n += 1
         suffix = f" ({n})"
         title = base[: MAX_TITLE - len(suffix)].rstrip() + suffix
@@ -624,7 +624,7 @@ async def resolve_target(services: MonitoringServices, kind: OwnerKind, id: str)
 async def _owner_titles(services: MonitoringServices, target: Target | None) -> set[str]:
     if target is None or not target.id:
         return set()
-    return {s.title for s in await services.dashboards.list(target.kind, target.id)}
+    return {title_key(s.title) for s in await services.dashboards.list(target.kind, target.id)}
 
 
 async def _suggested_target(
@@ -721,17 +721,17 @@ async def preview(
         panels = alerts = 0
         shown = digest(c)
         if c.doc is not None:
-            doc, items = attach_alerts(c, c.doc, contact_points)
+            doc, items = await asyncio.to_thread(attach_alerts, c, c.doc, contact_points)
             # The digest is of the dashboard as converted (the commit checks that one); what the
             # review lists is the dashboard once its left-out sources' panels are gone.
-            shown = review_digest(c, doc, items)
+            shown = await asyncio.to_thread(review_digest, c, doc, items)
             if any(ref.key in left_out for ref in c.refs):
                 doc, items = _left_out_view(c, left_out, owner_kind, contact_points)
             skipped.extend(items)
             panels, alerts = panel_count(doc), _alert_count(doc)
         suggested = unique_title(c.title, taken) if c.title.strip() else c.title
         if c.doc is not None:
-            taken.add(suggested)
+            taken.add(title_key(suggested))
         dashboards.append(
             PreviewDashboardOut(
                 key=c.key,
@@ -952,8 +952,8 @@ async def commit(request: Request, body: ImportCommitIn) -> ImportResultOut:
         if c.doc is None:
             raise _not_importable(c.title, c.problems[0], c.key)
         # The dashboard and its alerts as the preview showed them, contact points included.
-        attached, items = attach_alerts(c, c.doc, contact_points)
-        if review_digest(c, attached, items) != d.digest:
+        attached, items = await asyncio.to_thread(attach_alerts, c, c.doc, contact_points)
+        if await asyncio.to_thread(review_digest, c, attached, items) != d.digest:
             raise TransferError(409, "changed", CHANGED.format(title=c.title), key=c.key)
     target, new_group = await _place(services, body, read)
     refs = {r.key: r for r in _all_refs([by_key[k] for k in keys])}
@@ -964,9 +964,9 @@ async def commit(request: Request, body: ImportCommitIn) -> ImportResultOut:
     for d in body.dashboards:
         p = _plan(by_key[d.key], d.title, target, choices, contact_points)
         title = p.doc["title"]
-        if title in taken:
+        if title_key(title) in taken:
             raise TransferError(409, "name_taken", str(NameTaken("dashboard", title)), key=d.key)
-        taken.add(title)
+        taken.add(title_key(title))
         planned.append(p)
     if target.kind == "project":
         planned = await _filled(services, target, sources, planned)

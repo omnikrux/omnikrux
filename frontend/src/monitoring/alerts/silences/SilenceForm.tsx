@@ -277,6 +277,7 @@ export function SilenceForm({ prefill, onDone, leaveRef, tabId, problems = [] }:
 
       <div aria-live="polite" className={s.preview}>
         {previewOn && preview.data && matchers.trim() === debounced && !previewProblem && <p>{previewWords(preview.data)}</p>}
+        {previewOn && matchers.trim() === debounced && preview.isError && !previewProblem && <p data-tone="warn">{failure(preview.error, "try again")}</p>}
       </div>
 
       {formError && <p className={s.formError} role="alert">{formError}</p>}

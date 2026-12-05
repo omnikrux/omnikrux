@@ -424,6 +424,32 @@ describe("Grafana dashboard checklist", () => {
     expect(document.activeElement).toBe(within(group).getAllByRole("checkbox")[0]);
   });
 
+  it("a changed loadKey aborts the previous load, and so does unmounting", async () => {
+    const signals: AbortSignal[] = [];
+    const load = vi.fn((signal: AbortSignal) => { signals.push(signal); return new Promise<GrafanaDashboardsOut>(() => {}); });
+    function Keyed({ k }: { k: string }) {
+      const [selected, setSelected] = useState<Set<string>>(new Set());
+      return <GrafanaDashboardList load={load} loadKey={k} selected={selected} onChange={setSelected} name="Main" />;
+    }
+    const view = render(<Keyed k="a" />);
+    view.rerender(<Keyed k="b" />);
+    expect(signals.map((s) => s.aborted)).toEqual([true, false]);
+    view.unmount();
+    expect(signals[1].aborted).toBe(true);
+  });
+
+  it("toggling one box checks it and leaves the other rows alone", async () => {
+    const user = userEvent.setup();
+    render(<Checklist load={async () => boards(5)} />);
+    const group = await screen.findByRole("group", { name: "Dashboards in Main" });
+    const labels = within(group).getAllByRole("checkbox").map((c) => c.closest("label")!);
+    const same = labels.map((l) => l.querySelector("span"));
+    await user.click(within(group).getAllByRole("checkbox")[1]);
+    // The other rows kept their elements (a memoised row is not rebuilt).
+    expect(within(group).getAllByRole("checkbox").map((c) => c.closest("label")!.querySelector("span"))).toEqual(same);
+    expect((within(group).getAllByRole("checkbox")[1] as HTMLInputElement).checked).toBe(true);
+  });
+
   it("a new loadKey keeps the keyboard in the list while it reloads", async () => {
     let answer: (out: GrafanaDashboardsOut) => void = () => {};
     const load = vi.fn<() => Promise<GrafanaDashboardsOut>>()

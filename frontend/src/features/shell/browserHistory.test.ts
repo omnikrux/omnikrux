@@ -201,7 +201,7 @@ it("an open dashboard's address carries its range, refresh and variables: openin
  expect(location.hash).toBe(`#/monitoring/${result.current.ws.monitoring.active}`);
 });
 
-it("a dashboard link opens one tab, applies its values over the tab's and ignores bad ones", () => {
+it("a dashboard link opens one tab, replaces an open tab's view with the link's and ignores bad values", () => {
  history.replaceState(null,"","#/monitoring");
  const {result}=renderHook(()=>{const {ws,dispatch}=useWorkspace(null);const h=useWorkspaceNav(ws,dispatch);return {ws,h};});
  act(()=>{ history.replaceState(null,"","#/monitoring/dashboard/d1?from=now-6h&to=now&refresh=30s&var-env=prod");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
@@ -209,9 +209,14 @@ it("a dashboard link opens one tab, applies its values over the tab's and ignore
  const open=()=>result.current.ws.monitoring.tabs.find(t=>t.id===result.current.ws.monitoring.active)!;
  expect(open().view).toEqual({page:"dashboard",id:"d1",time:{from:"now-6h",to:"now"},refresh:"30s",vars:{env:["prod"]}});
  expect(location.hash).toBe("#/monitoring/dashboard/d1?from=now-6h&to=now&refresh=30s&var-env=prod");
- // The same dashboard again, with a bad range and another variable: the tab is reused, the bad range ignored, the address corrected.
+ // The same dashboard again, with a bad range and another variable: the tab is reused and shows the link's view only.
  act(()=>{ history.replaceState(null,"","#/monitoring/dashboard/d1?from=garbage&to=now&var-zone=a");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
  expect(dashboardTabs(result.current.ws)).toHaveLength(1);
- expect(open().view).toEqual({page:"dashboard",id:"d1",time:{from:"now-6h",to:"now"},refresh:"30s",vars:{env:["prod"],zone:["a"]}});
- expect(location.hash).toBe("#/monitoring/dashboard/d1?from=now-6h&to=now&refresh=30s&var-env=prod&var-zone=a");
+ expect(open().view).toEqual({page:"dashboard",id:"d1",vars:{zone:["a"]}});
+ expect(location.hash).toBe("#/monitoring/dashboard/d1?var-zone=a");
+ // A link without parameters resets the tab to the saved dashboard.
+ act(()=>{ history.replaceState(null,"","#/monitoring/dashboard/d1");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ expect(dashboardTabs(result.current.ws)).toHaveLength(1);
+ expect(open().view).toEqual({page:"dashboard",id:"d1"});
+ expect(location.hash).toBe("#/monitoring/dashboard/d1");
 });

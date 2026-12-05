@@ -54,6 +54,20 @@ const posted = (api: ReturnType<typeof open>["api"]) => api.requests.filter((r) 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 describe("silences", () => {
+  it("a preview that fails says so instead of showing nothing", async () => {
+    const user = userEvent.setup();
+    const { api } = open({}, "r1");
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("PodCrashLooping"));
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.endsWith("/silences/preview")
+      ? Promise.resolve(json({ detail: { code: "unreachable", message: "The server is restarting." } }, 503)) : real(url, init)));
+    await user.click(screen.getByRole("option", { name: /^PodCrashLooping/ }));
+    await user.keyboard("s");
+    await screen.findByLabelText("Matchers");
+    expect(await screen.findByText(/The server is restarting/)).toBeTruthy();
+    expect(posted(api)).toHaveLength(0);
+  });
+
   it("silence from a firing rule is prefilled for OmniKrux", async () => {
     const user = userEvent.setup();
     const { api, app } = open({}, "r1");

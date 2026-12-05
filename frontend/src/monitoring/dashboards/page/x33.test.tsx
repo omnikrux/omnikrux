@@ -41,7 +41,31 @@ describe("Dashboard address (X33)", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockRejectedValue(new Error("no")) }, configurable: true });
     renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
     fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
-    expect(await screen.findByText("Couldn't copy")).toBeTruthy();
+    const note = await screen.findByText(/Couldn't copy. Copy the address from the address bar/);
+    // The result is announced in a status region beside the button, not inside its name.
+    expect(note.getAttribute("role")).toBe("status");
+    expect(screen.getByRole("button", { name: "Copy link" }).contains(note)).toBe(false);
+  });
+
+  it("Copy link falls back to the browser's copy command when there is no clipboard API", async () => {
+    shop();
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const exec = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, "execCommand", { value: exec, configurable: true });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
+    expect(exec).toHaveBeenCalledWith("copy");
+    expect((await screen.findByText("Link copied")).getAttribute("role")).toBe("status");
+    exec.mockReturnValue(false);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    expect(await screen.findByText(/Couldn't copy./)).toBeTruthy();
+  });
+
+  it("unknown variables whose names contain commas are removed", async () => {
+    shop();
+    const { current } = renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1", vars: { namespace: ["web"], "a,b": ["1"], a: ["2"], b: ["3"] } }) });
+    await screen.findByRole("button", { name: "Namespace: web" });
+    await waitFor(() => expect(Object.keys((current().tabs[0].view as { vars: object }).vars)).toEqual(["namespace"]));
   });
 
   it("a variable the dashboard doesn't have is dropped from the view", async () => {

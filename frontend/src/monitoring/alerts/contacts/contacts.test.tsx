@@ -49,6 +49,13 @@ describe("contact points", () => {
     expect(rows[2].textContent).toContain("PagerDuty");
   });
 
+  it("a webhook's row shows where it sends with the token part masked, never the token", async () => {
+    open({ contactPoints: [point({ address_hint: "hooks.example.test/services/•••" })] });
+    const row = (await screen.findAllByRole("listitem"))[0];
+    expect(row.textContent).toContain("hooks.example.test/services/•••");
+    expect(row.textContent).not.toContain("XXSECRETXX");
+  });
+
   it("an empty list invites adding one", async () => {
     open();
     expect(await screen.findByText("No contact points yet. Add one to be told when an alert fires.")).toBeTruthy();

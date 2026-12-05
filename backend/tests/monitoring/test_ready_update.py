@@ -815,3 +815,23 @@ async def test_opening_an_ordinary_dashboard_reads_no_version_list(
     monkeypatch.setattr(DashboardStore, "versions", counting)
     assert (await http.get(url(made["id"]))).json()["ready_copy_of"] is None
     assert calls == []
+
+
+async def test_invalid_merge_reports_reason(
+    monitoring_app, kube_cluster, fake_prometheus, monkeypatch
+):
+    from omnikrux.monitoring.dashboards import ready_update as module
+    from omnikrux.monitoring.dashboards.schema import DashboardInvalid, Problem
+
+    http, app = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    made = await copy_ready(http, pid, "cluster")
+    await stale(app, made["id"])
+
+    def refuse(*args, **kwargs):
+        raise DashboardInvalid((Problem("panels[0].id", "clashes"),))
+
+    monkeypatch.setattr(module, "validate_dashboard", refuse)
+    update = await ready_update(http, made["id"])
+    assert update["blocked"] == "Update blocked: panels[0].id: clashes"
+    assert update["document"] == made["spec"] and update["panels"] == {}

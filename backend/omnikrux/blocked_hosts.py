@@ -8,7 +8,14 @@ import ipaddress
 REFUSED = "OmniKrux doesn't connect to link-local or cloud metadata addresses."
 _BLOCKED = tuple(
     ipaddress.ip_network(net)
-    for net in ("169.254.0.0/16", "fe80::/10", "fd00:ec2::254/128", "100.100.100.200/32")
+    for net in (
+        "169.254.0.0/16",
+        "fe80::/10",
+        "fd00:ec2::254/128",
+        "100.100.100.200/32",
+        "64:ff9b::a9fe:a9fe/128",
+        "::a9fe:0/112",
+    )
 )
 
 

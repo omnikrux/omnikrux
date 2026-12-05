@@ -36,9 +36,11 @@ export function rememberLater(dashboardId: string, digest: string): void {
   }
 }
 
-export function ReadyUpdateNote({ title, applied, refused, onUpdate, onLater, noteRef, updateRef }: {
+export function ReadyUpdateNote({ title, blocked, applied, refused, onUpdate, onLater, noteRef, updateRef }: {
   /** The ready-made view's title. */
   title: string;
+  /** Why the update can't be taken: said in place of the offer, with no buttons. */
+  blocked?: string | null;
   /** The update is in the draft: the note says what to do next, with no buttons. */
   applied: boolean;
   /** Why the last Update did nothing (the JSON, or changes not saved yet); null otherwise. */
@@ -51,10 +53,10 @@ export function ReadyUpdateNote({ title, applied, refused, onUpdate, onLater, no
   return (
     <div ref={noteRef} role="status" tabIndex={-1} className={s.readyUpdate} data-applied={applied || undefined}>
       <div className={s.readyUpdateText}>
-        <p className={s.readyUpdateLine}>{applied ? appliedWords(title) : offerWords(title)}</p>
+        <p className={s.readyUpdateLine}>{blocked ?? (applied ? appliedWords(title) : offerWords(title))}</p>
         {!applied && refused && <p className={s.readyUpdateRefused}>{refused}</p>}
       </div>
-      {!applied && (
+      {!applied && !blocked && (
         <div className={s.readyUpdateActions}>
           <button ref={updateRef} type="button" className={s.readyUpdateGo} onClick={onUpdate}>Update to the newer version</button>
           <button type="button" className={s.readyUpdateLater} onClick={onLater}>Not now</button>

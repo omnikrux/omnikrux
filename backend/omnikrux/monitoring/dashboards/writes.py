@@ -419,6 +419,12 @@ async def save_audited(
         stamp["origin"] = origin
     if copied_from is not None:
         stamp["copied_from"] = copied_from
+
+    async def recheck(_session: AsyncSession) -> None:
+        # Under the write lock a link or contact point removal can no longer slip in between.
+        fresh = await owner_of(services, current.owner_kind, current.owner_id)
+        await check_notify(services, check_document(spec, fresh))
+
     try:
         saved = await save_document(
             request,
@@ -426,6 +432,7 @@ async def save_audited(
             owner.name,
             doc,
             extra=extra,
+            also=recheck,
             along=along,
             base_version=base_version,
             details=details,

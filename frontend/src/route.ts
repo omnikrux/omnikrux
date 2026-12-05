@@ -25,16 +25,23 @@ function readTime(t: string): boolean {
   const ms = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/.test(t) ? Date.parse(t) : NaN;
   return !Number.isNaN(ms) && new Date(ms).toISOString().startsWith(t.slice(0, 19));
 }
+const UNIT_MS: Record<string, number> = { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5, M: 2592e6, y: 31536e6 };
+/** A time end in ms, for ordering only (a month is 30 days, a year 365: close enough to tell forwards from backwards). */
+function endMs(t: string): number {
+  const rel = /^now(?:-([0-9]+)([smhdwMy]))?$/.exec(t);
+  return rel ? Date.now() - (rel[1] ? Number(rel[1]) * UNIT_MS[rel[2]] : 0) : Date.parse(t);
+}
 /** `#/monitoring/dashboard/<id>?from&to&refresh&var-<name>`; a part that does not read is left out (the saved one stands). */
 function dashboardLink(id: string, query: string): DashboardLink {
   const q = new URLSearchParams(query);
   const link: DashboardLink = { id };
   const from = q.get("from"), to = q.get("to");
-  if (from !== null && to !== null && readTime(from) && readTime(to)) link.time = { from, to };
+  if (from !== null && to !== null && readTime(from) && readTime(to) && endMs(from) < endMs(to)) link.time = { from, to };
   const refresh = q.get("refresh");
   if (refresh === "off") link.refresh = null;
   else if (refresh !== null && REFRESHES.includes(refresh)) link.refresh = refresh;
   for (const name of new Set([...q.keys()].filter((k) => k.startsWith("var-") && k.length > 4))) {
+    if (name === "var-__proto__") continue; // would set the prototype of the vars, not a variable
     const values = q.getAll(name);
     (link.vars ??= {})[name.slice(4)] = values.includes(ALL) ? "all" : values.filter((v) => v !== "");
   }

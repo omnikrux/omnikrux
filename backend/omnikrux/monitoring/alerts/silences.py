@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -140,12 +141,16 @@ def _scan(text: str) -> tuple[bool, int]:
     while i < n:
         q = _quantifier(text, i) if i else None
         if q is not None:
-            many, endless, i = q
+            at, (many, endless, i) = i, q
             unbounded += endless
             if many and closed is not None and (closed[0] or closed[1]):
                 return True, unbounded
             if many:
                 stack[-1][0] = True
+            elif (
+                text[at] == "?"
+            ):  # `?`: the group may match in more than one way, so a count on it backtracks
+                stack[-1][1] = True
             if i < n and text[i] in "?+":  # lazy or possessive
                 i += 1
             closed = None
@@ -298,15 +303,25 @@ async def delete_silences(session: AsyncSession, ids: Sequence[str]) -> None:
         await session.execute(delete(SilenceRow).where(SilenceRow.id.in_(list(ids))))
 
 
+CACHE_SECONDS = 1.0
+
+
 class SilenceStore:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]) -> None:
         self._sessionmaker = sessionmaker
+        self._cached: tuple[float, list[Silence]] | None = None
 
     async def _all(self) -> list[Silence]:
+        """Every silence; one read serves the checks of the next second (one per check would
+        read the table hundreds of times a minute). Our own writes clear it."""
+        if self._cached is not None and time.monotonic() - self._cached[0] < CACHE_SECONDS:
+            return list(self._cached[1])
         async with self._sessionmaker() as session:
             rows = await session.scalars(select(SilenceRow))
             records = [_record(row) for row in rows]
-        return sorted(records, key=lambda s: (s.starts_at, s.created_at, s.id))
+        records.sort(key=lambda s: (s.starts_at, s.created_at, s.id))
+        self._cached = (time.monotonic(), records)
+        return list(records)
 
     async def list(self, *, include_expired_since: datetime | None = None) -> list[Silence]:
         """The silences that haven't ended (active or still to start), by start; with
@@ -354,15 +369,19 @@ class SilenceStore:
             created_at=now(),
             expired_at=None,
         )
+        self._cached = None
         async with self._sessionmaker.begin() as session:
             session.add(row)
             await session.flush()
-            return _record(row)
+            record = _record(row)
+        self._cached = None
+        return record
 
     async def remove_ended(self, id: str, at: datetime) -> Silence:
         """Delete a silence that has ended by `at` (it no longer mutes anything). UnknownSilence;
         SilenceStillActive (nothing changed) for one that is active or still to start."""
         moment = _aware(at)
+        self._cached = None
         async with self._sessionmaker.begin() as session:
             await lock_first(session)
             row = await session.get(SilenceRow, id)
@@ -378,6 +397,7 @@ class SilenceStore:
         """End the silence at `at` (one not started yet ends before it starts). A silence that
         has already ended stays as it is. UnknownSilence."""
         moment = _aware(at)
+        self._cached = None
         async with self._sessionmaker.begin() as session:
             await lock_first(session)
             row = await session.get(SilenceRow, id)
@@ -386,7 +406,9 @@ class SilenceStore:
             if _record(row).ended_at > moment:
                 row.expired_at = moment
             await session.flush()
-            return _record(row)
+            record = _record(row)
+        self._cached = None
+        return record
 
 
 # -- a new silence, as the routes take it ------------------------------------------------------

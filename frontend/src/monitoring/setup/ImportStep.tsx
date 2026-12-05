@@ -107,7 +107,7 @@ export function ImportStep({ heading, clusterName, tool, imp, connectionRev, def
   const enterAgain = imp.secretsDropped === true;
 
   const connection = imp.connection;
-  const load = useCallback(() => newGrafanaDashboards(connection).catch((err: unknown) => {
+  const load = useCallback((signal: AbortSignal) => newGrafanaDashboards(connection, signal).catch((err: unknown) => {
     if (isSignIn(err) && connection.reach === "cluster") setSignIn({ rev: connectionRev, message: err.message });
     throw err;
   }), [connection, connectionRev]);

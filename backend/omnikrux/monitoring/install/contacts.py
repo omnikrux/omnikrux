@@ -729,8 +729,13 @@ class ContactSyncAction:
             if mode == "delete":
                 await self._remove(ctx.api, namespace, state)
             else:
+                before = await read_object(ctx.api, secret_path(namespace))
                 await self._write_secret(ctx.api, namespace, desired, state)
-                await self._write_amc(ctx.api, namespace, state)
+                try:
+                    await self._write_amc(ctx.api, namespace, state)
+                except BaseException:
+                    await finish_even_if_cancelled(self._undo_secret(ctx.api, namespace, before))
+                    raise
         except BaseException as exc:
             if isinstance(exc, Exception):
                 words = _apply_words(exc, action, target)
@@ -745,6 +750,23 @@ class ContactSyncAction:
             at=now(),
         )
         return Applied(messages.CONTACTS_UPDATED.format(namespace=namespace))
+
+    async def _undo_secret(self, api: ApiClient, namespace: str, before: dict | None) -> None:
+        """Put the Secret back as it was (or remove the one just created) after the
+        AlertmanagerConfig write failed, so the two never disagree."""
+        try:
+            if before is None:
+                await _delete(api, secret_path(namespace), None)
+                return
+            now_live = await read_object(api, secret_path(namespace))
+            body = {k: v for k, v in before.items() if k != "status"}
+            body["metadata"] = {
+                k: v for k, v in before["metadata"].items() if k in ("name", "namespace", "labels")
+            }
+            body["metadata"]["resourceVersion"] = _meta(now_live).get("resourceVersion")
+            await call_json(api, "PUT", secret_path(namespace), timeout=REQUEST_TIMEOUT, body=body)
+        except Exception as err:  # noqa: BLE001 (the apply's own failure is what is answered)
+            log.warning("Restoring the contact points Secret failed (%s)", type(err).__name__)
 
     async def _failed(self, record: InstallRecord, words: str) -> None:
         try:

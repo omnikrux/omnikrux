@@ -177,6 +177,7 @@ class ReadyUpdateOut(BaseModel):
     digest: str
     document: dict
     panels: dict[str, str]
+    blocked: str | None = None  # set: the newer view can't be merged; `document` is the copy
 
 
 class VersionOut(BaseModel):
@@ -647,6 +648,7 @@ async def get_ready_update(id: str, request: Request) -> ReadyUpdateOut | None:
         digest=found.digest,
         document=found.document,
         panels=found.panels,
+        blocked=found.blocked,
     )
 
 

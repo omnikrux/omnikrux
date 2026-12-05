@@ -398,6 +398,15 @@
   white-space: nowrap;
 }
 
+.copyNote {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.copyNote[data-tone="warn"] {
+  color: var(--bad);
+}
+
 .edit:hover,
 .iconButton:hover,
 .iconButton[aria-expanded="true"] {

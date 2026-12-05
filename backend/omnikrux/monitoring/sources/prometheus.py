@@ -28,6 +28,7 @@ from omnikrux.monitoring.sources.connector import (
     gather_all,
     json_object,
     number_text,
+    off_loop,
     probe_failure,
 )
 from omnikrux.monitoring.sources.prometheus_operator import (
@@ -41,6 +42,7 @@ from omnikrux.monitoring.sources.types import SourceConfig
 
 PROBE_SECONDS = 10.0
 QUERY_SECONDS = 30.0
+LONG_QUERY = 2000  # characters; longer goes in a POST body, not the URL
 # What Prometheus (2.54 and later) adds when `limit` cut the answer: our own words say it instead.
 LIMIT_WARNING = "results truncated due to limit"
 # Prometheus's default lookback (`--query.lookback-delta`): a range query with a longer step looks
@@ -103,14 +105,18 @@ class PrometheusConnector:
                 # longer than the default 5 minutes, a gauge would show only what was written in
                 # the last 5 minutes of each step (on a year's range, 5 minutes a day).
                 params.append(("lookback_delta", number_text(q.step)))
-        got = await t.request("GET", path, params=params, timeout=QUERY_SECONDS)
-        body = checked_json(got, name, WHAT)
+        if len(q.query) > LONG_QUERY:  # a long expression in the URL may be refused by a proxy
+            got = await t.request("POST", path, form=params, timeout=QUERY_SECONDS)
+        else:
+            got = await t.request("GET", path, params=params, timeout=QUERY_SECONDS)
+        size = len(got.body)
+        body = await off_loop(size, checked_json, got, name, WHAT)
         data = body.get("data")
         if body.get("status") != "success" or not isinstance(data, dict):
             raise QueryRejected("tool_error", NOT_LIKE.format(name=name, what=WHAT), 502)
         warnings = [str(w) for w in body.get("warnings") or [] if str(w) != LIMIT_WARNING]
         try:
-            return series_result(data, warnings)
+            return await off_loop(size, series_result, data, warnings)
         except ValueError:
             raise QueryRejected("tool_error", NOT_LIKE.format(name=name, what=WHAT), 502) from None
 

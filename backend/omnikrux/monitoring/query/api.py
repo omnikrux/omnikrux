@@ -114,6 +114,11 @@ MAX_BATCH = 64
 BATCH_NOT_AN_OBJECT = 'Send the batch as a JSON object with a "queries" list.'
 BATCH_LIST = 'Put the queries in a "queries" list.'
 BATCH_SIZE = "Send 1 to 64 queries in one batch."
+BATCH_POINT_BUDGET = 200_000  # points and log lines all of one batch's answers may hold together
+BATCH_TOO_BIG = (
+    "This batch returned more data than one request carries. Use a larger step, a shorter "
+    "time range or fewer panels."
+)
 BATCH_PROJECT = "Pick the project this query belongs to."
 BATCH_FAILED = "Something went wrong running this query. Try again."
 
@@ -255,13 +260,25 @@ async def batch_route(request: Request) -> BatchOut:
         raise query_error(422, "bad_request", BATCH_SIZE)
     services = request.app.state.monitoring
     lookups = Lookups(services)
+    spent = 0  # points kept so far, counted when an item finishes
 
     async def one(item: object) -> BatchItemOut:
+        nonlocal spent
         try:
             q = query_request(item)
             if q.project_id is None:  # a batch never reads a source unfiltered
                 raise QueryError(422, "bad_request", BATCH_PROJECT)
-            return BatchItemOut(ok=True, response=await run_query(services, q, lookups))
+            if spent >= BATCH_POINT_BUDGET:
+                raise QueryError(502, "too_large", BATCH_TOO_BIG)
+            response = await run_query(services, q, lookups)
+            size = sum(len(s.points) for s in response.series) + sum(
+                len(s.entries) for s in response.streams
+            )
+            if spent + size > BATCH_POINT_BUDGET:
+                spent = BATCH_POINT_BUDGET
+                raise QueryError(502, "too_large", BATCH_TOO_BIG)
+            spent += size
+            return BatchItemOut(ok=True, response=response)
         except QueryError as exc:
             return _failed(exc)
         except Exception:

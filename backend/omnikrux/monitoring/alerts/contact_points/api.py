@@ -98,6 +98,8 @@ class ContactPointOut(BaseModel):
     updated_at: datetime
     # What is wrong with the stored address, in words (a Slack address that isn't Slack's).
     problem: str | None = None
+    # A webhook's host and first path segment, the rest hidden; None for the other types.
+    address_hint: str | None = None
 
 
 class ContactPointChangedOut(ContactPointOut):
@@ -192,6 +194,7 @@ def _out(cp: ContactPoint, used_by: list[RuleRef]) -> ContactPointOut:
         created_at=cp.created_at,
         updated_at=cp.updated_at,
         problem=stored_problem(cp),
+        address_hint=cp.settings.get("url_hint") if cp.type == "webhook" else None,  # type: ignore[arg-type]
     )
 
 

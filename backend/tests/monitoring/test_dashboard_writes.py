@@ -312,3 +312,31 @@ async def test_every_save_path_audits_the_same_base_details(monitoring_app, link
         "previous_version": 1,
         "panels": 2,
     }
+
+
+async def test_save_rechecks_source_under_lock(monitoring_app, linked_project, monkeypatch):
+    import dataclasses
+
+    from omnikrux.monitoring.dashboards import writes
+
+    _http, app = monitoring_app
+    request = request_for(app)
+    made, _ = await create_dashboard_audited(
+        request, owner_kind="project", owner_id=linked_project.project_id, spec=board()
+    )
+    spec = board()
+    spec["panels"][0]["queries"][0]["source"]["id"] = linked_project.source_id
+
+    real, calls = writes.owner_of, []
+
+    async def owner_then_unlinked(services, kind, id):
+        owner = await real(services, kind, id)
+        calls.append(1)
+        # the first read (before the lock) sees the link, the one under the lock does not
+        return owner if len(calls) == 1 else dataclasses.replace(owner, linked=frozenset())
+
+    monkeypatch.setattr(writes, "owner_of", owner_then_unlinked)
+    with pytest.raises(HTTPException) as refused:
+        await save_dashboard_audited(request, made.id, base_version=1, spec=spec)
+    assert refused.value.detail["code"] == "invalid_dashboard"
+    assert len(calls) == 2
