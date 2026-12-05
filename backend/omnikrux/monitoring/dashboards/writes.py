@@ -270,9 +270,21 @@ async def create_dashboard_audited(
         if copied_from is not None:
             details["copied_from"] = copied_from
     record = await begin_change(request, action, "dashboard", doc["title"], details)
+
+    async def recheck(_session: AsyncSession) -> None:
+        # Under the write lock a link or contact point removal can no longer slip in between.
+        fresh = await owner_of(services, owner.kind, owner.id)
+        await check_notify(services, check_document(spec, fresh))
+
     try:
         created = await services.dashboards.create(
-            owner.kind, owner.id, doc, origin=origin, copied_from=copied_from, ready=ready
+            owner.kind,
+            owner.id,
+            doc,
+            origin=origin,
+            copied_from=copied_from,
+            ready=ready,
+            also=recheck,
         )
     except NameTaken as exc:
         await finish_change(request, record, False, str(exc))

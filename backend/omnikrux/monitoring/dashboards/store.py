@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
@@ -288,6 +288,9 @@ async def _current(session: AsyncSession, id: str):
 class DashboardStore:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]) -> None:
         self._sessionmaker = sessionmaker
+        # dashboard id -> (version, updated_at, expires, answer) of its ready-made update check;
+        # a save, restore or delete drops the entry, and the key names the version it was read at.
+        self.ready_cache: dict[str, tuple[int, datetime, float, object]] = {}
 
     # -- reading -------------------------------------------------------------------------------
 
@@ -412,11 +415,12 @@ class DashboardStore:
         copied_from: str | None = None,
         session: AsyncSession | None = None,
         ready: ReadyOrigin | None = None,
+        also: Callable[[AsyncSession], Awaitable[None]] | None = None,
     ) -> DashboardRecord:
         """A new dashboard at version 1, titled after the document. UnknownProject or
         UnknownGroup (the owner), NameTaken. With `session`, the dashboard is part of the
         caller's transaction and commits with it. `ready`: it is a copy of that ready-made view,
-        remembered with it."""
+        remembered with it. `also` runs first, under the write lock, and may refuse."""
         title = spec["title"]
         text = _spec_text(spec)
         moment = now()
@@ -433,6 +437,8 @@ class DashboardStore:
         async with writing(self._sessionmaker, session) as s:
             # The owner can't be deleted between this check and the commit.
             await lock_first(s)
+            if also is not None:
+                await also(s)
             await _owner_exists(s, owner_kind, owner_id)
             await _title_free(s, owner_kind, owner_id, title)
             s.add(row)
@@ -461,6 +467,7 @@ class DashboardStore:
         """Remember `origin` for the dashboard inside the caller's transaction: a new row is
         copied at `origin.copied_at` (else `at`, else now); an existing one keeps its project, key
         and copy time, and takes the digest and panels, updated at `at` (else now)."""
+        self.ready_cache.pop(dashboard_id, None)
         moment = at or now()
         text = json.dumps(origin.panels, sort_keys=True, separators=(",", ":"))
         row = await session.get(DashboardReadyOriginRow, dashboard_id)
@@ -495,6 +502,7 @@ class DashboardStore:
     ) -> DashboardRecord:
         """Write `spec` as the version after `base_version`, inside the caller's (locked)
         transaction. UnknownDashboard, VersionConflict, NameTaken."""
+        self.ready_cache.pop(id, None)
         owner_kind, owner_id, current, created_at = await _current(session, id)
         if current != base_version:
             raise VersionConflict(current)
@@ -647,6 +655,7 @@ class DashboardStore:
     async def delete(self, id: str, version: int) -> None:
         """Delete the dashboard, all its versions and its origins when it is still at `version`.
         UnknownDashboard, VersionConflict (nothing changed)."""
+        self.ready_cache.pop(id, None)
         async with self._sessionmaker.begin() as session:
             removed = await session.scalar(
                 delete(DashboardRow)

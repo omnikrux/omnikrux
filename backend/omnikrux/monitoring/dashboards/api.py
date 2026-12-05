@@ -639,7 +639,19 @@ async def get_ready_update(id: str, request: Request) -> ReadyUpdateOut | None:
     view couldn't be checked. 404 `not_found` for a dashboard that doesn't exist (or a view)."""
     services = _services(request)
     record = await dashboard_record(services, id)
-    found = await ready_update_for(services, record)
+    cache = services.dashboards.ready_cache
+    hit = cache.get(id)
+    if (
+        hit is not None
+        and hit[:2] == (record.version, record.updated_at)
+        and hit[2] > time.monotonic()
+    ):
+        found = hit[3]
+    else:
+        found = await ready_update_for(services, record)
+        # shortcut: the view reads live sources, so an answer is kept 30 s, not until they change;
+        # a save of the copy drops it at once.
+        cache[id] = (record.version, record.updated_at, time.monotonic() + 30, found)
     if found is None:
         return None
     return ReadyUpdateOut(
