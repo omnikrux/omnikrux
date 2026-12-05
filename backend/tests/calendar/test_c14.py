@@ -86,3 +86,21 @@ async def test_a_blank_checklist_step_is_refused(cal):
     }
     made = await cal.client.post(f"{API}/checklists", json=body)
     assert made.status_code == 422 and made.json()["detail"]["code"] == "blank_step"
+
+
+async def test_a_cut_rota_list_says_so(cal, monkeypatch):
+    from omnikrux.calendar import oncall
+
+    monkeypatch.setattr(oncall, "LIST_MAX", 1)
+    dan = (await cal.client.post(f"{API}/people", json={"name": "Dan"})).json()["id"]
+    for day in (8, 9):
+        shift = {
+            "person_ids": [dan],
+            "starts_at": f"2026-12-{day:02d}T09:00:00Z",
+            "ends_at": f"2026-12-{day:02d}T17:00:00Z",
+        }
+        assert (await cal.client.post(f"{API}/oncall", json=shift)).status_code == 200
+    cut = await cal.client.get(f"{API}/oncall?from=2026-12-01&to=2026-12-31")
+    assert len(cut.json()) == 1 and cut.headers.get("x-truncated") == "1"
+    whole = await cal.client.get(f"{API}/oncall?from=2026-12-09&to=2026-12-31")
+    assert "x-truncated" not in whole.headers
