@@ -63,7 +63,8 @@ services:
     # 8 s for open streams to end, then up to 30 s of cleanup (node shell pods).
     stop_grace_period: 40s
     ports:
-      - 127.0.0.1:30000-30019:30000-30019  # port-forwards, on this machine only
+      # port-forwards, on this machine only; the range follows OMNIKRUX_PORT_FORWARD_PORTS
+      - 127.0.0.1:${OMNIKRUX_PORT_FORWARD_PORTS:-30000-30019}:${OMNIKRUX_PORT_FORWARD_PORTS:-30000-30019}
     networks: [kubernetes]
     environment:
       OMNIKRUX_JOIN_KEY: *key-kubernetes
@@ -71,6 +72,7 @@ services:
       OMNIKRUX_APP_URL: http://kubernetes:8082
       # Inside the container, so the published range reaches it; only the hub shares its network.
       OMNIKRUX_PORT_FORWARD_BIND: 0.0.0.0
+      OMNIKRUX_PORT_FORWARD_PORTS: ${OMNIKRUX_PORT_FORWARD_PORTS:-30000-30019}
 
   monitoring:
     <<: *app

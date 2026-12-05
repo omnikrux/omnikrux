@@ -381,7 +381,7 @@ it("keeps an older successful add from undoing a later removal and accepts a new
 const forward = (cluster: Cluster): ForwardOut => ({
   id: `forward-${cluster.id}`, cluster_id: cluster.id, cluster_name: cluster.name, provider: cluster.provider,
   namespace: "demo", kind: "pod", name: `${cluster.context_name}-pod`, remote_port: 8080, local_port: 30001,
-  address: "127.0.0.1:30001", pod: null, state: "listening", message: null, connections: 0, started_at: checkedAt,
+  address: "127.0.0.1:30001", published: false, pod: null, state: "listening", message: null, connections: 0, started_at: checkedAt,
 });
 
 it.each(["watch", "Settings"] as const)("closes matching dock sockets and forwards on removal from %s", async source => {
