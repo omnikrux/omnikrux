@@ -27,6 +27,13 @@ async def imap_app(start_email, fake_hub):
         client.imap = imap
         client.mid = f"INBOX|{imap.add(raw=INVITE)}"
         client.cancel_mid = f"INBOX|{imap.add(raw=CANCEL)}"
+        forged = CANCEL.replace(b"From: Marcus <marcus@example.com>", b"From: Eve <eve@evil.test>")
+        replyto = CANCEL.replace(
+            b"From: Marcus <marcus@example.com>",
+            b"From: Eve <eve@evil.test>\r\nReply-To: Marcus <MARCUS@example.com>",
+        )
+        client.replyto_mid = f"INBOX|{imap.add(raw=replyto)}"
+        client.forged_mid = f"INBOX|{imap.add(raw=forged)}"
         yield client
 
 
@@ -114,19 +121,26 @@ async def test_cancellation_card_and_remove(imap_app, fake_hub):
     await answer(imap_app)  # accepting the request puts uid-1 into Calendar
     (invite,) = await thread_invites(imap_app, imap_app.cancel_mid)
     assert invite["calendar"] is True
+    (forged,) = await thread_invites(imap_app, imap_app.forged_mid)
+    assert (
+        forged["calendar"] is False and "sent_by_organizer" not in forged
+    )  # not from the organizer
+    (via_reply_to,) = await thread_invites(imap_app, imap_app.replyto_mid)
+    assert via_reply_to["calendar"] is False  # Reply-To proves nothing
     got, _ = await answer(
         imap_app, mid=imap_app.cancel_mid
     )  # a cancelled meeting can't be answered
     assert got.status_code == 404
     fake_hub.relay_answers["POST invites/cancel"] = (204, None)
-    gone = await imap_app.post("/api/email/invites-remove", json={"uid": "uid-1"})
+    mine = {"uid": "uid-1", "organizer": "marcus@example.com"}
+    gone = await imap_app.post("/api/email/invites-remove", json=mine)
     assert gone.json() == {"removed": True}
-    assert fake_hub.relay_calls[-1] == ("POST", "invites/cancel", {"uid": "uid-1"})
+    assert fake_hub.relay_calls[-1] == ("POST", "invites/cancel", mine)
     fake_hub.relay_answers["POST invites/cancel"] = (
         404,
         {"detail": {"code": "not_found", "message": "x"}},
     )
-    missing = await imap_app.post("/api/email/invites-remove", json={"uid": "uid-1"})
+    missing = await imap_app.post("/api/email/invites-remove", json=mine)
     assert missing.status_code == 404
 
 
@@ -137,7 +151,11 @@ async def test_answer_is_remembered_and_decline_removes_the_event(imap_app, fake
     assert invite["answer"] == "accepted"
     fake_hub.relay_answers["POST invites/cancel"] = (204, None)
     await answer(imap_app, "decline")
-    assert fake_hub.relay_calls[-1] == ("POST", "invites/cancel", {"uid": "uid-1"})
+    assert fake_hub.relay_calls[-1] == (
+        "POST",
+        "invites/cancel",
+        {"uid": "uid-1", "organizer": "marcus@example.com"},
+    )
     (invite,) = await thread_invites(imap_app, imap_app.mid)
     assert invite["answer"] == "declined"
     (cancel,) = await thread_invites(imap_app, imap_app.cancel_mid)

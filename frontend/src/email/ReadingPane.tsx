@@ -95,7 +95,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
             {m.sent_at && <span className={s.dim}> {whenText(new Date(m.sent_at))}</span>}
             <div className={s.dim}>To {m.to.join(", ") || "no one"}{m.cc.length ? `. Cc ${m.cc.join(", ")}` : ""}</div>
           </header>
-          {m.invite && <InviteCard key={`${m.message_id}:${m.invite.answer ?? ""}:${m.invite.cancelled}`} invite={m.invite} readOnly={readOnly ? why : undefined} onAnswer={(a) => api.answer(conversation.account_id, m.message_id, a).catch((e) => { onError(e.message); throw e; })} onRemove={() => api.removeFromCalendar(m.invite!.uid)} />}
+          {m.invite && <InviteCard key={`${m.message_id}:${m.invite.answer ?? ""}:${m.invite.cancelled}`} invite={m.invite} readOnly={readOnly ? why : undefined} onAnswer={(a) => api.answer(conversation.account_id, m.message_id, a).catch((e) => { onError(e.message); throw e; })} onRemove={() => api.removeFromCalendar(m.invite!.uid, m.invite!.organizer_addr)} />}
           {m.error ? <p className={s.error} role="alert">{m.error}</p> : <MessageBody message={m} imagesShown={images.has(m.message_id)} onShowImages={showImages} />}
           {m.attachments.length > 0 && (
             <ul className={s.attachments} aria-label="Attachments">

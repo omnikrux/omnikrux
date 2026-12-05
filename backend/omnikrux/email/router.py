@@ -521,7 +521,8 @@ async def thread(
         if row is not None and not invite["cancelled"]:
             invite["answer"] = row.answer  # what the user answered here beats the mail's own
         # "Remove from Calendar" only for an event Email itself put there
-        invite["calendar"] = invite["cancelled"] and invite["uid"] in added
+        by_organizer = invite.pop("sent_by_organizer", False)
+        invite["calendar"] = invite["cancelled"] and invite["uid"] in added and by_organizer
     return {"subject": subject, "messages": messages}
 
 
@@ -1209,19 +1210,30 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
         raise
     await audit.finish(request, record, True)
     in_calendar = False
-    if body.answer == "decline" and invite["uid"] in await added_uids(state, account_id):
+    # Reply-To is free for any sender to set, so only the From address may touch Calendar
+    from_organizer = organizer.lower() in {a.lower() for a in mail.addresses(message, "From")}
+    if (
+        from_organizer
+        and body.answer == "decline"
+        and invite["uid"] in await added_uids(state, account_id)
+    ):
         # declining an event Email added takes it back out of Calendar; if that fails it stays ours
         outcome, _ = await invites.calendar_call(
-            state.hub, "POST", "invites/cancel", {"uid": invite["uid"]}
+            state.hub,
+            "POST",
+            "invites/cancel",
+            {"uid": invite["uid"], "organizer": organizer},
         )
         in_calendar = outcome not in ("ok", "gone")
-    calendar = await invites.add_to_calendar(
-        state.hub,
-        account["provider"],
-        invites.calendar_bytes(message),
-        body.answer,
-        account["address"],
-    )
+    calendar = None
+    if from_organizer:
+        calendar = await invites.add_to_calendar(
+            state.hub,
+            account["provider"],
+            invites.calendar_bytes(message),
+            body.answer,
+            account["address"],
+        )
     if body.answer != "decline":
         in_calendar = (
             account["provider"] == "imap" and bool(calendar) and calendar["state"] == "added"
@@ -1261,13 +1273,17 @@ async def added_uids(state, account_id: str) -> set[str]:
 
 class RemoveIn(BaseModel):
     uid: str = Field(min_length=1, max_length=1000)
+    organizer: str = Field(min_length=1, max_length=1000)
 
 
 @router.post("/invites-remove")
 async def remove_from_calendar(body: RemoveIn, request: Request) -> dict:
     """The user pressed "Remove from Calendar" on a cancellation: Calendar deletes its copy."""
     outcome, _ = await invites.calendar_call(
-        request.app.state.hub, "POST", "invites/cancel", {"uid": body.uid}
+        request.app.state.hub,
+        "POST",
+        "invites/cancel",
+        {"uid": body.uid, "organizer": body.organizer},
     )
     if outcome in ("ok", "gone"):
         async with request.app.state.sessionmaker() as session, session.begin():
@@ -1280,6 +1296,7 @@ async def remove_from_calendar(body: RemoveIn, request: Request) -> dict:
         return {"removed": True}
     words = {
         "gone": (404, "not_found", "That event is not in the calendar."),
+        "conflict": (409, "invite_conflict", "That event belongs to someone else, so it was kept."),
         "choose": (409, "no_invite_calendar", "No calendar is chosen for email invites."),
         "down": (503, "calendar_down", "Calendar did not answer. Try again in a moment."),
     }
