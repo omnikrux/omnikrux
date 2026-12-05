@@ -116,7 +116,7 @@ def _zone(name: str | None) -> tzinfo | None:
 def _zone_for_day(name: str | None) -> tzinfo | None:
     """The zone the day of a split or cut is counted in: None for a series without one (UTC);
     a name Calendar can't read is refused, a wrong day would delete or keep the wrong events."""
-    if name and (zone := _zone(name)) is None:
+    if name and _zone(name) is None:
         raise ProviderError("series_move", SERIES_MOVE)
     return _zone(name)
 

@@ -542,7 +542,7 @@ class Scheduler:
             else:
                 detail = exc.detail if isinstance(exc.detail, dict) else {}
                 r.state, r.message = "failed", str(detail.get("message") or "The hub refused it.")
-        except Exception:  # noqa: BLE001 - a garbled answer: the notice may have gone out
+        except Exception:
             log.exception("Reminder %s: the hub's answer could not be read", r.id)
             r.state, r.message = "failed", STOPPED
         else:

@@ -24,9 +24,13 @@ def rule(text: str):
 
 
 def event(**more) -> EventIn:
-    base = dict(
-        title="t", start=START, end=START + timedelta(hours=1), all_day=False, repeat="daily"
-    )
+    base = {
+        "title": "t",
+        "start": START,
+        "end": START + timedelta(hours=1),
+        "all_day": False,
+        "repeat": "daily",
+    }
     return EventIn(**{**base, **more})
 
 

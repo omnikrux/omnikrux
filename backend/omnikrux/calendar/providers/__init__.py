@@ -332,9 +332,13 @@ def rule_never_matches(rule, start: datetime | date) -> bool:
     longest = {2: 29, 4: 30, 6: 30, 9: 30, 11: 30}
     days = [int(d) for d in rule.get("BYMONTHDAY") or []]
     months = [int(m) for m in rule.get("BYMONTH") or []]
-    if days and months and all(d > longest.get(m, 31) for m in months for d in days if d > 0):
-        if all(d > 0 for d in days):
-            return True
+    if (
+        days
+        and months
+        and all(d > 0 for d in days)
+        and all(d > longest.get(m, 31) for m in months for d in days)
+    ):
+        return True
     freq = str((rule.get("FREQ") or [""])[0]).upper()
     fine = freq in ("SECONDLY", "MINUTELY", "HOURLY")
     if fine and any(rule.get(n) for n in ("BYMONTH", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO")):

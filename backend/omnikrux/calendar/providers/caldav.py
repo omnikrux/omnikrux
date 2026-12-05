@@ -42,9 +42,9 @@ from dateutil.rrule import rrulestr
 
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
+    CERTAIN,
     DEFAULT_COLOUR,
     PROVIDER_SECONDS,
-    CERTAIN,
     SPLIT_FAILED,
     SPLIT_HALF,
     SPLIT_UNSURE,
