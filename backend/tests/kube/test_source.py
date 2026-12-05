@@ -347,3 +347,10 @@ async def test_a_large_page_is_parsed_off_the_event_loop(monkeypatch):
     _, src = source(FakeResponse({"metadata": {"resourceVersion": "10"}, "items": big}))
     items, _ = await src.list()
     assert len(items) == 12000 and parsed == [json.loads]
+
+
+def test_a_slow_cluster_gets_the_long_connect_time_for_lists_and_the_short_one_for_the_probe():
+    from omnikrux.kube import source
+
+    assert source.LIST_REQUEST_TIMEOUT[0] == 30
+    assert source.PROBE_REQUEST_TIMEOUT[0] == 8

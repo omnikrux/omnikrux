@@ -251,3 +251,18 @@ async def test_a_large_api_answer_is_parsed_off_the_event_loop(api, monkeypatch)
     monkeypatch.setattr(discovery_mod, "json", SimpleNamespace(loads=loads))
     await asyncio.wait_for(discover(api), 30)
     assert threads and not any(threads)
+
+
+async def test_discovery_connects_for_30_seconds_within_its_overall_deadline(
+    api, fake_api, monkeypatch
+):
+    seen = []
+    real = api.call_api
+
+    async def spy(*args, **kwargs):
+        seen.append(kwargs["_request_timeout"])
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(api, "call_api", spy)
+    await discover(api)
+    assert seen and set(seen) == {(30, 30)}

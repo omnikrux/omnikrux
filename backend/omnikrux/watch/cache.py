@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import heapq
 import json
 import logging
 import ssl
@@ -44,7 +45,10 @@ def default_watch_error(exc: Exception) -> str:
     """The published reason for a failed watch: a `ClusterUnavailable` is already in words."""
     if isinstance(exc, ClusterUnavailable):
         return exc.message
-    if isinstance(exc, aiohttp.ClientConnectorError):
+    # a TLS or CA failure is also a ClientConnectorError, but "check it is running" is wrong for it
+    if isinstance(exc, aiohttp.ClientConnectorError) and not isinstance(
+        exc, aiohttp.ClientSSLError
+    ):
         host = f"[{exc.host}]" if ":" in str(exc.host) else exc.host
         where = f"{host}:{exc.port}"
         return f"Can't reach this cluster at {where}. Check that it is running and that the address is right."
@@ -280,8 +284,9 @@ class WatchCache:
         """Drop the oldest rows beyond `max_rows`; return the uids dropped."""
         if self.max_rows is None or len(self.rows) <= self.max_rows:
             return []
-        newest = sorted(self.rows.values(), key=_age_key, reverse=True)
-        gone = [r["uid"] for r in newest[self.max_rows :]]
+        # shortcut: still O(n) per event at the cap (no sort); upgrade to a heap if that shows up
+        excess = len(self.rows) - self.max_rows
+        gone = [r["uid"] for r in heapq.nsmallest(excess, self.rows.values(), key=_age_key)]
         for uid in gone:
             del self.rows[uid]
         self.capped = True

@@ -5,7 +5,7 @@ import { usageBasis } from "../metrics/basis";
 import { Meter } from "../metrics/Meter";
 import { validWidth } from "../tables/columnWidths";
 import { LinkButton, useGoTo } from "../navigation/navigation";
-import { formatAge, formatAgo, statusClass, textColumn, titleColumn } from "./model";
+import { columnClass, formatAge, formatAgo, textColumn, titleColumn } from "./model";
 import { Status } from "./Status";
 import { ContainerBullets, isContainerStates } from "./ContainerBullets";
 import s from "./ResourceRowView.module.css";
@@ -125,7 +125,7 @@ export function Cell({
       return (
         <span role="gridcell" className={`${s.cell} ${s.status}`}>
           {containers && <ContainerBullets containers={containers} />}
-          <Status label={label ?? "Unknown"} cls={statusClass(row)} showShape={!podStatus} />
+          <Status label={label ?? "Unknown"} cls={columnClass(row, col.key)} showShape={!podStatus} />
         </span>
       );
     }

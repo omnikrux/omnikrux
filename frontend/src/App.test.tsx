@@ -134,6 +134,21 @@ describe("Console page states", () => {
     expect(await screen.findByTestId("scope-token")).toBeTruthy();
     expect(clusterCalls(fetch)).toBe(2);
   });
+  it("says so when the cluster list could not be refreshed", async () => {
+    let fail = false;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.startsWith("/api/kinds")) return json(KINDS);
+      if (url === "/api/port-forwards") return json([]);
+      if (url.startsWith("/api/hub/")) return json({ notices: [] });
+      return fail ? json({ detail: "database is locked" }, 500) : json([cluster]);
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><Console /></QueryClientProvider>);
+    expect(await screen.findByTestId("scope-token")).toBeTruthy();
+    fail = true;
+    await client.invalidateQueries({ queryKey: ["clusters"] });
+    expect(await screen.findByText(/could not be refreshed \(database is locked\)/)).toBeTruthy();
+  });
   it("explains how to add clusters when there are none", async () => {
     vi.stubGlobal("fetch", routes(() => []));
     renderConsole();

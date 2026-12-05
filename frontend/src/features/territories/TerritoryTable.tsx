@@ -204,7 +204,8 @@ export const TerritoryTable = memo(function TerritoryTable({
     }
     return choices;
   }, [can.change, kind, territories]);
-  const checked = Array.from(deletableRows.values()).filter(choice => marked.has(choice.key));
+  const resyncing = useMemo(() => new Set(territories.filter(t => t.state === "syncing").map(t => t.cluster.id)), [territories]);
+  const checked = useMemo(() => Array.from(deletableRows.values()).filter(choice => marked.has(choice.key)), [deletableRows, marked]);
   const allChecked = checked.length > 0 && checked.length === deletableRows.size;
   const partial = checked.length > 0 && !allChecked;
   const atLimit = checked.length >= MAX_DELETE_SELECTION;
@@ -213,10 +214,11 @@ export const TerritoryTable = memo(function TerritoryTable({
   const endPadding = showCheckboxes ? BULK_BAR_CLEARANCE : 16;
   useLayoutEffect(() => {
     setMarked(old => {
-      const current = [...old].filter(key => deletableRows.has(key));
+      // A cluster that is resyncing hides its rows for a moment: its marks wait for the new snapshot.
+      const current = [...old].filter(key => deletableRows.has(key) || resyncing.has(key.slice(0, key.lastIndexOf("/"))));
       return current.length === old.size ? old : new Set(current);
     });
-  }, [deletableRows]);
+  }, [deletableRows, resyncing]);
   useLayoutEffect(() => {
     if (checkAll.current) checkAll.current.indeterminate = partial;
   }, [partial, showCheckboxes]);

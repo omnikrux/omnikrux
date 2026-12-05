@@ -377,3 +377,24 @@ async def test_open_delete_reviews_are_limited_like_the_bulk_selection(env):
     assert (await env.client.delete(f"/api/actions/{reviews[0]}")).status_code == 204
     assert (await plan(env, "delete", kind_key="pods", name="selected")).status_code == 200
     assert (await apply(env, reviews[0], {"confirm_text": "selected"})).status_code == 404
+
+
+async def test_count_stops_at_cap_without_remaining_count():
+    from omnikrux.actions import delete
+
+    pages = []
+
+    async def fake_pages(api, path, query=(), *, limit=delete.PAGE):
+        while True:
+            pages.append(limit)
+            yield {"items": [{}] * limit, "metadata": {"continue": "t"}}
+
+    real = delete._pages
+    delete._pages = fake_pages
+    try:
+        count, capped = await delete._count(None, "/api/v1/pods")
+    finally:
+        delete._pages = real
+    assert capped and delete.COUNT_CAP <= count < delete.COUNT_CAP + delete.PAGE
+    assert len(pages) <= 1 + delete.COUNT_CAP // delete.PAGE + 1
+    assert delete._n(count, capped).endswith(" or more")

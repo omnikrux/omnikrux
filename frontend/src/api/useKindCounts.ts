@@ -22,7 +22,7 @@ export function useKindCounts(clusterIds: readonly string[], kinds: readonly str
     let sum = 0;
     let known = answers.length > 0;
     for (const a of answers) {
-      const n = a.data?.[kind];
+      const n = a.isError ? undefined : a.data?.[kind]; // a failed refresh must not keep showing the old number
       if (typeof n === "number") sum += n;
       else known = false;
     }

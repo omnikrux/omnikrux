@@ -16,6 +16,7 @@ from omnikrux.actions import authz
 from omnikrux.actions.authz import NotAllowed
 from omnikrux.actions.pipeline import (
     ACTIONS,
+    MAX_PLANS_PER_ACTOR,
     MAX_STORED_PLANS,
     Applied,
     Planned,
@@ -728,7 +729,8 @@ async def test_audit_diff_hides_secret_looking_env_values_but_marks_the_change(e
     assert r.status_code == 200
     [record] = await records(env)
     assert "hunter2" not in record.diff and "hunter3" not in record.diff
-    assert "DB_PASSWORD" in record.diff and "eu-west" in record.diff
+    assert "DB_PASSWORD" in record.diff and "REGION" in record.diff
+    assert "eu-west" not in record.diff and "<same>" in record.diff
     assert (
         "(7 bytes, old value)" in record.diff and "(7 bytes, new value)" in record.diff
     )  # the line is still marked as changed
@@ -782,6 +784,54 @@ def test_expired_plans_are_freed_by_any_call_and_the_store_is_bounded():
     now[0] += 301
     store.take("other")
     assert store._taken == {}  # a used plan's record does not outlive its deadline
-    for _ in range(MAX_STORED_PLANS):
-        assert store.put(stored()) is not None
-    assert store.put(stored()) is None
+    for i in range(MAX_STORED_PLANS):
+        assert store.put(stored(f"actor{i}")) is not None
+    assert store.put(stored("another")) is None
+
+
+def test_one_actor_cannot_evict_another():
+    store = PlanStore()
+    kept = store.put(StoredPlan("scale", None, None, None, None, None, None, None, "a"))
+    for _ in range(MAX_PLANS_PER_ACTOR + 5):
+        store.put(StoredPlan("scale", None, None, None, None, None, None, None, "b"))
+    assert store.peek(kept) is not None
+    assert sum(1 for _, p in store._plans.values() if p.actor == "b") == MAX_PLANS_PER_ACTOR
+
+
+async def test_cancel_during_audit_begin_keeps_the_plan(env, scale):
+    plan_id = (await plan(env)).json()["plan_id"]
+    audit = env.app.state.audit
+    real_begin, entered = audit.begin, asyncio.Event()
+
+    async def slow_begin(entry):
+        entered.set()
+        row = await real_begin(entry)
+        await asyncio.sleep(0.3)  # the row is written, the id has not come back
+        return row
+
+    audit.begin = slow_begin
+    task = asyncio.ensure_future(apply(env, plan_id))
+    await entered.wait()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    audit.begin = real_begin
+    assert [r.outcome for r in await records(env)] != ["started"]
+    assert (await apply(env, plan_id)).status_code == 200  # the review is still usable
+
+
+def test_a_full_store_still_lets_an_actor_at_its_own_cap_in(monkeypatch):
+    from omnikrux.actions import pipeline
+
+    monkeypatch.setattr(pipeline, "MAX_PLANS_PER_ACTOR", 2)
+    monkeypatch.setattr(pipeline, "MAX_STORED_PLANS", 2)
+    store = pipeline.PlanStore(ttl=300)
+
+    def plan(actor):
+        return pipeline.StoredPlan(
+            action="delete", handler=None, target=None, cluster=None, spec=None, planned=None,
+            diff=None, confirm_text=None, actor=actor,
+        )  # fmt: skip
+
+    first = store.put(plan("a"))
+    store.put(plan("a"))
+    assert store.put(plan("a")) is not None and store.take(first) is None

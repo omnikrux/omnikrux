@@ -1,7 +1,7 @@
 """A pod and its events as structured details, minus secret values, with a
 `Link` to each object it points at (owner, node, service account, env sources, volumes)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel
 
@@ -237,6 +237,17 @@ def _containers(
     ]
 
 
+def _oom_now(terminations: list[dict | None]) -> bool:
+    """An OOM kill that is current or under an hour old: an old one says nothing about now."""
+    for ended in terminations:
+        if (ended or {}).get("reason") != "OOMKilled":
+            continue
+        when = _when(ended.get("finishedAt"))
+        if when is None or datetime.now(UTC) - when < timedelta(hours=1):
+            return True
+    return False
+
+
 def _container(spec: dict, status: dict, namespace: str, ephemeral: bool) -> ContainerInfo:
     # Ephemeral containers have no probes and never report ready: running is as good as it gets.
     healthy = ephemeral or bool(status.get("ready"))
@@ -255,9 +266,7 @@ def _container(spec: dict, status: dict, namespace: str, ephemeral: bool) -> Con
         last_finished_at=(last.get("terminated") or {}).get("finishedAt"),
         requests={k: str(v) for k, v in (resources.get("requests") or {}).items()},
         limits={k: str(v) for k, v in (resources.get("limits") or {}).items()},
-        limit_hit=["memory"]
-        if any((t or {}).get("reason") == "OOMKilled" for t in terminations)
-        else [],
+        limit_hit=["memory"] if _oom_now(terminations) else [],
         ports=[
             f"{p.get('containerPort')}/{p.get('protocol') or 'TCP'}"
             for p in spec.get("ports") or []

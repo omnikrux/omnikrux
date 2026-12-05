@@ -5,7 +5,15 @@ from omnikrux.resources.quantity import parse_bytes, parse_cpu_m
 
 @pytest.mark.parametrize(
     "text,expected",
-    [("250m", 250), ("1", 1000), ("1.5", 1500), ("1234567n", 2), ("500u", 1), ("1e3", 1_000_000)],
+    [
+        ("250m", 250),
+        ("1", 1000),
+        ("1.5", 1500),
+        ("1234567n", 2),
+        ("500u", 1),
+        ("1e3", 1_000_000),
+        ("1k", 1_000_000),
+    ],
 )
 def test_cpu_quantity_parsing(text, expected):
     assert parse_cpu_m(text) == expected

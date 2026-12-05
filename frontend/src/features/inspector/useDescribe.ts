@@ -45,7 +45,6 @@ export function useDescribe(
     refetchInterval: EVENTS_REFRESH_MS,
     placeholderData: (previousData, previousQuery) => {
       const [, previousCluster, previousNs, previousName, , previousUid] = previousQuery?.queryKey ?? [];
-      if (expectedUid === undefined && previousUid === undefined) return previousData;
       if (
         previousCluster === clusterId
         && previousNs === ns

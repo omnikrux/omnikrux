@@ -353,6 +353,7 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
   } else {
     body = (
       <>
+        {clusters.isError && <div className={s.note} role="status">The cluster list could not be refreshed ({clusters.error.message}). It may be out of date.</div>}
         <KindTabs
           pinned={pinned.pinned} onPin={pinned.pin} onUnpin={pinned.unpin} onMove={pinned.move} onEditPinned={onEditPinned}
           kinds={served}

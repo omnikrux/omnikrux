@@ -506,3 +506,40 @@ def test_tail_lines_over_the_limit_is_refused(tmp_path):
         ) as ws,
     ):
         ws.receive_json()
+
+
+async def test_tail_keeps_newest_bytes(monkeypatch):
+    from omnikrux.logs import api as logs_api
+
+    class Stream:
+        async def lines(self):
+            for i in range(100):
+                yield {
+                    "ts": f"2026-01-01T00:00:{i % 60:02d}Z",
+                    "text": "x" * 10,
+                    "stream": "stdout",
+                }
+
+    monkeypatch.setattr(logs_api, "TAIL_BYTES", 55)
+    lines, _, why = await logs_api._read_tail(Stream(), "web")
+    assert why is None and len(lines) == 5 and sum(len(x["text"]) for x in lines) <= 55
+    assert lines[-1]["ts"] == "2026-01-01T00:00:39Z"  # the newest line is kept
+
+
+async def test_selector_session_reports_new_pods(monkeypatch):
+    from omnikrux.logs import api as logs_api
+
+    LineBuffer = logs_api.LineBuffer
+
+    answers = iter([[("a", "app")], [("a", "app"), ("b", "app")]])
+
+    async def targets(*args):
+        return next(answers), None
+
+    monkeypatch.setattr(logs_api, "_targets", targets)
+    monkeypatch.setattr(logs_api, "RESOLVE_SECONDS", 0)
+    buffer = LineBuffer()
+    await asyncio.wait_for(
+        logs_api._mark_new_pods(buffer, None, "c", "demo", "app=web", None, [("a", "app")]), 2
+    )
+    assert len(buffer) == 1  # said once, and then the watcher is done

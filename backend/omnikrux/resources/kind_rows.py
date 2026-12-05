@@ -133,13 +133,23 @@ def statefulset_row(obj: dict, cluster_id: str) -> ResourceRow:
     )
     if desired == 0:
         _status(row, "Scaled to 0", "done")
-    elif updated < desired:
+    elif updated < _rollout_target(obj, desired):
         _status(row, "Updating", "warn")
     elif ready < desired:
         _status(row, "Not ready", "warn")
     else:
         _status(row, "Ready", "ok")
     return row
+
+
+def _rollout_target(obj: dict, desired: int) -> int:
+    """How many pods the update strategy rolls to the new revision: none for OnDelete, and for a
+    StatefulSet's partition only those from the partition up."""
+    strategy = (obj.get("spec") or {}).get("updateStrategy") or {}
+    if strategy.get("type") == "OnDelete":
+        return 0
+    partition = _num((strategy.get("rollingUpdate") or {}).get("partition"))
+    return max(desired - partition, 0)
 
 
 def replicaset_row(obj: dict, cluster_id: str) -> ResourceRow:
@@ -183,7 +193,7 @@ def daemonset_row(obj: dict, cluster_id: str) -> ResourceRow:
         _status(row, "Unknown", "warn")
     elif desired == 0:  # a DaemonSet has no replicas to scale: no node matches it
         _status(row, "No nodes", "warn")
-    elif updated < desired:
+    elif updated < _rollout_target(obj, desired):
         _status(row, "Updating", "warn")
     elif ready < desired:
         _status(row, "Not ready", "warn")
@@ -394,7 +404,17 @@ def event_row(obj: dict, cluster_id: str) -> ResourceRow:
     series = obj.get("series") or {}
     kind = obj.get("type")
     _status(row, kind or "Unknown", {"Warning": "warn", "Normal": "ok"}.get(kind, "warn"))
-    seen = obj.get("lastTimestamp") or obj.get("eventTime") or series.get("lastObservedTime")
+    # a series event's eventTime is its first occurrence: the latest of the three is "last seen"
+    seen = max(
+        filter(
+            None,
+            map(
+                _ts,
+                (obj.get("lastTimestamp"), obj.get("eventTime"), series.get("lastObservedTime")),
+            ),
+        ),
+        default=None,
+    )
     row.columns.update(
         reason=obj.get("reason"),
         object=object_ref(
@@ -405,7 +425,7 @@ def event_row(obj: dict, cluster_id: str) -> ResourceRow:
         ),
         message=obj.get("message"),
         count=series.get("count") or obj.get("count"),
-        last_seen=_ts(seen),
+        last_seen=seen,
     )
     return row
 

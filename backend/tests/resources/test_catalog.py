@@ -356,3 +356,21 @@ async def test_union_answers_loading_for_a_slow_cluster_and_joins_it_later(fake_
     assert out.kinds and all(k.clusters == ["fast"] for k in out.kinds)
     gate.set()
     assert (await catalog.union()).clusters["slow"].state == "ok"
+
+
+async def test_a_slow_refresh_keeps_the_kinds_already_known(fake_api):
+    gate = asyncio.Event()
+    registry = Registry({"c": fake_api})
+    catalog = KindCatalog(ClusterConnections(registry), registry, union_wait=0.2)
+    first = await catalog.union()
+    assert first.clusters["c"].state == "ok" and first.kinds
+    real = catalog._discover
+
+    async def discover(cluster_id):
+        await gate.wait()
+        return await real(cluster_id)
+
+    catalog._discover = discover
+    slow = await catalog.union(refresh=True)
+    assert slow.clusters["c"].state == "ok" and len(slow.kinds) == len(first.kinds)
+    gate.set()

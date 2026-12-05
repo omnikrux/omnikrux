@@ -16,3 +16,16 @@ it("sums the clusters, and shows no number for a kind a cluster could not count"
   render(<QueryClientProvider client={new QueryClient()}><Counts ids={["a", "b"]} /></QueryClientProvider>);
   await waitFor(() => expect(screen.getByText("pods 7 jobs null")).toBeTruthy());
 });
+
+it("drops the old number when a refresh fails", async () => {
+  let fail = false;
+  vi.stubGlobal("fetch", vi.fn(async () => (fail
+    ? new Response("nope", { status: 500 })
+    : new Response(JSON.stringify({ pods: 3, jobs: 1 }), { headers: { "content-type": "application/json" } }))));
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><Counts ids={["a"]} /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByText("pods 3 jobs 1")).toBeTruthy());
+  fail = true;
+  await client.invalidateQueries();
+  await waitFor(() => expect(screen.getByText("pods null jobs null")).toBeTruthy());
+});

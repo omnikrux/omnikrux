@@ -109,7 +109,59 @@ def _secret_envs(node: Any, path: tuple = ()) -> list[tuple[tuple, dict]]:
     return found
 
 
-def mask_env_values(before: dict | None, after: dict | None) -> tuple[dict | None, dict | None]:
+def _plain_slots(node: Any, path: tuple = ()) -> dict[tuple, tuple[Any, Any]]:
+    """Every value that may hold a connection string or similar: literal `env[].value`s and each
+    `args[]` item, as (holder, key) by place."""
+    found: dict[tuple, tuple[Any, Any]] = {}
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "env" and isinstance(value, list):
+                seen: dict[
+                    Any, int
+                ] = {}  # the API accepts a repeated name: each entry has its own slot
+                for entry in value:
+                    if isinstance(entry, dict) and isinstance(entry.get("value"), str):
+                        name = entry.get("name")
+                        seen[name] = seen.get(name, 0) + 1
+                        found[(*path, key, name, seen[name])] = (entry, "value")
+            elif key in ("args", "command") and isinstance(value, list):
+                found.update({(*path, key, i): (value, i) for i in range(len(value))})
+            else:
+                found.update(_plain_slots(value, (*path, key)))
+    elif isinstance(node, list):
+        for i, item in enumerate(node):
+            found.update(_plain_slots(item, (*path, i)))
+    return found
+
+
+def _hide_plain(before: dict | None, after: dict | None, *, configmap: bool) -> None:
+    """The audit shows which of these changed, never what they say (the plan the user reviewed
+    keeps the full text). Secret-looking env values were already replaced by their size."""
+    sides = []
+    for obj in (before, after):
+        slots = _plain_slots(obj)
+        if configmap and isinstance(obj, dict):
+            for field in ("data", "binaryData"):
+                if isinstance(obj.get(field), dict):
+                    slots.update({(field, k): (obj[field], k) for k in obj[field]})
+        sides.append(slots)
+    pairs = ((sides[0], sides[1]), (sides[1], sides[0]))
+    marks = [  # all compared before any value is replaced
+        {
+            path: "<same>" if path in other and other[path][0][other[path][1]] == h[k] else word
+            for path, (h, k) in mine.items()
+        }
+        for (mine, other), word in zip(pairs, ("<old value>", "<new value>"), strict=True)
+    ]
+    for (mine, _), mark in zip(pairs, marks, strict=True):
+        for path, (holder, key) in mine.items():
+            if not str(holder[key]).startswith("••"):
+                holder[key] = mark[path]
+
+
+def mask_env_values(
+    before: dict | None, after: dict | None, *, configmap: bool = False
+) -> tuple[dict | None, dict | None]:
     """Copies for the audit trail: literal `env[].value`s with secret-looking names (PASSWORD,
     TOKEN, SECRET, KEY ...) replaced by their size. A value that differs between the two sides
     says `changed`, so the diff still marks the line."""
@@ -129,6 +181,7 @@ def mask_env_values(before: dict | None, after: dict | None) -> tuple[dict | Non
             entry["value"] = MASK.format(n=len(entry["value"].encode())).replace(
                 ")", f", {word} value)" if changed else ")"
             )
+    _hide_plain(before, after, configmap=configmap)
     return before, after
 
 

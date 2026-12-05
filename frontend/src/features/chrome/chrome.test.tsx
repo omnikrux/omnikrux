@@ -118,6 +118,20 @@ describe("FilterBar", () => {
     expect(screen.queryByRole("button", { name: "Show all clusters" })).toBeNull();
   });
 
+  it("the cluster picker closes when focus moves on", () => {
+    const base: Cluster = {
+      id: "c1", name: "East", context_name: "x", server: "https://x", provider: "aks",
+      ...FILE_CLUSTER_METADATA, original_server: null, region: null, environment: "development", state: "ready", message: null,
+    };
+    render(<><FilterBar value={{ columns: [], sort: null, status: "all", text: "", namespace: null }} onChange={vi.fn()} chips={[]} counts={{}} namespaces={null}
+      clusters={[base, { ...base, id: "c2", name: "West" }]} scope={null} onScope={vi.fn()} /><button type="button">elsewhere</button></>);
+    const picker = screen.getByRole("button", { name: "Clusters" });
+    fireEvent.click(picker);
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.blur(picker, { relatedTarget: screen.getByRole("button", { name: "elsewhere" }) });
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("slash focuses the filter, escape clears it", () => {
     const onChange = vi.fn();
     render(<FilterBar value={{ columns: [] as [], sort: null, status: "all", text: "abc", namespace: null }} onChange={onChange} chips={POD_CHIPS} namespaces={[]} counts={{ failing: 2, pending: 1, restartedToday: 4 }} />);

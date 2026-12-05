@@ -179,6 +179,12 @@ export function statusClass(row: ResourceRow): StatusClass {
   return v !== null && STATUS_CLASSES.includes(v) ? (v as StatusClass) : "done";
 }
 
+/** A printer column carries its own `{key}_class`; the built-in status column uses the row's. */
+export function columnClass(row: ResourceRow, key: string): StatusClass {
+  const own = textColumn(row, `${key}_class`);
+  return own !== null && STATUS_CLASSES.includes(own) ? (own as StatusClass) : statusClass(row);
+}
+
 export function isFailing(row: ResourceRow): boolean {
   return statusClass(row) === "bad";
 }

@@ -562,6 +562,23 @@ async def test_max_rows_keeps_the_newest_and_says_so():
     await cache.stop()
 
 
+async def test_cap_does_not_sort_per_event(monkeypatch):
+    import builtins
+
+    sorts = []
+    real = builtins.sorted
+    monkeypatch.setattr(
+        "omnikrux.watch.cache.sorted",
+        lambda *a, **k: sorts.append(1) or real(*a, **k),
+        raising=False,
+    )
+    cache = WatchCache("cl", FakeSource().factory, backoff=(0,), max_rows=3)
+    for i in range(50):
+        cache.rows[f"u{i}"] = {"uid": f"u{i}", "created_at": f"2026-01-01T00:00:{i:02d}Z"}
+        assert len(cache._cap()) == (1 if i >= 3 else 0)
+    assert not sorts and set(cache.rows) == {"u47", "u48", "u49"}
+
+
 async def test_unreachable_cluster_logs_one_line_per_change_without_traceback(caplog):
     import aiohttp
 

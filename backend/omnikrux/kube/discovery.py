@@ -22,8 +22,8 @@ from omnikrux.kube.tokens import CloudClusterUnavailable
 logger = logging.getLogger(__name__)
 
 DISCOVERY_TIMEOUT_SECONDS = 30
-# A dead address answers "can't reach" after this long (a retry shows its result), not after 30 s.
-CONNECT_TIMEOUT_SECONDS = 8
+# Discovery is a real read, so it waits as long as a list does; only the reachability probe is quick (kube/source.py).
+CONNECT_TIMEOUT_SECONDS = 30
 MAX_CONCURRENT_GROUPS = 8
 REQUIRED_VERBS = frozenset({"list", "watch"})
 CRD_GROUP = "apiextensions.k8s.io"
