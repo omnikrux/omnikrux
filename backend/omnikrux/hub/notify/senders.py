@@ -81,7 +81,13 @@ def slack_payload(out: Outgoing) -> dict:
 
 def teams_payload(out: Outgoing) -> dict:
     body = [
-        {"type": "TextBlock", "text": teams_text(out.title), "weight": "Bolder", "size": "Medium", "wrap": True}
+        {
+            "type": "TextBlock",
+            "text": teams_text(out.title),
+            "weight": "Bolder",
+            "size": "Medium",
+            "wrap": True,
+        }
     ]
     if out.when_text:
         body.append({"type": "TextBlock", "text": out.when_text, "wrap": True})
