@@ -292,13 +292,13 @@ class PlanStore:
         with self._lock:
             now = self._clock()
             self._purge(now)
-            if len(self._plans) >= MAX_STORED_PLANS:
-                return None
             if limit is not None and self._open(plan.actor, plan.action) >= limit:
                 return None
             mine = [k for k, (_, p) in self._plans.items() if p.actor == plan.actor]
             if len(mine) >= MAX_PLANS_PER_ACTOR:  # one actor never pushes out another's reviews
                 del self._plans[mine[0]]  # dicts keep insertion order: the oldest
+            if len(self._plans) >= MAX_STORED_PLANS:
+                return None
             self._plans[plan_id] = (now + self.ttl, plan)
         return plan_id
 
@@ -640,7 +640,11 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
 
     target, spec, planned = stored.target, stored.spec, stored.planned
     audit: AuditLog = state.audit
-    audit_diff = await asyncio.to_thread(_audit_diff, spec, planned) if stored.diff else None
+    try:
+        audit_diff = await asyncio.to_thread(_audit_diff, spec, planned) if stored.diff else None
+    except BaseException:  # a cancel or a bug here changed nothing: the review stays usable
+        plans.put_back(plan_id, stored)
+        raise
     entry = AuditEntry(
         actor=actor,
         action=stored.action,

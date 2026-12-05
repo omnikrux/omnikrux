@@ -3,6 +3,7 @@ import logging
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Protocol
 
+from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.clusters.registry import SOURCE_CLOUD, ClusterInfo
 from omnikrux.kube.connections import cloud_kube_error
 from omnikrux.kube.tokens import CloudClusterUnavailable
@@ -23,6 +24,11 @@ _CLOSED = object()
 MAX_BACKLOG = 5000
 # A busy cluster keeps tens of thousands of events: only the newest are listed.
 EVENTS_MAX_ROWS = 2000
+
+
+async def _all(finishing: Iterable[Awaitable[None]]) -> None:
+    for finish in finishing:
+        await finish
 
 
 async def _wait_all(tasks: Iterable[asyncio.Task]) -> None:
@@ -187,8 +193,9 @@ class WatchHub:
             for sub in self._subscriptions:
                 known.update(cid for cid, _ in sub._queues)
             finishing = [self._forget(cid) for cid in known.difference(current)]
-        for finish in finishing:  # outside the lock: a slow teardown must not stall other clusters
-            await finish
+        # outside the lock: a slow teardown must not stall other clusters, and a cancelled caller
+        # must not leave these caches running (they are no longer listed, so nothing retries)
+        await finish_even_if_cancelled(_all(finishing))
 
     async def forget(self, cluster_id: str) -> None:
         """Stop and drop every cache of a removed cluster and tell its subscribers.
@@ -196,7 +203,7 @@ class WatchHub:
         A no-op for a cluster the hub isn't watching."""
         async with self._lock:
             finish = self._forget(cluster_id)
-        await finish
+        await finish_even_if_cancelled(finish)
 
     def status(self, cluster_id: str) -> tuple[str, str | None]:
         """The worst state of the cluster's watches; a kind it doesn't serve says nothing about it."""

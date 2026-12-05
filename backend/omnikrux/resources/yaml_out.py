@@ -116,10 +116,15 @@ def _plain_slots(node: Any, path: tuple = ()) -> dict[tuple, tuple[Any, Any]]:
     if isinstance(node, dict):
         for key, value in node.items():
             if key == "env" and isinstance(value, list):
+                seen: dict[
+                    Any, int
+                ] = {}  # the API accepts a repeated name: each entry has its own slot
                 for entry in value:
                     if isinstance(entry, dict) and isinstance(entry.get("value"), str):
-                        found[(*path, key, entry.get("name"))] = (entry, "value")
-            elif key == "args" and isinstance(value, list):
+                        name = entry.get("name")
+                        seen[name] = seen.get(name, 0) + 1
+                        found[(*path, key, name, seen[name])] = (entry, "value")
+            elif key in ("args", "command") and isinstance(value, list):
                 found.update({(*path, key, i): (value, i) for i in range(len(value))})
             else:
                 found.update(_plain_slots(value, (*path, key)))
@@ -143,12 +148,10 @@ def _hide_plain(before: dict | None, after: dict | None, *, configmap: bool) -> 
     pairs = ((sides[0], sides[1]), (sides[1], sides[0]))
     marks = [  # all compared before any value is replaced
         {
-            path: "<same>"
-            if path in other and other[path][0][other[path][1]] == h[k]
-            else "<changed>"
+            path: "<same>" if path in other and other[path][0][other[path][1]] == h[k] else word
             for path, (h, k) in mine.items()
         }
-        for mine, other in pairs
+        for (mine, other), word in zip(pairs, ("<old value>", "<new value>"), strict=True)
     ]
     for (mine, _), mark in zip(pairs, marks, strict=True):
         for path, (holder, key) in mine.items():

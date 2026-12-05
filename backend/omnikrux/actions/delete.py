@@ -179,7 +179,7 @@ async def _cronjob_jobs(api: ApiClient, target: Target, live: dict) -> Effect:
                 return CRONJOB_UNCOUNTED, kube_error_message(exc, words)
             count, capped = count + n, capped or more
             if capped and count >= COUNT_CAP:
-                break
+                return CRONJOB_JOBS.format(j=len(owned), n=_n(count, capped)), None
     return CRONJOB_JOBS.format(j=len(owned), n=_n(count, capped)), None
 
 

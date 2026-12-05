@@ -382,8 +382,8 @@ def test_audit_diff_shows_which_keys_changed_not_their_values():
     before, after = mask_env_values(
         cm("postgres://u:p@h", "keep"), cm("postgres://u:q@h", "keep"), configmap=True
     )
-    assert before["data"] == {"db": "<changed>", "same": "<same>"}
-    assert after["data"] == {"db": "<changed>", "same": "<same>"}
+    assert before["data"] == {"db": "<old value>", "same": "<same>"}
+    assert after["data"] == {"db": "<new value>", "same": "<same>"}
 
     def pod(arg, env):
         return {
@@ -394,5 +394,26 @@ def test_audit_diff_shows_which_keys_changed_not_their_values():
 
     b, a = mask_env_values(pod("one", "h1"), pod("two", "h1"))
     c = b["spec"]["containers"][0]
-    assert c["args"] == ["<same>", "<changed>"] and c["env"][0]["value"] == "<same>"
-    assert a["spec"]["containers"][0]["args"] == ["<same>", "<changed>"]
+    assert c["args"] == ["<same>", "<old value>"] and c["env"][0]["value"] == "<same>"
+    assert a["spec"]["containers"][0]["args"] == ["<same>", "<new value>"]
+
+
+def test_command_and_repeated_env_names_are_hidden_too():
+    from omnikrux.resources.yaml_out import mask_env_values
+
+    pod = {
+        "spec": {
+            "containers": [
+                {
+                    "command": ["sh", "-c", "psql postgres://u:pw@h"],
+                    "env": [
+                        {"name": "A", "value": "first-secret"},
+                        {"name": "A", "value": "second"},
+                    ],
+                }
+            ]
+        }
+    }
+    before, _ = mask_env_values(pod, pod)
+    text = str(before)
+    assert "pw@h" not in text and "first-secret" not in text and "second" not in text

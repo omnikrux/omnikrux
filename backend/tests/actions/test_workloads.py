@@ -496,7 +496,9 @@ async def test_rollback_apply_replaces_template_without_hash_label(env):
     assert live(env)["spec"]["template"] == target_template
     [record] = await records(env)
     assert "-    image: nginx:1.27\n" in record.diff and "+    image: nginx:1.26\n" in record.diff
-    assert "-    - a && b < c ≥ d\n" in record.diff
+    assert (
+        "-    - <old value>\n" in record.diff and "a && b" not in record.diff
+    )  # command text is hidden
 
     # The spec changed after the review: nothing is rolled back.
     seed(env)

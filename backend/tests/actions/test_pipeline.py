@@ -817,3 +817,21 @@ async def test_cancel_during_audit_begin_keeps_the_plan(env, scale):
     audit.begin = real_begin
     assert [r.outcome for r in await records(env)] != ["started"]
     assert (await apply(env, plan_id)).status_code == 200  # the review is still usable
+
+
+def test_a_full_store_still_lets_an_actor_at_its_own_cap_in(monkeypatch):
+    from omnikrux.actions import pipeline
+
+    monkeypatch.setattr(pipeline, "MAX_PLANS_PER_ACTOR", 2)
+    monkeypatch.setattr(pipeline, "MAX_STORED_PLANS", 2)
+    store = pipeline.PlanStore(ttl=300)
+
+    def plan(actor):
+        return pipeline.StoredPlan(
+            action="delete", handler=None, target=None, cluster=None, spec=None, planned=None,
+            diff=None, confirm_text=None, actor=actor,
+        )  # fmt: skip
+
+    first = store.put(plan("a"))
+    store.put(plan("a"))
+    assert store.put(plan("a")) is not None and store.take(first) is None
