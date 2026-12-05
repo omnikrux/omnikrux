@@ -17,6 +17,7 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
   const [move, setMove] = useState<Record<string, string>>({});
   const [asking, setAsking] = useState<string | null>(null); // the draft id being removed, waiting for where its tasks go
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
   const dragged = useRef<string | null>(null);
@@ -51,8 +52,13 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
 
   const names = draft.map(c => c.name.trim());
   const problem = names.some(n => !n) ? "Every column needs a name." : new Set(names.map(n => n.toLowerCase())).size !== names.length ? "Every column needs its own name." : null;
-  async function save() {
+  // The last column is the done role. Another column taking it reopens the tasks now in it.
+  // shortcut: counts the tasks the board has loaded (older done ones only when "Show older" was used), when the server can count them.
+  const reopen = last && draft.at(-1)?.key !== last && draft.some(c => c.key === last) ? count(last) : 0;
+  async function save(sure = false) {
     if (problem) return setError(problem);
+    if (reopen > 0 && !sure) return setConfirming(true);
+    setConfirming(false);
     setBusy(true);
     setError(null);
     // A removed column with nothing in it needs no target; the others were asked.
@@ -106,6 +112,15 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
           </section>
         ))}
       </div>
+      {confirming && (
+        <div className={styles.dialog} role="alertdialog" aria-label="Reopen done tasks">
+          <span>Moving the done role to {draft.at(-1)!.name.trim()} reopens {reopen} done {reopen === 1 ? "task" : "tasks"}. Save anyway?</span>
+          <div className={styles.row}>
+            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void save(true)}>Yes, reopen them and save</button>
+            <button type="button" className={styles.btn} autoFocus onClick={() => setConfirming(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
       <div className={w.bar}>
         <button type="button" className={styles.btn} onClick={add} disabled={draft.length >= 12}>+ Add column</button>
         {(error ?? problem) && <p role="alert" className={styles.err}>{error ?? problem}</p>}

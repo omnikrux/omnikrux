@@ -54,6 +54,7 @@ STATUS = {
     "conflict": 409,
     "event_changed": 409,
     "series_move": 409,
+    "split_failed": 502,
     "not_found": 404,
     "rejected": 403,
     "unreachable": 502,
@@ -78,8 +79,13 @@ def event_out(account_id: str, calendar_id: str, event: Event) -> dict:
         "end": stamp(event.end),
         "all_day": event.all_day,
         "description": event.description,
+        "location": event.location,
         "status": event.status,
         "etag": event.etag,
+        # the rule is known only for one event asked for by itself (`/events/one`)
+        "repeat": event.repeat,
+        "until": event.until.isoformat() if event.until else None,
+        "count": event.count,
     }
 
 
@@ -482,6 +488,20 @@ async def list_events(start: datetime, end: datetime, request: Request) -> dict:
         return await request.app.state.events.range(start, end)
     except ProviderError as exc:
         raise refused(exc) from None
+
+
+@router.get("/events/one")
+async def one_event(account_id: str, calendar_id: str, event_id: str, request: Request) -> dict:
+    """One event with the rule of its series, for the edit form."""
+    service: EventsService = request.app.state.events
+    try:
+        provider = service.provider(await service.account_named(account_id))
+        event = await provider.get_event(calendar_id, event_id, with_rule=True)
+    except ProviderError as exc:
+        raise refused(exc) from None
+    if event is None:
+        raise fail(404, "not_found", "This event is no longer in the calendar.")
+    return event_out(account_id, calendar_id, event)
 
 
 async def _change(request: Request, account_id: str, calendar_id: str, action, details, work):

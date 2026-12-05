@@ -1,3 +1,4 @@
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { PersonOut, PtoKind, Role } from "../api/types";
 import { fromZoned, iso, zonedParts } from "../time";
@@ -38,7 +39,24 @@ export const instant = (local: string, zone: string) => {
   return fromZoned(y, m, day, h, min, zone);
 };
 
-export const initials = (name: string) => name.split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join("").toUpperCase();
+/** Tags and symbols never count: "Ben <b>" is "B". */
+export const initials = (name: string) => name.replace(/<[^>]*>/g, " ").split(/\s+/).map(w => w.replace(/[^\p{L}\p{N}]/gu, "")[0]).filter(Boolean).slice(0, 2).join("").toUpperCase();
+
+/** True while any of these lists has not answered yet (so an empty list is not shown as empty too early). */
+export function useLoading(...keys: string[]): boolean {
+  const client = useQueryClient();
+  useIsFetching({ queryKey: ["calendar"] }); // only to render again when a request ends
+  return client.getQueryCache().findAll({ queryKey: ["calendar"] }).some(q => keys.includes(String(q.queryKey[1])) && q.state.status === "pending");
+}
+
+/** Set by a page that sends the reader to People and PTO to add someone: that page opens the Add person form once. */
+export const intent = { addPerson: false };
+
+/** "Primary Mon 7 Dec 00:00 to Mon 7 Dec 09:00, Primary ... and 2 more": the first `max` overlaps by name, then the count. */
+export function overlapList(items: { role: Role; start: Date; end: Date }[], zone: string, max = 3): string {
+  const names = items.slice(0, max).map(c => `${ROLE_NAMES[c.role]} ${when(c.start, zone)} to ${when(c.end, zone)}`);
+  return items.length > max ? `${names.join(", ")} and ${items.length - max} more` : names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] ?? "";
+}
 const COLOURS = ["var(--okx-green)", "var(--okx-blue)", "var(--okx-violet)", "var(--okx-warning)", "var(--okx-cyan)"];
 /** A steady colour per person, from their id. */
 export function colourOf(id: string | null | undefined): string {

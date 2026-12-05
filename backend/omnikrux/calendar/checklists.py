@@ -252,6 +252,10 @@ async def find(session: AsyncSession, checklist_id: str) -> Checklist:
 
 
 def fill(row: Checklist, body: ChecklistIn) -> None:
+    if not body.steps:
+        raise fail(
+            422, "no_steps", "Add at least one step. A checklist without steps makes empty tasks."
+        )
     row.title, row.label = body.title, body.label
     row.steps = [{"text": s.text, "done": False} for s in body.steps]
     row.every, row.day = body.schedule.every, body.schedule.day

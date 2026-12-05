@@ -57,4 +57,15 @@ describe("DateField", () => {
     expect(out()).toBe("2026-12-04");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+  it("counts +2h from the partner start, not from now", async () => {
+    function Pair() {
+      const [v, setV] = useState("2026-12-03T10:00");
+      return <><label htmlFor="e">End</label><DateField id="e" mode="datetime" value={v} onChange={setV} zone="UTC" partner="2026-12-03T09:00" /><output data-testid="out">{v}</output></>;
+    }
+    render(<Pair />);
+    const box = screen.getByLabelText("End");
+    await userEvent.clear(box);
+    await userEvent.type(box, "+2h{Enter}");
+    expect(out()).toBe("2026-12-03T11:00");
+  });
 });

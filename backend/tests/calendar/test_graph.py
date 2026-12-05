@@ -263,3 +263,28 @@ async def test_an_event_that_can_not_be_read_does_not_hide_the_others(graph):
     fake.events["bad"] = {"id": "bad", "subject": "No times"}
     fake.events["ok"] = raw("ok", 9)
     assert [e.id for e in await provider.events("a", WEEK - timedelta(days=9), WEEK)] == ["ok"]
+
+
+async def test_split_count_includes_deleted_occurrences(graph):
+    """Five in all, one deleted before the split: the new series gets what is really left."""
+    provider, fake, _ = graph
+    fake.events["m1"] = {
+        **raw("m1", 9, 1, _master=True),
+        "originalStartTimeZone": "UTC",
+        "recurrence": {
+            "pattern": {"type": "daily", "interval": 1},
+            "range": {"type": "numbered", "numberOfOccurrences": 5, "startDate": "2026-12-01"},
+        },
+        "cancelledOccurrences": ["OID.m1.2026-12-02"],
+        "_instances": [raw("m1_1", 9, 1), raw("m1_3", 9, 3)],
+    }
+    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
+    data = EventIn(
+        title="Later",
+        start=datetime(2026, 12, 4, 9, tzinfo=UTC),
+        end=datetime(2026, 12, 4, 10, tzinfo=UTC),
+        all_day=False,
+    )
+    await provider.update("a", "m1_4", data, "following")
+    made = [c for c in fake.calls if c[0] == "POST"][-1][3]
+    assert made["recurrence"]["range"]["numberOfOccurrences"] == 2

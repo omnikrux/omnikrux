@@ -93,11 +93,14 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
           systems: systems.filter(s => s.name.trim()).map(s => ({ name: s.name.trim(), impact: s.impact.trim() })), linked_task_id: linked || null, notes };
     return run(() => (w ? updateWindow(w.id, body) : createWindow(body)), true);
   };
+  // An error about the title or a date shows right under that field, not at the foot of the panel.
+  const own = error?.field?.startsWith("w-") ? error : null;
+  const near = (id: string) => own?.field === id ? <p id="panel-error" className={styles.err} role="alert">{own.text}</p> : null;
   const noun = freeze ? kindName.toLowerCase() : "maintenance window";
 
   return (
     <Panel label={`Freezes and maintenance: ${w ? "edit" : "new"} ${noun}`} title={`Freezes and maintenance: ${w ? "edit" : "new"} ${noun}`}
-      error={error} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)}
+      error={own ? null : error} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)}
       footer={(
         <>
           <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>Save {noun}</button>
@@ -105,9 +108,9 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
         </>
       )}>
         {freeze && <p className={styles.hint} style={{ margin: 0 }}>{KIND_HINTS[kind as Exclude<WindowKind, "maintenance">]} It shows as a red band on every calendar view and the rota keeps running.</p>}
-        <div className={styles.field}><label htmlFor="w-title">Title</label><input id="w-title" maxLength={200} {...invalidProps(error, "w-title")} value={title} onChange={e => setTitle(e.target.value)} /></div>
-        <div className={styles.field}><label htmlFor="w-start">{freeze ? "First day" : "Starts"}</label><DateField id="w-start" {...invalidProps(error, "w-start")} mode={freeze ? "date" : "datetime"} zone={zone} value={start} onChange={moveStart} /></div>
-        <div className={styles.field}><label htmlFor="w-end">{freeze ? "Last day" : "Ends"}</label><DateField id="w-end" {...invalidProps(error, "w-end")} mode={freeze ? "date" : "datetime"} zone={zone} value={end} onChange={setEnd} partner={start} /></div>
+        <div className={styles.field}><label htmlFor="w-title">Title</label><input id="w-title" maxLength={200} {...invalidProps(error, "w-title")} value={title} onChange={e => setTitle(e.target.value)} />{near("w-title")}</div>
+        <div className={styles.field}><label htmlFor="w-start">{freeze ? "First day" : "Starts"}</label><DateField id="w-start" {...invalidProps(error, "w-start")} mode={freeze ? "date" : "datetime"} zone={zone} value={start} onChange={moveStart} />{near("w-start")}</div>
+        <div className={styles.field}><label htmlFor="w-end">{freeze ? "Last day" : "Ends"}</label><DateField id="w-end" {...invalidProps(error, "w-end")} mode={freeze ? "date" : "datetime"} zone={zone} value={end} onChange={setEnd} partner={start} />{near("w-end")}</div>
         {freeze ? (
           <>
             <div className={styles.field}><label htmlFor="w-applies">Applies to</label><input id="w-applies" maxLength={300} value={appliesTo} onChange={e => setAppliesTo(e.target.value)} /></div>

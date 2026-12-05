@@ -205,3 +205,78 @@ async def test_an_event_that_can_not_be_read_does_not_hide_the_others(google):
     fake.events["bad"]["start"] = {"dateTime": "not a time"}
     fake.events["bad"]["end"] = {"dateTime": "not a time"}
     assert [e.id for e in await provider.events("a", WEEK - timedelta(days=9), WEEK)] == ["ok"]
+
+
+async def test_create_writes_the_end_of_a_repeat_and_the_location(google):
+    provider, fake, _ = google
+    data = EventIn(
+        title="Review",
+        start=WEEK,
+        end=WEEK + timedelta(hours=1),
+        all_day=False,
+        repeat="weekly",
+        count=3,
+        location="Room 4",
+    )
+    await provider.create("a", data)
+    body = fake.calls[-1][3]
+    assert body["recurrence"] == ["RRULE:FREQ=WEEKLY;COUNT=3"] and body["location"] == "Room 4"
+    made = fake.events["ev1"]
+    until = data.model_copy(update={"count": None, "until": date(2026, 12, 22)})
+    await provider.create("a", until)
+    assert fake.calls[-1][3]["recurrence"] == ["RRULE:FREQ=WEEKLY;UNTIL=20261222T235959Z"]
+    assert made["location"] == "Room 4"
+
+
+async def test_an_end_set_elsewhere_shows_and_stays_on_a_save(google):
+    provider, fake, _ = google
+    series(fake)
+    fake.events["m1"]["recurrence"] = ["RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=4", "EXDATE:20261215"]
+    got = await provider.get_event("a", "m1_8", with_rule=True)
+    assert (got.repeat, got.count, got.until) == ("weekly", 4, None)
+    data = EventIn(title="Same", start=WEEK, end=WEEK + timedelta(hours=1), all_day=False)
+    await provider.update("a", "m1_8", data, "all")
+    assert fake.events["m1"]["recurrence"][0] == "RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=4"
+
+
+async def test_this_and_following_starts_a_new_series_and_cuts_the_old_one(google):
+    provider, fake, _ = google
+    series(fake)
+    fake.events["m1"]["recurrence"] = ["RRULE:FREQ=WEEKLY;COUNT=4"]
+    data = EventIn(title="New", start=WEEK, end=WEEK + timedelta(hours=1), all_day=False)
+    made = await provider.update("a", "m1_8", data, "following")
+    new = fake.events[made.id]
+    assert new["summary"] == "New" and new["recurrence"] == ["RRULE:FREQ=WEEKLY;COUNT=3"]
+    assert new["start"] == {"dateTime": "2026-12-08T09:00:00Z", "timeZone": "Europe/Berlin"}
+    assert fake.events["m1"]["recurrence"] == ["RRULE:FREQ=WEEKLY;UNTIL=20261208T085959Z"]
+
+
+async def test_a_failed_cut_takes_the_new_series_back(google):
+    provider, fake, _ = google
+    series(fake)
+    fake.events["m1"]["recurrence"] = ["RRULE:FREQ=WEEKLY;COUNT=4"]
+
+    async def refuse(*args):
+        raise ProviderError("rejected", "no")
+
+    provider._cut = refuse
+    data = EventIn(title="New", start=WEEK, end=WEEK + timedelta(hours=1), all_day=False)
+    with pytest.raises(ProviderError) as err:
+        await provider.update("a", "m1_8", data, "following")
+    assert err.value.code == "split_failed" and "Nothing was changed" in err.value.message
+    assert [e["id"] for e in fake.events.values() if e["summary"] == "New"] == []
+
+
+async def test_split_count_is_taken_in_the_series_zone_across_a_clock_change(google):
+    provider, fake, _ = google
+    series(fake)
+    fake.events["m1"]["start"] = {
+        "dateTime": "2026-10-20T09:00:00+02:00",
+        "timeZone": "Europe/Berlin",
+    }
+    fake.events["m1"]["recurrence"] = ["RRULE:FREQ=WEEKLY;COUNT=8"]
+    fake.events["m1_8"]["start"] = {"dateTime": "2026-11-10T09:00:00+01:00"}
+    start = datetime(2026, 11, 10, 8, 0, tzinfo=UTC)
+    data = EventIn(title="New", start=start, end=start + timedelta(hours=1), all_day=False)
+    made = await provider.update("a", "m1_8", data, "following")
+    assert fake.events[made.id]["recurrence"] == ["RRULE:FREQ=WEEKLY;COUNT=5"]

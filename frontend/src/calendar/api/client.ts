@@ -8,6 +8,8 @@ const BASE = "/api/calendar";
 const enc = encodeURIComponent;
 
 export const listEvents = (start: string, end: string) => getJson<EventsOut>(`${BASE}/events?start=${enc(start)}&end=${enc(end)}`);
+export const getEvent = (account_id: string, calendar_id: string, event_id: string) =>
+  getJson<EventOut>(`${BASE}/events/one?account_id=${enc(account_id)}&calendar_id=${enc(calendar_id)}&event_id=${enc(event_id)}`);
 export const createEvent = (account_id: string, calendar_id: string, event: EventIn) => postJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event });
 /** `seen` is the start and end the person saw: when the server has a different time now, the edit is refused (a conflict). */
 export const editEvent = (account_id: string, calendar_id: string, event_id: string, event: EventIn, scope: Scope, seen?: { start: string; end: string }, etag?: string | null) =>

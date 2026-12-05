@@ -6,7 +6,7 @@ import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
 import { monthGrid, weekStart } from "../time";
 import { weekdayIndex } from "../views/items";
-import { Avatar, Copy, PTO_NAMES, ROLE_NAMES, dayText, ptoTone, when } from "./bits";
+import { Avatar, Copy, PTO_NAMES, ROLE_NAMES, dayText, intent, ptoTone, useLoading, when } from "./bits";
 import Stepper from "./Stepper";
 import { balance, ptoClashes, ptoStatus, workdays, workdaysByYear } from "./oncall";
 import css from "./OnCall.module.css";
@@ -41,10 +41,17 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const comingUp = (id: string) => rota.filter(s => s.person_id === id && new Date(s.ends_at) > now).length;
 
   // People form
-  const [form, setForm] = useState<{ id: string | null; body: PersonIn } | null>(null);
+  const loading = useLoading("people", "pto");
+  const [form, setForm] = useState<{ id: string | null; body: PersonIn } | null>(() => {
+    if (!intent.addPerson) return null; // sent here by "Add a person" in a popover
+    intent.addPerson = false;
+    return { id: null, body: { ...EMPTY, is_me: !people.some(p => p.is_me) } };
+  });
+  const [rError, setRError] = useState<string | null>(null);
+  const addBtn = useRef<HTMLButtonElement>(null);
   const [removing, setRemoving] = useState<PersonOut | null>(null);
   const [pError, setPError] = useState<string | null>(null);
-  const editP = (p: PersonOut | null) => { setForm({ id: p?.id ?? null, body: p ? { name: p.name, email: p.email, phone: p.phone, pager: p.pager, role: p.role, is_me: p.is_me } : { ...EMPTY, is_me: !me } }); setPError(null); setRemoving(null); };
+  const editP = (p: PersonOut | null) => { setForm({ id: p?.id ?? null, body: p ? { name: p.name, email: p.email, phone: p.phone, pager: p.pager, role: p.role, is_me: p.is_me } : { ...EMPTY, is_me: !me } }); setPError(null); setRemoving(null); setRError(null); };
   const setP = (patch: Partial<PersonIn>) => { setForm(f => f && { ...f, body: { ...f.body, ...patch } }); setPError(null); };
   const saveP = async (e: FormEvent) => {
     e.preventDefault();
@@ -53,9 +60,8 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
     if (!body.name) return setPError("Type the person's name.");
     try { await (form.id ? updatePerson(form.id, body) : addPerson(body)); setForm(null); onChanged("people"); } catch (err) { setPError(failure(err)); }
   };
-  const dropP = async (p: PersonOut) => { try { await removePerson(p.id); setRemoving(null); setForm(null); onChanged("people"); } catch (err) { setPError(failure(err)); } };
+  const dropP = async (p: PersonOut) => { try { await removePerson(p.id); setRemoving(null); setForm(null); onChanged("people"); addBtn.current?.focus({ preventScroll: true }); } catch (err) { setRError(failure(err)); } };
   const editing = form?.id ? people.find(p => p.id === form.id) : undefined;
-  const busy = editing ? comingUp(editing.id) : 0;
 
   // Days off form
   const [kind, setKind] = useState<PtoKind>("vacation");
@@ -78,7 +84,8 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const others = mine.filter(p => p.id !== ptoId);
   const candidate: PtoOut | null = range && me ? { id: ptoId ?? "new", person_id: me.id, kind, start_date: from, end_date: to, note } : null;
   const byYear = range ? workdaysByYear(from, to) : {};
-  const clash = candidate ? ptoClashes(rota, [candidate], me!.id, zone).filter(c => c.end > now)[0] : undefined;
+  const overlap = candidate ? others.find(o => o.start_date <= to && o.end_date >= from) : undefined; // the server refuses it too; say so before showing days
+  const clash = candidate && !overlap ? ptoClashes(rota, [candidate], me!.id, zone).filter(c => c.end > now)[0] : undefined;
   const saveO = async (e: FormEvent) => {
     e.preventDefault();
     if (!me) return setOError("Mark yourself as Me in the people list first.");
@@ -119,7 +126,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
             <div className={css.sec} style={{ paddingBottom: 6 }}>
               <div className={css.head}>
                 <div style={{ display: "grid", gap: 2 }}><h3 id="pp-people">On-call people</h3><span className={styles.hint}>Picked from this list when you add a shift. One person is marked Me.</span></div>
-                <button type="button" className={styles.btn} onClick={() => editP(null)}>Add person</button>
+                <button type="button" ref={addBtn} className={styles.btn} onClick={() => editP(null)}>Add person</button>
               </div>
             </div>
             <div style={{ overflowX: "auto" }}>
@@ -138,15 +145,33 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                         <td className={n ? undefined : css.faint}>{n ? `${n} coming up` : "None coming up"}</td>
                         <td><span className={css.acts}>
                           <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${p.name}`} title={`Edit ${p.name}`} onClick={() => editP(p)}>{PEN}</button>
-                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${p.name}`} title={`Remove ${p.name}`} onClick={() => { editP(p); setRemoving(p); }}>{BIN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${p.name}`} title={`Remove ${p.name}`} onClick={() => { setForm(null); setPError(null); setRError(null); setRemoving(p); }}>{BIN}</button>
                         </span></td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-              {people.length === 0 && <p className={styles.emptyRow}>Nobody on the list yet. Add the people who go on call, starting with yourself.</p>}
+              {people.length === 0 && <p className={styles.emptyRow} aria-busy={loading || undefined}>{loading ? "Loading people..." : "Nobody on the list yet. Add the people who go on call, starting with yourself."}</p>}
             </div>
+            {removing && (() => {
+              const n = comingUp(removing.id);
+              return n > 0 ? (
+                <div className={styles.alert} data-tone="warn" role="alert" style={{ margin: "0 16px 16px" }}>
+                  <div>{removing.name.split(/\s+/)[0]} has {n} coming up {n === 1 ? "shift" : "shifts"}. Removing this person leaves {n === 1 ? "it" : "them"} without a person, so remove or reassign {n === 1 ? "it" : "them"} first.</div>
+                  <button type="button" className={styles.btn} autoFocus onClick={() => setRemoving(null)}>Close</button>
+                </div>
+              ) : (
+                <div className={styles.dialog} role="alertdialog" aria-label="Remove person" style={{ margin: "0 16px 16px" }}>
+                  <span>Remove {removing.name} from the people list?</span>
+                  {rError && <p className={styles.err} role="alert">{rError}</p>}
+                  <div className={styles.row}>
+                    <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => void dropP(removing)}>Yes, remove person</button>
+                    <button type="button" className={styles.btn} autoFocus onClick={() => setRemoving(null)}>Keep person</button>
+                  </div>
+                </div>
+              );
+            })()}
           </section>
 
           {form && (
@@ -167,20 +192,10 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               {me && me.id !== form.id && <span className={styles.hint}>{me.name} is Me today. Turning this on moves Me and your days off to this person.</span>}
               {me && me.id === form.id && <span className={styles.hint}>To change who is Me, turn it on for another person.</span>}
               {!me && <span className={styles.hint}>Nobody is Me yet. Your days off and the PTO lane follow the person marked Me.</span>}
-              {editing && busy > 0 && <div className={styles.alert} data-tone="warn"><div>{editing.name.split(/\s+/)[0]} has {busy} coming up {busy === 1 ? "shift" : "shifts"}. Removing this person leaves {busy === 1 ? "it" : "them"} without a person, so remove or reassign {busy === 1 ? "it" : "them"} first.</div></div>}
-              {removing && (
-                <div className={styles.dialog} role="alertdialog" aria-label="Remove person">
-                  <span>Remove {removing.name} from the people list?</span>
-                  <div className={styles.row}>
-                    <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => void dropP(removing)}>Yes, remove person</button>
-                    <button type="button" className={styles.btn} autoFocus onClick={() => setRemoving(null)}>Keep person</button>
-                  </div>
-                </div>
-              )}
               {pError && <p className={styles.err} role="alert">{pError}</p>}
               <div className={styles.row}>
-                {editing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setRemoving(editing)}>Remove person</button>}
-                <button type="button" className={`${styles.btn} ${styles.push}`} onClick={() => { setForm(null); setRemoving(null); }}>Cancel</button>
+                {editing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => { setRError(null); setRemoving(editing); }}>Remove person</button>}
+                <button type="button" className={`${styles.btn} ${styles.push}`} onClick={() => setForm(null)}>Cancel</button>
                 <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>{form.id ? "Save changes" : "Add person"}</button>
               </div>
             </form>
@@ -202,7 +217,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                         <td>{dayText(p.start_date)}</td>
                         <td>{dayText(p.end_date)}</td>
                         <td style={{ fontVariantNumeric: "tabular-nums" }}>{workdaysByYear(p.start_date, p.end_date)[String(year)] ?? 0}</td>
-                        <td className={p.note ? undefined : css.faint}>{p.note || "None"}</td>
+                        <td>{p.note}</td>
                         <td><span className={`okx-badge ${STATUS_TONE[st]}`}>{st}</span></td>
                         <td><span className={css.acts}>
                           <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} onClick={() => editO(p)}>{PEN}</button>
@@ -213,7 +228,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                   })}
                 </tbody>
               </table>
-              {yearRows.length === 0 && <p className={styles.emptyRow}>No days off in {year}.</p>}
+              {yearRows.length === 0 && <p className={styles.emptyRow} aria-busy={loading || undefined}>{loading ? "Loading days off..." : `No days off in ${year}.`}</p>}
             </div>
             {dropping && (
               <div className={styles.dialog} role="alertdialog" aria-label="Remove days off" style={{ margin: "0 16px 16px" }}>
@@ -273,7 +288,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
             <p className={css.small} style={{ margin: 0 }}>
               <span className={ptoTone("sick")}><i className={css.kindDot} />Sick</span> {taken("sick")} taken. <span className={ptoTone("other")}><i className={css.kindDot} />Other</span> {taken("other")} taken.
             </p>
-            <p className={styles.hint} style={{ margin: 0 }}>Weekends are not counted. Vacation and National days are counted apart, and Sick and Other have no allowance. Days off live in OmniKrux only and show in every Calendar view as all-day blocks.</p>
+            <p className={styles.hint} style={{ margin: 0 }}>Weekends are not counted. Days per year and National days are the same every year. Vacation and National days are counted apart, and Sick and Other have no allowance. Days off live in OmniKrux only and show in every Calendar view as all-day blocks.</p>
           </section>
 
 
@@ -292,7 +307,12 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               <RangeMonth month={month} from={range ? from : ""} to={range ? to : ""} today={today} onMonth={setMonth} onPick={pickDay} />
             </div>
             <span className={styles.hint}>{pickEnd ? "Pick the last day." : "Striped days are weekends and are not counted."}</span>
-            {candidate && (
+            {overlap && (
+              <div className={styles.alert} data-tone="bad" role="status">
+                <div><b>These days overlap days off you already have.</b>{PTO_NAMES[overlap.kind]} from {dayText(overlap.start_date)} to {dayText(overlap.end_date)}. Pick other days or edit that one.</div>
+              </div>
+            )}
+            {candidate && !overlap && (
               <div className={styles.alert} data-tone="ok" role="status">
                 <div>
                   <b>{workdays(from, to)} working {workdays(from, to) === 1 ? "day" : "days"}.</b>

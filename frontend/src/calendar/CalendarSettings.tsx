@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { getInviteCalendar, putInviteCalendar, putZone } from "./api/client";
@@ -7,6 +7,12 @@ import { SettingsNote } from "./SettingsNote";
 import styles from "./Calendar.module.css";
 
 const NONE = "";
+
+/** UTC and the browser's zone first, then every zone the browser knows. shortcut: a browser without the list offers only those two, upgrade if one still ships without it. */
+export function zoneChoices(browser: string): string[] {
+  const all = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  return [...new Set(["UTC", browser, ...all])];
+}
 
 /** Calendar's tab in Settings: which CalDAV calendar receives the invites accepted in Email. */
 export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "mail-accounts" | "channels"): void }) {
@@ -18,13 +24,17 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
   const saved = status.data?.zone;
   const browser = browserZone();
   const [zoneNote, setZoneNote] = useState("");
-  async function useBrowserZone() {
+  const zones = useMemo(() => zoneChoices(browser), [browser]);
+  const [typed, setTyped] = useState<string | null>(null);
+  async function saveZone(zone: string) {
     try {
-      await putZone(browser);
+      await putZone(zone);
+      setTyped(null);
       setZoneNote("Saved");
       await client.invalidateQueries({ queryKey: ["calendar", "status"] });
     } catch (e) { setZoneNote(failure(e)); }
   }
+  const chosen = typed ?? saved ?? "";
   const value = q.data?.current ? `${q.data.current.account_id}|${q.data.current.calendar_id}` : NONE;
 
   async function choose(next: string) {
@@ -39,11 +49,21 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
   }
 
   return <SettingsNote title="Calendar">
-    <p>Calendar uses the accounts below. {link("Notification channels", "channels")} for reminders are in General.</p>
+    <p>Calendar uses the accounts you connect in the {link("Accounts", "mail-accounts")} tab. {link("Notification channels", "channels")} for reminders are in General.</p>
     {saved && <>
       <h3 style={{ margin: "16px 0 4px", fontSize: 15, fontWeight: 600 }}>Time zone</h3>
       <p>Reminders and checklists use {saved}. It only changes here, never because a browser opened Calendar.</p>
-      {saved !== browser && <p>This browser reports {browser}. <button type="button" className={styles.linkBtn} onClick={() => void useBrowserZone()}>Use {browser}</button></p>}
+      <div className={styles.field} style={{ maxWidth: 360 }}>
+        <label htmlFor="cal-zone">Search time zones</label>
+        <input id="cal-zone" list="cal-zones" value={chosen} autoComplete="off" onChange={e => { setTyped(e.target.value); setZoneNote(""); }} onFocus={e => e.target.select()} />
+        <datalist id="cal-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
+      </div>
+      <p>
+        <button type="button" className={styles.btn} disabled={!zones.includes(chosen) || chosen === saved} onClick={() => void saveZone(chosen)}>Save time zone</button>{" "}
+        {saved !== "UTC" && <button type="button" className={styles.linkBtn} onClick={() => void saveZone("UTC")}>Use UTC</button>}{" "}
+        {saved !== browser && <button type="button" className={styles.linkBtn} onClick={() => void saveZone(browser)}>Use the browser's zone ({browser})</button>}
+      </p>
+      {chosen !== "" && !zones.includes(chosen) && <p role="status">Pick a zone from the list, such as {browser}.</p>}
       <span role="status">{zoneNote}</span>
     </>}
     <h3 style={{ margin: "16px 0 4px", fontSize: 15, fontWeight: 600 }}>Calendar for email invites</h3>

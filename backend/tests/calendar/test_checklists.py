@@ -207,7 +207,7 @@ async def test_delete_keeps_the_tasks_already_made(cal):
 async def test_custom_schedule_is_checked_and_saved(cal):
     body = {
         "title": "Rounds",
-        "steps": [],
+        "steps": [{"text": "Walk the racks"}],
         "schedule": {"every": "custom", "every_unit": "weekdays"},
     }
     bad = await cal.client.post("/api/calendar/checklists", json=body)
@@ -219,3 +219,16 @@ async def test_custom_schedule_is_checked_and_saved(cal):
         "/api/calendar/checklists", json={**body, "schedule": {"every": "day"}}
     )
     assert daily.status_code == 200 and daily.json()["next"] == "2026-12-03"
+
+
+async def test_a_checklist_needs_at_least_one_step(cal):
+    body = {"title": "Rounds", "steps": [], "schedule": {"every": "day"}}
+    bad = await cal.client.post("/api/calendar/checklists", json=body)
+    assert bad.status_code == 422 and bad.json()["detail"]["code"] == "no_steps"
+    made = (
+        await cal.client.post(
+            "/api/calendar/checklists", json={**body, "steps": [{"text": "Walk the racks"}]}
+        )
+    ).json()
+    cleared = await cal.client.put(f"/api/calendar/checklists/{made['id']}", json=body)
+    assert cleared.status_code == 422 and cleared.json()["detail"]["code"] == "no_steps"

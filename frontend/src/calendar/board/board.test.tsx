@@ -68,6 +68,21 @@ describe("Board", () => {
     await waitFor(() => expect(calls.find(c => c.url.endsWith("/tasks/t2/move"))?.body).toEqual({ column: "done" }));
   });
 
+  it("moves a card to a column on its right with the full drag sequence (R6)", async () => {
+    await board();
+    for (const [target, name] of [["doing", "Doing"], ["waiting", "Waiting"]]) {
+      calls.length = 0;
+      const card = (await screen.findByRole("button", { name: "Plain" })).closest("article")!;
+      const col = screen.getByRole("region", { name });
+      fireEvent.dragStart(card);
+      fireEvent.dragEnter(col);
+      fireEvent.dragOver(col);
+      fireEvent.drop(within(col).getByRole("button", { name: /Add task/ })); // a child of the column: the drop bubbles
+      fireEvent.dragEnd(card);
+      await waitFor(() => expect(calls.find(c => c.url.endsWith("/tasks/t2/move"))?.body).toEqual({ column: target }));
+    }
+  });
+
   it("disables the move-left button in To do and move-right in Done", async () => {
     tasks = [mk("t2", "Plain", "todo"), mk("t3", "Finished", "done")];
     await board();
@@ -174,6 +189,30 @@ describe("Task panel", () => {
     expect(calls.some(c => c.method === "POST" && c.url === "/api/calendar/tasks")).toBe(false);
   });
 
+  it("picking another column only changes the field, Save task saves (R24)", async () => {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Plain" }));
+    const panel = await screen.findByRole("dialog", { name: "Task" });
+    await userEvent.click(within(panel).getByRole("button", { name: "Waiting" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Done" }));
+    expect(calls.some(c => c.method !== "GET" && c.url.startsWith("/api/calendar/tasks"))).toBe(false);
+    expect(screen.getByRole("dialog", { name: "Task" })).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "Done" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("puts the cursor in the step that Add a step adds (R23)", async () => {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Plain" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add a step" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Step 1")));
+  });
+
+  it("says a task due today is due today (R22)", async () => {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "New task" }));
+    expect(await screen.findByText(/^Due today\. Shows on the calendar/)).toBeTruthy();
+  });
+
   it("hides the reminder for a done task", async () => {
     tasks = [mk("t3", "Shipped", "done")];
     await board();
@@ -230,6 +269,29 @@ describe("Workflow editing", () => {
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(saved()).toBeUndefined();
     expect(screen.getByRole("region", { name: "To do" })).toBeTruthy();
+  });
+
+  it("warns how many done tasks reopen when the done role moves, and asks first (R25)", async () => {
+    tasks = [mk("t1", "Shipped", "done"), mk("t3", "Also shipped", "done"), mk("t2", "Plain", "todo")];
+    await edit();
+    // Done moves left: Waiting becomes the last column.
+    const grip = screen.getByRole("button", { name: /^Move Done, column 4/ });
+    grip.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await userEvent.click(screen.getByRole("button", { name: "Save workflow" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Reopen done tasks" });
+    expect(ask.textContent).toMatch(/reopens 2 done tasks/);
+    expect(saved()).toBeUndefined();
+    await userEvent.click(within(ask).getByRole("button", { name: "Yes, reopen them and save" }));
+    await waitFor(() => expect(saved()).toBeDefined());
+  });
+
+  it("does not warn when the done column stays last", async () => {
+    tasks = [mk("t1", "Shipped", "done")];
+    await edit();
+    await userEvent.click(screen.getByRole("button", { name: "Save workflow" }));
+    await waitFor(() => expect(saved()).toBeDefined());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("counts the last column as done", async () => {

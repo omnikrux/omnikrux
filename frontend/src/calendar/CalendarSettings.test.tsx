@@ -32,3 +32,33 @@ describe("Calendar settings", () => {
     expect(screen.getAllByRole("button", { name: "Retry" }).length).toBe(1);
   });
 });
+
+describe("Calendar settings: time zone", () => {
+  it("picks a zone from the list, saves it and goes back to UTC", async () => {
+    let zone = "UTC";
+    const puts: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const answer = (v: unknown) => ({ ok: true, status: 200, json: async () => v, text: async () => JSON.stringify(v) }) as Response;
+      if (init?.method === "PUT") { const b = JSON.parse(String(init.body)); puts.push(b); zone = b.zone; return answer({ zone }); }
+      if (url.endsWith("/status")) return answer({ zone, dropped: [], reminder_problems: [] });
+      return answer({ current: null, choices: [], unavailable: [], connected: 0 });
+    }));
+    const onOpen = vi.fn();
+    render(<QueryClientProvider client={new QueryClient()}><CalendarSettings onOpenGeneral={onOpen} /></QueryClientProvider>);
+    const box = await screen.findByLabelText("Search time zones");
+    const save = screen.getByRole("button", { name: "Save time zone" });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.clear(box);
+    await userEvent.type(box, "Mars/Base");
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Pick a zone from the list/)).toBeTruthy();
+    await userEvent.clear(box);
+    await userEvent.type(box, "Europe/Paris");
+    await userEvent.click(save);
+    await waitFor(() => expect(puts[0]).toEqual({ zone: "Europe/Paris", explicit: true }));
+    await userEvent.click(await screen.findByRole("button", { name: "Use UTC" }));
+    await waitFor(() => expect(puts[1]).toEqual({ zone: "UTC", explicit: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Accounts" }));
+    expect(onOpen).toHaveBeenCalledWith("mail-accounts");
+  });
+});

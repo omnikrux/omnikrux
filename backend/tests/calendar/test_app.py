@@ -37,6 +37,20 @@ async def test_zone_put_is_audited_and_kept(cal):
     assert cal.hub.audits[-1].items() >= want.items()
 
 
+async def test_zone_can_go_back_to_utc_and_a_browser_report_never_moves_it(cal):
+    put = cal.client.put
+    assert (
+        await put("/api/calendar/zone", json={"zone": "Europe/Berlin", "explicit": True})
+    ).status_code == 200
+    assert (await put("/api/calendar/zone", json={"zone": "UTC", "explicit": True})).json() == {
+        "zone": "UTC"
+    }
+    assert (await cal.client.get("/api/calendar/zone")).json() == {"zone": "UTC"}
+    assert (await cal.client.get("/api/calendar/status")).json()["zone"] == "UTC"
+    # a browser only reports its zone: once one is stored, the report is ignored
+    assert (await put("/api/calendar/zone", json={"zone": "Asia/Tokyo"})).json() == {"zone": "UTC"}
+
+
 async def test_bad_zone_refused(cal):
     r = await cal.client.put("/api/calendar/zone", json={"zone": "Mars/Base"})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "bad_zone"

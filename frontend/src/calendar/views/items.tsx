@@ -114,7 +114,7 @@ export function EventChip({ d, e, timed, detail, keys, drag }: { d: ViewData; e:
   const hint = movable && keys ? (keys === "days" ? " Alt with the arrow keys moves it." : " Alt with the arrow keys moves it, and Alt with Shift and Up or Down changes its length.") : "";
   return (
     <button type="button" className={`${styles.item} ${e.status ? styles.faded : ""}`} style={colourOf(d, e)} data-ekey={e.key} draggable={movable && drag ? true : undefined}
-      title={`${e.title}, ${range(d, e)}${e.status ? `, ${e.status}` : ""}.${hint}`} onClick={() => d.onEvent(e)} onKeyDown={onKeyDown}>
+      title={`${e.title}, ${range(d, e)}${e.location ? `, ${e.location}` : ""}${e.status ? `, ${e.status}` : ""}.${hint}`} onClick={() => d.onEvent(e)} onKeyDown={onKeyDown}>
       {timed && !detail && <time>{hhmm(new Date(e.start), d.zone)}</time>}
       {e.title}
       {e.status && detail && <span className={styles.chipMeta}>{e.status === "declined" ? "Declined" : "Cancelled"}</span>}
