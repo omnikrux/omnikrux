@@ -21,3 +21,11 @@ describe("viewAddress", () => {
     expect(hashView("#/email/folder/%E0%A4%A", [acc]).missing).toBe(true);
   });
 });
+
+describe("viewAddress, ids across accounts", () => {
+  it("an exact folder id in a later account wins over a name match in an earlier one", () => {
+    const first = account({ id: "a1", folders: [{ folder_id: "x-1", name: "f-2", role: "other", parent: null, unread: 0 }] });
+    const second = account({ id: "a2", folders: [{ folder_id: "f-2", name: "Other", role: "other", parent: null, unread: 0 }] });
+    expect(hashView("#/email/folder/f-2", [first, second]).view).toEqual({ kind: "folder", account: "a2", folder: "f-2" });
+  });
+});

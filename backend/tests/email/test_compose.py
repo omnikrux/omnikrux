@@ -60,7 +60,7 @@ def test_forward_keeps_attachments():
 
 def test_signature_appended_after_one_blank_line():
     message = build("new", signature="Ops team", draft=DraftIn(to="a@b.co", body="Hi"))
-    assert message.get_content().startswith("Hi\n\nOps team")
+    assert message.get_content().startswith("Hi\n\n-- \nOps team")
 
 
 def test_uploads_and_bad_address():

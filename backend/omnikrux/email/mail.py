@@ -32,7 +32,11 @@ class Unreadable(ValueError):
 def parse(raw: bytes) -> EmailMessage:
     """Raises `Unreadable` for a mail built to be too costly to read."""
     lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")  # the parser also ends at a bare CR
-    if lines.count(b"\n--") > MAX_BOUNDARY_LINES or len(CONTAINER.findall(lines)) > MAX_CONTAINERS:
+    top = lines.split(b"\n\n", 1)[0].lower()
+    multipart = b"multipart/" in top or b"message/" in top  # a text mail has no boundaries
+    if (multipart and lines.count(b"\n--") > MAX_BOUNDARY_LINES) or len(
+        CONTAINER.findall(lines)
+    ) > MAX_CONTAINERS:
         raise Unreadable(TOO_COMPLEX)
     try:
         return BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[return-value]
@@ -103,6 +107,13 @@ def read_message(
         }
 
 
+def attachment_name(part: EmailMessage) -> str | None:
+    """The name the reader and a draft resave both use for a file part; None for a body part."""
+    if name := part.get_filename():
+        return name
+    return "attachment" if part.get_content_disposition() == "attachment" else None
+
+
 def size_of(part: EmailMessage) -> int:
     """The size of an attachment; base64 is measured from its text, not decoded."""
     if str(part.get("Content-Transfer-Encoding") or "").strip().lower() == "base64":
@@ -131,11 +142,11 @@ def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_
         cid = str(part.get("Content-ID") or "").strip("<> ")
         if cid and cid.lower() in referenced:
             continue  # an inline picture, not a file
-        if part.get_filename() or part.get_content_disposition() == "attachment":
+        if name := attachment_name(part):
             attachments.append(
                 {
                     "part": number,
-                    "filename": part.get_filename() or "attachment",
+                    "filename": name,
                     "size": size_of(part),
                     "content_type": part.get_content_type(),
                 }
@@ -178,12 +189,16 @@ def as_row(account_id: str, header: Header) -> SimpleNamespace:
 async def update_cache(
     sessions: async_sessionmaker, account_id: str, message_ids: list[str], **values
 ) -> None:
-    where = (HeaderRow.account_id == account_id, HeaderRow.message_id.in_(message_ids))
     async with sessions() as session, session.begin():
-        if values:
-            await session.execute(update(HeaderRow).where(*where).values(**values))
-        else:  # moved or deleted: the next sync lists them where they went
-            await session.execute(delete(HeaderRow).where(*where))
+        for start in range(0, len(message_ids), 500):  # SQLite caps the variables in one statement
+            where = (
+                HeaderRow.account_id == account_id,
+                HeaderRow.message_id.in_(message_ids[start : start + 500]),
+            )
+            if values:
+                await session.execute(update(HeaderRow).where(*where).values(**values))
+            else:  # moved or deleted: the next sync lists them where they went
+                await session.execute(delete(HeaderRow).where(*where))
 
 
 async def gather_limited(coros: list, timeout: float) -> list:

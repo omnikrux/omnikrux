@@ -107,6 +107,7 @@ class FakeImap:
         }
         self.caps = {"IMAP4rev1", "UIDPLUS", "IDLE", "MOVE"}
         self.hang = False
+        self.max_line: int | None = None  # a longer command is answered BAD, like Dovecot
         self.copyuid = True  # False: COPY and MOVE do not say where the mail went
         self.stall: str | None = (
             None  # a command answered only after a pause, as a slow server does
@@ -189,6 +190,9 @@ class FakeImap:
                 tag, rest, literals = await self._read(reader, writer)
                 if not rest:
                     break
+                if self.max_line and len(rest) > self.max_line:
+                    writer.write(f"{tag} BAD Too long argument\r\n".encode())
+                    continue
                 words = tokens(rest)
                 command = words[0].upper()
                 self.commands.append(command if command != "UID" else f"UID {words[1].upper()}")

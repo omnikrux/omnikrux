@@ -62,6 +62,13 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     document.addEventListener("keydown", onEsc);
     return () => document.removeEventListener("keydown", onEsc);
   }, [drawer]);
+  // a drag that ends outside any folder (or is cancelled) must not leave the folders marked
+  useEffect(() => {
+    if (!dragging) return;
+    const stop = () => setDragging(null);
+    document.addEventListener("dragend", stop); document.addEventListener("drop", stop);
+    return () => { document.removeEventListener("dragend", stop); document.removeEventListener("drop", stop); };
+  }, [dragging]);
   const [toast, setToast] = useState<Toast | null>(null);
   const [hold, setHold] = useState(false);  // the toast has focus or the pointer: it stays
   useEffect(() => setHold(false), [toast]);
@@ -153,7 +160,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   // the address follows the view, without a history entry of its own
   useEffect(() => {
     if (!checked || !window.location.hash.startsWith("#/email")) return;
-    if (sameView(hashView(window.location.hash, accounts).view, view)) return;
+    const there = hashView(window.location.hash, accounts);
+    if (!there.missing && sameView(there.view, view)) return;  // a missing folder's address is rewritten to the view shown
     window.history.replaceState(window.history.state, "", viewHash(view, accounts));
   }, [view, checked, accounts]);
   const searching = search.trim() !== "" && view.kind !== "scheduled";
@@ -180,12 +188,15 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const keyText = JSON.stringify(listKey);
   useEffect(() => setPollError(false), [keyText]);
   // shortcut: only the first page is polled; a shifted cursor (new mail) falls back to refetching every loaded page
+  const acted = useRef(0);  // counts the actions, so a poll that raced one drops its answer
   const pollFirst = async () => {
     if (searching || view.kind === "scheduled" || !accountsQ.isSuccess || client.isFetching({ queryKey: listKey, exact: true }) > 0) return;
     const old = client.getQueryData<ListData>(listKey);
     if (!old) { await list.refetch(); return; }
+    const started = acted.current;
     try {
       const fresh = await page(undefined);
+      if (acted.current !== started) return;  // an action ran meanwhile: this answer may predate it
       setPollError(false);
       if (old.pages.length > 1 && old.pages[0].next !== fresh.next) await client.invalidateQueries({ queryKey: listKey, exact: true, refetchType: "active" });
       else client.setQueryData<ListData>(listKey, (cur) => cur && { ...cur, pages: [fresh, ...cur.pages.slice(1)] });
@@ -283,6 +294,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   }, 30);
   const act = async (c: Conversation, action: MailAction, done: string, folder?: string): Promise<void> => {
     const field = FIELD[action];
+    acted.current++;
     if (field) {
       const settle = mark(c, ...field);
       if (done) say(done);
@@ -355,8 +367,11 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       // the saved text ends with a line break after the signature: compare both without it, so the signature is cut once
       let body = (m.text ?? "").trimEnd();
       const sig = signature.text.trimEnd();
-      const cut = body.lastIndexOf("\n-- \n");
-      if (cut >= 0 && sig && body.slice(cut + 5).trimEnd() === sig) body = body.slice(0, cut);
+      // saved mail is: text, a "-- " line, the signature, then the quote (reply or forward) if any
+      const q = body.search(/^(On .* wrote:|-{5,} Forwarded message -{5,})$/m);
+      const head = "\n" + (q >= 0 ? body.slice(0, q) : body);
+      const cut = head.lastIndexOf("\n-- \n");
+      if (cut >= 0 && (!sig || head.slice(cut + 5).trim() === sig)) body = head.slice(1, cut).trimEnd() + (q >= 0 ? "\n\n" + body.slice(q) : "");
       else if (sig && body.endsWith(sig)) body = body.slice(0, -sig.length);
       body = body.trimEnd();
       setCompose({ account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject, body, kept: m.attachments.map((a) => a.filename) });
@@ -424,8 +439,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   return (
     <div className={s.app} data-testid="email-app" data-pane={selected ? "message" : "list"} data-drawer={drawer || undefined} style={{ "--list": `${listWidth}px` } as CSSProperties}>
       <FolderPane accounts={accounts} view={view} dragging={dragging}
-        onDrop={(c, f) => { setDragging(null); if (!(view.kind === "folder" && view.folder === f.folder_id) && !(f.role === "inbox" && view.kind === "inbox")) void act(c, "move", `Moved to ${f.name}`, f.folder_id); }}
-        onFolderChanged={(oldId, newId, message) => { if (message) say(message); if (oldId && view.kind === "folder" && view.folder === oldId) change(newId ? { ...view, folder: newId } : { kind: "inbox", account: view.account }); void refreshAccounts(); }} templates={templatesQ.data?.templates.length ?? 0}
+        onDrop={(c, f) => { setDragging(null); if (!(view.kind === "folder" && view.account === c.account_id && view.folder === f.folder_id) && !(f.role === "inbox" && view.kind === "inbox")) void act(c, "move", `Moved to ${f.name}`, f.folder_id); }}
+        onFolderChanged={(account, oldId, newId, message) => { if (message) say(message); if (oldId && view.kind === "folder" && view.account === account && view.folder === oldId) change(newId ? { ...view, folder: newId } : { kind: "inbox", account: view.account }); void refreshAccounts(); }} templates={templatesQ.isError ? undefined : templatesQ.data?.templates.length ?? 0}
         onView={change} onCompose={newMail} onTemplates={() => onOpenAppSettings?.()} onSettings={() => onOpenSettings("mail-accounts")} />
       {drawer && <button type="button" className={s.drawerScrim} aria-label="Close folders" tabIndex={-1} onClick={closeDrawer} />}
       <section ref={middle} className={s.middle} aria-label="Mail">

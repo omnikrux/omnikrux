@@ -20,10 +20,13 @@ export function hashView(hash: string, accounts?: MailAccount[]): { view: View; 
     const id = decode(a), account = decode(b);
     if (id === undefined) return { view: { kind: "inbox" }, missing: true };
     if (!accounts) return { view: { kind: "folder", folder: id }, missing: false };
-    for (const x of accounts) {
-      if (account && x.id !== account) continue;
-      const f = x.folders.find((f) => f.folder_id === id) ?? x.folders.find((f) => f.name.toLowerCase() === id.toLowerCase());
-      if (f) return { view: { kind: "folder", account: x.id, folder: f.folder_id }, missing: false };
+    const mine = accounts.filter((x) => !account || x.id === account);
+    // an exact id in any account wins over a name in an earlier one
+    for (const by of [(f: MailAccount["folders"][number]) => f.folder_id === id, (f: MailAccount["folders"][number]) => f.name.toLowerCase() === id.toLowerCase()]) {
+      for (const x of mine) {
+        const f = x.folders.find(by);
+        if (f) return { view: { kind: "folder", account: x.id, folder: f.folder_id }, missing: false };
+      }
     }
     return { view: { kind: "inbox" }, missing: true };
   }

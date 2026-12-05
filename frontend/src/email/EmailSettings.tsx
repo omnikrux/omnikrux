@@ -63,6 +63,7 @@ export function EmailSettings() {
   return (
     <div className={s.settingsTab}>
       <h2 className={s.sectionTitle}>Reply templates</h2>
+      {templatesQ.isError && <><p role="alert">Could not load your templates.</p><button type="button" className={s.ghost} onClick={() => void templatesQ.refetch()}>Try again</button></>}
       {templates.length === 0 && templatesQ.isSuccess && <p className={s.dim}>No templates yet. Add one below and insert it from the writing box.</p>}
       <ul className={s.plain_list}>
         {templates.map((t) => (

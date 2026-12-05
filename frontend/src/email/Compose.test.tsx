@@ -175,3 +175,34 @@ describe("Compose field names", () => {
     for (const n of ["To", "Cc", "Bcc", "Subject"]) expect((screen.getByRole("textbox", { name: n }) as HTMLInputElement).name).toBe(n.toLowerCase());
   });
 });
+
+describe("Compose, review fixes", () => {
+  it("two kept attachments with the same name are removed one at a time", () => {
+    installFakeEmailApi();
+    render(<Compose init={{ account_id: "acc_1", mode: "new", to: "a@x.test", subject: "Hi", kept: ["a.pdf", "a.pdf"] }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={() => {}} onSending={() => {}} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove a.pdf" })[0]);
+    expect(screen.getAllByRole("button", { name: "Remove a.pdf" })).toHaveLength(1);
+  });
+
+  it("Send later asks about an empty subject like Send does", () => {
+    installFakeEmailApi();
+    render(<Compose init={{ account_id: "acc_1", mode: "new", to: "a@x.test", subject: "" }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={() => {}} onSending={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send later" }));
+    expect(screen.getByText("Send without a subject?")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Quick choices" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Schedule anyway" }));
+    expect(screen.getByRole("group", { name: "Quick choices" })).toBeTruthy();
+  });
+
+  it("leaving the page with unsaved edits asks first", () => {
+    installFakeEmailApi();
+    render(<Compose init={{ account_id: "acc_1", mode: "new", to: "a@x.test", subject: "Hi" }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={() => {}} onSending={() => {}} />);
+    const clean = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "x" } });
+    const dirty = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+  });
+});

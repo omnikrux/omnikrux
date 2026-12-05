@@ -306,6 +306,8 @@ async def conversations(
     state = request.app.state
     if folder and not account:
         raise fail(422, "account_required", "Pick an account to open one of its folders.")
+    if account:
+        await address_of(request, account)  # an unknown account answers 404
     syncing = False
     if folder:
         state.sync.open_folder(account, folder)
@@ -493,7 +495,10 @@ async def thread(
             for r in await session.scalars(
                 select(InviteAnswerRow).where(
                     InviteAnswerRow.account_id == account_id,
-                    InviteAnswerRow.message_id.in_(message_ids),
+                    InviteAnswerRow.message_id.in_(message_ids)
+                    | InviteAnswerRow.uid.in_(
+                        [m["invite"]["uid"] for m in messages if m["invite"]]
+                    ),
                 )
             )
         }
@@ -508,7 +513,11 @@ async def thread(
         invite = message["invite"]
         if not invite:
             continue
-        if (row := saved.get(message["message_id"])) is not None and not invite["cancelled"]:
+        # the answer follows the invitation, not the mail: a move gives the mail a new id
+        row = saved.get(message["message_id"]) or next(
+            (v for v in saved.values() if v.uid == invite["uid"]), None
+        )
+        if row is not None and not invite["cancelled"]:
             invite["answer"] = row.answer  # what the user answered here beats the mail's own
         # "Remove from Calendar" only for an event Email itself put there
         invite["calendar"] = invite["cancelled"] and invite["uid"] in added
@@ -564,7 +573,7 @@ async def message_part(account_id: str, message_id: str, part: int, request: Req
 
 class ActionIn(BaseModel):
     account_id: str
-    message_ids: list[str]
+    message_ids: list[str] = Field(max_length=5000)
     action: Literal["read", "unread", "flag", "unflag", "archive", "move", "trash", "delete"]
     folder_id: str | None = None
 
@@ -605,6 +614,7 @@ async def actions(body: ActionIn, request: Request) -> dict:
                 }.get(body.action, "That folder is not in this account."),
             )
     record: int | None = None
+    partial: list[str] = []
     kind = "trash" if target is not None and target.role == "trash" else body.action
 
     async def work(provider) -> None:
@@ -624,17 +634,34 @@ async def actions(body: ActionIn, request: Request) -> dict:
         elif body.action == "delete":
             await provider.delete_forever(ids)
         else:
-            await provider.move(ids, Folder(target.folder_id, target.name, target.role, None))
+            try:
+                await provider.move(ids, Folder(target.folder_id, target.name, target.role, None))
+            except BaseException:
+                partial.extend(getattr(provider, "moved_so_far", []))  # moved before it failed
+                raise
 
     try:
         with state.sync.local(body.account_id, ids):
             await state.sync.use(body.account_id, work)
     except BaseException as error:
+        if partial:
+            await mail.update_cache(state.sessionmaker, body.account_id, partial)
+            state.sync.refresh(body.account_id)
         if record is not None:
             await audit.finish(request, record, False, getattr(error, "message", None))
         raise
     if record is not None:
         await audit.finish(request, record, True)
+    if body.action not in FLAGS:  # a snoozed mail that was removed or moved must not wake up
+        async with state.sessionmaker() as session, session.begin():
+            await session.execute(
+                delete(JobRow).where(
+                    JobRow.account_id == body.account_id,
+                    JobRow.kind == "snooze",
+                    JobRow.state == "pending",
+                    JobRow.message_id.in_(ids),
+                )
+            )
     await mail.update_cache(state.sessionmaker, body.account_id, ids, **FLAGS.get(body.action, {}))
     if body.action not in FLAGS:
         state.sync.refresh(
@@ -798,26 +825,39 @@ async def save_draft(
         uploads.append(compose.Upload(f.filename or "", f.content_type or "", data))
     async with state.sessionmaker() as session:
         signature = await session.get(SignatureRow, account_id)
+        if draft_id and await session.scalar(
+            select(JobRow.id).where(
+                JobRow.account_id == account_id,
+                JobRow.kind == "send_later",
+                JobRow.message_id == draft_id,
+                JobRow.state.in_(("running", "sending")),
+            )
+        ):
+            raise fail(409, "being_sent", "This mail is being sent right now.")
 
     async def save(provider) -> str:
         carried: list[compose.Upload] = []
         if keep and draft_id:
             try:
-                old = await asyncio.to_thread(mail.parse, await provider.raw(draft_id))
-            except (ProviderError, mail.Unreadable):  # the old draft is gone: nothing to carry over
-                old = None
+                old = await asyncio.to_thread(mail.parse, await provider.draft(draft_id))
+            except ProviderError as error:
+                if error.code != "not_found":  # a passing error must not drop the files
+                    raise
+                old = None  # the old draft is gone: nothing to carry over
             wanted = list(
                 keep
             )  # each name is carried once, so a new file of the same name stays separate
             for part in mail.parts_of(old) if old else []:
-                name = part.get_filename()
-                if part.get_content_disposition() == "attachment" and name in wanted:
+                name = mail.attachment_name(part)
+                if name in wanted:
                     wanted.remove(name)
                     carried.append(
                         compose.Upload(
                             name, part.get_content_type(), part.get_payload(decode=True) or b""
                         )
                     )
+            if sum(len(u.data) for u in carried + uploads) > compose.LIMIT:
+                raise fail(413, "too_large", "Attachments are larger than 25 MB.")
         original = None
         if reply_to and mode != "new":
             try:
@@ -853,6 +893,18 @@ async def save_draft(
         raise fail(
             422, "invalid_header", "The subject or an attachment name is not valid."
         ) from None
+    if draft_id and saved != draft_id:  # a scheduled draft keeps its schedule on the new copy
+        async with state.sessionmaker() as session, session.begin():
+            await session.execute(
+                update(JobRow)
+                .where(
+                    JobRow.account_id == account_id,
+                    JobRow.kind == "send_later",
+                    JobRow.message_id == draft_id,
+                    JobRow.state.in_(("pending", "missed")),
+                )
+                .values(message_id=saved)
+            )
     state.sync.refresh(account_id)  # Drafts lists the saved copy soon
     return {"account_id": account_id, "draft_id": saved, "saved_at": iso(state.now())}
 
@@ -937,6 +989,9 @@ async def change_template(request: Request, action: str, name: str, work) -> dic
     except templates.ShortcutTaken:
         await audit.finish(request, record, False, SHORTCUT_TAKEN[1])
         raise fail(409, *SHORTCUT_TAKEN) from None
+    except templates.Gone:
+        await audit.finish(request, record, False, "That template is gone.")
+        raise fail(404, "not_found", "That template is gone.") from None
     await audit.finish(request, record, True)
     return result
 
@@ -1035,7 +1090,10 @@ async def scheduled(request: Request) -> dict:
             await session.scalars(
                 select(JobRow)
                 .where(
-                    JobRow.kind == "send_later", JobRow.state.in_(("pending", "running", "missed"))
+                    JobRow.kind == "send_later",
+                    JobRow.state.in_(
+                        ("pending", "running", "sending", "unsure", "missed", "failed")
+                    ),
                 )
                 .order_by(JobRow.due_at)
             )
@@ -1048,7 +1106,7 @@ async def scheduled(request: Request) -> dict:
                 "draft_id": r.message_id,
                 "due_at": iso(r.due_at.replace(tzinfo=UTC)),
                 "tz": r.tz,
-                "state": "missed" if r.state == "missed" else "pending",
+                "state": "missed" if r.state in ("missed", "unsure", "failed") else "pending",
                 **json.loads(r.note or "{}"),
             }
             for r in rows
@@ -1142,12 +1200,15 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
     except MailSendError as error:
         await audit.finish(request, record, False, error.message)
         raise fail(502, error.code, error.message) from None
+    except ValueError:  # the invitation's own lines are not valid (a bad SEQUENCE, say)
+        await audit.finish(request, record, False, "The invitation could not be read.")
+        raise fail(422, "unreadable", "This invitation could not be read.") from None
     except BaseException as error:
         await audit.finish(request, record, False, getattr(error, "message", None))
         raise
     await audit.finish(request, record, True)
     in_calendar = False
-    if body.answer == "decline" and invite["uid"] in await added_uids(state):
+    if body.answer == "decline" and invite["uid"] in await added_uids(state, account_id):
         # declining an event Email added takes it back out of Calendar; if that fails it stays ours
         outcome, _ = await invites.calendar_call(
             state.hub, "POST", "invites/cancel", {"uid": invite["uid"]}
@@ -1165,6 +1226,13 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
             account["provider"] == "imap" and bool(calendar) and calendar["state"] == "added"
         )
     async with state.sessionmaker() as session, session.begin():
+        await session.execute(  # one answer per invitation, whichever id the mail had
+            delete(InviteAnswerRow).where(
+                InviteAnswerRow.account_id == account_id,
+                InviteAnswerRow.uid == invite["uid"],
+                InviteAnswerRow.message_id != message_id,
+            )
+        )
         await session.merge(
             InviteAnswerRow(
                 account_id=account_id,
@@ -1177,10 +1245,14 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
     return {"answer": invites.DONE[body.answer], "calendar": calendar}
 
 
-async def added_uids(state) -> set[str]:
+async def added_uids(state, account_id: str) -> set[str]:
     async with state.sessionmaker() as session:
         return set(
-            await session.scalars(select(InviteAnswerRow.uid).where(InviteAnswerRow.in_calendar))
+            await session.scalars(
+                select(InviteAnswerRow.uid).where(
+                    InviteAnswerRow.account_id == account_id, InviteAnswerRow.in_calendar
+                )
+            )
         )
 
 

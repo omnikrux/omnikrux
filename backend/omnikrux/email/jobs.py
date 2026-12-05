@@ -24,6 +24,8 @@ NOTICE_AFTER = timedelta(seconds=60)
 SCHEDULED_LINK = "/#/email/scheduled"
 MOVED = "moved"  # a snooze job whose mail is already back in the Inbox
 GIVE_UP = ("sign_in_expired", "need_not_granted", "account_not_found")
+TRIES = 5  # unexpected failures in a row before a job is given up
+BUSY = ("running", "sending", "unsure")  # sending: may be out already; unsure: it was at a restart
 
 
 class TimeInPast(Exception):
@@ -49,6 +51,9 @@ class Jobs:
         self.tick = tick
         self._task: asyncio.Task | None = None
         self._later: set[asyncio.Task] = set()  # background work after a job, kept alive here
+        self._fails: dict[
+            int, int
+        ] = {}  # shortcut: kept in memory, a restart gives a job 5 new tries
 
     @property
     def sessions(self):
@@ -59,6 +64,20 @@ class Jobs:
             await session.execute(
                 update(JobRow).where(JobRow.state == "running").values(state="pending")
             )
+            rows = (await session.scalars(select(JobRow).where(JobRow.state == "sending"))).all()
+            stopped = [(row.due_at, row.tz) for row in rows]
+            for row in rows:  # it may have been sent: never risk a second copy
+                row.state = "unsure"
+        for due, tz in stopped:
+            try:
+                await self._say(
+                    f"Not sent for sure: a scheduled mail due at {clock_text(due, tz)} "
+                    "was being sent when the console stopped. Check your Sent folder.",
+                    level="warning",
+                    link=SCHEDULED_LINK,
+                )
+            except Exception:  # noqa: BLE001
+                log.warning("The notice of an interrupted send could not be given")
         await self.run_due()
         self._task = asyncio.create_task(self._loop())
 
@@ -264,15 +283,18 @@ class Jobs:
         if job is None:
             async with self.sessions() as session:
                 row = await session.get(JobRow, job_id)
-            return "running" if row is not None and row.state == "running" else "gone"
+            return "running" if row is not None and row.state in BUSY else "gone"
         if job.kind != "send_later":
             await self._set(job_id, "missed" if job.state == "missed" else "pending")
             return "gone"
+        await self._set(job_id, "sending")
         try:
             await send_draft(self.state, job.account_id, job.message_id, actor=LOCAL_ACTOR)
         except SendBusy:
             await self._set(job_id, "pending")
             return "running"
+        except asyncio.CancelledError:
+            raise  # the mail may be out already: it stays `sending`
         except BaseException:
             await self._set(job_id, "missed" if self._late(job) > LATE_LIMIT else "pending")
             raise
@@ -285,7 +307,7 @@ class Jobs:
             job = await session.get(JobRow, job_id)
         if job is None or job.kind != "send_later":
             return "gone"
-        if job.state == "running":
+        if job.state in BUSY:
             return "running"
         try:
             await self.state.sync.use(job.account_id, lambda p: p.delete_draft(job.message_id))
@@ -319,7 +341,20 @@ class Jobs:
                 await (self._run_send if kind == "send_later" else self._run_snooze)(job)
             except Exception:
                 log.exception("A scheduled job failed")
-                await self._set(job_id, "pending")
+                self._fails[job_id] = self._fails.get(job_id, 0) + 1
+                if self._fails[job_id] < TRIES:
+                    await self._set(job_id, "pending")
+                    continue
+                self._fails.pop(job_id)
+                await self._set(job_id, "failed")
+                await self._say(
+                    "Could not send a scheduled mail or bring back a snoozed one. "
+                    "Open Email to see it.",
+                    level="warning",
+                    link=SCHEDULED_LINK,
+                )
+                continue
+            self._fails.pop(job_id, None)
 
     async def _run_send(self, job: JobRow) -> None:
         late = self._late(job)
@@ -328,6 +363,7 @@ class Jobs:
             await self._set(job.id, "missed")
             await self._say(f"Not sent: it was due at {at}", level="warning", link=SCHEDULED_LINK)
             return
+        await self._set(job.id, "sending")
         try:
             await send_draft(self.state, job.account_id, job.message_id, actor=LOCAL_ACTOR)
         except SendBusy:  # a manual send of this draft is under way
@@ -343,7 +379,7 @@ class Jobs:
             return
         except (MailSendError, ProviderError, AccountProblem) as error:
             if getattr(error, "code", "") == "not_found":  # the draft was deleted elsewhere
-                await self._set(job.id, "failed")
+                await self._drop(job.id)  # nothing left to show or retry
                 await self._say(
                     f"Not sent: the draft of the mail due at {at} is gone",
                     level="warning",
