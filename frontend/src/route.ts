@@ -9,7 +9,50 @@ export const HUB_SECTIONS = ["address", "mail-accounts", "channels"] as const;
 export type HubSection = (typeof HUB_SECTIONS)[number];
 export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar"] as const;
 export type SettingsTab = "general" | "accounts" | (typeof SETTINGS_TABS)[number];
-export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; rule?: string; query?: Record<string, string> } | { legacyKind: string } | null;
+export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; rule?: string; dashboard?: DashboardLink; query?: Record<string, string> } | { legacyKind: string } | null;
+/** What a dashboard address carries over the saved dashboard: only the parts that read. */
+export interface DashboardLink {
+  id: string;
+  time?: { from: string; to: string };
+  /** `null` is "off". */
+  refresh?: string | null;
+  vars?: Record<string, string[] | "all">;
+}
+const REFRESHES = ["10s", "30s", "1m", "5m", "15m", "1h"];
+const ALL = "$__all";
+function readTime(t: string): boolean {
+  if (/^now(-[0-9]+[smhdwMy])?$/.test(t)) return true;
+  const ms = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/.test(t) ? Date.parse(t) : NaN;
+  return !Number.isNaN(ms) && new Date(ms).toISOString().startsWith(t.slice(0, 19));
+}
+/** `#/monitoring/dashboard/<id>?from&to&refresh&var-<name>`; a part that does not read is left out (the saved one stands). */
+function dashboardLink(id: string, query: string): DashboardLink {
+  const q = new URLSearchParams(query);
+  const link: DashboardLink = { id };
+  const from = q.get("from"), to = q.get("to");
+  if (from !== null && to !== null && readTime(from) && readTime(to)) link.time = { from, to };
+  const refresh = q.get("refresh");
+  if (refresh === "off") link.refresh = null;
+  else if (refresh !== null && REFRESHES.includes(refresh)) link.refresh = refresh;
+  for (const name of new Set([...q.keys()].filter((k) => k.startsWith("var-") && k.length > 4))) {
+    const values = q.getAll(name);
+    (link.vars ??= {})[name.slice(4)] = values.includes(ALL) ? "all" : values.filter((v) => v !== "");
+  }
+  return link;
+}
+/** The address of an open dashboard: its id, then only what differs from the saved dashboard. */
+export function dashboardHash(view: { id: string; time?: { from: string; to: string }; refresh?: string | null; vars?: Record<string, string[] | "all"> }): string {
+  const q = new URLSearchParams();
+  if (view.time) { q.set("from", view.time.from); q.set("to", view.time.to); }
+  if (view.refresh !== undefined) q.set("refresh", view.refresh ?? "off");
+  for (const [name, value] of Object.entries(view.vars ?? {})) {
+    if (value === "all") q.append(`var-${name}`, ALL);
+    else if (value.length === 0) q.append(`var-${name}`, "");
+    else for (const v of value) q.append(`var-${name}`, v);
+  }
+  const text = q.toString();
+  return `#/monitoring/dashboard/${encodeURIComponent(view.id)}${text ? `?${text}` : ""}`;
+}
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };
   if (hash === "#/settings") return { app: "settings" };
@@ -22,6 +65,8 @@ export function parseHash(hash: string): HashTarget {
   // A firing alert's notice: #/monitoring/alerts/<rule id> opens that rule in Alerts.
   const rule = /^#\/monitoring\/alerts\/([^/?]+)$/.exec(hash);
   if (rule) { try { return { app: "monitoring", rule: decodeURIComponent(rule[1]) }; } catch { return null; } }
+  const dashboard = /^#\/monitoring\/dashboard\/([^/?]+)(?:\?(.*))?$/.exec(hash);
+  if (dashboard) { try { return { app: "monitoring", dashboard: dashboardLink(decodeURIComponent(dashboard[1]), dashboard[2] ?? "") }; } catch { return null; } }
   // Email reads its own part of the address (#/email/folder/<path>); the shell accepts any of them.
   if (hash === "#/email" || hash.startsWith("#/email/")) return { app: "email" };
   if (hash === "#/calendar" || hash.startsWith("#/calendar/")) return { app: "calendar" };

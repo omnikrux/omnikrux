@@ -393,6 +393,11 @@
   line-height: 1;
 }
 
+.copyLink {
+  min-width: 84px;
+  white-space: nowrap;
+}
+
 .edit:hover,
 .iconButton:hover,
 .iconButton[aria-expanded="true"] {
