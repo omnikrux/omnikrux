@@ -56,6 +56,9 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   const messages = thread.data.messages.filter((m, i, all) => !all.slice(0, i).some((o) => o.from_addr === m.from_addr && o.sent_at === m.sent_at && o.text === m.text && o.html === m.html && o.to.join() === m.to.join()));
   const last = messages.at(-1)!;
   const others = account.folders.filter((f) => f.role !== "label" && f.role !== "snoozed" && f.role !== "drafts" && !(inFolder && f.folder_id === inFolder));
+  // a sent mail the provider has not listed yet has no provider id: nothing can be done to it until it syncs
+  const unsynced = conversation.message_ids.some((id) => id.startsWith("omnikrux-sent:"));
+  const wait = unsynced ? "This mail has just been sent. It can be changed once it has synced." : undefined;
   const del = () => {
     if (inTrash) setAsking(true);
     else onAct("trash", "Moved to Trash");
@@ -68,15 +71,15 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
         <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply_all", last, subject)}>Reply all</button>
         <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("forward", last, subject)}>Forward</button>
         <span style={{ flex: 1 }} />
-        <button type="button" className={s.ghost} onClick={() => onAct("archive", "Archived")}>Archive</button>
-        {!(inTrash && account.provider === "google") && <button type="button" className={s.ghost} onClick={del}>Delete</button>}
-        <select aria-label="Move" value="" onChange={(e) => { if (e.target.value) onAct("move", `Moved to ${others.find((f) => f.folder_id === e.target.value)?.name ?? "the folder"}`, e.target.value); }}>
+        <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={() => onAct("archive", "Archived")}>Archive</button>
+        {!(inTrash && account.provider === "google") && <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={del}>Delete</button>}
+        <select aria-label="Move" value="" disabled={unsynced} title={wait} onChange={(e) => { if (e.target.value) onAct("move", `Moved to ${others.find((f) => f.folder_id === e.target.value)?.name ?? "the folder"}`, e.target.value); }}>
           <option value="">Move</option>
           {others.map((f) => <option key={f.folder_id} value={f.folder_id}>{f.name}</option>)}
         </select>
-        <button type="button" className={s.ghost} aria-pressed={conversation.flagged} onClick={() => onAct(conversation.flagged ? "unflag" : "flag", conversation.flagged ? "Flag removed" : "Flagged")}>Flag</button>
-        <button type="button" className={s.ghost} onClick={onSnooze}>Snooze</button>
-        <button type="button" className={s.ghost} onClick={() => onAct(conversation.unread ? "read" : "unread", conversation.unread ? "Marked read" : "Marked unread")}>{conversation.unread ? "Mark read" : "Mark unread"}</button>
+        <button type="button" className={s.ghost} aria-pressed={conversation.flagged} disabled={unsynced} title={wait} onClick={() => onAct(conversation.flagged ? "unflag" : "flag", conversation.flagged ? "Flag removed" : "Flagged")}>Flag</button>
+        <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={onSnooze}>Snooze</button>
+        <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={() => onAct(conversation.unread ? "read" : "unread", conversation.unread ? "Marked read" : "Marked unread")}>{conversation.unread ? "Mark read" : "Mark unread"}</button>
       </div></div>
       {conversation.wake_at && (
         <p className={`${s.answered} ${s.snoozedBar}`}>Snoozed until {whenText(new Date(conversation.wake_at))}.{" "}

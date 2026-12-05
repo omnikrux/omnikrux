@@ -4,7 +4,7 @@ import ipaddress
 import re
 import socket
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import nh3
 
@@ -48,7 +48,10 @@ def is_local(url: str) -> bool:
     if "\\" in url:  # a browser reads it as "/", Python as part of the user name
         return True
     try:  # IDNA as a browser does: fullwidth digits and dots become plain ones
-        host = (urlsplit(url).hostname or "").encode("idna").decode().rstrip(".")
+        host = unquote(urlsplit(url).hostname or "")  # a browser decodes %31%32%37 to 127
+        if re.search(r"[%\s/@]", host):  # still odd after decoding: not a host worth fetching from
+            return True
+        host = host.encode("idna").decode().rstrip(".")
     except ValueError:
         return True
     # shortcut: a public name that resolves to a LAN address (such as a nip.io name) still

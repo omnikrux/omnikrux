@@ -408,6 +408,22 @@ describe("EmailApp", () => {
     await waitFor(() => expect(fake.calls.some((c) => c.path === "/drafts" && (c.body as { body: string }).body === "Hello")).toBe(true));
   });
 
+  it("a reopened reply draft is cut at the signature line and keeps its quote", async () => {
+    installFakeEmailApi({ signature: "Best,\nOps", messages: [message("d1", { to: ["a@x.test"], text: "Hello\n\n-- \nBest,\nOps\n\nOn Mon 1 Dec, A wrote:\n> hi\n" })] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
+    fireEvent.click(await screen.findByText("Subject 1"));
+    await screen.findByLabelText("Bcc");
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("Hello\n\nOn Mon 1 Dec, A wrote:\n> hi");
+  });
+
+  it("a conversation just sent cannot be archived until it has synced", async () => {
+    installFakeEmailApi({ conversations: [conversation(1, { message_ids: ["omnikrux-sent:x"], unread: false })] });
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    expect((await within(await screen.findByRole("group", { name: "Actions" })).findByRole("button", { name: "Archive" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("a draft with no recipient says so in the Drafts list", async () => {
     installFakeEmailApi({ conversations: [conversation(1, { to_name: "" })] });
     show();

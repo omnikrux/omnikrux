@@ -64,7 +64,7 @@ def plain(message: EmailMessage) -> str:
 
 def once(prefix: str, subject: str) -> str:
     """`Re: ` or `Fwd: ` exactly once, however the original already starts."""
-    bare = subject.strip()
+    bare = " ".join(subject.split())  # an encoded line break in a subject must not reach a header
     while bare[: len(prefix)].lower() == prefix.lower():
         bare = bare[len(prefix) :].strip()
     return f"{prefix} {bare}".strip()
@@ -105,7 +105,7 @@ def forwarded(original: EmailMessage, tz: str | None = None) -> str:
         "---------- Forwarded message ----------\n"
         f"From: {f'{name} <{address}>' if name else address}\n"
         f"Date: {when_of(original, tz)}\n"
-        f"Subject: {original['Subject'] or ''}\n"
+        f"Subject: {' '.join(str(original['Subject'] or '').split())}\n"
         f"To: {original['To'] or ''}\n\n{plain(original)}"
     )
 
@@ -158,7 +158,7 @@ def build_message(
     message["Message-ID"] = make_msgid(domain=from_addr.rsplit("@", 1)[-1])
     text = draft.body
     if signature:
-        text += f"\n\n{signature}"
+        text += f"\n\n-- \n{signature}"  # the usual delimiter, so a reopened draft cuts it exactly
     if original is not None and mode in ("reply", "reply_all"):
         text += f"\n\n{quoted(original, tz)}"
     elif original is not None and mode == "forward":

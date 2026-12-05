@@ -37,7 +37,7 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
   const [body, setBody] = useState(init.body ?? "");
   const [files, setFiles] = useState<File[]>(init.files ?? []);
   const [kept, setKept] = useState<string[]>(init.kept ?? []);
-  const [noSubject, setNoSubject] = useState(false);
+  const [noSubject, setNoSubject] = useState<"send" | "later" | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [inserted, setInserted] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,9 +66,10 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
     const run = chain.current.catch(() => {}).then(async () => {
       const v = latest.current;
       const at = edits.current;
+      const first = !draft.current;
       const out = await api.saveDraft({ ...v, keep: v.kept, account_id: v.account, mode: init.mode, reply_to: init.reply_to, draft_id: draft.current });
       draft.current = out.draft_id; savedEdits.current = at; setSaveFailed(false);
-      onSaved?.();
+      if (first) onSaved?.();  // the draft count only changes when a draft is created or deleted
       setSaved(clock(new Date(out.saved_at)));
       return out.draft_id;
     });
@@ -78,9 +79,15 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
   const touch = () => {
     edits.current++;
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => { save().catch(() => setSaveFailed(true)); }, latest.current.files.length ? AUTOSAVE_FILES_MS : AUTOSAVE_MS);
+    timer.current = window.setTimeout(() => { save().catch(() => setSaveFailed(true)); }, latest.current.files.length || latest.current.kept.length ? AUTOSAVE_FILES_MS : AUTOSAVE_MS);
   };
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  // leaving the page with text that is not saved yet asks first
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (edits.current !== savedEdits.current) e.preventDefault(); };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
 
   // closing waits for the save and only closes when it worked, so a failed save never throws the text away
   const close = async () => {
@@ -93,7 +100,8 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
     if (draft.current) onDone("Saved to Drafts"); else onClose();
   };
   // an empty subject is asked about once, then it goes
-  const trySend = () => { if (busy) return; if (!latest.current.subject.trim()) setNoSubject(true); else send(); };
+  const noSubjectOr = (kind: "send" | "later", go: () => void) => { if (busy) return; if (!latest.current.subject.trim()) setNoSubject(kind); else go(); };
+  const trySend = () => noSubjectOr("send", send);
   // the box hands the mail over at once and the draft saves meanwhile; if that save fails, nothing
   // went out and `reopen` brings the box back with everything that was in it
   const send = () => {
@@ -185,8 +193,8 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
         </div>
         {!init.draft_id && <p className={s.dim}>{init.mode === "new" ? "Your signature is added when you send." : `${init.mode === "forward" ? "The forwarded message" : "The quoted message"} and your signature are added when you send.`}</p>}
         {inserted && <p className={s.dim} role="status">Inserted: {inserted}</p>}
-        {kept.length > 0 && <ul className={s.plain_list} aria-label="Saved attachments">{kept.map((n) => (
-          <li key={n}>{n} <button type="button" className={s.link} onClick={() => { setKept(kept.filter((k) => k !== n)); touch(); }} aria-label={`Remove ${n}`}>Remove</button></li>
+        {kept.length > 0 && <ul className={s.plain_list} aria-label="Saved attachments">{kept.map((n, i) => (
+          <li key={i}>{n} <button type="button" className={s.link} onClick={() => { setKept(kept.filter((_, j) => j !== i)); touch(); }} aria-label={`Remove ${n}`}>Remove</button></li>
         ))}</ul>}
         {files.length > 0 && <ul className={s.plain_list}>{files.map((f, i) => (
           <li key={`${f.name}${i}`}>{f.name} <button type="button" className={s.link} onClick={() => { setFiles(files.filter((_, j) => j !== i)); touch(); }} aria-label={`Remove ${f.name}`}>Remove</button></li>
@@ -200,10 +208,10 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
           <label className={s.ghost}>Attach<input type="file" multiple hidden onChange={(e) => { setFiles([...files, ...Array.from(e.target.files ?? [])]); touch(); e.target.value = ""; }} /></label>
         </div>
         <button type="button" className={s.ghost} disabled={busy} onClick={askDiscard}>Discard</button>
-        <button type="button" ref={laterBtn} className={s.ghost} disabled={busy} onClick={() => setLater(true)}>Send later</button>
+        <button type="button" ref={laterBtn} className={s.ghost} disabled={busy} onClick={() => noSubjectOr("later", () => setLater(true))}>Send later</button>
         <button type="button" className={s.primary} disabled={busy} onClick={trySend}>{busy ? "Sending…" : "Send"}</button>
       </div>
-      {noSubject && <Confirm plain title="Send without a subject?" text="This mail has no subject. The people you send it to will see it as empty." action="Send anyway" onYes={() => { setNoSubject(false); send(); }} onNo={() => setNoSubject(false)} />}
+      {noSubject && <Confirm plain title="Send without a subject?" text="This mail has no subject. The people you send it to will see it as empty." action={noSubject === "later" ? "Schedule anyway" : "Send anyway"} onYes={() => { const k = noSubject; setNoSubject(null); if (k === "later") setLater(true); else send(); }} onNo={() => setNoSubject(null)} />}
       {asking && <Confirm title="Discard this draft?" text="The text you wrote and its saved draft are deleted. This cannot be undone." action="Discard draft" onYes={() => void discard()} onNo={() => setAsking(false)} />}
       {later && <WhenPicker kind="later" address={address} onCancel={() => { setLater(false); window.setTimeout(() => laterBtn.current?.focus(), 0); }} onPick={async (at) => {
         try { await api.schedule(account, await save(), at, localZone()); }

@@ -18,9 +18,9 @@ const systemFolders = (a: MailAccount) => a.folders.filter((f) => f.role !== "la
 const userFolders = (a: MailAccount) => a.folders.filter((f) => f.role === "other").sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: "base" }));
 
 export function FolderPane({ accounts, view, templates, dragging, onDrop, onFolderChanged, onView, onCompose, onTemplates, onSettings }: {
-  accounts: MailAccount[]; view: View; templates: number;
+  accounts: MailAccount[]; view: View; templates?: number;  // templates: undefined while they could not be loaded
   dragging?: Conversation | null; onDrop?(c: Conversation, folder: MailFolder): void;
-  onFolderChanged?(oldId: string | null, newId: string | null, message?: string): void;
+  onFolderChanged?(account: string, oldId: string | null, newId: string | null, message?: string): void;
   onView(v: View): void; onCompose(): void; onTemplates(): void; onSettings(): void;
 }) {
   const now = useNow(1000);  // "Updated N s ago" ticks here only, so the list and the reader do not re-render each second
@@ -61,9 +61,9 @@ export function FolderPane({ accounts, view, templates, dragging, onDrop, onFold
         <button type="button" className={`${s.nav} ${cls}`} aria-current={sameView(view, v) ? "page" : undefined} onClick={() => onView(v)} {...target(a, f)}>
           <span>{f.name}</span>{f.unread ? <span className={s.count}>{f.unread}</span> : null}
         </button>
-        {isUserFolder(f) && <button type="button" className={s.more} aria-label={`Folder options for ${f.name}`} aria-haspopup="menu" aria-expanded={menu === key} onClick={() => setMenu(menu === key ? null : key)}>⋯</button>}
+        {isUserFolder(f) && <button type="button" className={s.more} data-opts={key} aria-label={`Folder options for ${f.name}`} aria-haspopup="menu" aria-expanded={menu === key} onClick={() => setMenu(menu === key ? null : key)}>⋯</button>}
         {menu === key && (
-          <div className={s.menu} role="menu" aria-label={`${f.name} options`} onKeyDown={(e) => {
+          <div className={s.menu} role="menu" aria-label={`${f.name} options`} onBlur={(e) => { if (!e.currentTarget.closest("[data-folder-menu]")?.contains(e.relatedTarget as Node | null)) setMenu(null); }} onKeyDown={(e) => {
             if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
             e.preventDefault();
             const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button")];
@@ -110,9 +110,14 @@ export function FolderPane({ accounts, view, templates, dragging, onDrop, onFold
       {labels.length > 0 && <h2 className={s.section}>Gmail labels</h2>}
       {labels.map(({ a, f }) => folderRow(a, f, ""))}
       <h2 className={s.section}>Reply templates</h2>
-      <button type="button" className={s.nav} onClick={onTemplates}><span>{templates} {templates === 1 ? "template" : "templates"}</span></button>
+      <button type="button" className={s.nav} onClick={onTemplates}><span>{templates === undefined ? "Templates" : `${templates} ${templates === 1 ? "template" : "templates"}`}</span></button>
       <button type="button" className={s.link} onClick={onSettings}>Manage accounts in Settings</button>
-      {job && <FolderDialog job={job} onClose={() => setJob(null)} done={(o, n, m) => onFolderChanged?.(o, n, m)} />}
+      {job && <FolderDialog job={job} onClose={() => {
+        const opts = job.kind === "new" ? null : `${job.account}|${job.folder.folder_id}`;
+        setJob(null);
+        // focus goes back to the options button of the folder the dialog was about
+        window.setTimeout(() => [...document.querySelectorAll<HTMLElement>("[data-opts]")].find((b) => b.dataset.opts === opts)?.focus(), 0);
+      }} done={(o, n, m) => onFolderChanged?.(job.account, o, n, m)} />}
     </nav>
   );
 }

@@ -41,3 +41,14 @@ it("a signature that could not be loaded is not editable and offers Try again", 
   expect(screen.queryByRole("button", { name: /Save signature/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });
+
+it("a templates list that cannot load says so and can be retried", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/templates")) return { ok: false, status: 500, statusText: "x", json: async () => ({}), text: async () => "" } as Response;
+    const body = url.endsWith("/accounts") ? { accounts: [] } : {};
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) } as Response;
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><EmailSettings /></QueryClientProvider>);
+  expect((await screen.findByText("Could not load your templates.")).getAttribute("role")).toBe("alert");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});

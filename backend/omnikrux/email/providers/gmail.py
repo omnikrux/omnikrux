@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr
 from typing import Literal
+from urllib.parse import quote
 
 import aiohttp
 
@@ -17,6 +18,7 @@ from omnikrux.email.providers import (
     ProviderError,
     Query,
     api,
+    term,
 )
 
 SYSTEM_ROLES = {
@@ -77,7 +79,7 @@ class GmailProvider:
             try:
                 item = await self._call(
                     "GET",
-                    f"/messages/{message_id}",
+                    f"/messages/{quote(message_id, safe='')}",
                     params=[("format", "metadata"), *(("metadataHeaders", h) for h in HEADERS)],
                 )
             except ProviderError as exc:
@@ -173,19 +175,21 @@ class GmailProvider:
         return await self._headers(await self._list(folder, limit, q))
 
     async def raw(self, message_id: str) -> bytes:
-        item = await self._call("GET", f"/messages/{message_id}", params={"format": "raw"})
+        try:
+            item = await self._call(
+                "GET", f"/messages/{quote(message_id, safe='')}", params={"format": "raw"}
+            )
+        except ProviderError as error:
+            if error.code != "not_found":
+                raise
+            return await self.draft(message_id)  # a scheduled mail is known by its draft id
         return base64.urlsafe_b64decode(item["raw"] + "=" * (-len(item["raw"]) % 4))
 
     async def search(self, query: Query, limit: int = 100) -> list[Header]:
         parts = []
-        if query.from_:
-            parts.append(f"from:{query.from_}")
-        if query.to:
-            parts.append(f"to:{query.to}")
-        if query.subject:
-            parts.append(
-                f'subject:"{query.subject}"' if " " in query.subject else f"subject:{query.subject}"
-            )
+        for key, value in (("from", query.from_), ("to", query.to), ("subject", query.subject)):
+            if value:
+                parts.append(term(key, value))
         if query.has_attachment:
             parts.append("has:attachment")
         if query.flagged:
@@ -218,7 +222,7 @@ class GmailProvider:
     async def move(self, ids: list[str], to: Folder) -> list[str]:
         if to.role == "trash":
             for message_id in ids:
-                await self._call("POST", f"/messages/{message_id}/trash")
+                await self._call("POST", f"/messages/{quote(message_id, safe='')}/trash")
         elif to.role == "inbox":  # back from Snoozed: this provider may be new, so look it up
             if self._snoozed is None:
                 self._snoozed = next((f for f in await self.folders() if f.role == "snoozed"), None)
@@ -238,27 +242,14 @@ class GmailProvider:
         return Folder(item["id"], item["name"], "label")
 
     async def rename_folder(self, folder: Folder, name: str) -> Folder:
-        item = await self._call("PATCH", f"/labels/{folder.folder_id}", json={"name": name})
+        item = await self._call(
+            "PATCH", f"/labels/{quote(folder.folder_id, safe='')}", json={"name": name}
+        )
         return Folder(item["id"], item["name"], folder.role)
 
     async def delete_folder(self, folder: Folder, trash: Folder | None) -> None:
-        """Every message goes to `trash` first; the label is removed only when that worked."""
-        ids: list[str] = []
-        token = None
-        while True:
-            params = {"maxResults": "500", "labelIds": folder.folder_id}
-            if token:
-                params["pageToken"] = token
-            page = await self._call("GET", "/messages", params=params)
-            ids += [m["id"] for m in page.get("messages", [])]
-            token = page.get("nextPageToken")
-            if not token:
-                break
-        if ids:
-            if trash is None:
-                raise ProviderError("rejected", "This account has no Trash folder.")
-            await self.move(ids, trash)
-        await self._call("DELETE", f"/labels/{folder.folder_id}")
+        """A label is a tag: removing it leaves every mail where it is (as Gmail itself does)."""
+        await self._call("DELETE", f"/labels/{quote(folder.folder_id, safe='')}")
 
     async def ensure_folder(self, role: Literal["snoozed"]) -> Folder:
         if self._snoozed is None:
@@ -272,12 +263,13 @@ class GmailProvider:
         return self._snoozed
 
     async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str:
-        # shortcut: reopening a draft from the Drafts view passes a message id, but Gmail wants a draft id; map them with drafts.list.
         raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
         body = {"message": {"raw": raw}}
         if replace_id:  # replaced in place: never two copies
             try:
-                item = await self._call("PUT", f"/drafts/{replace_id}", json=body)
+                item = await self._call(
+                    "PUT", f"/drafts/{quote(await self._draft_id(replace_id), safe='')}", json=body
+                )
             except ProviderError as exc:
                 if exc.code == "not_found":
                     raise ProviderError("not_found", "That draft does not exist.") from None
@@ -286,14 +278,34 @@ class GmailProvider:
             item = await self._call("POST", "/drafts", json=body)
         return item["id"]
 
+    async def _draft_id(self, any_id: str) -> str:
+        """The Drafts view lists messages, but Gmail's draft routes want the draft id: map one to the other."""
+        token = None
+        while True:
+            page = await self._call(
+                "GET",
+                "/drafts",
+                params={"maxResults": "100", **({"pageToken": token} if token else {})},
+            )
+            for item in page.get("drafts", []):
+                if item.get("message", {}).get("id") == any_id:
+                    return item["id"]
+            token = page.get("nextPageToken")
+            if not token:
+                return any_id  # already a draft id
+
     async def draft(self, draft_id: str) -> bytes:
-        item = await self._call("GET", f"/drafts/{draft_id}", params={"format": "raw"})
+        item = await self._call(
+            "GET",
+            f"/drafts/{quote(await self._draft_id(draft_id), safe='')}",
+            params={"format": "raw"},
+        )
         raw = item["message"]["raw"]
         return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
 
     async def delete_draft(self, draft_id: str) -> None:
         try:
-            await self._call("DELETE", f"/drafts/{draft_id}")
+            await self._call("DELETE", f"/drafts/{quote(await self._draft_id(draft_id), safe='')}")
         except ProviderError as exc:
             if exc.code != "not_found":
                 raise

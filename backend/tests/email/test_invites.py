@@ -47,6 +47,7 @@ def test_read_invite_fields():
         "organizer_addr": "marcus@example.com",
         "guests": 6,
         "answer": None,
+        "attendee_addr": "ops@northwind.example.com",
         "cancelled": False,
     }
 
