@@ -313,6 +313,26 @@ async def test_test_unsaved_source_stores_nothing(monitoring_app, fake_prometheu
     assert [r for r in await audit_records(http) if r["app"] == "monitoring"] == []
 
 
+async def test_test_of_an_unsaved_edit_uses_typed_values_and_kept_secrets(
+    monitoring_app, fake_prometheus
+):
+    http, _ = monitoring_app
+    fake_prometheus.require = Bearer("tok-SECRET-4")
+    created = (await http.post(BASE, json=bearer_body(fake_prometheus.url))).json()
+    before = (await http.get(BASE)).json()[0]
+    # A new name with the saved token kept: still connects.
+    ok = await http.post(f"{BASE}/{created['id']}/test", json={"name": "Typed only"})
+    assert ok.json()["ok"] is True
+    assert fake_prometheus.requests[-1].headers["Authorization"] == "Bearer tok-SECRET-4"
+    # A wrong typed token is tried, not the saved one.
+    wrong = await http.post(
+        f"{BASE}/{created['id']}/test", json={"auth": {"type": "bearer", "token": "nope"}}
+    )
+    assert wrong.json()["ok"] is False and "rejected the credentials" in wrong.json()["message"]
+    # Nothing was saved: same name, same last check.
+    assert (await http.get(BASE)).json()[0] == before
+
+
 async def test_fields_apply_the_projects_filter(monitoring_app, fake_prometheus):
     http, app = monitoring_app
     services = app.state.monitoring

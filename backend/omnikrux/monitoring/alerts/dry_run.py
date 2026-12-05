@@ -594,7 +594,9 @@ async def dry_run(services: MonitoringServices, body: DryRunIn, now: float) -> D
     if reads and len(failed) == len(reads):
         first = failed[0].error
         assert first is not None
-        raise DryRunRefused(502, first.code, first.message)
+        # A user's query mistake is theirs to fix (400), not a bad gateway.
+        status = 400 if first.code == "bad_query" else 502
+        raise DryRunRefused(status, first.code, first.message)
 
     try:
         projects, merged, candidates, holding = await asyncio.to_thread(

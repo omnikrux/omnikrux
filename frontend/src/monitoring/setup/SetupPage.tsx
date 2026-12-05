@@ -527,6 +527,7 @@ function ReviewStep({ draft, setDraft, heading, clusterName, nameInput, nameErro
           value={draft.name}
           onChange={(e) => { onNameEdit(); const name = e.target.value; setDraft((d) => ({ ...d, name })); }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); onEnter(); } }} />
+        {draft.name.length >= 70 && <span className={s.count} role="status">{draft.name.length} of 80 characters{draft.name.length >= 80 ? ", the most" : ""}</span>}
         {nameError && <span id={`${ids}-err`} className={s.problem} role="alert">{nameError}</span>}
       </div>
       <ul className={s.summary} aria-label="Summary">

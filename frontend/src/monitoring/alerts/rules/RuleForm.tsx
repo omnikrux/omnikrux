@@ -11,7 +11,7 @@ import { pressed } from "../../../features/chrome/shortcuts";
 import { useGroups, useProjects } from "../../api/hooks";
 import type { GroupOut, ProjectOut } from "../../api/types";
 import {
-  createRule, getRule, saveRule, useCapabilities, useChannels, useContactPoints,
+  createRule, dryRunAlert, getRule, saveRule, useCapabilities, useChannels, useContactPoints,
   type AlertRequestError, type DryRunIn, type RuleChangeOut, type RuleIn, type RuleOut, type ScopeKind, type SourceType,
 } from "../api";
 import { numberText } from "../format";
@@ -337,6 +337,21 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
     }
     setErrors({});
     setSaving(true);
+    // A query the tool can't read is refused here; a query that couldn't be checked (source down)
+    // still saves. Asked now rather than read from the line under the sentence, which may lag.
+    if (body) {
+      try {
+        await dryRunAlert(body);
+      } catch (err) {
+        const e = err as AlertRequestError;
+        if (e.code === "bad_query") {
+          setErrors({ query: e.message });
+          setFocusField("query");
+          setSaving(false);
+          return;
+        }
+      }
+    }
     try {
       const out = initial
         ? await saveRule(initial.id, { ...ruleIn(draft, owner, source, installedKnown, initial.contact_points.map((c) => c.id)), base_version: initial.version })
@@ -448,7 +463,7 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
         onValidity={setThresholdOk} initialText={thresholdText} onText={setThresholdText}
         errors={{ threshold: err("threshold"), for: err("for") }} thresholdRef={thresholdRef} forRef={forRef} />
 
-      <DryRunLine body={body} onAdvice={(threshold) => {
+      <DryRunLine body={body} hideUnreadable onAdvice={(threshold) => {
         edit({ cond: { ...draft.cond, threshold } });
         // The advice goes as the run starts again: the keyboard goes to what it changed.
         setFocusField("threshold");

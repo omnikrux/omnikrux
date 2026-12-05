@@ -946,7 +946,11 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         timeControl={<TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton}
           note={editing ? "For viewing only. The range isn't saved with the dashboard." : undefined} />}
         refreshControl={<RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
-          onChange={(r: RefreshSpec) => replace({ refresh: r })} />}
+          onChange={(r: RefreshSpec) => {
+            replace({ refresh: r });
+            // In edit mode the interval is part of the draft, so Save keeps it with the dashboard.
+            if (editor.state.mode === "edit") editor.dispatch({ type: "setDashboard", key: "refresh", update: (d) => ({ ...d, refresh: r }) });
+          }} />}
         editRef={editButton} onEdit={copyToEdit.busy ? undefined : edit} moreRef={moreButton} actions={actions}
         badge={editing ? <EditingPill /> : undefined}
         titleField={editing ? { value: editing.draft.title, onChange: retitle, inputRef: titleInput, problem: titleProblem } : undefined}
@@ -955,7 +959,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
               restoreRef={restoreButton} asked={askedDraft} />
           : undefined}
         editControls={editing
-          ? <EditControls saving={editor.saving} onDiscard={() => discard()} onSave={() => { void save(); }} discardRef={discardButton} saveRef={saveButton}
+          ? <EditControls saving={editor.saving} unreadable={editing.jsonProblems.length > 0} onDiscard={() => discard()} onSave={() => { void save(); }} discardRef={discardButton} saveRef={saveButton}
               suggestions={tab === "dashboard" && !ctx.ownerFailure ? { open: railShown, onToggle: toggleSuggestions } : undefined} suggestionsRef={suggestionsButton}
               undo={{ can: canUndo(editing), onUndo: undo }}
               variables={{ onOpen: openVariables, buttonRef: variablesButton }} />

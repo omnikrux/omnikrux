@@ -167,6 +167,22 @@ describe("the rule form", () => {
     expect(screen.getAllByRole("option").some((o) => o.getAttribute("aria-label")?.startsWith("Errors high"))).toBe(true);
   });
 
+  it("a query the tool can't read is refused at Save, with its message on the query", async () => {
+    const user = userEvent.setup();
+    const { api } = open();
+    await newRule(user);
+    await user.type(screen.getByLabelText("Name"), "Broken");
+    await user.type(screen.getByLabelText("Query"), "sum(up");
+    const words = "The query doesn't read at line 1, column 5: a bracket is never closed.";
+    intercept((url, pass) => (url.endsWith("/alerts/dry-run") ? Promise.resolve(new Response(
+      JSON.stringify({ detail: { code: "bad_query", message: words } }), { status: 400, headers: { "content-type": "application/json" } },
+    )) : pass()));
+    await user.keyboard(saveKeys);
+    await screen.findByText(words);
+    expect(posts(api)).toHaveLength(0);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Query")));
+  });
+
   it("a stale save offers Open it again", async () => {
     const user = userEvent.setup();
     const { api } = open();

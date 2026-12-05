@@ -70,6 +70,7 @@ export function EditableName({ name, titleId, dot, onRename }: {
         onChange={(e) => setText(e.target.value)} onKeyDown={onKey} />
       <button type="button" className={s.primary} aria-disabled={busy || undefined} onClick={() => void save()}>{busy ? "Saving…" : "Save name"}</button>
       <button type="button" className={s.secondary} aria-disabled={busy || undefined} onClick={cancel}>Cancel</button>
+      {text.length >= 70 && <p className={s.count} role="status">{text.length} of 80 characters{text.length >= 80 ? ", the most" : ""}</p>}
       {error && <p id={`${id}-e`} className={s.error} role="alert">{error}</p>}
     </div>
   );

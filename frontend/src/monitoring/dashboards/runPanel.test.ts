@@ -266,7 +266,7 @@ describe("usePanelData", () => {
     const client = new QueryClient();
     const { result } = renderHook(() => usePanelData("d1", panel, at(0), null, true), { wrapper: wrapper(client) });
     await waitFor(() => expect(result.current.data?.state).toBe("ready"));
-    expect(result.current.data?.series.map((s) => s.name)).toEqual(['{job="x"}']);
+    expect(result.current.data?.series.map((s) => s.name)).toEqual(['x']);
     expect(result.current.updatedAt).toEqual(expect.any(Number));
     expect(result.current.failedAt).toBeNull();
     expect(api.requests.map((r) => `${r.method} ${r.url}`)).toEqual(["POST /api/monitoring/query/batch"]);

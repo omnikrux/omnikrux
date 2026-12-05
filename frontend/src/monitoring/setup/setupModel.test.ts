@@ -140,7 +140,7 @@ describe("setup model", () => {
 });
 
 describe("setup draft store", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => sessionStorage.clear());
   /** Every secret value below (a stored entry also says `secretsDropped`, which isn't one). */
   const SECRETS = /p-secret|t-secret|k-secret|KEY-secret|h-secret|q-secret|pw-in-url/;
   const secretSource: SourceIn = {
@@ -170,7 +170,7 @@ describe("setup draft store", () => {
       ],
     });
     writeSetupDraft("tab-a", "c1", d, true);
-    const raw = localStorage.getItem(`${SETUP_DRAFT_PREFIX}tab-a`) ?? "";
+    const raw = sessionStorage.getItem(`${SETUP_DRAFT_PREFIX}tab-a`) ?? "";
     expect(raw).not.toMatch(SECRETS);
     expect(readSetupDraft("tab-a", "")).toBeNull();
     expect(readSetupDraft("tab-b", "c1")).toBeNull();
@@ -208,16 +208,16 @@ describe("setup draft store", () => {
 
   it("a bad or old entry is ignored, and closed tabs' drafts go", () => {
     for (const bad of ["{", "null", JSON.stringify({ v: 2 }), JSON.stringify({ v: 1, start: "", named: false, draft: { step: 5, kind: null, clusterId: null, picks: [], name: "" } })]) {
-      localStorage.setItem(`${SETUP_DRAFT_PREFIX}t1`, bad);
+      sessionStorage.setItem(`${SETUP_DRAFT_PREFIX}t1`, bad);
       expect(readSetupDraft("t1", "")).toBeNull();
     }
     writeSetupDraft("t1", "", draft({ step: 1 }), false);
     writeSetupDraft("t2", "", draft({ step: 1 }), false);
-    localStorage.setItem("omnikrux.other", "x");
+    sessionStorage.setItem("omnikrux.other", "x");
     pruneSetupDrafts(["t2"]);
     expect(readSetupDraft("t1", "")).toBeNull();
     expect(readSetupDraft("t2", "")).not.toBeNull();
-    expect(localStorage.getItem("omnikrux.other")).toBe("x");
+    expect(sessionStorage.getItem("omnikrux.other")).toBe("x");
     removeSetupDraft("t2");
     expect(readSetupDraft("t2", "")).toBeNull();
   });
@@ -293,7 +293,7 @@ describe("setup import from Grafana (M6)", () => {
       connection: { name: "Main", reach: "url", url: "http://grafana.example.invalid:3000/g", auth: { type: "basic", username: "admin" } }, dropped: true,
     });
     writeSetupDraft("t1", "c1", draft({ step: 3, importFrom }), false);
-    const raw = localStorage.getItem(`${SETUP_DRAFT_PREFIX}t1`) ?? "";
+    const raw = sessionStorage.getItem(`${SETUP_DRAFT_PREFIX}t1`) ?? "";
     expect(raw).not.toMatch(/pw-secret|tk-secret|pw-in-url|digest|dg-u1/);
     const back = readSetupDraft("t1", "c1");
     expect(back?.draft.step).toBe(3);
@@ -306,13 +306,13 @@ describe("setup import from Grafana (M6)", () => {
     writeSetupDraft("t1", "c1", draft({ step: 4, importFrom: { connection: cluster, label: "Grafana", uids: ["u1"], preview } }), false);
     expect(readSetupDraft("t1", "c1")?.draft.importFrom).toEqual({ connection: cluster, label: "Grafana", uids: ["u1"], preview: null });
     // An import that doesn't fit is read as no draft at all.
-    localStorage.setItem(`${SETUP_DRAFT_PREFIX}t1`, JSON.stringify({ v: 1, start: "c1", named: false, draft: { ...draft({}), importFrom: { connection: { reach: "ftp" }, label: "x", uids: [] } } }));
+    sessionStorage.setItem(`${SETUP_DRAFT_PREFIX}t1`, JSON.stringify({ v: 1, start: "c1", named: false, draft: { ...draft({}), importFrom: { connection: { reach: "ftp" }, label: "x", uids: [] } } }));
     expect(readSetupDraft("t1", "c1")).toBeNull();
   });
 });
 
 function clearStorage() {
-  localStorage.clear();
+  sessionStorage.clear();
 }
 
 describe("uniqueName", () => {

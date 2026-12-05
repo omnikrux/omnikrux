@@ -156,7 +156,7 @@ export function ImportReview(props: ImportReviewProps) {
                     </button>
                   )}
                 </div>
-                {d.importable && d.panels === 0 && <p className={s.cant}>No panel of this dashboard can be imported, so it would be empty. Open Skipped to see why.</p>}
+                {d.importable && d.panels === 0 && <p className={s.cant}>{k > 0 ? "No panel of this dashboard can be imported, so it would be empty. Open Skipped to see why." : "This dashboard has no panels to import, so it would be empty."}</p>}
                 {k > 0 && open[d.key] && <div id={`${base}-s`}><SkippedList items={d.skipped} /></div>}
               </div>
             </li>

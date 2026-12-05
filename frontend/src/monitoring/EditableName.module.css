@@ -113,3 +113,10 @@
   font-size: 13px;
   line-height: 1.5;
 }
+
+.count {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}

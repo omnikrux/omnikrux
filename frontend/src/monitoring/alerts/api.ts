@@ -598,6 +598,8 @@ export const alertsKeys = {
 };
 
 const REFETCH_MS = 15_000;
+// A rule's state changes within seconds of a silence or a first check: read it often enough to show that.
+const RULE_REFETCH_MS = 5_000;
 
 type Result<T> = UseQueryResult<T, AlertRequestError>;
 
@@ -607,10 +609,10 @@ export const useAlertOverview = (): Result<OverviewOut> =>
   });
 
 export const useRules = (scope?: { kind: ScopeKind; id: string }): Result<RuleOut[]> =>
-  useQuery<RuleOut[], AlertRequestError>({ queryKey: alertsKeys.rules(scope), queryFn: ({ signal }) => listRules(scope, signal), retry: false });
+  useQuery<RuleOut[], AlertRequestError>({ queryKey: alertsKeys.rules(scope), queryFn: ({ signal }) => listRules(scope, signal), refetchInterval: RULE_REFETCH_MS, retry: false });
 
 export const useRule = (id: string): Result<RuleOut> =>
-  useQuery<RuleOut, AlertRequestError>({ queryKey: alertsKeys.rule(id), queryFn: ({ signal }) => getRule(id, signal), retry: false });
+  useQuery<RuleOut, AlertRequestError>({ queryKey: alertsKeys.rule(id), queryFn: ({ signal }) => getRule(id, signal), refetchInterval: RULE_REFETCH_MS, retry: false });
 
 export const usePanelStates = (dashboardId: string): Result<Record<string, PanelAlertStateOut>> =>
   useQuery<Record<string, PanelAlertStateOut>, AlertRequestError>({

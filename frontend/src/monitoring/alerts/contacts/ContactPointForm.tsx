@@ -94,6 +94,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
   const start = useRef(plainOf(initial)).current;
   const [plain, setPlain] = useState<Plain>(start);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
+  const [shown, setShown] = useState<Record<string, boolean>>({});
   const [removed, setRemoved] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -281,9 +282,15 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
     return (
       <div className={s.field} key={spec.key}>
         <label className={s.label} htmlFor={id}>{spec.label}</label>
-        <input id={id} ref={setRef(key)} className={s.input} type="password" autoComplete="new-password" spellCheck={false}
+        <input id={id} ref={setRef(key)} className={s.input} type={shown[spec.key] ? "text" : "password"} autoComplete="new-password" spellCheck={false}
           value={secrets[spec.key] ?? ""} aria-invalid={err(key) ? true : undefined} aria-describedby={describedBy} disabled={removed[spec.key] || undefined}
           onChange={(e) => { setSecrets((cur) => ({ ...cur, [spec.key]: e.target.value })); forget(); }} />
+        {spec.key === ADDRESS_SECRET[type] && !removed[spec.key] && (
+          <button type="button" className={s.small} aria-pressed={!!shown[spec.key]} aria-label={`Show the ${spec.noun}`}
+            onClick={() => setShown((cur) => ({ ...cur, [spec.key]: !cur[spec.key] }))}>
+            {shown[spec.key] ? "Hide" : "Show"}
+          </button>
+        )}
         {saved && <span id={`${id}-h`} className={s.hint}>{removed[spec.key] ? `The saved ${spec.noun} is removed when you save.` : KEEP_HINT}</span>}
         {problem && <span id={`${id}-p`} className={s.stored} data-tone="warn">{problem}</span>}
         {saved && !spec.required && (

@@ -23,7 +23,7 @@ vi.mock("../install/useInstallReviews", async (orig) => {
 });
 
 beforeEach(() => {
-  localStorage.clear();
+  sessionStorage.clear();
   enqueue.mockClear();
   install.mockClear();
 });
@@ -354,7 +354,7 @@ describe("Setup step 3: import from Grafana", () => {
       connection: { name: "Main", reach: "url", url: "http://grafana.example.invalid:3000", auth: { type: "bearer" } },
       label: "Main", uids: ["u1", "u3"], preview: null, secretsDropped: true,
     };
-    localStorage.setItem("omnikrux.monitoring.setupDraft.start0", JSON.stringify({
+    sessionStorage.setItem("omnikrux.monitoring.setupDraft.start0", JSON.stringify({
       v: 1, start: "c1", named: true, draft: { step: 4, kind: "kubernetes", clusterId: "c1", picks: [], name: "Shop", importFrom: kept },
     }));
     const { api } = setUp();
@@ -438,7 +438,7 @@ describe("Setup step 3: import from Grafana", () => {
 
   it("Esc on a restored sign-in keeps the import and offers to enter it again", async () => {
     const user = userEvent.setup();
-    localStorage.setItem("omnikrux.monitoring.setupDraft.start0", JSON.stringify({
+    sessionStorage.setItem("omnikrux.monitoring.setupDraft.start0", JSON.stringify({
       v: 1, start: "c1", named: true,
       draft: {
         step: 3, kind: "kubernetes", clusterId: "c1", picks: [], name: "Shop",
@@ -460,7 +460,7 @@ describe("Setup step 3: import from Grafana", () => {
   });
 
   it("a restored choice of none stays none", async () => {
-    localStorage.setItem("omnikrux.monitoring.setupDraft.start0", JSON.stringify({
+    sessionStorage.setItem("omnikrux.monitoring.setupDraft.start0", JSON.stringify({
       v: 1, start: "c1", named: true,
       draft: {
         step: 3, kind: "kubernetes", clusterId: "c1", picks: [], name: "Shop",
@@ -479,7 +479,7 @@ describe("Setup step 3: import from Grafana", () => {
   });
 
   it("a draft restored on step 3 without a Grafana any more opens on step 4", async () => {
-    localStorage.setItem("omnikrux.monitoring.setupDraft.start0", JSON.stringify({
+    sessionStorage.setItem("omnikrux.monitoring.setupDraft.start0", JSON.stringify({
       v: 1, start: "c1", named: true,
       draft: { step: 3, kind: "kubernetes", clusterId: "c1", picks: [], name: "Shop", importFrom: { connection: { reach: "cluster", cluster_id: "c1", namespace: "monitoring", service: "grafana", port: "80" }, label: "Grafana", uids: ["u1"] } },
     }));
@@ -524,7 +524,7 @@ describe("Setup step 3: import from Grafana", () => {
 
     // The import fails: the project says so, and the install review still opens.
     cleanup();
-    localStorage.clear();
+    sessionStorage.clear();
     install.mockClear();
     enqueue.mockClear();
     const MESSAGE = `Grafana · ${CLUSTER} didn't answer in time. Try again.`;
