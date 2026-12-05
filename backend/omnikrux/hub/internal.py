@@ -9,7 +9,7 @@ from typing import Any, Literal
 import aiohttp
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from omnikrux.audit.store import (
     Action,
@@ -120,10 +120,17 @@ class AuditIn(BaseModel):
     cluster_id: str | None = Field(default=None, max_length=200)
     namespace: str | None = Field(default=None, max_length=1000)
     details: dict | None = None
-    diff: str | None = None
-    cluster_name: str | None = None
-    provider: str | None = None
+    diff: str | None = Field(default=None, max_length=200_000)
+    cluster_name: str | None = Field(default=None, max_length=200)
+    provider: str | None = Field(default=None, max_length=200)
     app: Literal["monitoring", "email", "calendar"] | None = None  # for scope "app"
+
+    @field_validator("details")
+    @classmethod
+    def _small_details(cls, value: dict | None) -> dict | None:
+        if value is not None and len(json.dumps(value, default=str)) > 20_000:
+            raise ValueError("details are too large")
+        return value
 
 
 @router.post("/audit")
