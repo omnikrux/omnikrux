@@ -6,6 +6,7 @@ import re
 import smtplib
 import socket
 import ssl
+from contextlib import suppress
 
 import httpx
 
@@ -82,7 +83,12 @@ def _imap(server: dict, username: str, password: str, pin: str | None = None) ->
         else:
             conn = imaplib.IMAP4(host, port, timeout=CHECK_SECONDS)
             if security == "starttls":
-                conn.starttls(ssl_context=context)
+                try:
+                    conn.starttls(ssl_context=context)
+                except BaseException:
+                    with suppress(Exception):
+                        conn.shutdown()  # a failed STARTTLS must not leave the socket open
+                    raise
         try:
             if security != "none":
                 tlspin.check(conn.sock, pin)
@@ -116,7 +122,12 @@ def _smtp(server: dict, username: str, password: str, pin: str | None = None) ->
         else:
             conn = smtplib.SMTP(host, port, timeout=CHECK_SECONDS)
             if security == "starttls":
-                conn.starttls(context=context)
+                try:
+                    conn.starttls(context=context)
+                except BaseException:
+                    with suppress(Exception):
+                        conn.close()  # a failed STARTTLS must not leave the socket open
+                    raise
         try:
             if security != "none":
                 tlspin.check(conn.sock, pin)

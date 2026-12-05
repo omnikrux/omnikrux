@@ -97,6 +97,7 @@ class ForwardOut(BaseModel):
     remote_port: int
     local_port: int
     address: str  # A reachable host:port; IPv6 hosts are bracketed.
+    published: bool  # bound on every address: the compose file publishes it to the host
     pod: str | None  # the pod the latest connection went to
     state: Literal["listening", "error"]
     message: str | None
@@ -157,6 +158,7 @@ class Forward:
             remote_port=req.port,
             local_port=self.local_port,
             address=forward_address(self.bind, self.local_port),
+            published=self.bind in ("0.0.0.0", "::"),
             pod=self.pod,
             state=self.state,
             message=self.message,

@@ -224,7 +224,7 @@ it("background tabs hold no watch", async () => {
 it("Settings and Audit keep no pods watch for an open port-forward", async () => {
   const forward = {
     id: "f1", cluster_id: "c1", cluster_name: "kind-omnikrux-dev", provider: "kind", namespace: "demo",
-    kind: "pod", name: "crasher-1", remote_port: 80, local_port: 30001, address: "127.0.0.1:30001",
+    kind: "pod", name: "crasher-1", remote_port: 80, local_port: 30001, address: "127.0.0.1:30001", published: false,
     pod: null, state: "listening", message: null, connections: 0, started_at: "2026-01-01T00:00:00Z",
   };
   const fetch = vi.fn((url: string) => {

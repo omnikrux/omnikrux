@@ -46,7 +46,7 @@ async def audit_records(
     request: Request,
     cluster: str | None = None,
     action: str | None = None,
-    q: str | None = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
     outcome: Literal["failed"] | None = None,
     before: int | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = 100,

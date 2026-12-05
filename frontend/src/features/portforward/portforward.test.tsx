@@ -25,7 +25,7 @@ const CLUSTER: Cluster = {
 
 const FORWARD: ForwardOut = {
   id: "f1", cluster_id: "c1", cluster_name: "prod-gke", provider: "gke", namespace: "payments", kind: "pod",
-  name: "payments-api-1", remote_port: 8080, local_port: 30001, address: "127.0.0.1:30001", pod: null,
+  name: "payments-api-1", remote_port: 8080, local_port: 30001, address: "127.0.0.1:30001", published: false, pod: null,
   state: "listening", message: null, connections: 0, started_at: "2026-11-07T10:00:00Z",
 };
 
@@ -74,7 +74,7 @@ describe("port-forward dialog", () => {
         container({ name: "web", ports: ["8080/TCP"] }),
         container({ name: "helper", ports: ["9090/TCP"] }),
       ] }) };
-      if (c.method === "POST" && c.url === "/api/port-forwards") return { body: FORWARD };
+      if (c.method === "POST" && c.url === "/api/port-forwards") return { body: { ...FORWARD, published: true } };
       if (c.url === "/api/port-forwards") return { body: [FORWARD] };
       if (c.url.startsWith("/api/audit")) return { body: { records: [], next_before: null } };
     });
@@ -93,6 +93,20 @@ describe("port-forward dialog", () => {
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.body).toEqual({ cluster_id: "c1", namespace: "payments", kind: "pod", name: "payments-api-1", port: 9090 });
     expect(await screen.findByText(/localhost:30001/)).toBeTruthy();
+  });
+
+  it("says where to open a forward the host does not publish", async () => {
+    serve((c) => {
+      if (c.url === DESCRIBE_URL) return { body: describeBody({ containers: [container({ name: "web", ports: ["8080/TCP"] })] }) };
+      if (c.method === "POST" && c.url === "/api/port-forwards") return { body: FORWARD };
+      if (c.url === "/api/port-forwards") return { body: [] };
+      if (c.url.startsWith("/api/audit")) return { body: { records: [], next_before: null } };
+    });
+    const dialog = await openDialog();
+    fireEvent.click(await within(dialog).findByRole("radio", { name: /8080/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start forwarding" }));
+    expect(await screen.findByText(/on the machine running OmniKrux, at 127\.0\.0\.1:30001/)).toBeTruthy();
+    expect(screen.queryByText(/on this computer/)).toBeNull();
   });
 
   it("offers a shared TCP port once and identifies all containers that declare it", async () => {
@@ -264,6 +278,20 @@ describe("forwards menu", () => {
       const panel = await screen.findByRole("group", { name: "Port-forwards" });
       expect(within(panel).queryByText("Listening")).toBeNull();
       expect(within(panel).getByText("Status unknown")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not poll when its app is not kubernetes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const calls = serve((c) => (c.url === "/api/port-forwards" ? { body: [FORWARD] } : undefined));
+      wrap(<ForwardsMenu poll={false} />);
+      await screen.findByRole("button", { name: /1 port-forward/ });
+      const before = calls.filter((c) => c.url === "/api/port-forwards").length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(31000); });
+      expect(calls.filter((c) => c.url === "/api/port-forwards").length).toBe(before);
     } finally {
       vi.useRealTimers();
     }

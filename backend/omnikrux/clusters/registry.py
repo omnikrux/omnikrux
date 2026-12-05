@@ -26,6 +26,7 @@ from omnikrux.clusters.kubeconfig import (
     USER_FILES,
     ParsedContext,
     parse_kubeconfig,
+    pasted_problem,
 )
 from omnikrux.clusters.models import ClusterRecord, Environment, Provider
 from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable
@@ -38,11 +39,14 @@ SOURCE_CLOUD: Source = "cloud"
 
 
 def _names_files(config: dict) -> bool:
-    """An upload stored before uploads were refused file paths may still name a hub file."""
+    """An upload stored before uploads were refused file paths, a proxy or a gke login may still have
+    one."""
     users = [(entry or {}).get("user") or {} for entry in config.get("users") or []]
     clusters = [(entry or {}).get("cluster") or {} for entry in config.get("clusters") or []]
-    return any(key in user for user in users for key in (*USER_FILES, "auth-provider")) or any(
-        key in cluster for cluster in clusters for key in CLUSTER_FILES
+    return (
+        any(key in user for user in users for key in (*USER_FILES, "auth-provider"))
+        or any(key in cluster for cluster in clusters for key in CLUSTER_FILES)
+        or any(pasted_problem(cluster, user) for cluster in clusters for user in users)
     )
 
 
@@ -351,7 +355,7 @@ class ClusterRegistry:
                     raise CloudClusterUnavailable(CLOUD_CLUSTER_ENDPOINT_INVALID) from None
             if row.source == SOURCE_UPLOAD and _names_files(config):
                 raise ClusterUnavailable(
-                    "OmniKrux won't use this cluster: its kubeconfig names local files. "
+                    "OmniKrux won't use this cluster: its kubeconfig names local files, a proxy or a gke login. "
                     "Remove it and add it again with the contents in the -data fields."
                 )
             return config

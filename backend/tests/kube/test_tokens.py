@@ -121,6 +121,10 @@ async def test_cached_token_single_flight(fails):
     assert calls == 1
     if fails:
         assert all(isinstance(result, ValueError) for result in results)
+        with pytest.raises(ValueError):  # a failed login is not run again at once
+            await cache()
+        assert calls == 1
+        cache.invalidate()
         assert await cache() is token
         assert calls == 2
     else:
@@ -437,6 +441,7 @@ async def test_hanging_plugin_times_out_for_every_waiter(plugin, hold, monkeypat
     assert "stdout sentinel" not in caplog.text
     assert "stderr sentinel" not in caplog.text
     monkeypatch.delenv("FAKE_PLUGIN_HOLD")
+    cache.invalidate()  # the failed login is remembered for a few seconds
     assert (await cache()).value == "exec-2"
 
 
@@ -468,6 +473,7 @@ async def test_expired_fetch_is_not_published_or_cached():
     with pytest.raises(ClusterUnavailable) as exc:
         await cache()
     assert str(exc.value) == EXPIRED_MESSAGE
+    current += timedelta(seconds=tokens.REFRESH_RETRY_SECONDS)
     usable = await cache()
     assert usable.expires_at > current
     assert await cache() is usable
@@ -621,3 +627,22 @@ async def test_plugin_never_inherits_omnikrux_settings(monkeypatch):
     await tokens.ExecPluginToken(tokens.RunPlugin(config))()
     assert not [name for name in seen if name.upper().startswith("OMNIKRUX_")]
     assert "PATH_FOR_PLUGIN_TEST" not in seen and seen["OWN"] == "1"
+
+
+async def test_a_failed_login_is_not_run_again_within_ten_seconds():
+    current, calls = EPOCH, 0
+
+    async def fetch():
+        nonlocal calls
+        calls += 1
+        raise ClusterUnavailable("The login failed.")
+
+    cache = tokens.CachedToken(fetch, clock=lambda: current)
+    for _ in range(3):
+        with pytest.raises(ClusterUnavailable):
+            await cache()
+    assert calls == 1
+    current += timedelta(seconds=tokens.REFRESH_RETRY_SECONDS)
+    with pytest.raises(ClusterUnavailable):
+        await cache()
+    assert calls == 2

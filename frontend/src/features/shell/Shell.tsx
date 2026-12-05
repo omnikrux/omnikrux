@@ -98,7 +98,7 @@ export function Shell() {
   const monitoringTab = ws.monitoring.tabs.find((t) => t.id === ws.monitoring.active)!;
   const monitoringNav = useMonitoringNav(history, monitoringTab);
   const clusters = useClusters(ws.app === "kubernetes").data ?? [];
-  const kindsQuery = useKinds();
+  const kindsQuery = useKinds(ws.app === "kubernetes");
   const kinds = kindsQuery.data?.kinds;
   const kindsError = kinds === undefined && kindsQuery.isError ? failure(kindsQuery.error, "retry") : null;
   const slowClusters = clusters.filter(c => kindsQuery.data?.clusters[c.id]?.state === "loading").map(c => c.name);
@@ -157,8 +157,8 @@ export function Shell() {
     void hub.refetch();
   }, [hub]);
   // Outside Kubernetes no view holds a watch. Dock sessions and forwards still learn of a removed
-  // cluster from clusterLifecycle: the registry poll (useClusters, every 15 s) and removals made
-  // here; the server closes the removed cluster's sockets itself.
+  // cluster from clusterLifecycle: the registry poll (useClusters, every 15 s, Kubernetes only: elsewhere the list is read again
+  // when a view mounts) and removals made here; the server closes the removed cluster's sockets itself.
   useEffect(() => clusterLifecycle(client).subscribe(id => void forgetClusterForwards(client, id)), [client]);
   const activeScope = kube && scope?.id === activeId ? scope.value : [];
   const activeTarget = kube && target?.id === activeId ? target.value : null;
@@ -335,7 +335,7 @@ export function Shell() {
         <Rail app={current} apps={hubApps} onSelect={switchApp} />
         <div className={s.content}>
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
-            nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} />}
+            nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
             onAppSettings={kube || monitoring || email || calendar ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
             onPalette={email || calendar ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && { hint: "clusters, kinds, pods…" })} />

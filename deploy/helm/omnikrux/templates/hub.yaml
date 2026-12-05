@@ -22,6 +22,8 @@ spec:
           {{- include "omnikrux.containerSecurity" . | nindent 10 }}
           env:
             {{- include "omnikrux.hubJoinKeys" . | nindent 12 }}
+            - name: OMNIKRUX_APP_HOSTS
+              value: "{{ include "omnikrux.name" . }}-kubernetes,{{ include "omnikrux.name" . }}-monitoring,{{ include "omnikrux.name" . }}-email,{{ include "omnikrux.name" . }}-calendar"
             {{- if .Values.allowedHosts }}
             - {name: OMNIKRUX_ALLOWED_HOSTS, value: {{ .Values.allowedHosts | quote }}}
             {{- end }}

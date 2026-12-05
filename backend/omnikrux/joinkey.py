@@ -4,6 +4,7 @@ Every internal request carries `X-OmniKrux-Join-Key`; a wrong or missing key ans
 logged without the key. Each app has its own key, so the hub knows which app is calling."""
 
 import hmac
+import ipaddress
 import logging
 from collections.abc import Mapping
 
@@ -42,6 +43,13 @@ def key_owner(scope: Scope, keys: Mapping[str, str]) -> str | None:
     return owner
 
 
+def _is_remote_ip(address: str) -> bool:
+    try:
+        return not ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
 def caller(conn: HTTPConnection) -> str:
     """The app calling an internal route, from its key (set by `InternalGate`)."""
     return conn.scope[CALLER]
@@ -66,8 +74,17 @@ class InternalGate:
     and only with an app's join key, which names the caller; the public port never answers
     `/internal/*`."""
 
-    def __init__(self, app: ASGIApp, *, keys: Mapping[str, str], internal_port: int) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        keys: Mapping[str, str],
+        internal_port: int,
+        app_addresses: set[str] | None = None,
+    ) -> None:
         self.app = app
+        # Addresses that showed a join key: the public port refuses them (`PublicTrustedHost`).
+        self.app_addresses = app_addresses if app_addresses is not None else set()
         self.keys = dict(keys)
         self.internal_port = internal_port
 
@@ -91,6 +108,9 @@ class InternalGate:
                 await refuse(scope, receive, send)
                 return
             scope[CALLER] = owner
+            client = scope.get("client")
+            if client and _is_remote_ip(client[0]):
+                self.app_addresses.add(client[0])
         await self.app(scope, receive, send)
 
 

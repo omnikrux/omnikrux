@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useClusters } from "./useClusters";
@@ -46,4 +46,20 @@ it("kinds are fetched again only when the set of clusters changes", async () => 
   clusters = [{ id: "a" }, { id: "b" }];
   await client.invalidateQueries({ queryKey: ["clusters"] });
   await waitFor(() => expect(kindsCalls()).toBe(2));
+});
+
+it("kinds do not poll while a cluster loads when poll is off", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(String(url).includes("kinds") ? { kinds: [], clusters: { a: { state: "loading" } } } : [{ id: "a" }]), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    function Quiet() { return <p>{useKinds(false).data ? "kinds" : "…"}</p>; }
+    render(<QueryClientProvider client={new QueryClient()}><Quiet /></QueryClientProvider>);
+    await waitFor(() => expect(screen.getByText("kinds")).toBeTruthy());
+    const kindsCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).includes("kinds")).length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(kindsCalls()).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

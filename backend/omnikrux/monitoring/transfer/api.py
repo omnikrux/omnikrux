@@ -16,9 +16,9 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
+from omnikrux.appkit import TOO_BIG, limited_body
 from omnikrux.clusters.registry import ClusterRegistry
 from omnikrux.monitoring.audit import begin_change, finish_change
-from omnikrux.monitoring.bodies import TOO_BIG, limited_body
 from omnikrux.monitoring.dashboards.api import FIELD_INVALID, FIELD_UNKNOWN, NOT_AN_OBJECT, NOT_JSON
 from omnikrux.monitoring.models import now
 from omnikrux.monitoring.services import MonitoringServices

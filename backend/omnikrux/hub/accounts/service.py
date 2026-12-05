@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
+from omnikrux.hub import APP_NEEDS
 from omnikrux.hub.accounts.nextcloud import NextcloudSignIns
 from omnikrux.hub.accounts.oauth import OAuthError, SignIns, TokenSet, refresh
 from omnikrux.hub.accounts.providers import GRANTABLE, OAUTH_PROVIDERS, TITLES, ordered
@@ -90,7 +91,7 @@ class AccountService:
     async def accounts_for(self, app_id: str) -> list[dict]:
         """The contract's shape: accounts that can grant at least one of the app's needs."""
         app = self.directory.get(app_id)
-        wants = set(app.needs) if app else set()
+        wants = set(app.needs) & APP_NEEDS.get(app_id, set()) if app else set()
         listed = []
         for account in await self.store.list():
             grantable = GRANTABLE[account.provider] & wants
@@ -117,15 +118,22 @@ class AccountService:
         return self._locks.setdefault(account_id, asyncio.Lock())
 
     def drop(self, account_id: str) -> None:
+        # shortcut: the lock stays (one idle Lock per removed account until a restart), so a
+        # refresh still running and a new request can never hold two different locks.
         self._tokens.pop(account_id, None)
-        self._locks.pop(account_id, None)
 
     async def lend(self, account_id: str, app_id: str, need: str) -> dict:
         account = await self.store.get(account_id)
         if account is None:
             raise LendError(404, "account_not_found", "This account isn't connected any more.")
         app = self.directory.get(app_id)
-        declared = {"mail.send"} if app_id == HUB[0] else set(app.needs) if app else set()
+        declared = (
+            {"mail.send"}
+            if app_id == HUB[0]
+            else set(app.needs) & APP_NEEDS.get(app_id, set())
+            if app
+            else set()
+        )
         if need not in declared:
             raise LendError(
                 403,
@@ -203,6 +211,7 @@ class AccountService:
                 )
             except OAuthError as exc:
                 if exc.code == "invalid_grant":
+                    self._tokens.pop(account.id, None)  # a revoked grant lends nothing more
                     before = await self.store.set_state(account.id, "sign_in_expired", exc.message)
                     if before != "sign_in_expired":
                         await self.notices.add(

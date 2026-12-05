@@ -2,6 +2,7 @@
 to them (cluster status, removal, uses)."""
 
 import asyncio
+import ipaddress
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -9,6 +10,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import aiohttp
 from pydantic import BaseModel, Field
@@ -16,8 +18,11 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.audit.store import AuditLog
+from omnikrux.blocked_hosts import is_blocked_ip
 from omnikrux.clusters.apps import UNKNOWN_STATUS, ClusterStatus
 from omnikrux.hub import (
+    APP_NEEDS,
+    APP_PREFIXES,
     CLUSTER_SCOPED,
     HUB_CLUSTER_PATHS,
     HUB_PATHS,
@@ -132,8 +137,10 @@ class AppDirectory:
         audit: AuditLog,
         *,
         join_keys: dict[str, str],
+        app_hosts: tuple[str, ...] = (),
         clock: Any = utcnow,
     ) -> None:
+        self._app_hosts = app_hosts
         self._sessionmaker = sessionmaker
         self._audit = audit
         self._join_keys = join_keys
@@ -147,6 +154,17 @@ class AppDirectory:
         async with self._sessionmaker() as session:
             rows = (await session.execute(select(AppRecord))).scalars().all()
         self._apps = {row.id: _record(row) for row in rows}
+        # Rights saved before the limits existed are not trusted: the app asks again.
+        for app_id in [a.id for a in self._apps.values() if self._saved_too_much(a)]:
+            del self._apps[app_id]
+
+    @staticmethod
+    def _saved_too_much(app: "RegisteredApp") -> bool:
+        if app.id not in KNOWN_APPS:
+            return False
+        if set(app.needs) - APP_NEEDS[app.id]:
+            return True
+        return any(not any(p.startswith(o) for o in APP_PREFIXES[app.id]) for p in app.prefixes)
 
     def now(self) -> datetime:
         return self._clock()
@@ -173,7 +191,41 @@ class AppDirectory:
                     best = (len(prefix), app)
         return best[1] if best else None
 
+    def _refuse_own_rights(self, beat: Heartbeat) -> None:
+        """A known app asks only for its own needs and paths, and lives at its service name."""
+        host = urlsplit(beat.base_url).hostname or ""
+        if is_blocked_ip(host):
+            raise HeartbeatRefused("An app's address can't be a link-local or metadata address.")
+        allowed = {beat.id, "localhost", *self._app_hosts}
+        if beat.id in KNOWN_APPS and host not in allowed:
+            try:
+                local = ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                local = False
+            if not local:
+                raise HeartbeatRefused(
+                    f"{beat.title} must be reached at {beat.id} (or listed in OMNIKRUX_APP_HOSTS)."
+                )
+        if beat.id not in KNOWN_APPS:
+            return
+        if extra := set(beat.needs) - APP_NEEDS[beat.id]:
+            raise HeartbeatRefused(
+                f"needs_not_allowed: {beat.title} can't ask for {sorted(extra)}."
+            )
+        for prefix in beat.prefixes:
+            # The longest declared entry that fits decides the owner (Kubernetes' /api/actions
+            # must not cover Monitoring's /api/actions/monitoring-).
+            fits = [
+                (len(own), app)
+                for app, owns in APP_PREFIXES.items()
+                for own in owns
+                if prefix.startswith(own)
+            ]
+            if not fits or max(fits)[1] != beat.id:
+                raise HeartbeatRefused(f"prefix_not_allowed: {prefix!r} isn't {beat.title}'s.")
+
     async def heartbeat(self, beat: Heartbeat) -> RegisteredApp:
+        self._refuse_own_rights(beat)
         for prefix in beat.prefixes:
             if not prefix.startswith("/api/") or len(prefix) <= len("/api/"):
                 raise HeartbeatRefused(f"The path prefix {prefix!r} must start with /api/.")
