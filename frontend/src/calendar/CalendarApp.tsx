@@ -277,7 +277,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   };
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
   const data: ViewData = {
-    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.data?.shifts ?? [], pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
+    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
     onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: (day, time) => setPanel({ event: null, slot: { day, time } }),
   };
   const anyPanel = panel !== null || winPanel !== null || taskPanel !== null || pick !== null;
@@ -395,13 +395,13 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {tab === "Checklists" && <div className={`${styles.island} ${styles.main}`}><Checklists checklists={checklists.data ?? []} onChanged={() => void refresh()} /></div>}
       {tab === "On call" && (
         <div className={`${styles.island} ${styles.main}`}>
-          {rotaProblems.length > 0 ? <div className={styles.alerts}>{rotaProblems}</div> : <OnCall rota={data.rota} windows={allWindows.data ?? []} people={people.data ?? []} pto={myPto} settings={oncallSettings.data} today={today} now={now} zone={zone}
+          {rotaProblems.length > 0 ? <div className={styles.alerts}>{rotaProblems}</div> : <OnCall rota={data.rota ?? []} windows={allWindows.data ?? []} people={people.data ?? []} pto={myPto} settings={oncallSettings.data} today={today} now={now} zone={zone}
             onWindow={w => setWinPanel({ window: w, kind: w.kind })} onNewWindow={kind => setWinPanel({ window: null, kind })} onPeople={() => setTab("People and PTO")} onChanged={() => void refresh()} truncated={oncall.data?.truncated} />}
         </div>
       )}
       {tab === "People and PTO" && (
         <div className={`${styles.island} ${styles.main}`}>
-          {ptoProblems.length > 0 ? <div className={styles.alerts}>{ptoProblems}</div> : <PeopleAndPto people={people.data ?? []} pto={pto.data ?? []} settings={oncallSettings.data} rota={data.rota} today={today} now={now} zone={zone} onBack={() => setTab("On call")} onChanged={what => void (what === "people" ? refresh() : client.invalidateQueries({ queryKey: ["calendar", what] }))} />}
+          {ptoProblems.length > 0 ? <div className={styles.alerts}>{ptoProblems}</div> : <PeopleAndPto people={people.data ?? []} pto={pto.data ?? []} settings={oncallSettings.data} rota={data.rota ?? []} today={today} now={now} zone={zone} onBack={() => setTab("On call")} onChanged={what => void (what === "people" ? refresh() : client.invalidateQueries({ queryKey: ["calendar", what] }))} />}
         </div>
       )}
       {pick && (
@@ -421,7 +421,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       )}
       {panel && <EventPanel key={panel.event?.key ?? "new"} calendars={calendars} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onClose={() => { clearLink(); setPanel(null); }} onChanged={() => void refreshEvents()} onDeleted={deleted} />}
       {winPanel && (
-        <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} kind={winPanel.kind} day={today} zone={zone} rota={data.rota} tasks={data.tasks} channels={channels.data}
+        <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} kind={winPanel.kind} day={today} zone={zone} rota={data.rota ?? []} tasks={data.tasks} channels={channels.data}
           onOpenChannels={() => onOpenSettings("channels")} onClose={() => { if (parseCalendarHash(window.location.hash)) window.history.replaceState(null, "", "#/calendar"); setWinPanel(null); }} onChanged={() => void refresh()} />
       )}
       {taskPanel && (

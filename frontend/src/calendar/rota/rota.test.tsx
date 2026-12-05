@@ -1,3 +1,4 @@
+import { onCallLine, type ViewData } from "../views/items";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -363,6 +364,13 @@ describe("On call, load problems and busy saves", () => {
     expect(alert.textContent).toContain("The rota could not be read.");
     expect(screen.queryByText("Nobody")).toBeNull();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("month and week views say nothing about who is on call when the rota is unknown (CA-4)", () => {
+    const base = { show: { oncall: true }, zone: "UTC" } as unknown as ViewData;
+    expect(onCallLine({ ...base, rota: undefined }, "2026-12-02")).toBeNull();
+    const shift = { person_id: "p", name: "Elena", starts_at: "2026-12-01T00:00:00Z", ends_at: "2026-12-05T00:00:00Z" };
+    expect(onCallLine({ ...base, rota: [shift] } as unknown as ViewData, "2026-12-02")).toBe("Elena");
   });
 
   it("says when the server cut the rota list (CA-50)", async () => {

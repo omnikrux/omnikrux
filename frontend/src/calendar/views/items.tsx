@@ -16,7 +16,8 @@ export interface ViewData {
   names: Record<string, string>;
   tasks: TaskOut[];
   windows: WindowOut[];
-  rota: ShiftOut[];
+  /** undefined when the rota could not be loaded: the views then say nothing about who is on call. */
+  rota: ShiftOut[] | undefined;
   /** Me's days off: all-day blocks, shown with the rota. */
   pto?: PtoOut[];
   /** Search text: tasks and windows are matched on their title (events are filtered before they get here). */
@@ -45,7 +46,7 @@ export const isOverdue = (t: TaskOut, today: string) => !t.done && t.due_date !=
 
 /** Who is on call during a day, or null when the rota is hidden or nobody is. */
 export function onCallLine(d: ViewData, day: string): string | null {
-  if (!d.show.oncall) return null;
+  if (!d.show.oncall || !d.rota) return null;
   const names = onCallOnDay(d.rota, day, d.zone);
   return names.length ? names.join(", then ") : null;
 }

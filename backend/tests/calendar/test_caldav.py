@@ -635,3 +635,109 @@ async def test_a_single_event_made_to_repeat_keeps_its_zone(dav):
     edit = timed(8, 22, "Late").model_copy(update={"repeat": "weekly", "zone": "Europe/Berlin"})
     await dav.provider.update(dav.ops, made.id, edit, "all")
     assert "TZID=Europe/Berlin" in raw_of(dav, made.id.split("|")[0].rsplit("/", 1)[1][:-4])
+
+
+class _Odd:
+    """A server that answers too much, or sends the client to another host."""
+
+    def __init__(self, other: str):
+        import http.server
+        import threading
+
+        outer = self
+        outer.other, outer.asked_elsewhere = other, []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_ANY(self):
+                if self.path.startswith("/big/"):
+                    self.send_response(207)
+                    self.send_header("Content-Length", str(21_000_000))
+                    self.end_headers()
+                    try:
+                        self.wfile.write(b" " * 21_000_000)
+                    except OSError:
+                        pass
+                else:
+                    self.send_response(302)
+                    self.send_header("Location", f"{outer.other}/elsewhere/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+
+            do_PROPFIND = do_REPORT = do_GET = do_ANY
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+def _provider(cal, url: str) -> CalDavCalendar:
+    cal.hub.creds["acc_x"] = {
+        "kind": "password",
+        "provider": "caldav",
+        "address": "ana@example.com",
+        "username": "ana",
+        "password": "x",
+        "caldav": {"url": url},
+    }
+    return CalDavCalendar("acc_x", cal.app.state.accounts)
+
+
+async def test_an_answer_over_20_mb_is_refused(cal):
+    import http.server
+    import threading
+
+    seen = []
+
+    class Elsewhere(http.server.BaseHTTPRequestHandler):
+        def do_PROPFIND(self):
+            seen.append(self.path)
+            self.send_response(207)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Elsewhere)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    odd = _Odd(f"http://127.0.0.1:{other.server_port}")
+    try:
+        with pytest.raises(ProviderError) as err:
+            await _provider(cal, f"{odd.url}/big/").calendars()
+        assert "too large" in err.value.message
+    finally:
+        odd.server.shutdown()
+        other.shutdown()
+
+
+async def test_a_redirect_to_another_host_is_not_followed(cal):
+    import http.server
+    import threading
+
+    seen = []
+
+    class Elsewhere(http.server.BaseHTTPRequestHandler):
+        def do_PROPFIND(self):
+            seen.append(self.path)
+            self.send_response(207)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_PROPFIND
+
+        def log_message(self, *args):
+            pass
+
+    other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Elsewhere)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    odd = _Odd(f"http://127.0.0.1:{other.server_port}")
+    try:
+        with pytest.raises(ProviderError):
+            await _provider(cal, f"{odd.url}/moved/").calendars()
+        assert seen == []
+    finally:
+        odd.server.shutdown()
+        other.shutdown()
