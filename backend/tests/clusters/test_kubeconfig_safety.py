@@ -232,3 +232,52 @@ async def test_login_command_gets_a_small_environment(monkeypatch):
     assert seen["AWS_PROFILE"] == "kept" and seen["AWS_REGION"] == "x"
     assert not {"LD_PRELOAD", "PYTHONPATH", "AWS_CONFIG_FILE"} & set(seen)
     assert seen.get("PATH") != "x"
+
+
+GRAPH_ID = "00000003-0000-0000-c000-000000000000"
+AWS = {"command": "aws", "args": ["eks", "get-token", "--cluster-name", "x"]}
+
+
+def test_kubelogin_for_another_server_id_is_refused():
+    graph = {"command": "kubelogin", "args": [*KUBELOGIN[:3], "--server-id", GRAPH_ID]}
+    assert "isn't for AKS" in plugins.refusal(graph, AKS_SERVER)
+    assert plugins.refusal({"command": "kubelogin", "args": KUBELOGIN}, AKS_SERVER) is None
+
+
+def test_a_bad_server_url_is_refused_not_a_crash():
+    assert plugins.refusal(AWS, "https://[bad") is not None
+
+
+@pytest.mark.parametrize("name", ["AWS_ENDPOINT_URL_STS", "HTTPS_PROXY", "AZURE_AUTHORITY_HOST"])
+def test_known_tools_get_only_a_few_environment_names(name):
+    assert not plugins.env_allowed(name, "aws")
+    assert plugins.env_allowed("AWS_REGION", "aws")
+    assert not plugins.env_allowed("AWS_REGION", "kubelogin")
+
+
+@pytest.mark.parametrize(
+    "paste",
+    [
+        config({"token": "t"}, {"proxy-url": "http://evil:3128"}),
+        config(exec_user("aws", "eks", "get-token"), {"insecure-skip-tls-verify": True}),
+        config(exec_user("gke-gcloud-auth-plugin")),
+        config(exec_user("oci", "ce", "cluster", "generate-token")),
+    ],
+)
+def test_a_paste_with_a_proxy_insecure_exec_or_gke_login_is_refused(paste):
+    with pytest.raises(KubeconfigRefused):
+        parse_kubeconfig_file(paste, rewrite_loopback=False)
+
+
+def test_a_mounted_kubeconfig_may_keep_a_proxy(tmp_path):
+    text = config({"token": "t"}, {"proxy-url": "http://proxy.lan:3128"})
+    parsed = parse_kubeconfig_file(text, rewrite_loopback=False, folder=tmp_path)
+    assert parsed.contexts
+
+
+async def test_a_stored_upload_with_a_proxy_is_refused_at_connect(registry, tmp_path):
+    text = config({"token": "t"}, {"proxy-url": "http://evil:3128", "server": "https://k8s.example"})
+    parsed = parse_kubeconfig_file(text, rewrite_loopback=False, folder=tmp_path)
+    [info] = await registry.upsert_contexts(parsed.contexts, source=SOURCE_UPLOAD)
+    with pytest.raises(ClusterUnavailable):
+        await registry.get_kubeconfig(info.id)

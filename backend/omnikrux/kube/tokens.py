@@ -220,7 +220,7 @@ class ExecPluginToken:
             env |= {
                 item["name"]: item["value"]
                 for item in (cfg.get("env") or [])
-                if env_allowed(item["name"])
+                if env_allowed(item["name"], command)
             }
             env.update(self._plan.env)
             env["KUBERNETES_EXEC_INFO"] = json.dumps(
