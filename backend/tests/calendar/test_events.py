@@ -327,7 +327,7 @@ async def test_a_move_made_here_shows_at_once(cal_two):
 async def test_an_answer_read_before_a_change_does_not_undo_it(cal_two):
     service = cal_two.app.state.events
     await cal_two.client.get(RANGE)
-    await settle_then_later(cal_two, 60)
+    await settle_then_later(cal_two, 200)
     cal_two.google.delay = 1
     asked = listed(cal_two.google)
     await cal_two.client.get(RANGE)  # a sync starts and reads the standup as it was
