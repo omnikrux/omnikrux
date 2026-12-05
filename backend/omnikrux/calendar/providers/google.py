@@ -316,7 +316,8 @@ class GoogleCalendar:
         stamp = f"{at}T00:00:00Z" if not isinstance(at, datetime) else _stamp(at)
         found = await self._pages(
             self._events_url(calendar_id),
-            {"singleEvents": "false", "showDeleted": "true", "timeMin": stamp, "maxResults": "250"},
+            {"singleEvents": "false", "showDeleted": "true", "maxResults": "250"}
+            | ({"iCalUID": master["iCalUID"]} if master.get("iCalUID") else {"timeMin": stamp}),
         )
         for item in found:
             if item.get("recurringEventId") != master["id"] or "originalStartTime" not in item:

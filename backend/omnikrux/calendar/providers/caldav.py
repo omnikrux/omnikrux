@@ -23,6 +23,7 @@ shortcut: a floating time is read as UTC when shown.
 import asyncio
 import copy
 import logging
+import re
 import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, tzinfo
@@ -125,7 +126,10 @@ def _mapped(exc: Exception) -> ProviderError:
             "This event changed in the calendar since it was loaded. Reload and try again.",
         )
     if isinstance(exc, error.DAVError):
-        return ProviderError("rejected", "The calendar refused this change.")
+        # only a 4xx surely did nothing; a 5xx from a proxy may have let the change through
+        if re.search(r"(?<!\d)4\d\d(?!\d)", str(exc)[:200] + str(getattr(exc, "reason", ""))):
+            return ProviderError("rejected", "The calendar refused this change.")
+        return ProviderError("unreachable", "The calendar server did not answer clearly.")
     if isinstance(exc, OSError):  # a network error or a timeout
         return ProviderError("unreachable", "Could not reach the CalDAV server.")
     log.exception("CalDAV call failed in our own code", exc_info=exc)

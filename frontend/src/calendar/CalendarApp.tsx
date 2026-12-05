@@ -235,9 +235,10 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     jobs.current.chain = jobs.current.chain.then(async () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
-      if (!moves.current.has(e.key)) { jobs.current.pending -= 1; return; } // an earlier move of this event failed and put it back
-      const call = editEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), e.id, { title: e.title, all_day: e.all_day, start: next.start, end: next.end, description: e.description, repeat: null, keep_text: true }, scope, seen);
+      const skip = !moves.current.has(e.key); // an earlier move of this event failed and put it back
+      const call = skip ? Promise.resolve() : editEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), e.id, { title: e.title, all_day: e.all_day, start: next.start, end: next.end, description: e.description, repeat: null, keep_text: true }, scope, seen);
       try {
+        if (skip) return;
         // A request nobody answers fails into the rollback below, so it cannot hold up the moves after it.
         await Promise.race([
           call,

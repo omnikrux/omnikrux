@@ -359,7 +359,10 @@ class GraphCalendar:
         found = await self._api.call(
             "GET",
             self._event_url(master["id"]),
-            params={"$select": "cancelledOccurrences,exceptionOccurrences"},
+            params={
+                "$select": "cancelledOccurrences",
+                "$expand": "exceptionOccurrences($select=start)",
+            },
         )
         cut = at.isoformat()
         for name in ("cancelledOccurrences", "exceptionOccurrences"):
@@ -411,7 +414,7 @@ class GraphCalendar:
         if data.keep_text:  # the form's text may be partial: the series' own text goes along
             body |= {k: master[k] for k in ("subject", "body", "location") if k in master}
         body |= {k: master[k] for k in PLAIN if k in master}
-        edge_zone = None if all_day else (name if zone_named(name) else data.zone)
+        edge_zone = None if all_day else (name if _zone(name) else data.zone)
         body["start"], body["end"] = _edge(data.start, edge_zone), _edge(data.end, edge_zone)
         body["recurrence"] = recurrence
         made = await self._api.call(

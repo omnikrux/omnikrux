@@ -334,7 +334,7 @@ async def on_task_changed(state, session: AsyncSession, task: Task) -> None:
             moved = fire_at(
                 r.when_kind, r.time_of_day, None, task.due_date, None, await get_zone(session)
             )
-            if moved <= state.clock():
+            if moved != r.fire_at and moved <= state.clock():
                 r.state, r.message = "cancelled", "The new date has already passed."
             else:
                 r.fire_at = moved

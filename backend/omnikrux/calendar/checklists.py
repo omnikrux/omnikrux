@@ -183,7 +183,10 @@ async def run_due(state, moment: datetime) -> int:
     async with state.sessionmaker() as session:
         zone = await get_zone(session)
         day = today(moment, zone)
-        for row in (await session.scalars(select(Checklist))).all():
+        for cid in (await session.scalars(select(Checklist.id))).all():
+            row = await session.get(Checklist, cid)  # fresh: a rollback below expires loaded rows
+            if row is None:
+                continue
             occurrence = latest_due(schedule_of(row), day)
             if occurrence < row.start_on:
                 continue
@@ -238,7 +241,7 @@ async def run_due(state, moment: datetime) -> int:
             except Exception:
                 await session.rollback()
                 await state.audit.finish(record, "failed", "The task could not be made.")
-                log.exception("Checklist %s: the task could not be made", row.id)
+                log.exception("Checklist %s: the task could not be made", cid)
                 continue  # one broken checklist must not stop the others
             await state.audit.finish(record, "succeeded", None)
             made += 1

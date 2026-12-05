@@ -4,7 +4,7 @@ adapters (Google, Microsoft Graph, CalDAV) implement."""
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from itertools import islice
+from itertools import islice, takewhile
 from typing import TYPE_CHECKING, Literal, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -280,23 +280,32 @@ def rule_for(old, data: EventIn, zone: tzinfo | None, floating: bool = False) ->
     return rule
 
 
+def _wall(v: datetime | date, zone) -> datetime:
+    """A moment as wall-clock time in `zone`, without a zone: what a naive rule walk compares."""
+    if not isinstance(v, datetime):
+        return datetime(v.year, v.month, v.day)
+    return v.astimezone(zone).replace(tzinfo=None) if v.tzinfo else v
+
+
+def _wall_rule(rule, zone, whole_day: bool = False) -> str:
+    """The rule as text with a UNTIL in wall-clock time of `zone` (dateutil wants a UTC UNTIL
+    only for an aware start); `whole_day` turns a date UNTIL into its last minute."""
+    out = {k: list(v) for k, v in rule.items()}
+    if out.get("UNTIL"):
+        end = out["UNTIL"][0]
+        if whole_day and not isinstance(end, datetime):
+            end = datetime(end.year, end.month, end.day, 23, 59)
+        out["UNTIL"] = [_wall(end, zone) if isinstance(end, datetime) else end]
+    return vRecur(out).to_ical().decode()
+
+
 def count_before(rule, first: datetime | date, when: datetime | date, limit: int = 50_000) -> int:
-    """How many occurrences the rule makes before `when` (COUNT counts them all, EXDATE or not)."""
-
-    def plain(v):  # always aware UTC: an all-day date and a timed start can meet in one series
-        if not isinstance(v, datetime):
-            return datetime(v.year, v.month, v.day, tzinfo=UTC)
-        return v if v.tzinfo else v.replace(tzinfo=UTC)
-
-    stop, start = plain(when), plain(first)
-    n = 0
-    # an all-day series carries a date UNTIL, which dateutil only takes with a naive start
-    parsed = rrulestr(vRecur(rule).to_ical().decode(), dtstart=start.replace(tzinfo=None))
-    for at in islice(parsed, limit):
-        if plain(at) >= stop:
-            break
-        n += 1
-    return n
+    """How many occurrences the rule makes before `when` (COUNT counts them all, EXDATE or not).
+    Counted in the series' own wall clock, so a zone west of UTC and a clock change are right."""
+    zone = first.tzinfo if isinstance(first, datetime) and first.tzinfo else UTC
+    stop, start = _wall(when, zone), _wall(first, zone)
+    parsed = rrulestr(_wall_rule(rule, zone), dtstart=start)
+    return sum(1 for _ in takewhile(lambda at: at < stop, islice(parsed, limit)))
 
 
 def cut_rule(rule, before: datetime | date, all_day: bool, floating: bool = False) -> dict:
@@ -343,17 +352,12 @@ def rule_never_matches(rule, start: datetime | date) -> bool:
     fine = freq in ("SECONDLY", "MINUTELY", "HOURLY")
     if fine and any(rule.get(n) for n in ("BYMONTH", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO")):
         return False  # shortcut: too slow to walk; the step count in caldav.costly covers these
-    first = start if isinstance(start, datetime) else datetime(start.year, start.month, start.day)
-    first = first.replace(tzinfo=None)
-    plain = {k: list(v) for k, v in rule.items()}  # UNTIL as a naive moment, like the start
-    if plain.get("UNTIL"):
-        end = plain["UNTIL"][0]
-        end = end if isinstance(end, datetime) else datetime(end.year, end.month, end.day, 23, 59)
-        plain["UNTIL"] = [end.replace(tzinfo=None)]
-    parsed = rrulestr(vRecur(plain).to_ical().decode(), dtstart=first)
+    zone = start.tzinfo if isinstance(start, datetime) and start.tzinfo else UTC
+    first = _wall(start, zone)
+    parsed = rrulestr(_wall_rule(rule, zone, whole_day=True), dtstart=first)
     cap = first + timedelta(days=31 if fine else 366 * 8)
-    if parsed._until is None or parsed._until > cap:
-        parsed = parsed.replace(until=cap)
+    # COUNT is dropped: a rule that never matches would otherwise walk to year 9999
+    parsed = parsed.replace(count=None, until=min(parsed._until or cap, cap))
     return next(iter(parsed), None) is None
 
 

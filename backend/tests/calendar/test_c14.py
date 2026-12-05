@@ -104,3 +104,21 @@ async def test_a_cut_rota_list_says_so(cal, monkeypatch):
     assert len(cut.json()) == 1 and cut.headers.get("x-truncated") == "1"
     whole = await cal.client.get(f"{API}/oncall?from=2026-12-09&to=2026-12-31")
     assert "x-truncated" not in whole.headers
+
+
+def test_count_is_right_in_a_zone_west_of_utc_and_with_a_utc_until():
+    from zoneinfo import ZoneInfo
+
+    ny = ZoneInfo("America/New_York")
+    first = datetime(2026, 12, 1, 18, tzinfo=ny)
+    fifth = datetime(2026, 12, 5, 18, tzinfo=ny).astimezone(UTC)
+    assert count_before(rule("FREQ=DAILY;COUNT=10"), first, fifth) == 4
+    assert count_before(rule("FREQ=DAILY;UNTIL=20261231T000000Z"), first, fifth) == 4
+
+
+def test_a_utc_until_east_of_utc_is_not_a_rule_that_never_matches():
+    from zoneinfo import ZoneInfo
+
+    tokyo = datetime(2026, 12, 1, 9, tzinfo=ZoneInfo("Asia/Tokyo"))
+    assert not rule_never_matches(rule("FREQ=DAILY;UNTIL=20261202T000000Z"), tokyo)
+    assert rule_never_matches(rule("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;COUNT=3"), START)
