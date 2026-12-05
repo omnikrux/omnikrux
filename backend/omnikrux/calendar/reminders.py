@@ -6,12 +6,13 @@ the title, the time and a link leave the app (never notes, descriptions or steps
 
 import asyncio
 import logging
+import re
 from datetime import date, datetime, timedelta
 from typing import Annotated
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -174,6 +175,11 @@ async def resolve(state, session: AsyncSession, kind: str, key: str) -> Target:
     if event.all_day:
         return Target(event.title, link, name, anchor_day=event.start)
     return Target(event.title, link, name, anchor=event.start, when=iso(event.start))
+
+
+def clean(text: str) -> str:
+    """A title fit for a notification channel: no control characters or line breaks, at most 200."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", text).strip()[:200]
 
 
 def notice_title(target: Target, now: datetime, zone: ZoneInfo) -> str:
@@ -348,7 +354,11 @@ async def recompute(state, session: AsyncSession) -> None:
     ).all()
     for r in rows:
         try:
-            r.fire_at = when_of(r, await resolve(state, session, r.target_kind, r.target_key), zone)
+            moved = when_of(r, await resolve(state, session, r.target_kind, r.target_key), zone)
+            if moved <= state.clock():  # as on_task_changed: a time already gone is not fired late
+                r.state, r.message = "cancelled", "The new date has already passed."
+            else:
+                r.fire_at = moved
         except Exception:  # noqa: BLE001 - the target is gone; leave the reminder as it was
             log.info("Could not recompute reminder %s", r.id)
 
@@ -373,6 +383,7 @@ class Scheduler:
     def __init__(self, state) -> None:
         self._state = state
         self._hub_failures: dict[str, int] = {}
+        self._slow: set[str] = set()  # accounts that did not answer in this tick
 
     async def recover(self) -> None:
         """A reminder left "sending" by a stop may or may not have gone out: say so, never resend."""
@@ -413,6 +424,7 @@ class Scheduler:
             # ones that need no calendar server first: a hanging server cannot hold them back
             due = sorted(due, key=lambda r: r.target_kind == "event")
             names: dict[str, str] | None = None
+            self._slow.clear()
             for r in due:
                 names = await self._send(session, r, moment, names)
 
@@ -421,11 +433,16 @@ class Scheduler:
         event moved."""
         state = self._state
         if r.target_kind == "event":
+            account = r.target_key.split("/")[0]
             try:
+                if account in self._slow:  # one wait per slow account, not one per reminder
+                    raise TimeoutError
                 target = await asyncio.wait_for(
                     resolve(state, session, "event", r.target_key), RESOLVE_SECONDS
                 )
             except Exception as exc:  # noqa: BLE001 - a provider problem: fire on the stored time
+                if not isinstance(exc, HTTPException):
+                    self._slow.add(account)
                 gone = getattr(exc, "status_code", None) == 404
                 if gone:
                     return None, GONE, None
@@ -499,8 +516,8 @@ class Scheduler:
             return names
         body = {
             "app": "calendar",
-            "title": notice_title(target, moment, zone),
-            "when": None if target.anchor is not None else target.when,  # the title says it
+            "title": clean(notice_title(target, moment, zone)),
+            "when": target.when,  # kept for the stored notice: "in 15 min" is stale in the bell
             "link": target.link,
             "level": "info",
             "channels": r.channels,
@@ -525,6 +542,9 @@ class Scheduler:
             else:
                 detail = exc.detail if isinstance(exc.detail, dict) else {}
                 r.state, r.message = "failed", str(detail.get("message") or "The hub refused it.")
+        except Exception:  # noqa: BLE001 - a garbled answer: the notice may have gone out
+            log.exception("Reminder %s: the hub's answer could not be read", r.id)
+            r.state, r.message = "failed", STOPPED
         else:
             bad = [x for x in answer.get("results", []) if not x.get("ok")]
             if bad:

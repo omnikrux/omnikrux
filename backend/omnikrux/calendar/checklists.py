@@ -238,7 +238,8 @@ async def run_due(state, moment: datetime) -> int:
             except Exception:
                 await session.rollback()
                 await state.audit.finish(record, "failed", "The task could not be made.")
-                raise
+                log.exception("Checklist %s: the task could not be made", row.id)
+                continue  # one broken checklist must not stop the others
             await state.audit.finish(record, "succeeded", None)
             made += 1
     return made
@@ -256,8 +257,10 @@ def fill(row: Checklist, body: ChecklistIn) -> None:
         raise fail(
             422, "no_steps", "Add at least one step. A checklist without steps makes empty tasks."
         )
+    if any(not s.text.strip() for s in body.steps):
+        raise fail(422, "blank_step", "A step needs some text.")
     row.title, row.label = body.title, body.label
-    row.steps = [{"text": s.text, "done": False} for s in body.steps]
+    row.steps = [{"text": s.text.strip(), "done": False} for s in body.steps]
     row.every, row.day = body.schedule.every, body.schedule.day
     row.due_after_days, row.during_freeze = body.schedule.due_after_days, body.during_freeze
     every = body.schedule.every

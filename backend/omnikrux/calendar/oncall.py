@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +20,7 @@ from omnikrux.calendar.zones import get_zone, local_to_utc
 router = APIRouter()
 BAD_RANGE = "The end must be after the start."
 MAX_SHIFT_DAYS = 366
+LIST_MAX = 2000
 HANDOVER = "09:00"
 PTO_DAYS = 25
 NATIONAL_DAYS = 10
@@ -362,7 +363,9 @@ class RotationIn(SpanIn):
 
     @model_validator(mode="after")
     def _fits(self) -> "RotationIn":
-        if self.repeat and (self.ends_at - self.starts_at) > timedelta(days=self.repeat.cycle_days):
+        # an hour of room: a clock change makes a shift of the whole cycle one hour longer or shorter
+        longest = timedelta(days=self.repeat.cycle_days, hours=1) if self.repeat else None
+        if longest and (self.ends_at - self.starts_at) > longest:
             raise ValueError("A shift can't be longer than the cycle it repeats in.")
         if self.override_of and (self.repeat or len(self.person_ids) != 1):
             raise ValueError("An override is one person, once.")
@@ -416,20 +419,25 @@ def check_override(parent: Shift, person_id: str, starts: datetime, ends: dateti
 @router.get("/oncall")
 async def list_oncall(
     request: Request,
+    response: Response,
     session: Session,
     start: Annotated[date | None, Query(alias="from")] = None,
     end: Annotated[date | None, Query(alias="to")] = None,
 ) -> list[dict]:
     """Shifts overlapping the days from..to (dates, read in the saved zone), by default 60 days back to 190 days ahead of
-    now; ask with another range for more. At most 2000 rows."""
+    now; ask with another range for more. At most 2000 rows: when more match, the header
+    `X-Truncated: 1` says the list is cut (shortcut: no paging, add it when a rota needs more)."""
     moment = request.app.state.clock()
     zone = await get_zone(session)
-    start = local_to_utc(start, "00:00", zone) if start else moment - timedelta(days=60)
-    end = (
-        local_to_utc(end + timedelta(days=1), "00:00", zone)
-        if end
-        else moment + timedelta(days=190)
-    )
+    try:
+        start = local_to_utc(start, "00:00", zone) if start else moment - timedelta(days=60)
+        end = (
+            local_to_utc(end + timedelta(days=1), "00:00", zone)
+            if end
+            else moment + timedelta(days=190)
+        )
+    except (OverflowError, ValueError):  # a date near year 1 or 9999
+        raise fail(422, "bad_range", "Those dates are too far away.") from None
     rows = (
         await session.scalars(
             select(Shift)
@@ -438,10 +446,12 @@ async def list_oncall(
                 Shift.ends_at >= start.replace(tzinfo=None),
             )
             .order_by(Shift.starts_at, Shift.added_at)
-            .limit(2000)
+            .limit(LIST_MAX + 1)
         )
     ).all()
-    return [shift_out(r) for r in rows]
+    if len(rows) > LIST_MAX:
+        response.headers["X-Truncated"] = "1"
+    return [shift_out(r) for r in rows[:LIST_MAX]]
 
 
 @router.post("/oncall")

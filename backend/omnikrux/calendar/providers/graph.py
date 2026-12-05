@@ -15,7 +15,7 @@
 
 import copy
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -24,6 +24,8 @@ import aiohttp
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
     DEFAULT_COLOUR,
+    SERIES_MOVE,
+    SPLIT_REFUSED,
     CalendarInfo,
     Event,
     EventIn,
@@ -37,6 +39,15 @@ from omnikrux.calendar.providers import (
 from omnikrux.calendar.providers.http import Bearer
 
 UTC_HEADER = {"Prefer": 'outlook.timezone="UTC"'}
+# What a split copies into the new series; guests and meeting links are never copied.
+PLAIN = (
+    "isReminderOn",
+    "reminderMinutesBeforeStart",
+    "categories",
+    "importance",
+    "sensitivity",
+    "showAs",
+)
 KINDS = {
     "daily": "daily",
     "weekly": "weekly",
@@ -45,6 +56,69 @@ KINDS = {
 }
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 _FRACTION = re.compile(r"(\.\d{6})\d+")
+
+
+# Graph names zones the Windows way; the usual ones, as IANA names. Any other name is refused
+# where the day of a split or cut depends on it. shortcut: the common zones only, add one on request.
+WINDOWS_ZONES = {
+    "Dateline Standard Time": "Etc/GMT+12",
+    "Hawaiian Standard Time": "Pacific/Honolulu",
+    "Alaskan Standard Time": "America/Anchorage",
+    "Pacific Standard Time": "America/Los_Angeles",
+    "Mountain Standard Time": "America/Denver",
+    "US Mountain Standard Time": "America/Phoenix",
+    "Central Standard Time": "America/Chicago",
+    "Canada Central Standard Time": "America/Regina",
+    "Central America Standard Time": "America/Guatemala",
+    "Eastern Standard Time": "America/New_York",
+    "US Eastern Standard Time": "America/Indianapolis",
+    "Atlantic Standard Time": "America/Halifax",
+    "Newfoundland Standard Time": "America/St_Johns",
+    "SA Eastern Standard Time": "America/Cayenne",
+    "E. South America Standard Time": "America/Sao_Paulo",
+    "Argentina Standard Time": "America/Buenos_Aires",
+    "SA Pacific Standard Time": "America/Bogota",
+    "Mexico Standard Time": "America/Mexico_City",
+    "UTC": "UTC",
+    "GMT Standard Time": "Europe/London",
+    "Greenwich Standard Time": "Atlantic/Reykjavik",
+    "W. Europe Standard Time": "Europe/Berlin",
+    "Central Europe Standard Time": "Europe/Budapest",
+    "Central European Standard Time": "Europe/Warsaw",
+    "Romance Standard Time": "Europe/Paris",
+    "E. Europe Standard Time": "Europe/Chisinau",
+    "GTB Standard Time": "Europe/Bucharest",
+    "FLE Standard Time": "Europe/Kiev",
+    "Turkey Standard Time": "Europe/Istanbul",
+    "Russian Standard Time": "Europe/Moscow",
+    "South Africa Standard Time": "Africa/Johannesburg",
+    "Egypt Standard Time": "Africa/Cairo",
+    "Israel Standard Time": "Asia/Jerusalem",
+    "Arab Standard Time": "Asia/Riyadh",
+    "Arabian Standard Time": "Asia/Dubai",
+    "India Standard Time": "Asia/Calcutta",
+    "Pakistan Standard Time": "Asia/Karachi",
+    "Singapore Standard Time": "Asia/Singapore",
+    "China Standard Time": "Asia/Shanghai",
+    "Taipei Standard Time": "Asia/Taipei",
+    "Tokyo Standard Time": "Asia/Tokyo",
+    "Korea Standard Time": "Asia/Seoul",
+    "AUS Eastern Standard Time": "Australia/Sydney",
+    "E. Australia Standard Time": "Australia/Brisbane",
+    "New Zealand Standard Time": "Pacific/Auckland",
+}
+
+
+def _zone(name: str | None) -> tzinfo | None:
+    return zone_named(name) or zone_named(WINDOWS_ZONES.get(name or ""))
+
+
+def _zone_for_day(name: str | None) -> tzinfo | None:
+    """The zone the day of a split or cut is counted in: None for a series without one (UTC);
+    a name Calendar can't read is refused, a wrong day would delete or keep the wrong events."""
+    if name and (zone := _zone(name)) is None:
+        raise ProviderError("series_move", SERIES_MOVE)
+    return _zone(name)
 
 
 def _moment(edge: dict) -> datetime:
@@ -264,8 +338,7 @@ class GraphCalendar:
                     return await self._split(calendar_id, occurrence, master, data)
                 moment = lambda e: _moment(e).date() if occurrence.get("isAllDay") else _moment(e)
                 was = moment(master["start"]), moment(master["end"])
-                # shortcut: Windows zone names fall back to the saved zone, map them if users report wrong day checks
-                zone = zone_named(master.get("originalStartTimeZone")) or zone_named(data.zone)
+                zone = _zone(master.get("originalStartTimeZone")) or zone_named(data.zone)
                 start, end, _ = shifted_series(moment(occurrence["start"]), was[0], data, zone)
                 if (start, end) == was and not data.repeat:
                     del body["start"], body["end"]  # the series keeps its own times and zone
@@ -280,50 +353,64 @@ class GraphCalendar:
         raw = await self._api.call("PATCH", self._event_url(target), json=body, headers=UTC_HEADER)
         return parse_event(raw)
 
-    async def _instances(self, master_id: str, first: datetime, before: datetime) -> int:
-        """How many occurrences the series has from its start to `before`."""
-        found = await self._pages(
-            f"{self._event_url(master_id)}/instances",
-            {
-                "startDateTime": as_utc(first - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "endDateTime": as_utc(before).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "$top": "100",
-            },
+    async def _changed_after(self, master: dict, at: date) -> bool:
+        """Whether the series has a changed or deleted occurrence from `at` on: they would stay
+        with the old series. Graph lists them on the master."""
+        found = await self._api.call(
+            "GET",
+            self._event_url(master["id"]),
+            params={"$select": "cancelledOccurrences,exceptionOccurrences"},
         )
-        # The list skips deleted occurrences, a count limit includes them: add those before `before`.
-        gone = await self._api.call(
-            "GET", self._event_url(master_id), params={"$select": "cancelledOccurrences"}
-        )
-        cut = as_utc(before).date().isoformat()
-        deleted = sum(1 for item in gone.get("cancelledOccurrences") or [] if item[-10:] < cut)
-        return sum(1 for item in found if not item.get("isCancelled")) + deleted
+        cut = at.isoformat()
+        for name in ("cancelledOccurrences", "exceptionOccurrences"):
+            for item in (found or {}).get(name) or []:
+                text = (
+                    item
+                    if isinstance(item, str)
+                    else str((item.get("start") or {}).get("dateTime"))
+                )
+                day = text[-10:] if isinstance(item, str) else text[:10]
+                if not day[:4].isdigit() or day >= cut:  # one that can't be read: refuse
+                    return True
+        return False
 
     async def _split(
         self, calendar_id: str, occurrence: dict, master: dict, data: EventIn
     ) -> Event:
         """ "This and following": the new series is written first, then the old one is cut short;
-        if that fails the new one is taken back. shortcut: the new series carries what Calendar
-        edits (title, text, location, times, repeat), not guests or reminders, and changed
-        occurrences after the split stay with the old series; upgrade if users miss them."""
+        if that surely fails the new one is taken back, after an unclear failure both stay. The new
+        series copies the plain fields; a series with guests, a meeting link, attachments or later
+        changed occurrences is refused. A number of times is refused too: the count of what
+        came before is not checked against a real account yet (shortcut: allow once checked)."""
         all_day = bool(occurrence.get("isAllDay"))
         name = master.get("originalStartTimeZone")
-        zone = zone_named(name) or zone_named(data.zone)
+        zone = _zone_for_day(name) or zone_named(data.zone)
         moment = lambda e: _moment(e).date() if all_day else _moment(e)
         at, first = moment(occurrence["start"]), moment(master["start"])
         shifted_series(at, at, data, zone)  # same day only
         day = lambda m: m.astimezone(zone or UTC).date() if isinstance(m, datetime) else m
         old = master["recurrence"]
-        if data.repeat:
-            recurrence = _renewed(old, data, day(first).isoformat())
-        else:
-            recurrence = copy.deepcopy(old)
-            if old["range"].get("type") == "numbered":
-                left = old["range"]["numberOfOccurrences"] - await self._instances(
-                    master["id"], first, at
-                )
-                recurrence["range"]["numberOfOccurrences"] = max(left, 1)
+        if data.count or (not data.repeat and old["range"].get("type") == "numbered"):
+            raise ProviderError(
+                "rejected",
+                "Calendar can't split a series that ends after a number of times in Microsoft 365 "
+                "yet. Choose a last day, or change all events.",
+            )
+        if (
+            master.get("attendees")
+            or master.get("isOnlineMeeting")
+            or master.get("hasAttachments")
+            or await self._changed_after(master, day(at))
+        ):
+            raise ProviderError("rejected", SPLIT_REFUSED)
+        recurrence = (
+            _renewed(old, data, day(first).isoformat()) if data.repeat else copy.deepcopy(old)
+        )
         recurrence["range"]["startDate"] = day(data.start).isoformat()
         body = self._body(data)
+        if data.keep_text:  # the form's text may be partial: the series' own text goes along
+            body |= {k: master[k] for k in ("subject", "body", "location") if k in master}
+        body |= {k: master[k] for k in PLAIN if k in master}
         edge_zone = None if all_day else (name if zone_named(name) else data.zone)
         body["start"], body["end"] = _edge(data.start, edge_zone), _edge(data.end, edge_zone)
         body["recurrence"] = recurrence
@@ -382,7 +469,7 @@ class GraphCalendar:
                     master = await self._raw(occurrence["seriesMasterId"])
                     if master is None or not master.get("recurrence"):
                         raise ProviderError("not_found", "This event is no longer in the calendar.")
-                    zone = zone_named(master.get("originalStartTimeZone")) or UTC
+                    zone = _zone_for_day(master.get("originalStartTimeZone")) or UTC
                     all_day = bool(occurrence.get("isAllDay"))
                     day = lambda e: (
                         _moment(e).date() if all_day else _moment(e).astimezone(zone).date()

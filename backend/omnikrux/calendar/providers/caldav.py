@@ -44,8 +44,10 @@ from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
     DEFAULT_COLOUR,
     PROVIDER_SECONDS,
+    CERTAIN,
     SPLIT_FAILED,
     SPLIT_HALF,
+    SPLIT_UNSURE,
     CalendarInfo,
     Event,
     EventIn,
@@ -53,12 +55,16 @@ from omnikrux.calendar.providers import (
     Scope,
     count_before,
     cut_rule,
+    oversized_zone,
     rule_fields,
     rule_for,
+    rule_never_matches,
     shifted_series,
+    split_data,
 )
 
 GONE = "This event is no longer in the calendar."
+MAX_ANSWER = 20_000_000
 log = logging.getLogger(__name__)
 
 # Expanding a repeat walks every period from its first start: past this many steps an event is
@@ -120,7 +126,29 @@ def _mapped(exc: Exception) -> ProviderError:
         )
     if isinstance(exc, error.DAVError):
         return ProviderError("rejected", "The calendar refused this change.")
-    return ProviderError("unreachable", "Could not reach the CalDAV server.")
+    if isinstance(exc, OSError):  # a network error or a timeout
+        return ProviderError("unreachable", "Could not reach the CalDAV server.")
+    log.exception("CalDAV call failed in our own code", exc_info=exc)
+    return ProviderError("rejected", "Calendar could not use the CalDAV server's answer.")
+
+
+class _Client(DAVClient):
+    """No redirects (a server must not send us to another host) and no answer over 20 MB.
+    shortcut: the size is checked from Content-Length, a chunked answer has none; stream it if seen."""
+
+    MAX_REDIRECTS = 0
+
+    def _follows_redirects(self, method: str) -> bool:
+        return False
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+
+        def limit(response, *_args, **_kwargs):
+            if int(response.headers.get("Content-Length") or 0) > MAX_ANSWER:
+                raise ProviderError("rejected", "The CalDAV server's answer is too large.")
+
+        self.session.hooks["response"].append(limit)
 
 
 def _status_of(comp: icalendar.Event, me: str | None) -> str | None:
@@ -315,6 +343,9 @@ def made(comp: icalendar.Event, end: datetime) -> int:
 
 def costly(comp: icalendar.Event, end: datetime) -> bool:
     try:
+        first = comp.decoded("DTSTART")
+        if any(rule_never_matches(rule, first) for rule in rules_of(comp)):
+            return True
         return steps(comp, end) > MAX_STEPS and made(comp, end) > MAX_STEPS
     except Exception:  # noqa: BLE001 (a rule that can't be read or counted is left out, not shown wrong)
         return True
@@ -332,6 +363,9 @@ def _expanded(cal, start: datetime, end: datetime) -> list:
     )
     kept = []
     for obj in found:
+        if oversized_zone(obj.data or ""):
+            log.warning("left out %s: its time zone data is too large", obj.url)
+            continue
         if any(costly(c, end + day) for c in obj.icalendar_instance.walk("VEVENT")):
             log.warning("left out %s: it repeats too often to show", obj.url)
             continue
@@ -442,7 +476,7 @@ class CalDavCalendar:
         creds = await self._accounts.creds(self._account_id)
 
         def job() -> Any:
-            client = DAVClient(
+            client = _Client(
                 url=creds["caldav"]["url"],
                 username=creds.get("username"),
                 password=creds.get("password"),
@@ -717,6 +751,7 @@ class CalDavCalendar:
             keep = [d.dt for item in items for d in item.dts if _day(d.dt) > begins]
             if keep:
                 new_master.add("EXDATE", keep)
+        data = split_data(data, rule, first, recid)  # "After N times" counts the whole series
         if data.repeat:
             _apply_rule(new_master, data)
         elif rule.get("COUNT"):  # the times left from here on
@@ -726,12 +761,14 @@ class CalDavCalendar:
         saved = cal_obj.save_event(new.to_ical().decode())
         try:
             self._cut(obj, cal, master, recid)
-        except Exception as exc:  # noqa: BLE001 - whatever failed, the new series must not stay
+        except Exception as exc:  # noqa: BLE001 - mapped below, whatever it was
+            problem = _mapped(exc)
+            if problem.code not in CERTAIN:  # the cut may have landed: keep both, say so
+                raise ProviderError("split_failed", SPLIT_UNSURE) from None
             try:
                 saved.delete()
             except Exception:  # noqa: BLE001
                 raise ProviderError("split_failed", SPLIT_HALF) from None
-            problem = _mapped(exc)
             if problem.code in ("conflict", "sign_in_expired"):
                 raise problem from None
             raise ProviderError("split_failed", SPLIT_FAILED) from None
@@ -744,7 +781,12 @@ class CalDavCalendar:
     def _cut(obj, cal, master, recid) -> None:
         """Remove the series from `recid` on: nothing before it left means the whole resource goes."""
         if _day(master.decoded("DTSTART")) >= _day(recid):
-            obj.delete()
+            tag = _etag_of(obj)  # a resource changed meanwhile must not be deleted
+            answer = obj.client.delete(str(obj.url), {"If-Match": tag} if tag else None)
+            if answer.status == 412:
+                raise error.ETagMismatchError("changed meanwhile")
+            if answer.status not in (200, 202, 204):
+                raise error.DeleteError(f"HTTP {answer.status}")
             return
         _stop_before(cal, master, recid)
         obj.save(precondition="etag", increase_seqno=False)

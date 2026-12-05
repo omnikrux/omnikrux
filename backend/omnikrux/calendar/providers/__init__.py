@@ -220,6 +220,16 @@ def shifted_series(
 SPLIT_FAILED = (
     "Nothing was changed: the new series could not be written, so the old one stays as it was."
 )
+SPLIT_UNSURE = (
+    "The new series was written, but Calendar could not tell whether the old one was shortened. "
+    "Check both in your calendar and delete the one you don't want."
+)
+SPLIT_REFUSED = (
+    "This series has guests, a meeting link, attachments or changed events, which a split would "
+    "lose. Change all events or this event only, or do it in the calendar's own app."
+)
+# Failures after which the cut surely did not happen: only then is the new series taken back.
+CERTAIN = ("conflict", "rejected", "sign_in_expired", "not_found")
 SPLIT_HALF = (
     "The new series was written but the old one could not be shortened, and the new one could "
     "not be removed again. Both show now: delete the extra events by hand."
@@ -273,14 +283,16 @@ def rule_for(old, data: EventIn, zone: tzinfo | None, floating: bool = False) ->
 def count_before(rule, first: datetime | date, when: datetime | date, limit: int = 50_000) -> int:
     """How many occurrences the rule makes before `when` (COUNT counts them all, EXDATE or not)."""
 
-    def plain(v):
+    def plain(v):  # always aware UTC: an all-day date and a timed start can meet in one series
         if not isinstance(v, datetime):
-            return datetime(v.year, v.month, v.day)
+            return datetime(v.year, v.month, v.day, tzinfo=UTC)
         return v if v.tzinfo else v.replace(tzinfo=UTC)
 
     stop, start = plain(when), plain(first)
     n = 0
-    for at in islice(rrulestr(vRecur(rule).to_ical().decode(), dtstart=start), limit):
+    # an all-day series carries a date UNTIL, which dateutil only takes with a naive start
+    parsed = rrulestr(vRecur(rule).to_ical().decode(), dtstart=start.replace(tzinfo=None))
+    for at in islice(parsed, limit):
         if plain(at) >= stop:
             break
         n += 1
@@ -299,10 +311,63 @@ def cut_rule(rule, before: datetime | date, all_day: bool, floating: bool = Fals
     return out
 
 
+def split_data(data: EventIn, rule, first: datetime | date, at: datetime | date) -> EventIn:
+    """`data` for a "this and following" split: "After N times" is N in total for the series, so
+    the new series gets N less the occurrences before the split."""
+    if not (data.repeat and data.count):
+        return data
+    left = data.count - (count_before(rule, first, at) if rule else 0)
+    if left < 1:
+        raise ProviderError(
+            "rejected",
+            "The series already has that many events before this one. Choose a bigger number.",
+        )
+    return data.model_copy(update={"count": left})
+
+
+def rule_never_matches(rule, start: datetime | date) -> bool:
+    """True when the rule makes no occurrence soon after its start (30 February): such a rule
+    would walk to year 9999 on every expansion. The month and day lists are checked first, as a
+    walk by the second is slow even for a few years."""
+    longest = {2: 29, 4: 30, 6: 30, 9: 30, 11: 30}
+    days = [int(d) for d in rule.get("BYMONTHDAY") or []]
+    months = [int(m) for m in rule.get("BYMONTH") or []]
+    if days and months and all(d > longest.get(m, 31) for m in months for d in days if d > 0):
+        if all(d > 0 for d in days):
+            return True
+    freq = str((rule.get("FREQ") or [""])[0]).upper()
+    fine = freq in ("SECONDLY", "MINUTELY", "HOURLY")
+    if fine and any(rule.get(n) for n in ("BYMONTH", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO")):
+        return False  # shortcut: too slow to walk; the step count in caldav.costly covers these
+    first = start if isinstance(start, datetime) else datetime(start.year, start.month, start.day)
+    first = first.replace(tzinfo=None)
+    plain = {k: list(v) for k, v in rule.items()}  # UNTIL as a naive moment, like the start
+    if plain.get("UNTIL"):
+        end = plain["UNTIL"][0]
+        end = end if isinstance(end, datetime) else datetime(end.year, end.month, end.day, 23, 59)
+        plain["UNTIL"] = [end.replace(tzinfo=None)]
+    parsed = rrulestr(vRecur(plain).to_ical().decode(), dtstart=first)
+    cap = first + timedelta(days=31 if fine else 366 * 8)
+    if parsed._until is None or parsed._until > cap:
+        parsed = parsed.replace(until=cap)
+    return next(iter(parsed), None) is None
+
+
+def oversized_zone(ics: str) -> bool:
+    """A VTIMEZONE with more than 50 rule parts: building it takes seconds, so the event is not read."""
+    return any(
+        part.count("BEGIN:STANDARD") + part.count("BEGIN:DAYLIGHT") > 50
+        for part in ics.split("BEGIN:VTIMEZONE")[1:]
+    )
+
+
 async def undo_split(
     delete_new: Callable[[], Awaitable[None]], failure: ProviderError
 ) -> ProviderError:
-    """The old series could not be cut: take the new one back, and say plainly how it ended."""
+    """The old series could not be cut. Only when it surely was not (a refusal) the new one is
+    taken back; after an unclear failure (timeout, lost answer) both stay and the person checks."""
+    if failure.code not in CERTAIN:
+        return ProviderError("split_failed", SPLIT_UNSURE)
     try:
         await delete_new()
     except Exception:  # noqa: BLE001 - the answer is the message, whatever broke
