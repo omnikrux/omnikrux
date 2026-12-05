@@ -8,9 +8,9 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
+from omnikrux.hub import APP_NEEDS
 from omnikrux.hub.accounts.nextcloud import NextcloudSignIns
 from omnikrux.hub.accounts.oauth import OAuthError, SignIns, TokenSet, refresh
-from omnikrux.hub import APP_NEEDS
 from omnikrux.hub.accounts.providers import GRANTABLE, OAUTH_PROVIDERS, TITLES, ordered
 from omnikrux.hub.accounts.store import Account, AccountStore
 from omnikrux.hub.apps import AppDirectory

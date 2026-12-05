@@ -120,7 +120,11 @@ def create_app(
             registry, tokens_for=broker.tokens_for, exec_resolver=bridge.resolve
         )
         audit = AuditLog(sessionmaker, registry)
-        directory = AppDirectory(sessionmaker, audit, join_keys=settings.app_join_keys, app_hosts=tuple(settings.app_hosts)
+        directory = AppDirectory(
+            sessionmaker,
+            audit,
+            join_keys=settings.app_join_keys,
+            app_hosts=tuple(settings.app_hosts),
         )
         await directory.load()
         apps = RemoteApps(directory)

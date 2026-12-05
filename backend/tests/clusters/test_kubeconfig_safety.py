@@ -276,7 +276,9 @@ def test_a_mounted_kubeconfig_may_keep_a_proxy(tmp_path):
 
 
 async def test_a_stored_upload_with_a_proxy_is_refused_at_connect(registry, tmp_path):
-    text = config({"token": "t"}, {"proxy-url": "http://evil:3128", "server": "https://k8s.example"})
+    text = config(
+        {"token": "t"}, {"proxy-url": "http://evil:3128", "server": "https://k8s.example"}
+    )
     parsed = parse_kubeconfig_file(text, rewrite_loopback=False, folder=tmp_path)
     [info] = await registry.upsert_contexts(parsed.contexts, source=SOURCE_UPLOAD)
     with pytest.raises(ClusterUnavailable):

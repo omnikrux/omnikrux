@@ -18,8 +18,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.audit.store import AuditLog
-from omnikrux.clusters.apps import UNKNOWN_STATUS, ClusterStatus
 from omnikrux.blocked_hosts import is_blocked_ip
+from omnikrux.clusters.apps import UNKNOWN_STATUS, ClusterStatus
 from omnikrux.hub import (
     APP_NEEDS,
     APP_PREFIXES,
@@ -198,7 +198,9 @@ class AppDirectory:
         if beat.id not in KNOWN_APPS:
             return
         if extra := set(beat.needs) - APP_NEEDS[beat.id]:
-            raise HeartbeatRefused(f"needs_not_allowed: {beat.title} can't ask for {sorted(extra)}.")
+            raise HeartbeatRefused(
+                f"needs_not_allowed: {beat.title} can't ask for {sorted(extra)}."
+            )
         for prefix in beat.prefixes:
             if not any(prefix.startswith(own) for own in APP_PREFIXES[beat.id]):
                 raise HeartbeatRefused(f"prefix_not_allowed: {prefix!r} isn't {beat.title}'s.")

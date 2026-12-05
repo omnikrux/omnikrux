@@ -163,9 +163,12 @@ def test_an_address_that_showed_a_join_key_is_refused_on_the_public_port(tmp_pat
     headers = {"x-omnikrux-join-key": KEYS["email"]}
     with HubClient(app, client=("172.20.0.5", 4000)) as from_app:
         assert from_app.get("/api/clusters").status_code == 200  # not known yet
-        assert from_app.post(
-            f"{INTERNAL}/internal/apps/heartbeat", headers=headers, json=beat("email")
-        ).status_code == 200
+        assert (
+            from_app.post(
+                f"{INTERNAL}/internal/apps/heartbeat", headers=headers, json=beat("email")
+            ).status_code
+            == 200
+        )
         refused = from_app.get("/api/clusters")
         assert refused.status_code == 403
         assert refused.json() == {"detail": "Apps use the internal port."}
