@@ -804,7 +804,7 @@ async def save_draft(
         if keep and draft_id:
             try:
                 old = await asyncio.to_thread(mail.parse, await provider.raw(draft_id))
-            except Exception:  # the old draft is gone: nothing to carry over
+            except (ProviderError, mail.Unreadable):  # the old draft is gone: nothing to carry over
                 old = None
             wanted = list(
                 keep

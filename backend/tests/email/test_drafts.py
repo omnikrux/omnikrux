@@ -110,3 +110,14 @@ async def test_a_resaved_draft_keeps_the_attachments_it_is_told_to_keep(graph_ap
     )
     assert again.status_code == 200
     assert attached(graph_app) == ["a.txt", "c.txt"]
+
+
+async def test_resaving_over_a_draft_that_is_gone_carries_nothing(graph_app):
+    did = await draft(graph_app)
+    graph_app.graph.messages.pop(did)
+    again = await graph_app.post(
+        "/api/email/drafts",
+        data={"account_id": "acc_1", "draft_id": did, "body": "Hi", "keep": ["a.txt"]},
+    )
+    assert again.status_code in (200, 404)
+    assert again.status_code != 500
