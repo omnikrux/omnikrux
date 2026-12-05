@@ -70,6 +70,10 @@ class PublicTrustedHost(TrustedHostMiddleware):
         if server is not None and server[1] == self.internal_port:
             await self.app(scope, receive, send)
             return
+        if scope["type"] == "http" and scope.get("path") == "/api/health":
+            # The container's health check calls by 127.0.0.1 whatever the allowed hosts are.
+            await self.app(scope, receive, send)
+            return
         client = scope.get("client")
         if scope["type"] in ("http", "websocket") and client and client[0] in self.app_addresses:
             # An app container has no business on the public port (it would skip its join key).
