@@ -37,6 +37,11 @@ from omnikrux.calendar.zones import get_zone
 
 MAX_DAYS = 62
 FRESH = timedelta(seconds=30)
+# Google and Microsoft give no change token, so each read fetches whole months: ask them less often
+# (shortcut: a fixed wait, use Google's sync token and Graph's delta when quotas bite).
+FRESH_NO_TOKEN = timedelta(seconds=120)
+# `at` of a chunk that must be read again at once; it is never shown as a time.
+STALE = datetime.min.replace(tzinfo=UTC)
 DAY = timedelta(days=1)
 # shortcut: kept in memory, so the first open after a restart waits for the provider, and capped
 # at 400 calendar months (or 6 for each calendar known, if that is more); move to a table if
@@ -205,7 +210,7 @@ class EventsService:
                 del self._chunks[(aid, cid, month)]
                 continue
             if unsure:
-                chunk.at, chunk.version = datetime.min.replace(tzinfo=UTC), None
+                chunk.at, chunk.version = STALE, None
                 continue
             chunk.events = [
                 e for e in chunk.events if e["key"] not in (gone, event and event["key"])
@@ -381,7 +386,7 @@ class EventsService:
     ) -> tuple[list[dict], list[dict], bool]:
         """What is kept for this range, and whether the provider is due to be asked again."""
         aid = account["id"]
-        old = self._clock() - FRESH
+        old = self._clock() - (FRESH if account.get("provider") == "caldav" else FRESH_NO_TOKEN)
         calendars, events, due = [], [], False
         for info in self._known[aid]:
             key = f"{aid}/{info.id}"
@@ -389,7 +394,7 @@ class EventsService:
             have = [chunk for chunk in kept if chunk is not None]
             due = due or len(have) < len(kept) or any(chunk.at < old for chunk in have)
             state, message = self._failed.get(aid) or self._failed.get(key) or ("ok", None)
-            at = min((chunk.at for chunk in have), default=None)
+            at = min((chunk.at for chunk in have if chunk.at != STALE), default=None)
             calendars.append(self._calendar_out(account, info, state, message, at))
             if state not in ("ok", "unreachable"):
                 continue

@@ -41,7 +41,7 @@ export function validationWords(detail: unknown): string | undefined {
 /** Fired when the hub says the app behind a call is not responding; the shell then shows that app's page. */
 export const APP_UNRESPONSIVE = "omnikrux:app-unresponsive";
 
-async function fail(res: Response): Promise<never> {
+export async function fail(res: Response): Promise<never> {
   let detail: string | undefined;
   try {
     const body = await res.json();

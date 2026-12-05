@@ -112,8 +112,11 @@ async def list_windows(
 ) -> list[dict]:
     """Windows touching the days `from` to `to` (inclusive, UTC days for maintenance)."""
     # A day further each side: the browser's days are local, these are UTC days.
-    start = datetime.combine(first - timedelta(days=1), time.min, UTC)
-    end = datetime.combine(last + timedelta(days=2), time.min, UTC)
+    try:
+        start = datetime.combine(first - timedelta(days=1), time.min, UTC)
+        end = datetime.combine(last + timedelta(days=2), time.min, UTC)
+    except OverflowError:  # a date near year 1 or 9999
+        raise fail(422, "bad_range", "Those dates are too far away.") from None
     rows = (
         await session.scalars(
             select(Window).where(

@@ -76,6 +76,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
       if (reminderChanged && shown && !stale) await checkTaskReminder(shown, due || null);
       const saved = id ? await updateTask(id, { ...body, version }) : await createTask(body);
       setId(saved.id);
+      setVersion(saved.version);
       // The task is saved before its reminder, so a refused reminder never loses the task.
       if (!stale && reminderChanged) await setReminder("task", saved.id, shown);
       onChanged();

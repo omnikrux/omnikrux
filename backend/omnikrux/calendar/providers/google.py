@@ -17,6 +17,8 @@ from icalendar import vRecur
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
     DEFAULT_COLOUR,
+    SERIES_MOVE,
+    SPLIT_REFUSED,
     CalendarInfo,
     Event,
     EventIn,
@@ -28,6 +30,7 @@ from omnikrux.calendar.providers import (
     rule_fields,
     rule_for,
     shifted_series,
+    split_data,
     undo_split,
     zone_named,
 )
@@ -46,6 +49,24 @@ def _lines(master: dict | None, rule) -> list[str]:
     """The recurrence lines with the RRULE replaced; EXDATE and RDATE lines stay."""
     kept = [x for x in (master or {}).get("recurrence") or [] if not x.upper().startswith("RRULE:")]
     return [f"RRULE:{vRecur(rule).to_ical().decode()}", *kept]
+
+
+def _after(lines: list[str], at: datetime | date) -> list[str]:
+    """The EXDATE and RDATE lines of a series, cut to the days from `at` on (the others stay)."""
+    day = at.date().isoformat() if isinstance(at, datetime) else at.isoformat()
+    day = day.replace("-", "")
+    out = []
+    for line in lines:
+        head, _, values = line.partition(":")
+        if head.split(";")[0].upper() not in ("EXDATE", "RDATE"):
+            out.append(line)
+        elif kept := [v for v in values.split(",") if v[:8] >= day]:
+            out.append(f"{head}:{','.join(kept)}")
+    return out
+
+
+# What a split copies into the new series; guests and meeting links are never copied.
+PLAIN = ("reminders", "colorId", "visibility", "transparency")
 
 
 def _stamp(moment: datetime) -> str:
@@ -245,33 +266,68 @@ class GoogleCalendar:
         self, calendar_id: str, occurrence: dict, master: dict, data: EventIn
     ) -> Event:
         """ "This and following": the new series is written first, then the old one is cut short;
-        if that fails the new one is taken back. shortcut: the new series carries what Calendar
-        edits (title, text, location, times, repeat), not guests or a meeting link, and changed
-        occurrences after the split stay with the old series; upgrade if users miss them."""
+        if that surely fails the new one is taken back, after an unclear failure both stay. The new
+        series copies the plain fields; a series with guests, a meeting link, attachments or later
+        changed occurrences is refused (a copy would lose them or send new invitations)."""
         zone = master["start"].get("timeZone")
         at = _parse_edge(occurrence.get("originalStartTime") or occurrence["start"])[0]
         shifted_series(at, at, data, zone_named(zone) or zone_named(data.zone))  # same day only
         old = _rule_of(master)
+        if old is None:  # a series made of RDATEs only has no rule to carry over
+            raise ProviderError("series_move", SERIES_MOVE)
+        if (
+            master.get("attendees")
+            or master.get("hangoutLink")
+            or master.get("conferenceData")
+            or master.get("attachments")
+            or await self._changed_after(calendar_id, master, at)
+        ):
+            raise ProviderError("rejected", SPLIT_REFUSED)
+        first = _parse_edge(master["start"])[0]
+        if zone_named(zone) and isinstance(first, datetime):  # count in the series' zone
+            first = first.astimezone(zone_named(zone))
+        data = split_data(data, old, first, at)
         if data.repeat:
             rule = rule_for(old, data, zone_named(zone) or zone_named(data.zone))
-        elif old is not None and old.get("COUNT"):
-            first = _parse_edge(master["start"])[0]
-            if zone_named(zone) and isinstance(first, datetime):  # count in the series' zone
-                first = first.astimezone(zone_named(zone))
+        elif old.get("COUNT"):
             left = int(old["COUNT"][0]) - count_before(old, first, at)
             rule = {**old, "COUNT": [max(left, 1)]}
         else:
             rule = old
         body = self._body(data)
+        if data.keep_text:  # the form's text may be partial: the series' own text goes along
+            for name in ("summary", "description", "location"):
+                if master.get(name) is not None:
+                    body[name] = master[name]
+        body |= {k: master[k] for k in PLAIN if k in master}
         body["start"] = _edge(data.start, data.all_day, zone)
         body["end"] = _edge(data.end, data.all_day, zone)
-        body["recurrence"] = _lines(master, rule)
+        body["recurrence"] = _after(_lines(master, rule), at)
         made = await self._api.call("POST", self._events_url(calendar_id), json=body)
         try:
             await self._cut(calendar_id, master, at)
         except ProviderError as exc:
             raise await undo_split(lambda: self._delete(calendar_id, made["id"]), exc) from None
         return parse_event(made)
+
+    async def _changed_after(self, calendar_id: str, master: dict, at: datetime | date) -> bool:
+        """Whether the series has a changed or deleted occurrence from `at` on (they would stay
+        with the old series). Google lists them as their own events when singleEvents is off."""
+        stamp = f"{at}T00:00:00Z" if not isinstance(at, datetime) else _stamp(at)
+        found = await self._pages(
+            self._events_url(calendar_id),
+            {"singleEvents": "false", "showDeleted": "true", "maxResults": "250"}
+            | ({"iCalUID": master["iCalUID"]} if master.get("iCalUID") else {"timeMin": stamp}),
+        )
+        for item in found:
+            if item.get("recurringEventId") != master["id"] or "originalStartTime" not in item:
+                continue
+            try:
+                if _parse_edge(item["originalStartTime"])[0] >= at:
+                    return True
+            except (KeyError, ValueError, TypeError):
+                return True  # one that can't be read: better refuse than lose it
+        return False
 
     async def _delete(self, calendar_id: str, event_id: str) -> None:
         await self._api.call("DELETE", self._events_url(calendar_id, event_id))
@@ -281,7 +337,10 @@ class GoogleCalendar:
         if _parse_edge(master["start"])[0] >= at:
             await self._delete(calendar_id, master["id"])
             return
-        rule = cut_rule(_rule_of(master), at, "date" in master["start"])
+        old = _rule_of(master)
+        if old is None:
+            raise ProviderError("series_move", SERIES_MOVE)
+        rule = cut_rule(old, at, "date" in master["start"])
         await self._api.call(
             "PATCH",
             self._events_url(calendar_id, master["id"]),

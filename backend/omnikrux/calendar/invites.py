@@ -15,7 +15,7 @@ from sqlalchemy import delete
 from omnikrux.calendar.audit import begin_change, finish_change
 from omnikrux.calendar.events import refused
 from omnikrux.calendar.models import Setting
-from omnikrux.calendar.providers import ProviderError
+from omnikrux.calendar.providers import ProviderError, oversized_zone, rule_never_matches
 from omnikrux.calendar.web import Session, fail
 
 KEY = "invite_calendar"
@@ -76,6 +76,8 @@ def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int, str
     so a CalDAV server that schedules never mails anyone or runs anything because of it."""
     if len(ics.encode()) > MAX_ICS:
         raise bad("That invitation is too large.")
+    if oversized_zone(ics):
+        raise bad("That invitation's time zone data is too large.")
     try:
         source = Calendar.from_ical(ics)
     except ValueError:
@@ -101,6 +103,16 @@ def stored_copy(ics: str, answer: str, address: str) -> tuple[str, str, int, str
         raise bad("That invitation can't be read.") from None
     if dense:
         raise bad("Calendar doesn't add events that repeat every hour or more often.")
+    try:
+        never = any(
+            rule_never_matches(rule, part.decoded("DTSTART"))
+            for part in series
+            for rule in listed(part.get("RRULE"))
+        )
+    except (TypeError, ValueError, KeyError):
+        raise bad("That invitation can't be read.") from None
+    if never:
+        raise bad("That invitation repeats on a day that never comes, so it was not added.")
     try:
         sequence = int(event.get("SEQUENCE", 0))
     except (TypeError, ValueError):
@@ -169,6 +181,9 @@ async def add(body: InviteIn, request: Request, session: Session) -> dict:
     except ProviderError as exc:
         await finish_change(request, record, False, exc.message)
         raise refused(exc) from None
+    except Exception:
+        await finish_change(request, record, False, "The invitation could not be saved.")
+        raise
     finally:
         request.app.state.events.changed(found["account_id"], calendar_id, whole=True)
     await finish_change(request, record, True)

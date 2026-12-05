@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getChannels, getOncallSettings, getReminder, getStatus, listChecklists, listColumns, listEvents, listOncall, listPeople, listPto, listTasks, listWindows } from "./client";
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -22,8 +22,15 @@ export const usePeople = () => useQuery({ queryKey: ["calendar", "people"], quer
 export const usePto = () => useQuery({ queryKey: ["calendar", "pto"], queryFn: listPto });
 export const useOncallSettings = () => useQuery({ queryKey: ["calendar", "oncall-settings"], queryFn: getOncallSettings });
 /** Done tasks older than the board keeps by default; asked for only when the person wants them. */
+export const OLDER_PAGE = 200;
 export const useOlderDone = (enabled: boolean) =>
-  useQuery({ queryKey: ["calendar", "tasks", "older"], queryFn: () => listTasks(undefined, undefined, "older"), enabled });
+  useInfiniteQuery({
+    queryKey: ["calendar", "tasks", "older"],
+    queryFn: ({ pageParam }) => listTasks(undefined, undefined, "older", pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last.more ? pages.length * OLDER_PAGE : undefined),
+    enabled,
+  });
 export const useStatus = () => useQuery({ queryKey: ["calendar", "status"], queryFn: getStatus, refetchInterval: 60_000 });
 export const useChannels = () => useQuery({ queryKey: ["calendar", "channels"], queryFn: getChannels });
 

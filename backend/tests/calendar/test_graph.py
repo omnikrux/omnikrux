@@ -265,26 +265,69 @@ async def test_an_event_that_can_not_be_read_does_not_hide_the_others(graph):
     assert [e.id for e in await provider.events("a", WEEK - timedelta(days=9), WEEK)] == ["ok"]
 
 
-async def test_split_count_includes_deleted_occurrences(graph):
-    """Five in all, one deleted before the split: the new series gets what is really left."""
-    provider, fake, _ = graph
-    fake.events["m1"] = {
+def _series(**more) -> dict:
+    return {
         **raw("m1", 9, 1, _master=True),
         "originalStartTimeZone": "UTC",
         "recurrence": {
             "pattern": {"type": "daily", "interval": 1},
-            "range": {"type": "numbered", "numberOfOccurrences": 5, "startDate": "2026-12-01"},
+            "range": {"type": "noEnd", "startDate": "2026-12-01"},
         },
-        "cancelledOccurrences": ["OID.m1.2026-12-02"],
-        "_instances": [raw("m1_1", 9, 1), raw("m1_3", 9, 3)],
+        **more,
     }
-    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
-    data = EventIn(
+
+
+def _from_day_4() -> EventIn:
+    return EventIn(
         title="Later",
         start=datetime(2026, 12, 4, 9, tzinfo=UTC),
         end=datetime(2026, 12, 4, 10, tzinfo=UTC),
         all_day=False,
     )
-    await provider.update("a", "m1_4", data, "following")
+
+
+async def _refused(provider, fake) -> str:
+    with pytest.raises(ProviderError) as err:
+        await provider.update("a", "m1_4", _from_day_4(), "following")
+    assert not [c for c in fake.calls if c[0] in ("POST", "PATCH", "DELETE")]
+    return err.value.code
+
+
+async def test_split_of_a_counted_series_is_refused(graph):
+    provider, fake, _ = graph
+    fake.events["m1"] = _series(
+        recurrence={
+            "pattern": {"type": "daily", "interval": 1},
+            "range": {"type": "numbered", "numberOfOccurrences": 5, "startDate": "2026-12-01"},
+        }
+    )
+    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
+    assert await _refused(provider, fake) == "rejected"
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"attendees": [{"emailAddress": {"address": "x@example.com"}}]},
+        {"isOnlineMeeting": True},
+        {"hasAttachments": True},
+        {"cancelledOccurrences": ["OID.m1.2026-12-05"]},
+    ],
+)
+async def test_split_with_guests_a_meeting_or_later_changes_is_refused(graph, more):
+    provider, fake, _ = graph
+    fake.events["m1"] = _series(**more)
+    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
+    assert await _refused(provider, fake) == "rejected"
+
+
+async def test_split_copies_reminders_and_colour(graph):
+    provider, fake, _ = graph
+    fake.events["m1"] = _series(
+        isReminderOn=True, reminderMinutesBeforeStart=15, categories=["Red category"]
+    )
+    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
+    await provider.update("a", "m1_4", _from_day_4(), "following")
     made = [c for c in fake.calls if c[0] == "POST"][-1][3]
-    assert made["recurrence"]["range"]["numberOfOccurrences"] == 2
+    assert made["reminderMinutesBeforeStart"] == 15 and made["categories"] == ["Red category"]
+    assert "attendees" not in made

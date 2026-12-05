@@ -18,6 +18,8 @@ const utc = (value: string, zone: string) => {
   const [y, m, d, h, min] = value.split(/[-T:]/).map(Number);
   return fromZoned(y, m, d, h, min, zone).toISOString().replace(/\.\d{3}Z$/, "Z");
 };
+// A time the person did not touch keeps the exact instant it had: the wall clock alone cannot tell the two hours of a clock change apart.
+const instant = (value: string, original: string | undefined, zone: string) => (original && value === local(original, zone) ? original : utc(value, zone));
 
 interface Props {
   window: WindowOut | null;
@@ -84,12 +86,12 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
     if (!title.trim()) return problem("w-title", "Give it a title.");
     if (!start) return problem("w-start", "Pick when it starts.");
     if (!end) return problem("w-end", "Pick when it ends.");
-    if (freeze ? end < start : utc(end, zone) <= utc(start, zone)) return problem("w-end", freeze ? "The freeze has to end on or after its first day." : "The window has to end after it starts.");
+    if (freeze ? end < start : Date.parse(instant(end, m?.ends_at, zone)) <= Date.parse(instant(start, m?.starts_at, zone))) return problem("w-end", freeze ? "The freeze has to end on or after its first day." : "The window has to end after it starts.");
     const bad = picked !== undefined ? reminderProblem(reminder) : null;
     if (bad) { setError(bad); focusField(bad.field!); return; }
     const body: WindowIn = freeze
       ? { kind, title: title.trim(), start_date: start, end_date: end, applies_to: appliesTo.trim() || null, exceptions: exceptions.trim() || null, notes }
-      : { kind, title: title.trim(), starts_at: utc(start, zone), ends_at: utc(end, zone), change_ref: changeRef.trim() || null,
+      : { kind, title: title.trim(), starts_at: instant(start, m?.starts_at, zone), ends_at: instant(end, m?.ends_at, zone), change_ref: changeRef.trim() || null,
           systems: systems.filter(s => s.name.trim()).map(s => ({ name: s.name.trim(), impact: s.impact.trim() })), linked_task_id: linked || null, notes };
     return run(() => (w ? updateWindow(w.id, body) : createWindow(body)), true);
   };

@@ -294,14 +294,22 @@ async def test_next_page_was_fetched_ahead(cal_two):
 
 async def test_deleted_in_the_calendar_is_gone_after_the_next_sync(cal_two):
     await cal_two.client.get(RANGE)
-    await settle_then_later(cal_two, 60)
+    await settle_then_later(cal_two, 200)
     del cal_two.google.events["standup_20261202T093000Z"]
     stale = (await cal_two.client.get(RANGE)).json()
     assert stale["syncing"] is True  # the browser asks again shortly
     await cal_two.app.state.events.settled()
     body = (await cal_two.client.get(RANGE)).json()
     assert titles(body, "acc_g/ops") == []
-    assert cal_of(body, "acc_g/ops")["updated_at"] == "2026-12-02T10:01:00Z"
+    assert cal_of(body, "acc_g/ops")["updated_at"] == "2026-12-02T10:03:20Z"
+
+
+async def test_google_is_not_asked_again_within_two_minutes(cal_two):
+    await cal_two.client.get(RANGE)
+    await settle_then_later(cal_two, 100)
+    asked = listed(cal_two.google)
+    body = (await cal_two.client.get(RANGE)).json()
+    assert listed(cal_two.google) == asked and body["syncing"] is False
 
 
 async def test_a_move_made_here_shows_at_once(cal_two):
@@ -319,7 +327,7 @@ async def test_a_move_made_here_shows_at_once(cal_two):
 async def test_an_answer_read_before_a_change_does_not_undo_it(cal_two):
     service = cal_two.app.state.events
     await cal_two.client.get(RANGE)
-    await settle_then_later(cal_two, 60)
+    await settle_then_later(cal_two, 200)
     cal_two.google.delay = 1
     asked = listed(cal_two.google)
     await cal_two.client.get(RANGE)  # a sync starts and reads the standup as it was

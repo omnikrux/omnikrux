@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.calendar.audit import run_audited
-from omnikrux.calendar.models import BoardColumn, Task
+from omnikrux.calendar.models import BoardColumn, Task, now
 from omnikrux.calendar.web import Session, fail, new_id
 
 router = APIRouter()
@@ -83,7 +83,11 @@ async def save_columns(body: ColumnsIn, request: Request, session: Session) -> l
             await session.execute(
                 update(Task)
                 .where(Task.lane == key)
-                .values(lane=body.move[key] or rows[0].key, position=Task.position + 1_000_000)
+                .values(
+                    lane=body.move[key] or rows[0].key,
+                    position=Task.position + 1_000_000,
+                    updated_at=now(),
+                )
             )
         return [column_out(r) for r in rows]
 

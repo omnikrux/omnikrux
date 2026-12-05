@@ -149,7 +149,7 @@ describe("views", () => {
     fireEvent.keyDown(chip, { key: "ArrowDown", altKey: true });
     expect(await screen.findByTitle(/11:30 to 12:30/)).toBeTruthy();
     await vi.advanceTimersByTimeAsync(31_000);
-    expect((await screen.findByRole("alert")).textContent).toContain("was not moved");
+    expect((await screen.findByRole("alert")).textContent).toContain("may still have been saved");
     expect(await screen.findByTitle(/11:00 to 12:00/)).toBeTruthy();
   });
 });

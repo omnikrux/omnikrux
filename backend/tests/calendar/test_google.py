@@ -267,6 +267,54 @@ async def test_a_failed_cut_takes_the_new_series_back(google):
     assert [e["id"] for e in fake.events.values() if e["summary"] == "New"] == []
 
 
+async def test_an_unclear_cut_keeps_both_series_and_says_to_check(google):
+    provider, fake, _ = google
+    series(fake)
+    fake.events["m1"]["recurrence"] = ["RRULE:FREQ=WEEKLY;COUNT=4"]
+
+    async def timed_out(*args):
+        raise ProviderError("unreachable", "no answer")
+
+    provider._cut = timed_out
+    data = EventIn(title="New", start=WEEK, end=WEEK + timedelta(hours=1), all_day=False)
+    with pytest.raises(ProviderError) as err:
+        await provider.update("a", "m1_8", data, "following")
+    assert err.value.code == "split_failed" and "check" in err.value.message.lower()
+    assert [e["id"] for e in fake.events.values() if e["summary"] == "New"] != []
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"attendees": [{"email": "x@example.com"}]},
+        {"hangoutLink": "https://meet.example.com/x"},
+        {"attachments": [{"fileUrl": "https://example.com/f"}]},
+    ],
+)
+async def test_a_split_with_guests_a_meeting_link_or_attachments_is_refused(google, more):
+    provider, fake, _ = google
+    series(fake)
+    fake.events["m1"].update(more, recurrence=["RRULE:FREQ=WEEKLY"])
+    data = EventIn(title="New", start=WEEK, end=WEEK + timedelta(hours=1), all_day=False)
+    before = len(fake.events)
+    with pytest.raises(ProviderError) as err:
+        await provider.update("a", "m1_8", data, "following")
+    assert err.value.code == "rejected" and "all events or this event only" in err.value.message
+    assert len(fake.events) == before
+
+
+async def test_a_split_keeps_reminders_and_colour_in_the_new_series(google):
+    provider, fake, _ = google
+    series(fake)
+    fake.events["m1"]["recurrence"] = ["RRULE:FREQ=WEEKLY"]
+    fake.events["m1"]["colorId"] = "5"
+    fake.events["m1"]["reminders"] = {"useDefault": False, "overrides": [{"minutes": 10}]}
+    data = EventIn(title="New", start=WEEK, end=WEEK + timedelta(hours=1), all_day=False)
+    made = await provider.update("a", "m1_8", data, "following")
+    new = fake.events[made.id]
+    assert new["colorId"] == "5" and new["reminders"]["overrides"] == [{"minutes": 10}]
+
+
 async def test_split_count_is_taken_in_the_series_zone_across_a_clock_change(google):
     provider, fake, _ = google
     series(fake)

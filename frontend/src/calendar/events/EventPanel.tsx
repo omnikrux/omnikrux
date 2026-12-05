@@ -59,6 +59,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   const [busy, setBusy] = useState(false);
   // The event changed in the calendar since the panel opened: saving again would overwrite it.
   const [stale, setStale] = useState(false);
+  const [noteDirty, setNoteDirty] = useState(false);
   const stored = useReminder("event", event?.key ?? null);
   const [picked, setPicked] = useState<ReminderIn | null | undefined>(undefined);
   const reminder = picked !== undefined ? picked : reminderIn(stored.data);
@@ -135,7 +136,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   };
 
   return (
-    <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} busy={busy} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
+    <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} busy={busy} dirty={noteDirty} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
       footer={editable && (
         <>
           <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{event ? "Save changes" : "Create event"}</button>
@@ -168,15 +169,16 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
           <div className={styles.field}>
             <label htmlFor="ev-ends">Ends</label>
             <select id="ev-ends" value={ends.kind} disabled={!editable} onChange={e => { const kind = e.target.value as EndKind; setEnds({ kind, until: ends.until || addDays(start.slice(0, 10), 30) }); }}>
-              <option value="never">Never</option><option value="date">On a date</option><option value="count">After a number of times</option>
+              <option value="never">Never</option><option value="date">On a date</option><option value="count">After a number of times in total</option>
             </select>
             {ends.kind === "date" && <DateField id="ev-until" {...invalidProps(error, "ev-until")} mode="date" zone={zone} value={ends.until} disabled={!editable} onChange={v => setEnds({ until: v })} />}
             {ends.kind === "count" && <input id="ev-count" aria-label="Number of times" type="number" min={1} max={999} {...invalidProps(error, "ev-count")} value={ends.count} disabled={!editable} onChange={e => setEnds({ count: e.target.value })} />}
+            {ends.kind === "count" && <span className={styles.hint}>Counts every event in the whole series, past ones too.</span>}
           </div>
         ) : null}
         <div className={styles.field}><label htmlFor="ev-desc">Description</label><textarea id="ev-desc" maxLength={20000} value={description} disabled={!editable} onChange={e => setDescription(e.target.value)} /></div>
         {editable && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} allDay={allDay} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />}
-        {event && <NoteBox kind="event" noteKey={event.key} label="OmniKrux note" hint="Stays in OmniKrux. It is not sent to the calendar." />}
+        {event && <NoteBox kind="event" noteKey={event.key} label="OmniKrux note" hint="Stays in OmniKrux. It is not sent to the calendar." onDirty={setNoteDirty} />}
         {ask && (
           <div className={styles.dialog} role="alertdialog" aria-label={ask === "confirm" ? "Delete event" : "Which events?"}>
             <span>{ask === "confirm" ? "Delete this event?" : ask === "delete" ? "Delete only this event, this and the events after it, or all events in the series?" : ruleChanged ? "The repeat changed. Apply it from this event on, or to all events in the series?" : "Change only this event, this and the events after it, or all events in the series?"}</span>

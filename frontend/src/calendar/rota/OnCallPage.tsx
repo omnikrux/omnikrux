@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { failure } from "../../api/http";
 import { addShifts, putOncallSettings, removeShift } from "../api/client";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
@@ -34,11 +34,13 @@ interface Props {
   onNewWindow(kind: WindowKind): void;
   onPeople(): void;
   onChanged(): void;
+  /** The server cut the list: the shifts after the last one loaded are not known. */
+  truncated?: boolean;
 }
 
 type Pane = "details" | "override" | "remove" | "done";
 
-export default function OnCall({ rota: loaded, windows, people, pto, settings, today, now, zone, onWindow, onNewWindow, onPeople, onChanged }: Props) {
+export default function OnCall({ rota: loaded, windows, people, pto, settings, today, now, zone, onWindow, onNewWindow, onPeople, onChanged, truncated }: Props) {
   const handover = settings?.handover ?? "09:00";
   // A new override shows at once: the server's answer is kept here until the refetched rota carries it.
   const [fresh, setFresh] = useState<ShiftOut[]>([]);
@@ -76,7 +78,8 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
   const primary = lane("primary"), secondary = lane("secondary");
   // shortcut: CalendarApp loads the rota a year ahead, so no gaps are drawn past that; load by range if people plan further.
   const far = dayStart(addDays(today, 365));
-  const allGaps = gaps(rota, now, new Date(far));
+  // A cut list cannot tell a gap from a shift that was not loaded, so no gaps are drawn then.
+  const allGaps = useMemo(() => (truncated ? [] : gaps(rota, now, new Date(far))), [rota, now, far, truncated]);
   const holes = allGaps.filter(g => g.start.getTime() < hi && g.end.getTime() > lo); // real ends; the bar clips to the view
   const maint = windows.filter((w): w is MaintenanceOut => !isFreezeWin(w) && !!place(ms(w.starts_at), ms(w.ends_at)));
   const freezes = windows.filter(isFreezeWin).filter(w => place(dayStart(w.start_date), dayStart(addDays(w.end_date, 1))));
@@ -236,6 +239,9 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
       </div>
 
       <div className={css.alerts2}>
+        {truncated && (
+          <div className={styles.alert} data-tone="warn" role="alert"><div><b>The list is cut</b>Only the first 2000 shifts are shown. Narrow the date range.</div></div>
+        )}
         {soonGap && (
           <div className={styles.alert} data-tone="bad" role="alert">
             <div><b>No Primary on call</b>{gapRange(soonGap)}</div>

@@ -1,4 +1,4 @@
-import { deleteEmpty, getJson, postEmpty, postJson, putJson } from "../../api/http";
+import { deleteEmpty, fail, getJson, postEmpty, postJson, putJson } from "../../api/http";
 import type {
   ChecklistIn, ChecklistOut, WindowIn,
   ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotationIn, PersonIn, PersonOut, PtoIn, PtoOut, OncallSettings, Scope, ShiftIn, ShiftOut, StatusOut, TaskIn, TaskOut, TasksOut, Column, BoardColumn, ColumnsIn, WindowOut,
@@ -18,8 +18,8 @@ export const removeEvent = (account_id: string, calendar_id: string, event_id: s
   postEmpty(`${BASE}/events/delete`, { account_id, calendar_id, event_id, scope });
 
 /** Open tasks and done ones of the last 30 days; `done: "older"` asks for the older done ones instead. */
-export const listTasks = (due_from?: string, due_to?: string, done?: "older") => {
-  const q = [due_from && `due_from=${due_from}`, due_to && `due_to=${due_to}`, done && `done=${done}`].filter(Boolean).join("&");
+export const listTasks = (due_from?: string, due_to?: string, done?: "older", offset = 0) => {
+  const q = [due_from && `due_from=${due_from}`, due_to && `due_to=${due_to}`, done && `done=${done}`, offset > 0 && `offset=${offset}`].filter(Boolean).join("&");
   return getJson<TasksOut>(`${BASE}/tasks${q ? `?${q}` : ""}`);
 };
 export const createTask = (body: TaskIn) => postJson<TaskOut>(`${BASE}/tasks`, body);
@@ -37,7 +37,12 @@ export const reminderSeen = (id: string) => postEmpty(`${BASE}/reminders/${enc(i
 
 export const listWindows = (from: string, to: string) => getJson<WindowOut[]>(`${BASE}/windows?from=${enc(from)}&to=${enc(to)}`);
 /** Shifts that touch the window `from` to `to` (days); move the window to see others. */
-export const listOncall = (from: string, to: string) => getJson<ShiftOut[]>(`${BASE}/oncall?from=${enc(from)}&to=${enc(to)}`);
+export async function listOncall(from: string, to: string): Promise<{ shifts: ShiftOut[]; truncated: boolean }> {
+  const res = await fetch(`${BASE}/oncall?from=${enc(from)}&to=${enc(to)}`);
+  if (!res.ok) return fail(res);
+  // The server cuts the list at 2000 shifts and says so in this header.
+  return { shifts: (await res.json()) as ShiftOut[], truncated: res.headers?.get("X-Truncated") === "1" };
+}
 export const getStatus = () => getJson<StatusOut>(`${BASE}/status`);
 export const dismissDropped = (id: string) => deleteEmpty(`${BASE}/status/dropped/${enc(id)}`);
 export const getChannels = () => getJson<ChannelsOut>(`${BASE}/channels`);

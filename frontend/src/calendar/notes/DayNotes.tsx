@@ -6,7 +6,8 @@ import type { TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
 
 /** A private note, kept in OmniKrux only: it is never sent to a calendar provider. */
-export function NoteBox({ kind, noteKey, label, hint }: { kind: "day" | "event"; noteKey: string; label: string; hint: string }) {
+/** `onDirty` says whether the box holds text that is not saved yet, so a panel can ask before it closes. */
+export function NoteBox({ kind, noteKey, label, hint, onDirty }: { kind: "day" | "event"; noteKey: string; label: string; hint: string; onDirty?(dirty: boolean): void }) {
   const client = useQueryClient();
   const saved = useQuery({ queryKey: ["calendar", "note", kind, noteKey], queryFn: () => getNote(kind, noteKey) });
   const [text, setText] = useState("");
@@ -26,6 +27,8 @@ export function NoteBox({ kind, noteKey, label, hint }: { kind: "day" | "event";
   };
   const dirty = saved.data !== undefined && text !== saved.data.text;
   // Leaving the box saves it, so going to the next day never drops what was typed.
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
+  useEffect(() => () => onDirty?.(false), [onDirty]);
   const leave = () => { if (dirty && state !== "saving") void save(); };
   return (
     <div className={styles.field}>

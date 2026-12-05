@@ -38,7 +38,7 @@ export interface TaskOut {
   version: number;
 }
 export interface TaskIn { title: string; column: Column; due_date: string | null; label: string | null; notes: string; steps: Step[]; version?: number }
-export interface TasksOut { tasks: TaskOut[]; labels: string[] }
+export interface TasksOut { tasks: TaskOut[]; labels: string[]; more?: boolean }
 
 export interface FreezeOut { id: string; kind: "code_freeze" | "maintenance_freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string | null; exceptions: string | null }
 export interface MaintenanceOut {
