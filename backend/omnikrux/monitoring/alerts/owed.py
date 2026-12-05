@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.monitoring.alerts.contact_points.types import Notice, NoticeInstance
@@ -24,6 +25,7 @@ from omnikrux.monitoring.models import (
     utc,
 )
 
+RESOLVED_SUMMARY = "{count} resolved."
 OWED_KEEP = timedelta(hours=24)  # an older notice is dropped: the incident is long past
 BACKOFF_FIRST = timedelta(minutes=1)
 BACKOFF_MAX = timedelta(hours=4)
@@ -99,20 +101,36 @@ async def owe(
 ) -> None:
     """Remember `notice` for each contact point (replacing an older one of the same incident)."""
     for cp_id in cp_ids:
-        await session.execute(
-            delete(AlertOwedRow).where(
+        old = await session.scalar(
+            select(AlertOwedRow).where(
                 AlertOwedRow.target_id == target_id,
                 AlertOwedRow.contact_point_id == cp_id,
                 AlertOwedRow.dedup_key == notice.dedup_key,
             )
         )
+        created = now
+        merged = notice
+        if old is not None:
+            before = load(old.notice)
+            if before.kind == "resolved" and notice.kind == "resolved":
+                # Two resolves of one incident are both owed: keep every series, newest wins.
+                kept = {tuple(sorted(i.labels.items())): i for i in before.instances}
+                kept.update({tuple(sorted(i.labels.items())): i for i in notice.instances})
+                merged = replace(
+                    notice,
+                    instances=tuple(kept.values()),
+                    summary=RESOLVED_SUMMARY.format(count=len(kept)),
+                )
+                created = utc(old.created_at)
+            await session.delete(old)
+            await session.flush()
         session.add(
             AlertOwedRow(
                 target_id=target_id,
                 contact_point_id=cp_id,
                 dedup_key=notice.dedup_key,
-                notice=dump(notice),
-                created_at=now,
+                notice=dump(merged),
+                created_at=created,
                 next_at=next_try(now, attempts) if attempts else now,
                 attempts=attempts,
             )
@@ -136,7 +154,6 @@ async def owe_closing(
             AlertInstanceRow.target_id.in_(target_ids),
             AlertInstanceRow.state == "firing",
             AlertInstanceRow.last_notified_at.is_not(None),
-            AlertInstanceRow.silenced.is_(False),
         )
         .order_by(AlertInstanceRow.target_id, AlertInstanceRow.fingerprint)
     )
@@ -167,7 +184,7 @@ async def owe_closing(
             rule_name=rule.name,
             project_name=project,
             severity=rule.severity,
-            summary=f"{len(ended)} resolved. {reason}",
+            summary=f"{RESOLVED_SUMMARY.format(count=len(ended))} {reason}",
             instances=tuple(ended),
             link_hint=None,
             dedup_key=f"omnikrux-{target_id}",

@@ -29,6 +29,7 @@ from omnikrux.monitoring.sources.connector import (
     gather_all,
     json_object,
     number_text,
+    off_loop,
     probe_failure,
 )
 from omnikrux.monitoring.sources.transport import SourceTransport, SourceUnreachable
@@ -140,15 +141,16 @@ class LokiConnector:
             params.append(("limit", str(q.limit)))
         params.append(("direction", q.direction))
         got = await t.request("GET", path, params=params, timeout=QUERY_SECONDS)
-        body = checked_json(got, name, WHAT)
+        size = len(got.body)
+        body = await off_loop(size, checked_json, got, name, WHAT)
         data = body.get("data")
         if body.get("status") != "success" or not isinstance(data, dict):
             raise QueryRejected("tool_error", NOT_LIKE.format(name=name, what=WHAT), 502)
         warnings = [str(w) for w in body.get("warnings") or []]
         try:
             if data.get("resultType") == "streams":
-                return streams_result(data, warnings)
-            return series_result(data, warnings)
+                return await off_loop(size, streams_result, data, warnings)
+            return await off_loop(size, series_result, data, warnings)
         except ValueError:
             raise QueryRejected("tool_error", NOT_LIKE.format(name=name, what=WHAT), 502) from None
 

@@ -34,16 +34,17 @@ MAX_USERNAME = 256
 DEFAULT_PORT = 587
 DEFAULT_SECURITY: EmailSecurity = "starttls"
 SECURITIES: tuple[EmailSecurity, ...] = get_args(EmailSecurity)
+URL_PART_MIN = 8  # a piece of an address this long may be a token
 DEFAULT_EVENTS_URL = "https://events.pagerduty.com/v2/enqueue"
 
-# Settings and secrets each type takes. `url_host` is derived from a webhook's address on save;
+# Settings and secrets each type takes. `url_host` and `url_hint` are derived from a webhook's address on save;
 # one sent back as it was read is ignored.
 SETTING_KEYS: dict[str, tuple[str, ...]] = {
     "slack": (),
     "email": ("host", "port", "security", "username", "from_address", "to"),
     "teams": (),
     "pagerduty": ("events_url",),
-    "webhook": ("url_host",),
+    "webhook": ("url_host", "url_hint"),
 }
 SECRET_KEYS: dict[str, tuple[str, ...]] = {
     "slack": ("webhook_url",),
@@ -194,12 +195,14 @@ class Notice:
 class DeliveryFailed(Exception):
     """A sender couldn't deliver. `message` is the copy: it names the contact point and never
     carries an address, a path, a token or a password. `retry` False: another attempt can't
-    help, or would send a message some recipients already got."""
+    help, or would send a message some recipients already got. `delivered_some`: part of the
+    recipients got it (the notice counts as taken; `message` is the warning to keep)."""
 
-    def __init__(self, message: str, *, retry: bool = True) -> None:
+    def __init__(self, message: str, *, retry: bool = True, delivered_some: bool = False) -> None:
         super().__init__(message)
         self.message = message
         self.retry = retry
+        self.delivered_some = delivered_some
 
     def __repr__(self) -> str:
         return f"DeliveryFailed({self.message!r})"
@@ -258,6 +261,15 @@ def url_host(url: str) -> str:
         host = f"[{host}]"
     port = f":{parts.port}" if parts.port is not None else ""
     return f"{parts.scheme.lower()}://{host}{port}"
+
+
+def url_hint(url: str) -> str:
+    """The host and the first path segment of an address, the rest hidden: the token is never in it."""
+    segment = next((p for p in urlsplit(url).path.split("/") if p), "")
+    # A first segment as long as a token is hidden with the rest.
+    if segment and len(segment) < URL_PART_MIN:
+        return f"{url_host(url)}/{segment}/••••"
+    return f"{url_host(url)}/••••" if segment else url_host(url)
 
 
 def checked_address(address: object, rule: str) -> str:
@@ -428,16 +440,20 @@ def resolve(
     `stored_settings`, secrets onto `stored_secrets`). ContactPointInvalid with the copy."""
     clean = checked_name(name)
     _refuse_unknown(settings.keys(), SETTING_KEYS[type])
-    base = {k: v for k, v in (stored_settings or {}).items() if k != "url_host"}
-    given = {k: v for k, v in settings.items() if k != "url_host"}
+    derived = ("url_host", "url_hint")
+    base = {k: v for k, v in (stored_settings or {}).items() if k not in derived}
+    given = {k: v for k, v in settings.items() if k not in derived}
     checked = checked_settings(type, {**base, **given})
     stored = None if secrets_unreadable else dict(stored_secrets or {})
     merged = merged_secrets(type, stored, secrets)
     if type == "webhook":
         if merged is not None:
             checked["url_host"] = url_host(merged["url"])
+            checked["url_hint"] = url_hint(merged["url"])
         elif stored_settings and stored_settings.get("url_host"):
             checked["url_host"] = stored_settings["url_host"]
+            if stored_settings.get("url_hint"):
+                checked["url_hint"] = stored_settings["url_hint"]
     check_together(type, checked, merged)
     if stored_settings is not None and stored:
         _secret_follows(type, clean, base, checked, stored, secrets)

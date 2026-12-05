@@ -124,6 +124,7 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
                 <span className={s.badge}>{TYPE_LABEL[p.type]}</span>
                 <span className={s.name}>{p.name}</span>
                 <span className={s.summary}>{p.summary}</span>
+                {p.address_hint && <span className={s.summary}>{p.address_hint}</span>}
               </div>
               <p className={s.meta}>
                 {usedByWords(p.used_by.length)}

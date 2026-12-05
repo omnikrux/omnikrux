@@ -3,6 +3,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AlertChangeOut } from "../alerts/api";
 import type { DiscoveryOut, FoundTool } from "../api/types";
+import { alertFormMarks } from "../alerts/rules/formSessions";
 import { TOOLS } from "../install/tools.testdata";
 import { installFakeMonitoringApi, type FakeMonitoringSeed } from "../test/fakeMonitoringApi";
 import { renderMonitoringApp, tabsWith } from "../test/renderMonitoringApp";
@@ -283,6 +284,9 @@ describe("Setup step 3: import from Grafana", () => {
     expect(api.state.projects).toHaveLength(1);
     expect(app.current().tabs[0].view.page).toBe("setup");
     expect(commitsSent(api)).toHaveLength(1);
+    // The leave mark (and with it the draft) stays until the retry works.
+    const tabId = app.current().tabs[0].id;
+    expect(alertFormMarks.get(tabId)?.has("setup")).toBe(true);
 
     await user.click(retry);
     await waitFor(() => expect(commitsSent(api)).toHaveLength(2));
@@ -318,6 +322,7 @@ describe("Setup step 3: import from Grafana", () => {
     await user.click(button("Try the import again"));
     await waitFor(() => expect(app.current().tabs[0].view).toEqual({ page: "project", id: api.state.projects[0].id }));
     expect(commitsSent(api)).toHaveLength(4);
+    expect(alertFormMarks.get(tabId)?.has("setup") ?? false).toBe(false);
     expect(commitsSent(api)[3].dashboards).toEqual([
       { key: "u1", title: "Node overview", digest: "dg2-u1" },
       { key: "u2", title: "API latency", digest: "dg2-u2" },

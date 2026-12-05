@@ -202,7 +202,9 @@ describe("the rule form", () => {
     const again = screen.getByRole("button", { name: "Open it again" });
     await waitFor(() => expect(document.activeElement).toBe(again));
     await user.click(again);
-    await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Latency too high"));
+    // The typed fields stay; only the version moves, so the next Save wins on purpose.
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: 'Edit "Latency too high"' })).toBeTruthy());
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("LatencyHigh now");
     expect(document.activeElement).toBe(screen.getByLabelText("For"));
     expect(screen.queryByText(/changed somewhere else/)).toBeNull();
     expect(screen.getByRole("heading", { level: 2, name: 'Edit "Latency too high"' })).toBeTruthy();

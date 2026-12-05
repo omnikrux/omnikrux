@@ -1054,3 +1054,29 @@ async def test_nothing_changed_still_keeps_the_new_source_version(
     after = await update_preview(http, did)
     assert after["previous_source_version"] == raw["version"] + 1
     assert after["no_new_version"] is True
+
+
+async def test_user_alert_survives_update_without_source_alert(
+    monitoring_app, linked_project, fake_grafana_auth
+):
+    """CA-30 and CA-31: an alert added here stays when the source has none on that panel, and the
+    preview names the panels whose edits made here the update replaces (it is a warning only)."""
+    http, _ = monitoring_app
+    raw = with_last_reducer(load("gridpos_v22_inputs"))
+    did, _ = await from_grafana(http, fake_grafana_auth, linked_project.project_id, raw)
+    spec = (await dashboard(http, did))["spec"]
+    assert spec["panels"][1]["alert"] is None
+    spec["panels"][1]["alert"] = copy.deepcopy(spec["panels"][0]["alert"]) | {"name": "Mine"}
+    spec["panels"][1]["title"] = "My own title"
+    await save(http, did, spec)
+    fake_grafana_auth.dashboards["api-lat"] = grafana_entry(upstream(raw, 4, threshold=0.5))
+    p = await update_preview(http, did)
+    assert p["edited_panels"] == ["My own title"]
+    assert p["incoming"]["panels"][1]["alert"]["name"] == "Mine"
+    assert any(i["reason"] == update.ALERT_NOT_IN_SOURCE for i in p["skipped"])
+    body = await applied(http, did, p)
+    assert body["spec"]["panels"][1]["alert"]["name"] == "Mine"
+    assert body["spec"]["panels"][1]["title"] != "My own title"
+    # Nothing edited since the update: nothing to warn about.
+    fake_grafana_auth.dashboards["api-lat"] = grafana_entry(upstream(raw, 5, threshold=0.6))
+    assert (await update_preview(http, did))["edited_panels"] == []

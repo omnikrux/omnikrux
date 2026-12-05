@@ -31,7 +31,7 @@ import ProjectPage from "./projects/ProjectPage";
 import SourcesPage, { SourcePage } from "./sources/SourcesPage";
 import SetupPage from "./setup/SetupPage";
 import { buildSearchIndex } from "./search/search";
-import { pruneSetupDrafts, removeSetupDraft, setupDraftChosen } from "./setup/setupDraftStore";
+import { dropLegacySetupDrafts, removeSetupDraft, setupDraftChosen } from "./setup/setupDraftStore";
 import { MonitoringTabs } from "./shell/MonitoringTabs";
 import {
   equalMonitoringView, MONITORING_HOME, monitoringTabLabel, setMonitoringLeaveCheck, setMonitoringSwitchCheck, type MonitoringTabAction,
@@ -228,9 +228,16 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
   const view = nav.view;
   // A heading the page after a delete never took is dropped as the tab moves on.
   useEffect(() => { settleHeadingFocus(view); }, [view]);
-  // A closed tab's setup draft goes with it.
+  // A tab closed here takes its setup draft with it. Only a close seen in this page counts: the tab list is shared
+  // between browser tabs, so a tab another one closed (or a list read at load) never deletes a draft held here.
   const tabIds = JSON.stringify(tabs.tabs.map((t) => t.id));
-  useEffect(() => { pruneSetupDrafts(JSON.parse(tabIds) as string[]); }, [tabIds]);
+  const seenIds = useRef<string[] | null>(null);
+  useEffect(() => {
+    const now = JSON.parse(tabIds) as string[];
+    for (const id of seenIds.current ?? []) if (!now.includes(id)) removeSetupDraft(id);
+    seenIds.current = now;
+  }, [tabIds]);
+  useEffect(() => { dropLegacySetupDrafts(); }, []);
   // After a reload, a tab not showing its setup still keeps the draft: it is marked from storage,
   // so closing it asks as it did before. A setup page on screen marks its own tab.
   useEffect(() => {

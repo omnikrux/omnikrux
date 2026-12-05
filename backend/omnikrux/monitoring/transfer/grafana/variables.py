@@ -67,7 +67,8 @@ def _query_parts(v: dict) -> tuple[str, str] | None:
         text = query["query"]
     if text is None and isinstance(v.get("definition"), str):
         text = v["definition"]
-    m = _LABEL_VALUES.fullmatch(text) if text is not None else None
+    # a long text is refused before the pattern: it backtracks badly on a run of spaces
+    m = _LABEL_VALUES.fullmatch(text) if text is not None and len(text) <= _MAX_QUERY else None
     if m is None:
         return None
     return (m.group(1) or ""), m.group(2)

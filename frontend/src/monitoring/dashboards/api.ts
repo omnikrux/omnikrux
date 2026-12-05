@@ -55,6 +55,8 @@ export interface ReadyUpdateOut {
   document: DashboardSpec;
   /** View panel id to copy panel id. */
   panels: Record<string, string>;
+  /** Why the update can't be taken now: shown in place of the offer. Absent from older answers. */
+  blocked?: string | null;
 }
 
 /** What a save that carries the ready-made update sends with it. */

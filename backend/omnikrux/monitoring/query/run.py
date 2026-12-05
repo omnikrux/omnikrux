@@ -170,7 +170,7 @@ def _check_range(q: QueryRequest) -> None:
 SCRAPE_DEFAULT = 15.0  # seconds, when the tool won't say its own
 POINTS_PER_SERIES = 1000
 _UNIT = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
-_SCRAPE = re.compile(r"^\s*scrape_interval:\s*(\d+)(ms|s|m|h)\s*$", re.MULTILINE)
+_SCRAPE = re.compile(r"^[ \t]*scrape_interval:[ \t]*(\d{1,6})(ms|s|m|h)[ \t]*$", re.MULTILINE)
 
 
 async def _read_scrape(services: MonitoringServices, source: SourceConfig) -> tuple[float, bool]:
@@ -180,10 +180,10 @@ async def _read_scrape(services: MonitoringServices, source: SourceConfig) -> tu
             "GET", "/api/v1/status/config", timeout=5.0
         )
         data = json_object(got.body) if got.status == 200 else None
-        found = _SCRAPE.search(str((data or {}).get("data", {}).get("yaml", "")))
+        found = _SCRAPE.search(str((data or {}).get("data", {}).get("yaml", ""))[:200_000])
         if found:
             return max(1.0, int(found[1]) * _UNIT[found[2]]), True
-    except (SourceUnreachable, AttributeError):
+    except (SourceUnreachable, AttributeError, ValueError, OverflowError):
         pass
     return SCRAPE_DEFAULT, False
 

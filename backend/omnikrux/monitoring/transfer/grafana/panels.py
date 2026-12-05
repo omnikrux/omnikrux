@@ -421,6 +421,27 @@ def _options(p: dict, kind: str, items: list[tuple[str, str]], max_lines: int | 
 # --- queries --------------------------------------------------------------------------------
 
 
+def _dropped_settings(p: dict, kind: str) -> list[tuple[str, str]]:
+    """Settings that change what the numbers mean and that OmniKrux has no place for."""
+    if kind == "logs":
+        return []
+    defaults = _get(p, "fieldConfig", "defaults")
+    found: list[tuple[str, str]] = []
+    if _filled(_get(defaults, "mappings")):
+        found.append(("Value mappings", "They aren't in OmniKrux; values show as plain numbers."))
+    if _get(defaults, "custom", "stacking", "mode") == "percent":
+        found.append(
+            ("Percent stacking", "It isn't in OmniKrux; the series are drawn as they are.")
+        )
+    scale = _get(defaults, "custom", "scaleDistribution", "type")
+    axes = [a for a in p.get("yaxes") or [] if isinstance(a, dict)]
+    if scale in ("log", "symlog") or any(_num(a.get("logBase")) not in (None, 0, 1) for a in axes):
+        found.append(("Log scale", "OmniKrux draws a linear axis."))
+    if any(a.get("min") not in (None, "") or a.get("max") not in (None, "") for a in axes):
+        found.append(("Axis minimum and maximum", "They aren't kept for this panel's axis."))
+    return found
+
+
 def _letter_for(wanted: object, used: set[str]) -> str:
     if isinstance(wanted, str) and len(wanted) == 1 and wanted in _LETTERS and wanted not in used:
         return wanted
@@ -481,6 +502,13 @@ def _convert_targets(p: dict, kind: str, state: PanelState, items: list[tuple[st
         if not isinstance(expr, str) or not expr.strip():
             items.append((f"Query {label}", "It has no query text."))
             continue
+        if kind != "logs" and (t.get("instant") is True or t.get("format") == "table"):
+            items.append(
+                (
+                    f"Query {label}",
+                    "Its instant or table format isn't kept; it runs as a range query.",
+                )
+            )
         converted = convert_expr(expr, state.known)
         if converted.text is None:
             items.append((f"Query {label}", converted.reason or ""))
@@ -598,6 +626,7 @@ def convert_panel(p: dict, state: PanelState) -> PanelResult:
         )
         return result(None)
     options = _options(p, kind, items, _max_lines(p) if kind == "logs" else None)
+    items.extend(_dropped_settings(p, kind))
     if len(title) > 120:
         items.append(("Title", "Cut to 120 characters."))
     repeat = p.get("repeat")

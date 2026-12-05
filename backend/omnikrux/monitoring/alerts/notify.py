@@ -42,7 +42,7 @@ from omnikrux.monitoring.alerts.contact_points.types import (
     UnknownContactPoint,
 )
 from omnikrux.monitoring.alerts.evaluate import StepResult
-from omnikrux.monitoring.alerts.owed import OWED_KEEP, next_try
+from omnikrux.monitoring.alerts.owed import OWED_KEEP, RESOLVED_SUMMARY, next_try
 from omnikrux.monitoring.alerts.rule_expr import render_message
 from omnikrux.monitoring.alerts.silences import Silence, silenced_by
 from omnikrux.monitoring.alerts.store import InstanceRecord, RuleRecord, TargetRecord
@@ -66,7 +66,6 @@ NoticeReason = Literal["evaluation", "cant_check", "checking_again"]
 # -- copy --------------------------------------------------------------------------------------
 
 FIRING_SUMMARY = "{count} firing ({op} {threshold})."
-RESOLVED_SUMMARY = "{count} resolved."
 CANT_CHECK_SUMMARY = "OmniKrux couldn't check this rule {count} times in a row. {message}"
 CHECKING_AGAIN_SUMMARY = "OmniKrux can check this rule again."
 BELL_TITLE = "{rule} is firing in {project}"
@@ -134,6 +133,11 @@ class Notifier:
         fires again after being enabled again gets a new notice."""
         self._belled &= live
 
+    def forget_targets(self, live: set[str]) -> None:
+        """Drop the back-off of targets that are gone."""
+        for key in [k for k in self._backoff if k[0] not in live]:
+            del self._backoff[key]
+
     # -- the per-target lock -------------------------------------------------------------------
 
     @asynccontextmanager
@@ -193,17 +197,18 @@ class Notifier:
             current = await self._services.alerts.instances(target.id)
             current = await self._mark_silenced(target.id, current, silences)
         self._tell_bell(target, rule, project_name, current, now)
+        # A resolve is sent even while silenced when the firing notice went out before.
         resolved = [
             r
             for r in (result.resolved if result is not None else ())
-            if (
-                r.last_notified_at is not None
-                or any(
+            if r.last_notified_at is not None
+            or (
+                any(
                     (target.id, r.fingerprint, cp) in self._in_flight
                     for cp in rule.contact_point_ids
                 )
+                and not silenced_by(silences, r.labels)
             )
-            and not silenced_by(silences, r.labels)
         ]
         resolved.sort(key=_by_labels)
         still_firing = any(i.state == "firing" and not i.silenced for i in current)
@@ -250,6 +255,28 @@ class Notifier:
             )
             plans[cp_id] = (notice, frozenset(i.fingerprint for i in firing))
         return plans
+
+    def resolved_notice(
+        self,
+        rule: RuleRecord,
+        project_name: str,
+        target_id: str,
+        ended: Sequence[InstanceRecord],
+        now: datetime,
+    ) -> Notice:
+        """The notice for resolved instances, as the engine owes it in the transaction that drops
+        them (a crash before the delivery must not lose the resolve)."""
+        ordered = sorted(ended, key=_by_labels)
+        return Notice(
+            kind="resolved",
+            rule_name=rule.name,
+            project_name=project_name,
+            severity=rule.severity,
+            summary=RESOLVED_SUMMARY.format(count=len(ordered)),
+            instances=tuple(self._instance(rule, r, now) for r in ordered),
+            link_hint=LINK_HINT,
+            dedup_key=dedup_key(target_id, "evaluation"),
+        )
 
     def _tell_bell(
         self,
@@ -328,18 +355,19 @@ class Notifier:
         self, target_id: str, current: Sequence[InstanceRecord], silences: Sequence[Silence]
     ) -> list[InstanceRecord]:
         """Each instance with `silenced` as the active silences say now; written back when that
-        changed (under the instances lock). An instance that becomes silenced forgets when it was
-        told, so it is told again as soon as the silence ends while it still fires (a resolve
-        sent meanwhile may have closed its incident)."""
+        changed (under the instances lock). An instance whose silence ended forgets when it was
+        told, so it is told again at once while it still fires (a resolve sent meanwhile may have
+        closed its incident). While silenced it keeps `last_notified_at`: its resolve is still
+        sent, because the notice that opened the incident went out."""
         marked = []
         for i in current:
             silenced = bool(silenced_by(silences, i.labels))
-            if silenced and not i.silenced:
-                marked.append(replace(i, silenced=True, last_notified_at=None, told_to={}))
+            if i.silenced and not silenced:
+                marked.append(replace(i, silenced=False, last_notified_at=None, told_to={}))
             else:
                 marked.append(replace(i, silenced=silenced))
         if marked != list(current):
-            await self._services.alerts.replace_instances(target_id, marked)
+            await self._services.alerts.replace_instances(target_id, marked, only_existing=True)
         return marked
 
     # -- deliveries ----------------------------------------------------------------------------
@@ -367,16 +395,19 @@ class Notifier:
         ok = False
         try:
             async with self._keyed(("order", target_id, cp_id)):
-                if marks:  # a firing notice makes an older owed resolve stale
-                    await alerts.drop_owed(target_id, cp_id, notice.dedup_key, only_kind="resolved")
                 ok, message = await self._attempt(cp_id, notice)
                 if message is not None or ok:
                     await self._record(cp_id, target_id, notice, ok, message)
                 if ok:
                     self._backoff.pop((target_id, cp_id), None)
-                    await alerts.drop_owed(
-                        target_id, cp_id, notice.dedup_key, only_kind="resolved" if marks else None
-                    )
+                    # A firing notice takes the owed resolve only when it carried those series.
+                    if not marks or any(i.ends_at is not None for i in notice.instances):
+                        await alerts.drop_owed(
+                            target_id,
+                            cp_id,
+                            notice.dedup_key,
+                            only_kind="resolved" if marks else None,
+                        )
                     if marks:
                         await self._mark_told(target_id, cp_id, marks, now)
                 elif message is not None:
@@ -386,6 +417,7 @@ class Notifier:
                         if gone:
                             part = replace(
                                 notice,
+                                kind="resolved",
                                 instances=gone,
                                 summary=RESOLVED_SUMMARY.format(count=len(gone)),
                             )
@@ -405,9 +437,7 @@ class Notifier:
         """Send again the notices still owed whose time has come (the engine calls it on each
         tick); one nobody can take for a day is dropped."""
         alerts = self._services.alerts
-        for row in await alerts.owed(now):
-            if row.id in self._owed_busy:
-                continue
+        for row in await alerts.owed(now, skip=self._owed_busy):
             if now - row.created_at > OWED_KEEP:
                 await alerts.owed_done(row.id)
                 continue
@@ -418,6 +448,8 @@ class Notifier:
         alerts = self._services.alerts
         try:
             async with self._keyed(("order", row.target_id, row.contact_point_id)):
+                if not await alerts.owed_exists(row.id):  # taken or replaced while we waited
+                    return
                 ok, message = await self._attempt(row.contact_point_id, row.notice)
                 if message is not None or ok:
                     await self._record(row.contact_point_id, row.target_id, row.notice, ok, message)
@@ -439,7 +471,8 @@ class Notifier:
         try:
             await deliver(self._services.senders, cp, notice, sleep=self._sleep, slot=self._slots)
         except DeliveryFailed as exc:
-            return False, exc.message
+            # Some recipients got it: delivered, with the warning kept in the delivery record.
+            return exc.delivered_some, exc.message
         except Exception as exc:  # noqa: BLE001 (said in words; its own text may hold an address)
             log.warning(
                 "Contact point %s (%s) failed unexpectedly: %s", cp.id, cp.type, type(exc).__name__
@@ -480,7 +513,7 @@ class Notifier:
                 for i in current
             ]
             if told != current:
-                await alerts.replace_instances(target_id, told)
+                await alerts.replace_instances(target_id, told, only_existing=True)
 
     async def drain(self, timeout: float = DRAIN_SECONDS) -> bool:
         """Wait for the queued deliveries, at most `timeout` seconds; whether all finished."""

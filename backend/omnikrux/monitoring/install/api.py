@@ -328,7 +328,10 @@ async def _contacts(services: MonitoringServices, record: InstallRecord) -> Cont
         if running or time.monotonic() - held[1] <= CONTACTS_SECONDS:
             return held[2]
     out = await _contacts_now(services, record)
-    _contacts_seen[slot] = (key, time.monotonic(), out)
+    now = time.monotonic()
+    for old in [s for s, (_, at, _) in _contacts_seen.items() if now - at > CONTACTS_SECONDS]:
+        del _contacts_seen[old]  # a cluster gone for good leaves nothing behind
+    _contacts_seen[slot] = (key, now, out)
     return out
 
 

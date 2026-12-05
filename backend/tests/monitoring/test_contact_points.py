@@ -176,7 +176,9 @@ async def test_delivery_errors_never_carry_secrets(
             },
         )
         assert hook["summary"] == fake_webhook.url
-        assert hook["settings"] == {"url_host": fake_webhook.url}
+        hint = f"{fake_webhook.url}/hook/••••"
+        assert hook["settings"] == {"url_host": fake_webhook.url, "url_hint": hint}
+        assert hook["address_hint"] == hint
 
         fake_smtp_tls.reject_auth = True
         fake_smtp_tls.echo_password_on_auth_failure = True
@@ -258,7 +260,10 @@ async def test_patch_keeps_unsent_secrets(monitoring_app, fake_webhook):
     renamed = await http.patch(path, json={"name": "Hook 2", "settings": {"url_host": "x"}})
     assert renamed.status_code == 200, renamed.text
     assert renamed.json()["secrets_set"] == ["bearer_token", "url"]
-    assert renamed.json()["settings"] == {"url_host": fake_webhook.url}
+    assert renamed.json()["settings"] == {
+        "url_host": fake_webhook.url,
+        "url_hint": f"{fake_webhook.url}/a/••••",
+    }
     kept = await http.patch(path, json={"secrets": {"url": None, "bearer_token": None}})
     assert kept.json()["secrets_set"] == ["bearer_token", "url"]
     await http.post(f"{path}/test")

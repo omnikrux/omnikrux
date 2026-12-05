@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiscoveryOut, FoundTool, SourceIn, SourceOut } from "../api/types";
 import { BAD_FILTER, NO_METRIC_NAME, validFilter } from "../projects/FilterField";
 import type { ImportPreviewOut, PreviewDashboardOut } from "../transfer/api";
-import { keepableGrafana, keepableSource, pruneSetupDrafts, readSetupDraft, removeSetupDraft, SETUP_DRAFT_PREFIX, writeSetupDraft } from "./setupDraftStore";
+import { dropLegacySetupDrafts, keepableGrafana, keepableSource, readSetupDraft, removeSetupDraft, SETUP_DRAFT_PREFIX, writeSetupDraft } from "./setupDraftStore";
 import {
   blockedBy, canContinue, grafanaFromDiscovery, hasImportStep, importCommitBody, installComponents, picksFromDiscovery, setupBody, uniqueName,
   type SetupDraft, type SetupImport, type SetupPick,
@@ -206,7 +206,7 @@ describe("setup draft store", () => {
     }
   });
 
-  it("a bad or old entry is ignored, and closed tabs' drafts go", () => {
+  it("a bad entry is ignored, a draft goes when removed, and legacy localStorage copies are dropped once", () => {
     for (const bad of ["{", "null", JSON.stringify({ v: 2 }), JSON.stringify({ v: 1, start: "", named: false, draft: { step: 5, kind: null, clusterId: null, picks: [], name: "" } })]) {
       sessionStorage.setItem(`${SETUP_DRAFT_PREFIX}t1`, bad);
       expect(readSetupDraft("t1", "")).toBeNull();
@@ -214,9 +214,14 @@ describe("setup draft store", () => {
     writeSetupDraft("t1", "", draft({ step: 1 }), false);
     writeSetupDraft("t2", "", draft({ step: 1 }), false);
     sessionStorage.setItem("omnikrux.other", "x");
-    pruneSetupDrafts(["t2"]);
-    expect(readSetupDraft("t1", "")).toBeNull();
-    expect(readSetupDraft("t2", "")).not.toBeNull();
+    localStorage.setItem(`${SETUP_DRAFT_PREFIX}t9`, "{}");
+    localStorage.setItem("omnikrux.other", "y");
+    dropLegacySetupDrafts();
+    expect(localStorage.getItem(`${SETUP_DRAFT_PREFIX}t9`)).toBeNull();
+    expect(localStorage.getItem("omnikrux.other")).toBe("y");
+    localStorage.removeItem("omnikrux.other");
+    // Another tab's draft is not touched by a list that lacks it.
+    expect(readSetupDraft("t1", "")).not.toBeNull();
     expect(sessionStorage.getItem("omnikrux.other")).toBe("x");
     removeSetupDraft("t2");
     expect(readSetupDraft("t2", "")).toBeNull();

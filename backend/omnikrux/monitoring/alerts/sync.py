@@ -646,15 +646,22 @@ class AlertSync:
             )
             if target.state == "error" and target.message == message:
                 continue
+            # Held with the instances lock so this write and a check's write don't interleave.
             try:
-                await self._services.alerts.set_eval(
-                    target.id,
-                    state="error",
-                    message=message,
-                    at=now(),
-                    next_eval_at=target.next_eval_at,
-                    failures=target.failures,
-                )
+                async with (
+                    self._services.notifier.instances_lock(target.id),
+                    self._services.sessionmaker.begin() as session,
+                ):
+                    await lock_first(session)
+                    await self._services.alerts.set_eval(
+                        target.id,
+                        state="error",
+                        message=message,
+                        at=now(),
+                        next_eval_at=target.next_eval_at,
+                        failures=target.failures,
+                        session=session,
+                    )
             except UnknownTarget:
                 continue
 
@@ -772,7 +779,7 @@ class AlertSync:
                 if taken_off and await self._remove_panel_rule(rule.id):
                     touched.append((rule.id, False))
             if record is not None:
-                known = [cp.id for cp in await services.contact_points.list()]
+                known = [cp.id for cp in await services.contact_points.list(decrypt=False)]
                 for panel in panels.values():
                     if not isinstance(panel.get("alert"), dict):
                         continue

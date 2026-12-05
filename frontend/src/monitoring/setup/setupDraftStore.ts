@@ -209,18 +209,19 @@ export function setupDraftChosen(tabId: string): boolean {
   }
 }
 
-/** Removes the drafts of tabs that are gone. */
-export function pruneSetupDrafts(tabIds: Iterable<string>): void {
+/**
+ * Drafts kept in localStorage before they moved to sessionStorage: stale now, and nothing reads them.
+ * Removed once per page load (they hold no secret).
+ */
+export function dropLegacySetupDrafts(): void {
   try {
-    const s = store();
-    if (!s) return;
-    const keep = new Set([...tabIds].map(key));
-    const gone: string[] = [];
+    const s = window.localStorage;
+    const old: string[] = [];
     for (let i = 0; i < s.length; i++) {
       const k = s.key(i);
-      if (k !== null && k.startsWith(SETUP_DRAFT_PREFIX) && !keep.has(k)) gone.push(k);
+      if (k !== null && k.startsWith(SETUP_DRAFT_PREFIX)) old.push(k);
     }
-    for (const k of gone) s.removeItem(k);
+    for (const k of old) s.removeItem(k);
   } catch {
     // Storage is blocked: nothing was kept either.
   }

@@ -91,6 +91,7 @@ const preview = (over: Partial<UpdatePreviewOut> = {}): UpdatePreviewOut => ({
   identity_warning: null,
   title_note: null,
   edited_since_import: true,
+  edited_panels: [],
   source_label: "Team Grafana",
   source_version: 9,
   previous_source_version: 7,
@@ -324,6 +325,13 @@ describe("Update from source", () => {
     await user.click(within(box).getByRole("button", { name: "Replace with the source" }));
     await waitFor(() => expect(applies(api)).toHaveLength(1));
     expect(applies(api)[0].body).toEqual({ base_version: 3, digest: "dg-1", mapping: [{ key: "loki", leave_out: true }] });
+  });
+
+  it("names the panels edited here that the update replaces", async () => {
+    seed({ updatePreviews: { d1: preview({ edited_panels: ["Requests", "Errors"] }) } });
+    const { user } = await open();
+    const box = await openUpdate(user);
+    expect(await within(box).findByText("Your edits to these panels will be replaced: Requests, Errors.")).toBeTruthy();
   });
 
   it("nothing changed says so", async () => {

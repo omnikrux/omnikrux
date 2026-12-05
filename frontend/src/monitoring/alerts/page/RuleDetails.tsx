@@ -12,8 +12,8 @@ import { DeleteReviewDialog } from "../../DeleteReviewDialog";
 import { closesOnLeave, menuKeys, POPUP, useCloseOutside } from "../../dashboards/page/popover";
 import type { MonitoringView } from "../../shell/tabState";
 import {
-  alertsKeys, deleteRule, pauseRule, refreshAlerts, resumeRule, ruleDeleteReview, syncTarget,
-  type AlertChangeOut, type AttachOut, type AlertRequestError, type RuleDeleteReviewOut, type RuleOut, type Severity, type TargetOut, type TargetState,
+  alertsKeys, deleteRule, listTargetInstances, pauseRule, refreshAlerts, resumeRule, ruleDeleteReview, syncTarget,
+  type AlertChangeOut, type AttachOut, type AlertRequestError, type InstanceOut, type RuleDeleteReviewOut, type RuleOut, type Severity, type TargetOut, type TargetState,
   type ToolKind,
 } from "../api";
 import { durationWords, STATE_LABEL, stateTone, stateWithMessage, whereLabel } from "../format";
@@ -292,11 +292,15 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
 
   const tool = rule.engine === "tool";
   const pauseOrResume = async (resume: boolean) => {
+    if (working) return; // a second choice before the first answers would be refused as "already paused"
     setProblem(null);
+    setWorking("pause");
     try {
       await (resume ? resumeRule(rule.id) : pauseRule(rule.id));
     } catch (err) {
       setProblem(failure(err, "try again"));
+    } finally {
+      setWorking(null);
     }
     void refreshAlerts(client);
   };
@@ -411,6 +415,10 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
         {state !== "waiting" && fact("Checked", checkedWords(rule))}
       </dl>
 
+      {shownTarget && (shownTarget.instances_total ?? 0) > shownTarget.instances.length && (
+        <AllInstances key={shownTarget.id} id={shownTarget.id} total={shownTarget.instances_total!} />
+      )}
+
       <pre className={s.query}>{(shownTarget?.rule_text || rule.expr).trim()}</pre>
 
       {group && rule.targets.length > 0 && (
@@ -455,5 +463,22 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
           }} />
       )}
     </section>
+  );
+}
+
+/** The target keeps only its first instances; this loads every one on request. */
+function AllInstances({ id, total }: { id: string; total: number }) {
+  const [rows, setRows] = useState<InstanceOut[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const show = () => {
+    setProblem(null);
+    listTargetInstances(id, 0, total).then((p) => setRows(p.items), (e) => setProblem(failure(e, "load them")));
+  };
+  return (
+    <div role="group" aria-label="Instances">
+      {rows === null && <button type="button" className={s.linkButton} onClick={show}>{`Show all (${total})`}</button>}
+      {problem && <p role="status" data-tone="warn">{problem}</p>}
+      {rows && <ul>{rows.map((i, n) => <li key={n}>{labelsText(i.labels) || "no labels"}: {i.state}</li>)}</ul>}
+    </div>
   );
 }

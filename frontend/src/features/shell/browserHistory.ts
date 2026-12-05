@@ -81,8 +81,9 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       const { tabs, active } = current.current.monitoring;
       const open = [tabs.find((t) => t.id === active), ...tabs].find((t) => t?.view.page === "dashboard" && t.view.id === id);
       if (open && open.view.page === "dashboard") {
-        // A link's range, refresh and variables go over the tab's own; nothing is saved to the dashboard.
-        const view = { ...open.view, ...link, vars: link.vars ? { ...open.view.vars, ...link.vars } : open.view.vars };
+        // A link means "this exact view": the saved dashboard plus what the link names, not the tab's own range,
+        // refresh and variables. Which sub-page and highlighted panel the tab shows stay; nothing is saved.
+        const view = { page: "dashboard" as const, id, tab: open.view.tab, panel: open.view.panel, ...link };
         send({ type: "monitoring", action: { type: "activateTab", id: open.id } });
         send({ type: "monitoring", action: { type: "navigate", id: open.id, view, mode: "replace" } });
       } else dispatch({ type: "monitoring", action: { type: "newTab", view: { page: "dashboard", id, ...link } } }); // its id is made in the dispatcher: the app-active effect writes the address

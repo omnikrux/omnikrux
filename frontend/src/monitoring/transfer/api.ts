@@ -302,6 +302,8 @@ export interface UpdatePreviewOut {
   identity_warning: string | null;
   title_note: string | null;
   edited_since_import: boolean;
+  /** Titles of the panels edited here since the import: the update replaces them. Absent from older answers. */
+  edited_panels?: string[];
   source_label: string;
   source_version: number | null;
   previous_source_version: number | null;

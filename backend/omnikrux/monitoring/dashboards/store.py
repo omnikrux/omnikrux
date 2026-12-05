@@ -251,13 +251,13 @@ async def _title_free(
     ).all()
     if any(id == besides and taken == title for id, taken in found):
         return
-    key = _title_key(title)
+    key = title_key(title)
     for id, taken in found:
-        if id != besides and _title_key(taken) == key:
+        if id != besides and title_key(taken) == key:
             raise NameTaken("dashboard", taken)
 
 
-def _title_key(title: str) -> str:
+def title_key(title: str) -> str:
     return title.strip().casefold()
 
 
@@ -387,14 +387,14 @@ class DashboardStore:
         async with self._sessionmaker() as session:
             taken = set(
                 map(
-                    _title_key,
+                    title_key,
                     await session.scalars(
                         select(DashboardRow.title).where(*_owned(owner_kind, owner_id))
                     ),
                 )
             )
         title, n = base, 1
-        while _title_key(title) in taken:
+        while title_key(title) in taken:
             n += 1
             suffix = f" ({n})"
             title = base[: MAX_TITLE - len(suffix)].rstrip() + suffix
