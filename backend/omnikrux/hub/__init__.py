@@ -15,6 +15,31 @@ KNOWN_APPS = {
     "calendar": "Calendar",
 }
 
+# What each app may ask of accounts and which browser paths it may serve; a heartbeat outside
+# these is refused, so a compromised app can't borrow or route what isn't its own.
+APP_NEEDS = {
+    "kubernetes": set(),
+    "monitoring": set(),
+    "email": {"mail.read", "mail.send", "calendar"},
+    "calendar": {"calendar"},
+}
+APP_PREFIXES = {
+    "kubernetes": (
+        "/api/watch",
+        "/api/resources",
+        "/api/kinds",
+        "/api/logs",
+        "/api/exec",
+        "/api/actions",
+        "/api/metrics",
+        "/api/port-forwards",
+        "/api/clusters/*/",
+    ),
+    "monitoring": ("/api/monitoring", "/api/actions/monitoring-"),
+    "email": ("/api/email",),
+    "calendar": ("/api/calendar",),
+}
+
 # Browser paths only the hub answers; no app may claim them.
 HUB_PATHS = (
     "/api/health",

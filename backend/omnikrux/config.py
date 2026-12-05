@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     debug_image: str = "busybox:1.36"
     # OMNIKRUX_ALLOWED_HOSTS: comma-separated; "*" turns the Host check off.
     allowed_hosts: Annotated[list[str], NoDecode] = list(DEFAULT_ALLOWED_HOSTS)
+    # OMNIKRUX_APP_HOSTS: extra host names an app may be reached at (apps run at their own service
+    # name; this is for the rare other setup).
+    app_hosts: Annotated[list[str], NoDecode] = []
     # OMNIKRUX_PORT_FORWARD_PORTS: the local ports port-forwards listen on, first-last.
     port_forward_ports: str = "30000-30019"
     # OMNIKRUX_PORT_FORWARD_BIND: the address port-forwards listen on. 127.0.0.1 everywhere, also
@@ -101,7 +104,7 @@ class Settings(BaseSettings):
         keys = {app: getattr(self, f"join_key_{app}") for app in JOIN_KEY_APPS}
         return {app: key for app, key in keys.items() if key}
 
-    @field_validator("allowed_hosts", mode="before")
+    @field_validator("allowed_hosts", "app_hosts", mode="before")
     @classmethod
     def _split_hosts(cls, value: object) -> object:
         if isinstance(value, str):

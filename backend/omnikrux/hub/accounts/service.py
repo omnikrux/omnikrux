@@ -10,6 +10,7 @@ import httpx
 
 from omnikrux.hub.accounts.nextcloud import NextcloudSignIns
 from omnikrux.hub.accounts.oauth import OAuthError, SignIns, TokenSet, refresh
+from omnikrux.hub import APP_NEEDS
 from omnikrux.hub.accounts.providers import GRANTABLE, OAUTH_PROVIDERS, TITLES, ordered
 from omnikrux.hub.accounts.store import Account, AccountStore
 from omnikrux.hub.apps import AppDirectory
@@ -90,7 +91,7 @@ class AccountService:
     async def accounts_for(self, app_id: str) -> list[dict]:
         """The contract's shape: accounts that can grant at least one of the app's needs."""
         app = self.directory.get(app_id)
-        wants = set(app.needs) if app else set()
+        wants = set(app.needs) & APP_NEEDS.get(app_id, set()) if app else set()
         listed = []
         for account in await self.store.list():
             grantable = GRANTABLE[account.provider] & wants

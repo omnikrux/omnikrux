@@ -9,7 +9,7 @@ import pytest
 
 from omnikrux.hub.accounts.oauth import TokenSet
 from omnikrux.hub.accounts.service import LendError
-from tests.hub.conftest import GOOGLE_TOKEN, MS_TOKEN, token_answer
+from tests.hub.conftest import GOOGLE_TOKEN, MS_TOKEN, beat, token_answer
 
 ALL = ["mail.read", "mail.send", "calendar"]
 
@@ -270,3 +270,13 @@ def test_an_app_not_registered_yet_gets_no_account_list(hub):
     hub.register("calendar", ["calendar"])
     listed = hub.internal("GET", "/internal/accounts?app=calendar", app="calendar")
     assert len(listed.json()["accounts"]) == 1
+
+
+def test_an_app_cannot_declare_needs_that_are_not_its_own(hub):
+    refused = hub.internal(
+        "POST",
+        "/internal/apps/heartbeat",
+        app="calendar",
+        json=beat("calendar", needs=["mail.read", "calendar"]),
+    )
+    assert refused.status_code == 409
