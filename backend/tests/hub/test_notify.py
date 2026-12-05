@@ -291,7 +291,9 @@ def test_a_title_from_an_invite_is_escaped_for_slack_and_teams(hub):
     title = "<!channel> <https://evil|Join> [x](http://e)"
     _notify(hub, channels=ids, title=title)
     (slack,) = hub.outside.to(SLACK)
-    assert "<!channel>" not in slack.content.decode() and "&lt;!channel&gt;" in slack.content.decode()
+    assert (
+        "<!channel>" not in slack.content.decode() and "&lt;!channel&gt;" in slack.content.decode()
+    )
     (teams,) = hub.outside.to(TEAMS)
     block = json.loads(teams.content)["attachments"][0]["content"]["body"][0]["text"]
     assert block == r"\<\!channel\> \<https://evil\|Join\> \[x\]\(http://e\)"
@@ -308,3 +310,20 @@ async def test_slow_email_is_not_reported_failed(monkeypatch):
     await senders.deliver("email", {}, {}, None, None, None)  # type: ignore[arg-type]
     with pytest.raises(senders.DeliveryFailed):
         await senders.deliver("slack", {}, {}, None, None, None)  # type: ignore[arg-type]
+
+
+def test_the_notice_cap_is_per_app(hub, monkeypatch):
+    from omnikrux.hub.notify import notices as module
+
+    monkeypatch.setattr(module, "KEEP", 3)
+    store = hub.app.state.notices
+
+    async def fill():
+        await store.add("email", "reconnect", None, None, "warning")
+        for i in range(6):
+            await store.add("calendar", f"event {i}", None, None, "info")
+        return await store.list()
+
+    titles = [n["title"] for n in hub.run(fill())]
+    assert "reconnect" in titles
+    assert titles.count("event 5") == 1 and "event 2" not in titles

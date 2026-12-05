@@ -36,10 +36,17 @@ class Notices:
             )
             session.add(row)
             await session.flush()
+            # The cap is per app: a burst from one app never pushes out another app's notices.
             oldest_kept = (
-                select(NoticeRecord.id).order_by(NoticeRecord.id.desc()).offset(KEEP - 1).limit(1)
+                select(NoticeRecord.id)
+                .where(NoticeRecord.app == app)
+                .order_by(NoticeRecord.id.desc())
+                .offset(KEEP - 1)
+                .limit(1)
             ).scalar_subquery()
-            await session.execute(delete(NoticeRecord).where(NoticeRecord.id < oldest_kept))
+            await session.execute(
+                delete(NoticeRecord).where(NoticeRecord.app == app, NoticeRecord.id < oldest_kept)
+            )
             await session.commit()
             return row.id
 

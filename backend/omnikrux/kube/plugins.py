@@ -49,6 +49,13 @@ _BAD_ENV_NAMES = {"PATH", "PATHEXT", "COMSPEC", "SHELL", "BASH_ENV", "ENV", "NOD
 _ENV_ALLOWED = {
     "aws": {"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_STS_REGIONAL_ENDPOINTS"},
     "aws-iam-authenticator": {"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_STS_REGIONAL_ENDPOINTS"},
+    "kubelogin": {
+        "AZURE_CLIENT_ID",
+        "AZURE_TENANT_ID",
+        "AZURE_CLIENT_SECRET",
+        "AAD_SERVICE_PRINCIPAL_CLIENT_ID",
+        "AAD_SERVICE_PRINCIPAL_CLIENT_SECRET",
+    },
 }
 # What the login command gets from the hub's own environment: enough to run, find its tools
 # and reach the network; never the console's settings.

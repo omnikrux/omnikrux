@@ -118,8 +118,9 @@ class AccountService:
         return self._locks.setdefault(account_id, asyncio.Lock())
 
     def drop(self, account_id: str) -> None:
+        # shortcut: the lock stays (one idle Lock per removed account until a restart), so a
+        # refresh still running and a new request can never hold two different locks.
         self._tokens.pop(account_id, None)
-        self._locks.pop(account_id, None)
 
     async def lend(self, account_id: str, app_id: str, need: str) -> dict:
         account = await self.store.get(account_id)
@@ -204,6 +205,7 @@ class AccountService:
                 )
             except OAuthError as exc:
                 if exc.code == "invalid_grant":
+                    self._tokens.pop(account.id, None)  # a revoked grant lends nothing more
                     before = await self.store.set_state(account.id, "sign_in_expired", exc.message)
                     if before != "sign_in_expired":
                         await self.notices.add(

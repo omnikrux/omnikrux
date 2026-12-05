@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ChannelsSection } from "./ChannelsSection";
+import { ChannelsSection, clock } from "./ChannelsSection";
 import type { Channel } from "./api/hubAccounts";
 import { calls, fakeHub, refusal } from "../../test/fakeHub";
 
@@ -35,6 +35,21 @@ it("Send test shows the result with its time, and a failure with its reason", as
   await userEvent.click(await screen.findByRole("button", { name: "Send test to #it-alerts" }));
   const row = within((await screen.findByText("Failed")).closest("li")!);
   expect(row.getByText(/\d\d:\d\d.*Slack answered 404/)).toBeTruthy();
+});
+
+it("a test answer older than the refetched list gives way to the list", async () => {
+  const newer = [base[0], ch({ id: "ch_slack", last_ok: true, last_sent_at: "2026-12-02T10:00:00Z" })];
+  fakeHub({ "GET /channels": { channels: newer, default_id: "ch_omnikrux" }, "POST /channels/ch_slack/test": { ok: false, message: "old", sent_at: "2026-12-02T09:12:00Z" } });
+  wrap();
+  await userEvent.click(await screen.findByRole("button", { name: "Send test to #it-alerts" }));
+  await waitFor(() => expect(screen.getAllByText("Delivered").length).toBe(1));
+  expect(screen.queryByText("Failed")).toBeNull();
+});
+
+it("clock shows the date when the day is not today", () => {
+  expect(clock(new Date().toISOString())).toMatch(/^\d\d:\d\d$/);
+  expect(clock("2020-03-04T09:12:00Z")).toMatch(/Mar.*\d\d:\d\d|\d.*\d\d:\d\d/);
+  expect(clock("2020-03-04T09:12:00Z").length).toBeGreaterThan(5);
 });
 
 it("adds a Slack channel with the secret in secrets, and shows a refusal", async () => {
