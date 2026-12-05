@@ -21,6 +21,11 @@ describe("niceTicks on awkward ranges", () => {
     expect(t.every(Number.isFinite)).toBe(true);
     expect(t[t.length - 1]).toBeGreaterThan(t[0]);
   };
+  it("does not loop on a range of float noise around a value", () => {
+    const t = niceTicks(0.09499999999999999, 0.09500000000000001, 5);
+    expect(t.length).toBeLessThanOrEqual(1001);
+    sane(t);
+  });
   it("falls back to two ticks", () => {
     sane(niceTicks(0, 5e-324, 5));
     sane(niceTicks(5e-324, 5e-324, 5));

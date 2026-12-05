@@ -33,7 +33,7 @@ export function niceTicks(min: number, max: number, count: number, unit?: string
       max += pad;
     }
   }
-  // A range that can't be stepped (empty after padding, overflowing, or a step that underflows) gets two ticks.
+  // A range that can't be stepped (empty after padding, overflowing, a step so fine that the counter passes 2^53 and stops advancing, or a step that underflows) gets two ticks.
   const two = (): number[] => (max > min ? [min, max] : [min, min + 1]);
   const range = max - min;
   if (!Number.isFinite(range) || !(range > 0)) return two();
@@ -43,7 +43,7 @@ export function niceTicks(min: number, max: number, count: number, unit?: string
   if (!(step > 0) || !Number.isFinite(step)) return two();
   const first = Math.floor(clean(min / step));
   const last = Math.ceil(clean(max / step));
-  if (!Number.isFinite(first) || !Number.isFinite(last) || last - first > 1000 || !Number.isFinite(Math.max(Math.abs(first), Math.abs(last)) * step)) return two();
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || last - first > 1000 || !Number.isFinite(Math.max(Math.abs(first), Math.abs(last)) * step)) return two();
   const out: number[] = [];
   for (let i = first; i <= last; i++) out.push(whole ? Math.round(i * step) : clean(i * step));
   return out;
