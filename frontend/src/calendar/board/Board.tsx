@@ -23,7 +23,8 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
   // The board keeps open tasks and done ones of the last 30 days; older done ones come only when asked for.
   const [older, setOlder] = useState(false);
   const olderTasks = useOlderDone(older);
-  const tasks = older ? [...recent, ...(olderTasks.data?.tasks ?? [])] : recent;
+  const olderList = olderTasks.data?.pages.flatMap(p => p.tasks) ?? [];
+  const tasks = older ? [...recent, ...olderList] : recent;
   const dragged = useRef<TaskOut | null>(null);
   const root = useRef<HTMLDivElement>(null);
   // A moved card is a new element in another column: give the focus to the same arrow on it, so keyboard moves can go on.
@@ -116,7 +117,8 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
               </div>
               {key === lastKey && (older
                 ? olderTasks.isPending ? <span className={styles.hint} style={{ padding: "0 6px" }}>Loading older tasks...</span>
-                  : olderTasks.data?.tasks.length === 0 ? <span className={styles.hint} style={{ padding: "0 6px" }}>No older done tasks.</span> : null
+                  : olderList.length === 0 ? <span className={styles.hint} style={{ padding: "0 6px" }}>No older done tasks.</span>
+                  : olderTasks.hasNextPage ? <button type="button" className={styles.addt} disabled={olderTasks.isFetchingNextPage} onClick={() => void olderTasks.fetchNextPage()}>Load more</button> : null
                 : <button type="button" className={styles.addt} onClick={() => setOlder(true)}>Show older</button>)}
               <button type="button" className={styles.addt} aria-label={`Add task to ${title}`} onClick={() => onNew(key)}>+ Add task</button>
             </section>

@@ -202,12 +202,12 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const refreshEvents = () => client.invalidateQueries({ queryKey: ["calendar"], predicate: q => ["events", "reminder", "status", "event-rule"].includes(q.queryKey[1] as string) });
   // shortcut: the undo recreates title, time and text only (not the reminder or notes), and a series is not undoable; upgrade when delete moves to the server as a trash.
   const deleted = (e: EventOut) => {
-    if (e.series_id) { setNotice({ text: `Deleted "${e.title}".` }); return; }
+    if (e.series_id) { setNotice({ text: `Deleted "${e.title}". A repeating event can't be put back from here.` }); return; }
     const at = e.calendar.indexOf("/");
     const back = () => createEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), { title: e.title, all_day: e.all_day, start: e.start, end: e.end, description: e.description, location: e.location, repeat: null, zone })
-      .then(() => { setNotice({ text: `Put "${e.title}" back.` }); return refreshEvents(); })
+      .then(() => { setNotice({ text: `Put "${e.title}" back as a new event. Its guests, reminder and note are not restored.` }); return refreshEvents(); })
       .catch(err => setNotice({ text: `"${e.title}" could not be put back. ${failure(err)}`, tone: "bad" }));
-    setNotice({ text: `Deleted "${e.title}".`, undo: () => void back() });
+    setNotice({ text: `Deleted "${e.title}". Any guests were sent a cancellation. Undo brings back only its title, time, description and location.`, undo: () => void back() });
   };
   const calendars = events.data?.calendars ?? [];
   const q = options.query.trim().toLowerCase();
@@ -233,25 +233,37 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     const at = e.calendar.indexOf("/");
     jobs.current.pending += 1;
     jobs.current.chain = jobs.current.chain.then(async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      if (!moves.current.has(e.key)) { jobs.current.pending -= 1; return; } // an earlier move of this event failed and put it back
+      const call = editEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), e.id, { title: e.title, all_day: e.all_day, start: next.start, end: next.end, description: e.description, repeat: null, keep_text: true }, scope, seen);
       try {
-        if (!moves.current.has(e.key)) return; // an earlier move of this event failed and put it back
         // A request nobody answers fails into the rollback below, so it cannot hold up the moves after it.
         await Promise.race([
-          editEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), e.id, { title: e.title, all_day: e.all_day, start: next.start, end: next.end, description: e.description, repeat: null, keep_text: true }, scope, seen),
-          new Promise<never>((_, no) => { setTimeout(() => no(new Error("The calendar did not answer in time.")), MOVE_TIMEOUT); }),
+          call,
+          new Promise<never>((_, no) => { timer = setTimeout(() => { timedOut = true; no(new Error("The calendar did not answer in time.")); }, MOVE_TIMEOUT); }),
         ]);
         jobs.current.done.push({ key: e.key, job });
       } catch (err) {
         // A conflict or any other refusal: nothing was written, so the event goes back to what the calendar has.
         setMove(e.key, null);
-        setNotice({ text: `"${e.title}" was not moved. ${failure(err)}`, tone: "bad" });
+        if (timedOut) {
+          // The call is not cancelled: it may still land, so look again once it ends.
+          setNotice({ text: `"${e.title}" was not confirmed: the calendar did not answer in time, so the change may still have been saved.`, tone: "bad" });
+          void call.catch(() => undefined).then(() => client.invalidateQueries({ queryKey: ["calendar", "events"] }));
+        } else setNotice({ text: `"${e.title}" was not moved. ${failure(err)}`, tone: "bad" });
         void client.invalidateQueries({ queryKey: ["calendar", "events"] });
       } finally {
+        clearTimeout(timer);
         // One refresh when the queue is empty; the moved events stay drawn where they were put until it arrives.
         if (--jobs.current.pending === 0) {
           const done = jobs.current.done.splice(0);
-          await client.invalidateQueries({ queryKey: ["calendar", "events"] });
-          for (const d of done) if (moves.current.get(d.key)?.job === d.job) setMove(d.key, null);
+          await client.refetchQueries({ queryKey: ["calendar", "events"], type: "active" });
+          // shortcut: when the reload fails the moves stay drawn and clear after the next move's reload; upgrade with a retry on the events query.
+          if (client.getQueryCache().findAll({ queryKey: ["calendar", "events"], type: "active" }).some(q => q.state.status === "error")) {
+            jobs.current.done.push(...done);
+            setNotice({ text: "The calendar could not be reloaded, so moved events are shown where you put them.", tone: "bad" });
+          } else for (const d of done) if (moves.current.get(d.key)?.job === d.job) setMove(d.key, null);
         }
       }
     });
@@ -264,10 +276,10 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   };
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
   const data: ViewData = {
-    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.data ?? [], pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
+    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.data?.shifts ?? [], pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
     onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: (day, time) => setPanel({ event: null, slot: { day, time } }),
   };
-  const anyPanel = panel !== null || winPanel !== null || taskPanel !== null;
+  const anyPanel = panel !== null || winPanel !== null || taskPanel !== null || pick !== null;
   const newSlot = () => nextSlot(now, zone);
   const loading = events.isPending;
   const latest = useRef({ step, setView, setAnchor, today, anyPanel, tab, newSlot, loading });
@@ -278,7 +290,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       const c = latest.current;
       const el = e.target as HTMLElement | null;
       if (e.ctrlKey || e.metaKey || e.altKey || c.tab !== "Calendar" || c.anyPanel) return;
-      if (el?.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], [aria-modal='true']") || document.querySelector('[aria-modal="true"]')) return;
+      if (el?.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], [role='alertdialog'], [aria-modal='true']") || document.querySelector('[aria-modal="true"]')) return;
       const view = ({ w: "week", m: "month", d: "day", a: "agenda" } as Record<string, View>)[e.key];
       if (view) c.setView(view);
       else if (e.key === "t") c.setAnchor(c.today);
@@ -292,6 +304,12 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const settings = () => onOpenSettings("mail-accounts");
+  // A list that failed to load is said so, never drawn as an empty one ("Nobody on call").
+  const loadProblems = (lists: [string, { isError: boolean; error: unknown; refetch(): unknown }][]) => lists.filter(([, q]) => q.isError).map(([name, q]) => (
+    <div key={name} className={styles.alert} data-tone="bad" role="alert"><div><b>{name} could not be loaded</b>{failure(q.error)}</div><button type="button" className={styles.btn} onClick={() => void q.refetch()}>Try again</button></div>
+  ));
+  const rotaProblems = loadProblems([["On-call shifts", oncall], ["People", people]]);
+  const ptoProblems = loadProblems([["People", people], ["Days off", pto]]);
   const noticeBody = notice && (
     <>
       <span>{notice.text}</span>
@@ -339,6 +357,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
               {calendars.filter(c => c.state !== "ok").map(c => (
                 <CalendarProblem key={c.key} c={c} hasEvents={visible.some(e => e.calendar === c.key)} now={now} onOpenSettings={settings} />
               ))}
+              {loadProblems([["On-call shifts", oncall], ["People", people], ["Days off", pto]])}
               {events.isError && (
                 <div className={styles.alert} data-tone="bad" role="alert"><div><b>Events could not be loaded</b>{failure(events.error)}</div><button type="button" className={styles.btn} onClick={() => void events.refetch()}>Try again</button></div>
               )}
@@ -375,13 +394,13 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {tab === "Checklists" && <div className={`${styles.island} ${styles.main}`}><Checklists checklists={checklists.data ?? []} onChanged={() => void refresh()} /></div>}
       {tab === "On call" && (
         <div className={`${styles.island} ${styles.main}`}>
-          <OnCall rota={data.rota} windows={allWindows.data ?? []} people={people.data ?? []} pto={myPto} settings={oncallSettings.data} today={today} now={now} zone={zone}
-            onWindow={w => setWinPanel({ window: w, kind: w.kind })} onNewWindow={kind => setWinPanel({ window: null, kind })} onPeople={() => setTab("People and PTO")} onChanged={() => void refresh()} />
+          {rotaProblems.length > 0 ? <div className={styles.alerts}>{rotaProblems}</div> : <OnCall rota={data.rota} windows={allWindows.data ?? []} people={people.data ?? []} pto={myPto} settings={oncallSettings.data} today={today} now={now} zone={zone}
+            onWindow={w => setWinPanel({ window: w, kind: w.kind })} onNewWindow={kind => setWinPanel({ window: null, kind })} onPeople={() => setTab("People and PTO")} onChanged={() => void refresh()} truncated={oncall.data?.truncated} />}
         </div>
       )}
       {tab === "People and PTO" && (
         <div className={`${styles.island} ${styles.main}`}>
-          <PeopleAndPto people={people.data ?? []} pto={pto.data ?? []} settings={oncallSettings.data} rota={data.rota} today={today} now={now} zone={zone} onBack={() => setTab("On call")} onChanged={what => void (what === "people" ? refresh() : client.invalidateQueries({ queryKey: ["calendar", what] }))} />
+          {ptoProblems.length > 0 ? <div className={styles.alerts}>{ptoProblems}</div> : <PeopleAndPto people={people.data ?? []} pto={pto.data ?? []} settings={oncallSettings.data} rota={data.rota} today={today} now={now} zone={zone} onBack={() => setTab("On call")} onChanged={what => void (what === "people" ? refresh() : client.invalidateQueries({ queryKey: ["calendar", what] }))} />}
         </div>
       )}
       {pick && (

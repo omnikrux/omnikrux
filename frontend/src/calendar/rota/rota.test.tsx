@@ -20,6 +20,9 @@ let rota: object[];
 let people: object[];
 let pto: object[];
 let ptoRefusal = "";
+let oncallFails = false;
+let oncallCut = false;
+let postHangs = false;
 
 beforeEach(() => {
   localStorage.clear();
@@ -41,6 +44,7 @@ beforeEach(() => {
   ];
   pto = [];
   ptoRefusal = "";
+  oncallFails = oncallCut = postHangs = false;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -53,7 +57,11 @@ beforeEach(() => {
     if (url === "/api/calendar/people" && method === "GET") return answer(people);
     if (url === "/api/calendar/pto" && method === "GET") return answer(pto);
     if (url === "/api/calendar/pto" && method === "POST" && ptoRefusal) return { ok: false, status: 422, json: async () => ({ detail: { code: "pto_overlap", message: ptoRefusal } }), text: async () => "" } as Response;
-    if (url.startsWith("/api/calendar/oncall") && method === "GET") return answer(rota);
+    if (url.startsWith("/api/calendar/oncall") && method === "GET") {
+      if (oncallFails) return { ok: false, status: 500, statusText: "", json: async () => ({ detail: "The rota could not be read." }), text: async () => "" } as Response;
+      return { ...answer(rota), headers: new Headers(oncallCut ? { "X-Truncated": "1" } : {}) } as Response;
+    }
+    if (postHangs && method === "POST" && url === "/api/calendar/oncall") return new Promise<Response>(() => {});
     if (url.startsWith("/api/calendar/checklists")) return answer([]);
     if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });
     if (url.startsWith("/api/calendar/channels")) return answer({ channels: [], default_id: null });
@@ -343,5 +351,37 @@ describe("People and PTO", () => {
     await user.click(screen.getByRole("button", { name: "Remove Andrei" }));
     await user.click(await screen.findByRole("button", { name: "Yes, remove person" }));
     await waitFor(() => expect(calls.some(c => c.method === "DELETE" && c.url === "/api/calendar/people/p_andrei")).toBe(true));
+  });
+});
+
+describe("On call, load problems and busy saves", () => {
+  it("shows an error with Try again, never Nobody, when the rota fails to load (CA-4)", async () => {
+    oncallFails = true;
+    await open();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("On-call shifts could not be loaded");
+    expect(alert.textContent).toContain("The rota could not be read.");
+    expect(screen.queryByText("Nobody")).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("says when the server cut the rota list (CA-50)", async () => {
+    oncallCut = true;
+    await open();
+    expect((await screen.findByText(/Only the first 2000 shifts are shown/)).textContent).toContain("Narrow the date range");
+  });
+
+  it("sends a shift once when Add shift is pressed twice (CA-58)", async () => {
+    postHangs = true;
+    const user = await open();
+    await screen.findAllByText("Elena");
+    await user.click(screen.getByRole("button", { name: "Add shift" }));
+    const drawer = within(screen.getByRole("dialog", { name: "Add shift" }));
+    await user.click(drawer.getByRole("button", { name: /Andrei/ }));
+    const submit = drawer.getByRole("button", { name: "Add shift" });
+    await user.click(submit);
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(true));
+    await user.click(submit);
+    expect(calls.filter(c => c.method === "POST" && c.url === "/api/calendar/oncall").length).toBe(1);
   });
 });

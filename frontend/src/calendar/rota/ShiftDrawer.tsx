@@ -57,6 +57,7 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
   const [cycle, setCycle] = useState(7);
   const [count, setCount] = useState(4);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const many = !editing && repeat !== "none";
 
   const pick = (id: string) => { setPersonError(null); setPicked(p => (many ? (p.includes(id) ? p.filter(x => x !== id) : [...p, id]) : [id])); };
@@ -89,20 +90,22 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
   }
 
   const save = async () => {
+    if (busy) return;
     if (!named.length) { setPersonError(many ? "Pick who is on call, in turn order." : "Pick who is on call."); tilesRef.current?.querySelector<HTMLElement>("button")?.focus(); return; }
     if (!a || !b) return setError("The end must be after the start.");
     const times = { starts_at: a.toISOString(), ends_at: b.toISOString() };
+    setBusy(true);
     try {
       if (editing) await updateShift(editing.id, { person_id: named[0].id, role, ...times });
       else await addShifts({ person_ids: named.map(p => p.id), role, ...times, repeat: many ? { cycle_days: repeat === "daily" ? 1 : repeat === "weekly" ? 7 : cycle, count } : null });
       onSaved();
-    } catch (err) { setError(failure(err)); }
+    } catch (err) { setError(failure(err)); } finally { setBusy(false); }
   };
   const title = editing ? "Edit shift" : "Add shift";
 
   return (
-    <Panel label={title} title={title} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)} error={error ? { text: error } : null}
-      footer={<><span className={styles.hint} style={{ marginRight: "auto" }}>Handover time {handover}</span><button type="button" className={styles.btn} data-keep onClick={onClose}>Cancel</button><button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>{editing ? "Save shift" : "Add shift"}</button></>}>
+    <Panel label={title} title={title} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)} busy={busy} error={error ? { text: error } : null}
+      footer={<><span className={styles.hint} style={{ marginRight: "auto" }}>Handover time {handover}</span><button type="button" className={styles.btn} data-keep onClick={onClose}>Cancel</button><button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{editing ? "Save shift" : "Add shift"}</button></>}>
       <div className={styles.field} role="group" aria-labelledby="shift-person" aria-describedby={personError ? "shift-person-err" : undefined}>
         <span id="shift-person">{many ? "People, in turn order" : "Person"}</span>
         {people.length ? (

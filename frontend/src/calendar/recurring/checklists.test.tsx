@@ -106,6 +106,29 @@ describe("Recurring checklists", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add step" })));
   });
 
+  it("opens a checklist that has no steps, takes a step and saves it (RV-18)", async () => {
+    const saved = list[0].steps;
+    list[0].steps = [];
+    try {
+      await open();
+      await userEvent.click(await screen.findByRole("button", { name: /^Patch Tuesday/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Save checklist" }));
+      expect((await screen.findByRole("alert")).textContent).toMatch(/at least one step/);
+      await addStep("Snapshot");
+      await userEvent.click(screen.getByRole("button", { name: "Save checklist" }));
+      await waitFor(() => expect(calls.find(c => c.method === "PUT")?.body.steps).toEqual([{ text: "Snapshot", done: false }]));
+    } finally { list[0].steps = saved; }
+  });
+
+  it("refuses a blank step before sending (RV-18)", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: /^Patch Tuesday/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Add step" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save checklist" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Step 2 is empty/);
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+  });
+
   it("adds a step on Enter instead of saving (R26)", async () => {
     await open();
     await userEvent.click(await screen.findByRole("button", { name: "New" }));

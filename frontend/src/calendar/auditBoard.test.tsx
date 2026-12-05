@@ -18,6 +18,7 @@ const mk = (id: string, title: string, column: string, over: object = {}) => ({
 let calls: { url: string; method: string; body?: any }[];
 let tasks: object[];
 let older: object[];
+let olderMore: object[] = [];
 let rota: object[];
 let putTask: () => { status: number; body: unknown };
 let status: object;
@@ -26,7 +27,7 @@ const answer = (value: unknown, code = 200) => ({ ok: code < 300, status: code, 
 
 beforeEach(() => {
   localStorage.clear();
-  tasks = []; older = []; rota = []; events = [];
+  tasks = []; older = []; olderMore = []; rota = []; events = [];
   status = { zone, dropped: [], reminder_problems: [] };
   putTask = () => ({ status: 200, body: mk("t1", "Saved", "todo") });
   calls = [];
@@ -35,7 +36,7 @@ beforeEach(() => {
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events });
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
-    if (url.startsWith("/api/calendar/tasks") && method === "GET") return answer({ tasks: url.includes("done=older") ? older : tasks, labels: [] });
+    if (url.startsWith("/api/calendar/tasks") && method === "GET") return answer({ tasks: url.includes("offset=200") ? olderMore : url.includes("done=older") ? older : tasks, labels: [], more: url.includes("done=older") && !url.includes("offset=200") && olderMore.length > 0 });
     if (url.startsWith("/api/calendar/tasks") && method === "PUT") { const r = putTask(); return answer(r.body, r.status); }
     if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25 });
     if (url === "/api/calendar/people" || url === "/api/calendar/pto") return answer([]);
@@ -65,6 +66,20 @@ describe("Board", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show older" }));
     await screen.findByText("Ancient");
     expect(calls.some(c => c.url === "/api/calendar/tasks?done=older")).toBe(true);
+  });
+
+  it("loads further older done tasks with Load more, at the next offset (CA-56)", async () => {
+    tasks = [mk("t1", "Recent", "done")];
+    older = [mk("t2", "Ancient", "done")];
+    olderMore = [mk("t3", "Prehistoric", "done")];
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Show older" }));
+    await screen.findByText("Ancient");
+    expect(screen.queryByText("Prehistoric")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByText("Prehistoric");
+    expect(calls.some(c => c.url === "/api/calendar/tasks?done=older&offset=200")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
   it("shows every card again when the chosen label no longer exists", async () => {
@@ -161,6 +176,17 @@ describe("Notes and settings", () => {
     release();
     await waitFor(() => expect(screen.getByRole("button", { name: "Save note" }).hasAttribute("disabled")).toBe(false));
     expect((box as HTMLTextAreaElement).value).toBe("first more");
+  });
+
+  it("tells its host when the note holds unsaved text (CA-59)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer({ text: "", updated_at: null })));
+    const seen: boolean[] = [];
+    const onDirty = (d: boolean) => { seen.push(d); };
+    render(<QueryClientProvider client={new QueryClient()}><NoteBox kind="day" noteKey="2026-12-03" label="Notes" hint="h" onDirty={onDirty} /></QueryClientProvider>);
+    const box = await screen.findByLabelText("Notes");
+    await waitFor(() => expect((box as HTMLTextAreaElement).disabled).toBe(false));
+    await userEvent.type(box, "x");
+    expect(seen.at(-1)).toBe(true);
   });
 
   it("shows a plain sentence when saving the invite calendar fails", async () => {

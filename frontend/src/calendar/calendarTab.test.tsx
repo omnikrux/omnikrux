@@ -342,7 +342,7 @@ describe("Calendar C13: requests, remembered tab, delete toast", () => {
   it("offers no Undo after deleting one occurrence of a series", async () => {
     await deleteOne({ series_id: "s1" });
     await userEvent.click(await screen.findByRole("button", { name: "Delete this event" }));
-    expect(await screen.findByText('Deleted "Standup".')).toBeTruthy();
+    expect(await screen.findByText(/Deleted "Standup". A repeating event can't be put back/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
