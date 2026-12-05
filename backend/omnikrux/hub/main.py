@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from omnikrux.appkit import BodyLimitGuard
 from omnikrux.audit.api import router as audit_router
 from omnikrux.audit.store import AuditLog, keep_audit
 from omnikrux.cloud.adapters import make_adapters
@@ -185,6 +186,9 @@ def create_app(
     app.state.settings = settings
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
     app.add_middleware(CrossOriginWriteGuard)
+    app.add_middleware(BodyLimitGuard)
+    # shortcut: addresses are learned from the first join-key call, so right after a restart an
+    # app address is not yet refused on the public port; resolve the service names at start.
     app_addresses: set[str] = set()
     app.add_middleware(
         PublicTrustedHost,

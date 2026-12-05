@@ -47,8 +47,13 @@ _BAD_ENV_NAMES = {"PATH", "PATHEXT", "COMSPEC", "SHELL", "BASH_ENV", "ENV", "NOD
 # The only environment names a kubeconfig may set for its login command (the others can send the
 # tool's own login calls elsewhere or load code); the hub sets the cloud login folders itself.
 _ENV_ALLOWED = {
-    "aws": {"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_STS_REGIONAL_ENDPOINTS"},
-    "aws-iam-authenticator": {"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_STS_REGIONAL_ENDPOINTS"},
+    "aws": {"AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_STS_REGIONAL_ENDPOINTS"},
+    "aws-iam-authenticator": {
+        "AWS_PROFILE",
+        "AWS_REGION",
+        "AWS_DEFAULT_REGION",
+        "AWS_STS_REGIONAL_ENDPOINTS",
+    },
     "kubelogin": {
         "AZURE_CLIENT_ID",
         "AZURE_TENANT_ID",

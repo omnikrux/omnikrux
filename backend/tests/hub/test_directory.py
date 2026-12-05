@@ -171,3 +171,17 @@ async def test_app_hosts_setting_adds_a_name(tmp_path, directory):
         directory._sessionmaker, directory._audit, join_keys={}, app_hosts=("mail.lan",)
     )
     await other.heartbeat(beat("email", ["/api/email"], base_url="http://mail.lan:8084"))
+
+
+async def test_kubernetes_cannot_claim_a_monitoring_action_path(directory):
+    with pytest.raises(HeartbeatRefused):
+        await directory.heartbeat(beat("kubernetes", ["/api/actions/monitoring-x"]))
+    await directory.heartbeat(beat("monitoring", ["/api/actions/monitoring-"]))
+
+
+async def test_rights_saved_before_the_limits_are_not_loaded(directory):
+    await directory.heartbeat(beat("calendar", ["/api/calendar"], needs=["calendar"]))
+    directory._apps["calendar"].needs = ["mail.read"]
+    assert directory._saved_too_much(directory._apps["calendar"])
+    directory._apps["calendar"].needs = ["calendar"]
+    assert not directory._saved_too_much(directory._apps["calendar"])

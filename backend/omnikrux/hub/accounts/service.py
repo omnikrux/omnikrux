@@ -127,7 +127,13 @@ class AccountService:
         if account is None:
             raise LendError(404, "account_not_found", "This account isn't connected any more.")
         app = self.directory.get(app_id)
-        declared = {"mail.send"} if app_id == HUB[0] else set(app.needs) if app else set()
+        declared = (
+            {"mail.send"}
+            if app_id == HUB[0]
+            else set(app.needs) & APP_NEEDS.get(app_id, set())
+            if app
+            else set()
+        )
         if need not in declared:
             raise LendError(
                 403,

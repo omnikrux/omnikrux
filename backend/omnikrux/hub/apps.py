@@ -154,6 +154,17 @@ class AppDirectory:
         async with self._sessionmaker() as session:
             rows = (await session.execute(select(AppRecord))).scalars().all()
         self._apps = {row.id: _record(row) for row in rows}
+        # Rights saved before the limits existed are not trusted: the app asks again.
+        for app_id in [a.id for a in self._apps.values() if self._saved_too_much(a)]:
+            del self._apps[app_id]
+
+    @staticmethod
+    def _saved_too_much(app: "RegisteredApp") -> bool:
+        if app.id not in KNOWN_APPS:
+            return False
+        if set(app.needs) - APP_NEEDS[app.id]:
+            return True
+        return any(not any(p.startswith(o) for o in APP_PREFIXES[app.id]) for p in app.prefixes)
 
     def now(self) -> datetime:
         return self._clock()
@@ -202,7 +213,15 @@ class AppDirectory:
                 f"needs_not_allowed: {beat.title} can't ask for {sorted(extra)}."
             )
         for prefix in beat.prefixes:
-            if not any(prefix.startswith(own) for own in APP_PREFIXES[beat.id]):
+            # The longest declared entry that fits decides the owner (Kubernetes' /api/actions
+            # must not cover Monitoring's /api/actions/monitoring-).
+            fits = [
+                (len(own), app)
+                for app, owns in APP_PREFIXES.items()
+                for own in owns
+                if prefix.startswith(own)
+            ]
+            if not fits or max(fits)[1] != beat.id:
                 raise HeartbeatRefused(f"prefix_not_allowed: {prefix!r} isn't {beat.title}'s.")
 
     async def heartbeat(self, beat: Heartbeat) -> RegisteredApp:
