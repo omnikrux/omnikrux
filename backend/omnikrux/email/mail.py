@@ -156,6 +156,12 @@ def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_
         sent_at = msg["Date"].datetime.isoformat() if msg["Date"] else None
     except Exception:  # noqa: BLE001
         sent_at = None
+    invite = read_invite(msg, own_addr)
+    if invite:  # the router keeps this to itself: only the organizer's own mail may cancel
+        # From only: Reply-To is free for any sender to set
+        invite["sent_by_organizer"] = invite["organizer_addr"].lower() in {
+            a.lower() for a in addresses(msg, "From")
+        }
     return {
         "message_id": message_id,
         "from_name": name,
@@ -168,7 +174,7 @@ def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_
         "text": text_of(text_part) if text_part is not None else None,
         "blocked_images": safe.blocked_images,
         "attachments": attachments,
-        "invite": read_invite(msg, own_addr),
+        "invite": invite,
         "error": None,
     }
 

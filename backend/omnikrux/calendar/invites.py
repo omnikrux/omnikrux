@@ -153,7 +153,8 @@ async def add(body: InviteIn, request: Request, session: Session) -> dict:
             provider, found["account_id"], calendar_id
         )
         existing = await provider.find_uid(calendar_id, uid)
-        if existing is not None and address_of(existing[2]) != organizer:
+        # an empty organizer on either side never matches: nothing proves who owns the event
+        if existing is not None and (not organizer or address_of(existing[2]) != organizer):
             raise fail(
                 409,
                 "invite_conflict",
@@ -192,6 +193,7 @@ async def add(body: InviteIn, request: Request, session: Session) -> dict:
 
 class CancelIn(BaseModel):
     uid: str
+    organizer: str
 
 
 @internal.post("/cancel", status_code=204)
@@ -201,6 +203,13 @@ async def cancel(body: CancelIn, request: Request, session: Session) -> Response
         existing = await provider.find_uid(found["calendar_id"], body.uid)
         if existing is None:
             raise fail(404, "not_found", "That event is not in the calendar.")
+        owner = address_of(existing[2])
+        if not owner or owner != address_of(body.organizer):
+            raise fail(
+                409,
+                "invite_conflict",
+                "That event belongs to someone else, so it was kept.",
+            )
         record = await begin_change(
             request,
             "calendar_event_remove",

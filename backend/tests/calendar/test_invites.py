@@ -124,10 +124,30 @@ async def test_audit_has_no_title(dav):
 async def test_cancel_removes_only_what_is_there(dav):
     await dav.choose(dav.url)
     await dav.add(invite())
-    gone = await dav.cal.client.post("/internal/invites/cancel", json={"uid": "uid-1"})
+    cancel = {"uid": "uid-1", "organizer": "mailto:Marcus@example.com"}
+    gone = await dav.cal.client.post("/internal/invites/cancel", json=cancel)
     assert gone.status_code == 204 and dav.stored() == []
-    missing = await dav.cal.client.post("/internal/invites/cancel", json={"uid": "uid-1"})
+    missing = await dav.cal.client.post("/internal/invites/cancel", json=cancel)
     assert missing.status_code == 404
+
+
+async def test_cancel_from_someone_else_keeps_the_event(dav):
+    await dav.choose(dav.url)
+    await dav.add(invite())
+    for organizer in ("eve@evil.test", ""):
+        got = await dav.cal.client.post(
+            "/internal/invites/cancel", json={"uid": "uid-1", "organizer": organizer}
+        )
+        assert got.status_code == 409 and len(dav.stored()) == 1
+
+
+async def test_invite_without_organizer_never_overwrites_one_without(dav):
+    await dav.choose(dav.url)
+    bare = invite().replace("ORGANIZER;CN=Marcus:mailto:marcus@example.com\r\n", "")
+    assert "ORGANIZER" not in bare
+    assert (await dav.add(bare)).status_code == 201
+    assert (await dav.add(bare.replace("Quarterly DR test", "Changed"))).status_code == 409
+    assert "Changed" not in dav.stored()[0]
 
 
 async def test_bad_invites(dav):

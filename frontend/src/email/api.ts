@@ -89,7 +89,7 @@ export const api = {
   // keepalive lets a change started as the page closes still reach the server
   act: (account_id: string, message_ids: string[], action: MailAction, folder_id?: string, keepalive?: boolean) => call<{ done: number }>("POST", "/messages/actions", { account_id, message_ids, action, folder_id }, undefined, undefined, keepalive),
   answer: (account: string, message: string, answer: "accept" | "tentative" | "decline") => call<{ answer: string; calendar: CalendarSaid | null }>("POST", `/invites/${enc(account)}/${enc(message)}`, { answer }),
-  removeFromCalendar: (uid: string) => call<{ removed: boolean }>("POST", "/invites-remove", { uid }),
+  removeFromCalendar: (uid: string, organizer: string) => call<{ removed: boolean }>("POST", "/invites-remove", { uid, organizer }),
   saveDraft: (d: Draft) => {
     const form = new FormData();
     form.set("account_id", d.account_id); form.set("mode", d.mode);

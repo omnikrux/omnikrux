@@ -219,7 +219,7 @@ describe("EmailApp", () => {
     expect(fake.calls.some((c) => c.path === "/invites-remove")).toBe(false);
     fireEvent.click(within(card).getByRole("button", { name: "Remove from Calendar" }));
     expect(await within(card).findByText(/Removed from Calendar/)).toBeTruthy();
-    expect(fake.calls.find((c) => c.path === "/invites-remove")!.body).toEqual({ uid: "u" });
+    expect(fake.calls.find((c) => c.path === "/invites-remove")!.body).toEqual({ uid: "u", organizer: "d@x.test" });
     cleanup();
     installFakeEmailApi({ messages: [message("m1", { invite: invite({ cancelled: true, calendar: false }) })] });
     show();

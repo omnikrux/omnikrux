@@ -154,11 +154,12 @@ async def calendar_call(hub: HubClient, method: str, path: str, body: dict | Non
         return "down", None
     except HubAnswered as error:
         code = error.detail.get("code") if isinstance(error.detail, dict) else None
-        if code in ("app_not_installed", "no_invite_calendar", "not_found"):
+        if code in ("app_not_installed", "no_invite_calendar", "not_found", "invite_conflict"):
             return {
                 "app_not_installed": "not_installed",
                 "no_invite_calendar": "choose",
                 "not_found": "gone",
+                "invite_conflict": "conflict",
             }[code], None
         return ("down" if code == "app_not_responding" else "failed"), None
     except Exception:  # noqa: BLE001 (the answer to the organizer has gone out; nothing here may fail it)
