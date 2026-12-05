@@ -55,3 +55,18 @@ it("asks for the describe again while the same version is open, so new events sh
     vi.useRealTimers();
   }
 });
+
+it("never shows another pod's describe while the next pod loads", async () => {
+  const previous = describeBody({ labels: { instance: "a" } });
+  const current = describeBody({ labels: { instance: "b" } });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(previous)).mockResolvedValueOnce(Response.json(current)));
+  const client = new QueryClient();
+  const { result, rerender } = renderHook(({ name }) => useDescribe("c1", "payments", name, "1"), {
+    initialProps: { name: "pod-a" },
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await waitFor(() => expect(result.current.data).toEqual(previous));
+  rerender({ name: "pod-b" });
+  expect(result.current.data).toBeUndefined();
+  await waitFor(() => expect(result.current.data).toEqual(current));
+});

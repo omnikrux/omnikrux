@@ -1,6 +1,6 @@
 import { compileColumnFilters, compareKeys, sortKey, type ColumnFilter, type SortSpec } from "./columnFilters";
 import type { Cluster, ClusterState, ColumnSpec, KindInfo, KindsResponse, Provider, ResourceRow, StatusClass } from "../../api/types";
-import type { WatchState } from "../../api/watchState";
+import { hasCurrentSnapshot, type WatchState } from "../../api/watchState";
 import type { MetricsLookup } from "../../api/useMetrics";
 
 export const FILTER_STATUSES = ["all", "failing", "pending", "restartedToday", "warnings"] as const;
@@ -179,6 +179,12 @@ export function statusClass(row: ResourceRow): StatusClass {
   return v !== null && STATUS_CLASSES.includes(v) ? (v as StatusClass) : "done";
 }
 
+/** A printer column carries its own `{key}_class`; the built-in status column uses the row's. */
+export function columnClass(row: ResourceRow, key: string): StatusClass {
+  const own = textColumn(row, `${key}_class`);
+  return own !== null && STATUS_CLASSES.includes(own) ? (own as StatusClass) : statusClass(row);
+}
+
 export function isFailing(row: ResourceRow): boolean {
   return statusClass(row) === "bad";
 }
@@ -312,6 +318,7 @@ export function sortByUsage(ts: Territory[], spec: SortSpec | null, columns: rea
 /* Territories -------------------------------------------------------------------------------- */
 
 type LiveStatus = WatchState["clusters"][string] | undefined;
+const RESYNCING: LiveStatus = { state: "syncing", message: null };
 
 /**
  * A cluster's state for a kind its watch hasn't reported on yet. The cluster list's state sums up
@@ -382,7 +389,9 @@ export function buildTerritories(
   const filterKey = [kind.key, kind.sort, columnKeys, f.status, f.namespace ?? "", f.text.trim().toLowerCase(), JSON.stringify(f.columns), JSON.stringify(f.sort)].join("\u0000");
   const predicate = compileFilters(f, kind, now);
   return clusters.map((cluster) => {
-    const live: LiveStatus = Object.hasOwn(w.clusters, cluster.id) ? w.clusters[cluster.id] : undefined;
+    const reported: LiveStatus = Object.hasOwn(w.clusters, cluster.id) ? w.clusters[cluster.id] : undefined;
+    // "ready" before the new snapshot is complete still holds the old rows: it is a resync.
+    const live: LiveStatus = reported?.state === "ready" && !hasCurrentSnapshot(w, cluster.id) ? RESYNCING : reported;
     const state = live ? live.state : notYetWatched(cluster).state;
     // Rows kept from before an error or a reconnect are not live: never show them as current.
     // ("unknown" only means no status frame yet; any rows present came from a fresh snapshot.)

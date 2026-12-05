@@ -172,7 +172,7 @@ function ClusterPicker({ clusters, scope, onScope, button }: ClusterScopeProps &
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
   const label = scope === null ? "All clusters" : `${scope.length} clusters`;
-  return <div className={s.pick} ref={box} onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); button.current?.focus(); } }}>
+  return <div className={s.pick} ref={box} onBlur={e => { if (open && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }} onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); button.current?.focus(); } }}>
     <button ref={button} type="button" aria-label="Clusters" aria-expanded={open} className={`${s.fchip}${scope !== null ? ` ${s.on}` : ""}`} onClick={() => setOpen(!open)}>{label}<i className={s.caret} aria-hidden="true" /></button>
     {open && <div className={s.menu} role="group" aria-label="Cluster scope">
       <button type="button" className={s.addOption} onClick={() => { onScope(null); setOpen(false); button.current?.focus(); }}>All clusters</button>

@@ -257,3 +257,23 @@ it("bulk delete review shows each item's consequence and diff, and Esc returns f
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(trigger);
 });
+
+it("keeps marks across a resync", () => {
+  const ready = territory(rows(3));
+  const tree = (t: Territory) => (
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ActionsProvider>
+        <div style={{ height: 600 }}>
+          <Table territories={[t]} kind={{ ...PODS, verbs: VERBS }} onRetry={() => {}} />
+        </div>
+      </ActionsProvider>
+    </QueryClientProvider>
+  );
+  const { rerender } = render(tree(ready));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-1" }));
+  expect(bar()).toBeTruthy();
+  rerender(tree({ ...ready, state: "syncing", rows: [] }));
+  rerender(tree(ready));
+  expect((screen.getByRole("checkbox", { name: "Select pod-1" }) as HTMLInputElement).checked).toBe(true);
+  expect(bar()).toBeTruthy();
+});

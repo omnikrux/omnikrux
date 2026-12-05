@@ -182,8 +182,17 @@ describe("filter and kind counts", () => {
     expect(kindCount(ts)).toBeNull();
   });
   it("pod count is zero, not unknown, once a ready cluster has no pods", () => {
-    const w = applyMessage(emptyWatchState(), ready("c1"));
+    const w = applyMessage(applyMessage(emptyWatchState(), { type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [] }), ready("c1"));
     expect(kindCount(buildTerritories([cl], w, all, now))).toBe(0);
+  });
+
+  it("hides rows until the new snapshot is complete", () => {
+    const done = applyMessage(applyMessage(emptyWatchState(), { type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [r("a", "Running", "ok")] }), ready("c1"));
+    expect(buildTerritories([cl], done, all, now)[0].rows).toHaveLength(1);
+    const again = applyMessage(done, { type: "snapshot", cluster_id: "c1", part: 0, last: false, rows: [] });
+    const t = buildTerritories([cl], again, all, now)[0];
+    expect(t.state).toBe("syncing");
+    expect(t.rows).toHaveLength(0);
   });
 });
 

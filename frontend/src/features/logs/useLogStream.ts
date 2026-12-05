@@ -73,6 +73,8 @@ interface PodPoint {
  * Where each pod's lines got to. A stream reopened from `sinceTime()` repeats lines already shown
  * (the API server also rounds the time down to the second); `skipper()` drops exactly those.
  */
+const QUIET_MS = 5 * 60_000;
+
 class ResumePoints {
   private pods = new Map<string, PodPoint>();
 
@@ -88,10 +90,18 @@ class ResumePoints {
     }
   }
 
-  /** The stamp of the pod furthest behind (in pod mode, simply the last line's), or null if none. */
+  /**
+   * The stamp of the pod furthest behind (in pod mode, simply the last line's), or null if none.
+   * A pod quiet for over 5 minutes is not "behind": it would pull everyone's history back with it.
+   */
   sinceTime(): string | null {
+    let newest = -Infinity;
+    for (const p of this.pods.values()) newest = Math.max(newest, Date.parse(p.ts));
     let min: PodPoint | null = null;
-    for (const p of this.pods.values()) if (min === null || compareTs(p.key, min.key) < 0) min = p;
+    for (const p of this.pods.values()) {
+      if (newest - Date.parse(p.ts) > QUIET_MS) continue;
+      if (min === null || compareTs(p.key, min.key) < 0) min = p;
+    }
     return min?.ts ?? null;
   }
 

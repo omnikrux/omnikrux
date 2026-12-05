@@ -290,4 +290,16 @@ describe("useLogStream", () => {
     act(() => void vi.advanceTimersByTime(1000));
     expect(FakeWebSocket.last.params.get("since_time")).toBe("2026-11-07T14:00:05Z");
   });
+  it("sinceTime ignores a pod that stopped long ago", () => {
+    open({ cluster: "c1", namespace: "shop", selector: "app=web", container: null, previous: false, follow: true });
+    act(() => {
+      FakeWebSocket.last.emit({
+        type: "lines",
+        lines: [line("2026-11-07T10:00:00Z", "old", "web-1"), line("2026-11-07T14:00:09Z", "new", "web-2")],
+      });
+      FakeWebSocket.last.drop(1006);
+    });
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(FakeWebSocket.last.params.get("since_time")).toBe("2026-11-07T14:00:09Z");
+  });
 });
