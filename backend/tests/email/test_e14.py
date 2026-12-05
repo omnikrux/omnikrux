@@ -261,6 +261,6 @@ async def test_a_partly_failed_move_says_what_moved(imap, monkeypatch):
 
     monkeypatch.setattr(ImapProvider, "_enter", refuses_sent)
     ids = [f"INBOX|{inbox_uid}", f"Sent|{sent_uid}"]
-    with pytest.raises(ProviderError):
+    with pytest.raises(ProviderError) as error:
         await imap.provider.move(ids, found["Archive"] if "Archive" in found else found["Drafts"])
-    assert imap.provider.moved_so_far == [f"INBOX|{inbox_uid}"]
+    assert error.value.moved == [f"INBOX|{inbox_uid}"]

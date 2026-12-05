@@ -500,8 +500,15 @@ class ImapProvider:
             await conn.run("EXPUNGE")
 
     async def move(self, ids: list[str], to: Folder) -> list[str]:
+        done: list[str] = []
+        try:
+            return await self._move(ids, to, done)
+        except Exception as error:
+            error.moved = done  # type: ignore[attr-defined]  # what moved before it failed
+            raise
+
+    async def _move(self, ids: list[str], to: Folder, done: list[str]) -> list[str]:
         new: dict[tuple[str, int], int] = {}
-        self.moved_so_far: list[str] = []  # what a failed move already moved, for the cache
         async with self._locked() as conn:
             if "MOVE" not in conn.caps and "UIDPLUS" not in conn.caps:
                 raise ProviderError("rejected", "This server cannot move messages safely.")
@@ -521,7 +528,7 @@ class ImapProvider:
                             "UID", "STORE", uid_set(uids), "+FLAGS.SILENT", "(\\Deleted)"
                         )
                         await self._expunge(conn, uids)
-                    self.moved_so_far += [f"{folder}|{u}" for u in uids]
+                    done += [f"{folder}|{u}" for u in uids]
                     found = re.search(r"COPYUID \d+ ([\d:,]+) ([\d:,]+)", text)
                     if found:
                         new.update(

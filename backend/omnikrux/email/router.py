@@ -515,7 +515,8 @@ async def thread(
             continue
         # the answer follows the invitation, not the mail: a move gives the mail a new id
         row = saved.get(message["message_id"]) or next(
-            (v for v in saved.values() if v.uid == invite["uid"]), None
+            (v for v in saved.values() if v.uid == invite["uid"] and v.start == invite["start"]),
+            None,
         )
         if row is not None and not invite["cancelled"]:
             invite["answer"] = row.answer  # what the user answered here beats the mail's own
@@ -636,8 +637,8 @@ async def actions(body: ActionIn, request: Request) -> dict:
         else:
             try:
                 await provider.move(ids, Folder(target.folder_id, target.name, target.role, None))
-            except BaseException:
-                partial.extend(getattr(provider, "moved_so_far", []))  # moved before it failed
+            except Exception as error:
+                partial.extend(getattr(error, "moved", []))  # moved before it failed
                 raise
 
     try:
@@ -1230,6 +1231,7 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
             delete(InviteAnswerRow).where(
                 InviteAnswerRow.account_id == account_id,
                 InviteAnswerRow.uid == invite["uid"],
+                InviteAnswerRow.start == invite["start"],
                 InviteAnswerRow.message_id != message_id,
             )
         )
@@ -1238,6 +1240,7 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
                 account_id=account_id,
                 message_id=message_id,
                 uid=invite["uid"],
+                start=invite["start"],
                 answer=invites.DONE[body.answer],
                 in_calendar=in_calendar,
             )
