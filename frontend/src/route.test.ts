@@ -57,6 +57,17 @@ describe("dashboard address", () => {
     expect(parseHash(dashboardHash({ id: "d1", refresh: null }))).toEqual({ app: "monitoring", dashboard: { id: "d1", refresh: null } });
     expect(parseHash("#/monitoring/dashboard/d1?from=2026-01-01T00:00:00Z&to=now")).toEqual({ app: "monitoring", dashboard: { id: "d1", time: { from: "2026-01-01T00:00:00Z", to: "now" } } });
   });
+  it("leaves out a reversed or empty range", () => {
+    const bare = { app: "monitoring", dashboard: { id: "d1" } };
+    expect(parseHash("#/monitoring/dashboard/d1?from=now&to=now-6h")).toEqual(bare);
+    expect(parseHash("#/monitoring/dashboard/d1?from=now&to=now")).toEqual(bare);
+    expect(parseHash("#/monitoring/dashboard/d1?from=2026-01-02T00:00:00Z&to=2026-01-01T00:00:00Z")).toEqual(bare);
+  });
+  it("skips a variable named __proto__", () => {
+    const got = parseHash("#/monitoring/dashboard/d1?var-__proto__=a&var-x=1");
+    expect(got).toEqual({ app: "monitoring", dashboard: { id: "d1", vars: { x: ["1"] } } });
+    expect(Object.getPrototypeOf((got as { dashboard: { vars: object } }).dashboard.vars)).toBe(Object.prototype);
+  });
   it("leaves out what does not read, keeping the rest", () => {
     expect(parseHash("#/monitoring/dashboard/d1?from=garbage&to=now&refresh=2s&var-a=1")).toEqual({ app: "monitoring", dashboard: { id: "d1", vars: { a: ["1"] } } });
     expect(parseHash("#/monitoring/dashboard/d1?from=now-6h")).toEqual({ app: "monitoring", dashboard: { id: "d1" } });

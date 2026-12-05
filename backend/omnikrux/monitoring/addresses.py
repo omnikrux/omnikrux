@@ -2,22 +2,16 @@
 Everything else stays allowed, because tools on a private network are the normal case."""
 
 import asyncio
-import ipaddress
 import socket
+import time
 from urllib.parse import urlsplit
 
+from omnikrux.blocked_hosts import is_blocked_ip
+
 BLOCKED = "That address is a cloud metadata or link-local address. Use the tool's normal address."
-_METADATA = ipaddress.ip_address("fd00:ec2::254")
-
-
-def _blocked_ip(text: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(text.split("%", 1)[0])
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_link_local or ip == _METADATA
+LOOKUP_SECONDS = 5
+_TTL = 30
+_cache: dict[str, tuple[float, bool]] = {}  # host -> (when it was looked up, resolves blocked)
 
 
 def bare_host_url(host: str) -> str:
@@ -33,7 +27,7 @@ def host_of(url: str) -> str:
 def literal_blocked(url: str) -> bool:
     """True when the URL's host is a blocked IP, or a well known metadata name (no lookup)."""
     host = host_of(url)
-    return _blocked_ip(host) or host in ("metadata.google.internal", "metadata")
+    return is_blocked_ip(host) or host in ("metadata.google.internal", "metadata")
 
 
 async def resolves_blocked(url: str) -> bool:
@@ -42,12 +36,22 @@ async def resolves_blocked(url: str) -> bool:
     if literal_blocked(url):
         return True
     host = host_of(url)
-    if not host or _blocked_ip(host):
+    if not host or is_blocked_ip(host):
         return False
+    seen = _cache.get(host)
+    if seen and time.monotonic() - seen[0] < _TTL:
+        return seen[1]
     try:
-        found = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except OSError:
+        found = await asyncio.wait_for(
+            asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM),
+            LOOKUP_SECONDS,
+        )
+    except (OSError, TimeoutError):
         return False
     # shortcut: the connection looks the name up again, so a rebinding DNS can still switch
     # the answer between this check and the connect; pin the address when that matters.
-    return any(_blocked_ip(str(item[4][0])) for item in found)
+    blocked = any(is_blocked_ip(str(item[4][0])) for item in found)
+    if len(_cache) > 512:
+        _cache.clear()
+    _cache[host] = (time.monotonic(), blocked)
+    return blocked

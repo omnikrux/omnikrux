@@ -640,3 +640,16 @@ async def test_an_automatic_name_that_loses_a_race_is_picked_again(monitoring_ap
     second = await http.post("/api/monitoring/sources", json=body)
     assert second.status_code == 201, second.text
     assert second.json()["name"] != first.json()["name"]
+
+
+async def test_a_typed_new_address_without_its_secret_is_refused(monitoring_app, fake_prometheus):
+    http, _ = monitoring_app
+    created = (await http.post(BASE, json=bearer_body(fake_prometheus.url))).json()
+    other = fake_prometheus.url.replace("127.0.0.1", "localhost")
+    for call in (http.patch, http.post):
+        route = f"{BASE}/{created['id']}" + ("" if call == http.patch else "/test")
+        refused = await call(route, json={"url": other})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == AUTH_NEEDS["bearer"]
+    # Nothing was sent anywhere with the saved token, and nothing changed.
+    assert (await http.get(BASE)).json()[0]["url"] == fake_prometheus.url

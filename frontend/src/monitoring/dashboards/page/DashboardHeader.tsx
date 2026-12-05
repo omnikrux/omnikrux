@@ -117,6 +117,20 @@ function TitleInput({ field, problemId }: { field: TitleField; problemId: string
   );
 }
 
+const COPY_HINT = "Couldn't copy. Copy the address from the address bar instead.";
+
+/** The old way, for a page without the clipboard API (plain http on a LAN): a hidden field, selected and copied. */
+function copyByCommand(text: string): boolean {
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.setAttribute("readonly", "");
+  field.style.position = "fixed";
+  field.style.opacity = "0";
+  document.body.appendChild(field);
+  field.select();
+  try { return document.execCommand("copy"); } catch { return false; } finally { field.remove(); }
+}
+
 /** Copies the address of the dashboard as it is now (range, refresh and variables included); the clipboard only, never a download. */
 function CopyLink() {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
@@ -125,18 +139,24 @@ function CopyLink() {
   const say = (next: "copied" | "failed") => {
     setState(next);
     if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setState("idle"), 1500);
+    timer.current = setTimeout(() => setState("idle"), next === "failed" ? 6000 : 1500);
   };
   const copy = () => {
     const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
-    if (!clipboard) return say("failed");
-    clipboard.writeText(location.href).then(() => say("copied"), () => say("failed"));
+    if (!clipboard) return say(copyByCommand(location.href) ? "copied" : "failed");
+    clipboard.writeText(location.href).then(() => say("copied"), () => say(copyByCommand(location.href) ? "copied" : "failed"));
   };
   return (
-    <button type="button" className={`${s.edit} ${s.copyLink}`} onClick={copy}
-      title={state === "failed" ? "The browser didn't allow the clipboard. Copy the address from the address bar instead." : "Copy a link to this dashboard with its time range, refresh and variables"}>
-      <span aria-live="polite">{state === "copied" ? "Link copied" : state === "failed" ? "Couldn't copy" : "Copy link"}</span>
-    </button>
+    <>
+      <button type="button" className={`${s.edit} ${s.copyLink}`} onClick={copy}
+        title="Copy a link to this dashboard with its time range, refresh and variables">
+        Copy link
+      </button>
+      {/* Beside the button, not inside its name, so a screen reader announces the result. */}
+      <span role="status" className={s.copyNote} data-tone={state === "failed" ? "warn" : undefined}>
+        {state === "copied" ? "Link copied" : state === "failed" ? COPY_HINT : ""}
+      </span>
+    </>
   );
 }
 

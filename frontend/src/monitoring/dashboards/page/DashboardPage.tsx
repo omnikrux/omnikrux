@@ -295,8 +295,8 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   useEffect(() => {
     if (unknown.length > 0) nav.navigate((v) => v.page === "dashboard" && v.id === view.id && v.vars
       ? { ...v, vars: Object.fromEntries(Object.entries(v.vars).filter(([n]) => known.has(n))) } : v, "replace");
-    // `unknown` is the only trigger: it is recomputed from the view and spec each render.
-  }, [unknown.join(",")]);
+    // `unknown` is the only trigger (as JSON: a comma in a name can not merge two sets); the closure is the render that changed it.
+  }, [JSON.stringify(unknown)]);
   const selectTab = useCallback((t: DashboardTab) => {
     setRailFocus(null); // a pending ask for the column's cards must not outlive the tab it was made on
     replace({ tab: t });
@@ -971,7 +971,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       {reread && <RereadNotice failed={reread} buttonRef={rereadRetry} />}
       {ctx.sourcesDown && <SourcesDownBanner problem={ctx.sourcesDown.problem} onRetry={ctx.refreshNow} buttonRef={downRetry} />}
       {readyNoteShown && newer && (
-        <ReadyUpdateNote title={newer.title} applied={updateApplied} refused={updateRefused}
+        <ReadyUpdateNote title={newer.title} blocked={newer.blocked} applied={updateApplied} refused={updateRefused}
           onUpdate={updateToNewer} onLater={notNow} noteRef={readyNote} />
       )}
       {editing && !editor.draftsWork && <DraftsOffNotice />}

@@ -972,7 +972,9 @@ async def _steps(
             )
 
     # The Secret the metrics chart's setup job made, once Helm removed the release.
-    if any(spec.release == METRICS_RELEASE for spec in _removed_specs(plan_state)):
+    # Also on a retry after the release is gone (it is then in no `remove`): not when the user
+    # took the release over (`keep`).
+    if "metrics" in plan_state["components"] and METRICS_RELEASE not in plan_state.get("keep", ()):
         await remove_admission_secret(connections, cluster, cloud, namespace)
 
     # 2. OmniKrux's contact-point settings in its Alertmanager: always (only objects with its

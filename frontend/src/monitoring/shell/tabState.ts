@@ -156,6 +156,10 @@ export function monitoringLeaveHeld(action: MonitoringTabAction): boolean {
 export function monitoringTabsReducer(tabs: AppTabs<MonitoringView>, action: PreparedMonitoringTabAction): AppTabs<MonitoringView> {
   const activeIndex = tabs.tabs.findIndex((t) => t.id === tabs.active);
   if (action.type === "newTab") {
+    // The same dashboard view asked for twice running (StrictMode runs the link effect twice) makes one tab.
+    // shortcut: only the active tab is checked, so Ctrl+click on a dashboard open elsewhere still opens a second tab.
+    const now = tabs.tabs[activeIndex]?.view;
+    if (action.view?.page === "dashboard" && now?.page === "dashboard" && JSON.stringify(now) === JSON.stringify(action.view)) return tabs;
     const tab = newTab(action.id, action.view);
     const list = [...tabs.tabs];
     list.splice(activeIndex + 1, 0, tab);

@@ -3,7 +3,7 @@
 // (`usePanelData`). The browser never talks to a tool: every request goes through
 // `POST /query/batch` with its project, so the project's filter always applies.
 
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { GroupOut, ProjectOut, QueryRequest, QueryErrorCode } from "../api/types";
 import { DashboardRequestError, runBatch, type BatchItemOut } from "./api";
@@ -391,7 +391,8 @@ export function usePanelData(
   else if (merged) shown = { data: merged, updatedAt: query.dataUpdatedAt, failedAt: null, owner, asked };
   // This key hasn't answered yet: keep what was shown for the same panel.
   else shown = last.current?.owner === owner ? last.current : null;
-  if (shown !== last.current && (idle || failed || merged)) last.current = shown;
+  // After commit, so a discarded render never becomes the retained answer.
+  useEffect(() => { if (shown !== last.current && (idle || failed || merged)) last.current = shown; });
 
   return {
     data: shown?.data ?? null,

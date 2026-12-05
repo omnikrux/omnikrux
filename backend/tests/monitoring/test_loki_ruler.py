@@ -327,6 +327,11 @@ async def test_loki_errors_never_carry_the_sources_secret(
     assert all("tok-SECRET-11" not in text for text in texts)
 
 
+def ruler_calls(fake) -> int:
+    """The calls that reached the ruler (a save also asks Loki to parse the query)."""
+    return len([r for r in fake.requests if "/query" not in r.path])
+
+
 async def test_no_audit_no_loki_change(
     monitoring_app, linked_project_with_loki, fake_loki, monkeypatch
 ):
@@ -343,7 +348,7 @@ async def test_no_audit_no_loki_change(
         return await real(entry)
 
     monkeypatch.setattr(services.audit, "begin_app", unavailable)
-    sent = len(fake_loki.requests)
+    sent = ruler_calls(fake_loki)
     saved = await http.put(
         f"{RULES}/{rule['id']}", json=loki_body(shop.project_id, base_version=1, severity="info")
     )
@@ -353,13 +358,13 @@ async def test_no_audit_no_loki_change(
     assert (change["kind"], change["message"]) == ("failed", words)
     shown = await target_of(http, rule["id"])
     assert (shown["tool_state"], shown["tool_message"]) == ("failed", words)
-    assert len(fake_loki.requests) == sent  # nothing reached the ruler
+    assert ruler_calls(fake_loki) == sent  # nothing reached the ruler
 
     review = (await http.get(f"{RULES}/{rule['id']}/delete-review")).json()
     gone = await http.delete(f"{RULES}/{rule['id']}", params={"token": review["token"]})
     assert gone.status_code == 200, gone.text
     assert gone.json()["changes"][0]["kind"] == "failed"
-    assert len(fake_loki.requests) == sent
+    assert ruler_calls(fake_loki) == sent
     assert stored_group(fake_loki, target["id"]) is not None
 
 

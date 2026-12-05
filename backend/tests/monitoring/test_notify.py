@@ -85,7 +85,7 @@ async def test_silence_mutes_then_end_releases_the_notification(engine_env):
     assert not instance.silenced and instance.last_notified_at == T0 + 11 * MIN
 
 
-async def test_a_silenced_resolve_is_not_sent(engine_env):
+async def test_resolve_of_a_told_instance_is_sent_while_silenced(engine_env):
     env = engine_env
     env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
     await env.add_rule(for_seconds=0)
@@ -95,7 +95,20 @@ async def test_a_silenced_resolve_is_not_sent(engine_env):
     )
     del env.prom.results[SENT]
     await env.tick(T0 + MIN)
-    assert statuses(env) == ["firing"]
+    assert statuses(env) == ["firing", "resolved"]  # its incident was opened: it must close
+
+
+async def test_a_silenced_resolve_of_an_untold_instance_is_not_sent(engine_env):
+    env = engine_env
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    await env.services.silences.create(
+        (Matcher("route", "=~", "/a|/b"),), T0 - MIN, T0 + HOUR, "Known", "local"
+    )
+    await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    del env.prom.results[SENT]
+    await env.tick(T0 + MIN)
+    assert statuses(env) == []
 
 
 async def test_a_slow_contact_point_does_not_delay_checks(engine_env):
@@ -342,7 +355,7 @@ async def test_silence_ends_while_it_still_fires(engine_env):
     )
     await env.tick(T0 + MIN)
     a, b = sorted(await env.instances(rule), key=lambda i: i.labels["route"])
-    assert a.silenced and a.last_notified_at is None  # to be told again when the silence ends
+    assert a.silenced and a.last_notified_at == T0  # told before: its resolve still goes out
     assert not b.silenced and b.last_notified_at == T0
     env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))  # /b resolves under the silence
     await env.tick(T0 + 2 * MIN)

@@ -878,10 +878,6 @@ function SetupFlow({ view, tabId, nav, openInNewTab, onOpenSettings }: Monitorin
       }
       return;
     }
-    made.current = true;
-    // Made: nothing is left to lose when the tab closes.
-    markAlertForm(tabId, "setup", null);
-    removeSetupDraft(tabId);
     let result: ImportResultOut | null = null;
     let importError: string | null = null;
     const body = willImport ? importCommitBody(willImport, project.id) : null;
@@ -899,9 +895,12 @@ function SetupFlow({ view, tabId, nav, openInNewTab, onOpenSettings }: Monitorin
     if (importError !== null && !installing) {
       busyRef.current = false;
       setBusy(null);
+      // Kept until the retry works: a reload here must not lose the Grafana choice.
+      // shortcut: the restored draft still names the made project, so Create would say the name is taken.
       setCreated({ project, message: importError, retrying: false });
       return;
     }
+    settled();
     if (importError !== null) noteImportFailed(project.id, importError);
     const changes = result?.alert_changes ?? [];
     // Nothing to review over it: the new project's page opens with the keyboard on its name.
@@ -917,6 +916,13 @@ function SetupFlow({ view, tabId, nav, openInNewTab, onOpenSettings }: Monitorin
     } else if (changes.length > 0) {
       whenProjectHeading((h) => enqueue(changes, { focus: h }));
     }
+  }
+
+  /** The project is made and its import is over (done, or left to the install's notice): nothing is left to lose when the tab closes. */
+  function settled() {
+    made.current = true;
+    markAlertForm(tabId, "setup", null);
+    removeSetupDraft(tabId);
   }
 
   /** The import again, into the project made already; a `changed` answer checks what converts first. */
@@ -945,6 +951,7 @@ function SetupFlow({ view, tabId, nav, openInNewTab, onOpenSettings }: Monitorin
       }
       return;
     }
+    settled();
     await invalidateMonitoring(client);
     nav.navigate({ page: "project", id: project.id }, "replace");
     const changes = out.alert_changes;

@@ -3,6 +3,7 @@ are added by the next step), with everything not copied listed. Never raises; th
 returns always passes the dashboard validator."""
 
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 from omnikrux.monitoring.dashboards.schema import (
@@ -16,7 +17,13 @@ from omnikrux.monitoring.dashboards.schema import (
 )
 from omnikrux.monitoring.transfer.grafana.alerts import PanelInfo, legacy_draft, unified_drafts
 from omnikrux.monitoring.transfer.grafana.datasources import GrafanaContext
-from omnikrux.monitoring.transfer.grafana.layout import compact, grid_pos, place, rows_layout
+from omnikrux.monitoring.transfer.grafana.layout import (
+    MAX_Y,
+    compact,
+    grid_pos,
+    place,
+    rows_layout,
+)
 from omnikrux.monitoring.transfer.grafana.panels import (
     PanelResult,
     PanelState,
@@ -50,32 +57,58 @@ def _is_int(value: object) -> bool:
 _END = object()
 
 
-def _flatten(panels: list) -> tuple[list[tuple[dict, dict]], bool, bool]:
+def _flatten(
+    panels: list, notes: list[tuple[str, str]]
+) -> tuple[list[tuple[dict, dict]], bool, bool]:
     """Grafana's gridPos panels in order: row panels dropped, a collapsed row's own panels put
-    where the row was. Also whether any row was seen, and whether a row nested deeper than
-    `MAX_ROW_DEPTH` had panels that were left out."""
+    where the row was as one block (the panels after the row move down by its height). Also
+    whether any row was seen, and whether a row nested deeper than `MAX_ROW_DEPTH` had panels
+    that were left out. `notes` takes what the layout invents or loses."""
     out: list[tuple[dict, dict]] = []
     saw_row = False
     too_deep = False
-    stack = [(iter(panels), 0)]
+    unplaced = 0  # panels without a gridPos, put two to a line
+    shift = 0  # rows the blocks of collapsed rows before this point took
+    stack: list[tuple[Iterator, int, int]] = [(iter(panels), 0, 0)]
     while stack:
-        it, depth = stack[-1]
+        it, depth, start = stack[-1]
         p = next(it, _END)
         if p is _END:
             stack.pop()
+            block = out[start:] if depth else []
+            if block:  # a collapsed row's block: what follows starts below it
+                shift += max(l["y"] + l["h"] for _, l in block) - min(l["y"] for _, l in block)
             continue
         if not isinstance(p, dict):
             continue
         if p.get("type") == "row":
             saw_row = True
+            repeat = p.get("repeat")
+            if isinstance(repeat, str) and repeat:
+                title = clean_text(p.get("title")) or "untitled"
+                notes.append(
+                    (
+                        f'Row "{title}" repeated by ${clean_text(repeat)}',
+                        "It is shown once; OmniKrux doesn't copy a row for each value.",
+                    )
+                )
             inner = p.get("panels")
             if isinstance(inner, list) and inner:
                 if depth < MAX_ROW_DEPTH:
-                    stack.append((iter(inner), depth + 1))
+                    stack.append((iter(inner), depth + 1, len(out)))
                 else:
                     too_deep = True
             continue
-        out.append((p, grid_pos(p.get("gridPos"))))
+        if isinstance(p.get("gridPos"), dict):
+            lay = grid_pos(p["gridPos"])
+        else:
+            lay = {"x": 12 * (unplaced % 2), "y": 8 * (unplaced // 2), "w": 12, "h": 8}
+            unplaced += 1
+        out.append((p, {**lay, "y": min(MAX_Y, lay["y"] + shift)}))
+    if unplaced:
+        notes.append(
+            ("Layout", "The file has no panel positions, so the panels were put two to a line.")
+        )
     return out, saw_row, too_deep
 
 
@@ -203,7 +236,7 @@ def _convert(value: object, ctx: GrafanaContext, key: str) -> ConvertedDashboard
     panels = d.get("panels")
     saw_row = too_deep = False
     if isinstance(panels, list) and panels:
-        flat, saw_row, too_deep = _flatten(panels)
+        flat, saw_row, too_deep = _flatten(panels, dash_items)
     else:
         rows = d.get("rows") if isinstance(d.get("rows"), list) else []
         flat = rows_layout(rows)

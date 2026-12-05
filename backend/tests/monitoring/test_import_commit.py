@@ -1143,3 +1143,46 @@ async def test_a_failed_alert_sync_is_a_warning_on_the_result(monitoring_app, li
     app.state.monitoring.alert_sync.reconcile_dashboard = broken
     result = await committed(http, text, chosen(p), target=to)
     assert result["dashboards"] and "API latency" in result["warnings"][0]
+
+
+async def test_a_null_source_stays_null_through_export_and_import(monitoring_app, linked_project):
+    """M17 R15 (RV-12): the default source goes into the file as null and comes out of an
+    import into a project with one Prometheus as null; a file from before (a named `src-N`)
+    still imports."""
+    http, _ = monitoring_app
+    shop = linked_project
+    to = target("project", shop.project_id)
+    plain = await create(http, "project", shop.project_id, board("Plain", None))
+    named = await create(http, "project", shop.project_id, board("Named", shop.source_id))
+
+    async def reimported(dashboard_id: str) -> tuple[dict, dict]:
+        out = await http.post(f"{API}/export", json={"kind": "dashboard", "id": dashboard_id})
+        file = out.json()["export"]
+        text = text_input(json.dumps(file), "round.omnikrux.json")
+        p = await preview(http, text, to)
+        [made] = (await committed(http, text, chosen(p), target=to))["dashboards"]
+        spec = (await http.get(f"{DASHBOARDS}/{made['id']}")).json()["spec"]
+        return file["dashboards"][0]["dashboard"], spec
+
+    in_file, after = await reimported(plain["id"])
+    assert [s["id"] for s in sources_of(in_file)] == [None]  # null in the file
+    assert [s["id"] for s in sources_of(after)] == [None]  # null after the import
+
+    in_file, after = await reimported(named["id"])
+    assert [s["id"] for s in sources_of(in_file)] == ["src-1"]  # an older file's shape
+    assert [s["id"] for s in sources_of(after)] in ([None], [shop.source_id])
+
+
+async def test_title_clash_ignores_case_and_spaces(monitoring_app, linked_project):
+    http, _ = monitoring_app
+    shop = linked_project
+    to = target("project", shop.project_id)
+    await create(http, "project", shop.project_id, board("Cluster Overview", None))
+    text = text_input(json.dumps(board("  cluster overview ", None)), None, "paste")
+    p = await preview(http, text, to)
+    [d] = p["dashboards"]
+    assert d["suggested_title"] == "cluster overview (2)" and d["title_taken"] is True
+    [made] = (await committed(http, text, chosen(p), target=to))["dashboards"]
+    assert made["title"] == "cluster overview (2)"
+    again = await commit(http, text, [{**chosen(p)[0], "title": " CLUSTER overview"}], target=to)
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "name_taken"

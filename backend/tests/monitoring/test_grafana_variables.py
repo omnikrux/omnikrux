@@ -359,3 +359,13 @@ def test_an_all_variable_imports_as_all():
     assert default(current={"text": "api", "value": "api"}) == ["api"]
     assert default(includeAll=False) == []
     assert default(includeAll=False, current={"text": "All", "value": "$__all"}) == []
+
+
+def test_a_huge_label_values_query_is_refused_fast():
+    import time
+
+    began = time.perf_counter()
+    c = convert_dashboard([qvar("v", query="label_values(" + " " * 100_000 + "x")])
+    assert time.perf_counter() - began < 1
+    assert c.doc["variables"] == []
+    assert c.skipped  # reported as not converted

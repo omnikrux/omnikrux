@@ -726,7 +726,8 @@ async def test_polled_routes_read_instances_in_one_statement(
         )
     many = {path: await statements(path) for path in (RULES, f"{ALERTS}/overview")}
     assert many == few  # the reads of instances do not grow with the rules and targets
-    assert max(many.values()) <= 1
+    # Two: one grouped count for the totals, one capped read of the rows shown. Constant in n.
+    assert max(many.values()) <= 2
 
 
 async def test_capabilities_are_read_together_and_a_failure_is_kept_briefly(

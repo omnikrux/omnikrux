@@ -2,14 +2,14 @@
 // carries its token, which never becomes a query key), run again whenever `loadKey` changes. One
 // checkbox at a time takes Tab; ↑/↓ move between them, Home/End jump, Space toggles. At most
 // MAX_PICK dashboards can be picked for one import (F15).
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { failure } from "../../api/http";
 import type { GrafanaDashboardOut, GrafanaDashboardsOut } from "./api";
 import { MAX_PICK, NO_MATCH, PICK_LIMIT } from "./grafanaLabels";
 import s from "./GrafanaDashboardList.module.css";
 
 export interface GrafanaDashboardListProps {
-  load: () => Promise<GrafanaDashboardsOut>;
+  load: (signal: AbortSignal) => Promise<GrafanaDashboardsOut>;
   loadKey: string;
   selected: ReadonlySet<string>;
   onChange(next: Set<string>): void;
@@ -22,6 +22,24 @@ export interface GrafanaDashboardListProps {
 type Loaded = { state: "loading" } | { state: "failed"; message: string } | { state: "ready"; data: GrafanaDashboardsOut };
 
 const SHOW_FILTER_ABOVE = 10;
+
+interface RowProps {
+  idBase: string; d: GrafanaDashboardOut; on: boolean; full: boolean; tabStop: boolean;
+  register(uid: string, el: HTMLInputElement | null): void; onFocus(uid: string): void; toggle(uid: string): void;
+}
+/** One checkbox: memoised, so a click or a filter keystroke re-renders only the rows whose props changed. */
+const Row = memo(function Row({ idBase, d, on, full, tabStop, register, onFocus, toggle }: RowProps) {
+  const base = `${idBase}-${d.uid}`;
+  return (
+    <label className={s.item} data-checked={on || undefined}>
+      <input ref={(el) => register(d.uid, el)} type="checkbox" checked={on} tabIndex={tabStop ? 0 : -1} aria-disabled={full || undefined}
+        aria-labelledby={`${base}-t`} aria-describedby={d.folder ? `${base}-f` : undefined}
+        onFocus={() => onFocus(d.uid)} onChange={() => toggle(d.uid)} />
+      <span id={`${base}-t`} className={s.title}>{d.title}</span>
+      {d.folder && <span id={`${base}-f`} className={s.folder}>{d.folder}</span>}
+    </label>
+  );
+});
 
 export function GrafanaDashboardList({ load, loadKey, selected, onChange, name, defaultAll = false }: GrafanaDashboardListProps) {
   const ids = useId();
@@ -43,10 +61,11 @@ export function GrafanaDashboardList({ load, loadKey, selected, onChange, name, 
 
   useEffect(() => {
     let current = true;
+    const aborter = new AbortController();
     const active = document.activeElement;
     if (active && active !== document.body && root.current?.contains(active)) keep.current = true;
     setLoaded({ state: "loading" });
-    latest.current.load().then(
+    latest.current.load(aborter.signal).then(
       (data) => {
         if (!current) return;
         setLoaded({ state: "ready", data });
@@ -63,7 +82,8 @@ export function GrafanaDashboardList({ load, loadKey, selected, onChange, name, 
         if (current) setLoaded({ state: "failed", message: failure(err, "try again") });
       },
     );
-    return () => { current = false; };
+    // A replaced or unmounted list stops its request too, not only ignores the answer.
+    return () => { current = false; aborter.abort(); };
   }, [loadKey, attempt]);
 
   // A load the keyboard was in keeps it: on the loading note, then the first checkbox shown (or,
@@ -89,13 +109,22 @@ export function GrafanaDashboardList({ load, loadKey, selected, onChange, name, 
   // The checkbox that takes Tab: the last one moved to, else the first shown.
   const tabStop = active !== null && visible.some((d) => d.uid === active) ? active : (visible[0]?.uid ?? null);
 
+  // Reads the picks from a ref so the callback stays the same and a click re-renders the changed row only.
+  const picks = useRef({ selected, onChange });
+  picks.current = { selected, onChange };
   const toggle = useCallback((uid: string) => {
-    const next = new Set(selected);
+    const { selected: now, onChange: tell } = picks.current;
+    const next = new Set(now);
     if (next.has(uid)) next.delete(uid);
     else if (next.size < MAX_PICK) next.add(uid);
     else return;
-    onChange(next);
-  }, [selected, onChange]);
+    tell(next);
+  }, []);
+  const setActiveBox = useCallback((uid: string) => setActive(uid), []);
+  const register = useCallback((uid: string, el: HTMLInputElement | null) => {
+    if (el) boxes.current.set(uid, el);
+    else boxes.current.delete(uid);
+  }, []);
 
   const selectAll = () => {
     const next = new Set(selected);
@@ -160,18 +189,8 @@ export function GrafanaDashboardList({ load, loadKey, selected, onChange, name, 
         <div className={s.list} role="group" aria-label={`Dashboards in ${name}`} onKeyDown={onKey} hidden={visible.length === 0}>
           {visible.map((d: GrafanaDashboardOut) => {
             const on = selected.has(d.uid);
-            const full = !on && selected.size >= MAX_PICK;
-            const base = `${ids}-${d.uid}`;
-            return (
-              <label key={d.uid} className={s.item} data-checked={on || undefined}>
-                <input ref={(el) => { if (el) boxes.current.set(d.uid, el); else boxes.current.delete(d.uid); }}
-                  type="checkbox" checked={on} tabIndex={d.uid === tabStop ? 0 : -1} aria-disabled={full || undefined}
-                  aria-labelledby={`${base}-t`} aria-describedby={d.folder ? `${base}-f` : undefined}
-                  onFocus={() => setActive(d.uid)} onChange={() => toggle(d.uid)} />
-                <span id={`${base}-t`} className={s.title}>{d.title}</span>
-                {d.folder && <span id={`${base}-f`} className={s.folder}>{d.folder}</span>}
-              </label>
-            );
+            return <Row key={d.uid} idBase={ids} d={d} on={on} full={!on && selected.size >= MAX_PICK} tabStop={d.uid === tabStop}
+              register={register} onFocus={setActiveBox} toggle={toggle} />;
           })}
         </div>
         <p className={s.count} aria-live="polite">{selected.size} selected</p>

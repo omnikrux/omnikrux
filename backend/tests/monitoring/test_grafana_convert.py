@@ -613,3 +613,66 @@ def test_a_huge_dashboard_is_cut_before_it_is_converted():
     assert time.monotonic() - t < 5
     assert len(got.doc["panels"]) == 100
     assert any(s.what == "Panels after the 100th" for s in got.skipped)
+
+
+def test_dropped_settings_are_reported():
+    panels = [
+        stat_panel(1, fieldConfig={"defaults": {"mappings": [{"type": "value"}]}}),
+        {
+            **stat_panel(2, type="timeseries"),
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "stacking": {"mode": "percent"},
+                        "scaleDistribution": {"type": "log"},
+                    }
+                }
+            },
+        },
+        stat_panel(3, targets=[{"refId": "A", "expr": "up", "instant": True}]),
+        stat_panel(4, yaxes=[{"format": "short", "logBase": 10, "min": 0}]),
+    ]
+    c = convert_grafana({"title": "T", "panels": panels}, GrafanaContext(), key="d-1")
+    whats = [s.what for s in c.skipped]
+    for wanted in ("Value mappings", "Percent stacking", "Log scale", "Axis minimum and maximum"):
+        assert wanted in whats
+    assert "Query A" in whats
+    assert whats.count("Log scale") == 2  # panel 2 (scale type) and panel 4 (logBase)
+
+
+def test_collapsed_row_keeps_block_order():
+    row = {
+        "type": "row",
+        "title": "R",
+        "collapsed": True,
+        "gridPos": {"x": 0, "y": 1, "w": 24, "h": 1},
+        "panels": [
+            stat_panel(3, gridPos={"x": 0, "y": 2, "w": 12, "h": 4}),
+            stat_panel(4, gridPos={"x": 12, "y": 2, "w": 12, "h": 4}),
+        ],
+    }
+    panels = [
+        stat_panel(1, gridPos={"x": 0, "y": 0, "w": 24, "h": 1}),
+        row,
+        stat_panel(2, gridPos={"x": 0, "y": 2, "w": 12, "h": 4}),
+    ]
+    c = convert_grafana({"title": "T", "panels": panels}, GrafanaContext(), key="d-1")
+    assert [p["title"] for p in c.doc["panels"]] == ["S1", "S3", "S4", "S2"]
+
+
+def test_row_repeat_is_reported():
+    row = {"type": "row", "title": "Per ns", "repeat": "namespace", "panels": []}
+    c = convert_grafana({"title": "T", "panels": [row, stat_panel(1)]}, GrafanaContext(), key="d-1")
+    assert ("Dashboard", 'Row "Per ns" repeated by $namespace') in where_what(c)
+
+
+def test_missing_grid_pos_is_reported():
+    panels = [{k: v for k, v in stat_panel(i).items() if k != "gridPos"} for i in range(4)]
+    c = convert_grafana({"title": "T", "panels": panels}, GrafanaContext(), key="d-1")
+    assert ("Dashboard", "Layout") in where_what(c)
+    assert [(p["layout"]["x"], p["layout"]["y"]) for p in c.doc["panels"]] == [
+        (0, 0),
+        (12, 0),
+        (0, 8),
+        (12, 8),
+    ]

@@ -149,18 +149,21 @@ export interface RuleFormProps {
   tabId?: string;
 }
 
-/** The form; "Open it again" after a stale save starts it over from the rule as saved now. */
+/** The form; "Open it again" after a stale save keeps the typed fields and moves only the rule version. */
 export const RuleForm = forwardRef<RuleFormHandle, RuleFormProps>(function RuleForm(props, ref) {
-  // A form kept for this tab comes back as it was (only on the first mount; Open it again starts over).
+  // A form kept for this tab comes back as it was (only on the first mount).
   const [kept] = useState(() => (props.tabId ? ruleFormSessions.get(props.tabId)?.kept ?? null : null));
   const [base, setBase] = useState(kept?.base ?? props.initial);
   const [generation, setGeneration] = useState(0);
   const [reloadError, setReloadError] = useState<string | null>(null);
-  const reopen = async () => {
+  const [carried, setCarried] = useState<RuleFormKept | null>(null);
+  const reopen = async (typed: RuleFormKept) => {
     if (!base) return;
     setReloadError(null);
     try {
-      setBase(await getRule(base.id));
+      const fresh = await getRule(base.id);
+      setBase(fresh);
+      setCarried({ ...typed, base: fresh });
       setGeneration((n) => n + 1);
     } catch (err) {
       setReloadError((err as AlertRequestError).code === "not_found" ? RULE_GONE : failure(err, "try again"));
@@ -168,11 +171,11 @@ export const RuleForm = forwardRef<RuleFormHandle, RuleFormProps>(function RuleF
   };
   return (
     <RuleFormBody key={generation} {...props} ref={ref} initial={base} onReopen={reopen} reloadError={reloadError}
-      kept={generation === 0 ? kept : null} />
+      kept={generation === 0 ? kept : carried} />
   );
 });
 
-type BodyProps = RuleFormProps & { onReopen(): void; reloadError: string | null; kept: RuleFormKept | null };
+type BodyProps = RuleFormProps & { onReopen(typed: RuleFormKept): void; reloadError: string | null; kept: RuleFormKept | null };
 
 const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody(
   { initial, scope, onSaved, onCancel, headingRef, onOpenContactPoints, onReopen, reloadError, kept, tabId }, ref,
@@ -341,7 +344,7 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
     // still saves. Asked now rather than read from the line under the sentence, which may lag.
     if (body) {
       try {
-        await dryRunAlert(body);
+        await dryRunAlert(body, AbortSignal.timeout(8000));
       } catch (err) {
         const e = err as AlertRequestError;
         if (e.code === "bad_query") {
@@ -417,7 +420,7 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
       {stale && (
         <div className={s.bar} data-tone="warn" role="alert">
           <p>{stale}</p>
-          <button ref={staleRef} type="button" className={s.barButton} onClick={onReopen}>Open it again</button>
+          <button ref={staleRef} type="button" className={s.barButton} onClick={() => onReopen({ base: initial, draft, start, thresholdText })}>Open it again</button>
         </div>
       )}
       {reloadError && <p className={s.bar} data-tone="warn" role="alert">{reloadError}</p>}

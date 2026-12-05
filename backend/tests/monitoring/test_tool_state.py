@@ -372,3 +372,43 @@ async def test_one_dead_alertmanager_costs_one_timeout_per_refresh(
         assert shown_target["state"] == "firing"
         assert [i["silenced"] for i in shown_target["instances"]] == [False]
     fake_alertmanager.release.set()
+
+
+async def test_refresh_query_count_is_flat(monitoring_app, linked_project, fake_prometheus):
+    import re
+    from collections import Counter
+
+    from sqlalchemy import event
+
+    http, app = monitoring_app
+    reader = app.state.monitoring.tool_state
+    engine = app.state.monitoring.alerts._sessionmaker.kw["bind"].sync_engine
+
+    async def reads() -> Counter:
+        seen: Counter = Counter()
+
+        def record(conn, cursor, statement, *rest):
+            if statement.lstrip().upper().startswith("SELECT"):
+                seen.update(re.findall(r"FROM (\w+)", statement))
+
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            await reader.refresh(now())
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        return seen
+
+    for n in range(5):
+        await prometheus_target(http, app, linked_project, name=f"Rule {n}")
+    few = await reads()
+    for n in range(5, 50):
+        await prometheus_target(http, app, linked_project, name=f"Rule {n}")
+    many = await reads()
+    # Every shared read (rules, projects, sources, links, history) is one statement however many
+    # targets there are. Only the two checks that must see the row fresh, under the target's
+    # instances lock and the write lock, are one per target (the target and its instances).
+    own = {"monitoring_alert_targets", "monitoring_alert_instances"}
+    assert {t: c for t, c in many.items() if t not in own} == {
+        t: c for t, c in few.items() if t not in own
+    }
+    assert many["monitoring_alert_targets"] <= 51 and many["monitoring_alert_instances"] <= 50

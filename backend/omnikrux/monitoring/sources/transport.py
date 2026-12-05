@@ -348,15 +348,15 @@ class DirectTransport:
             data = body
             headers["Content-Type"] = content_type or "application/octet-stream"
         url = self._base + path
-        if await addresses.resolves_blocked(url):
-            raise SourceUnreachable("unreachable", messages.BAD_ADDRESS.format(name=name))
         is_https = urlsplit(url).scheme.lower() == "https"
         context = self._factory.ssl_context(config) if is_https else None
         session = self._factory.session()
         try:
-            async with (
-                asyncio.timeout(timeout),
-                session.request(
+            async with asyncio.timeout(timeout):
+                # inside the timeout: a slow resolver must not outlast the request
+                if await addresses.resolves_blocked(url):
+                    raise SourceUnreachable("unreachable", messages.BAD_ADDRESS.format(name=name))
+                async with session.request(
                     method,
                     url,
                     params=list(params),
@@ -365,21 +365,20 @@ class DirectTransport:
                     ssl=context if context is not None else True,
                     allow_redirects=False,
                     timeout=aiohttp.ClientTimeout(total=timeout),
-                ) as response,
-            ):
-                status = response.status
-                if 300 <= status < 400:
-                    raise SourceUnreachable("redirect", messages.REDIRECT.format(name=name))
-                if status in (401, 403):
-                    raise SourceUnreachable(
-                        "unauthorized",
-                        messages.REJECTED.format(name=name, status=status),
-                        status=status,
-                    )
-                body = await _read_capped(response.content.iter_any(), name)
-                if status >= 400:
-                    body = _scrub_body(body, config, headers)
-                return TransportResponse(status, body, response.headers.get("Content-Type", ""))
+                ) as response:
+                    status = response.status
+                    if 300 <= status < 400:
+                        raise SourceUnreachable("redirect", messages.REDIRECT.format(name=name))
+                    if status in (401, 403):
+                        raise SourceUnreachable(
+                            "unauthorized",
+                            messages.REJECTED.format(name=name, status=status),
+                            status=status,
+                        )
+                    body = await _read_capped(response.content.iter_any(), name)
+                    if status >= 400:
+                        body = _scrub_body(body, config, headers)
+                    return TransportResponse(status, body, response.headers.get("Content-Type", ""))
         except SourceUnreachable:
             raise
         except (aiohttp.ClientError, HttpProcessingError, OSError, TimeoutError) as exc:
@@ -720,3 +719,6 @@ class TransportFactory:
             await self._session.close()
             self._session = None
         self._contexts.clear()
+        held = _leases.get(self._connections, {})
+        for cluster_id, lease in list(held.items()):
+            await _retire(held, cluster_id, lease)

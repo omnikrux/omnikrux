@@ -27,7 +27,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import cast
 
@@ -39,7 +39,12 @@ from omnikrux.clusters.registry import ClusterRegistry
 from omnikrux.monitoring.dashboards.api import DashboardOut, dashboard_out
 from omnikrux.monitoring.dashboards.ready_made import parse_ready_id
 from omnikrux.monitoring.dashboards.schema import DashboardInvalid, validate_dashboard
-from omnikrux.monitoring.dashboards.store import DashboardRecord, UnknownDashboard, VersionConflict
+from omnikrux.monitoring.dashboards.store import (
+    DashboardRecord,
+    UnknownDashboard,
+    UnknownVersion,
+    VersionConflict,
+)
 from omnikrux.monitoring.dashboards.writes import (
     DASHBOARD_GONE,
     OWNER_GONE,
@@ -135,6 +140,11 @@ RULES_NOT_READ_DROPPED = (
     "Grafana's alert rules weren't read, and the alert here no longer fits the source's panel, "
     "so the update removes it."
 )
+ALERT_NOT_IN_SOURCE = "The source has no alert on this panel, so the alert added here is kept."
+ALERT_NOT_IN_SOURCE_DROPPED = (
+    "The source has no alert on this panel, and the alert here no longer fits its panel, so the "
+    "update removes it."
+)
 _RUNS_IN_THE_TOOL = "Runs in the tool"
 
 log = logging.getLogger(__name__)
@@ -189,6 +199,9 @@ class UpdatePreviewOut(BaseModel):
     previous_source_version: int | None
     # A Grafana dashboard whose version is the one this dashboard last took: nothing new to take.
     no_new_version: bool
+    # Titles of the panels edited here since the import (or the last update) that the update
+    # replaces with the source's: a warning only, the update is written as shown.
+    edited_panels: list[str]
     digest: str
 
 
@@ -326,6 +339,7 @@ class _Update:
     panels: dict[str, str]
     # The source's own content (T1's digest): what the origin keeps.
     source_digest: str
+    edited_panels: list[str] = field(default_factory=list)
 
     @property
     def digest(self) -> str:
@@ -431,9 +445,16 @@ def _merge_alerts(
     return out, kept + more
 
 
-def _keep_unread_alerts(doc: dict, current: dict) -> tuple[dict, list[SkippedItem]]:
-    """When the source's alert rules weren't read: each panel that is here now with an alert and
-    comes in without one keeps its alert as it is (checked again by M4's rules), in words."""
+def _keep_unread_alerts(
+    doc: dict, current: dict, *, rules_read: bool = False, written: dict | None = None
+) -> tuple[dict, list[SkippedItem]]:
+    """Each panel that is here now with an alert and comes in without one keeps its alert as it
+    is (checked again by M4's rules), in words: a source whose rules weren't read says nothing
+    about alerts, and one that was read has none for the panel (an alert added here stays, one
+    the source gave the panel and later dropped goes: `written` is how it was last written)."""
+    given = {p["id"] for p in (written or {}).get("panels", []) if isinstance(p.get("alert"), dict)}
+    kept_words = ALERT_NOT_IN_SOURCE if rules_read else RULES_NOT_READ
+    dropped_words = ALERT_NOT_IN_SOURCE_DROPPED if rules_read else RULES_NOT_READ_DROPPED
     out = copy.deepcopy(doc)
     before = {
         p["id"]: p["alert"] for p in current.get("panels", []) if isinstance(p.get("alert"), dict)
@@ -444,15 +465,45 @@ def _keep_unread_alerts(doc: dict, current: dict) -> tuple[dict, list[SkippedIte
         alert = before.get(panel["id"])
         if alert is None or isinstance(panel.get("alert"), dict):
             continue
+        if rules_read and panel["id"] in given:
+            continue
         where = f'Alert "{alert.get("name", "")}"'
         try:
             validate_panel_alert(copy.deepcopy(alert), panel, variables=variables)
         except DashboardInvalid:
-            items.append(SkippedItem(where, "The rule", RULES_NOT_READ_DROPPED))
+            items.append(SkippedItem(where, "The rule", dropped_words))
             continue
         panel["alert"] = copy.deepcopy(alert)
-        items.append(SkippedItem(where, "The rule", RULES_NOT_READ))
+        items.append(SkippedItem(where, "The rule", kept_words))
     return out, items
+
+
+async def _written(
+    services: MonitoringServices, record: DashboardRecord, origin: OriginRecord
+) -> dict:
+    """The dashboard as the import (or the last update) wrote it; the current one when nothing
+    was saved since (or that version is gone)."""
+    since = (
+        origin.updated_version if origin.updated_version is not None else origin.imported_version
+    )
+    if record.version <= since:
+        return record.spec
+    try:
+        return (await services.dashboards.version(record.id, since))[1]
+    except UnknownVersion:
+        return record.spec
+
+
+def _edited_panels(current: dict, written: dict, incoming: dict) -> list[str]:
+    """Titles of the panels the update replaces that differ from how they were written, so the
+    review can say the edits made here are replaced."""
+    before = {p["id"]: p for p in written.get("panels", [])}
+    replaced = {p["id"] for p in incoming["panels"]}
+    return [
+        p.get("title", "")
+        for p in current.get("panels", [])
+        if p["id"] in replaced and p["id"] in before and p != before[p["id"]]
+    ]
 
 
 def _gone_panels(current: dict, incoming: dict, from_source: set[str]) -> list[SkippedItem]:
@@ -556,9 +607,11 @@ async def _prepare(
         if isinstance(p.get("alert"), dict) and p["alert"].get("engine") == "tool"
     ]
     merged, alert_items = _merge_alerts(rekeyed, current, drafts, alert_items, tool_items)
-    if not source.rules_read:
-        merged, unread_items = _keep_unread_alerts(merged, current)
-        alert_items = [*alert_items, *unread_items]
+    written = await _written(services, record, origin)
+    merged, unread_items = _keep_unread_alerts(
+        merged, current, rules_read=source.rules_read, written=written
+    )
+    alert_items = [*alert_items, *unread_items]
     merged["title"] = current["title"]
     try:
         doc = validate_dashboard(merged, owner_kind=target.kind)
@@ -566,6 +619,7 @@ async def _prepare(
         raise _not_importable(record.title, exc.problems[0]) from None
     gone_items = _gone_panels(current, doc, set(origin.panels.values()))
     skipped = [*c.skipped, *map_items, *alert_items, *gone_items]
+    edited = _edited_panels(current, written, doc)
     return _Update(
         imported=imported,
         source=source,
@@ -575,6 +629,7 @@ async def _prepare(
         mapping=dict(origin.mapping) | mapping,
         panels=panels,
         source_digest=digest(c),
+        edited_panels=edited,
     )
 
 
@@ -598,6 +653,7 @@ def _preview_out(u: _Update) -> UpdatePreviewOut:
         source_version=u.source_version,
         previous_source_version=origin.grafana_version,
         no_new_version=u.source_version is not None and u.source_version == origin.grafana_version,
+        edited_panels=u.edited_panels,
         digest=u.digest,
     )
 

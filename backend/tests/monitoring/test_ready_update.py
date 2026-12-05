@@ -711,6 +711,7 @@ async def test_no_update_when_the_level_sample_failed(monitoring_app, linked_pro
     assert await ready_update(http, made["id"]) is not None
     # The level sample fails: the view would fall back to the level words of the lines.
     fake_loki.fail_paths["/loki/api/v1/query_range"] = 500
+    services(app).dashboards.ready_cache.clear()  # an answer is kept 30 s
     assert await ready_update(http, made["id"]) is None
 
 
@@ -815,3 +816,49 @@ async def test_opening_an_ordinary_dashboard_reads_no_version_list(
     monkeypatch.setattr(DashboardStore, "versions", counting)
     assert (await http.get(url(made["id"]))).json()["ready_copy_of"] is None
     assert calls == []
+
+
+async def test_invalid_merge_reports_reason(
+    monitoring_app, kube_cluster, fake_prometheus, monkeypatch
+):
+    from omnikrux.monitoring.dashboards import ready_update as module
+    from omnikrux.monitoring.dashboards.schema import DashboardInvalid, Problem
+
+    http, app = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    made = await copy_ready(http, pid, "cluster")
+    await stale(app, made["id"])
+
+    def refuse(*args, **kwargs):
+        raise DashboardInvalid((Problem("panels[0].id", "clashes"),))
+
+    monkeypatch.setattr(module, "validate_dashboard", refuse)
+    update = await ready_update(http, made["id"])
+    assert update["blocked"] == "Update blocked: panels[0].id: clashes"
+    assert update["document"] == made["spec"] and update["panels"] == {}
+
+
+async def test_the_update_answer_is_kept_until_the_copy_is_saved(
+    monitoring_app, kube_cluster, fake_prometheus, monkeypatch
+):
+    from omnikrux.monitoring.dashboards import api as dashboards_api
+
+    http, _ = monitoring_app
+    pid = (await kube_project(http, kube_cluster, fake_prometheus))["id"]
+    made = await copy_ready(http, pid, "cluster")
+    real, calls = dashboards_api.ready_update_for, []
+
+    async def counted(services, record):
+        calls.append(record.version)
+        return await real(services, record)
+
+    monkeypatch.setattr(dashboards_api, "ready_update_for", counted)
+    for _ in range(3):
+        assert await ready_update(http, made["id"]) is None
+    assert calls == [1]
+    # A save moves the version on: the next read asks again.
+    spec = made["spec"] | {"title": "My cluster"}
+    saved = await http.put(url(made["id"]), json={"base_version": 1, "spec": spec})
+    assert saved.status_code == 200, saved.text
+    assert await ready_update(http, made["id"]) is None
+    assert calls == [1, 2]

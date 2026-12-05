@@ -328,6 +328,7 @@ export function UpdateFromSourceDialog({ dashboard, origin, onClose, refuse, res
           <div className={x.review} data-stale={checking || undefined}>
             {preview.identity_warning && <p className={x.warn}>{preview.identity_warning}</p>}
             {preview.edited_since_import && <p className={x.warn}>{EDITED_SINCE_IMPORT}</p>}
+            {!!preview.edited_panels?.length && <p className={x.warn}>{`Your edits to these panels will be replaced: ${preview.edited_panels.join(", ")}.`}</p>}
             {preview.title_note && <p className={x.line}>{preview.title_note}</p>}
             {preview.new_sources.length > 0 && (
               <section className={x.block} aria-labelledby={`${id}-sources`}>

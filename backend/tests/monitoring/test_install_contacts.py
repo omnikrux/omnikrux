@@ -901,3 +901,27 @@ async def test_an_alertmanager_that_takes_the_settings_as_its_whole_configuratio
     plan = (await sync(http, installed_cluster.cluster_id))["plan"]
     assert plan["blocked"] == [other_alertmanager("monitoring/global")]
     assert contact_writes(fake_api) == []
+
+
+async def test_a_failed_amc_write_puts_the_old_secret_back(
+    monitoring_app, installed_cluster, fake_api, tool_rule_with_contacts, monkeypatch
+):
+    http, _ = monitoring_app
+    env = tool_rule_with_contacts
+    await synced(http, installed_cluster.cluster_id)
+    old = dict(fake_api.objects["secrets"][KEY]["stringData"])
+    await rule_with(http, env.rule_id, [env.hook_id])
+    plan = (await sync(http, installed_cluster.cluster_id))["plan"]
+    real = contacts_module.call_json
+
+    async def refusing(api, method, path, **kwargs):
+        if method == "PUT" and path.endswith("/alertmanagerconfigs/omnikrux-contact-points"):
+            exc = ApiException(status=500, reason="boom")
+            exc.body = json.dumps({"message": "boom"})
+            raise exc
+        return await real(api, method, path, **kwargs)
+
+    monkeypatch.setattr(contacts_module, "call_json", refusing)
+    assert (await apply(http, plan)).status_code >= 400
+    monkeypatch.undo()
+    assert fake_api.objects["secrets"][KEY]["stringData"] == old

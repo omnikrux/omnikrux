@@ -483,6 +483,7 @@ class ReadyUpdate:
     digest: str
     document: dict
     panels: dict[str, str]
+    blocked: str | None = None  # why the merge can't be applied; `document` is then the copy
 
 
 async def ready_update_for(
@@ -537,7 +538,11 @@ async def ready_update_for(
             record.id,
             exc.problems[0].path if exc.problems else "",
         )
-        return None
+        first = exc.problems[0] if exc.problems else None
+        why = f"{first.path}: {first.message}" if first else "the merged copy is not valid"
+        return ReadyUpdate(
+            found.key, TITLES[found.key], digest, record.spec, {}, f"Update blocked: {why}"
+        )
     # Compared with the saved copy as today's rules read it: a copy saved before a new option
     # existed (`valueColumn` on tables) lacks it, and that alone is no change of the view.
     try:

@@ -8,7 +8,7 @@ import { readRecent, recordRecent } from "../../home/recent";
 import { installFakeMonitoringApi, type FakeMonitoringApi } from "../../test/fakeMonitoringApi";
 import { gate, intercept, linkedProject, panel, seedDashboard, serverFailure, spec, variable } from "../../test/dashboardSeeds";
 import { renderMonitoringApp, tabsWith } from "../../test/renderMonitoringApp";
-import type { ReadyMadeOut } from "../api";
+import type { ReadyMadeOut, ReadyUpdateOut } from "../api";
 import { rangeWords } from "../time";
 import { editSessions } from "../editor/useDashboardEditor";
 import { writeDraft } from "../drafts/draftStore";
@@ -948,7 +948,7 @@ describe("A copy of a ready-made view", () => {
     d.out = { ...d.out, ready_copy_of: "Cluster health" };
     return d;
   };
-  const newer = (digest: string) => ({
+  const newer = (digest: string): ReadyUpdateOut => ({
     key: "cluster" as const, title: "Cluster health", digest,
     document: spec("Cluster health", [panel("p-1", "CPU requested", "up")]), panels: { "p-1": "p-1" },
   });
@@ -999,6 +999,14 @@ describe("A copy of a ready-made view", () => {
     // Its save still records the update, so the note doesn't come back after.
     await user.keyboard("{Control>}s{/Control}");
     await waitFor(() => expect(api.requests.some((r) => r.method === "PUT" && (r.body as { ready_digest?: string }).ready_digest === "a".repeat(64))).toBe(true));
+  });
+
+  it("a blocked update says why, in place of the offer and its buttons", async () => {
+    seed({ ...newer("a".repeat(64)), blocked: "The source is down, so nothing can be compared." });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    expect(await screen.findByText("The source is down, so nothing can be compared.")).toBeTruthy();
+    expect(screen.queryByText(OFFER)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update to the newer version" })).toBeNull();
   });
 
   it("Not now hides the note for this version", async () => {

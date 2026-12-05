@@ -15,7 +15,7 @@ family from the base's entry, never its help or unit, which could be another pro
 import asyncio
 import json
 import re
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -339,6 +339,14 @@ def checked_json(response: TransportResponse, name: str, what: str) -> dict[str,
     if data is None:
         raise QueryRejected("tool_error", NOT_LIKE.format(name=name, what=what), 502)
     return data
+
+
+BIG_ANSWER = 262144  # bytes; a bigger answer is parsed off the event loop
+
+
+async def off_loop[T](size: int, fn: Callable[..., T], *args: Any) -> T:
+    """`fn(*args)`, in a thread when the answer it works on (`size` bytes) is big."""
+    return await asyncio.to_thread(fn, *args) if size > BIG_ANSWER else fn(*args)
 
 
 async def gather_all[T](calls: Sequence[Awaitable[T]]) -> list[T]:

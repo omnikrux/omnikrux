@@ -36,6 +36,7 @@ class FakeWebhookReceiver:
         self.url = ""
         self.requests: list[FakeRequest] = []
         self.mode: WebhookMode = "ok"
+        self.error_text = "internal error"  # the body of an `error500` answer
         self.status_codes: list[int] = []
         self.release = asyncio.Event()
 
@@ -54,7 +55,7 @@ class FakeWebhookReceiver:
         if self.status_codes:
             return web.Response(status=self.status_codes.pop(0), text="scripted")
         if self.mode == "error500":
-            return web.Response(status=500, text="internal error")
+            return web.Response(status=500, text=self.error_text)
         if self.mode == "echo":
             seen = request.headers.get("Authorization", "")
             return web.Response(

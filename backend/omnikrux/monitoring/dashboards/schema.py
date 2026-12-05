@@ -1043,6 +1043,8 @@ def _document(w: _Walk, raw: object) -> dict:
         panel_items = []
     if len(panel_items) > MAX_PANELS:
         w.add("panels", "A dashboard has at most 100 panels.")
+        out["panels"] = []  # not walked: thousands of panels would block the loop for seconds
+        return out
     ids: set[str] = set()
     placed: list[tuple[str, dict]] = []
     out["panels"] = [

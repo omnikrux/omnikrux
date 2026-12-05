@@ -49,7 +49,7 @@ from omnikrux.monitoring.alerts.store import (
 from omnikrux.monitoring.alerts.tool.prometheus_rule import group_name
 from omnikrux.monitoring.alerts.types import TargetState
 from omnikrux.monitoring.models import AlertTargetRow, lock_first, utc
-from omnikrux.monitoring.projects.types import Matcher, UnknownProject
+from omnikrux.monitoring.projects.types import Matcher
 from omnikrux.monitoring.query.filters import render_matchers
 from omnikrux.monitoring.sources.connector import NOT_LIKE, status_message
 from omnikrux.monitoring.sources.transport import SourceUnreachable, scrub_text
@@ -65,6 +65,8 @@ REFRESH_SECONDS = 30
 READ_SECONDS = 15.0
 # Reads (tools and Alertmanagers) in flight at once in one refresh.
 CONCURRENT_READS = 8
+# Project ids in one Alertmanager read (their regex goes into the URL).
+PROJECTS_PER_READ = 50
 # An answer larger than this is parsed in a worker thread, not in the event loop.
 THREAD_PARSE_BYTES = 256 * 1024
 # How long after an apply a tool that doesn't hold the rule yet is still loading it.
@@ -342,12 +344,21 @@ class ToolStateReader:
         am_alerts: dict[str, list[Mapping] | None] = dict(
             zip(managers, results[len(sources) :], strict=True)
         )
+        applied = await alerts.applied_times()
         for source_id, (name, groups) in zip(sources, reads, strict=True):
             for target in by_source[source_id]:
                 manager = manager_of.get(target.project_id)
                 found = am_alerts.get(manager.id) if manager is not None else None
                 try:
-                    await self._store(target, rules[target.rule_id], groups, name, now, found)
+                    await self._store(
+                        target,
+                        rules[target.rule_id],
+                        groups,
+                        name,
+                        now,
+                        found,
+                        applied.get((target.rule_id, target.project_id)),
+                    )
                 except Exception as exc:  # noqa: BLE001 (the others carry on)
                     log.warning(
                         "Storing the tool state of alert target %s failed (%s)",
@@ -358,18 +369,15 @@ class ToolStateReader:
     async def _alertmanagers(self, project_ids: set[str]) -> dict[str, SourceConfig | None]:
         """Each project's first linked Alertmanager (None when it links none)."""
         found: dict[str, SourceConfig | None] = {}
+        projects = {p.id: p for p in await self._services.projects.list()}
+        sources = {s.id: s for s in await self._services.sources.list()}
         for project_id in project_ids:
             found[project_id] = None
-            try:
-                project = await self._services.projects.get(project_id)
-            except UnknownProject:
+            if (project := projects.get(project_id)) is None:
                 continue
             for link in project.links:
-                try:
-                    source = await self._services.sources.get(link.source_id)
-                except KeyError:
-                    continue
-                if source.type == "alertmanager":
+                source = sources.get(link.source_id)
+                if source is not None and source.type == "alertmanager":
                     found[project_id] = source
                     break
         return found
@@ -380,26 +388,30 @@ class ToolStateReader:
         """The alerts of OmniKrux's rules in those projects that the Alertmanager holds, read
         once per refresh; None when it can't be read (the silenced marks then stay as they
         were). Each target takes only its own rule's and project's alerts from them."""
-        projects = "|".join(re.escape(p) for p in project_ids)
-        params = [
-            ("filter", render_matchers([Matcher("omnikrux_rule", "=~", ".+")])),
-            ("filter", render_matchers([Matcher("omnikrux_project", "=~", projects)])),
-        ]
-        try:
-            got = await self._services.transports.for_source(source).request(
-                "GET", "/api/v2/alerts", params=params, timeout=READ_SECONDS
-            )
-        except SourceUnreachable:
-            return None
-        except Exception as exc:  # noqa: BLE001 (silenced marks stay as they were)
-            log.warning("Reading an Alertmanager's alerts failed (%s)", type(exc).__name__)
-            return None
-        if got.status != 200:
-            return None
-        data = await parse_json(got.body)
-        if not isinstance(data, list):
-            return None
-        return [a for a in data if isinstance(a, Mapping)]
+        alerts: list[Mapping] = []
+        # In chunks: one filter naming every project could pass a proxy's URL limit.
+        for at in range(0, len(project_ids), PROJECTS_PER_READ):
+            projects = "|".join(re.escape(p) for p in project_ids[at : at + PROJECTS_PER_READ])
+            params = [
+                ("filter", render_matchers([Matcher("omnikrux_rule", "=~", ".+")])),
+                ("filter", render_matchers([Matcher("omnikrux_project", "=~", projects)])),
+            ]
+            try:
+                got = await self._services.transports.for_source(source).request(
+                    "GET", "/api/v2/alerts", params=params, timeout=READ_SECONDS
+                )
+            except SourceUnreachable:
+                return None
+            except Exception as exc:  # noqa: BLE001 (silenced marks stay as they were)
+                log.warning("Reading an Alertmanager's alerts failed (%s)", type(exc).__name__)
+                return None
+            if got.status != 200:
+                return None
+            data = await parse_json(got.body)
+            if not isinstance(data, list):
+                return None
+            alerts += [a for a in data if isinstance(a, Mapping)]
+        return alerts
 
     async def _read(self, source_id: str) -> tuple[str, dict[str, list[Mapping]] | _Unreadable]:
         """The source's name and its alerting groups by name, or why they can't be read."""
@@ -432,13 +444,6 @@ class ToolStateReader:
                 groups.setdefault(group["name"], []).append(group)
         return source.name, groups
 
-    async def _applied_at(self, target: TargetRecord) -> datetime | None:
-        # One target per (rule, project), so the newest "applied" of the pair is this target's.
-        entries = await self._services.alerts.history(
-            rule_id=target.rule_id, project_id=target.project_id, kind="applied", limit=1
-        )
-        return entries[0].at if entries else None
-
     async def _store(
         self,
         target: TargetRecord,
@@ -447,13 +452,13 @@ class ToolStateReader:
         tool_name: str,
         now: datetime,
         am_alerts: list[Mapping] | None,
+        applied_at: datetime | None,
     ) -> None:
         """Store one target's state from what was read (nothing in here waits on a network)."""
         services = self._services
         alerts = services.alerts
         async with services.notifier.instances_lock(target.id):
             previous = await alerts.instances(target.id)
-            applied_at = await self._applied_at(target)
             judged = judge(target, rule, groups, previous, applied_at, now, tool_name)
             if judged.instances and am_alerts is not None:
                 own = [a for a in am_alerts if _ours(a, rule, target)]

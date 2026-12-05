@@ -360,3 +360,12 @@ it("the tabs keep the names of what they show, without a navigation, and read th
   // Closing a tab keeps the names.
   expect(monitoringTabsReducer(named, { type: "closeTab", id: "a", replacementId: "b", closedAt: 1 }).names).toEqual(named.names);
 });
+
+it("newTab twice for the same dashboard view leaves one tab", () => {
+  const view: MonitoringView = { page: "dashboard", id: "d1", vars: { env: ["prod"] } };
+  let tabs = defaultMonitoringTabs();
+  tabs = monitoringTabsReducer(tabs, { type: "newTab", id: "a", view });
+  tabs = monitoringTabsReducer(tabs, { type: "newTab", id: "b", view });
+  expect(tabs.tabs.filter((t) => t.view.page === "dashboard")).toHaveLength(1);
+  expect(tabs.active).toBe("a");
+});

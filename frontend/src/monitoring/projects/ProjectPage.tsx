@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useClusters } from "../../api/useClusters";
 import { failure, HttpError } from "../../api/http";
+import { clockText } from "../clockText";
 import { deleteProject, linkSource, projectDeleteReview, renameProject, sourceFields, suggestFilter, unlinkReview, unlinkSource } from "../api/client";
 import { invalidateMonitoring, useGroups, useProject, useSourceHealth, useSources } from "../api/hooks";
 import type { FilterOrigin, HealthOut, LinkOut, ProjectDeleteReviewOut, ProjectOut, SourceOut, UnlinkReviewOut } from "../api/types";
@@ -409,6 +410,13 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
   useEffect(() => {
     if (loaded && takeHeadingFocus("project", id)) document.getElementById("monitoring-project-title")?.focus({ preventScroll: true });
   }, [loaded, id]);
+  // A refetch that finds the project gone (deleted in another tab) leaves the page like a delete does.
+  const gone = loaded && projectQuery.error instanceof HttpError && projectQuery.error.status === 404;
+  useEffect(() => {
+    if (!gone) return;
+    if (leaveDeleted) leaveDeleted();
+    else nav.navigate(MONITORING_HOME, "replace");
+  }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!project) {
     if (projectQuery.isError) {
       return (
@@ -539,6 +547,13 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
         <p className={s.sub}>{kindLine(project, clusterName)}</p>
         {clusterGone && <p className={s.warn}>Cluster no longer connected</p>}
       </header>
+
+      {projectQuery.isError && !gone && (
+        <p className={s.warn} role="status" data-tone="warn">
+          {`Couldn't refresh: showing this project as of ${clockText(projectQuery.dataUpdatedAt)}. `}
+          <button type="button" className={s.secondary} onClick={() => void projectQuery.refetch()}>Try again</button>
+        </p>
+      )}
 
       {downCluster !== null && (
         <p className={s.bad} role="status">{`${downCluster} can't be reached, so this project's data can't be read now.`}</p>
