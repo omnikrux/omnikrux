@@ -64,6 +64,9 @@ CHECK_TIMEOUT = 5.0  # a dead connection must not hold a click for the full comm
 # Yahoo pushes nothing during IDLE (its EXISTS stops at 10000) and shows an open session new
 # mail only on a new SELECT, so the watch idles in short cycles and SELECTs after each one
 WATCH = 5.0
+PUSH_WAIT = 300.0  # a server that pushed may still skip some news: look every 5 minutes
+FLAG_WINDOW = 5000  # newest mails whose flags are compared on every pass
+FLAG_FULL_EVERY = 20  # a pass in which all of a big folder is compared
 SEARCHED = ("inbox", "sent", "archive", "other")  # "other" is every folder the user made
 BUSY_NAMES = {"yahoo": "Yahoo", "aol": "AOL"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -74,6 +77,11 @@ log = logging.getLogger(__name__)
 def split_id(message_id: str) -> tuple[str, int]:
     folder, _, uid = message_id.rpartition("|")
     return folder, int(uid)
+
+
+def pieces(uids: list[int], size: int = 200) -> list[list[int]]:
+    """Short UID lists: one command line with every UID of a big folder is refused by servers."""
+    return [uids[i : i + size] for i in range(0, len(uids), size)]
 
 
 def by_folder(ids: list[str]) -> dict[str, list[int]]:
@@ -234,6 +242,7 @@ class ImapProvider:
         self._creds = creds
         self._conn: ImapConnection | None = None
         self._lock = asyncio.Lock()
+        self._passes: dict[str, int] = {}  # flag passes per folder, for the bounded diff
         self._folders: list[Folder] | None = None
         self._delimiter = "/"
         # Sync shares one gate between the connections of an account
@@ -379,6 +388,11 @@ class ImapProvider:
             removed: list[str] = []
             if known:
                 ids = {split_id(m)[1]: m for m in known}
+                passes = self._passes[folder.folder_id] = self._passes.get(folder.folder_id, 0) + 1
+                if len(ids) > FLAG_WINDOW and passes % FLAG_FULL_EVERY:
+                    # shortcut: older mail is checked every 20th pass, upgrade to CONDSTORE
+                    ids = {u: ids[u] for u in sorted(ids)[-FLAG_WINDOW:]}
+                    known = {m: known[m] for m in ids.values()}
                 seen: dict[int, tuple[bool, bool]] = {}
                 for piece in uid_sets(list(ids)):  # short commands: servers cap the line
                     answers, _ = await conn.run("UID", "FETCH", piece, "(UID FLAGS)")
@@ -471,11 +485,12 @@ class ImapProvider:
         async with self._locked() as conn:
             for folder, uids in by_folder(ids).items():
                 await self._enter(conn, folder)
-                for flag, on in changes:
-                    sign = "+" if on else "-"
-                    await conn.run(
-                        "UID", "STORE", uid_set(uids), f"{sign}FLAGS.SILENT", f"({flag})"
-                    )
+                for part in pieces(uids):
+                    for flag, on in changes:
+                        sign = "+" if on else "-"
+                        await conn.run(
+                            "UID", "STORE", uid_set(part), f"{sign}FLAGS.SILENT", f"({flag})"
+                        )
 
     async def _expunge(self, conn: ImapConnection, uids: list[int]) -> None:
         if "UIDPLUS" in conn.caps:
@@ -485,39 +500,54 @@ class ImapProvider:
             await conn.run("EXPUNGE")
 
     async def move(self, ids: list[str], to: Folder) -> list[str]:
+        done: list[str] = []
+        try:
+            return await self._move(ids, to, done)
+        except Exception as error:
+            error.moved = done  # type: ignore[attr-defined]  # what moved before it failed
+            raise
+
+    async def _move(self, ids: list[str], to: Folder, done: list[str]) -> list[str]:
         new: dict[tuple[str, int], int] = {}
         async with self._locked() as conn:
             if "MOVE" not in conn.caps and "UIDPLUS" not in conn.caps:
                 raise ProviderError("rejected", "This server cannot move messages safely.")
-            for folder, uids in by_folder(ids).items():
+            for folder, all_uids in by_folder(ids).items():
                 await self._enter(conn, folder)
                 target = quote(to.folder_id)
-                # without UIDPLUS no COPYUID comes back: remember the Message-IDs to find the
-                # mail in the target afterwards
-                wanted = await self._message_ids(conn, uids)
-                if "MOVE" in conn.caps:
-                    answers, note = await conn.run("UID", "MOVE", uid_set(uids), target)
-                    text = note + " ".join(a.text for a in answers)
-                else:
-                    _, text = await conn.run("UID", "COPY", uid_set(uids), target)
-                    await conn.run("UID", "STORE", uid_set(uids), "+FLAGS.SILENT", "(\\Deleted)")
-                    await self._expunge(conn, uids)
-                found = re.search(r"COPYUID \d+ ([\d:,]+) ([\d:,]+)", text)
-                if found:
-                    new.update(
-                        {
-                            (folder, s): d
-                            for s, d in zip(
-                                expand(found.group(1)), expand(found.group(2)), strict=False
+                for uids in pieces(all_uids):
+                    # without UIDPLUS no COPYUID comes back: remember the Message-IDs to find the
+                    # mail in the target afterwards
+                    wanted = await self._message_ids(conn, uids)
+                    if "MOVE" in conn.caps:
+                        answers, note = await conn.run("UID", "MOVE", uid_set(uids), target)
+                        text = note + " ".join(a.text for a in answers)
+                    else:
+                        _, text = await conn.run("UID", "COPY", uid_set(uids), target)
+                        await conn.run(
+                            "UID", "STORE", uid_set(uids), "+FLAGS.SILENT", "(\\Deleted)"
+                        )
+                        await self._expunge(conn, uids)
+                    done += [f"{folder}|{u}" for u in uids]
+                    found = re.search(r"COPYUID \d+ ([\d:,]+) ([\d:,]+)", text)
+                    if found:
+                        new.update(
+                            {
+                                (folder, s): d
+                                for s, d in zip(
+                                    expand(found.group(1)), expand(found.group(2)), strict=False
+                                )
+                            }
+                        )
+                    for uid, message_id in wanted.items():
+                        if (folder, uid) not in new:
+                            await self._select(conn, to.folder_id)
+                            there = await self._search(
+                                conn, "HEADER", "Message-ID", quote(message_id)
                             )
-                        }
-                    )
-                for uid, message_id in wanted.items():
-                    if (folder, uid) not in new:
-                        await self._select(conn, to.folder_id)
-                        there = await self._search(conn, "HEADER", "Message-ID", quote(message_id))
-                        if there:
-                            new[(folder, uid)] = there[-1]
+                            if there:
+                                new[(folder, uid)] = there[-1]
+                            await self._enter(conn, folder)
         moved = [f"{to.folder_id}|{new[(f, u)]}" for f, u in map(split_id, ids) if (f, u) in new]
         if ids and not moved:  # without COPYUID the new place is unknown and jobs could not find it
             raise ProviderError("rejected", "This server did not say where the mail went.")
@@ -540,8 +570,9 @@ class ImapProvider:
         async with self._locked() as conn:
             for folder, uids in by_folder(ids).items():
                 await self._enter(conn, folder)
-                await conn.run("UID", "STORE", uid_set(uids), "+FLAGS.SILENT", "(\\Deleted)")
-                await self._expunge(conn, uids)
+                for part in pieces(uids):
+                    await conn.run("UID", "STORE", uid_set(part), "+FLAGS.SILENT", "(\\Deleted)")
+                    await self._expunge(conn, part)
 
     def _valid_name(self, name: str) -> None:
         # shortcut: ASCII names only (no modified UTF-7 encoder), upgrade when asked
@@ -649,13 +680,21 @@ class ImapProvider:
             raise ProviderError("unreachable") from None
         try:
             last = await self._select(conn, folder.folder_id)
+            pushed = False  # IDLE_REFRESH only once the server has pushed
+            wait = WATCH  # grows to a minute while quiet; a missed push starts again at 5 s
             while True:
                 changed = False
                 if "IDLE" in conn.caps:
-                    changed = await conn.idle(WATCH)
+                    changed = await conn.idle(wait)
                 else:
                     await asyncio.sleep(WATCH)
                 now = await self._select(conn, folder.folder_id)  # a new UIDNEXT is new mail
+                if changed:
+                    pushed, wait = True, PUSH_WAIT
+                elif now != last:  # found only by looking: this server does not push
+                    pushed, wait = False, WATCH
+                elif not pushed:
+                    wait = min(wait * 2, 60.0)
                 if changed or now != last:
                     last = now
                     yield

@@ -229,6 +229,30 @@ def _parse_context(
     )
 
 
+_CLOUD_ONLY = ("gke-gcloud-auth-plugin", "oci")
+
+
+def pasted_problem(cluster: dict, user: dict) -> str | None:
+    """Why a pasted (or uploaded) kubeconfig may not use this cluster entry, beyond local files:
+    a proxy it names would see the token, and a gke or oke login can't be pinned to its server
+    (those clusters come in through a cloud account). None when fine."""
+    exec_cfg = user.get("exec")
+    if "proxy-url" in cluster:
+        return "It names a proxy (proxy-url), which a pasted kubeconfig may not use."
+    if isinstance(exec_cfg, dict):
+        if cluster.get("insecure-skip-tls-verify") is True:
+            return (
+                "It signs in with a login command and skips certificate checks "
+                "(insecure-skip-tls-verify), which a pasted kubeconfig may not do."
+            )
+        if plugins.plugin_name(str(exec_cfg.get("command") or "")) in _CLOUD_ONLY:
+            return (
+                "A pasted kubeconfig can't sign in through gke or oke. "
+                "Add those clusters through a cloud account instead."
+            )
+    return None
+
+
 def _local_files(cluster: dict, user: dict, folder: Path | None) -> None:
     """Refuse file paths in a pasted kubeconfig (the client would read any file the hub can and
     send it to the server the file names); in the operator's own file, make each path absolute
@@ -246,6 +270,8 @@ def _local_files(cluster: dict, user: dict, folder: Path | None) -> None:
                 f"It points at local files ({', '.join(named)}), which a pasted kubeconfig may "
                 "not. Paste the certificates inline (the -data forms) or a token instead."
             )
+        if (problem := pasted_problem(cluster, user)) is not None:
+            raise KubeconfigRefused(problem)
         return
     provider = user.get("auth-provider")
     settings = provider.get("config") if isinstance(provider, dict) else None

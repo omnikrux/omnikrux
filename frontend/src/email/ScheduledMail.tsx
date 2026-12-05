@@ -14,7 +14,7 @@ export function ScheduledMail({ job, due, onClose }: { job: ScheduledJob; due: s
       <p className={s.dim}>{job.state === "missed" ? `Not sent: it was due at ${due}` : `Due at ${due}`}{job.to ? `. To ${job.to}` : ""}</p>
       {q.isError && <p className={s.error} role="alert">{words(q.error)}</p>}
       {!m && !q.isError && <p className={s.empty} role="status">Opening the mail…</p>}
-      {m && (m.error ? <p className={s.error} role="alert">{m.error}</p> : <MessageBody message={m} imagesShown={false} onShowImages={() => {}} />)}
+      {m && (m.error ? <p className={s.error} role="alert">{m.error}</p> : <MessageBody message={{ ...m, blocked_images: 0 }} imagesShown={false} onShowImages={() => {}} />)}
       <div className={s.actions}><button type="button" className={s.ghost} data-first onClick={onClose}>Close</button></div>
     </Dialog>
   );

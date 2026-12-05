@@ -28,6 +28,7 @@ class Invite(TypedDict):
     organizer_name: str
     organizer_addr: str
     guests: int
+    attendee_addr: str  # the address the invitation named, which may be an alias of the account
     answer: str | None
     cancelled: bool
 
@@ -85,13 +86,17 @@ def read_invite(message: EmailMessage, own_addr: str) -> Invite | None:
         "organizer_name": str(organizer.params.get("CN", "")) if organizer else "",
         "organizer_addr": address_of(organizer) if organizer else "",
         "guests": len(guests),
+        "attendee_addr": address_of(mine) if mine is not None else own_addr,
         "answer": BACK.get(answered),
         "cancelled": request_event(ics, ("CANCEL",)) is not None,
     }
 
 
-def ical_reply(request_ics: bytes, own_addr: str, answer: Answer) -> bytes:
-    """A METHOD:REPLY with the same UID and SEQUENCE, saying how `own_addr` answers."""
+def ical_reply(
+    request_ics: bytes, own_addr: str, answer: Answer, attendee: str | None = None
+) -> bytes:
+    """A METHOD:REPLY with the same UID and SEQUENCE, saying how the invited address (`attendee`,
+    else `own_addr`) answers. Raises ValueError for a request that is not valid."""
     event = request_event(request_ics)
     if event is None:
         raise ValueError("not an invitation")
@@ -100,14 +105,15 @@ def ical_reply(request_ics: bytes, own_addr: str, answer: Answer) -> bytes:
     reply.add("VERSION", "2.0")
     reply.add("METHOD", "REPLY")
     out = Event()
-    for key in ("UID", "SUMMARY", "DTSTART", "DTEND", "ORGANIZER"):
+    for key in ("UID", "SUMMARY", "DTSTART", "DTEND", "ORGANIZER", "RECURRENCE-ID"):
         if key in event:
             out.add(key, event[key])
-    out.add("SEQUENCE", int(event.get("SEQUENCE", 0)))
+    out.add("SEQUENCE", int(str(event.get("SEQUENCE", 0))))
     out.add("DTSTAMP", datetime.now(UTC))
-    me = vCalAddress(f"mailto:{own_addr}")
+    invited = attendee or own_addr
+    me = vCalAddress(f"mailto:{invited}")
     me.params["PARTSTAT"] = PARTSTAT[answer]
-    me.params["CN"] = vText(own_addr)
+    me.params["CN"] = vText(invited)
     out.add("ATTENDEE", me)
     reply.add_component(out)
     return reply.to_ical()
@@ -120,9 +126,10 @@ def reply_message(request_ics: bytes, own_addr: str, answer: Answer, invite: Inv
     message["To"] = invite["organizer_addr"]
     title = " ".join(CONTROL.sub(" ", invite["title"]).split())  # a line break would fail the send
     message["Subject"] = f"{WORDS[answer]}: {title}"
-    message.set_content(f"{own_addr} {DONE[answer]} the invitation.")
+    invited = invite.get("attendee_addr") or own_addr
+    message.set_content(f"{invited} {DONE[answer]} the invitation.")
     message.add_alternative(
-        ical_reply(request_ics, own_addr, answer).decode(),
+        ical_reply(request_ics, own_addr, answer, invited).decode(),
         subtype="calendar",
         params={"method": "REPLY"},
     )

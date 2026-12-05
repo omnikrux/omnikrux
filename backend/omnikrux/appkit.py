@@ -16,9 +16,10 @@ from typing import Any
 from urllib.parse import quote
 
 import aiohttp
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from omnikrux.audit.store import AppAuditEntry, AuditEntry, AuditUnavailable, Outcome
 from omnikrux.clusters.registry import SOURCE_CLOUD, ClusterInfo, info_from_json
@@ -335,6 +336,74 @@ async def heartbeat(hub: HubClient, me: AppIdentity, base_url: str) -> AsyncIter
             await task
 
 
+MB = 1024 * 1024
+TOO_BIG = "The request is too large."
+BODY_LIMIT = 5 * MB
+# Routes that take more, by path prefix: Email drafts hold attachments (25 MB and the form), a
+# Monitoring import is a file of up to 10 MB as JSON text.
+BODY_LIMITS = (("/api/email/drafts", 30 * MB), ("/api/monitoring/import/", 80 * MB))
+
+
+async def limited_body(request: Request, limit: int) -> bytes | None:
+    """The body, or None when it is longer than `limit` bytes (by its Content-Length when it
+    has one, otherwise as the chunks arrive)."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        return None
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > limit:
+            return None
+    return bytes(body)
+
+
+class BodyLimitGuard:
+    """413 for a body over its limit, before a route holds it in memory or on disk: by
+    Content-Length at once, and by counting the chunks of one that has none."""
+
+    def __init__(self, app: ASGIApp, *, limits: tuple[tuple[str, int], ...] = BODY_LIMITS) -> None:
+        self.app = app
+        self.limits = limits
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+        path: str = scope.get("path", "")
+        limit = next((size for prefix, size in self.limits if path.startswith(prefix)), BODY_LIMIT)
+        refusal = JSONResponse(
+            {"detail": {"code": "too_large", "message": TOO_BIG}}, status_code=413
+        )
+        for name, value in scope["headers"]:
+            if name == b"content-length" and value.isdigit() and int(value) > limit:
+                await refusal(scope, receive, send)
+                return
+        seen = 0
+        over = started = False
+
+        async def counted() -> Message:
+            nonlocal seen, over
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > limit:
+                    over = True
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def guarded(message: Message) -> None:
+            nonlocal started
+            if over:
+                if not started:
+                    started = True
+                    await refusal(scope, receive, send)
+                return
+            await send(message)
+
+        await self.app(scope, counted, guarded)
+
+
 def secure_app(app: FastAPI, settings: Settings) -> None:
     """The gates every app has: the join key (only the hub calls an app) and same-origin writes
     (the hub passes on the browser's Origin and Host)."""
@@ -342,6 +411,7 @@ def secure_app(app: FastAPI, settings: Settings) -> None:
     app.add_exception_handler(RequestValidationError, validation_error)
     app.add_middleware(CrossOriginWriteGuard)
     app.add_middleware(JoinKeyGuard, key=settings.join_key)
+    app.add_middleware(BodyLimitGuard)
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:

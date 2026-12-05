@@ -2,6 +2,7 @@
 a failure is said in plain words that never carry a secret (no address, no answer body)."""
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,9 +13,11 @@ from email.utils import make_msgid
 import httpx
 
 from omnikrux import blocked_hosts
+from omnikrux.mailsend import SEND_SECONDS as MAIL_SEND_SECONDS
 from omnikrux.mailsend import MailSendError, send_mail
 
 SEND_SECONDS = 10.0
+MAIL_SECONDS = MAIL_SEND_SECONDS + 5  # a mail still going out is not reported failed
 
 
 class DeliveryFailed(Exception):
@@ -45,9 +48,20 @@ def _iso(value: datetime | None) -> str | None:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
 
 
+def slack_text(text: str) -> str:
+    """Slack reads & < > in mrkdwn (a mention or a link); a title from outside can't use them."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def teams_text(text: str) -> str:
+    """Teams reads markdown in a TextBlock: a title can't make links, bold or mentions."""
+    return re.sub(r"[\\`*_{}\[\]()<>#+!|~@-]", lambda m: "\\" + m.group(), text)
+
+
 def slack_payload(out: Outgoing) -> dict:
-    text = f"{out.title}, {out.when_text}" if out.when_text else out.title
-    lines = f"*{out.title}*" + (f"\n{out.when_text}" if out.when_text else "")
+    title = slack_text(out.title)
+    text = f"{title}, {out.when_text}" if out.when_text else title
+    lines = f"*{title}*" + (f"\n{out.when_text}" if out.when_text else "")
     blocks: list[dict] = [{"type": "section", "text": {"type": "mrkdwn", "text": lines}}]
     if out.link:
         blocks.append(
@@ -67,7 +81,13 @@ def slack_payload(out: Outgoing) -> dict:
 
 def teams_payload(out: Outgoing) -> dict:
     body = [
-        {"type": "TextBlock", "text": out.title, "weight": "Bolder", "size": "Medium", "wrap": True}
+        {
+            "type": "TextBlock",
+            "text": teams_text(out.title),
+            "weight": "Bolder",
+            "size": "Medium",
+            "wrap": True,
+        }
     ]
     if out.when_text:
         body.append({"type": "TextBlock", "text": out.when_text, "wrap": True})
@@ -146,9 +166,11 @@ Lend = Callable[[str], Awaitable[dict]]
 async def deliver(
     kind: str, settings: dict, secret: dict, out: Outgoing, http: httpx.AsyncClient, lend: Lend
 ) -> None:
-    """Deliver once, within SEND_SECONDS; DeliveryFailed with a plain reason otherwise."""
+    """Deliver once, within SEND_SECONDS (a mail: MAIL_SECONDS); DeliveryFailed with a plain
+    reason otherwise."""
+    seconds = MAIL_SECONDS if kind == "email" else SEND_SECONDS
     try:
-        await asyncio.wait_for(_deliver(kind, settings, secret, out, http, lend), SEND_SECONDS)
+        await asyncio.wait_for(_deliver(kind, settings, secret, out, http, lend), seconds)
     except TimeoutError:
         raise DeliveryFailed("Timed out") from None
 

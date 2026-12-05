@@ -23,3 +23,22 @@ it("an older answer that lands after a mark as read does not undo it", async () 
   await act(async () => { release([notice(1)]); });
   expect(result.current.unread).toBe(0);
 });
+
+it("a hidden tab does not poll, and a tab that shows again reloads", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  try {
+    api.getNotices.mockResolvedValue([notice(1)]);
+    renderHook(() => useNotices());
+    await act(async () => {});
+    const first = api.getNotices.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(api.getNotices.mock.calls.length).toBe(first);
+    hidden.mockReturnValue(false);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(api.getNotices.mock.calls.length).toBe(first + 1);
+  } finally {
+    hidden.mockRestore();
+    vi.useRealTimers();
+  }
+});

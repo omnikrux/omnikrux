@@ -73,6 +73,12 @@ class Query:
     flagged: bool = False
 
 
+def term(key: str, value: str) -> str:
+    """`key:value` for a Gmail or Graph search; a value with spaces keeps its words together."""
+    value = value.replace('"', " ").strip()
+    return f'{key}:"{value}"' if len(value.split()) > 1 else f"{key}:{value}"
+
+
 class ProviderError(Exception):
     """`code`: auth_failed, throttled, unreachable, not_found or rejected; `message` is plain words and
     never the provider's own answer."""

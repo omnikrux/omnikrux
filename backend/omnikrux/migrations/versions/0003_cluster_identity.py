@@ -4,8 +4,12 @@ Revision ID: 0003
 Revises: 0002
 """
 
+import logging
+
 import sqlalchemy as sa
 from alembic import op
+
+log = logging.getLogger(__name__)
 
 revision = "0003"
 down_revision = "0002"
@@ -21,13 +25,14 @@ NAMING = {"uq": "uq_%(table_name)s_%(column_0_N_name)s"}
 def _collapse(*identity: str) -> None:
     """Keep only the newest row (by updated_at, then id) per `identity` columns."""
     same = " AND ".join(f"newer.{col} = clusters.{col}" for col in identity)
-    op.execute(
-        sa.text(
-            "DELETE FROM clusters WHERE EXISTS (SELECT 1 FROM clusters AS newer"
-            f" WHERE {same} AND (newer.updated_at > clusters.updated_at"
-            " OR (newer.updated_at = clusters.updated_at AND newer.id > clusters.id)))"
-        )
+    newest = (
+        " WHERE EXISTS (SELECT 1 FROM clusters AS newer"
+        f" WHERE {same} AND (newer.updated_at > clusters.updated_at"
+        " OR (newer.updated_at = clusters.updated_at AND newer.id > clusters.id)))"
     )
+    for dropped in op.get_bind().execute(sa.text("SELECT id FROM clusters" + newest)):
+        log.warning("Dropping cluster %s: a newer row has the same %s", dropped[0], identity)
+    op.execute(sa.text("DELETE FROM clusters" + newest))
 
 
 def upgrade() -> None:

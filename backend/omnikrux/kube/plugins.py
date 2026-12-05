@@ -4,7 +4,6 @@ a token, with no argument that points them at a local file. Operators can add th
 with OMNIKRUX_EXEC_PLUGINS (comma separated names)."""
 
 import os
-import re
 from collections.abc import Mapping
 from pathlib import PureWindowsPath
 from urllib.parse import urlsplit
@@ -40,11 +39,29 @@ KNOWN = {
 _STRICT = {"aws": EKS_OPTIONS, "aws-iam-authenticator": AUTHENTICATOR_OPTIONS, "oci": OCI_OPTIONS}
 # Flag names of the other known tools that read or write local files.
 _FILE_FLAGS = ("file", "cert", "cache", "config")
-# Environment names a kubeconfig may not set for its login command: they load code or point
-# the tool at local files (the hub sets the cloud login folders itself).
+# Environment names a tool the operator added may not get from a kubeconfig: they load code or
+# point the tool at local files.
 _BAD_ENV_PREFIXES = ("LD_", "DYLD_", "PYTHON")
 _BAD_ENV_WORDS = ("FILE", "CERT", "CONFIG", "CREDENTIAL", "CA_BUNDLE", "HOME", "DIR")
 _BAD_ENV_NAMES = {"PATH", "PATHEXT", "COMSPEC", "SHELL", "BASH_ENV", "ENV", "NODE_OPTIONS"}
+# The only environment names a kubeconfig may set for its login command (the others can send the
+# tool's own login calls elsewhere or load code); the hub sets the cloud login folders itself.
+_ENV_ALLOWED = {
+    "aws": {"AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_STS_REGIONAL_ENDPOINTS"},
+    "aws-iam-authenticator": {
+        "AWS_PROFILE",
+        "AWS_REGION",
+        "AWS_DEFAULT_REGION",
+        "AWS_STS_REGIONAL_ENDPOINTS",
+    },
+    "kubelogin": {
+        "AZURE_CLIENT_ID",
+        "AZURE_TENANT_ID",
+        "AZURE_CLIENT_SECRET",
+        "AAD_SERVICE_PRINCIPAL_CLIENT_ID",
+        "AAD_SERVICE_PRINCIPAL_CLIENT_SECRET",
+    },
+}
 # What the login command gets from the hub's own environment: enough to run, find its tools
 # and reach the network; never the console's settings.
 _BASE_ENV = {
@@ -152,14 +169,16 @@ def refusal(exec_cfg: object, server: str) -> str | None:
 
 
 # Where each tool's token may go: a kubeconfig must not send your cloud token to a server of its
-# choice. shortcut: GKE and OKE clusters are reached by IP address, so their servers can't be
-# checked by name; upgrade when OmniKrux can ask the cloud for the cluster's own endpoint.
+# choice. GKE and OKE clusters are reached by IP address, so their servers can't be
+# checked by name: a pasted kubeconfig may not use them (clusters/kubeconfig.py), add those
+# clusters through a cloud account. EKS: the cluster name can't be matched to the endpoint (its
+# host label is a hash), a known limit; the name is shown at import.
 _SERVERS = {
     "aws": ("EKS", (".eks.amazonaws.com", ".eks.amazonaws.com.cn")),
     "aws-iam-authenticator": ("EKS", (".eks.amazonaws.com", ".eks.amazonaws.com.cn")),
     "kubelogin": ("AKS", (".azmk8s.io",)),
 }
-_APP_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+_AKS_SERVER_ID = "6dae42f8-4368-4678-94ff-3960e28e3630"  # the AKS AAD server app
 
 
 def _server_refusal(name: str, args: list[str], server: str) -> str | None:
@@ -169,25 +188,29 @@ def _server_refusal(name: str, args: list[str], server: str) -> str | None:
     try:
         url = urlsplit(server)
         host = (url.hostname or "").rstrip(".").casefold()
+        scheme = url.scheme
     except ValueError:
-        host = ""
-    if url.scheme != "https" or not host.endswith(suffixes):
+        host, scheme = "", ""
+    if scheme != "https" or not host.endswith(suffixes):
         return f"Its {name} login gives a token for {provider} clusters, and this server isn't one."
     if name == "kubelogin":
         try:
             _, options = parse_args(args, {"--server-id": "server"}, allow_extra=True)
         except ValueError:
             options = {}
-        if not _APP_ID.fullmatch(options.get("server", "")):
-            return "Its kubelogin login command must ask for a token for the cluster itself."
+        if options.get("server", "").casefold() != _AKS_SERVER_ID:
+            return "This kubeconfig asks for a token that isn't for AKS."
     return None
 
 
-def env_allowed(name: str) -> bool:
-    """A name a kubeconfig may set in its login command's environment."""
+def env_allowed(name: str, command: str = "aws") -> bool:
+    """A name a kubeconfig may set in the environment of its `command` login tool."""
     if not isinstance(name, str):
         raise TypeError(name)
     upper = name.upper()
+    tool = plugin_name(command)
+    if tool in KNOWN:
+        return upper in _ENV_ALLOWED.get(tool, set())
     return not (
         upper in _BAD_ENV_NAMES
         or upper.startswith(_BAD_ENV_PREFIXES)

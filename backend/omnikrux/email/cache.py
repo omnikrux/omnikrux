@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from omnikrux.email.models import (
     FolderRow,
     HeaderRow,
+    InviteAnswerRow,
     JobRow,
     SignatureRow,
     SyncRow,
@@ -94,6 +95,17 @@ async def put_headers(
 ) -> None:
     """`keep`: messages changed here since the provider was read, whose read and flag state in
     the cache is newer than the header's."""
+    known = {}
+    for start in range(0, len(headers), 500):  # one select per chunk, not one per header
+        ids = [h.message_id for h in headers[start : start + 500]]
+        rows = await session.scalars(
+            select(HeaderRow).where(
+                HeaderRow.account_id == account_id,
+                HeaderRow.folder_id == folder_id,
+                HeaderRow.message_id.in_(ids),
+            )
+        )
+        known.update({r.message_id: r for r in rows})
     for header in headers:
         values = {
             "thread_id": header.thread_id,
@@ -109,7 +121,7 @@ async def put_headers(
             "labels": header.labels,
             "to_name": header.to_name,
         }
-        row = await session.get(HeaderRow, (account_id, folder_id, header.message_id))
+        row = known.get(header.message_id)
         if row is None:
             session.add(
                 HeaderRow(
@@ -226,7 +238,7 @@ async def settle_sent(
             await session.delete(row)
 
 
-PER_ACCOUNT = (HeaderRow, FolderRow, SyncRow, JobRow, SignatureRow)
+PER_ACCOUNT = (HeaderRow, FolderRow, SyncRow, JobRow, SignatureRow, InviteAnswerRow)
 
 
 async def account_ids(session: AsyncSession) -> set[str]:

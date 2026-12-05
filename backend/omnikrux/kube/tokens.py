@@ -77,13 +77,15 @@ def refresh_due(token: BearerToken, fetched_at: datetime, now: datetime) -> bool
 class CachedToken:
     """Share one refresh, even when a request waiting on it is cancelled. A refresh that fails
     while the cached token is still valid serves that token, and tries again after
-    REFRESH_RETRY_SECONDS; failures are never cached."""
+    REFRESH_RETRY_SECONDS. With no valid token, a failed login is answered again for
+    REFRESH_RETRY_SECONDS without starting the login again (a broken plugin is not run per call)."""
 
     def __init__(self, fetch: TokenFetch, *, clock: Callable[[], datetime] = utcnow):
         self._fetch = fetch
         self._clock = clock
         self._cached: tuple[BearerToken, datetime] | None = None
         self._retry_at: datetime | None = None
+        self._failure: tuple[Exception, datetime] | None = None
         self._pending: tuple[asyncio.Task[BearerToken], int] | None = None
         self._generation = 0
 
@@ -105,6 +107,8 @@ class CachedToken:
                     return token
 
             if self._pending is None:
+                if self._failure and self._clock() < self._failure[1]:
+                    raise self._failure[0]
                 generation = self._generation
                 pending = asyncio.create_task(self._refresh(generation))
                 pending.add_done_callback(self._retrieve_exception)
@@ -128,11 +132,12 @@ class CachedToken:
             require_live_token(token, fetched_at)
             if generation == self._generation:
                 self._cached = token, fetched_at
-                self._retry_at = None
+                self._retry_at = self._failure = None
             return token
-        except Exception:
+        except Exception as exc:
             if generation == self._generation:
                 self._retry_at = self._clock() + timedelta(seconds=REFRESH_RETRY_SECONDS)
+                self._failure = exc, self._retry_at
             raise
         finally:
             self._pending = None
@@ -147,14 +152,14 @@ class CachedToken:
         # An already running fetch may finish, but cannot repopulate the invalidated cache.
         self._generation += 1
         self._cached = None
-        self._retry_at = None
+        self._retry_at = self._failure = None
 
     def reject(self, value: str) -> None:
         """The cluster refused `value` (401): the next request fetches a new token. A late 401
         for a token already replaced changes nothing."""
         if self._cached is not None and self._cached[0].value == value:
             self._cached = None
-            self._retry_at = None
+            self._retry_at = self._failure = None
 
 
 @dataclass(frozen=True)
@@ -220,7 +225,7 @@ class ExecPluginToken:
             env |= {
                 item["name"]: item["value"]
                 for item in (cfg.get("env") or [])
-                if env_allowed(item["name"])
+                if env_allowed(item["name"], command)
             }
             env.update(self._plan.env)
             env["KUBERNETES_EXEC_INFO"] = json.dumps(

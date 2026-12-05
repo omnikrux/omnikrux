@@ -1,17 +1,29 @@
 import { useState } from "react";
 import type { CalendarSaid, Invite } from "./api";
 import { words } from "./api";
-import { clock, localZone, whenText } from "./when";
+import { clock, dayText, localZone, whenText } from "./when";
 import s from "./EmailApp.module.css";
 
 type Answer = "accept" | "tentative" | "decline";
 const SAID = { accepted: "Accepted", tentative: "Tentative", declined: "Declined" } as const;
 const DONE = { accept: "accepted", tentative: "tentative", decline: "declined" } as const;
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const NAIVE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+const local = (d: string) => { const [y, m, n] = d.split("-").map(Number); return new Date(y, m - 1, n); };
+
+/** The time of an invite with its zone: an all-day date has none, a time without an offset is the
+ * invite's own zone and is shown as written, any other time is converted to this browser's zone. */
 function range(invite: Invite): string {
+  if (DAY.test(invite.start)) {
+    const a = local(invite.start), b = DAY.test(invite.end) ? local(invite.end) : a;
+    b.setDate(b.getDate() - 1);  // an all-day end is the day after the last one
+    return `${dayText(a)}${b.getTime() > a.getTime() ? ` to ${dayText(b)}` : ""}, all day`;
+  }
   const a = new Date(invite.start), b = new Date(invite.end);
   if (Number.isNaN(a.getTime())) return invite.start;
-  return Number.isNaN(b.getTime()) || b.getTime() === a.getTime() ? whenText(a) : `${whenText(a)} to ${clock(b)}`;
+  const zone = NAIVE.test(invite.start) && invite.tz ? invite.tz : localZone();
+  return `${Number.isNaN(b.getTime()) || b.getTime() === a.getTime() ? whenText(a) : `${whenText(a)} to ${clock(b)}`} (${zone})`;
 }
 
 function calendarLine(c: CalendarSaid, said: Invite["answer"]) {
@@ -46,7 +58,7 @@ export function InviteCard({ invite, readOnly, onAnswer, onRemove }: { invite: I
     <section className={s.invite} aria-label="Invitation">
       <h3 className={s.inviteTitle}>{invite.title}</h3>
       <dl className={s.facts}>
-        <dt>When</dt><dd>{range(invite)} ({localZone()})</dd>
+        <dt>When</dt><dd>{range(invite)}</dd>
         {invite.location && <><dt>Where</dt><dd>{invite.location}</dd></>}
         <dt>Organizer</dt><dd>{invite.organizer_name || invite.organizer_addr}</dd>
         {invite.guests > 0 && <><dt>Guests</dt><dd>{invite.guests}</dd></>}

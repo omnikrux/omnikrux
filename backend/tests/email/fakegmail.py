@@ -103,6 +103,7 @@ class FakeGmail:
         r.add_post(P + "/messages/{mid}/trash", self.trash)
         r.add_get(P + "/history", self.history_list)
         r.add_post(P + "/drafts", self.create_draft)
+        r.add_get(P + "/drafts", self.list_drafts)
         r.add_get(P + "/drafts/{did}", self.get_draft)
         r.add_put(P + "/drafts/{did}", self.put_draft)
         r.add_delete(P + "/drafts/{did}", self.delete_draft)
@@ -233,6 +234,12 @@ class FakeGmail:
             body["message"]["raw"] + "=="
         )
         return web.json_response({"id": request.match_info["did"]})
+
+    async def list_drafts(self, request):
+        """Like Gmail: each draft has its own id, apart from the id of the message inside it."""
+        return web.json_response(
+            {"drafts": [{"id": d, "message": {"id": f"m-{d}"}} for d in self.drafts]}
+        )
 
     async def get_draft(self, request):
         raw = self.drafts.get(request.match_info["did"])

@@ -24,6 +24,7 @@ async def imap_app(start_email, fake_hub):
             account("acc_1", "imap", ADDRESS, needs=["mail.read", "mail.send"])
         )
         fake_hub.credentials["acc_1"] = imap.creds()
+        client.imap = imap
         client.mid = f"INBOX|{imap.add(raw=INVITE)}"
         client.cancel_mid = f"INBOX|{imap.add(raw=CANCEL)}"
         yield client
@@ -141,3 +142,20 @@ async def test_answer_is_remembered_and_decline_removes_the_event(imap_app, fake
     assert invite["answer"] == "declined"
     (cancel,) = await thread_invites(imap_app, imap_app.cancel_mid)
     assert cancel["calendar"] is False  # the event is gone again
+
+
+async def test_an_answer_follows_the_same_time_but_not_a_rescheduled_one(imap_app, fake_hub):
+    fake_hub.relay_answers[ADD] = ADDED
+    await answer(imap_app)
+    moved = INVITE.replace(b"20261210T100000", b"20261211T100000").replace(
+        b"20261210T120000", b"20261211T120000"
+    )
+    later = f"INBOX|{imap_app.imap.add(raw=moved)}"
+    again = f"INBOX|{imap_app.imap.add(raw=INVITE)}"  # a copy of the same time
+    (invite,) = await thread_invites(imap_app, later)
+    assert invite["answer"] is None  # a new time is a new question
+    (invite,) = await thread_invites(imap_app, again)
+    assert invite["answer"] == "accepted"
+    await answer(imap_app, mid=later)  # answering the new time keeps the first answer
+    (invite,) = await thread_invites(imap_app, again)
+    assert invite["answer"] == "accepted"

@@ -6,6 +6,7 @@ import time
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import Literal
+from urllib.parse import quote
 
 import aiohttp
 
@@ -17,6 +18,7 @@ from omnikrux.email.providers import (
     ProviderError,
     Query,
     api,
+    term,
 )
 
 SELECT = "id,parentFolderId,conversationId,from,toRecipients,subject,receivedDateTime,isRead,flag,hasAttachments,categories"
@@ -123,7 +125,7 @@ class GraphProvider:
         else:
             since = datetime.now(UTC).timestamp() - FIRST_WINDOW_DAYS * 86400
             moment = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            url = f"/me/mailFolders/{folder.folder_id}/messages/delta"
+            url = f"/me/mailFolders/{quote(folder.folder_id, safe='')}/messages/delta"
             params = {"$select": SELECT, "$filter": f"receivedDateTime ge {moment}"}
         delta, more = cursor or "", False
         for _ in range(MAX_PAGES if not cursor else 50):
@@ -154,7 +156,7 @@ class GraphProvider:
         moment = before.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         page = await self._call(
             "GET",
-            f"/me/mailFolders/{folder.folder_id}/messages",
+            f"/me/mailFolders/{quote(folder.folder_id, safe='')}/messages",
             params={
                 "$select": SELECT,
                 "$top": str(limit),
@@ -165,7 +167,9 @@ class GraphProvider:
         return [header_of(item) for item in page["value"]]
 
     async def raw(self, message_id: str) -> bytes:
-        return await self._call("GET", f"/me/messages/{message_id}/$value", raw=True)
+        return await self._call(
+            "GET", f"/me/messages/{quote(message_id, safe='')}/$value", raw=True
+        )
 
     async def search(self, query: Query, limit: int = 100) -> list[Header]:
         params = {"$select": SELECT, "$top": str(limit)}
@@ -173,21 +177,14 @@ class GraphProvider:
             params["$filter"] = "flag/flagStatus eq 'flagged'"
         else:
             parts = []
-            if query.from_:
-                parts.append(f"from:{query.from_}")
-            if query.to:
-                parts.append(f"to:{query.to}")
-            if query.subject:
-                parts.append(
-                    f'subject:"{query.subject}"'
-                    if " " in query.subject
-                    else f"subject:{query.subject}"
-                )
+            for key, value in (("from", query.from_), ("to", query.to), ("subject", query.subject)):
+                if value:
+                    parts.append(term(key, value))
             if query.has_attachment:
                 parts.append("hasAttachments:true")
             if query.text:
-                parts.append(query.text)
-            params["$search"] = '"' + " ".join(parts).replace('"', "") + '"'
+                parts.append(query.text.replace('"', " "))
+            params["$search"] = '"' + " ".join(parts).replace('"', '\\"') + '"'
         page = await self._call("GET", "/me/messages", params=params)
         return [header_of(item) for item in page["value"]]
 
@@ -199,13 +196,16 @@ class GraphProvider:
             body["isRead"] = not unread
         if flagged is not None:
             body["flag"] = {"flagStatus": "flagged" if flagged else "notFlagged"}
-        await self._batch([("PATCH", f"/me/messages/{i}", body) for i in ids])
+        await self._batch([("PATCH", f"/me/messages/{quote(i, safe='')}", body) for i in ids])
 
     async def move(self, ids: list[str], to: Folder) -> list[str]:
         """The new ids of the mails that moved; raises only when none did (the calls run together,
         so the ones that worked must still be reported)."""
         answers = await self._batch(
-            [("POST", f"/me/messages/{i}/move", {"destinationId": to.folder_id}) for i in ids],
+            [
+                ("POST", f"/me/messages/{quote(i, safe='')}/move", {"destinationId": to.folder_id})
+                for i in ids
+            ],
             partial=True,
         )
         moved = [a["id"] for a in answers if isinstance(a, dict)]
@@ -214,7 +214,9 @@ class GraphProvider:
         return moved
 
     async def delete_forever(self, ids: list[str]) -> None:
-        await self._batch([("POST", f"/me/messages/{i}/permanentDelete", {}) for i in ids])
+        await self._batch(
+            [("POST", f"/me/messages/{quote(i, safe='')}/permanentDelete", {}) for i in ids]
+        )
 
     async def _batch(
         self, calls: list[tuple[str, str, dict]], partial: bool = False
@@ -263,7 +265,9 @@ class GraphProvider:
 
     async def rename_folder(self, folder: Folder, name: str) -> Folder:
         item = await self._call(
-            "PATCH", f"/me/mailFolders/{folder.folder_id}", json={"displayName": name}
+            "PATCH",
+            f"/me/mailFolders/{quote(folder.folder_id, safe='')}",
+            json={"displayName": name},
         )
         _folders.pop((self._base, self._token), None)
         return Folder(item["id"], item["displayName"], folder.role, None)
@@ -273,7 +277,7 @@ class GraphProvider:
         ids: list[str] = []
         page = await self._call(
             "GET",
-            f"/me/mailFolders/{folder.folder_id}/messages",
+            f"/me/mailFolders/{quote(folder.folder_id, safe='')}/messages",
             params={"$select": "id", "$top": "100"},
         )
         while True:
@@ -288,7 +292,7 @@ class GraphProvider:
                 raise ProviderError(
                     "rejected", "Some mail could not be moved to Trash, so the folder stays."
                 )
-        await self._call("DELETE", f"/me/mailFolders/{folder.folder_id}")
+        await self._call("DELETE", f"/me/mailFolders/{quote(folder.folder_id, safe='')}")
         _folders.pop((self._base, self._token), None)
 
     async def ensure_folder(self, role: Literal["snoozed"]) -> Folder:
@@ -305,7 +309,9 @@ class GraphProvider:
 
     async def _own_draft(self, message_id: str) -> None:
         # a draft id is only ever a draft, never received mail
-        item = await self._call("GET", f"/me/messages/{message_id}", params={"$select": "isDraft"})
+        item = await self._call(
+            "GET", f"/me/messages/{quote(message_id, safe='')}", params={"$select": "isDraft"}
+        )
         if not item.get("isDraft"):
             raise ProviderError("not_found", "That draft does not exist.")
 
@@ -332,7 +338,7 @@ class GraphProvider:
     async def delete_draft(self, draft_id: str) -> None:
         try:
             await self._own_draft(draft_id)
-            await self._call("DELETE", f"/me/messages/{draft_id}")
+            await self._call("DELETE", f"/me/messages/{quote(draft_id, safe='')}")
         except ProviderError as exc:
             if exc.code != "not_found":
                 raise
@@ -342,7 +348,7 @@ class GraphProvider:
     ) -> None:
         item = await self._call(
             "GET",
-            f"/me/messages/{message_id}",
+            f"/me/messages/{quote(message_id, safe='')}",
             params={"$expand": "microsoft.graph.eventMessage/event($select=id)"},
         )
         event = (item.get("event") or {}).get("id")

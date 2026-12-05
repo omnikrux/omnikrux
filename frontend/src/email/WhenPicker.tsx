@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useNow } from "../hooks/useNow";
 import { Dialog } from "./Dialog";
 import { fromInputs, localZone, whenOptions, whenText, type WhenKind } from "./when";
 import s from "./EmailApp.module.css";
@@ -9,11 +10,14 @@ const HINT = {
 };
 
 /** Quick choices and a custom date and time; `onPick` does the work and may throw words. */
-export function WhenPicker({ kind, address, onPick, onCancel, now = new Date() }: {
-  kind: WhenKind; address?: string; onPick(at: Date): Promise<void>; onCancel(): void; now?: Date;
+export function WhenPicker({ kind, address, onPick, onCancel, now: fixed }: {
+  kind: WhenKind; address?: string; onPick(at: Date): Promise<void>; onCancel(): void; now?: Date;  // now: fixed by tests; otherwise the clock moves and the quick choices follow
 }) {
-  const [options] = useState(() => whenOptions(now, kind));
-  const [chosen, setChosen] = useState<Date | null>(null);
+  const ticking = useNow(30000);
+  const now = fixed ?? ticking;
+  const options = useMemo(() => whenOptions(now, kind), [now, kind]);
+  const [label, setLabel] = useState<string | null>(null);  // by label: the choice follows the moving clock
+  const chosen = options.find((o) => o.label === label)?.at ?? null;
   const [date, setDate] = useState("");
   const [time, setTime] = useState("09:00");
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +39,7 @@ export function WhenPicker({ kind, address, onPick, onCancel, now = new Date() }
       <div className={s.options} role="group" aria-label="Quick choices">
         {options.map((o, i) => (
           <button key={o.label} type="button" data-first={i === 0 ? "" : undefined} className={s.option}
-            aria-pressed={!date && chosen?.getTime() === o.at.getTime()} onClick={() => { setDate(""); setChosen(o.at); setError(null); }}>
+            aria-pressed={!date && label === o.label} onClick={() => { setDate(""); setLabel(o.label); setError(null); }}>
             <span>{o.label}</span><span className={s.dim}>{whenText(o.at)}</span>
           </button>
         ))}

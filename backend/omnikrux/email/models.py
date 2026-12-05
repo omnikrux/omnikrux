@@ -103,5 +103,6 @@ class InviteAnswerRow(Base):
     account_id: Mapped[str] = mapped_column(String, primary_key=True)
     message_id: Mapped[str] = mapped_column(String, primary_key=True)
     uid: Mapped[str] = mapped_column(String, index=True)
+    start: Mapped[str] = mapped_column(String, default="")  # which occurrence or time was answered
     answer: Mapped[str] = mapped_column(String)  # accepted | tentative | declined
     in_calendar: Mapped[bool] = mapped_column(Boolean)

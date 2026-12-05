@@ -299,7 +299,7 @@ export function useTools({
           if (forwardGeneration.current !== generation.current) return;
           setOpen(null);
           setOutcome({
-            message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. Open http://localhost:${forward.local_port} on this computer. Stop it from the port-forwards menu at the top.`,
+            message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. ${forward.published ? `Open http://localhost:${forward.local_port} on this computer.` : `Open it on the machine running OmniKrux, at ${forward.address}.`} Stop it from the port-forwards menu at the top.`,
             tone: "ok",
           });
         }}

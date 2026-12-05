@@ -40,7 +40,7 @@ export function FolderDialog({ job, onClose, done }: { job: FolderJob; onClose()
     return (
       <Dialog label="Delete folder" onClose={onClose} onSubmit={() => void submit()}>
         <h2 className={s.dialogTitle}>Delete “{job.folder.name}”?</h2>
-        <p>{n > 0 ? `${n} ${n === 1 ? "message goes" : "messages go"} to Trash first, then the folder is removed.` : "Any messages in it go to Trash first, then the folder is removed."}</p>
+        <p>{job.folder.role === "label" ? "The label is removed. Its mail stays in All mail." : n > 0 ? `${n} ${n === 1 ? "message goes" : "messages go"} to Trash first, then the folder is removed.` : "Any messages in it go to Trash first, then the folder is removed."}</p>
         {error && <p className={s.error} role="alert">{error}</p>}
         <div className={s.actions}>
           <button type="button" className={s.ghost} data-first onClick={onClose}>Cancel</button>

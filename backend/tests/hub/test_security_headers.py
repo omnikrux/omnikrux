@@ -53,3 +53,13 @@ def test_the_hash_uses_line_feeds_because_browsers_normalize_windows_line_ends(t
     settings = Settings(data_dir=tmp_path, kubeconfig="", static_dir=static, **HUB_KEYS)
     with TestClient(create_app(settings), base_url="http://localhost") as client:
         assert f"'sha256-{digest}'" in client.get("/").headers["content-security-policy"]
+
+
+def test_health_ignores_allowed_hosts(tmp_path):
+    """The container's health check calls 127.0.0.1 whatever OMNIKRUX_ALLOWED_HOSTS says."""
+    settings = Settings(
+        data_dir=tmp_path, kubeconfig="", allowed_hosts=["omnikrux.example"], **HUB_KEYS
+    )
+    with TestClient(create_app(settings), base_url="http://127.0.0.1:8080") as client:
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/api/clusters").status_code == 400

@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from omnikrux.config import Settings
+from omnikrux.hub import APP_PREFIXES
 from omnikrux.hub.main import create_app
 from omnikrux.joinkey import HEADER
 from tests.hub.split import HUB_KEYS, KEYS
@@ -71,7 +72,7 @@ def beat(app_id: str, **extra) -> dict:
         "version": "0.1.0",
         "needs_hub": "0.2.0",
         "base_url": "http://127.0.0.1:8085",
-        "prefixes": [f"/api/{app_id}"],
+        "prefixes": [APP_PREFIXES.get(app_id, (f"/api/{app_id}",))[0]],
         "ui_entry": f"/apps/{app_id}/entry.js",
         "started_at": datetime(2026, 12, 2, tzinfo=UTC).isoformat(),
         **extra,

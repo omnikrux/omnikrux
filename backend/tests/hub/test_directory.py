@@ -10,12 +10,12 @@ from omnikrux.hub.apps import AppDirectory, Heartbeat, HeartbeatRefused
 
 
 def beat(app_id: str, prefixes: list[str], **changes) -> Heartbeat:
+    changes = {"base_url": "http://127.0.0.1:8082"} | changes
     return Heartbeat(
         id=app_id,
         title=app_id.title(),
         version="0.1.0",
         needs_hub="0.1.0",
-        base_url="http://127.0.0.1:8082",
         prefixes=prefixes,
         ui_entry=f"/apps/{app_id}/entry.js",
         started_at=datetime(2026, 12, 1, tzinfo=UTC),
@@ -119,3 +119,69 @@ async def test_an_app_counts_as_alive_before_its_heartbeat_is_saved(directory, m
     directory._apps.clear()
     await directory.load()  # the rows were still written
     assert {app.id for app in directory.apps()} == {"kubernetes", "monitoring"}
+
+
+async def test_an_app_cannot_take_another_apps_paths(directory):
+    with pytest.raises(HeartbeatRefused):
+        await directory.heartbeat(beat("calendar", ["/api/email/send"]))
+    await directory.heartbeat(beat("email", ["/api/email"]))
+    assert directory.owner("/api/email/send").id == "email"
+
+
+async def test_each_apps_real_prefixes_are_accepted(directory):
+    from omnikrux.calendar.app import PREFIXES as calendar
+    from omnikrux.email.app import PREFIXES as email
+    from omnikrux.kubernetes.main import PREFIXES as kubernetes
+    from omnikrux.monitoring.app import PREFIXES as monitoring
+
+    for app_id, prefixes in (
+        ("kubernetes", kubernetes),
+        ("monitoring", monitoring),
+        ("email", email),
+        ("calendar", calendar),
+    ):
+        await directory.heartbeat(beat(app_id, prefixes))
+
+
+async def test_an_app_cannot_ask_for_needs_that_are_not_its_own(directory):
+    with pytest.raises(HeartbeatRefused):
+        await directory.heartbeat(beat("calendar", ["/api/calendar"], needs=["mail.read"]))
+    await directory.heartbeat(beat("calendar", ["/api/calendar"], needs=["calendar"]))
+
+
+@pytest.mark.parametrize(
+    ("url", "ok"),
+    [
+        ("http://169.254.169.254", False),
+        ("http://evil.example:80", False),
+        ("http://email:8084", True),
+        ("http://127.0.0.1:9001", True),
+    ],
+)
+async def test_an_apps_address_is_its_service_name_or_loopback(directory, url, ok):
+    if ok:
+        await directory.heartbeat(beat("email", ["/api/email"], base_url=url))
+    else:
+        with pytest.raises(HeartbeatRefused):
+            await directory.heartbeat(beat("email", ["/api/email"], base_url=url))
+
+
+async def test_app_hosts_setting_adds_a_name(tmp_path, directory):
+    other = AppDirectory(
+        directory._sessionmaker, directory._audit, join_keys={}, app_hosts=("mail.lan",)
+    )
+    await other.heartbeat(beat("email", ["/api/email"], base_url="http://mail.lan:8084"))
+
+
+async def test_kubernetes_cannot_claim_a_monitoring_action_path(directory):
+    with pytest.raises(HeartbeatRefused):
+        await directory.heartbeat(beat("kubernetes", ["/api/actions/monitoring-x"]))
+    await directory.heartbeat(beat("monitoring", ["/api/actions/monitoring-"]))
+
+
+async def test_rights_saved_before_the_limits_are_not_loaded(directory):
+    await directory.heartbeat(beat("calendar", ["/api/calendar"], needs=["calendar"]))
+    directory._apps["calendar"].needs = ["mail.read"]
+    assert directory._saved_too_much(directory._apps["calendar"])
+    directory._apps["calendar"].needs = ["calendar"]
+    assert not directory._saved_too_much(directory._apps["calendar"])
