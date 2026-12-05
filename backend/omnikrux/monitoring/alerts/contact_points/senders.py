@@ -35,6 +35,7 @@ from omnikrux.monitoring import addresses as blocklist
 from omnikrux.monitoring.alerts.contact_points.types import (
     REQUIRED_SECRET,
     SECRET_UNREADABLE,
+    URL_PART_MIN,
     ContactPoint,
     ContactPointType,
     DeliveryFailed,
@@ -55,7 +56,6 @@ DETAIL_CHARS = 200
 MAX_LINES = 10
 MASK = "•••"
 # A URL part this long is treated as secret on its own (a webhook token in its path or query).
-URL_PART_MIN = 8
 
 # -- copy --------------------------------------------------------------------------------------
 

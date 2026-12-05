@@ -258,6 +258,9 @@ class AlertEngine:
         targets in line again (`reconcile_all` never raises)."""
         if self._reconcile_task is not None and not self._reconcile_task.done():
             return
+        startup = self._services.startup_reconcile
+        if startup is not None and not startup.done():
+            return  # the startup pass is still running: never two at once
         if self._reconciled_at is not None and 0 <= (now - self._reconciled_at).total_seconds() < (
             RECONCILE_SECONDS
         ):

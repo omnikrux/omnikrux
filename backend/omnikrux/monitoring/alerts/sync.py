@@ -646,8 +646,7 @@ class AlertSync:
             )
             if target.state == "error" and target.message == message:
                 continue
-            # Under the instances lock and the write lock, like a check's own write: a bump of
-            # `updated_at` in the middle of a check would drop that check's result.
+            # Held with the instances lock so this write and a check's write don't interleave.
             try:
                 async with (
                     self._services.notifier.instances_lock(target.id),

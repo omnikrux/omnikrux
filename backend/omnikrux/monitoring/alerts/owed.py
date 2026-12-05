@@ -25,6 +25,7 @@ from omnikrux.monitoring.models import (
     utc,
 )
 
+RESOLVED_SUMMARY = "{count} resolved."
 OWED_KEEP = timedelta(hours=24)  # an older notice is dropped: the incident is long past
 BACKOFF_FIRST = timedelta(minutes=1)
 BACKOFF_MAX = timedelta(hours=4)
@@ -118,7 +119,7 @@ async def owe(
                 merged = replace(
                     notice,
                     instances=tuple(kept.values()),
-                    summary=f"{len(kept)} resolved.",
+                    summary=RESOLVED_SUMMARY.format(count=len(kept)),
                 )
                 created = utc(old.created_at)
             await session.delete(old)
@@ -183,7 +184,7 @@ async def owe_closing(
             rule_name=rule.name,
             project_name=project,
             severity=rule.severity,
-            summary=f"{len(ended)} resolved. {reason}",
+            summary=f"{RESOLVED_SUMMARY.format(count=len(ended))} {reason}",
             instances=tuple(ended),
             link_hint=None,
             dedup_key=f"omnikrux-{target_id}",

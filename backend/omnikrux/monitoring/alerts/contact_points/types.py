@@ -34,6 +34,7 @@ MAX_USERNAME = 256
 DEFAULT_PORT = 587
 DEFAULT_SECURITY: EmailSecurity = "starttls"
 SECURITIES: tuple[EmailSecurity, ...] = get_args(EmailSecurity)
+URL_PART_MIN = 8  # a piece of an address this long may be a token
 DEFAULT_EVENTS_URL = "https://events.pagerduty.com/v2/enqueue"
 
 # Settings and secrets each type takes. `url_host` and `url_hint` are derived from a webhook's address on save;
@@ -265,7 +266,10 @@ def url_host(url: str) -> str:
 def url_hint(url: str) -> str:
     """The host and the first path segment of an address, the rest hidden: the token is never in it."""
     segment = next((p for p in urlsplit(url).path.split("/") if p), "")
-    return f"{url_host(url)}/{segment}/••••" if segment else url_host(url)
+    # A first segment as long as a token is hidden with the rest.
+    if segment and len(segment) < URL_PART_MIN:
+        return f"{url_host(url)}/{segment}/••••"
+    return f"{url_host(url)}/••••" if segment else url_host(url)
 
 
 def checked_address(address: object, rule: str) -> str:

@@ -1,6 +1,8 @@
 """M18 part A: caps and paging of instances, owed notices, silences, tool-limit dry runs and the
 webhook hint."""
 
+import asyncio
+import json
 from datetime import timedelta
 
 import pytest
@@ -8,11 +10,13 @@ from sqlalchemy import select
 
 from omnikrux.monitoring.alerts.contact_points.types import Notice, NoticeInstance
 from omnikrux.monitoring.alerts.dry_run import _is_query_mistake
+from omnikrux.monitoring.alerts.engine import AlertEngine
 from omnikrux.monitoring.alerts.owed import OWED_KEEP, owe
 from omnikrux.monitoring.alerts.silences import SLOW_PATTERN, pattern_problem
 from omnikrux.monitoring.alerts.store import InstanceRecord
 from omnikrux.monitoring.models import AlertOwedRow
-from tests.monitoring.alert_env import HOUR, MIN, NAME, SENT, T0, closed_port_url, vector
+from omnikrux.monitoring.models import now as models_now
+from tests.monitoring.alert_env import HOUR, MIN, NAME, SENT, T0, closed_port_url, until, vector
 
 ALERTS = "/api/monitoring/alerts"
 
@@ -93,15 +97,48 @@ async def test_owed_skips_busy_rows_and_prune_drops_old_ones(engine_env):
     assert await _owed_rows(env) == []
 
 
-async def test_the_loop_sends_owed_notices(engine_env):
+async def test_the_started_engine_sends_owed_notices(engine_env):
+    env = engine_env
+    _, target = await env.add_rule(for_seconds=0)
+    async with env.services.sessionmaker.begin() as session:
+        await owe(session, target.id, [env.cp_id], _resolved("/a"), models_now() - HOUR)
+    engine = AlertEngine(env.services, enabled=True)
+    engine._tick_seconds = 0.01
+    env.services.engine = engine
+    engine.start()
+    try:
+        await until(lambda: len(env.webhook.requests) >= 1)
+        for _ in range(200):  # the row goes right after the delivery is recorded
+            if not await _owed_rows(env):
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        await engine.stop()
+    assert [b["status"] for b in env.webhook.bodies()] == ["resolved"]
+    assert await _owed_rows(env) == []
+
+
+async def test_an_owed_row_taken_while_waiting_is_not_sent(engine_env):
     env = engine_env
     _, target = await env.add_rule(for_seconds=0)
     async with env.services.sessionmaker.begin() as session:
         await owe(session, target.id, [env.cp_id], _resolved("/a"), T0)
-    await env.notifier.send_owed(T0 + MIN)
-    assert await env.notifier.drain(10)
-    assert [b["status"] for b in env.webhook.bodies()] == ["resolved"]
-    assert await _owed_rows(env) == []
+    [row] = await env.services.alerts.owed(T0 + HOUR)
+    await env.services.alerts.owed_done(row.id)
+    await env.notifier._send_owed(row, T0 + HOUR)
+    assert env.webhook.requests == []
+
+
+async def test_a_failed_mixed_notice_is_owed_as_a_resolve(engine_env):
+    env = engine_env
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    env.webhook.mode = "error500"
+    env.prom.results[SENT] = vector(({"route": "/b"}, 0.9))
+    await env.tick(T0 + MIN)  # /b fires while /a resolves: one mixed notice, which fails
+    rows = await _owed_rows(env)
+    assert rows and all(json.loads(r.notice)["kind"] == "resolved" for r in rows)
 
 
 async def test_a_resolve_is_owed_in_the_same_write(engine_env):
@@ -125,13 +162,22 @@ async def test_backoff_forgets_deleted_targets(engine_env):
     assert list(env.notifier._backoff) == [("live", "cp")]
 
 
-async def test_a_pause_during_a_check_drops_the_result(engine_env):
+async def test_a_pause_during_a_check_drops_the_result(engine_env, monkeypatch):
     env = engine_env
     env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
     rule, _ = await env.add_rule(for_seconds=0)
-    await env.services.alerts.set_paused(rule.id, True)
+    alerts = env.services.alerts
+    real = alerts.get_target
+    paused = []
+
+    async def pause_first(id):  # after the source answered, before the result is written
+        if not paused:
+            paused.append(await alerts.set_paused(rule.id, True))
+        return await real(id)
+
+    monkeypatch.setattr(alerts, "get_target", pause_first)
     await env.tick(T0)
-    assert await env.instances(rule) == []
+    assert paused and await env.instances(rule) == []
 
 
 @pytest.mark.parametrize("pattern", ["(a?){40}a{40}", "(a?){2,}"])
@@ -210,3 +256,19 @@ async def test_a_tool_limit_or_a_down_source_does_not_block_a_save(
     )
     down = await http.post(f"{ALERTS}/rules", json=_rule(linked_project.project_id, "x", "Down"))
     assert down.status_code == 201, down.text
+
+
+async def test_an_unclosed_query_is_refused_in_a_project_with_a_filter(
+    monitoring_app, linked_project
+):
+    http, _ = monitoring_app
+    refused = await http.post(f"{ALERTS}/rules", json=_rule(linked_project.project_id, "sum(up"))
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "bad_query"
+
+
+def test_a_token_as_the_first_path_segment_is_hidden():
+    from omnikrux.monitoring.alerts.contact_points.types import url_hint
+
+    assert url_hint("https://h.example/hook/tok") == "https://h.example/hook/••••"
+    assert url_hint("https://h.example/T0123456789ABCDEF/x") == "https://h.example/••••"
+    assert url_hint("https://h.example/") == "https://h.example"

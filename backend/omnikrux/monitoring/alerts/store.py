@@ -1099,6 +1099,10 @@ class AlertStore:
                 for r in rows
             ]
 
+    async def owed_exists(self, id: int) -> bool:
+        async with self._sessionmaker() as session:
+            return await session.get(AlertOwedRow, id) is not None
+
     async def owed_done(self, id: int) -> None:
         async with writing(self._sessionmaker, None) as s:
             await s.execute(delete(AlertOwedRow).where(AlertOwedRow.id == id))

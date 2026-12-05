@@ -38,7 +38,8 @@ from omnikrux.monitoring.alerts.types import (
     ScopeKind,
 )
 from omnikrux.monitoring.projects.types import Project, UnknownGroup, UnknownProject
-from omnikrux.monitoring.query.filters import BAD_FILTER, NO_METRIC_NAME
+from omnikrux.monitoring.query.filters import BAD_FILTER, NO_METRIC_NAME, SELECTOR
+from omnikrux.monitoring.query.filters import UNREADABLE as UNCLOSED
 from omnikrux.monitoring.query.run import (
     NOT_LINKED,
     QUERY_LENGTH,
@@ -422,7 +423,12 @@ async def _plan(services: MonitoringServices, body: DryRunIn) -> list[_Planned]:
 
 def _is_query_mistake(message: str) -> bool:
     """True for a parse error (in `plain_query_error` words) or a filter that can't be placed."""
-    return message.startswith(UNREADABLE.split(":")[0]) or message in (BAD_FILTER, NO_METRIC_NAME)
+    return message.startswith(UNREADABLE.split(":")[0]) or message in (
+        BAD_FILTER,
+        NO_METRIC_NAME,
+        SELECTOR,
+        UNCLOSED,
+    )
 
 
 async def _read(

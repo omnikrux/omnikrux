@@ -1785,6 +1785,16 @@ async def overview(request: Request) -> OverviewOut:
     firing: list[FiringOut] = []
     by_project: dict[str, int] = {}
     by_group: dict[str, int] = {}
+    muted_rows: dict[str, list[InstanceRecord]] = {}
+    if active:
+        # One read for every firing target a silence might still mute (never one per target).
+        need = [
+            t.id
+            for r in rules
+            for t in by_rule.get(r.id, [])
+            if shown_state(t, r) == "firing" and stats[t.id].firing > stats[t.id].silenced
+        ]
+        muted_rows = await alerts.instances_for(need)
     for rule in rules:
         targets = by_rule.get(rule.id, [])
         state = _rule_state(rule, targets)
@@ -1802,7 +1812,7 @@ async def overview(request: Request) -> OverviewOut:
             muted = stat.silenced
             if active and stat.firing > muted:
                 # Marked at the next check; a silence that matches already reads as muted.
-                rows = await alerts.instances(target.id)
+                rows = muted_rows[target.id]
                 muted += await asyncio.to_thread(
                     lambda rows=rows: sum(
                         1

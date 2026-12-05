@@ -42,7 +42,7 @@ from omnikrux.monitoring.alerts.contact_points.types import (
     UnknownContactPoint,
 )
 from omnikrux.monitoring.alerts.evaluate import StepResult
-from omnikrux.monitoring.alerts.owed import OWED_KEEP, next_try
+from omnikrux.monitoring.alerts.owed import OWED_KEEP, RESOLVED_SUMMARY, next_try
 from omnikrux.monitoring.alerts.rule_expr import render_message
 from omnikrux.monitoring.alerts.silences import Silence, silenced_by
 from omnikrux.monitoring.alerts.store import InstanceRecord, RuleRecord, TargetRecord
@@ -66,7 +66,6 @@ NoticeReason = Literal["evaluation", "cant_check", "checking_again"]
 # -- copy --------------------------------------------------------------------------------------
 
 FIRING_SUMMARY = "{count} firing ({op} {threshold})."
-RESOLVED_SUMMARY = "{count} resolved."
 CANT_CHECK_SUMMARY = "OmniKrux couldn't check this rule {count} times in a row. {message}"
 CHECKING_AGAIN_SUMMARY = "OmniKrux can check this rule again."
 BELL_TITLE = "{rule} is firing in {project}"
@@ -396,16 +395,19 @@ class Notifier:
         ok = False
         try:
             async with self._keyed(("order", target_id, cp_id)):
-                if marks:  # a firing notice makes an older owed resolve stale
-                    await alerts.drop_owed(target_id, cp_id, notice.dedup_key, only_kind="resolved")
                 ok, message = await self._attempt(cp_id, notice)
                 if message is not None or ok:
                     await self._record(cp_id, target_id, notice, ok, message)
                 if ok:
                     self._backoff.pop((target_id, cp_id), None)
-                    await alerts.drop_owed(
-                        target_id, cp_id, notice.dedup_key, only_kind="resolved" if marks else None
-                    )
+                    # A firing notice takes the owed resolve only when it carried those series.
+                    if not marks or any(i.ends_at is not None for i in notice.instances):
+                        await alerts.drop_owed(
+                            target_id,
+                            cp_id,
+                            notice.dedup_key,
+                            only_kind="resolved" if marks else None,
+                        )
                     if marks:
                         await self._mark_told(target_id, cp_id, marks, now)
                 elif message is not None:
@@ -415,6 +417,7 @@ class Notifier:
                         if gone:
                             part = replace(
                                 notice,
+                                kind="resolved",
                                 instances=gone,
                                 summary=RESOLVED_SUMMARY.format(count=len(gone)),
                             )
@@ -445,6 +448,8 @@ class Notifier:
         alerts = self._services.alerts
         try:
             async with self._keyed(("order", row.target_id, row.contact_point_id)):
+                if not await alerts.owed_exists(row.id):  # taken or replaced while we waited
+                    return
                 ok, message = await self._attempt(row.contact_point_id, row.notice)
                 if message is not None or ok:
                     await self._record(row.contact_point_id, row.target_id, row.notice, ok, message)
