@@ -48,7 +48,7 @@ def _node_amount(resource: str, value: object) -> str:
         size = parse_bytes(text)
     except ValueError:
         return text
-    for unit, step in (("Gi", 2**30), ("Mi", 2**20)):
+    for unit, step in (("Ti", 2**40), ("Gi", 2**30), ("Mi", 2**20)):
         if size >= step:
             return f"{size / step:.1f}".removesuffix(".0") + f" {unit}"
     return text
@@ -310,9 +310,18 @@ def _strategy(strategy: object) -> str | None:
     return strategy["type"] + (f" ({', '.join(parts)})" if parts else "")
 
 
+POD_ROWS = 200  # a describe lists at most this many pods; the note says how many there are
+
+
+def _pods_note(pods: list[dict], empty: str | None) -> str | None:
+    if not pods:
+        return empty
+    return f"Showing {POD_ROWS} of {len(pods)} pods." if len(pods) > POD_ROWS else None
+
+
 def _pod_rows(pods: list[dict], *, namespace_column: bool) -> list[list[Cell]]:
     rows = []
-    for pod in _by_place(pods):
+    for pod in _by_place(pods)[:POD_ROWS]:
         md = pod.get("metadata") or {}
         columns = pod_row(pod, "").columns
         namespace = md.get("namespace") or ""
@@ -387,7 +396,7 @@ def _workload(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
             title="Pods",
             columns=["Name", "Status", "Ready", "Restarts", "Node"],
             rows=_pod_rows(pods, namespace_column=False),
-            note=None if pods else ctx.note(PODS, "No pods."),
+            note=_pods_note(pods, ctx.note(PODS, "No pods.")),
         )
     )
     return fields, sections
@@ -484,7 +493,7 @@ def _node(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
             title="Pods",
             columns=["Name", "Namespace", "Status", "Ready", "Restarts"],
             rows=_pod_rows(pods, namespace_column=True),
-            note=None if pods else ctx.note(PODS, "No pods run on this node."),
+            note=_pods_note(pods, ctx.note(PODS, "No pods run on this node.")),
         ),
     ]
     return fields, sections

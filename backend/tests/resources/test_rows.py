@@ -304,3 +304,12 @@ def test_pod_with_a_finished_container_and_a_running_one_is_running():
     done = {"state": {"terminated": {"reason": "Completed", "exitCode": 0}}, "ready": False}
     assert pod_status(pod("Running", [c(), done])) == ("Running", "ok")
     assert pod_status(pod("Running", [done]))[0] == "Completed"
+
+
+def test_parse_ts_naive_is_utc():
+    from datetime import UTC, datetime
+
+    from omnikrux.resources.rows import parse_ts
+
+    assert parse_ts("2024-01-01") == datetime(2024, 1, 1, tzinfo=UTC)
+    assert parse_ts("2024-01-01T10:00:00+02:00") == datetime(2024, 1, 1, 8, 0, tzinfo=UTC)

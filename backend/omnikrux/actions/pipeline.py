@@ -74,6 +74,7 @@ OPEN_DELETES_LIMIT = (
 )
 CONFLICT_STATUS = 409
 MAX_STORED_PLANS = 500  # open plans of every actor together
+MAX_PLANS_PER_ACTOR = 150  # above the 100 delete reviews, so the oldest of one actor goes first
 TOO_MANY_PLANS = (
     "Too many reviews are open. Wait 5 minutes for unused ones to expire, then try again."
 )
@@ -295,6 +296,9 @@ class PlanStore:
                 return None
             if limit is not None and self._open(plan.actor, plan.action) >= limit:
                 return None
+            mine = [k for k, (_, p) in self._plans.items() if p.actor == plan.actor]
+            if len(mine) >= MAX_PLANS_PER_ACTOR:  # one actor never pushes out another's reviews
+                del self._plans[mine[0]]  # dicts keep insertion order: the oldest
             self._plans[plan_id] = (now + self.ttl, plan)
         return plan_id
 
@@ -353,7 +357,7 @@ def render_diff(spec: KindSpec, planned: Planned, *, audit: bool = False) -> Dif
     secret = is_secret_resource(spec)
     before, after = planned.before, planned.after
     if audit:
-        before, after = mask_env_values(before, after)
+        before, after = mask_env_values(before, after, configmap=spec.key == "configmaps")
 
     def side(obj: dict | None) -> str:
         return "" if obj is None else to_yaml(obj, secret=secret)
@@ -647,11 +651,24 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
         details={"title": planned.title, "summary": list(planned.summary)},
         diff=audit_diff,
     )
+    begun: list[int] = []
+
+    async def begin() -> None:
+        begun.append(await audit.begin(entry))
+
     try:
-        audit_id = await audit.begin(entry)
+        await finish_even_if_cancelled(begin())
     except AuditUnavailable as exc:  # no audit, no change: the review stays usable
         plans.put_back(plan_id, stored)
         raise HTTPException(status_code=503, detail=no_audit_message(exc)) from exc
+    except asyncio.CancelledError:  # nothing was applied: the review stays usable
+        plans.put_back(plan_id, stored)
+        if begun:
+            await finish_even_if_cancelled(
+                audit.finish(begun[0], "failed", "The request stopped before the change started.")
+            )
+        raise
+    audit_id = begun[0]
 
     applied = None
     try:
@@ -673,7 +690,8 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
         await audit.finish(audit_id, "failed", str(exc.detail))
         raise
     except asyncio.CancelledError:  # cancelled mid-apply: whether the change landed isn't known
-        await finish_even_if_cancelled(audit.finish(audit_id, "unknown", CANCELLED))
+        if applied is None or applied.job_id is None:  # a started job finishes the record itself
+            await finish_even_if_cancelled(audit.finish(audit_id, "unknown", CANCELLED))
         raise
     except Exception as exc:  # a bug or a client error nobody mapped: not "may or may not"
         if applied is not None:  # the change landed; only closing the client failed

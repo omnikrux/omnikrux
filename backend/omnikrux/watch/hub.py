@@ -186,15 +186,17 @@ class WatchHub:
             known = {cid for cid, _ in self._caches}
             for sub in self._subscriptions:
                 known.update(cid for cid, _ in sub._queues)
-            for cid in known.difference(current):
-                await self._forget(cid)
+            finishing = [self._forget(cid) for cid in known.difference(current)]
+        for finish in finishing:  # outside the lock: a slow teardown must not stall other clusters
+            await finish
 
     async def forget(self, cluster_id: str) -> None:
         """Stop and drop every cache of a removed cluster and tell its subscribers.
 
         A no-op for a cluster the hub isn't watching."""
         async with self._lock:
-            await self._forget(cluster_id)
+            finish = self._forget(cluster_id)
+        await finish
 
     def status(self, cluster_id: str) -> tuple[str, str | None]:
         """The worst state of the cluster's watches; a kind it doesn't serve says nothing about it."""
@@ -224,8 +226,9 @@ class WatchHub:
 
     # --- internals ------------------------------------------------------------
 
-    async def _forget(self, cluster_id: str) -> None:
-        # Detach and drop everything synchronously, then wait for the stopped tasks.
+    def _forget(self, cluster_id: str):
+        """Detach and drop everything now (under the lock); the coroutine returned waits for the
+        stopped tasks and caches, and is awaited after the lock is released."""
         tasks: list[asyncio.Task] = []
         for sub in list(self._subscriptions):
             keys = [key for key in sub._queues if key[0] == cluster_id]
@@ -246,6 +249,11 @@ class WatchHub:
             caches.append(self._caches.pop(key))
         if caches:
             logger.debug("forgetting the watches of removed cluster %s", cluster_id)
+        return self._finish_forget(cluster_id, tasks, caches)
+
+    async def _finish_forget(
+        self, cluster_id: str, tasks: list[asyncio.Task], caches: list[WatchCache]
+    ) -> None:
         await _wait_all(tasks)
         for cache in caches:
             await cache.stop()

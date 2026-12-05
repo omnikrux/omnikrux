@@ -329,3 +329,13 @@ async def test_browser_gone_at_the_end_is_quiet():
 
     assert ws.sent == [{"type": "exit", "code": 0, "message": None, "cannot_run": False}]
     assert channel.closed
+
+
+async def test_idle_shell_is_closed(monkeypatch):
+    from omnikrux.exec import session
+
+    monkeypatch.setattr(session, "IDLE_SECONDS", 0.05)
+    channel, ws = FakeExecChannel(), BrowserSocket()
+    end = await asyncio.wait_for(ExecBridge(channel).run(ws), 5)
+    assert end.outcome == "ended" and "without input" in end.message
+    assert ws.closed == (1000, None) and ws.sent[-1]["type"] == "error"

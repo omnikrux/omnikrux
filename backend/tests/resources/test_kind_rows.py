@@ -258,7 +258,7 @@ def test_event_row_object_link_and_count():
     )
     row = kr.event_row(series, "c1")
     assert status_of(row) == ("Normal", "ok") and row.columns["count"] == 9
-    assert row.columns["last_seen"] == datetime(2026, 11, 6, 10, 0, tzinfo=UTC)
+    assert row.columns["last_seen"] == datetime(2026, 11, 6, 10, 9, tzinfo=UTC)  # the latest
     assert row.columns["object"]["kind_key"] is None
     only_series = obj(series={"lastObservedTime": "2026-11-06T10:09:00.000000Z"})
     assert kr.event_row(only_series, "c1").columns["last_seen"].minute == 9
@@ -397,3 +397,20 @@ def test_printer_rows_and_pod_rows_carry_their_resource_version():
     build = printer_row_builder([column], kind="Widget")
     assert build(with_version, "c1").columns["resource_version"] == "7"
     assert pod_row(with_version, "c1").columns["resource_version"] == "7"
+
+
+def test_statefulset_partition_and_ondelete_are_not_updating():
+    sts = obj(
+        spec={"replicas": 3, "updateStrategy": {"rollingUpdate": {"partition": 2}}},
+        status={"readyReplicas": 3, "updatedReplicas": 1},
+    )
+    assert status_of(kr.statefulset_row(sts, "c1")) == ("Ready", "ok")
+    sts["spec"]["updateStrategy"]["rollingUpdate"]["partition"] = 0
+    assert status_of(kr.statefulset_row(sts, "c1")) == ("Updating", "warn")
+    sts["spec"]["updateStrategy"] = {"type": "OnDelete"}
+    assert status_of(kr.statefulset_row(sts, "c1")) == ("Ready", "ok")
+    ds = obj(
+        spec={"updateStrategy": {"type": "OnDelete"}},
+        status={"desiredNumberScheduled": 3, "numberReady": 3, "updatedNumberScheduled": 1},
+    )
+    assert status_of(kr.daemonset_row(ds, "c1")) == ("Ready", "ok")

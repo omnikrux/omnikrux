@@ -124,9 +124,17 @@ def _cell(column: PrinterColumn, values: list | None) -> Any:
     return ",".join(str(c) for c in cells)
 
 
+GOOD_WORDS = frozenset(
+    {"true", "healthy", "running", "active", "ready", "succeeded", "bound", "available", "synced"}
+)
+BAD_WORDS = frozenset({"false", "failed", "error", "degraded", "unhealthy"})
+
+
 def _status_class(cell: Any) -> StatusClass:
     text = str(cell).lower() if cell is not None else ""
-    return "ok" if text == "true" else "bad" if text == "false" else "warn"
+    if text in GOOD_WORDS or text.endswith(" succeeded"):
+        return "ok"
+    return "bad" if text in BAD_WORDS else "warn"
 
 
 def printer_row_builder(
@@ -141,8 +149,10 @@ def printer_row_builder(
             cell = _cell(column, json_path(obj, column.json_path))
             row.columns[column.key] = cell
             if column.name in ("Ready", "Status"):
-                row.columns["status"] = cell
-                row.columns["status_class"] = _status_class(cell)
+                row.columns[f"{column.key}_class"] = _status_class(cell)
+                if column.name == "Ready" or "status" not in row.columns:  # the row's own status
+                    row.columns["status"] = cell
+                    row.columns["status_class"] = row.columns[f"{column.key}_class"]
         return row
 
     return build

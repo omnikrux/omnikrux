@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, aclosing
@@ -267,7 +268,7 @@ TAIL_BYTES = BYTE_LIMIT // 4  # per pod: many pods with huge lines must not fill
 async def _read_tail(stream: LogStream, pod: str) -> tuple[list[LogLine], ResumePoint, str | None]:
     """One pod's tail, not followed: its lines, where they got to, and why it failed (if it did,
     in words that name the pod)."""
-    lines: list[LogLine] = []
+    lines: deque[LogLine] = deque()
     size = 0
     position = ResumePoint()
     try:
@@ -278,10 +279,10 @@ async def _read_tail(stream: LogStream, pod: str) -> tuple[list[LogLine], Resume
                     lines.append(item)  # type: ignore[arg-type]
                     size += len(item["text"])
                     while size > TAIL_BYTES and len(lines) > 1:  # keep the newest lines
-                        size -= len(lines.pop(0)["text"])
+                        size -= len(lines.popleft()["text"])
     except LogStreamError as exc:
-        return lines, position, f"{pod}: {exc.message}"
-    return lines, position, None
+        return list(lines), position, f"{pod}: {exc.message}"
+    return list(lines), position, None
 
 
 async def _put_backlog(buffer: LineBuffer, backlog: list[LogLine]) -> None:
@@ -305,6 +306,8 @@ async def _produce_selector(
     follow: bool,
     since_time: str | None,
     tail_lines: int,
+    selector: str | None = None,
+    container: str | None = None,
 ) -> None:
     """A selector session: every pod's tail is read first (not followed, all at once) and sent
     merged in time order; then, when following, each pod is followed from where its tail ended."""
@@ -322,17 +325,55 @@ async def _produce_selector(
         )
         await _put_backlog(buffer, merge_backlog([lines for lines, _, _ in reads]))
         followed: list[tuple[str, LogStream]] = []
-        for (pod, container), (_, position, failure) in zip(targets, reads, strict=True):
+        for (pod, each), (_, position, failure) in zip(targets, reads, strict=True):
             if failure is not None:
                 buffer.put(Marker(marker=failure))  # the other pods go on
             elif follow and not previous:
-                followed.append((pod, stream_of(pod, container, follow=True, resume=position)))
-        await _follow(buffer, followed, merged=True)
+                followed.append((pod, stream_of(pod, each, follow=True, resume=position)))
+        watcher = None
+        if follow and not previous and selector is not None:
+            watcher = asyncio.create_task(
+                _mark_new_pods(
+                    buffer, connections, cluster, namespace, selector, container, targets
+                )
+            )
+        try:
+            await _follow(buffer, followed, merged=True)
+        finally:
+            if watcher is not None:
+                watcher.cancel()
     except Exception as exc:  # a bug: plain words out, details in the log
         log.warning("log stream failed", exc_info=exc)
         error = "Couldn't read the logs: something went wrong in the console. Try again."
     finally:
         buffer.finish(error)
+
+
+RESOLVE_SECONDS = 30  # how often a followed selector looks for pods that came or went
+POD_SET_CHANGED = "The pods of this selector changed. Reopen the logs to follow the new ones."
+
+
+async def _mark_new_pods(
+    buffer: LineBuffer,
+    connections: ClusterConnections,
+    cluster: str,
+    namespace: str,
+    selector: str,
+    container: str | None,
+    targets: list[tuple[str, str]],
+) -> None:
+    """Say once that the selector now matches other pods than the ones being followed (it does
+    not follow them: a new session would also re-read their tails)."""
+    known = set(targets)
+    while True:
+        await asyncio.sleep(RESOLVE_SECONDS)
+        try:
+            now, _ = await _targets(connections, cluster, namespace, None, selector, container)
+        except (KeyError, LogStreamError):
+            continue  # asked again next time
+        if not set(now) <= known:
+            buffer.put(Marker(marker=POD_SET_CHANGED))
+            return
 
 
 async def _follow(
@@ -463,6 +504,8 @@ async def _stream_logs(
                     follow=follow,
                     since_time=since_time,
                     tail_lines=tail_lines,
+                    selector=selector,
+                    container=container,
                 )
             )
         else:
@@ -579,9 +622,10 @@ async def download(
         cluster_id, namespace, name, container, previous,
     )  # fmt: skip
     suffix = "-previous" if previous else ""
+    filename = re.sub(r"[^A-Za-z0-9._-]", "_", f"{name}-{container}{suffix}") + ".log"
     return _ReleasingStreamingResponse(
         body(),
         release,
         media_type="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{name}-{container}{suffix}.log"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

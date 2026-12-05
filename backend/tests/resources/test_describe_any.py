@@ -618,3 +618,12 @@ def test_related_lists_are_narrowed_on_the_server_and_never_every_pod():
 
     no_selector = {"metadata": {"name": "web", "namespace": "demo"}, "spec": {}}
     assert related_lists(KINDS["deployments.apps"], no_selector) == []
+
+
+def test_related_pods_are_capped():
+    from omnikrux.resources.describe_any import POD_ROWS
+
+    pods = [pod(f"p{i:03d}", "", node="kind-worker") for i in range(500)]
+    d = describe_resource(KINDS["nodes"], node(), [], {"pods": pods})
+    s = section(d, "Pods")
+    assert len(s.rows) == POD_ROWS and s.note == f"Showing {POD_ROWS} of 500 pods."

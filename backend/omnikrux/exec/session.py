@@ -31,6 +31,7 @@ STDIN, STDOUT, STDERR, STATUS, RESIZE = range(5)
 PROTOCOL = "v4.channel.k8s.io"
 CONNECT_SECONDS = 30  # for the exec handshake
 CLOSE_SECONDS = 5
+IDLE_SECONDS = 30 * 60  # a shell nobody types into or resizes for this long is closed
 MAX_TERMINAL_SIDE = 10_000  # columns or rows; anything larger is not a terminal
 # The browser has gone: a send or close finds the socket closed.
 BROWSER_GONE = (WebSocketDisconnect, WebSocketDisconnected)
@@ -231,6 +232,11 @@ class SessionEnd(NamedTuple):
     message: str
 
 
+class IdleShell(Exception):
+    """The browser sent nothing for `IDLE_SECONDS`."""
+
+
+IDLE_MESSAGE = "The shell was closed after 30 minutes without input."
 BROWSER_LEFT = SessionEnd("ended", "The browser closed the shell.")
 
 
@@ -293,12 +299,17 @@ class ExecBridge:
             and not isinstance(exc, BROWSER_GONE)
         }
         for exc in failed.values():
-            log.warning("exec socket failed", exc_info=exc)
+            if not isinstance(exc, IdleShell):
+                log.warning("exec socket failed", exc_info=exc)
         end = BROWSER_LEFT
         with contextlib.suppress(*BROWSER_GONE):  # the browser may leave at this very moment
             if to_browser.done() and not to_browser.cancelled() and not to_browser.exception():
                 code, end = to_browser.result()  # the shell ended
                 await websocket.close(code=code)
+            elif to_shell in failed and isinstance(failed[to_shell], IdleShell):
+                end = SessionEnd("ended", IDLE_MESSAGE)
+                await websocket.send_text(json.dumps({"type": "error", "message": IDLE_MESSAGE}))
+                await websocket.close(code=1000)
             elif to_shell in failed:
                 message = (
                     "The console couldn't pass your typing to the shell "
@@ -317,7 +328,10 @@ class ExecBridge:
         """Keystrokes and resizes into the channel until the browser goes away. Messages that
         aren't one of the two are ignored."""
         while True:
-            event = await websocket.receive()
+            try:
+                event = await asyncio.wait_for(websocket.receive(), IDLE_SECONDS)
+            except TimeoutError as exc:
+                raise IdleShell from exc
             if event["type"] == "websocket.disconnect":
                 return
             msg = _browser_message(event.get("text") or "")

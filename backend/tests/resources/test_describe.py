@@ -68,11 +68,20 @@ def oom_pod() -> dict:
     }
 
 
+def test_old_oom_not_limit_hit():
+    [c] = describe_pod(oom_pod(), []).containers  # killed in 2026-11, long ago
+    assert c.limit_hit == []
+
+
 def test_oomkilled_last_state_and_limit_hit():
-    d = describe_pod(oom_pod(), [])
+    from datetime import UTC, datetime
+
+    pod = oom_pod()
+    last = pod["status"]["containerStatuses"][0]["lastState"]["terminated"]
+    last["finishedAt"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    d = describe_pod(pod, [])
     [c] = d.containers
     assert c.last_state == "Terminated: OOMKilled (exit 137)"
-    assert c.last_finished_at == "2026-11-06T10:05:00Z"
     assert c.limit_hit == ["memory"]
     assert c.requests == {"memory": "16Mi", "cpu": "10m"} and c.limits == {"memory": "32Mi"}
     assert c.restarts == 4 and c.ready is False and c.image == "busybox:1.36"

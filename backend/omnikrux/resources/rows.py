@@ -31,7 +31,9 @@ class ResourceRow(BaseModel):
 
 
 def parse_ts(value: str) -> datetime:
-    return datetime.fromisoformat(value).astimezone(UTC)
+    parsed = datetime.fromisoformat(value)
+    # a value with no zone is UTC, not the server's local time
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
 def base_row(obj: dict, cluster_id: str, kind: str) -> ResourceRow:

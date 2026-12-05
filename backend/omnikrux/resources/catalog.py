@@ -241,6 +241,10 @@ class KindCatalog:
             return None, None
         except TimeoutError as exc:
             if cap.expired():  # our cap: the discovery goes on and the next call joins it
+                if (stale := self._entries.get(cluster_id)) is not None:  # keep showing the kinds
+                    return ClusterKindsStatus(
+                        state="ok", message=None, failed_groups=stale.failed_groups
+                    ), stale
                 return ClusterKindsStatus(
                     state="loading", message="Still reading this cluster.", failed_groups={}
                 ), None

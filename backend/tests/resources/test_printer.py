@@ -104,3 +104,25 @@ def test_path_is_tokenised_once_not_once_per_row(monkeypatch):
     for i in range(1000):
         assert json_path({"a": {"b": i}}, ".a.b") == [i]
     assert len(calls) == 2  # ".a" and ".b", read once
+
+
+def test_ready_and_status_columns_keep_their_own_class():
+    columns = printer_columns(
+        [
+            {"name": "Ready", "type": "string", "jsonPath": ".status.ready"},
+            {"name": "Status", "type": "string", "jsonPath": ".status.message"},
+        ]
+    )
+    build = printer_row_builder(columns, kind="Widget")
+
+    def row(ready, message):
+        return build(
+            {"metadata": {"name": "w"}, "status": {"ready": ready, "message": message}}, "c"
+        )
+
+    ok = row("True", "Reconciliation succeeded")
+    assert ok.columns["pc_ready_class"] == "ok" and ok.columns["pc_status_class"] == "ok"
+    assert ok.columns["status_class"] == "ok"  # the row's own status follows Ready
+    assert row("False", "Healthy").columns["pc_ready_class"] == "bad"
+    assert row("True", "Healthy").columns["pc_status_class"] == "ok"
+    assert row("True", "Degraded").columns["pc_status_class"] == "bad"

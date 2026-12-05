@@ -265,10 +265,10 @@ async def describe_any(
         related = {w.key: items for w, items in pairs if isinstance(items, list)}
         errors = {w.key: why for w, why in pairs if isinstance(why, str)}
         if isinstance(events, Exception):
-            out = describe_resource(spec, obj, [], related, errors)
+            out = await asyncio.to_thread(describe_resource, spec, obj, [], related, errors)
             out.events_error = kube_error_message(events, f"list events for {spec.kind} {where}")
             return out
-        return describe_resource(spec, obj, events, related, errors)
+        return await asyncio.to_thread(describe_resource, spec, obj, events, related, errors)
 
     return await _call(request, cluster_id, f"describe {spec.kind} {where}", run)
 

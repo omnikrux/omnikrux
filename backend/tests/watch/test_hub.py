@@ -407,6 +407,25 @@ async def test_forget_calls_on_forget_for_each_forgotten_cluster(fake_registry_t
     await hub.close()
 
 
+async def test_forget_does_not_block_other_clusters(fake_registry_two_clusters):
+    release = asyncio.Event()
+
+    async def on_forget(cluster_id):
+        await release.wait()
+
+    hub = WatchHub(
+        fake_registry_two_clusters, _counting_source_for({}), idle_seconds=60, on_forget=on_forget
+    )
+    slow = asyncio.ensure_future(hub.forget("good"))
+    await asyncio.sleep(0.05)
+    assert not slow.done()
+    sub = await asyncio.wait_for(hub.subscribe("pods", ["bad"]), 1)  # the lock is free
+    release.set()
+    await slow
+    await sub.close()
+    await hub.close()
+
+
 async def test_a_subscriber_that_never_reads_is_cut_off_instead_of_queueing(monkeypatch):
     import asyncio
 
@@ -439,3 +458,16 @@ def test_an_unreachable_address_is_said_in_plain_words():
     assert default_watch_error(exc) == (
         "Can't reach this cluster at 10.0.0.9:6443. Check that it is running and that the address is right."
     )
+
+
+def test_a_tls_failure_is_not_called_unreachable():
+    import ssl
+
+    import aiohttp
+    from aiohttp.client_reqrep import ConnectionKey
+
+    from omnikrux.watch.cache import default_watch_error
+
+    key = ConnectionKey("10.0.0.9", 6443, True, None, None, None, None)
+    exc = aiohttp.ClientConnectorCertificateError(key, ssl.SSLCertVerificationError("bad ca"))
+    assert "check that it is running" not in default_watch_error(exc).lower()

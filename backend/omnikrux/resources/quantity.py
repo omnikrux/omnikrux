@@ -5,11 +5,12 @@ import re
 from decimal import Decimal
 
 _NUMBER = r"(?P<num>(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d{1,3})?)"
-_CPU = re.compile(rf"^{_NUMBER}(?P<suffix>[num])?$")
+_CPU = re.compile(rf"^{_NUMBER}(?P<suffix>[kmun])?$")
 _BYTES = re.compile(rf"^{_NUMBER}(?P<suffix>Ki|Mi|Gi|Ti|Pi|Ei|[kMGTPEm])?$")
 
 _CPU_MILLIS = {
     None: Decimal(1000),
+    "k": Decimal(1_000_000),
     "m": Decimal(1),
     "u": Decimal("0.001"),
     "n": Decimal("0.000001"),
