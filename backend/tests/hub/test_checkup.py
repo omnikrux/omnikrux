@@ -5,6 +5,7 @@ import logging
 
 import aiohttp
 from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
 
 from omnikrux.joinkey import HEADER
 from tests.fakekube import kubeconfig_for
@@ -18,6 +19,15 @@ def fake_app(hits: list) -> FastAPI:
     @api.get("/api/calendar/big")
     async def big():
         return [{"name": f"item-{i}", "value": "x" * 40} for i in range(2000)]
+
+    @api.get("/api/calendar/endless")
+    async def endless():
+        async def chunks():
+            while True:
+                yield b"x" * 1000
+                await asyncio.sleep(0.01)
+
+        return StreamingResponse(chunks())
 
     @api.post("/api/calendar/slow")
     async def slow(request: Request):
@@ -93,3 +103,25 @@ async def test_only_cluster_apps_hear_about_a_cluster(tmp_path, fake_api):
         assert (await get(f"{s.public}/api/clusters/{cluster_id}/uses"))[0] == 200
         await s.hub.state.directory.call_all("POST", f"/internal/clusters/{cluster_id}/forget")
         assert hits == []  # Calendar keeps nothing on a cluster: never asked
+
+
+async def test_upstream_released_when_client_disconnects(tmp_path, monkeypatch):
+    released: list[int] = []
+    original = aiohttp.ClientResponse.release
+    monkeypatch.setattr(
+        aiohttp.ClientResponse, "release", lambda self: (released.append(1), original(self))[1]
+    )
+    sock = bind()
+    async with split(tmp_path, apps=()) as s, serving(fake_app([]), [sock]):
+        await register(s, f"http://127.0.0.1:{sock.getsockname()[1]}")
+        host, port = s.public.removeprefix("http://").split(":")
+        reader, writer = await asyncio.open_connection(host, int(port))
+        writer.write(b"GET /api/calendar/endless HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        await writer.drain()
+        await reader.read(500)
+        writer.close()  # the browser leaves mid-answer
+        for _ in range(50):
+            if released:
+                break
+            await asyncio.sleep(0.1)
+        assert released

@@ -144,3 +144,13 @@ async def test_audit_clusters_lists_clusters_known_only_by_records(http):
     assert r.status_code == 200
     assert [c["id"] for c in r.json()] == sorted(c["id"] for c in r.json())
     assert {c["id"] for c in r.json()} == {"gone"}  # app records without a cluster are left out
+
+
+async def test_size_is_cached(http, monkeypatch):
+    client, audit = http
+    await audit.begin(entry())
+    assert (await client.get("/api/audit/size")).json()["records"] == 1
+    await audit.begin(entry())
+    assert (await client.get("/api/audit/size")).json()["records"] == 1  # still the kept answer
+    monkeypatch.setattr("omnikrux.audit.store.SIZE_CACHE_SECONDS", 0)
+    assert (await client.get("/api/audit/size")).json()["records"] == 2

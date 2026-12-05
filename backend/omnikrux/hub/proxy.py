@@ -153,6 +153,8 @@ async def forward(request: Request) -> Response:
                 yield chunk
         except aiohttp.ClientError as exc:  # the app went away mid-answer: end the stream
             log.warning("%s stopped answering %s (%s)", app.title, request.url.path, exc)
+        finally:
+            upstream.release()  # a browser that left mid-answer must not hold the connection
 
     response = StreamingResponse(
         body(), status_code=upstream.status, background=BackgroundTask(upstream.release)

@@ -7,6 +7,7 @@ Records never hold secret values: callers pass key names, never the values."""
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -134,6 +135,7 @@ NO_AUDIT = "Nothing was changed: the audit log can't be written ({reason})."
 UNKNOWN_PROVIDER = "unknown"
 MAX_MESSAGE = 2000
 MAX_REASON = 200
+SIZE_CACHE_SECONDS = 60
 
 
 def actor_of(conn: HTTPConnection) -> str:
@@ -274,6 +276,7 @@ class AuditLog:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], registry: ClusterLookup):
         self._sessionmaker = sessionmaker
         self._registry = registry
+        self._size_cache: tuple[float, dict[str, int]] | None = None
 
     async def begin(self, entry: AuditEntry, *, opened_by: str | None = None) -> int:
         """Write a `started` record and return its id. The cluster's name and provider are
@@ -495,6 +498,7 @@ class AuditLog:
                     await session.execute(delete(AuditRecord).where(AuditRecord.id.in_(ids)))
                     await session.commit()
             total += len(ids)
+            self._size_cache = None
             if len(ids) < batch:
                 return total
             await asyncio.sleep(0)  # let waiting writers in between batches
@@ -515,7 +519,11 @@ class AuditLog:
         return sorted(({"id": i, "name": n} for i, n in rows), key=lambda c: c["name"].lower())
 
     async def size(self) -> dict[str, int]:
-        """How many records the log holds and about how many bytes of text."""
+        """How many records the log holds and about how many bytes of text. Counting scans every
+        row, so an answer is kept for SIZE_CACHE_SECONDS."""
+        cached = self._size_cache
+        if cached and time.monotonic() - cached[0] < SIZE_CACHE_SECONDS:
+            return cached[1]
         columns = (
             AuditRecord.actor,
             AuditRecord.action,
@@ -532,4 +540,6 @@ class AuditLog:
             records, length = (
                 await session.execute(select(func.count(), func.sum(text_length)))
             ).one()
-        return {"records": records, "bytes": int(length or 0)}
+        answer = {"records": records, "bytes": int(length or 0)}
+        self._size_cache = (time.monotonic(), answer)
+        return answer
