@@ -12,8 +12,10 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from omnikrux.appkit import BodyLimitGuard
 from omnikrux.audit.api import router as audit_router
 from omnikrux.audit.store import AuditLog, keep_audit
 from omnikrux.cloud.adapters import make_adapters
@@ -57,14 +59,31 @@ class PublicTrustedHost(TrustedHostMiddleware):
     """Only the hosts the user reaches OmniKrux by, on the public port (no DNS rebinding); apps
     reach the internal port by the hub's container name, behind the join key."""
 
-    def __init__(self, app: ASGIApp, *, internal_port: int, **options: Any) -> None:
+    def __init__(
+        self, app: ASGIApp, *, internal_port: int, app_addresses: set[str], **options: Any
+    ) -> None:
         super().__init__(app, **options)
         self.internal_port = internal_port
+        self.app_addresses = app_addresses
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         server = scope.get("server")
         if server is not None and server[1] == self.internal_port:
             await self.app(scope, receive, send)
+            return
+        if scope["type"] == "http" and scope.get("path") == "/api/health":
+            # The container's health check calls by 127.0.0.1 whatever the allowed hosts are.
+            await self.app(scope, receive, send)
+            return
+        client = scope.get("client")
+        if scope["type"] in ("http", "websocket") and client and client[0] in self.app_addresses:
+            # An app container has no business on the public port (it would skip its join key).
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            await JSONResponse({"detail": "Apps use the internal port."}, status_code=403)(
+                scope, receive, send
+            )
             return
         await super().__call__(scope, receive, send)
 
@@ -106,7 +125,12 @@ def create_app(
             registry, tokens_for=broker.tokens_for, exec_resolver=bridge.resolve
         )
         audit = AuditLog(sessionmaker, registry)
-        directory = AppDirectory(sessionmaker, audit, join_keys=settings.app_join_keys)
+        directory = AppDirectory(
+            sessionmaker,
+            audit,
+            join_keys=settings.app_join_keys,
+            app_hosts=tuple(settings.app_hosts),
+        )
         await directory.load()
         apps = RemoteApps(directory)
         discovery = CloudDiscovery(
@@ -162,15 +186,25 @@ def create_app(
     app.state.settings = settings
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
     app.add_middleware(CrossOriginWriteGuard)
+    app.add_middleware(BodyLimitGuard)
+    # shortcut: addresses are learned from the first join-key call, so right after a restart an
+    # app address is not yet refused on the public port; resolve the service names at start.
+    app_addresses: set[str] = set()
     app.add_middleware(
         PublicTrustedHost,
+        app_addresses=app_addresses,
         allowed_hosts=settings.allowed_hosts,
         www_redirect=False,
         internal_port=internal_port,
     )
     # Outermost: the internal port answers only /internal/* with the join key (apps reach it by
     # the hub's container name, so the trusted-host check doesn't apply there).
-    app.add_middleware(InternalGate, keys=settings.app_join_keys, internal_port=internal_port)
+    app.add_middleware(
+        InternalGate,
+        keys=settings.app_join_keys,
+        internal_port=internal_port,
+        app_addresses=app_addresses,
+    )
     app.add_middleware(
         SecurityHeaders, static_dir=settings.static_dir
     )  # on every answer, refusals included

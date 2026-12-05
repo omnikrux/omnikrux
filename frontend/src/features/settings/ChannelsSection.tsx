@@ -10,7 +10,10 @@ import { Drawer } from "./Drawer";
 import settings from "./SettingsView.module.css";
 import s from "./HubSettings.module.css";
 
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+export const clock = (iso: string) => {
+  const at = new Date(iso), time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+};
 export const channelName = (ch: Channel) => ch.builtin ? "OmniKrux (always on)" : ch.name;
 
 function RemoveChannel({ channel, onClose, onRemoved, focusAfter }: { channel: Channel; onClose: () => void; onRemoved: () => void; focusAfter: React.RefObject<HTMLElement | null> }) {
@@ -35,8 +38,10 @@ function RemoveChannel({ channel, onClose, onRemoved, focusAfter }: { channel: C
 }
 
 function LastTest({ ch, fresh }: { ch: Channel; fresh?: ChannelResult }) {
-  const ok = fresh ? fresh.ok : ch.last_ok, message = fresh ? fresh.message : ch.last_message;
-  const at = fresh?.sent_at ?? ch.last_sent_at;
+  // The answer of a test just sent shows until the refetched list has one at least as new.
+  const own = !!fresh && !(fresh.sent_at && ch.last_sent_at && ch.last_sent_at >= fresh.sent_at);
+  const ok = own ? fresh!.ok : ch.last_ok, message = own ? fresh!.message : ch.last_message;
+  const at = (own && fresh!.sent_at) || ch.last_sent_at;
   if (ok === null || ok === undefined) return <span className={s.chip}>Never tested</span>;
   return <><span className={`${s.chip} ${ok ? s.ok : s.bad}`}>{ok ? "Delivered" : "Failed"}</span> <span className={s.sm}>{at ? clock(at) : ""}{!ok && message ? ` ${message}` : ""}</span></>;
 }

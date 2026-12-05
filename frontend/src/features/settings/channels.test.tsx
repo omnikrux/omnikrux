@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ChannelsSection } from "./ChannelsSection";
+import { ChannelsSection, clock } from "./ChannelsSection";
 import type { Channel } from "./api/hubAccounts";
 import { calls, fakeHub, refusal } from "../../test/fakeHub";
 
@@ -37,6 +37,21 @@ it("Send test shows the result with its time, and a failure with its reason", as
   expect(row.getByText(/\d\d:\d\d.*Slack answered 404/)).toBeTruthy();
 });
 
+it("a test answer older than the refetched list gives way to the list", async () => {
+  const newer = [base[0], ch({ id: "ch_slack", last_ok: true, last_sent_at: "2026-12-02T10:00:00Z" })];
+  fakeHub({ "GET /channels": { channels: newer, default_id: "ch_omnikrux" }, "POST /channels/ch_slack/test": { ok: false, message: "old", sent_at: "2026-12-02T09:12:00Z" } });
+  wrap();
+  await userEvent.click(await screen.findByRole("button", { name: "Send test to #it-alerts" }));
+  await waitFor(() => expect(screen.getAllByText("Delivered").length).toBe(1));
+  expect(screen.queryByText("Failed")).toBeNull();
+});
+
+it("clock shows the date when the day is not today", () => {
+  expect(clock(new Date().toISOString())).toMatch(/^\d\d:\d\d$/);
+  expect(clock("2020-03-04T09:12:00Z")).toMatch(/Mar.*\d\d:\d\d|\d.*\d\d:\d\d/);
+  expect(clock("2020-03-04T09:12:00Z").length).toBeGreaterThan(5);
+});
+
 it("adds a Slack channel with the secret in secrets, and shows a refusal", async () => {
   const f = fakeHub({
     "GET /channels": { channels: base, default_id: "ch_omnikrux" },
@@ -51,6 +66,19 @@ it("adds a Slack channel with the secret in secrets, and shows a refusal", async
   await user.click(form.getByRole("button", { name: "Add channel" }));
   expect((await form.findByRole("alert")).textContent).toContain("hooks.slack.com");
   expect(JSON.parse(String(calls(f, "POST /channels")[0][1]!.body))).toEqual({ kind: "slack", name: "#ops", settings: {}, secrets: { webhook_url: "https://example.org/x" } });
+});
+
+it("a stored optional token can be removed, and an empty optional field is not sent", async () => {
+  const ntfy = ch({ id: "ch_ntfy", kind: "ntfy", name: "phone", settings: { topic: "ops" }, secret_set: { token: true } });
+  const f = fakeHub({ "GET /channels": { channels: [base[0], ntfy], default_id: "ch_omnikrux" }, "PATCH /channels/ch_ntfy": ntfy });
+  wrap();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit phone" }));
+  const form = within(await screen.findByRole("dialog", { name: "Edit phone" }));
+  await user.click(form.getByLabelText("Remove the stored value"));
+  await user.click(form.getByRole("button", { name: "Save channel" }));
+  await waitFor(() => expect(calls(f, "PATCH /channels/ch_ntfy")).toHaveLength(1));
+  expect(JSON.parse(String(calls(f, "PATCH /channels/ch_ntfy")[0][1]!.body))).toEqual({ name: "phone", settings: { topic: "ops" }, secrets: { token: "" } });
 });
 
 it("remove asks first with focus on Cancel", async () => {

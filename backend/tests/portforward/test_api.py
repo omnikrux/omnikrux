@@ -38,6 +38,7 @@ async def test_start_list_and_stop_over_http(env):
         "remote_port": 8080,
         "local_port": port,
         "address": f"127.0.0.1:{port}",
+        "published": False,
         "pod": "web-1",
         "state": "listening",
         "message": None,

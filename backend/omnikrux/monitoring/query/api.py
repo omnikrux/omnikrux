@@ -22,7 +22,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from omnikrux.monitoring.bodies import TOO_BIG, limited_body
+from omnikrux.appkit import TOO_BIG, limited_body
 from omnikrux.monitoring.query.run import (
     DIRECTION_CHOICE,
     FIELD_INVALID,

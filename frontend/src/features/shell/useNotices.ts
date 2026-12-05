@@ -29,7 +29,7 @@ function showInBrowser(list: Notice[], first: boolean): void {
   if (news.length > MAX_BROWSER) new Notification(`${news.length - MAX_BROWSER} more in OmniKrux`, { tag: "omnikrux-notice-more" });
 }
 
-/** The hub's notices, newest first, refreshed every 20 s and when the tab gets focus. */
+/** The hub's notices, newest first, refreshed every 20 s while the tab is visible, and when it gets focus or shows again. */
 export function useNotices() {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [failed, setFailed] = useState(false);
@@ -50,10 +50,12 @@ export function useNotices() {
   }, []);
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), POLL_MS);
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, POLL_MS); // a hidden tab asks nothing
     const onFocus = () => void load();
+    const onVisible = () => { if (!document.hidden) void load(); };
     window.addEventListener("focus", onFocus);
-    return () => { clearInterval(timer); window.removeEventListener("focus", onFocus); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearInterval(timer); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); };
   }, [load]);
 
   const markRead = useCallback(async (id: number) => {

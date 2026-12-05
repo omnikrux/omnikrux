@@ -30,9 +30,9 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from omnikrux.appkit import TOO_BIG, limited_body
 from omnikrux.monitoring.alerts.sync import AlertChangeOut
 from omnikrux.monitoring.audit import begin_change, finish_change
-from omnikrux.monitoring.bodies import TOO_BIG, limited_body
 from omnikrux.monitoring.dashboards.loki_labels import LokiFacts, read_loki_facts
 from omnikrux.monitoring.dashboards.prometheus_pick import (
     PromLink,

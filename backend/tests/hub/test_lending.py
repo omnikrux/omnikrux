@@ -9,7 +9,7 @@ import pytest
 
 from omnikrux.hub.accounts.oauth import TokenSet
 from omnikrux.hub.accounts.service import LendError
-from tests.hub.conftest import GOOGLE_TOKEN, MS_TOKEN, token_answer
+from tests.hub.conftest import GOOGLE_TOKEN, MS_TOKEN, beat, token_answer
 
 ALL = ["mail.read", "mail.send", "calendar"]
 
@@ -258,7 +258,7 @@ def test_account_removed_during_a_refresh_leaves_no_cached_token(hub, monkeypatc
 
     error = hub.run(scenario())
     assert error.status == 404
-    assert account not in service._tokens and account not in service._locks
+    assert account not in service._tokens  # the lock stays: one lock per account, always
 
 
 def test_an_app_not_registered_yet_gets_no_account_list(hub):
@@ -270,3 +270,25 @@ def test_an_app_not_registered_yet_gets_no_account_list(hub):
     hub.register("calendar", ["calendar"])
     listed = hub.internal("GET", "/internal/accounts?app=calendar", app="calendar")
     assert len(listed.json()["accounts"]) == 1
+
+
+def test_an_app_cannot_declare_needs_that_are_not_its_own(hub):
+    refused = hub.internal(
+        "POST",
+        "/internal/apps/heartbeat",
+        app="calendar",
+        json=beat("calendar", needs=["mail.read", "calendar"]),
+    )
+    assert refused.status_code == 409
+
+
+def test_invalid_grant_clears_the_cached_token(hub):
+    account = _oauth_account(hub, "google")
+    service = hub.app.state.accounts
+    service.remember(account, TokenSet("at-old", datetime.now(UTC) + timedelta(seconds=60), None))
+    hub.outside.on(
+        "POST", GOOGLE_TOKEN, lambda request: httpx.Response(400, json={"error": "invalid_grant"})
+    )
+    answer = _lend(hub, account)
+    assert answer.json()["detail"]["code"] == "sign_in_expired", answer.text
+    assert account not in service._tokens

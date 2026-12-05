@@ -22,6 +22,7 @@ export function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: ()
   const [name, setName] = useState(channel?.name ?? "");
   const [values, setValues] = useState<Record<string, string>>(channel?.settings ?? {});
   const [account, setAccount] = useState(channel?.settings.account_id ?? "");
+  const [removed, setRemoved] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ChannelResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,7 +33,8 @@ export function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: ()
     const settings: Record<string, string> = {}, secrets: Record<string, string> = {};
     for (const f of FIELDS[kind]) {
       const v = (values[f.key] ?? "").trim();
-      if (f.secret) { if (v) secrets[f.key] = v; } else settings[f.key] = v;
+      // An empty secret keeps the stored one; "Remove it" sends "" to clear it. An empty optional setting is not sent.
+      if (f.secret) { if (v) secrets[f.key] = v; else if (removed[f.key]) secrets[f.key] = ""; } else if (v || !f.optional) settings[f.key] = v;
     }
     if (kind === "email") settings.account_id = account;
     return { kind, name: name.trim(), settings, secrets };
@@ -72,7 +74,7 @@ export function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: ()
       return <label key={f.key} className={s.field}>{f.label}
         <input className={f.secret ? s.mono : undefined} type={f.secret ? "password" : "text"} required={!f.optional && !(f.secret && stored)} autoComplete="off"
           value={values[f.key] ?? ""} onChange={e => set(f.key, e.target.value)} placeholder={f.secret && stored ? "Set. Leave empty to keep it" : f.placeholder} />
-        {f.secret && stored && <small>Set</small>}
+        {f.secret && stored && f.optional ? <small><label><input type="checkbox" checked={!!removed[f.key]} onChange={e => setRemoved(old => ({ ...old, [f.key]: e.target.checked }))} /> Remove the stored value</label></small> : f.secret && stored && <small>Set</small>}
       </label>;
     })}
     {result && <p className={result.ok ? s.sm : s.err} role={result.ok ? "status" : "alert"}>{result.ok ? "Test delivered." : `Test failed. ${result.message ?? ""}`}</p>}
