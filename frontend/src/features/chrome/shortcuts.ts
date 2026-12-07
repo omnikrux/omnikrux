@@ -32,6 +32,7 @@ export type ShortcutId =
   | "nodeShell"
   | "reveal"
   | "filter"
+  | "newYaml"
   | "kinds"
   | "palette"
   | "help"
@@ -126,6 +127,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "kinds", scope: "global", keys: [":"], match: [":"], label: "Jump to any kind", bar: "kinds" },
   { id: "palette", scope: "global", keys: ["Ctrl K"], match: ["k", "K"], ctrl: true, label: "Commands: kinds, views and the selected row's actions", bar: "commands" },
   { id: "filter", scope: "global", keys: ["/"], match: ["/"], label: "Filter rows", bar: "filter" },
+  { id: "newYaml", scope: "global", keys: ["n"], match: ["n"], label: "New from YAML, on a resource list" },
   { id: "help", scope: "global", keys: ["?"], match: ["?"], label: "Show all shortcuts" },
   { id: "deleteFocused", scope: "global", keys: ["Ctrl Del"], macKeys: ["⌘ ⌫"], label: "Delete what has the focus: a resource row (reviewed first) or a dock tab" },
   // In an open review (a change, a bulk delete, a debug container or node shell ask).
@@ -278,7 +280,7 @@ export function allGroups(kindKey?: string, app?: AppId, installed?: readonly st
   // Monitoring has no table, kinds, palette, dock or reviews, and the apps beside it only the switch and "?".
   const shown = (s: Shortcut, scope: Shortcut["scope"]) => s.scope === scope && (plain
     ? scope === "email" || scope === "calendar" || s.id === "apps" || s.id === "help"
-    : !monitoring || !["moveKind", "kinds", "palette", "filter", "deleteFocused", "confirmReview"].includes(s.id));
+    : !monitoring || !["moveKind", "kinds", "palette", "filter", "newYaml", "deleteFocused", "confirmReview"].includes(s.id));
   // An app this hub does not run has no key to list.
   const label = (s: Shortcut) => s.id === "apps" && installed
     ? { ...s, label: `Switch app (${APPS.filter((a) => !HUB_RUN.has(a.id) || installed.includes(a.id)).map((a) => `${a.label} ${a.key}`).join(", ")})` }
