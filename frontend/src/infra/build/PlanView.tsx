@@ -75,8 +75,10 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
   const typeName = (key: string) => { const d = env.definitions.find(x => x.key === key); return d ? labelOf(d.type) : ""; };
   const again = () => act(async () => onPlan((await startPlan(env.id)).id));
   const keepLive = (key: string) => act(async () => {
-    onChanged((await chooseDrift(env.id, key, "keep")).environment);
-    onPlan((await startPlan(env.id)).id);
+    const r = await chooseDrift(env.id, key, "keep");
+    onChanged(r.environment);
+    // On an unfinished adoption the server starts the new import plan itself.
+    onPlan(r.plan?.id ?? (await startPlan(env.id)).id);
   });
 
   return (

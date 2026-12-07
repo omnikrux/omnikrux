@@ -200,6 +200,16 @@ describe("plan", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Last plan" })).toBeTruthy());
     expect(screen.queryByRole("button", { name: "Apply 1 change" })).toBeNull();
   });
+  it("keeps a live value on an adoption and follows the new plan", async () => {
+    current = plan({ adopt: true, changes: [{ key: "orders-db", action: "update", fields: [{ name: "multi_az", before: true, after: false }], note: null }] });
+    routes["POST /api/infra/environments/e1/drift/orders-db"] = () => [200, { environment: env, plan: { ...current, id: "p2" } }];
+    routes["GET /api/infra/plans/p2"] = () => [200, plan({ id: "p2", status: "applied", changes: [] })];
+    routes["GET /api/infra/plans/p2/output?after=0"] = () => [200, { lines: [], next: 0 }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Keep the live value" }));
+    expect(await screen.findByText("Applied.")).toBeTruthy();
+    expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(0);
+  });
   it("cancels a waiting delete", async () => {
     current = plan({ status: "waiting", apply_at: new Date(Date.now() + 600_000).toISOString() });
     routes["POST /api/infra/plans/p1/cancel"] = () => { current = plan({ status: "cancelled" }); return [200, current]; };
