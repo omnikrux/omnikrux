@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { failure, HttpError } from "../../api/http";
-import { createEvent, editEvent, getEvent, removeEvent, setReminder } from "../api/client";
+import { answerEvent, createEvent, editEvent, getEvent, removeEvent, setReminder } from "../api/client";
 import { useReminder } from "../api/hooks";
-import type { CalendarOut, ChannelsOut, EventIn, EventOut, ReminderIn, Repeat, Scope } from "../api/types";
+import type { Answer, CalendarOut, ChannelsOut, EventIn, EventOut, ReminderIn, Repeat, Scope } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
 import { addMinutes, readValue, writeValue } from "../picker/when";
@@ -12,6 +12,7 @@ import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import { NoteBox } from "../notes/DayNotes";
 import { addDays, fromZoned, plusMinutes, zonedParts } from "../time";
 import { defaultReminder } from "../board/ReminderPicker";
+import { addGuests, AnswerBar, GuestField, GuestList } from "./Guests";
 
 const two = (n: number) => String(n).padStart(2, "0");
 const local = (iso: string, zone: string) => { const p = zonedParts(new Date(iso), zone); return `${p.y}-${two(p.m)}-${two(p.d)}T${two(p.h)}:${two(p.min)}`; };
@@ -35,7 +36,10 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   const event = opened ?? made;
   const writable = calendars.filter(c => c.state === "ok" && c.writable);
   const current = event ? calendars.find(c => c.key === event.calendar) : undefined;
-  const editable = event === null ? writable.length > 0 : current?.writable === true;
+  const writes = event === null ? writable.length > 0 : current?.writable === true;
+  // Only the organizer changes an event; a guest reads it and answers.
+  const invited = !!event?.invited;
+  const editable = writes && !invited;
   const [title, setTitle] = useState(event?.title ?? "");
   // Empty until picked: the calendars may still be loading when the panel opens, so the first one is read at save time.
   const [chosen, setCalendar] = useState(event?.calendar ?? "");
@@ -54,8 +58,19 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   const ruleChanged = repeatEdit !== undefined || endsEdit !== undefined;
   const ruleSent = !!repeat && repeat !== "custom" && (!event || ruleChanged);
   const [description, setDescription] = useState(event?.description ?? "");
+  const own = (current ?? calendars.find(c => c.key === calendar))?.address;
+  const invites = (current ?? calendars.find(c => c.key === calendar))?.invites === true;
+  const before = (event?.guests ?? []).filter(g => !g.organizer).map(g => g.address);
+  const [guests, setGuests] = useState(before);
+  const [draft, setDraft] = useState("");
+  const guestsChanged = invites && (guests.join() !== before.join() || !!draft.trim());
+  const hasGuests = before.length > 0 || (invites && guests.length > 0);
+  // The answer sent from this panel, over what the event had when it opened.
+  const [answered, setAnswered] = useState<EventOut | null>(null);
+  const [choice, setChoice] = useState<Answer>("accepted");
+  const people = answered?.guests?.length ? answered.guests : event?.guests ?? [];
   const [error, setError] = useState<FormError | null>(null);
-  const [ask, setAsk] = useState<"save" | "delete" | "confirm" | null>(null);
+  const [ask, setAsk] = useState<"save" | "delete" | "confirm" | "answer" | null>(null);
   const [busy, setBusy] = useState(false);
   // The event changed in the calendar since the panel opened: saving again would overwrite it.
   const [stale, setStale] = useState(false);
@@ -75,7 +90,8 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   // A time the person did not touch keeps the exact instant it had: the wall clock alone cannot tell the two hours of a clock change apart.
   const instant = (value: string, original: string | undefined) => (event && !event.all_day && original && value === local(original, zone) ? original : utc(value, zone));
 
-  const body = (): EventIn => ({
+  const body = (list: string[] | null): EventIn => ({
+    ...(list ? { guests: list } : {}),
     title: title.trim(),
     all_day: allDay,
     start: allDay ? start : instant(start, event?.start),
@@ -113,9 +129,25 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
       onClose();
     } catch (err) { setStale(err instanceof HttpError && err.status === 409); setError({ text: failure(err) }); setAsk(null); } finally { setBusy(false); }
   };
+  // Null leaves the guests as they are; an address still being typed counts.
+  const guestList = (): string[] | string | null => {
+    if (!guestsChanged) return null;
+    return addGuests(guests, draft, own);
+  };
   const save = (scope: Scope) => {
     const [account, cal] = split(calendar);
-    return run(() => (event ? editEvent(account, cal, event.id, body(), scope, { start: event.start, end: event.end }, event.etag) : createEvent(account, cal, body())), true);
+    const list = guestList() as string[] | null;
+    return run(() => (event ? editEvent(account, cal, event.id, body(list), scope, { start: event.start, end: event.end }, event.etag) : createEvent(account, cal, body(list))), true);
+  };
+  const answer = async (value: Answer, scope: Scope) => {
+    const [account, cal] = split(event!.calendar);
+    setBusy(true);
+    setError(null);
+    setAsk(null);
+    try {
+      setAnswered(await answerEvent(account, cal, event!.id, value, scope));
+      onChanged();
+    } catch (err) { setError({ text: failure(err) }); } finally { setBusy(false); }
   };
   const remove = (scope: Scope) => {
     const [account, cal] = split(event!.calendar);
@@ -123,6 +155,13 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   };
   const problem = (field: string, text: string) => { setError({ field, text }); focusField(field); };
   const onSave = () => {
+    // A guest's only change to save is their own reminder.
+    if (invited && writes) {
+      const bad = picked !== undefined ? reminderProblem(reminder) : null;
+      if (bad) { setError(bad); focusField(bad.field!); }
+      else if (picked !== undefined) void run(async () => { await setReminder("event", event!.key, picked); });
+      return;
+    }
     if (!editable) return;
     if (!title.trim()) return problem("ev-title", "Give the event a title.");
     if (!start) return problem("ev-start", "Pick when the event starts.");
@@ -132,19 +171,33 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
     if (bad) { setError(bad); focusField(bad.field!); return; }
     if (ruleSent && ends.kind === "date" && (!ends.until || ends.until < start.slice(0, 10))) return problem("ev-until", "Pick a last day on or after the start.");
     if (ruleSent && ends.kind === "count" && !(Number.isInteger(Number(ends.count)) && Number(ends.count) >= 1 && Number(ends.count) <= 999)) return problem("ev-count", "Give a number of times from 1 to 999.");
+    const list = guestList();
+    if (typeof list === "string") return problem("ev-guests", list);
     if (series) setAsk("save"); else void save(event && ruleChanged ? "all" : "this");
   };
 
+  const typed = addGuests(guests, draft, own);
+  const told = !invites ? 0 : !guestsChanged ? before.length : typeof typed === "string" ? guests.length : typed.length;
+  const count = `${told} ${told === 1 ? "guest" : "guests"}`;
+  const notice = !editable || !invites ? null : told ? `${count} will get ${before.length ? "the update" : "an invite"}.` : guestsChanged && before.length ? "The guests you removed will be told." : null;
+  const organizer = people.find(g => g.organizer);
+
   return (
-    <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} busy={busy} dirty={noteDirty} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
-      footer={editable && (
+    <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} busy={busy} dirty={noteDirty || guestsChanged} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
+      footer={writes && (
         <>
-          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{event ? "Save changes" : "Create event"}</button>
+          {notice && <span className={styles.footNote} role="status">{notice}</span>}
+          {(editable || picked !== undefined) && <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{invited ? "Save reminder" : event ? "Save changes" : "Create event"}</button>}
           {stale && <button type="button" className={styles.btn} onClick={() => { onChanged(); onClose(); }}>Reload event</button>}
           {event && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => setAsk(series ? "delete" : "confirm")}>Delete</button>}
         </>
       )}>
         {event === null && writable.length === 0 && <p className={styles.err} role="alert">No connected calendar can take new events. Connect one in Settings.</p>}
+        {invited && (
+          <AnswerBar organizer={organizer?.name || organizer?.address || "someone else"} mine={answered?.my_answer ?? event!.my_answer} sent={!!answered} busy={busy}
+            blocked={!current?.writable ? "This calendar is read only, so you cannot answer here" : !current.invites ? "This calendar's server does not send invites, so you cannot answer here" : null}
+            onAnswer={value => { if (series) { setChoice(value); setAsk("answer"); } else void answer(value, "this"); }} />
+        )}
         <div className={styles.field}><label htmlFor="ev-title">Title</label><input id="ev-title" maxLength={300} {...invalidProps(error, "ev-title")} value={title} disabled={!editable} onChange={e => setTitle(e.target.value)} /></div>
         {event === null ? (
           <div className={styles.field}>
@@ -153,11 +206,16 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
               {writable.map(c => <option key={c.key} value={c.key}>{c.name}</option>)}
             </select>
           </div>
-        ) : <p className={styles.hint} style={{ margin: 0 }}>Calendar: {current?.name ?? "no longer connected"}{editable ? "" : ". This calendar is read only."}</p>}
+        ) : <p className={styles.hint} style={{ margin: 0 }}>Calendar: {current?.name ?? "no longer connected"}{writes ? "" : ". This calendar is read only."}</p>}
         <label className={styles.switch}><input type="checkbox" checked={allDay} disabled={!editable} onChange={e => flip(e.target.checked)} />All day</label>
         <div className={styles.field}><label htmlFor="ev-start">{allDay ? "Starts on" : "Starts"}</label><DateField id="ev-start" {...invalidProps(error, "ev-start")} mode={allDay ? "date" : "datetime"} zone={zone} value={start} disabled={!editable} onChange={onStart} /></div>
         <div className={styles.field}><label htmlFor="ev-end">{allDay ? "Ends on" : "Ends"}</label><DateField id="ev-end" {...invalidProps(error, "ev-end")} mode={allDay ? "date" : "datetime"} zone={zone} value={end} disabled={!editable} onChange={setEnd} partner={start} /></div>
         <div className={styles.field}><label htmlFor="ev-loc">Location</label><input id="ev-loc" maxLength={500} value={location} disabled={!editable} onChange={e => setLocation(e.target.value)} /></div>
+        {editable && (
+          <GuestField guests={guests} draft={draft} own={own} error={error} available={invites} onGuests={list => { setGuests(list); setError(null); }} onDraft={setDraft} onProblem={text => problem("ev-guests", text)}
+            hint={event ? "Press Enter or comma to add. Guests are told about changes by email." : "Press Enter or comma to add. Guests get an invite by email when you create the event."} />
+        )}
+        {people.length > 0 && <GuestList guests={people} />}
         <div className={styles.field}>
           <label htmlFor="ev-repeat">Repeat</label>
           <select id="ev-repeat" value={repeat} disabled={!editable || (series && !loaded)} onChange={e => setRepeatEdit(e.target.value as Repeat | "")}>
@@ -177,16 +235,25 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
           </div>
         ) : null}
         <div className={styles.field}><label htmlFor="ev-desc">Description</label><textarea id="ev-desc" maxLength={20000} value={description} disabled={!editable} onChange={e => setDescription(e.target.value)} /></div>
-        {editable && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} allDay={allDay} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />}
+        {writes && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} allDay={allDay} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />}
         {event && <NoteBox kind="event" noteKey={event.key} label="OmniKrux note" hint="Stays in OmniKrux. It is not sent to the calendar." onDirty={setNoteDirty} />}
         {ask && (
           <div className={styles.dialog} role="alertdialog" aria-label={ask === "confirm" ? "Delete event" : "Which events?"}>
-            <span>{ask === "confirm" ? "Delete this event?" : ask === "delete" ? "Delete only this event, this and the events after it, or all events in the series?" : ruleChanged ? "The repeat changed. Apply it from this event on, or to all events in the series?" : "Change only this event, this and the events after it, or all events in the series?"}</span>
+            <span>{ask === "confirm" ? `Delete this event?${editable && told ? ` ${count} will get a cancellation.` : ""}`
+              : ask === "answer" ? "Answer only this event, or all events in the series?"
+              : ask === "delete" ? "Delete only this event, this and the events after it, or all events in the series?"
+              : hasGuests ? (ruleChanged ? "The repeat changed. It applies to all events in the series." : "Change only this event, or all events in the series?")
+              : ruleChanged ? "The repeat changed. Apply it from this event on, or to all events in the series?" : "Change only this event, this and the events after it, or all events in the series?"}</span>
             <div className={styles.row}>
-              {ask === "confirm" ? <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void remove("this")}>Yes, delete event</button> : (
+              {ask === "answer" ? (
+                <>
+                  <button type="button" className={styles.btn} disabled={busy} onClick={() => void answer(choice, "this")}>This event</button>
+                  <button type="button" className={styles.btn} disabled={busy} onClick={() => void answer(choice, "all")}>All events</button>
+                </>
+              ) : ask === "confirm" ? <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void remove("this")}>Yes, delete event</button> : (
                 <>
                   {!(ask === "save" && ruleChanged) && <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("this") : remove("this"))}>{ask === "delete" ? "Delete this event" : "This event"}</button>}
-                  <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("following") : remove("following"))}>{ask === "delete" ? "Delete this and following" : "This and following"}</button>
+                  {!(ask === "save" && hasGuests) && <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("following") : remove("following"))}>{ask === "delete" ? "Delete this and following" : "This and following"}</button>}
                   <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("all") : remove("all"))}>{ask === "delete" ? "Delete all events" : "All events"}</button>
                 </>
               )}

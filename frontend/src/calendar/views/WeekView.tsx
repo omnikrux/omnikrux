@@ -34,7 +34,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
   };
 
   const down = (e: PointerEvent<HTMLElement>, event: EventOut, index: number, resize: Resize) => {
-    if (e.button !== 0 || !d.onShift || d.writable[event.calendar] !== true) return;
+    if (e.button !== 0 || !d.onShift || d.writable[event.calendar] !== true || event.guests?.length) return;
     const col = e.currentTarget.parentElement!;
     gesture.current = { event, index, x: e.clientX, y: e.clientY, width: col.getBoundingClientRect().width, resize, moved: false, days: 0, minutes: 0, clocks: clocksOf(event, d.zone), top: scroller.current?.scrollTop ?? 0, cx: e.clientX, cy: e.clientY };
   };
@@ -112,7 +112,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                   const dy = moving?.resize === "start" ? (moving.minutes / 60) * HOUR : 0;
                   const height = moving?.resize === "start" ? Math.max(px - dy, (MIN_MINUTES / 60) * HOUR) : moving?.resize ? Math.max(px + (moving.minutes / 60) * HOUR, (MIN_MINUTES / 60) * HOUR) : px;
                   const lift = moving && !moving.resize ? `translate(${moving.days * moving.width}px, ${(moving.minutes / 60) * HOUR}px)` : undefined;
-                  const movable = !!b.event && !!d.onShift && d.writable[b.event.calendar] === true;
+                  const movable = !!b.event && !!d.onShift && d.writable[b.event.calendar] === true && !b.event.guests?.length;
                   return (
                     <div key={b.event?.key ?? b.w?.id} className={styles.lane} data-dragging={moving ? true : undefined}
                       style={{ top: (b.part.top / 60) * HOUR + dy, height, "--lines": Math.max(1, Math.floor((height - 6) / LINE)), transform: lift, left: `calc(${(lanes[k].lane / lanes[k].lanes) * 100}% + 2px)`, width: `calc(${100 / lanes[k].lanes}% - 4px)` } as CSSProperties}
