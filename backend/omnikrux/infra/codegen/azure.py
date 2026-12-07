@@ -17,8 +17,9 @@ def _group(o: One) -> dict:
     group per environment and region."""
     if o.adopted:
         return {"resource_group_name": o.extras.get("resource_group_name")}
-    ref = f"azurerm_resource_group.{o.alias}"
-    o.doc.add(f'resource "azurerm_resource_group" "{o.alias}"', {
+    # shared by the definitions of one account and region: no key starts with "_"
+    ref = f"azurerm_resource_group._shared_{o.alias}"
+    o.doc.add(f'resource "azurerm_resource_group" "_shared_{o.alias}"', {
         "provider": Ref(f"azurerm.{o.alias}"),
         "name": slug(f"{o.doc.service}-{o.doc.env}-{o.region}", 90),
         "location": o.region,
@@ -82,7 +83,10 @@ def vm(o: One) -> None:
         **source,
         "os_disk": None if o.adopted else [disk],
         "tags": o.tags(),
-    }, extras=True)  # fmt: skip
+    }, extras=True, keep=("zone",), ignore=(
+        # none of these can be read back, and a difference would replace the machine
+        "source_image_reference", "source_image_id", "admin_ssh_key", "admin_password",
+    ) if o.adopted else ())  # fmt: skip
 
 
 def disk(o: One) -> None:
@@ -91,11 +95,10 @@ def disk(o: One) -> None:
         "storage_account_type": o.core.get("disk_type"),
         "disk_size_gb": o.core.get("size_gb"),
         "create_option": "Empty",
-        # create_option cannot be read back and changing it would replace the disk
-        "lifecycle": [{"ignore_changes": Ref("[create_option, source_resource_id, source_uri]")}]
-        if o.adopted else None,
         "tags": o.tags(),
-    }, extras=True)  # fmt: skip
+    }, extras=True, keep=("zone",), ignore=(
+        # cannot be read back, and changing them would replace the disk
+        "create_option", "source_resource_id", "source_uri") if o.adopted else ())  # fmt: skip
     vm_ = o.one("attach", "vm")
     if vm_:
         o.resource("azurerm_virtual_machine_data_disk_attachment", {
@@ -159,6 +162,10 @@ def firewall(o: One) -> None:
     }, extras=True)  # fmt: skip
 
 
+_STORAGE_MB = (32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4193280, 4194304,
+               8388608, 16777216, 33553408)  # fmt: skip
+
+
 def database(o: One) -> None:
     engine = o.core.get("engine")
     kind = (
@@ -169,12 +176,15 @@ def database(o: One) -> None:
     storage = o.core.get("storage_gb")
     extra: dict = {}
     if storage and engine == "postgres":
-        extra["storage_mb"] = storage * 1024
+        # Azure sells these sizes only
+        extra["storage_mb"] = next((s for s in _STORAGE_MB if s >= storage * 1024), _STORAGE_MB[-1])
     elif storage:
-        extra["storage"] = [{"size_gb": storage}]
+        # a grown disk could only be shrunk back by replacing the server
+        extra["storage"] = [{"size_gb": storage, "auto_grow_enabled": False}]
     public = o.core.get("public")
-    if engine == "postgres" and public is not None:
-        extra["public_network_access_enabled"] = public
+    access = "public_network_access_enabled" if engine == "postgres" else "public_network_access"
+    if public is not None:
+        extra[access] = public if engine == "postgres" else "Enabled" if public else "Disabled"
     o.resource(kind, {
         "name": o.new(o.name()), **_place(o),
         "version": o.core.get("version"),
@@ -184,7 +194,7 @@ def database(o: One) -> None:
         "administrator_login": o.new("omnikrux"),
         "administrator_password": None if o.adopted else o.password(),
         "tags": o.tags(),
-    }, extras=True)  # fmt: skip
+    }, extras=True, keep=("delegated_subnet_id", "private_dns_zone_id", "zone", access))  # fmt: skip
 
 
 def bucket(o: One) -> None:
@@ -196,7 +206,7 @@ def bucket(o: One) -> None:
         "blob_properties": [{"versioning_enabled": o.core["versioning"]}]
         if o.core.get("versioning") is not None else None,
         "tags": o.tags(),
-    }, extras=True)  # fmt: skip
+    }, extras=True, keep=("is_hns_enabled", "nfsv3_enabled", "account_kind"))  # fmt: skip
     if not o.adopted:  # Azure always encrypts at rest, so `encryption` needs nothing
         o.resource("azurerm_storage_container", {
             "name": "data",
@@ -223,7 +233,7 @@ def dns_zone(o: One) -> None:
         if lb is not None and lb.get("type") == "load_balancer":
             if type_ != "A":
                 raise Broken(f"{o.key}: point at a load balancer with an A record on Azure")
-            data["records"] = [Ref(f"azurerm_public_ip.{ident(lb['key'])}_ip.ip_address")]
+            data["records"] = [Ref(f"azurerm_public_ip.{ident(lb['key'])}__ip.ip_address")]
         elif type_ == "CNAME":
             data["record"] = values[0] if values else None
         elif type_ == "TXT":
@@ -240,7 +250,7 @@ def load_balancer(o: One) -> None:
         "sku": o.new("Standard"),
         "frontend_ip_configuration": front,
         "tags": o.tags(),
-    }, extras=True)  # fmt: skip
+    }, extras=True, keep=("frontend_ip_configuration",))  # fmt: skip
     listeners = o.core.get("listeners") or []
     if not listeners:
         return
@@ -315,6 +325,7 @@ def kubernetes(o: One) -> None:
         "dns_prefix": o.new(o.name(54)),
         "default_node_pool": [first] if first else None,
         "identity": None if o.adopted else [{"type": "SystemAssigned"}],
+        "node_provisioning_profile": o.new([{"mode": "Manual"}]),
         "tags": o.tags(),
     }, extras=True)  # fmt: skip
     for p in pools[1:]:
@@ -335,4 +346,6 @@ TYPES = {
 
 def import_id(type_: str, native_id: str) -> str:
     # Resource Graph writes some ids in lower case; the provider wants this spelling
-    return re.sub("/resourcegroups/", "/resourceGroups/", native_id, flags=re.IGNORECASE)
+    for part in ("resourceGroups", "dnsZones"):
+        native_id = re.sub(f"/{part}/", f"/{part}/", native_id, flags=re.IGNORECASE)
+    return native_id

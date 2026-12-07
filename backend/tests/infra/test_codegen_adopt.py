@@ -150,3 +150,107 @@ def test_drift_ignores_what_is_not_a_change():
     wanted = {"key": "db", "core": {"version": "16", "public": False}, "extras": {}}
     now = {"core": {"version": "16.4"}, "extras": {}}
     assert codegen.drift(wanted, now) == []
+
+
+def test_only_what_is_not_in_state_yet_is_imported():
+    environment = {"service": "s", "name": "e", "definitions": [aws_vm()]}
+    assert "imports.tf" not in codegen.render(environment | {"imports": {}})
+    files = codegen.render(environment | {"imports": {"web": "arn:aws:ec2:r:1:instance/i-9"}})
+    assert 'id       = "i-9"' in files["imports.tf"]
+
+
+def test_an_adopted_key_starts_with_a_letter():
+    definition = codegen.from_live(row("aws", "s3:bucket", "2024-logs"), None)
+    assert definition["key"] == "r-2024-logs"
+    assert issubclass(codegen.Unsupported, ValueError)
+
+
+def render_one(definition):
+    return codegen.render({"service": "s", "name": "e", "definitions": [definition]})["main.tf"]
+
+
+@pytest.mark.parametrize(
+    ("provider", "native_type", "kept"),
+    [
+        ("aws", "rds:db", "[storage_encrypted, deletion_protection, tags]"),
+        ("gcp", "compute.googleapis.com/Instance", "[tags]"),
+        ("aws", "ec2:vpc", "[tags]"),
+    ],
+)
+def test_what_was_not_read_is_left_as_it_is(provider, native_type, kept):
+    definition = codegen.from_live(row(provider, native_type, tags={}), None)
+    definition["extras"] |= (
+        {"boot_disk": [{}], "network_interface": [{}]} if provider == "gcp" else {}
+    )
+    assert f"ignore_changes = {kept}" in render_one(definition)
+
+
+def test_adopting_does_not_guess_or_weaken():
+    balancer = codegen.from_live(row("aws", "elasticloadbalancing:loadbalancer"), None)
+    assert "load_balancer_type" not in render_one(balancer)
+    database = codegen.from_live(row("oci", "MysqlDbSystem"), None)
+    database["extras"] |= {"availability_domain": "AD-1", "subnet_id": "ocid1.subnet.x"}
+    assert "deletion_policy" not in render_one(database)
+    bucket = codegen.from_live(row("aws", "s3:bucket", facts={"public": True}), None)
+    assert "public_access_block" not in render_one(bucket)
+    bucket["core"]["public"] = False
+    assert "block_public_policy" in render_one(bucket)
+
+
+def test_azure_rules_are_watched_but_not_taken_over():
+    now = codegen.from_live(
+        row("azure", "microsoft.network/networksecuritygroups"),
+        detail(["In", "Allow tcp 22 from anywhere"]),
+    )
+    assert "rules" not in now["core"]
+    wanted = {"key": "fw", "core": {"rules": []}, "extras": {}}
+    assert [d["field"] for d in codegen.drift(wanted, now)] == ["rules"]
+
+
+def test_drift_sees_a_new_open_rule_next_to_a_named_one():
+    named = {"direction": "in", "protocol": "tcp", "ports": "443", "peer": "app", "action": "allow"}
+    wanted = {"key": "fw", "core": {"rules": [named]}, "extras": {}}
+    group = {
+        "direction": "in",
+        "protocol": "tcp",
+        "ports": "443",
+        "peer": "sg-1",
+        "action": "allow",
+    }
+    assert codegen.drift(wanted, {"core": {"rules": [group]}}) == []
+    opened = group | {"ports": "22", "peer": "0.0.0.0/0"}
+    assert codegen.drift(wanted, {"core": {"rules": [group, opened]}})
+
+
+def test_one_resource_and_one_account_per_environment():
+    twice = [aws_vm(), aws_vm() | {"key": "again"}]
+    files = codegen.render({"service": "s", "name": "e", "definitions": twice})
+    assert "var.fix_the_problems_of_again" in files["main.tf"]
+    assert files["imports.tf"].count("import {") == 1
+    other = codegen.from_live(row("aws", "s3:bucket", account_id="other-account"), None)
+    files = codegen.render({"service": "s", "name": "e", "definitions": [aws_vm(), other]})
+    assert "one account per cloud" in files["main.tf"]
+
+
+@pytest.mark.parametrize(
+    ("provider", "native_type", "ignored"),
+    [
+        ("azure", "microsoft.compute/disks", "create_option, source_resource_id, source_uri, zone"),
+        ("azure", "microsoft.compute/virtualmachines", "source_image_reference, source_image_id"),
+        ("azure", "microsoft.storage/storageaccounts", "is_hns_enabled, nfsv3_enabled"),
+        ("gcp", "compute.googleapis.com/Disk", "image, snapshot, description"),
+    ],
+)
+def test_what_would_replace_an_adopted_resource_is_ignored(provider, native_type, ignored):
+    definition = codegen.from_live(row(provider, native_type, tags={}), None)
+    for problem in codegen.validate(definition):
+        definition["extras"][problem["field"].removeprefix("extras.")] = "filled"
+    assert ignored in render_one(definition)
+
+
+def test_a_global_google_forwarding_rule():
+    definition = codegen.from_live(
+        row("gcp", "compute.googleapis.com/ForwardingRule", region="global"), None
+    )
+    main = render_one(definition)
+    assert "google_compute_global_forwarding_rule" in main and "region" not in main

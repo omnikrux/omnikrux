@@ -25,10 +25,6 @@ def _name(o: One, suffix: str = "") -> str:
     return name if name[0].isalpha() else f"g-{name}"
 
 
-def _labels(o: One) -> dict | None:
-    return o.tags()
-
-
 def _network(network: dict | None) -> Ref | None:
     return Ref(f"google_compute_network.{ident(network['key'])}.id") if network else None
 
@@ -63,8 +59,12 @@ def vm(o: One) -> None:
         "boot_disk": boot,
         "network_interface": interface,
         "tags": tags or None,
-        "labels": _labels(o),
-    }, extras=True)  # fmt: skip
+        "labels": o.tags(),
+    }, extras=True, keep=("tags",), ignore=("attached_disk",) if any(
+        link.get("kind") == "attach" and link.get("to") == o.key
+        for d in o.doc.defs.values() if d.get("type") == "disk"
+        for link in d.get("links") or []
+    ) else ())  # fmt: skip
 
 
 def disk(o: One) -> None:
@@ -76,8 +76,8 @@ def disk(o: One) -> None:
         "type": o.core.get("disk_type"),
         "zone": zone,
         "create_snapshot_before_destroy": True,
-        "labels": _labels(o),
-    }, extras=True)  # fmt: skip
+        "labels": o.tags(),
+    }, extras=True, keep=("image", "snapshot", "description"))  # fmt: skip
     if vm_:
         o.resource("google_compute_attached_disk", {
             "disk": Ref(f"{ref}.id"),
@@ -107,7 +107,9 @@ def firewall(o: One) -> None:
     firewall is one Google rule, so its rules are written together."""
     rules = o.core.get("rules") or []
     if o.adopted:
-        o.resource("google_compute_firewall", _merged(o, rules), extras=True)
+        # L1 does not read what an existing rule applies to; without this it would widen
+        keep = ("target_tags", "target_service_accounts", "source_service_accounts")
+        o.resource("google_compute_firewall", _merged(o, rules), extras=True, keep=keep)
         return
     for i, r in enumerate(rules):
         o.resource("google_compute_firewall", {
@@ -172,6 +174,9 @@ def database(o: One) -> None:
         "disk_size": o.core.get("storage_gb"),
         "final_backup_config": [{"enabled": True, "retention_days": 7}],
     }
+    if settings["disk_size"]:
+        # a grown disk could only be shrunk back by replacing the instance
+        settings["disk_autoresize"] = False
     days = o.core.get("backups_days")
     if days is not None:
         settings["backup_configuration"] = [{
@@ -187,7 +192,7 @@ def database(o: One) -> None:
         settings["ip_configuration"] = [ip]
     if not o.adopted:
         settings["edition"] = "ENTERPRISE"
-        settings["user_labels"] = _labels(o)
+        settings["user_labels"] = o.tags()
     instance = o.resource("google_sql_database_instance", {
         "name": o.new(_name(o)),
         "database_version": database_version,
@@ -211,7 +216,7 @@ def bucket(o: One) -> None:
         "uniform_bucket_level_access": o.new(True),
         "public_access_prevention": None if public is None else "inherited" if public else "enforced",
         "versioning": [{"enabled": versioning}] if versioning is not None else None,
-        "labels": _labels(o),
+        "labels": o.tags(),
     }, extras=True)  # fmt: skip
     if public and not o.adopted:  # Google always encrypts at rest, so `encryption` needs nothing
         o.resource("google_storage_bucket_iam_member", {
@@ -230,7 +235,7 @@ def dns_zone(o: One) -> None:
     zone = o.resource("google_dns_managed_zone", {
         "name": o.new(_name(o)),
         "dns_name": _dotted(domain) if domain else None,
-        "labels": _labels(o),
+        "labels": o.tags(),
     }, extras=True)  # fmt: skip
     for r in o.core.get("records") or []:
         name = r.get("name") or ""
@@ -256,7 +261,11 @@ def load_balancer(o: One) -> None:
     http = o.core.get("scheme") == "http"
     listeners = o.core.get("listeners") or []
     if o.adopted and not listeners:
-        o.resource("google_compute_forwarding_rule", {"region": split(o.region)[0]}, extras=True)
+        if o.region == "global":
+            o.resource("google_compute_global_forwarding_rule", {}, extras=True)
+        else:
+            rule = {"region": split(o.region)[0]}
+            o.resource("google_compute_forwarding_rule", rule, extras=True)
         return
     targets = o.linked("target", "vm")
     zones: dict[str, list[Ref]] = {}
@@ -297,7 +306,7 @@ def load_balancer(o: One) -> None:
             "ports": ports,
             "load_balancing_scheme": "EXTERNAL",
             "backend_service": Ref(f"{backend}.id"),
-            "labels": _labels(o),
+            "labels": o.tags(),
         }, extras=True)  # fmt: skip
         return
     url_map = o.resource(
@@ -311,9 +320,19 @@ def load_balancer(o: One) -> None:
         if certificate:
             if (o.doc.defs.get(certificate) or {}).get("type") != "certificate":
                 raise Broken(f"{o.key}: no certificate is called {certificate}")
-            data["certificate_manager_certificates"] = [
-                Ref(f"google_certificate_manager_certificate.{ident(certificate)}.id")
-            ]
+            # an external load balancer takes its certificate through a map
+            held = o.resource(
+                "google_certificate_manager_certificate_map",
+                {"name": _name(o, str(port))},
+                suffix=str(port),
+            )
+            o.resource("google_certificate_manager_certificate_map_entry", {
+                "name": _name(o, str(port)),
+                "map": Ref(f"{held}.name"),
+                "certificates": [Ref(f"google_certificate_manager_certificate.{ident(certificate)}.id")],
+                "matcher": "PRIMARY",
+            }, suffix=str(port))  # fmt: skip
+            data["certificate_map"] = Ref(f'"//certificatemanager.googleapis.com/${{{held}.id}}"')
         proxy = o.resource(
             f"google_compute_target_http{'s' if certificate else ''}_proxy", data, suffix=str(port)
         )
@@ -322,7 +341,7 @@ def load_balancer(o: One) -> None:
             "target": Ref(f"{proxy}.id"),
             "port_range": str(port),
             "load_balancing_scheme": "EXTERNAL_MANAGED",
-            "labels": _labels(o),
+            "labels": o.tags(),
         }, suffix=suffix, extras=i == 0)  # fmt: skip
 
 
@@ -338,7 +357,7 @@ def certificate(o: One) -> None:
     o.resource("google_certificate_manager_certificate", {
         "name": o.new(_name(o)),
         "managed": [{"domains": domains, "dns_authorizations": authorizations or None}],
-        "labels": _labels(o),
+        "labels": o.tags(),
     }, extras=True)  # fmt: skip
 
 
@@ -355,7 +374,7 @@ def kubernetes(o: One) -> None:
         "initial_node_count": o.new(1),
         "remove_default_node_pool": o.new(True),
         "deletion_protection": False,
-        "resource_labels": _labels(o),
+        "resource_labels": o.tags(),
     }, extras=True)  # fmt: skip
     for p in pools:
         o.resource("google_container_node_pool", {

@@ -1,6 +1,8 @@
 """Oracle Cloud: neutral definitions as oracle/oci resources. Every resource lives in a
 compartment: an adopted one keeps its own, a new one takes the account's (the `scope` variable)."""
 
+import hashlib
+
 from omnikrux.infra.codegen.base import Broken, One, ident, is_cidr, slug, span
 from omnikrux.infra.codegen.hcl import Ref
 
@@ -11,16 +13,15 @@ def provider(region: str, scope) -> dict:
     return {"region": None if region in ("", "global") else region}
 
 
-def _compartment(o: One):
-    return o.d.get("_compartment")  # set by render from the definition's scope
-
-
 def _base(o: One) -> dict:
-    return {"compartment_id": _compartment(o), "freeform_tags": o.tags()}
+    # `_compartment` is set by render from the definition's scope
+    return {"compartment_id": o.d["_compartment"], "freeform_tags": o.tags()}
 
 
 def _zone(o: One) -> Ref:
-    ref = o.data("oci_identity_availability_domains", {"compartment_id": _compartment(o)})
+    where = o.d["_compartment"]
+    other = "" if isinstance(where, Ref) else f"_{hashlib.sha256(where.encode()).hexdigest()[:6]}"
+    ref = o.data("oci_identity_availability_domains", {"compartment_id": where}, other)
     return Ref(f"{ref}.availability_domains[0].name")
 
 
@@ -173,9 +174,9 @@ def database(o: One) -> None:
             if days is not None else None,
             "admin_username": o.new("omnikrux"),
             "admin_password": None if o.adopted else o.password(),
-            "deletion_policy": [{"final_backup": "REQUIRE_FINAL_BACKUP",
-                                 "automatic_backup_retention": "RETAIN",
-                                 "is_delete_protected": False}],
+            "deletion_policy": o.new([{"final_backup": "REQUIRE_FINAL_BACKUP",
+                                       "automatic_backup_retention": "RETAIN",
+                                       "is_delete_protected": False}]),
         }, extras=True)  # fmt: skip
         return
     # `size` is the shape; storage grows by itself, so `storage_gb` needs nothing
@@ -199,7 +200,7 @@ def database(o: One) -> None:
 
 
 def _namespace(o: One) -> Ref:
-    ref = o.data("oci_objectstorage_namespace", {"compartment_id": _compartment(o)})
+    ref = o.data("oci_objectstorage_namespace", {})  # one per tenancy
     return Ref(f"{ref}.namespace")
 
 
@@ -312,6 +313,7 @@ def kubernetes(o: One) -> None:
         "kubernetes_version": version,
         "endpoint_config": [{"subnet_id": subnets[0]}] if subnets else None,
     }, extras=True)  # fmt: skip
+    # shortcut: a pool stays at `min` nodes, Oracle autoscaling is a cluster add-on
     for p in o.core.get("node_pools") or []:
         o.resource("oci_containerengine_node_pool", _base(o) | {
             "cluster_id": Ref(f"{cluster}.id"),

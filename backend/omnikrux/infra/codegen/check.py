@@ -4,7 +4,8 @@ passed here first, so this is also where user input is kept from becoming code."
 import ipaddress
 import re
 
-KEY = re.compile(r"[a-z0-9-]{1,40}")
+# a letter first and single hyphens, so `<key with _>__<suffix>` in the code reads back one way
+KEY = re.compile(r"(?=.{1,40}$)[a-z](-?[a-z0-9])*")
 PROVIDERS = ("aws", "azure", "gcp", "oci")
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _META = {"provider", "count", "for_each", "depends_on", "lifecycle", "provisioner", "connection",
@@ -61,7 +62,12 @@ _ADOPTED_EXTRAS = {
     ("azure", "vm"): ("network_interface_ids", "os_disk", "admin_username"),
     ("azure", "bucket"): ("account_tier", "account_replication_type"),
     ("azure", "certificate"): ("key_vault_id", "certificate_policy"),
-    ("azure", "kubernetes"): ("dns_prefix", "default_node_pool"),
+    ("azure", "kubernetes"): (
+        "dns_prefix",
+        "default_node_pool",
+        "identity",
+        "node_provisioning_profile",
+    ),
     ("gcp", "vm"): ("boot_disk", "network_interface"),
     ("gcp", "firewall"): ("network",),
     ("oci", "vm"): ("availability_domain",),
@@ -73,6 +79,9 @@ _ADOPTED_EXTRAS = {
     ("oci", "kubernetes"): ("vcn_id",),
 }
 _FROM_A_LINK = {"subnet_id", "subnet_ids", "vcn_id", "network", "vpc_config"}
+
+
+_PART = re.compile(r"[a-z0-9-]{1,40}")
 
 
 def _text(value) -> bool:
@@ -145,7 +154,7 @@ def _core(kind: str, value, field: str, provider: str, problems: list) -> None:
         seen: set = set()
         for i, s in _items(value, field, problems):
             name = s.get("name")
-            if not (isinstance(name, str) and KEY.fullmatch(name)):
+            if not (isinstance(name, str) and _PART.fullmatch(name)):
                 wrong(f".{i}.name", "Use small letters, digits and hyphens.")
             _unique(seen, name, f"{field}.{i}.name", "This subnet name", problems)
             if not _cidr(s.get("cidr")):
@@ -193,11 +202,13 @@ def _core(kind: str, value, field: str, provider: str, problems: list) -> None:
                 wrong(f".{i}.protocol", "Choose http, https, tcp or udp.")
             elif str(x["protocol"]).lower() == "https" and not x.get("certificate_key"):
                 wrong(f".{i}.certificate_key", "An https listener needs a certificate.")
+            if x.get("certificate_key") is not None and not isinstance(x["certificate_key"], str):
+                wrong(f".{i}.certificate_key", "Choose a certificate.")
     elif kind == "pools":
         seen = set()
         for i, p in _items(value, field, problems):
             name = p.get("name")
-            if not (isinstance(name, str) and KEY.fullmatch(name)):
+            if not (isinstance(name, str) and _PART.fullmatch(name)):
                 wrong(f".{i}.name", "Use small letters, digits and hyphens.")
             _unique(seen, name, f"{field}.{i}.name", "This pool name", problems)
             if not _text(p.get("size")):
@@ -214,7 +225,7 @@ def _arguments(data: dict, field: str, problems: list) -> None:
         where = f"{field}.{name}"
         if not isinstance(name, str) or not _NAME.fullmatch(name) or name in _META:
             problems.append((where, "This is not a provider argument OmniKrux can write."))
-        elif _SECRET.search(name) and isinstance(value, str):
+        elif _SECRET.search(name) and not isinstance(value, bool):  # yes/no flags are not secrets
             problems.append((where, "Passwords and keys are never written into the code."))
         elif isinstance(value, list):
             for item in value:
@@ -233,6 +244,12 @@ def _cloud(provider: str, type_: str, core: dict, problems: list) -> None:
         for r in core.get("records") or []:
             if isinstance(r, dict) and r.get("type") not in ("A", "AAAA", "CNAME", "TXT"):
                 problems.append(("core.records", "On Azure use A, AAAA, CNAME or TXT records."))
+    if (provider, type_) == ("aws", "load_balancer") and core.get("scheme"):
+        fits = ("http", "https") if core["scheme"] == "http" else ("tcp", "udp")
+        for x in core.get("listeners") or []:
+            if str(x.get("protocol")).lower() not in fits:
+                said = f"With {core['scheme']} use {' or '.join(fits)} listeners."
+                problems.append(("core.listeners", said))
     types = ("lower_cost", "balanced", "higher_performance", None)
     if (provider, type_) == ("oci", "disk") and core.get("disk_type") not in types:
         problems.append(("core.disk_type", "Choose lower_cost, balanced or higher_performance."))
@@ -244,7 +261,9 @@ def validate(definition: dict) -> list[dict]:
     problems: list[tuple[str, str]] = []
     key, type_, provider = (definition.get(k) for k in ("key", "type", "provider"))
     if not (isinstance(key, str) and KEY.fullmatch(key)):
-        problems.append(("key", "Use small letters, digits and hyphens, up to 40."))
+        problems.append(
+            ("key", "Start with a letter; small letters, digits and single hyphens, up to 40.")
+        )
     if type_ not in CORE:
         problems.append(("type", "OmniKrux cannot build this type."))
     if provider not in PROVIDERS:
@@ -275,6 +294,9 @@ def validate(definition: dict) -> list[dict]:
     if not problems:
         _cloud(provider, type_, core, problems)
     _arguments({k: v for k, v in extras.items() if not str(k).startswith("_")}, "extras", problems)
+    for name in ("_scope", "_import_id"):
+        if name in extras and not _text(extras[name]):
+            problems.append((f"extras.{name}", "This is not readable."))
     kinds = set()
     for link in links:
         if (
@@ -287,12 +309,18 @@ def validate(definition: dict) -> list[dict]:
             kinds.add(link["kind"])
     if "firewall" in kinds and provider not in _TAKES_FIREWALL.get(type_, ()):
         problems.append(("links", "This cloud cannot put a firewall on this."))
+    if adopted and "firewall" in kinds and (provider, type_) == ("gcp", "vm"):
+        said = "A firewall here would remove the network tags this machine already has."
+        problems.append(("links", said))
     if adopted:
         for name in _ADOPTED_EXTRAS.get((provider, type_), ()):
             if name not in extras and not (name in _FROM_A_LINK and "network" in kinds):
                 problems.append((f"extras.{name}", f"OmniKrux could not read {name}; fill it in."))
         if provider == "azure" and "resource_group_name" not in extras:
             problems.append(("extras.resource_group_name", "Say which resource group it is in."))
+        image = core.get("image") or extras.get("source_image_reference")
+        if (provider, type_) == ("azure", "vm") and not (image or extras.get("source_image_id")):
+            problems.append(("extras.source_image_id", "Say which image it was made from."))
     else:
         if provider in _NEEDS_NETWORK.get(type_, ()) and "network" not in kinds:
             problems.append(("links", "Connect this to a network."))

@@ -30,7 +30,7 @@ resource "oci_core_route_table" "net" {
   }
 }
 
-resource "oci_core_subnet" "net_front" {
+resource "oci_core_subnet" "net__front" {
   provider                   = oci.eu_frankfurt_1_acc12345
   compartment_id             = var.scope_acc12345_6789
   freeform_tags              = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
@@ -41,7 +41,7 @@ resource "oci_core_subnet" "net_front" {
   route_table_id             = oci_core_route_table.net.id
 }
 
-resource "oci_core_subnet" "net_back" {
+resource "oci_core_subnet" "net__back" {
   provider                   = oci.eu_frankfurt_1_acc12345
   compartment_id             = var.scope_acc12345_6789
   freeform_tags              = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
@@ -59,7 +59,7 @@ resource "oci_core_network_security_group" "web_fw" {
   display_name   = "shop-staging-web-fw"
 }
 
-resource "oci_core_network_security_group_security_rule" "web_fw_1" {
+resource "oci_core_network_security_group_security_rule" "web_fw__1" {
   provider                  = oci.eu_frankfurt_1_acc12345
   network_security_group_id = oci_core_network_security_group.web_fw.id
   direction                 = "INGRESS"
@@ -75,7 +75,7 @@ resource "oci_core_network_security_group_security_rule" "web_fw_1" {
   }
 }
 
-resource "oci_core_network_security_group_security_rule" "web_fw_2" {
+resource "oci_core_network_security_group_security_rule" "web_fw__2" {
   provider                  = oci.eu_frankfurt_1_acc12345
   network_security_group_id = oci_core_network_security_group.web_fw.id
   direction                 = "INGRESS"
@@ -91,7 +91,7 @@ resource "oci_core_network_security_group_security_rule" "web_fw_2" {
   }
 }
 
-resource "oci_core_network_security_group_security_rule" "web_fw_3" {
+resource "oci_core_network_security_group_security_rule" "web_fw__3" {
   provider                  = oci.eu_frankfurt_1_acc12345
   network_security_group_id = oci_core_network_security_group.web_fw.id
   direction                 = "EGRESS"
@@ -100,7 +100,7 @@ resource "oci_core_network_security_group_security_rule" "web_fw_3" {
   destination_type          = "CIDR_BLOCK"
 }
 
-data "oci_identity_availability_domains" "eu_frankfurt_1_acc12345" {
+data "oci_identity_availability_domains" "_shared_eu_frankfurt_1_acc12345" {
   provider       = oci.eu_frankfurt_1_acc12345
   compartment_id = var.scope_acc12345_6789
 }
@@ -110,7 +110,7 @@ resource "oci_core_instance" "web" {
   compartment_id      = var.scope_acc12345_6789
   freeform_tags       = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
   display_name        = "shop-staging-web"
-  availability_domain = data.oci_identity_availability_domains.eu_frankfurt_1_acc12345.availability_domains[0].name
+  availability_domain = data.oci_identity_availability_domains._shared_eu_frankfurt_1_acc12345.availability_domains[0].name
   shape               = "VM.Standard.E4.Flex"
 
   shape_config {
@@ -119,7 +119,7 @@ resource "oci_core_instance" "web" {
   }
 
   create_vnic_details {
-    subnet_id        = oci_core_subnet.net_front.id
+    subnet_id        = oci_core_subnet.net__front.id
     assign_public_ip = true
     nsg_ids          = [oci_core_network_security_group.web_fw.id]
   }
@@ -136,7 +136,7 @@ resource "oci_core_volume" "data" {
   compartment_id      = var.scope_acc12345_6789
   freeform_tags       = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
   display_name        = "shop-staging-data"
-  availability_domain = data.oci_identity_availability_domains.eu_frankfurt_1_acc12345.availability_domains[0].name
+  availability_domain = data.oci_identity_availability_domains._shared_eu_frankfurt_1_acc12345.availability_domains[0].name
   size_in_gbs         = 100
 }
 
@@ -152,13 +152,13 @@ resource "oci_mysql_mysql_db_system" "db" {
   compartment_id          = var.scope_acc12345_6789
   freeform_tags           = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
   display_name            = "shop-staging-db"
-  availability_domain     = data.oci_identity_availability_domains.eu_frankfurt_1_acc12345.availability_domains[0].name
-  subnet_id               = oci_core_subnet.net_back.id
+  availability_domain     = data.oci_identity_availability_domains._shared_eu_frankfurt_1_acc12345.availability_domains[0].name
+  subnet_id               = oci_core_subnet.net__back.id
   shape_name              = "MySQL.Free"
   mysql_version           = "8.4"
   data_storage_size_in_gb = 50
   admin_username          = "omnikrux"
-  admin_password          = var.db_password
+  admin_password          = var.db__password
 
   backup_policy {
     is_enabled        = true
@@ -172,16 +172,15 @@ resource "oci_mysql_mysql_db_system" "db" {
   }
 }
 
-data "oci_objectstorage_namespace" "eu_frankfurt_1_acc12345" {
-  provider       = oci.eu_frankfurt_1_acc12345
-  compartment_id = var.scope_acc12345_6789
+data "oci_objectstorage_namespace" "_shared_eu_frankfurt_1_acc12345" {
+  provider = oci.eu_frankfurt_1_acc12345
 }
 
 resource "oci_objectstorage_bucket" "files" {
   provider       = oci.eu_frankfurt_1_acc12345
   compartment_id = var.scope_acc12345_6789
   freeform_tags  = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
-  namespace      = data.oci_objectstorage_namespace.eu_frankfurt_1_acc12345.namespace
+  namespace      = data.oci_objectstorage_namespace._shared_eu_frankfurt_1_acc12345.namespace
   name           = "shop-staging-files"
   access_type    = "NoPublicAccess"
   versioning     = "Enabled"
@@ -215,7 +214,7 @@ resource "oci_load_balancer_load_balancer" "front" {
   freeform_tags              = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
   display_name               = "shop-staging-front"
   shape                      = "flexible"
-  subnet_ids                 = [oci_core_subnet.net_front.id]
+  subnet_ids                 = [oci_core_subnet.net__front.id]
   network_security_group_ids = [oci_core_network_security_group.web_fw.id]
 
   shape_details {
@@ -224,7 +223,7 @@ resource "oci_load_balancer_load_balancer" "front" {
   }
 }
 
-resource "oci_load_balancer_backend_set" "front_80" {
+resource "oci_load_balancer_backend_set" "front__80" {
   provider         = oci.eu_frankfurt_1_acc12345
   load_balancer_id = oci_load_balancer_load_balancer.front.id
   name             = "port-80"
@@ -236,24 +235,24 @@ resource "oci_load_balancer_backend_set" "front_80" {
   }
 }
 
-resource "oci_load_balancer_backend" "front_80_web" {
+resource "oci_load_balancer_backend" "front__80_web" {
   provider         = oci.eu_frankfurt_1_acc12345
   load_balancer_id = oci_load_balancer_load_balancer.front.id
-  backendset_name  = oci_load_balancer_backend_set.front_80.name
+  backendset_name  = oci_load_balancer_backend_set.front__80.name
   ip_address       = oci_core_instance.web.private_ip
   port             = 80
 }
 
-resource "oci_load_balancer_listener" "front_80" {
+resource "oci_load_balancer_listener" "front__80" {
   provider                 = oci.eu_frankfurt_1_acc12345
   load_balancer_id         = oci_load_balancer_load_balancer.front.id
   name                     = "port-80"
-  default_backend_set_name = oci_load_balancer_backend_set.front_80.name
+  default_backend_set_name = oci_load_balancer_backend_set.front__80.name
   port                     = 80
   protocol                 = "HTTP"
 }
 
-resource "oci_load_balancer_backend_set" "front_443" {
+resource "oci_load_balancer_backend_set" "front__443" {
   provider         = oci.eu_frankfurt_1_acc12345
   load_balancer_id = oci_load_balancer_load_balancer.front.id
   name             = "port-443"
@@ -265,19 +264,19 @@ resource "oci_load_balancer_backend_set" "front_443" {
   }
 }
 
-resource "oci_load_balancer_backend" "front_443_web" {
+resource "oci_load_balancer_backend" "front__443_web" {
   provider         = oci.eu_frankfurt_1_acc12345
   load_balancer_id = oci_load_balancer_load_balancer.front.id
-  backendset_name  = oci_load_balancer_backend_set.front_443.name
+  backendset_name  = oci_load_balancer_backend_set.front__443.name
   ip_address       = oci_core_instance.web.private_ip
   port             = 80
 }
 
-resource "oci_load_balancer_listener" "front_443" {
+resource "oci_load_balancer_listener" "front__443" {
   provider                 = oci.eu_frankfurt_1_acc12345
   load_balancer_id         = oci_load_balancer_load_balancer.front.id
   name                     = "port-443"
-  default_backend_set_name = oci_load_balancer_backend_set.front_443.name
+  default_backend_set_name = oci_load_balancer_backend_set.front__443.name
   port                     = 443
   protocol                 = "HTTP"
 
@@ -295,7 +294,7 @@ resource "oci_dns_zone" "zone" {
   zone_type      = "PRIMARY"
 }
 
-resource "oci_dns_rrset" "zone_shop_A" {
+resource "oci_dns_rrset" "zone__shop_A" {
   provider        = oci.eu_frankfurt_1_acc12345
   zone_name_or_id = oci_dns_zone.zone.id
   domain          = "shop.example.com"
@@ -318,11 +317,11 @@ resource "oci_containerengine_cluster" "cluster" {
   kubernetes_version = "v1.33"
 
   endpoint_config {
-    subnet_id = oci_core_subnet.net_front.id
+    subnet_id = oci_core_subnet.net__front.id
   }
 }
 
-resource "oci_containerengine_node_pool" "cluster_main" {
+resource "oci_containerengine_node_pool" "cluster__main" {
   provider           = oci.eu_frankfurt_1_acc12345
   compartment_id     = var.scope_acc12345_6789
   freeform_tags      = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
@@ -345,8 +344,8 @@ resource "oci_containerengine_node_pool" "cluster_main" {
     size = 1
 
     placement_configs {
-      availability_domain = data.oci_identity_availability_domains.eu_frankfurt_1_acc12345.availability_domains[0].name
-      subnet_id           = oci_core_subnet.net_front.id
+      availability_domain = data.oci_identity_availability_domains._shared_eu_frankfurt_1_acc12345.availability_domains[0].name
+      subnet_id           = oci_core_subnet.net__front.id
     }
   }
 }

@@ -137,9 +137,9 @@ def test_all_ten_types(cloud):
 @pytest.mark.parametrize("cloud", CLOUDS)
 def test_passwords_are_sensitive_variables(cloud):
     files = codegen.render(everything(cloud))
-    assert 'variable "db_password"' in files["variables.tf"]
+    assert 'variable "db__password"' in files["variables.tf"]
     assert "sensitive   = true" in files["variables.tf"]
-    assert "var.db_password" in files["main.tf"]
+    assert "var.db__password" in files["main.tf"]
 
 
 def one(definition, **environment):
@@ -148,8 +148,8 @@ def one(definition, **environment):
 
 def test_text_can_never_become_code():
     assert quote('a"\n${file("/etc/passwd")} %{x}') == r'"a\"\n$${file(\"/etc/passwd\")} %%{x}"'
-    bad = make("aws", "files", "bucket", {}, extras={"tags": {'a" = 1': "${var.db_password}"}})
-    assert '"a\\" = 1" = "$${var.db_password}"' in one(bad)["main.tf"]
+    bad = make("aws", "files", "bucket", {}, extras={"tags": {'a" = 1': "${var.db__password}"}})
+    assert '"a\\" = 1" = "$${var.db__password}"' in one(bad)["main.tf"]
 
 
 @pytest.mark.parametrize(
@@ -186,6 +186,19 @@ def test_a_firewall_that_would_not_apply_is_refused(cloud):
     assert "links" in [p["field"] for p in codegen.validate(definition)]
 
 
+def test_names_read_back_to_the_key():
+    environment = everything("aws")
+    keys = {d["key"] for d in environment["definitions"]}
+    main = codegen.render(environment)["main.tf"]
+    names = [line.split('"')[3] for line in main.splitlines() if line.startswith("resource ")]
+    assert {n.split("__")[0].replace("_", "-") for n in names} == keys
+
+
+@pytest.mark.parametrize("key", ["1db", "a--b", "-a", "a-", "a" * 41])
+def test_a_key_the_engine_could_not_read_back_is_refused(key):
+    assert [p["field"] for p in codegen.validate(make("aws", key, "bucket", {}))] == ["key"]
+
+
 def test_a_removed_definition_keeps_its_provider():
     gone = make("gcp", "files", "bucket", {})
     files = codegen.render({"service": "s", "name": "e", "definitions": [], "removed": [gone]})
@@ -218,3 +231,31 @@ def test_validate_names_the_field(type_, core, field):
 def test_nonsense_never_raises(definition):
     assert codegen.validate(definition)
     assert "fix_the_problems" in one(definition)["main.tf"]
+
+
+@pytest.mark.parametrize(
+    ("type_", "core", "extras"),
+    [
+        ("bucket", {}, {"password": 12345678}),
+        ("bucket", {}, {"_scope": {"x": 1}}),
+        ("bucket", {}, {"_import_id": 5}),
+        ("load_balancer", {"listeners": [{"port": 80, "protocol": "tcp", "certificate_key": []}]},
+         {}),
+    ],
+)  # fmt: skip
+def test_input_that_would_leak_or_crash_is_refused(type_, core, extras):
+    definition = make("aws", "x", type_, core, extras=extras)
+    assert codegen.validate(definition)
+    assert "fix_the_problems" in one(definition)["main.tf"]
+
+
+def test_aws_listeners_and_records_match_the_load_balancer():
+    listeners = [{"port": 443, "protocol": "tcp", "certificate_key": "cert"}]
+    environment = everything("aws")
+    by_key = {d["key"]: d for d in environment["definitions"]}
+    by_key["front"]["core"] = {"scheme": "tcp", "listeners": listeners}
+    by_key["zone"]["core"]["records"] = [{"name": "@", "type": "A", "ttl": 60, "values": ["front"]}]
+    main = codegen.render(environment)["main.tf"]
+    assert '"TLS"' in main and "evaluate_target_health" in main
+    by_key["front"]["core"]["scheme"] = "http"
+    assert [p["field"] for p in codegen.validate(by_key["front"])] == ["core.listeners"]

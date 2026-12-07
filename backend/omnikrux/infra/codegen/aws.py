@@ -52,7 +52,7 @@ def disk(o: One) -> None:
         "encrypted": o.new(True),
         "final_snapshot": True,
         "tags": o.tags(Name=o.name()),
-    }, extras=True)  # fmt: skip
+    }, extras=True, keep=("encrypted",))  # fmt: skip
     if vm_:
         o.resource("aws_volume_attachment", {
             "device_name": "/dev/sdf",  # shortcut: one data disk per VM, pick free names when needed
@@ -188,14 +188,14 @@ def database(o: One) -> None:
         # shortcut: fixed name, a second delete of the same key must remove the old snapshot first
         "final_snapshot_identifier": o.name(suffix="final"),
         "tags": o.tags(Name=o.name()),
-    }, extras=True)  # fmt: skip
+    }, extras=True, keep=("storage_encrypted", "deletion_protection"))  # fmt: skip
 
 
 def bucket(o: One) -> None:
     ref = o.resource("aws_s3_bucket", {"bucket": o.new(o.name()), "tags": o.tags()}, extras=True)
     target = {"bucket": Ref(f"{ref}.id")}
     public = o.core.get("public")
-    if public is not None and not o.adopted:
+    if public is False or (public and not o.adopted):
         blocked = not public
         o.resource("aws_s3_bucket_public_access_block", target | {
             "block_public_acls": blocked, "block_public_policy": blocked,
@@ -237,12 +237,20 @@ def dns_zone(o: One) -> None:
         "aws_route53_zone", {"name": o.core.get("domain"), "tags": o.tags()}, extras=True
     )
     for r in o.core.get("records") or []:
+        values = r.get("values") or []
+        target = o.doc.defs.get(values[0]) if len(values) == 1 else None
+        if r.get("type") in ("A", "AAAA") and (target or {}).get("type") == "load_balancer":
+            lb = f"aws_lb.{ident(values[0])}"
+            answer = {"alias": [{"name": Ref(f"{lb}.dns_name"), "zone_id": Ref(f"{lb}.zone_id"),
+                                 "evaluate_target_health": True}]}  # fmt: skip
+        else:
+            answer = {"ttl": r.get("ttl"), "records": _record_values(o, r)}
+        apex = r.get("name") in (None, "", "@")
         o.resource("aws_route53_record", {
             "zone_id": Ref(f"{zone}.zone_id"),
-            "name": r.get("name"),
+            "name": o.core.get("domain") if apex else r.get("name"),
             "type": r.get("type"),
-            "ttl": r.get("ttl"),
-            "records": _record_values(o, r),
+            **answer,
         }, suffix=f"{r.get('name') or 'root'}_{r.get('type')}")  # fmt: skip
 
 
@@ -252,7 +260,9 @@ def load_balancer(o: One) -> None:
     subnets = _subnet_refs(o, network_, True)
     lb = o.resource("aws_lb", {
         "name": o.new(o.name(32)),
-        "load_balancer_type": "application" if http else "network",
+        # unknown on an adopted one: guessing would replace it
+        "load_balancer_type": None if o.core.get("scheme") is None
+        else "application" if http else "network",
         "subnets": subnets or None,
         "security_groups": _groups(o),
         "tags": o.tags(Name=o.name()),
@@ -281,7 +291,7 @@ def load_balancer(o: One) -> None:
         o.resource("aws_lb_listener", {
             "load_balancer_arn": Ref(f"{lb}.arn"),
             "port": port,
-            "protocol": protocol,
+            "protocol": "TLS" if certificate and protocol == "TCP" else protocol,
             "certificate_arn": arn,
             "default_action": [{"type": "forward", "target_group_arn": Ref(f"{group}.arn")}],
         }, suffix=str(port))  # fmt: skip
@@ -298,7 +308,7 @@ def certificate(o: One) -> None:
     o.resource("aws_acm_certificate", {
         "domain_name": domains[0] if domains else None,
         "subject_alternative_names": domains[1:] or None,
-        "validation_method": "DNS",
+        "validation_method": o.new("DNS"),
         "tags": o.tags(Name=o.name()),
     }, extras=True)  # fmt: skip
 

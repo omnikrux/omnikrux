@@ -7,7 +7,7 @@ resource "aws_vpc" "net" {
   tags                 = { "Name" = "shop-staging-net", "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "aws_subnet" "net_front" {
+resource "aws_subnet" "net__front" {
   provider                = aws.eu_central_1_acc12345
   vpc_id                  = aws_vpc.net.id
   cidr_block              = "10.0.1.0/24"
@@ -16,7 +16,7 @@ resource "aws_subnet" "net_front" {
   tags                    = { "Name" = "shop-staging-net-front", "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "aws_subnet" "net_back" {
+resource "aws_subnet" "net__back" {
   provider                = aws.eu_central_1_acc12345
   vpc_id                  = aws_vpc.net.id
   cidr_block              = "10.0.2.0/24"
@@ -42,9 +42,9 @@ resource "aws_route_table" "net" {
   }
 }
 
-resource "aws_route_table_association" "net_front" {
+resource "aws_route_table_association" "net__front" {
   provider       = aws.eu_central_1_acc12345
-  subnet_id      = aws_subnet.net_front.id
+  subnet_id      = aws_subnet.net__front.id
   route_table_id = aws_route_table.net.id
 }
 
@@ -80,7 +80,7 @@ resource "aws_instance" "web" {
   provider                    = aws.eu_central_1_acc12345
   ami                         = "ami-0abc"
   instance_type               = "t3.small"
-  subnet_id                   = aws_subnet.net_front.id
+  subnet_id                   = aws_subnet.net__front.id
   vpc_security_group_ids      = [aws_security_group.web_fw.id]
   associate_public_ip_address = true
   tags                        = { "Name" = "shop-staging-web", "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
@@ -111,7 +111,7 @@ resource "aws_volume_attachment" "data" {
 resource "aws_db_subnet_group" "db" {
   provider   = aws.eu_central_1_acc12345
   name       = "shop-staging-db"
-  subnet_ids = [aws_subnet.net_back.id, aws_subnet.net_front.id]
+  subnet_ids = [aws_subnet.net__back.id, aws_subnet.net__front.id]
   tags       = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
@@ -126,7 +126,7 @@ resource "aws_db_instance" "db" {
   publicly_accessible       = false
   storage_encrypted         = true
   username                  = "omnikrux"
-  password                  = var.db_password
+  password                  = var.db__password
   db_subnet_group_name      = aws_db_subnet_group.db.name
   vpc_security_group_ids    = [aws_security_group.web_fw.id]
   skip_final_snapshot       = false
@@ -180,12 +180,12 @@ resource "aws_lb" "front" {
   provider           = aws.eu_central_1_acc12345
   name               = "shop-staging-front"
   load_balancer_type = "application"
-  subnets            = [aws_subnet.net_front.id, aws_subnet.net_back.id]
+  subnets            = [aws_subnet.net__front.id, aws_subnet.net__back.id]
   security_groups    = [aws_security_group.web_fw.id]
   tags               = { "Name" = "shop-staging-front", "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "aws_lb_target_group" "front_80" {
+resource "aws_lb_target_group" "front__80" {
   provider = aws.eu_central_1_acc12345
   name     = "shop-staging-front-80"
   port     = 80
@@ -194,7 +194,7 @@ resource "aws_lb_target_group" "front_80" {
   tags     = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "aws_lb_listener" "front_80" {
+resource "aws_lb_listener" "front__80" {
   provider          = aws.eu_central_1_acc12345
   load_balancer_arn = aws_lb.front.arn
   port              = 80
@@ -202,18 +202,18 @@ resource "aws_lb_listener" "front_80" {
 
   default_action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.front_80.arn
+    target_group_arn = aws_lb_target_group.front__80.arn
   }
 }
 
-resource "aws_lb_target_group_attachment" "front_80_web" {
+resource "aws_lb_target_group_attachment" "front__80_web" {
   provider         = aws.eu_central_1_acc12345
-  target_group_arn = aws_lb_target_group.front_80.arn
+  target_group_arn = aws_lb_target_group.front__80.arn
   target_id        = aws_instance.web.id
   port             = 80
 }
 
-resource "aws_lb_target_group" "front_443" {
+resource "aws_lb_target_group" "front__443" {
   provider = aws.eu_central_1_acc12345
   name     = "shop-staging-front-443"
   port     = 80
@@ -222,7 +222,7 @@ resource "aws_lb_target_group" "front_443" {
   tags     = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "aws_lb_listener" "front_443" {
+resource "aws_lb_listener" "front__443" {
   provider          = aws.eu_central_1_acc12345
   load_balancer_arn = aws_lb.front.arn
   port              = 443
@@ -231,13 +231,13 @@ resource "aws_lb_listener" "front_443" {
 
   default_action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.front_443.arn
+    target_group_arn = aws_lb_target_group.front__443.arn
   }
 }
 
-resource "aws_lb_target_group_attachment" "front_443_web" {
+resource "aws_lb_target_group_attachment" "front__443_web" {
   provider         = aws.eu_central_1_acc12345
-  target_group_arn = aws_lb_target_group.front_443.arn
+  target_group_arn = aws_lb_target_group.front__443.arn
   target_id        = aws_instance.web.id
   port             = 80
 }
@@ -248,7 +248,7 @@ resource "aws_route53_zone" "zone" {
   tags     = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "aws_route53_record" "zone_shop_A" {
+resource "aws_route53_record" "zone__shop_A" {
   provider = aws.eu_central_1_acc12345
   zone_id  = aws_route53_zone.zone.zone_id
   name     = "shop"
@@ -257,15 +257,15 @@ resource "aws_route53_record" "zone_shop_A" {
   records  = ["192.0.2.10"]
 }
 
-resource "aws_iam_role" "cluster_cluster" {
+resource "aws_iam_role" "cluster__cluster" {
   provider           = aws.eu_central_1_acc12345
   name               = "shop-staging-cluster-cluster"
   assume_role_policy = "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"eks.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
 }
 
-resource "aws_iam_role_policy_attachment" "cluster_cluster_AmazonEKSClusterPolicy" {
+resource "aws_iam_role_policy_attachment" "cluster__cluster_AmazonEKSClusterPolicy" {
   provider   = aws.eu_central_1_acc12345
-  role       = aws_iam_role.cluster_cluster.name
+  role       = aws_iam_role.cluster__cluster.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
 }
 
@@ -273,47 +273,47 @@ resource "aws_eks_cluster" "cluster" {
   provider   = aws.eu_central_1_acc12345
   name       = "shop-staging-cluster"
   version    = "1.33"
-  role_arn   = aws_iam_role.cluster_cluster.arn
-  depends_on = [aws_iam_role_policy_attachment.cluster_cluster_AmazonEKSClusterPolicy]
+  role_arn   = aws_iam_role.cluster__cluster.arn
+  depends_on = [aws_iam_role_policy_attachment.cluster__cluster_AmazonEKSClusterPolicy]
   tags       = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 
   vpc_config {
-    subnet_ids = [aws_subnet.net_front.id, aws_subnet.net_back.id]
+    subnet_ids = [aws_subnet.net__front.id, aws_subnet.net__back.id]
   }
 }
 
-resource "aws_iam_role" "cluster_nodes" {
+resource "aws_iam_role" "cluster__nodes" {
   provider           = aws.eu_central_1_acc12345
   name               = "shop-staging-cluster-nodes"
   assume_role_policy = "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"ec2.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
 }
 
-resource "aws_iam_role_policy_attachment" "cluster_nodes_AmazonEKSWorkerNodePolicy" {
+resource "aws_iam_role_policy_attachment" "cluster__nodes_AmazonEKSWorkerNodePolicy" {
   provider   = aws.eu_central_1_acc12345
-  role       = aws_iam_role.cluster_nodes.name
+  role       = aws_iam_role.cluster__nodes.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy"
 }
 
-resource "aws_iam_role_policy_attachment" "cluster_nodes_AmazonEKS_CNI_Policy" {
+resource "aws_iam_role_policy_attachment" "cluster__nodes_AmazonEKS_CNI_Policy" {
   provider   = aws.eu_central_1_acc12345
-  role       = aws_iam_role.cluster_nodes.name
+  role       = aws_iam_role.cluster__nodes.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy"
 }
 
-resource "aws_iam_role_policy_attachment" "cluster_nodes_AmazonEC2ContainerRegistryReadOnly" {
+resource "aws_iam_role_policy_attachment" "cluster__nodes_AmazonEC2ContainerRegistryReadOnly" {
   provider   = aws.eu_central_1_acc12345
-  role       = aws_iam_role.cluster_nodes.name
+  role       = aws_iam_role.cluster__nodes.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
 }
 
-resource "aws_eks_node_group" "cluster_main" {
+resource "aws_eks_node_group" "cluster__main" {
   provider        = aws.eu_central_1_acc12345
   cluster_name    = aws_eks_cluster.cluster.name
   node_group_name = "main"
-  node_role_arn   = aws_iam_role.cluster_nodes.arn
-  subnet_ids      = [aws_subnet.net_front.id, aws_subnet.net_back.id]
+  node_role_arn   = aws_iam_role.cluster__nodes.arn
+  subnet_ids      = [aws_subnet.net__front.id, aws_subnet.net__back.id]
   instance_types  = ["t3.medium"]
-  depends_on      = [aws_iam_role_policy_attachment.cluster_nodes_AmazonEKSWorkerNodePolicy, aws_iam_role_policy_attachment.cluster_nodes_AmazonEKS_CNI_Policy, aws_iam_role_policy_attachment.cluster_nodes_AmazonEC2ContainerRegistryReadOnly]
+  depends_on      = [aws_iam_role_policy_attachment.cluster__nodes_AmazonEKSWorkerNodePolicy, aws_iam_role_policy_attachment.cluster__nodes_AmazonEKS_CNI_Policy, aws_iam_role_policy_attachment.cluster__nodes_AmazonEC2ContainerRegistryReadOnly]
   tags            = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 
   scaling_config {

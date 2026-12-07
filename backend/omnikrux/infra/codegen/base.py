@@ -83,33 +83,45 @@ class One:
         return None if self.adopted else value
 
     def password(self) -> Ref:
-        return self.doc.variable(f"{self.n}_password", f"password:{self.key}", sensitive=True)
+        return self.doc.variable(f"{self.n}__password", f"password:{self.key}", sensitive=True)
 
-    def resource(self, kind: str, data: dict, suffix: str = "", extras: bool = False) -> str:
-        """Writes one resource; the main one takes the extras, which win over what is written."""
-        name = ident(f"{self.key}_{suffix}") if suffix else self.n
+    def resource(
+        self,
+        kind: str,
+        data: dict,
+        suffix: str = "",
+        extras: bool = False,
+        keep: tuple = (),
+        ignore: tuple = (),
+    ) -> str:
+        """Writes one resource; the main one takes the extras, which win over what is written.
+        An adopted one keeps what the cloud has for each name in `keep` that is not written;
+        `ignore` is never changed after creation, written or not."""
+        # the engine reads the key back from a name: `<key>` or `<key>__<suffix>`
+        name = f"{self.n}__{re.sub(r'[^A-Za-z0-9_]', '_', str(suffix))}" if suffix else self.n
         provider = kind.split("_", 1)[0]
         if extras:
             self.main = f"{kind}.{name}"
             data = data | self.extras
-            # an adopted resource whose tags were not read must not lose them
-            if self.adopted and provider in ("aws", "azurerm") and "tags" not in data:
-                kept = ((data.get("lifecycle") or [{}])[0]).get("ignore_changes", "[]")
-                ignored = ", ".join(filter(None, (kept.strip("[]"), "tags")))
-                data["lifecycle"] = [{"ignore_changes": Ref(f"[{ignored}]")}]
+            # an adopted resource must not lose what was not read, tags above all
+            if provider in ("aws", "azurerm"):
+                keep = (*keep, "tags")
+            ignored = [*ignore, *(n for n in keep if self.adopted and data.get(n) is None)]
+            if ignored:
+                data["lifecycle"] = [{"ignore_changes": Ref(f"[{', '.join(ignored)}]")}]
         self.doc.add(
             f'resource "{kind}" "{name}"',
             {"provider": Ref(f"{provider}.{self.alias}"), **data},
         )
         return f"{kind}.{name}"
 
-    def data(self, kind: str, data: dict) -> str:
+    def data(self, kind: str, data: dict, suffix: str = "") -> str:
         provider = kind.split("_", 1)[0]
+        name = f"_shared_{self.alias}{suffix}"
         self.doc.add(
-            f'data "{kind}" "{self.alias}"',
-            {"provider": Ref(f"{provider}.{self.alias}"), **data},
+            f'data "{kind}" "{name}"', {"provider": Ref(f"{provider}.{self.alias}"), **data}
         )
-        return f"data.{kind}.{self.alias}"
+        return f"data.{kind}.{name}"
 
     def linked(self, kind: str, type_: str) -> list[dict]:
         found = []
@@ -136,7 +148,7 @@ class One:
         listed = (network.get("core") or {}).get("subnets") or []
         if public is not None:
             listed = sorted(listed, key=lambda s: bool(s.get("public")) != public)
-        return [ident(f"{network['key']}_{s.get('name')}") for s in listed]
+        return [ident(f"{network['key']}__{s.get('name')}") for s in listed]
 
     def peer(self, peer: str) -> tuple[str, dict] | None:
         """A rule's peer when it names another definition. Never guessed: unknown breaks."""

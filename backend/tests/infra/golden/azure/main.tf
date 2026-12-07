@@ -1,6 +1,6 @@
 # Written by OmniKrux. Plain OpenTofu: it is yours to read and to keep.
 
-resource "azurerm_resource_group" "westeurope_acc12345" {
+resource "azurerm_resource_group" "_shared_westeurope_acc12345" {
   provider = azurerm.westeurope_acc12345
   name     = "shop-staging-westeurope"
   location = "westeurope"
@@ -9,24 +9,24 @@ resource "azurerm_resource_group" "westeurope_acc12345" {
 resource "azurerm_virtual_network" "net" {
   provider            = azurerm.westeurope_acc12345
   name                = "shop-staging-net"
-  resource_group_name = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name = azurerm_resource_group._shared_westeurope_acc12345.name
   location            = "westeurope"
   address_space       = ["10.0.0.0/16"]
   tags                = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "azurerm_subnet" "net_front" {
+resource "azurerm_subnet" "net__front" {
   provider             = azurerm.westeurope_acc12345
   name                 = "front"
-  resource_group_name  = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name  = azurerm_resource_group._shared_westeurope_acc12345.name
   virtual_network_name = azurerm_virtual_network.net.name
   address_prefixes     = ["10.0.1.0/24"]
 }
 
-resource "azurerm_subnet" "net_back" {
+resource "azurerm_subnet" "net__back" {
   provider             = azurerm.westeurope_acc12345
   name                 = "back"
-  resource_group_name  = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name  = azurerm_resource_group._shared_westeurope_acc12345.name
   virtual_network_name = azurerm_virtual_network.net.name
   address_prefixes     = ["10.0.2.0/24"]
 }
@@ -34,7 +34,7 @@ resource "azurerm_subnet" "net_back" {
 resource "azurerm_network_security_group" "web_fw" {
   provider            = azurerm.westeurope_acc12345
   name                = "shop-staging-web-fw"
-  resource_group_name = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name = azurerm_resource_group._shared_westeurope_acc12345.name
   location            = "westeurope"
   tags                = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 
@@ -75,10 +75,10 @@ resource "azurerm_network_security_group" "web_fw" {
   }
 }
 
-resource "azurerm_public_ip" "web_ip" {
+resource "azurerm_public_ip" "web__ip" {
   provider            = azurerm.westeurope_acc12345
   name                = "shop-staging-web-ip"
-  resource_group_name = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name = azurerm_resource_group._shared_westeurope_acc12345.name
   location            = "westeurope"
   allocation_method   = "Static"
   sku                 = "Standard"
@@ -88,19 +88,19 @@ resource "azurerm_public_ip" "web_ip" {
 resource "azurerm_network_interface" "web" {
   provider            = azurerm.westeurope_acc12345
   name                = "shop-staging-web-nic"
-  resource_group_name = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name = azurerm_resource_group._shared_westeurope_acc12345.name
   location            = "westeurope"
   tags                = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 
   ip_configuration {
     name                          = "internal"
     private_ip_address_allocation = "Dynamic"
-    subnet_id                     = azurerm_subnet.net_front.id
-    public_ip_address_id          = azurerm_public_ip.web_ip.id
+    subnet_id                     = azurerm_subnet.net__front.id
+    public_ip_address_id          = azurerm_public_ip.web__ip.id
   }
 }
 
-resource "azurerm_network_interface_security_group_association" "web_web_fw" {
+resource "azurerm_network_interface_security_group_association" "web__web_fw" {
   provider                  = azurerm.westeurope_acc12345
   network_interface_id      = azurerm_network_interface.web.id
   network_security_group_id = azurerm_network_security_group.web_fw.id
@@ -109,12 +109,12 @@ resource "azurerm_network_interface_security_group_association" "web_web_fw" {
 resource "azurerm_linux_virtual_machine" "web" {
   provider                        = azurerm.westeurope_acc12345
   name                            = "shop-staging-web"
-  resource_group_name             = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name             = azurerm_resource_group._shared_westeurope_acc12345.name
   location                        = "westeurope"
   size                            = "Standard_B2s"
   network_interface_ids           = [azurerm_network_interface.web.id]
   admin_username                  = "omnikrux"
-  admin_password                  = var.web_password
+  admin_password                  = var.web__password
   disable_password_authentication = false
   tags                            = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 
@@ -135,7 +135,7 @@ resource "azurerm_linux_virtual_machine" "web" {
 resource "azurerm_managed_disk" "data" {
   provider             = azurerm.westeurope_acc12345
   name                 = "shop-staging-data"
-  resource_group_name  = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name  = azurerm_resource_group._shared_westeurope_acc12345.name
   location             = "westeurope"
   storage_account_type = "Premium_LRS"
   disk_size_gb         = 100
@@ -154,15 +154,15 @@ resource "azurerm_virtual_machine_data_disk_attachment" "data" {
 resource "azurerm_postgresql_flexible_server" "db" {
   provider                      = azurerm.westeurope_acc12345
   name                          = "shop-staging-db"
-  resource_group_name           = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name           = azurerm_resource_group._shared_westeurope_acc12345.name
   location                      = "westeurope"
   version                       = "16"
   sku_name                      = "B_Standard_B1ms"
-  storage_mb                    = 51200
+  storage_mb                    = 65536
   public_network_access_enabled = false
   backup_retention_days         = 7
   administrator_login           = "omnikrux"
-  administrator_password        = var.db_password
+  administrator_password        = var.db__password
   tags                          = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
   delegated_subnet_id           = "/subscriptions/s/subnets/db"
   private_dns_zone_id           = "/subscriptions/s/privateDnsZones/z"
@@ -171,7 +171,7 @@ resource "azurerm_postgresql_flexible_server" "db" {
 resource "azurerm_storage_account" "files" {
   provider                        = azurerm.westeurope_acc12345
   name                            = "shopstagingfiles"
-  resource_group_name             = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name             = azurerm_resource_group._shared_westeurope_acc12345.name
   location                        = "westeurope"
   account_tier                    = "Standard"
   account_replication_type        = "LRS"
@@ -224,10 +224,10 @@ resource "azurerm_key_vault_certificate" "cert" {
   }
 }
 
-resource "azurerm_public_ip" "front_ip" {
+resource "azurerm_public_ip" "front__ip" {
   provider            = azurerm.westeurope_acc12345
   name                = "shop-staging-front-ip"
-  resource_group_name = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name = azurerm_resource_group._shared_westeurope_acc12345.name
   location            = "westeurope"
   allocation_method   = "Static"
   sku                 = "Standard"
@@ -237,14 +237,14 @@ resource "azurerm_public_ip" "front_ip" {
 resource "azurerm_lb" "front" {
   provider            = azurerm.westeurope_acc12345
   name                = "shop-staging-front"
-  resource_group_name = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name = azurerm_resource_group._shared_westeurope_acc12345.name
   location            = "westeurope"
   sku                 = "Standard"
   tags                = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 
   frontend_ip_configuration {
     name                 = "front"
-    public_ip_address_id = azurerm_public_ip.front_ip.id
+    public_ip_address_id = azurerm_public_ip.front__ip.id
   }
 }
 
@@ -254,7 +254,7 @@ resource "azurerm_lb_backend_address_pool" "front" {
   loadbalancer_id = azurerm_lb.front.id
 }
 
-resource "azurerm_lb_probe" "front_80" {
+resource "azurerm_lb_probe" "front__80" {
   provider        = azurerm.westeurope_acc12345
   name            = "port-80"
   loadbalancer_id = azurerm_lb.front.id
@@ -262,7 +262,7 @@ resource "azurerm_lb_probe" "front_80" {
   protocol        = "Tcp"
 }
 
-resource "azurerm_lb_rule" "front_80" {
+resource "azurerm_lb_rule" "front__80" {
   provider                       = azurerm.westeurope_acc12345
   name                           = "port-80"
   loadbalancer_id                = azurerm_lb.front.id
@@ -271,10 +271,10 @@ resource "azurerm_lb_rule" "front_80" {
   backend_port                   = 80
   frontend_ip_configuration_name = "front"
   backend_address_pool_ids       = [azurerm_lb_backend_address_pool.front.id]
-  probe_id                       = azurerm_lb_probe.front_80.id
+  probe_id                       = azurerm_lb_probe.front__80.id
 }
 
-resource "azurerm_lb_probe" "front_443" {
+resource "azurerm_lb_probe" "front__443" {
   provider        = azurerm.westeurope_acc12345
   name            = "port-443"
   loadbalancer_id = azurerm_lb.front.id
@@ -282,7 +282,7 @@ resource "azurerm_lb_probe" "front_443" {
   protocol        = "Tcp"
 }
 
-resource "azurerm_lb_rule" "front_443" {
+resource "azurerm_lb_rule" "front__443" {
   provider                       = azurerm.westeurope_acc12345
   name                           = "port-443"
   loadbalancer_id                = azurerm_lb.front.id
@@ -291,10 +291,10 @@ resource "azurerm_lb_rule" "front_443" {
   backend_port                   = 443
   frontend_ip_configuration_name = "front"
   backend_address_pool_ids       = [azurerm_lb_backend_address_pool.front.id]
-  probe_id                       = azurerm_lb_probe.front_443.id
+  probe_id                       = azurerm_lb_probe.front__443.id
 }
 
-resource "azurerm_network_interface_backend_address_pool_association" "front_web" {
+resource "azurerm_network_interface_backend_address_pool_association" "front__web" {
   provider                = azurerm.westeurope_acc12345
   network_interface_id    = azurerm_network_interface.web.id
   ip_configuration_name   = "internal"
@@ -304,15 +304,15 @@ resource "azurerm_network_interface_backend_address_pool_association" "front_web
 resource "azurerm_dns_zone" "zone" {
   provider            = azurerm.westeurope_acc12345
   name                = "example.com"
-  resource_group_name = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name = azurerm_resource_group._shared_westeurope_acc12345.name
   tags                = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "azurerm_dns_a_record" "zone_shop" {
+resource "azurerm_dns_a_record" "zone__shop" {
   provider            = azurerm.westeurope_acc12345
   name                = "shop"
   zone_name           = azurerm_dns_zone.zone.name
-  resource_group_name = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name = azurerm_resource_group._shared_westeurope_acc12345.name
   ttl                 = 300
   records             = ["192.0.2.10"]
 }
@@ -320,7 +320,7 @@ resource "azurerm_dns_a_record" "zone_shop" {
 resource "azurerm_kubernetes_cluster" "cluster" {
   provider            = azurerm.westeurope_acc12345
   name                = "shop-staging-cluster"
-  resource_group_name = azurerm_resource_group.westeurope_acc12345.name
+  resource_group_name = azurerm_resource_group._shared_westeurope_acc12345.name
   location            = "westeurope"
   kubernetes_version  = "1.33"
   dns_prefix          = "shop-staging-cluster"
@@ -333,11 +333,15 @@ resource "azurerm_kubernetes_cluster" "cluster" {
     min_count                   = 1
     max_count                   = 3
     node_count                  = 1
-    vnet_subnet_id              = azurerm_subnet.net_front.id
+    vnet_subnet_id              = azurerm_subnet.net__front.id
     temporary_name_for_rotation = "tmp"
   }
 
   identity {
     type = "SystemAssigned"
+  }
+
+  node_provisioning_profile {
+    mode = "Manual"
   }
 }

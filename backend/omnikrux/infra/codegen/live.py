@@ -6,7 +6,7 @@ import re
 from omnikrux.infra.codegen.base import slug
 
 
-class Unsupported(Exception):
+class Unsupported(ValueError):
     """This resource has no neutral type; the message says so."""
 
 
@@ -143,7 +143,9 @@ def _azure(type_, r, f, rules, read):
         if len(spaces) > 1:
             extras = {"address_space": spaces}
     elif type_ == "firewall":
-        core = {"rules": rules}
+        # shortcut: L1 reads only the far side and not the priority, so writing these back would
+        # open the group wider; kept for drift only, take them over when L1 reads whole rules
+        extras = {"_rules": rules}
     elif type_ == "database":
         engine = "postgres" if "postgresql" in r["type"].lower() else "mysql"
         core = {"engine": engine, "version": f.get("Version"), "size": f.get("SKU")}
@@ -244,6 +246,11 @@ _TAGS = {"aws": "tags", "azure": "tags", "gcp": "labels", "oci": "freeform_tags"
 _NO_LABELS = ("network", "firewall", "database")  # Google keeps none on these main resources
 
 
+def _key(name: str) -> str:
+    key = slug(name, 40)
+    return key if key[0].isalpha() else slug(f"r-{key}", 40)
+
+
 def from_live(resource: dict, detail: dict | None) -> dict:
     """`resource`: the L1 row (id, account_id, provider, native_id, name, type, scope, region,
     tags, facts); `detail`: its {fields, sections}, or None."""
@@ -271,7 +278,7 @@ def from_live(resource: dict, detail: dict | None) -> dict:
     if provider != "aws":
         extras["_scope"] = resource.get("scope")
     return {
-        "key": slug(resource["name"], 40),
+        "key": _key(resource["name"]),
         "type": type_,
         "provider": provider,
         "account_id": resource["account_id"],
@@ -294,15 +301,21 @@ def _comparable(field: str, value):
     return value
 
 
+def _addressed(rule: tuple) -> bool:
+    return "/" in rule[3] or ":" in rule[3]
+
+
 def _same(field: str, wanted, found) -> bool:
     if field == "version":  # "16" is satisfied by 16.4: clouds apply minor versions themselves
         return found == wanted or str(found).startswith(f"{wanted}.")
-    if field == "rules" and any(
-        "/" not in str(r.get("peer")) and ":" not in str(r.get("peer")) for r in wanted
-    ):
-        # shortcut: a rule naming another block cannot be compared with the cloud's ids, so these
-        # rules are not checked; pass the environment's native ids here when that matters
-        return True
+    if field == "rules":
+        wanted_, found_ = _comparable(field, wanted), _comparable(field, found)
+        if not all(map(_addressed, wanted_)):
+            # shortcut: a rule naming another block cannot be compared with the cloud's ids, so
+            # only address rules must still be there and nothing new may be open to everyone;
+            # pass the environment's native ids here when that matters
+            opened = {r for r in found_ if r[3] in ("0.0.0.0/0", "::/0")}
+            return set(filter(_addressed, wanted_)) <= set(found_) and opened <= set(wanted_)
     return _comparable(field, wanted) == _comparable(field, found)
 
 
@@ -312,6 +325,9 @@ def drift(definition: dict, live: dict) -> list[dict]:
     found = []
     for part, prefix in (("core", ""), ("extras", "extras.")):
         wanted, now = definition.get(part) or {}, live.get(part) or {}
+        hidden = (live.get("extras") or {}).get("_rules")
+        if part == "core" and hidden is not None:
+            now = {**now, "rules": hidden}
         for field, value in wanted.items():
             if field.startswith("_") or field not in now or _same(field, value, now[field]):
                 continue

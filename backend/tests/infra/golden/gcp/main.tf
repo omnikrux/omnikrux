@@ -6,7 +6,7 @@ resource "google_compute_network" "net" {
   auto_create_subnetworks = false
 }
 
-resource "google_compute_subnetwork" "net_front" {
+resource "google_compute_subnetwork" "net__front" {
   provider                 = google.europe_west3_acc12345
   name                     = "shop-staging-net-front"
   network                  = google_compute_network.net.id
@@ -15,7 +15,7 @@ resource "google_compute_subnetwork" "net_front" {
   private_ip_google_access = false
 }
 
-resource "google_compute_subnetwork" "net_back" {
+resource "google_compute_subnetwork" "net__back" {
   provider                 = google.europe_west3_acc12345
   name                     = "shop-staging-net-back"
   network                  = google_compute_network.net.id
@@ -39,7 +39,7 @@ resource "google_compute_firewall" "web_fw" {
   }
 }
 
-resource "google_compute_firewall" "web_fw_2" {
+resource "google_compute_firewall" "web_fw__2" {
   provider      = google.europe_west3_acc12345
   name          = "shop-staging-web-fw-2"
   network       = google_compute_network.net.id
@@ -54,7 +54,7 @@ resource "google_compute_firewall" "web_fw_2" {
   }
 }
 
-resource "google_compute_firewall" "web_fw_3" {
+resource "google_compute_firewall" "web_fw__3" {
   provider           = google.europe_west3_acc12345
   name               = "shop-staging-web-fw-3"
   network            = google_compute_network.net.id
@@ -84,9 +84,13 @@ resource "google_compute_instance" "web" {
   }
 
   network_interface {
-    subnetwork = google_compute_subnetwork.net_front.id
+    subnetwork = google_compute_subnetwork.net__front.id
 
     access_config {}
+  }
+
+  lifecycle {
+    ignore_changes = [attached_disk]
   }
 }
 
@@ -114,10 +118,11 @@ resource "google_sql_database_instance" "db" {
   deletion_protection = false
 
   settings {
-    tier        = "db-f1-micro"
-    disk_size   = 50
-    edition     = "ENTERPRISE"
-    user_labels = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
+    tier            = "db-f1-micro"
+    disk_size       = 50
+    disk_autoresize = false
+    edition         = "ENTERPRISE"
+    user_labels     = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 
     final_backup_config {
       enabled        = true
@@ -143,7 +148,7 @@ resource "google_sql_user" "db" {
   provider = google.europe_west3_acc12345
   name     = "omnikrux"
   instance = google_sql_database_instance.db.name
-  password = var.db_password
+  password = var.db__password
 }
 
 resource "google_storage_bucket" "files" {
@@ -159,7 +164,7 @@ resource "google_storage_bucket" "files" {
   }
 }
 
-resource "google_certificate_manager_dns_authorization" "cert_shop_example_com" {
+resource "google_certificate_manager_dns_authorization" "cert__shop_example_com" {
   provider = google.europe_west3_acc12345
   name     = "shop-staging-cert-shop-example-com"
   domain   = "shop.example.com"
@@ -172,11 +177,11 @@ resource "google_certificate_manager_certificate" "cert" {
 
   managed {
     domains            = ["shop.example.com"]
-    dns_authorizations = [google_certificate_manager_dns_authorization.cert_shop_example_com.id]
+    dns_authorizations = [google_certificate_manager_dns_authorization.cert__shop_example_com.id]
   }
 }
 
-resource "google_compute_instance_group" "front_europe_west3_b" {
+resource "google_compute_instance_group" "front__europe_west3_b" {
   provider  = google.europe_west3_acc12345
   name      = "shop-staging-front-europe-west3-b"
   zone      = "europe-west3-b"
@@ -205,7 +210,7 @@ resource "google_compute_backend_service" "front" {
   health_checks         = [google_compute_health_check.front.id]
 
   backend {
-    group          = google_compute_instance_group.front_europe_west3_b.id
+    group          = google_compute_instance_group.front__europe_west3_b.id
     balancing_mode = "UTILIZATION"
   }
 }
@@ -216,7 +221,7 @@ resource "google_compute_url_map" "front" {
   default_service = google_compute_backend_service.front.id
 }
 
-resource "google_compute_target_http_proxy" "front_80" {
+resource "google_compute_target_http_proxy" "front__80" {
   provider = google.europe_west3_acc12345
   name     = "shop-staging-front-80"
   url_map  = google_compute_url_map.front.id
@@ -225,23 +230,36 @@ resource "google_compute_target_http_proxy" "front_80" {
 resource "google_compute_global_forwarding_rule" "front" {
   provider              = google.europe_west3_acc12345
   name                  = "shop-staging-front"
-  target                = google_compute_target_http_proxy.front_80.id
+  target                = google_compute_target_http_proxy.front__80.id
   port_range            = "80"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   labels                = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "google_compute_target_https_proxy" "front_443" {
-  provider                         = google.europe_west3_acc12345
-  name                             = "shop-staging-front-443"
-  url_map                          = google_compute_url_map.front.id
-  certificate_manager_certificates = [google_certificate_manager_certificate.cert.id]
+resource "google_certificate_manager_certificate_map" "front__443" {
+  provider = google.europe_west3_acc12345
+  name     = "shop-staging-front-443"
 }
 
-resource "google_compute_global_forwarding_rule" "front_443" {
+resource "google_certificate_manager_certificate_map_entry" "front__443" {
+  provider     = google.europe_west3_acc12345
+  name         = "shop-staging-front-443"
+  map          = google_certificate_manager_certificate_map.front__443.name
+  certificates = [google_certificate_manager_certificate.cert.id]
+  matcher      = "PRIMARY"
+}
+
+resource "google_compute_target_https_proxy" "front__443" {
+  provider        = google.europe_west3_acc12345
+  name            = "shop-staging-front-443"
+  url_map         = google_compute_url_map.front.id
+  certificate_map = "//certificatemanager.googleapis.com/${google_certificate_manager_certificate_map.front__443.id}"
+}
+
+resource "google_compute_global_forwarding_rule" "front__443" {
   provider              = google.europe_west3_acc12345
   name                  = "shop-staging-front-443"
-  target                = google_compute_target_https_proxy.front_443.id
+  target                = google_compute_target_https_proxy.front__443.id
   port_range            = "443"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   labels                = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
@@ -254,7 +272,7 @@ resource "google_dns_managed_zone" "zone" {
   labels   = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "google_dns_record_set" "zone_shop_A" {
+resource "google_dns_record_set" "zone__shop_A" {
   provider     = google.europe_west3_acc12345
   name         = "shop.example.com."
   managed_zone = google_dns_managed_zone.zone.name
@@ -269,14 +287,14 @@ resource "google_container_cluster" "cluster" {
   location                 = "europe-west3"
   min_master_version       = "1.33"
   network                  = google_compute_network.net.id
-  subnetwork               = google_compute_subnetwork.net_front.id
+  subnetwork               = google_compute_subnetwork.net__front.id
   initial_node_count       = 1
   remove_default_node_pool = true
   deletion_protection      = false
   resource_labels          = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 }
 
-resource "google_container_node_pool" "cluster_main" {
+resource "google_container_node_pool" "cluster__main" {
   provider           = google.europe_west3_acc12345
   name               = "main"
   cluster            = google_container_cluster.cluster.id

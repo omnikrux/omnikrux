@@ -44,15 +44,19 @@ def _provider(doc: Doc, providers: dict, d: dict) -> str:
     return alias
 
 
-def _import(o: One) -> str | None:
-    native = (o.d.get("extras") or {}).get("_import_id")
+def _import(o: One, imports: dict | None) -> str | None:
+    """`imports` (key to native id) is what is not in state yet; without it, every adopted one."""
+    if imports is None:
+        native = (o.d.get("extras") or {}).get("_import_id")
+    else:
+        native = imports.get(o.key)
     if not o.adopted or not native or not o.main:
         return None
     module, tf = CLOUDS[o.d["provider"]]
     found = module.import_id(o.d["type"], native)
     expression = quote(found)
     if o.d["provider"] == "oci" and o.d["type"] == "bucket":
-        namespace = f"data.oci_objectstorage_namespace.{o.alias}.namespace"
+        namespace = f"data.oci_objectstorage_namespace._shared_{o.alias}.namespace"
         name = quote(o.extras.get("name") or "")[1:-1]
         expression = f'"n/${{{namespace}}}/b/{name}"'
     return block(
@@ -76,12 +80,21 @@ def render(environment: dict) -> dict[str, str]:
     doc = Doc(environment)
     providers: dict[tuple[str, str], str] = {}
     seen: set = set()
+    taken: set = set()  # import ids: one resource managed twice is destroyed by removing one
+    accounts: dict[str, str] = {}  # a run has one set of credentials per cloud
     for d in environment.get("definitions") or []:
         key = d.get("key")
         problems = [f"{key}: {p['field']}: {p['message']}" for p in validate(d)]
         if not problems and key in seen:
             problems = [f"{key}: two definitions have this key"]
         seen.add(key)
+        if not problems:
+            native = (d.get("extras") or {}).get("_import_id")
+            if native and native in taken:
+                problems = [f"{key}: this resource is already in the environment"]
+            elif accounts.setdefault(d["provider"], d["account_id"]) != d["account_id"]:
+                problems = [f"{key}: one environment uses one account per cloud"]
+            taken.add(native)
         if problems:
             _stop(doc, key, problems)
             continue
@@ -94,7 +107,7 @@ def render(environment: dict) -> dict[str, str]:
         except Broken as exc:
             _stop(doc, key, [str(exc)])
             continue
-        imported = _import(o)
+        imported = _import(o, environment.get("imports"))
         if imported:
             doc.imports.append(imported)
     for d in environment.get("removed") or []:
