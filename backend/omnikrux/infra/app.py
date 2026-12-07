@@ -6,19 +6,30 @@ import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import FastAPI
 
-from omnikrux.appkit import AppIdentity, HubClient, heartbeat, mount_ui, own_url, secure_app
+from omnikrux.appkit import (
+    AppIdentity,
+    HubClient,
+    RemoteAudit,
+    heartbeat,
+    mount_ui,
+    own_url,
+    secure_app,
+)
 from omnikrux.cloud import aws
 from omnikrux.cloud.http import CloudHttp
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import INFRA_CHAIN, init_db, make_engine, make_sessionmaker
 from omnikrux.infra import debug
+from omnikrux.infra.engine.runs import Runs
 from omnikrux.infra.hub import HubCloud
 from omnikrux.infra.providers import READERS, aws_debug, azure_debug, gcp_debug, oci_debug
 from omnikrux.infra.routes import router
 from omnikrux.infra.sync import Syncer
+from omnikrux.security.secrets import SecretBox
 
 INFRA_VERSION = "0.1.0"
 PORT = 8086
@@ -58,11 +69,21 @@ def create_app(
         state.debuggers = DEBUGGERS if debuggers is None else debuggers
         state.sleep = asyncio.sleep
         state.syncer = Syncer(state)
+        state.box = SecretBox.from_settings(settings)
+        state.audit = RemoteAudit(hub_client, "infra")
+        state.codegen = (
+            None  # `omnikrux.infra.codegen`, imported on first use; tests set a stand-in
+        )
+        cache = Path(os.environ.get("OMNIKRUX_TOFU_CACHE") or settings.data_dir / "providers")
+        cache.mkdir(parents=True, exist_ok=True)
+        state.runs = Runs(state, os.environ.get("OMNIKRUX_TOFU") or "tofu", cache)
+        await state.runs.recover()
         loop = asyncio.create_task(state.syncer.loop()) if sync_loop else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
         finally:
+            await state.runs.close()
             for task in [loop, *state.syncer.running.values()]:
                 if task is not None:
                     task.cancel()

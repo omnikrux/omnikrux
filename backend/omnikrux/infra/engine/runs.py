@@ -1,0 +1,297 @@
+"""One run at a time per environment. A plan runs `tofu plan` in the background; a confirmed plan
+is applied at once, or after a 10-minute wait when it deletes or replaces something (Cancel stops
+it until then). State, the saved plan and generated secrets are stored encrypted; plain state lives
+only in the run folder. Every run finishes the audit record the route began ("no audit, no
+change"); a restart fails what was running and waits again for what was waiting."""
+
+import asyncio
+import logging
+import re
+import secrets
+import uuid
+from datetime import timedelta
+
+from sqlalchemy import delete, select
+
+from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
+from omnikrux.infra.engine.changes import DESTRUCTIVE, changes
+from omnikrux.infra.engine.creds import cloud_env
+from omnikrux.infra.engine.tofu import Run, TofuFailed
+from omnikrux.infra.models import Environment, Plan, Secret, utc
+
+WAIT = timedelta(minutes=10)
+GOING = ("planning", "waiting", "applying")
+STOPPED = "OmniKrux stopped during this run. Plan again to see where things stand."
+ONE_ACCOUNT = "An environment uses one account per cloud for now."
+_VARIABLE = re.compile(r'variable\s+"([A-Za-z0-9_]+)"\s*\{')
+_SENSITIVE = re.compile(r"\bsensitive\s*=\s*true\b")
+
+log = logging.getLogger(__name__)
+
+
+class Busy(Exception):
+    """A run is going (or waiting) in this environment."""
+
+
+def sensitive_variables(files: dict[str, str]) -> list[str]:
+    """Names of the `variable` blocks marked `sensitive = true`, which get a generated value."""
+    names = []
+    for text in files.values():
+        heads = list(_VARIABLE.finditer(text))
+        for index, head in enumerate(heads):
+            end = heads[index + 1].start() if index + 1 < len(heads) else len(text)
+            if _SENSITIVE.search(text, head.end(), end):
+                names.append(head.group(1))
+    return names
+
+
+def new_secret() -> str:
+    """36 characters any cloud's password rules accept: lower, upper, digit and `_` always."""
+    return secrets.token_urlsafe(24) + "aA9_"
+
+
+def accounts_of(*definition_lists: list[dict] | None) -> dict[str, str]:
+    """Account id to provider for every definition planned or applied; one account per cloud."""
+    found = {d["account_id"]: d["provider"] for lst in definition_lists for d in lst or []}
+    if len(set(found.values())) < len(found):
+        raise TofuFailed(ONE_ACCOUNT, code="accounts")
+    return found
+
+
+class Runs:
+    def __init__(self, state, tofu: str, cache) -> None:
+        self.state = state  # app.state: sessionmaker, clock, hub_cloud, audit, box, sleep
+        self.tofu = tofu
+        self.cache = cache
+        self.extra_env: dict[str, str] = {}  # tests point proxies nowhere
+        self.busy: set[str] = set()
+        self.tasks: dict[str, asyncio.Task] = {}
+        self.phase: dict[str, str] = {}
+        self.lines: dict[str, list[str]] = {}
+        self.stopping = False
+
+    # Claiming happens before any await, so two requests can never both start a run.
+    def claim(self, environment_id: str) -> None:
+        if environment_id in self.busy:
+            raise Busy
+        self.busy.add(environment_id)
+
+    def release(self, environment_id: str) -> None:
+        self.busy.discard(environment_id)
+
+    def start_plan(self, plan: Plan, actor: str) -> None:
+        self._start(plan, "planning", self._plan(plan.id, actor))
+
+    def start_apply(self, plan: Plan) -> None:
+        if plan.status == "waiting":
+            self._start(plan, "waiting", self._wait_then_apply(plan.id))
+        else:
+            self._start(plan, "applying", self._apply(plan.id))
+
+    def cancel(self, plan_id: str) -> str | None:
+        """Stops a plan being made or a wait; answers what was stopped. An apply is never cut."""
+        phase = self.phase.get(plan_id)
+        if phase in ("planning", "waiting"):
+            self.phase[plan_id] = "cancelled"
+            self.tasks[plan_id].cancel()
+        return phase
+
+    def output(self, plan: Plan, after: int) -> dict:
+        lines = self.lines.get(plan.id, plan.output)
+        return {
+            "lines": lines[after:],
+            "next": len(lines),
+            "done": plan.id not in self.tasks,
+        }
+
+    async def recover(self) -> None:
+        """After a restart: what was running failed, what was waiting waits again."""
+        async with self.state.sessionmaker() as session:
+            plans = (await session.scalars(select(Plan).where(Plan.status.in_(GOING)))).all()
+            for plan in plans:
+                if plan.status == "waiting":
+                    self.busy.add(plan.environment_id)
+                    continue
+                plan.status = "failed"
+                plan.error = {"code": "stopped", "message": STOPPED}
+                plan.planfile = None
+                await self._finish_audit(plan.audit_id, "failed", STOPPED)
+            await session.commit()
+        for plan in plans:
+            if plan.status == "waiting":
+                self.start_apply(plan)
+
+    async def close(self) -> None:
+        self.stopping = True
+        tasks = list(self.tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _start(self, plan: Plan, phase: str, work) -> None:
+        self.busy.add(plan.environment_id)
+        self.phase[plan.id] = phase
+        self.lines[plan.id] = list(plan.output or [])
+        task = asyncio.create_task(work)
+        self.tasks[plan.id] = task
+
+        def done(
+            _task: asyncio.Task, plan_id: str = plan.id, env: str = plan.environment_id
+        ) -> None:
+            if self.tasks.get(plan_id) is _task:
+                self.tasks.pop(plan_id, None)
+                self.phase.pop(plan_id, None)
+                self.lines.pop(plan_id, None)
+                self.busy.discard(env)
+
+        task.add_done_callback(done)
+
+    def _run(self, plan: Plan, environment: Environment) -> Run:
+        box = self.state.box
+        return Run(
+            tofu=self.tofu,
+            cache=self.cache,
+            files=dict(plan.code),
+            state=box.decrypt(environment.state) if environment.state else None,
+            lock_file=environment.lock_file,
+            on_line=self.lines.setdefault(plan.id, []).append,
+        )
+
+    async def _env(self, run: Run, plan: Plan, environment: Environment) -> None:
+        run.env |= await cloud_env(
+            self.state.hub_cloud,
+            accounts_of(plan.definitions, environment.applied),
+            run.folder,
+        )
+        run.env |= self.extra_env
+
+    async def _plan(self, plan_id: str, actor: str) -> None:
+        async with self.state.sessionmaker() as session:
+            plan = await session.get(Plan, plan_id)
+            environment = await session.get(Environment, plan.environment_id)
+            outcome, message = "succeeded", None
+            try:
+                values = await self._secrets(session, environment.id, plan.code)
+                with self._run(plan, environment) as run:
+                    await self._env(run, plan, environment)
+                    run.env |= {f"TF_VAR_{name}": value for name, value in values.items()}
+                    await run.init()
+                    shown, planfile = await run.plan()
+                types = {
+                    d["key"]: d["type"] for d in [*(environment.applied or []), *plan.definitions]
+                }
+                plan.changes = changes(shown, types)
+                plan.destructive = any(c["action"] in DESTRUCTIVE for c in plan.changes)
+                plan.planfile = self.state.box.encrypt(planfile)
+                plan.status = "ready"
+                environment.lock_file = run.lock_file
+            except TofuFailed as exc:
+                outcome, message = "failed", exc.message
+                plan.status, plan.error = "failed", {"code": exc.code, "message": exc.message}
+            except asyncio.CancelledError:
+                outcome, message = ("failed", STOPPED) if self.stopping else ("ended", "Cancelled.")
+                plan.status = "failed" if self.stopping else "cancelled"
+                plan.error = {"code": "stopped", "message": STOPPED} if self.stopping else None
+            except Exception:
+                log.exception("Planning %s failed", plan_id)
+                outcome, message = "failed", "The plan could not be made. The output says why."
+                plan.status, plan.error = "failed", {"code": "run_failed", "message": message}
+            plan.output = self.lines.get(plan_id, [])
+            record, plan.audit_id = plan.audit_id, None
+            await session.commit()
+            await self._finish_audit(record, outcome, message)
+            if plan.status == "ready" and plan.adopt and _clean(plan.changes):
+                await self._adopt_apply(session, plan, actor)
+
+    async def _adopt_apply(self, session, plan: Plan, actor: str) -> None:
+        """An adopt whose import plan changes nothing finishes on its own, audited as an apply."""
+        try:
+            plan.audit_id = await self.state.audit.begin_app(
+                AppAuditEntry(actor, "infra", "infra_apply", "environment", plan.environment_id)
+            )
+        except AuditUnavailable:
+            return  # the plan stays ready; the user applies it
+        await session.commit()
+        self.phase[plan.id] = "applying"
+        await self._apply(plan.id)
+
+    async def _wait_then_apply(self, plan_id: str) -> None:
+        async with self.state.sessionmaker() as session:
+            plan = await session.get(Plan, plan_id)
+            left = (utc(plan.apply_at) - self.state.clock()).total_seconds()
+        await self.state.sleep(max(0.0, left))
+        self.phase[plan_id] = "applying"  # from here Cancel no longer stops it
+        await self._apply(plan_id)
+
+    async def _apply(self, plan_id: str) -> None:
+        async with self.state.sessionmaker() as session:
+            plan = await session.get(Plan, plan_id)
+            environment = await session.get(Environment, plan.environment_id)
+            plan.status = "applying"
+            await session.commit()
+            outcome, message = "succeeded", None
+
+            async def keep(state: bytes) -> None:
+                environment.state = self.state.box.encrypt(state)
+                await session.commit()
+
+            try:
+                with self._run(plan, environment) as run:
+                    run.on_state = keep
+                    await self._env(run, plan, environment)
+                    await run.init()
+                    await run.apply(self.state.box.decrypt(plan.planfile))
+                plan.status = "applied"
+                environment.applied = plan.definitions
+                environment.last_apply_at = self.state.clock()
+                await session.execute(
+                    delete(Secret).where(
+                        Secret.environment_id == environment.id,
+                        Secret.variable.not_in(sensitive_variables(plan.code)),
+                    )
+                )
+            except TofuFailed as exc:
+                outcome, message = "failed", exc.message
+                plan.status, plan.error = "failed", {"code": exc.code, "message": exc.message}
+            except asyncio.CancelledError:
+                outcome, message = "failed", STOPPED
+                plan.status, plan.error = "failed", {"code": "stopped", "message": STOPPED}
+            except Exception:
+                log.exception("Applying %s failed", plan_id)
+                outcome, message = "failed", "The apply could not finish. The output says why."
+                plan.status, plan.error = "failed", {"code": "run_failed", "message": message}
+            plan.output = self.lines.get(plan_id, [])
+            plan.planfile = None  # applied or not, the state moved on: plan again
+            record, plan.audit_id = plan.audit_id, None
+            await session.commit()
+            await self._finish_audit(record, outcome, message)
+
+    async def _secrets(self, session, environment_id: str, code: dict) -> dict[str, str]:
+        """The value of every sensitive variable, made and stored encrypted on first use."""
+        wanted = sensitive_variables(code)
+        rows = {
+            row.variable: row
+            for row in await session.scalars(
+                select(Secret).where(Secret.environment_id == environment_id)
+            )
+        }
+        for name in wanted:
+            if name not in rows:
+                rows[name] = Secret(
+                    id=uuid.uuid4().hex,
+                    environment_id=environment_id,
+                    variable=name,
+                    value=self.state.box.encrypt(new_secret().encode()),
+                    created_at=self.state.clock(),
+                )
+                session.add(rows[name])
+        await session.commit()
+        return {name: self.state.box.decrypt(rows[name].value).decode() for name in wanted}
+
+    async def _finish_audit(self, record: int | None, outcome: str, message: str | None) -> None:
+        if record is not None:
+            await self.state.audit.finish(record, outcome, message)
+
+
+def _clean(listed: list[dict]) -> bool:
+    return all(c["action"] in ("import", "none") and not c["fields"] for c in listed)

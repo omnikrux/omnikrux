@@ -1,0 +1,123 @@
+"""Turns `tofu show -json` of a saved plan into what the user reads: one entry per definition key
+with the fields that change. `tofu show -json` holds secret values in plain text next to masks
+saying which are sensitive, so every value passes through `_redact` first."""
+
+from omnikrux.infra.engine.tofu import key_of
+
+SENSITIVE = "(sensitive value)"
+UNKNOWN = "(known after apply)"
+DESTRUCTIVE = ("delete", "replace")
+
+
+def changes(shown: dict, types: dict[str, str]) -> list[dict]:
+    """`types` maps each key to its definition type (planned or applied), for the snapshot note."""
+    found: dict[str, list[tuple[str, str, list[dict]]]] = {}
+    was: dict[str, dict] = {}
+    for entry in shown.get("resource_changes") or []:
+        if entry.get("mode") == "data":
+            continue
+        key = key_of(str(entry.get("address") or ""))
+        if key is None:
+            continue
+        change = entry.get("change") or {}
+        was.setdefault(key, {}).update(_flat(change.get("before")))
+        found.setdefault(key, []).append((str(entry["address"]), _action(change), _fields(change)))
+    out = []
+    for key, entries in found.items():
+        several = len(entries) > 1
+        fields = [
+            {**field, "name": f"{address}.{field['name']}" if several else field["name"]}
+            for address, _, listed in entries
+            for field in listed
+        ]
+        action = _combined({action for _, action, _ in entries})
+        out.append(
+            {
+                "key": key,
+                "action": action,
+                "fields": fields,
+                "note": _snapshot_note(types.get(key), action, was.get(key, {})),
+            }
+        )
+    return sorted(out, key=lambda change: change["key"])
+
+
+def _action(change: dict) -> str:
+    actions = change.get("actions") or ["no-op"]
+    if change.get("importing"):
+        return "import"
+    if "delete" in actions and "create" in actions:
+        return "replace"
+    return {"create": "create", "update": "update", "delete": "delete"}.get(actions[0], "none")
+
+
+def _combined(actions: set[str]) -> str:
+    listed = actions - {"none"} or {"none"}
+    if len(listed) == 1:
+        return next(iter(listed))
+    return "replace" if listed & set(DESTRUCTIVE) else "update"
+
+
+def _fields(change: dict) -> list[dict]:
+    before = _flat(change.get("before"))
+    after = _flat(change.get("after"))
+    unknown = {name for name, value in _flat(change.get("after_unknown")).items() if value is True}
+    hidden_before = _marked(change.get("before_sensitive"))
+    hidden_after = _marked(change.get("after_sensitive"))
+    out = []
+    for name in sorted(before.keys() | after.keys() | unknown):
+        was, now = before.get(name), after.get(name)
+        if name in unknown:
+            now = UNKNOWN
+        elif was == now or now is None and was is None:
+            continue
+        out.append(
+            {
+                "name": name,
+                "before": _redact(name, was, hidden_before),
+                "after": now if now == UNKNOWN else _redact(name, now, hidden_after),
+            }
+        )
+    return out
+
+
+def _flat(value, prefix: str = "") -> dict:
+    """{"tags": {"env": "prod"}, "ports": [80]} to {"tags.env": "prod", "ports[0]": 80}."""
+    if isinstance(value, dict) and value:
+        out = {}
+        for name, item in value.items():
+            out |= _flat(item, f"{prefix}.{name}" if prefix else str(name))
+        return out
+    if isinstance(value, list) and value:
+        out = {}
+        for index, item in enumerate(value):
+            out |= _flat(item, f"{prefix}[{index}]")
+        return out
+    return {prefix: value} if prefix else {}
+
+
+def _marked(mask) -> list[str]:
+    """The field names a sensitivity mask marks; "" when the whole value is sensitive."""
+    if mask is True:
+        return [""]
+    return [name for name, value in _flat(mask).items() if value is True]
+
+
+def _redact(name: str, value, hidden: list[str]):
+    if value is None:
+        return None
+    for marked in hidden:
+        if not marked or name == marked or name.startswith((marked + ".", marked + "[")):
+            return SENSITIVE
+    return value
+
+
+def _snapshot_note(kind: str | None, action: str, before: dict) -> str | None:
+    """Named in the plan when a database or disk goes: whether its data is kept anywhere. Only
+    the name is read from `before`, which is never shown whole."""
+    if kind not in ("database", "disk") or action not in DESTRUCTIVE:
+        return None
+    snapshot = before.get("final_snapshot_identifier")
+    if isinstance(snapshot, str) and snapshot and before.get("skip_final_snapshot") is not True:
+        return f"A final snapshot named {snapshot} is taken before the delete."
+    return f"No final snapshot is taken: the data on this {kind} is gone once it is deleted."

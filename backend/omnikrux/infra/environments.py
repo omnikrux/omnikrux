@@ -1,0 +1,702 @@
+"""Building: environments, their definitions, plans and applies, adopt, drift and secrets. The
+code comes from `codegen`; the runs from `engine.runs`. Every plan, apply, cancel, adopt,
+protection switch and secret reveal is audited through the hub before it happens."""
+
+import asyncio
+import importlib
+import json
+import re
+import uuid
+from typing import Literal
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
+
+from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
+from omnikrux.infra import rules
+from omnikrux.infra.engine.creds import NOT_YET
+from omnikrux.infra.engine.runs import ONE_ACCOUNT, WAIT, Busy
+from omnikrux.infra.engine.tofu import key_of
+from omnikrux.infra.models import Account, Detail, Environment, Group, Plan, Resource, Secret
+from omnikrux.infra.routes import Session, fail, iso
+
+KEY = r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+TYPES = Literal[
+    "vm", "disk", "network", "firewall", "database", "bucket", "dns_zone", "load_balancer",
+    "certificate", "kubernetes",
+]  # fmt: skip
+PROVIDERS = Literal["aws", "azure", "gcp", "oci"]
+MAX_DEFINITION = 64 * 1024
+OTHER_IAC = ("terraform", "opentofu", "pulumi", "cloudformation", "crossplane")
+RUN_GOING = "A change is running or waiting in this environment. Wait for it or cancel it."
+ENDED = ("applied", "failed", "cancelled")
+
+router = APIRouter()
+
+
+class Link(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    to: str = Field(pattern=KEY)
+    kind: Literal["network", "firewall", "target", "record", "attach"]
+
+
+class Definition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(pattern=KEY)
+    type: TYPES
+    provider: PROVIDERS
+    account_id: str = Field(min_length=1, max_length=200)
+    region: str = Field(default="", max_length=100)
+    core: dict = Field(default_factory=dict)
+    extras: dict = Field(default_factory=dict)
+    links: list[Link] = Field(default_factory=list, max_length=200)
+    adopted_from: str | None = Field(default=None, max_length=500)
+
+    @field_validator("extras", "core")
+    @classmethod
+    def small(cls, value: dict) -> dict:
+        if len(json.dumps(value)) > MAX_DEFINITION:
+            raise ValueError("is too large")
+        return value
+
+
+def name_field(**more):
+    return Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f]+$", **more)
+
+
+class NewEnvironment(BaseModel):
+    service: str = name_field()
+    name: str = name_field()
+    account_id: str = Field(min_length=1, max_length=200)
+    region: str | None = Field(default=None, max_length=100)
+
+
+class EnvironmentPatch(BaseModel):
+    protected: bool | None = None
+    name: str | None = name_field(default=None)
+
+
+class Definitions(BaseModel):
+    definitions: list[Definition] = Field(max_length=500)
+
+
+class Confirm(BaseModel):
+    confirm_name: str | None = Field(default=None, max_length=100)
+
+
+class Adopt(BaseModel):
+    service: str = Field(min_length=1, max_length=300)
+    environment: str = Field(default="", max_length=300)
+    include: list[str] = Field(default_factory=list, max_length=1000)
+
+
+class DriftChoice(BaseModel):
+    choice: Literal["keep", "revert"]
+
+
+def codegen(request: Request):
+    """The translator; tests hand in their own (`create_app(codegen=...)`)."""
+    return request.app.state.codegen or importlib.import_module("omnikrux.infra.codegen")
+
+
+async def begin(request: Request, action: Action, kind: str, name: str, details: dict) -> int:
+    """The `started` record's id; 503 (nothing changes) when the hub can't write it."""
+    try:
+        return await request.app.state.audit.begin_app(
+            AppAuditEntry(actor_of(request), "infra", action, kind, name, details)
+        )
+    except AuditUnavailable as exc:
+        raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
+
+
+async def finish(request: Request, record: int, ok: bool, message: str | None = None) -> None:
+    await request.app.state.audit.finish(record, "succeeded" if ok else "failed", message)
+
+
+def label(environment: Environment) -> str:
+    return f"{environment.service}/{environment.name}"
+
+
+async def environment_or_404(session, environment_id: str) -> Environment:
+    found = await session.get(Environment, environment_id)
+    if found is None:
+        raise fail(404, "not_found", "This environment no longer exists.")
+    return found
+
+
+async def plan_or_404(session, plan_id: str) -> tuple[Plan, Environment]:
+    plan = await session.get(Plan, plan_id)
+    if plan is None:
+        raise fail(404, "not_found", "This plan no longer exists.")
+    return plan, await environment_or_404(session, plan.environment_id)
+
+
+def state_of(request: Request, environment: Environment) -> dict:
+    if not environment.state:
+        return {}
+    return json.loads(request.app.state.box.decrypt(environment.state))
+
+
+def managed_ids(state: dict) -> dict[str, set[str]]:
+    """Definition key to the lower-case ids and ARNs its resources have in the state."""
+    found: dict[str, set[str]] = {}
+    for resource in state.get("resources") or []:
+        if resource.get("mode") != "managed":
+            continue
+        key = key_of(f"{resource.get('type')}.{resource.get('name')}")
+        for instance in resource.get("instances") or []:
+            attributes = instance.get("attributes") or {}
+            for field in ("id", "arn"):
+                if isinstance(attributes.get(field), str) and attributes[field]:
+                    found.setdefault(key, set()).add(attributes[field].lower())
+    return found
+
+
+def environment_dict(environment: Environment) -> dict:
+    ids = {d["account_id"] for d in environment.definitions} | set(environment.account_ids)
+    return {
+        "id": environment.id,
+        "service": environment.service,
+        "name": environment.name,
+        "region": environment.region,
+        "protected": environment.protected,
+        "account_ids": sorted(ids),
+        "definitions": environment.definitions,
+        "last_apply_at": iso(environment.last_apply_at),
+        "managed": True,
+        "adopted_from": environment.adopted_from,
+    }
+
+
+async def environment_out(request: Request, session, environment: Environment) -> dict:
+    secrets = await session.scalars(
+        select(Secret).where(Secret.environment_id == environment.id).order_by(Secret.variable)
+    )
+    return environment_dict(environment) | {
+        "status": await status_of(request, session, environment),
+        "secrets": [
+            {"id": row.id, "key": row.variable.split("__")[0].replace("_", "-"),
+             "name": row.variable.split("__", 1)[-1]}
+            for row in secrets
+        ],
+    }  # fmt: skip
+
+
+def plan_out(plan: Plan, environment: Environment) -> dict:
+    return {
+        "id": plan.id,
+        "environment_id": plan.environment_id,
+        "status": plan.status,
+        "changes": plan.changes,
+        "code": plan.code,
+        "apply_at": iso(plan.apply_at),
+        "error": plan.error,
+        "created_at": iso(plan.created_at),
+        "destructive": plan.destructive,
+        "needs_name": bool(environment.protected and plan.destructive),
+        "adopt": plan.adopt,
+    }
+
+
+async def status_of(request: Request, session, environment: Environment) -> str:
+    latest = await session.scalar(
+        select(Plan.status)
+        .where(Plan.environment_id == environment.id, Plan.status != "cancelled")
+        .order_by(Plan.created_at.desc())
+        .limit(1)
+    )
+    if latest == "applying":
+        return "applying"
+    if latest in ("planning", "ready", "waiting"):
+        return "plan_waiting"
+    if latest == "failed":
+        return "failed"
+    if environment.last_apply_at is None:
+        return "new"
+    return "drift" if await drift_items(request, session, environment) else "in_sync"
+
+
+async def live_rows(request: Request, session, environment: Environment) -> dict[str, Resource]:
+    """Definition key to the synced copy of its resource: by adoption, else by its state id."""
+    ids = managed_ids(state_of(request, environment))
+    found = {}
+    for definition in environment.applied or []:
+        key = definition["key"]
+        row = None
+        if definition.get("adopted_from"):
+            row = await session.get(Resource, definition["adopted_from"])
+        for native in sorted(ids.get(key, ())):
+            if row is not None:
+                break
+            row = await session.scalar(
+                select(Resource).where(
+                    Resource.account_id == definition["account_id"],
+                    (func.lower(Resource.native_id) == native)
+                    | func.lower(Resource.native_id).endswith("/" + native, autoescape=True),
+                )
+            )
+        if row is not None:
+            found[key] = row
+    return found
+
+
+async def live_definition(request: Request, session, row: Resource) -> dict:
+    detail = await session.get(Detail, row.id)
+    return codegen(request).from_live(
+        {column.key: getattr(row, column.key) for column in Resource.__table__.columns},
+        {"fields": detail.fields, "sections": detail.sections} if detail else None,
+    )
+
+
+async def drift_items(request: Request, session, environment: Environment) -> list[dict]:
+    """Applied definitions against what the last sync saw; a resource not seen is not drift."""
+    applied = {d["key"]: d for d in environment.applied or []}
+    items = []
+    for key, row in (await live_rows(request, session, environment)).items():
+        try:
+            live = await live_definition(request, session, row)
+        except ValueError:
+            continue
+        items += codegen(request).drift(applied[key], live)
+    return items
+
+
+def problems_of(request: Request, definitions: list[dict], accounts: dict[str, str]) -> list:
+    """Plain-word problems, each `{key, field, message}`; an empty list means a plan can run."""
+    out = []
+    keys = [d["key"] for d in definitions]
+    for definition in definitions:
+        key = definition["key"]
+        if keys.count(key) > 1:
+            out.append({"key": key, "field": "key", "message": "Another resource has this name."})
+        provider = accounts.get(definition["account_id"])
+        if provider is None:
+            out.append({"key": key, "field": "account_id", "message": "This account is gone."})
+        elif provider != definition["provider"]:
+            message = "This account belongs to another cloud."
+            out.append({"key": key, "field": "account_id", "message": message})
+        for link in definition.get("links") or []:
+            if link["to"] not in keys:
+                message = f"It links to {link['to']}, which isn't here."
+                out.append({"key": key, "field": "links", "message": message})
+        for problem in codegen(request).validate(definition):
+            out.append({"key": key, **problem})
+    clouds = [p for p in {d["account_id"]: d["provider"] for d in definitions}.values()]
+    if len(clouds) != len(set(clouds)):
+        out.append({"key": None, "field": "account_id", "message": ONE_ACCOUNT})
+    return out
+
+
+async def account_providers(session) -> dict[str, str]:
+    return dict((await session.execute(select(Account.id, Account.provider))).all())
+
+
+async def make_plan(
+    request: Request,
+    session,
+    environment: Environment,
+    *,
+    action: Action = "infra_plan",
+    record: int | None = None,
+    adopt: bool = False,
+) -> Plan:
+    """Checks, audits and starts a plan; one run per environment."""
+    runs = request.app.state.runs
+    try:
+        problems = problems_of(request, environment.definitions, await account_providers(session))
+        if problems:
+            first = problems[0]
+            where = f"{first['key']}: " if first["key"] else ""
+            raise fail(422, "invalid", f"Fix the definitions first. {where}{first['message']}")
+        if any(
+            d["provider"] == "oci" for d in environment.definitions + (environment.applied or [])
+        ):
+            raise fail(422, "not_yet", NOT_YET)
+        in_state = managed_ids(state_of(request, environment))
+        imports = {}
+        for definition in environment.definitions:
+            adopted = definition.get("adopted_from")
+            if adopted and definition["key"] not in in_state:
+                row = await session.get(Resource, adopted)
+                if row is not None:
+                    imports[definition["key"]] = row.native_id
+        code = codegen(request).render(environment_dict(environment) | {"imports": imports})
+        runs.claim(environment.id)
+    except Exception:
+        if record is not None:
+            await finish(request, record, False, "The plan could not start.")
+        raise
+    try:
+        if record is None:
+            record = await begin(request, action, "environment", label(environment),
+                                 {"environment": environment.id})  # fmt: skip
+        await session.execute(
+            update(Plan)
+            .where(Plan.environment_id == environment.id, Plan.status == "ready")
+            .values(status="cancelled", planfile=None)
+        )
+        plan = Plan(
+            id=uuid.uuid4().hex,
+            environment_id=environment.id,
+            status="planning",
+            definitions=environment.definitions,
+            code=code,
+            changes=[],
+            output=[],
+            adopt=adopt,
+            audit_id=record,
+            created_at=request.app.state.clock(),
+        )
+        session.add(plan)
+        await session.commit()
+    except BaseException:
+        runs.release(environment.id)
+        if record is not None:
+            await finish(request, record, False, "The plan could not start.")
+        raise
+    runs.start_plan(plan, actor_of(request))
+    return plan
+
+
+@router.get("/environments")
+async def list_environments(request: Request, session: Session) -> dict:
+    rows = await session.scalars(
+        select(Environment).order_by(Environment.service, Environment.name)
+    )
+    groups = await session.scalars(
+        select(Group).where(Group.status == "suggested").order_by(Group.service, Group.environment)
+    )
+    return {
+        "environments": [await environment_out(request, session, row) for row in rows],
+        "suggested": [
+            {"service": g.service, "environment": g.environment, "resources": g.resources}
+            for g in groups
+        ],
+    }
+
+
+@router.post("/environments", status_code=201)
+async def add_environment(body: NewEnvironment, request: Request, session: Session) -> dict:
+    if await session.get(Account, body.account_id) is None:
+        raise fail(404, "not_found", "This cloud account is gone.")
+    await name_free(session, body.service, body.name)
+    record = await begin(request, "infra_environment_add", "environment",
+                         f"{body.service}/{body.name}", {})  # fmt: skip
+    environment = Environment(
+        id=uuid.uuid4().hex,
+        service=body.service,
+        name=body.name,
+        region=body.region,
+        protected=body.name.lower() in rules.PROTECTED,
+        account_ids=[body.account_id],
+        definitions=[],
+        created_at=request.app.state.clock(),
+    )
+    session.add(environment)
+    try:
+        await session.commit()
+    except IntegrityError:  # the same name, added at the same moment
+        await finish(request, record, False, "The name was taken.")
+        raise fail(
+            409, "name_taken", f"{body.service} already has an environment named {body.name}."
+        ) from None
+    await finish(request, record, True)
+    return await environment_out(request, session, environment)
+
+
+async def name_free(session, service: str, name: str) -> None:
+    taken = await session.scalar(
+        select(Environment.id).where(Environment.service == service, Environment.name == name)
+    )
+    if taken is not None:
+        raise fail(409, "name_taken", f"{service} already has an environment named {name}.")
+
+
+@router.get("/environments/{environment_id}")
+async def get_environment(environment_id: str, request: Request, session: Session) -> dict:
+    environment = await environment_or_404(session, environment_id)
+    return await environment_out(request, session, environment)
+
+
+@router.patch("/environments/{environment_id}")
+async def change_environment(
+    environment_id: str, body: EnvironmentPatch, request: Request, session: Session
+) -> dict:
+    environment = await environment_or_404(session, environment_id)
+    if body.name is not None and body.name != environment.name:
+        await name_free(session, environment.service, body.name)
+        record = await begin(request, "infra_environment_change", "environment",
+                             label(environment), {"name": body.name})  # fmt: skip
+        environment.name = body.name
+        await session.commit()
+        await finish(request, record, True)
+    if body.protected is not None and body.protected != environment.protected:
+        record = await begin(request, "infra_protect", "environment", label(environment),
+                             {"protected": body.protected})  # fmt: skip
+        environment.protected = body.protected
+        await session.commit()
+        await finish(request, record, True)
+    return await environment_out(request, session, environment)
+
+
+@router.delete("/environments/{environment_id}", status_code=204)
+async def remove_environment(environment_id: str, request: Request, session: Session) -> None:
+    environment = await environment_or_404(session, environment_id)
+    if environment.id in request.app.state.runs.busy:
+        raise fail(409, "run_going", RUN_GOING)
+    if managed_ids(state_of(request, environment)):
+        raise fail(409, "has_resources",
+                   "It still holds resources. Remove its definitions and apply first.")  # fmt: skip
+    record = await begin(request, "infra_environment_remove", "environment", label(environment), {})
+    for table in (Plan, Secret):
+        await session.execute(delete(table).where(table.environment_id == environment.id))
+    if environment.adopted_from:
+        group = environment.adopted_from
+        await session.execute(
+            delete(Group).where(
+                Group.service == group["service"], Group.environment == group["environment"]
+            )
+        )
+    await session.delete(environment)
+    await session.commit()
+    await finish(request, record, True)
+
+
+@router.put("/environments/{environment_id}/definitions")
+async def put_definitions(
+    environment_id: str, body: Definitions, request: Request, session: Session
+) -> dict:
+    """Saves the draft whatever its problems; nothing reaches a cloud until a plan is applied."""
+    environment = await environment_or_404(session, environment_id)
+    environment.definitions = [d.model_dump() for d in body.definitions]
+    problems = problems_of(request, environment.definitions, await account_providers(session))
+    try:
+        code = codegen(request).render(environment_dict(environment) | {"imports": {}})
+    except ValueError as exc:
+        code = {}
+        problems.append({"key": None, "field": None, "message": str(exc)})
+    await session.execute(
+        update(Plan)
+        .where(Plan.environment_id == environment.id, Plan.status == "ready")
+        .values(status="cancelled", planfile=None)
+    )
+    await session.commit()
+    return {"code": code, "problems": problems}
+
+
+@router.post("/environments/{environment_id}/plans", status_code=201)
+async def plan_environment(environment_id: str, request: Request, session: Session) -> dict:
+    environment = await environment_or_404(session, environment_id)
+    try:
+        plan = await make_plan(request, session, environment)
+    except Busy:
+        raise fail(409, "run_going", RUN_GOING) from None
+    return plan_out(plan, environment)
+
+
+@router.get("/plans/{plan_id}")
+async def get_plan(plan_id: str, session: Session) -> dict:
+    plan, environment = await plan_or_404(session, plan_id)
+    return plan_out(plan, environment)
+
+
+@router.get("/plans/{plan_id}/output")
+async def plan_output(plan_id: str, request: Request, session: Session, after: int = 0) -> dict:
+    plan, _ = await plan_or_404(session, plan_id)
+    return request.app.state.runs.output(plan, max(after, 0))
+
+
+@router.post("/plans/{plan_id}/apply")
+async def apply_plan(plan_id: str, body: Confirm, request: Request, session: Session) -> dict:
+    plan, environment = await plan_or_404(session, plan_id)
+    if plan.status != "ready" or plan.planfile is None:
+        raise fail(409, "plan_not_ready", "This plan can't be applied now. Plan again.")
+    if environment.protected and plan.destructive and body.confirm_name != environment.name:
+        raise fail(422, "confirm_name",
+                   f"Type {environment.name} to confirm: this deletes or replaces resources.")  # fmt: skip
+    runs = request.app.state.runs
+    try:
+        runs.claim(environment.id)
+    except Busy:
+        raise fail(409, "run_going", RUN_GOING) from None
+    try:
+        counts: dict[str, int] = {}
+        for change in plan.changes:
+            counts[change["action"]] = counts.get(change["action"], 0) + 1
+        plan.audit_id = await begin(request, "infra_apply", "environment", label(environment),
+                                    {"plan": plan.id, "changes": counts})  # fmt: skip
+        if plan.destructive:
+            plan.status, plan.apply_at = "waiting", request.app.state.clock() + WAIT
+        else:
+            plan.status = "applying"
+        await session.commit()
+    except BaseException:
+        runs.release(environment.id)
+        raise
+    runs.start_apply(plan)
+    return plan_out(plan, environment)
+
+
+@router.post("/plans/{plan_id}/cancel")
+async def cancel_plan(plan_id: str, request: Request, session: Session) -> dict:
+    plan, environment = await plan_or_404(session, plan_id)
+    if plan.status in ENDED:
+        raise fail(409, "plan_ended", "This plan has already ended.")
+    applying = "An apply can't be stopped once it has started. It ends on its own."
+    if plan.status == "applying":
+        raise fail(409, "apply_going", applying)
+    record = await begin(request, "infra_cancel", "environment", label(environment),
+                         {"plan": plan.id})  # fmt: skip
+    runs = request.app.state.runs
+    task = runs.tasks.get(plan.id)
+    phase = runs.cancel(plan.id)
+    if phase == "applying":
+        await finish(request, record, False, applying)
+        raise fail(409, "apply_going", applying)
+    if phase == "planning":
+        await asyncio.wait({task})  # the run records its own end
+        await session.refresh(plan)
+    else:
+        open_record, plan.audit_id = plan.audit_id, None
+        plan.status, plan.planfile, plan.apply_at = "cancelled", None, None
+        await session.commit()
+        if open_record is not None:
+            await request.app.state.audit.finish(
+                open_record, "ended", "Cancelled before it started."
+            )
+    await finish(request, record, True)
+    return plan_out(plan, environment)
+
+
+@router.post("/environments/adopt", status_code=201)
+async def adopt(body: Adopt, request: Request, session: Session) -> dict:
+    group = await session.get(Group, (body.service, body.environment))
+    if group is None or group.status != "suggested":
+        raise fail(404, "not_found", "This group isn't waiting to be adopted.")
+    name = body.environment or "default"
+    await name_free(session, body.service, name)
+    rows = await session.scalars(
+        select(Resource)
+        .where(
+            Resource.service == body.service,
+            func.coalesce(Resource.environment, "") == body.environment,
+        )
+        .order_by(Resource.name, Resource.id)
+    )
+    definitions, skipped, used = [], [], set()
+    for row in rows:
+        if other_iac(row.tags) and row.id not in body.include:
+            skipped.append({"resource_id": row.id, "name": row.name, "reason": "other_terraform"})
+            continue
+        try:
+            definition = await live_definition(request, session, row)
+        except ValueError:
+            skipped.append({"resource_id": row.id, "name": row.name, "reason": "unsupported"})
+            continue
+        key, number = definition["key"], 2
+        while definition["key"] in used:
+            definition["key"], number = f"{key[:58]}-{number}", number + 1
+        used.add(definition["key"])
+        definitions.append(definition | {"adopted_from": row.id})
+    if not definitions:
+        raise fail(422, "nothing_to_adopt", "None of these resources can be adopted yet.")
+    record = await begin(request, "infra_adopt", "environment", f"{body.service}/{name}",
+                         {"resources": len(definitions), "skipped": len(skipped)})  # fmt: skip
+    environment = Environment(
+        id=uuid.uuid4().hex,
+        service=body.service,
+        name=name,
+        region=None,
+        protected=name.lower() in rules.PROTECTED,
+        account_ids=sorted({d["account_id"] for d in definitions}),
+        definitions=definitions,
+        adopted_from={"service": body.service, "environment": body.environment},
+        created_at=request.app.state.clock(),
+    )
+    session.add(environment)
+    group.status = "adopted"
+    try:
+        plan = await make_plan(request, session, environment, record=record, adopt=True)
+    except BaseException:
+        await session.rollback()
+        raise
+    return {
+        "environment": await environment_out(request, session, environment),
+        "plan": plan_out(plan, environment),
+        "skipped": skipped,
+    }
+
+
+def other_iac(tags: dict) -> bool:
+    """Tags another tool leaves on what it manages (`managed-by=terraform`, a stack name)."""
+    text = " ".join(f"{k}={v}" for k, v in (tags or {}).items()).lower()
+    return any(word in text for word in OTHER_IAC)
+
+
+@router.get("/environments/{environment_id}/drift")
+async def get_drift(environment_id: str, request: Request, session: Session) -> dict:
+    environment = await environment_or_404(session, environment_id)
+    return {
+        "items": await drift_items(request, session, environment),
+        "checked_at": iso(await session.scalar(select(func.max(Account.updated_at)))),
+    }
+
+
+@router.post("/environments/{environment_id}/drift/{key}")
+async def settle_drift(
+    environment_id: str, key: str, body: DriftChoice, request: Request, session: Session
+) -> dict:
+    environment = await environment_or_404(session, environment_id)
+    items = [i for i in await drift_items(request, session, environment) if i["key"] == key]
+    if not items:
+        raise fail(404, "not_found", "This resource no longer differs from its definition.")
+    if body.choice == "revert":
+        try:
+            plan = await make_plan(request, session, environment)
+        except Busy:
+            raise fail(409, "run_going", RUN_GOING) from None
+        return {"environment": await environment_out(request, session, environment),
+                "plan": plan_out(plan, environment)}  # fmt: skip
+    record = await begin(request, "infra_environment_change", "environment", label(environment),
+                         {"drift": key, "fields": [i["field"] for i in items]})  # fmt: skip
+    for listed in ("definitions", "applied"):
+        values = [dict(d) for d in getattr(environment, listed) or []]
+        for definition in values:
+            if definition["key"] == key:
+                for item in items:
+                    put(definition, item["field"], item["live"])
+        setattr(environment, listed, values)
+    await session.commit()
+    await finish(request, record, True)
+    return {"environment": await environment_out(request, session, environment), "plan": None}
+
+
+def put(target: dict, field: str, value) -> None:
+    """Sets `core.subnets[0].cidr` in a definition (copying what it changes)."""
+    parts = [
+        int(p[1:-1]) if p.startswith("[") else p for p in re.findall(r"\[\d+\]|[^.\[\]]+", field)
+    ]
+    node = target
+    for index, part in enumerate(parts[:-1]):
+        child = node[part] if isinstance(node, list) else node.get(part)
+        if child is None:
+            child = [] if isinstance(parts[index + 1], int) else {}
+        child = list(child) if isinstance(child, list) else dict(child)
+        node[part] = child
+        node = child
+    node[parts[-1]] = value
+
+
+@router.post("/secrets/{secret_id}/reveal")
+async def reveal_secret(secret_id: str, request: Request, session: Session) -> dict:
+    row = await session.get(Secret, secret_id)
+    if row is None:
+        raise fail(404, "not_found", "This secret no longer exists.")
+    environment = await environment_or_404(session, row.environment_id)
+    record = await begin(request, "secret_reveal", "secret", f"{label(environment)}/{row.variable}",
+                         {"environment": environment.id})  # fmt: skip
+    value = request.app.state.box.decrypt(row.value).decode()
+    await finish(request, record, True)
+    return {"value": value}

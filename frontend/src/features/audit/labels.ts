@@ -99,6 +99,14 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["notify_send", "Sent a notification"],
   ["address_change", "Changed the public address"],
   ["oauth_client_change", "Changed a sign-in app registration"],
+  ["infra_environment_add", "Added a cloud environment"],
+  ["infra_environment_change", "Changed a cloud environment"],
+  ["infra_environment_remove", "Removed a cloud environment"],
+  ["infra_protect", "Changed a cloud environment's protection"],
+  ["infra_plan", "Planned a cloud change"],
+  ["infra_apply", "Applied a cloud change"],
+  ["infra_cancel", "Cancelled a cloud change"],
+  ["infra_adopt", "Adopted cloud resources"],
 ];
 
 const BY_ACTION = new Map(ACTION_LABELS);
