@@ -100,6 +100,26 @@ RUN set -eu; \
     install -Dm755 "linux-${TARGETARCH}/helm" /out/helm; \
     install -Dm644 -t /out/charts "$kps" "$loki" "$alloy"
 
+FROM fetch AS cloud-tools
+ARG TARGETARCH
+# OpenTofu 1.13.10, from the release's SHA256SUMS file:
+# https://github.com/opentofu/opentofu/releases/tag/v1.13.10
+ARG TOFU_VERSION=1.13.10
+ARG TOFU_AMD64_SHA256=f606b6117ee03177374806d56d580bde7b512aff69f86d2b9f3148dced4ca375
+ARG TOFU_ARM64_SHA256=9dcdabf93c5209feaa35a7bb6d41f4d71b0880c4c4dfaf275d612f5b6facc28a
+WORKDIR /tmp/cloud-tools
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) tofu_sha="$TOFU_AMD64_SHA256" ;; \
+        arm64) tofu_sha="$TOFU_ARM64_SHA256" ;; \
+        *) echo "Unsupported OpenTofu architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 -o tofu.tar.gz \
+        "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_${TARGETARCH}.tar.gz"; \
+    printf '%s  %s\n' "$tofu_sha" tofu.tar.gz | sha256sum --strict -c -; \
+    tar -xzf tofu.tar.gz tofu; \
+    install -Dm755 tofu /out/tofu
+
 # The Python dependencies, built once for all five images. uv and its cache never reach them.
 FROM ${PYTHON_IMAGE} AS deps
 COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /usr/local/bin/uv
@@ -208,12 +228,16 @@ COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --e
     --exclude=stream_sessions.py --exclude=kube/source.py \
     backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/infra /app/static
+# Providers are fetched on first use into /data/providers (the volume: /tmp is mounted noexec)
+# and reused from there.
+COPY --from=cloud-tools /out/tofu /usr/local/bin/tofu
 LABEL org.opencontainers.image.title="omnikrux-infra" \
       org.opencontainers.image.description="OmniKrux Cloud app"
 # Bytecode at build time: the root filesystem is read-only at run time.
 RUN python -m compileall -q omnikrux
 USER 10001:10001
 VOLUME /data
+ENV OMNIKRUX_TOFU=/usr/local/bin/tofu
 EXPOSE 8086
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8086/api/health')"]

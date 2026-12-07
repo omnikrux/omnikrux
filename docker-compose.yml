@@ -122,6 +122,7 @@ services:
     build: {context: ., target: infra}
     image: omnikrux-infra:dev
     profiles: [infra, all]
+    stop_grace_period: 90s  # a running OpenTofu apply gets time to save its state
     networks: [infra]
     environment:
       OMNIKRUX_JOIN_KEY: *key-infra

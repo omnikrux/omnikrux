@@ -124,8 +124,16 @@ Action = Literal[
     "notify_send",
     "address_change",
     "oauth_client_change",
+    "infra_environment_add",
+    "infra_environment_change",
+    "infra_environment_remove",
+    "infra_protect",
+    "infra_plan",
+    "infra_apply",
+    "infra_cancel",
+    "infra_adopt",
 ]
-App = Literal["kubernetes", "monitoring", "email", "calendar", "hub"]
+App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "hub"]
 ANY_APP = "*"
 Outcome = Literal["started", "succeeded", "failed", "ended", "unknown"]
 STARTED: Outcome = "started"
@@ -162,7 +170,7 @@ class AppAuditEntry:
     """An entry for an app whose changes belong to no cluster."""
 
     actor: str
-    app: Literal["monitoring", "email", "calendar", "hub"]
+    app: Literal["monitoring", "email", "calendar", "infra", "hub"]
     action: Action
     kind: str
     name: str | None

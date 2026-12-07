@@ -18,7 +18,8 @@ spec:
       {{- include "omnikrux.keyChecksum" $ | nindent 6 }}
     spec:
       # uvicorn gives open streams 8 s, then the app's own cleanup runs (node shell pods, up to 30 s).
-      terminationGracePeriodSeconds: 40
+      # Cloud lets a running OpenTofu apply save its state (up to 60 s).
+      terminationGracePeriodSeconds: {{ if eq $id "infra" }}90{{ else }}40{{ end }}
       automountServiceAccountToken: false  # an app reaches clusters through the hub's lending only
       {{- include "omnikrux.podSecurity" $ | nindent 6 }}
       containers:
