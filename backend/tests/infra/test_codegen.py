@@ -23,10 +23,13 @@ CLOUDS = {
 }  # fmt: skip
 EXTRAS = {
     "azure": {
-        "certificate": {"key_vault_id": "/subscriptions/s/vaults/v", "issuer_name": "Self"},
+        "certificate": {
+            "key_vault_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/net/providers/Microsoft.KeyVault/vaults/v",
+            "issuer_name": "Self",
+        },
         "database": {
-            "delegated_subnet_id": "/subscriptions/s/subnets/db",
-            "private_dns_zone_id": "/subscriptions/s/privateDnsZones/z",
+            "delegated_subnet_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/n/subnets/db",
+            "private_dns_zone_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/net/providers/Microsoft.Network/privateDnsZones/z.postgres.database.azure.com",
         },
     },
     "oci": {

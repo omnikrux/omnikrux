@@ -164,8 +164,8 @@ resource "azurerm_postgresql_flexible_server" "db" {
   administrator_login           = "omnikrux"
   administrator_password        = var.db__password
   tags                          = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
-  delegated_subnet_id           = "/subscriptions/s/subnets/db"
-  private_dns_zone_id           = "/subscriptions/s/privateDnsZones/z"
+  delegated_subnet_id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/n/subnets/db"
+  private_dns_zone_id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/net/providers/Microsoft.Network/privateDnsZones/z.postgres.database.azure.com"
 }
 
 resource "azurerm_storage_account" "files" {
@@ -193,7 +193,7 @@ resource "azurerm_storage_container" "files" {
 resource "azurerm_key_vault_certificate" "cert" {
   provider     = azurerm.westeurope_acc12345
   name         = "shop-staging-cert"
-  key_vault_id = "/subscriptions/s/vaults/v"
+  key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/net/providers/Microsoft.KeyVault/vaults/v"
   tags         = { "service" = "shop", "environment" = "staging", "managed-by" = "omnikrux" }
 
   certificate_policy {
