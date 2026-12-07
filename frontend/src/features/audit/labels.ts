@@ -107,6 +107,8 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["infra_apply", "Applied a cloud change"],
   ["infra_cancel", "Cancelled a cloud change"],
   ["infra_adopt", "Adopted cloud resources"],
+  ["infra_snapshot_remove", "Removed a final snapshot"],
+  ["infra_snapshot_keep", "Kept a final snapshot"],
 ];
 
 const BY_ACTION = new Map(ACTION_LABELS);

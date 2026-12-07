@@ -14,6 +14,12 @@ export interface Environment {
   id: string; service: string; name: string; protected: boolean; account_ids: string[]; region: string; definitions: Definition[];
   status: EnvStatus; last_apply_at: string | null; plan_id: string | null; secrets: { id: string; key: string; name: string }[];
   problems?: Saved["problems"]; // sent when one environment is read
+  snapshots: Snapshot[];
+}
+export type SnapshotStatus = "waiting" | "removing" | "removed" | "kept" | "failed" | "left";
+export interface Snapshot {
+  id: string; name: string | null; source: string; kind: "database" | "disk"; type: string; provider: Provider;
+  status: SnapshotStatus; reason: string | null; taken_at: string; remove_after: string; removed_at: string | null;
 }
 export type Action = "create" | "update" | "replace" | "delete" | "import" | "none";
 export interface Change { key: string; action: Action; fields: { name: string; before: unknown; after: unknown }[]; note: string | null }
@@ -28,6 +34,7 @@ export interface AdoptRow { id: string; name: string; type: string; provider: Pr
 
 const BASE = "/api/infra";
 const enc = encodeURIComponent;
+export const keepSnapshot = (id: string) => postJson<Snapshot>(`${BASE}/snapshots/${enc(id)}/keep`);
 const env = (id: string) => `${BASE}/environments/${enc(id)}`;
 const plan = (id: string) => `${BASE}/plans/${enc(id)}`;
 

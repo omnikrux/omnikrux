@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
-import type { Definition, Environment, Plan } from "./api";
+import type { Definition, Environment, Plan, Snapshot } from "./api";
 import { changedLines, connect, remove, rename } from "./model";
 
 const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
@@ -10,7 +10,7 @@ const def = (key: string, type: Definition["type"], core: Definition["core"] = {
   ({ key, type, provider: "aws", account_id: "a1", region: "eu-west-1", core, extras: {}, links, adopted_from: null });
 const environment = (over: Partial<Environment> = {}): Environment => ({
   id: "e1", service: "orders", name: "prod", protected: true, account_ids: ["a1"], region: "eu-west-1", status: "in_sync", last_apply_at: iso(60), plan_id: null,
-  secrets: [{ id: "s1", key: "orders-db", name: "password" }],
+  secrets: [{ id: "s1", key: "orders-db", name: "password" }], snapshots: [],
   definitions: [def("orders-net", "network", { cidr: "10.0.0.0/16", subnets: [] }), def("orders-db", "database", { engine: "postgres", size: "db.t3.micro", storage_gb: 20 }, [{ to: "orders-net", kind: "network" }])],
   ...over,
 });
@@ -236,5 +236,52 @@ describe("plan", () => {
     open("#/infra/build/e1");
     expect(await screen.findByText("orders-db failed.", { exact: false })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Plan again" })).toBeTruthy();
+  });
+});
+
+describe("final snapshots", () => {
+  const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
+    id: "s1", name: "orders-db-final", source: "orders-db", kind: "database", type: "rds", provider: "aws",
+    status: "waiting", reason: null, taken_at: iso(1440), remove_after: new Date(Date.now() + 6 * 86_400_000).toISOString(), removed_at: null, ...over,
+  });
+  it("is hidden while there are none", async () => {
+    open("#/infra/build/e1");
+    await screen.findByRole("region", { name: "Environment" });
+    expect(screen.queryByRole("region", { name: "Final snapshots" })).toBeNull();
+  });
+  it("lists each state, counts open ones on the card, and keeps one", async () => {
+    env = environment({ snapshots: [
+      snap(),
+      snap({ id: "s2", name: "snap-0abc", source: "orders-disk", kind: "disk", type: "ebs", status: "failed", reason: "Could not remove it, trying again: denied." }),
+      snap({ id: "s3", name: "Final backup", type: "cloud_sql", provider: "gcp" }),
+      snap({ id: "s4", status: "removed", removed_at: iso(5) }),
+    ] });
+    routes["POST /api/infra/snapshots/s1/keep"] = () => {
+      env = { ...env, snapshots: env.snapshots.map(s => (s.id === "s1" ? { ...s, status: "kept", reason: "Kept, remove it in your cloud console." } : s)) };
+      return [200, env.snapshots[0]];
+    };
+    const view = open("#/infra/build");
+    expect(await screen.findByText("3 final snapshots")).toBeTruthy();
+    view.unmount();
+    open("#/infra/build/e1");
+    const table = within(await screen.findByRole("region", { name: "Final snapshots" }));
+    const row = (name: string | RegExp) => within(table.getAllByRole("row").find(r => within(r).queryByText(name))!);
+    expect(row("Database orders-db").queryByText("Kept 7 days")).toBeTruthy();
+    expect(row("Disk orders-disk").getByText("Could not remove")).toBeTruthy();
+    expect(row("Disk orders-disk").getByText(/denied/)).toBeTruthy();
+    expect(row("Final backup").getByText("Kept 7 days by Google Cloud")).toBeTruthy();
+    expect(row("Final backup").queryByRole("button", { name: "Keep" })).toBeNull();
+    expect(table.getByText("Removed")).toBeTruthy();
+    fireEvent.click(table.getAllByRole("button", { name: "Keep" })[0]);
+    expect(await table.findByText("Kept by you")).toBeTruthy();
+    expect(table.getByText("Kept, remove it in your cloud console.")).toBeTruthy();
+    expect(sent("POST", "/api/infra/snapshots/s1/keep")).toHaveLength(1);
+  });
+  it("says why a keep was refused", async () => {
+    env = environment({ snapshots: [snap()] });
+    routes["POST /api/infra/snapshots/s1/keep"] = () => [409, { detail: { code: "snapshot_gone", message: "This snapshot is already being removed." } }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Keep" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("already being removed");
   });
 });

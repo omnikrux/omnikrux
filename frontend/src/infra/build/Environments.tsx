@@ -4,7 +4,7 @@ import { failure } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, type Overview } from "../api";
 import { Mark } from "../Landing";
-import { adopt, adoptPreview, createEnvironment, useEnvironments, type AdoptRow, type EnvStatus } from "./api";
+import { adopt, adoptPreview, createEnvironment, useEnvironments, type AdoptRow, type EnvStatus, type Environment } from "./api";
 import { ORACLE_LATER } from "./model";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
@@ -12,6 +12,8 @@ import styles from "./Build.module.css";
 const STATUS: Record<EnvStatus, [string, string]> = {
   in_sync: ["In sync", "ok"], drift: ["Drift", "warn"], plan_waiting: ["Plan waiting", "info"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"], changed: ["Not applied", "info"],
 };
+const snapshotCount = (e: Environment) => e.snapshots.filter(s => s.status !== "removed").length;
+
 export function StatusBadge({ status }: { status: EnvStatus }) {
   const [text, tone] = STATUS[status] ?? [status, "info"];
   return <span className={shared.badge} data-tone={tone}>{text}</span>;
@@ -130,6 +132,7 @@ export default function Environments({ o }: { o: Overview }) {
                     <b>{e.name}{e.protected && <svg className={shared.lock} viewBox="0 0 24 24" role="img" aria-label="Protected"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>}</b>
                     <StatusBadge status={e.status} />
                     <small>{e.last_apply_at ? `Applied ${ago(e.last_apply_at, now)}` : "Never applied"}</small>
+                    {snapshotCount(e) > 0 && <small>{snapshotCount(e)} final {snapshotCount(e) === 1 ? "snapshot" : "snapshots"}</small>}
                   </a>
                 ))}
                 {suggested.filter(s => s.service === service).map(s => (
