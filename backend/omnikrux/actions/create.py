@@ -42,6 +42,7 @@ from omnikrux.resources.yaml_out import is_secret_resource
 MAX_DOCUMENTS = 20
 TOO_LARGE = "The YAML is over 2 MB, too large to review here. Use kubectl to create it."
 UNREADABLE = "The YAML can't be read: {problem}. Fix it and review again."
+ALIASES = "YAML anchors and aliases are not supported here. Write the values out and review again."
 EMPTY = "There is nothing to create: the YAML holds no object."
 TOO_MANY = f"One review takes at most {MAX_DOCUMENTS} objects. Split the YAML and review again."
 NOT_AN_OBJECT = "This document is not an object: it needs apiVersion, kind and metadata."
@@ -130,7 +131,7 @@ class CreateAction:
             if exc.status == 409:
                 raise ActionError(409, EXISTS.format(kind=spec.kind, where=where)) from None
             # The cluster's words can quote what it refused, and this message is audited.
-            if is_secret_resource(spec) and exc.status in (400, 422):
+            if is_secret_resource(spec):  # a webhook may refuse with any status
                 raise ActionError(422, SECRET_REFUSED) from None
             raise
         return Applied(f"Created {spec.kind} {where}.")
@@ -168,6 +169,9 @@ def _documents(text: str) -> list:
     if len(text) > MAX_YAML_BYTES // 4 and len(text.encode()) > MAX_YAML_BYTES:
         raise _refuse(413, "too_large", TOO_LARGE)
     try:
+        # Nested aliases let a few hundred bytes grow to gigabytes once written out as JSON.
+        if any(isinstance(e, yaml.AliasEvent) for e in yaml.parse(text, Loader=_JsonLoader)):
+            raise _refuse(422, "yaml", ALIASES)
         loaded = [d for d in yaml.load_all(text, Loader=_JsonLoader) if d is not None]
     except yaml.YAMLError as exc:
         raise _refuse(422, "yaml", UNREADABLE.format(problem=_yaml_problem(exc))) from None
@@ -304,7 +308,12 @@ async def review_create(body: ReviewIn, request: Request) -> ReviewOut:
         row.state, row.plan_id = "ready", out.plan_id
         row.message = next((w for w in out.warnings if w != PRODUCTION), None)
 
-    await asyncio.gather(*(plan(*item) for item in wanted))
+    done = await asyncio.gather(*(plan(*item) for item in wanted), return_exceptions=True)
+    if failed := next((r for r in done if isinstance(r, BaseException)), None):
+        for row in rows:  # the browser never learns these ids, so it can't close them
+            if row.plan_id:
+                state.plans.discard(row.plan_id, actor)
+        raise failed
     cluster = ClusterRef(
         id=info.id, name=info.name, provider=info.provider.value, environment=info.environment.value
     )

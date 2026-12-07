@@ -350,6 +350,12 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
     setEditing(edit ? target : null);
     nav.goTo(target);
   }, [nav.goTo]);
+  // A jump that never lands must not open the editor when that row is picked much later.
+  useEffect(() => {
+    if (!editing) return;
+    const timer = setTimeout(() => setEditing(null), 15_000);
+    return () => clearTimeout(timer);
+  }, [editing]);
   useEffect(() => {
     if (!editing || !paletteSelection) return;
     const { row, cluster, kind: shownKind } = paletteSelection;

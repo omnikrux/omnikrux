@@ -158,3 +158,35 @@ async def test_a_name_taken_after_the_review_is_not_overwritten(env):
 
 async def test_the_browser_cannot_ask_for_a_create_through_the_plan_route(env):
     assert (await plan(env, "create")).status_code == 422
+
+
+async def test_nested_aliases_are_refused_before_they_grow(env):
+    bomb = "a: &a [x, x, x, x, x, x, x, x, x]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a]\n"
+    response = await review(env, bomb)
+    assert response.status_code == 422
+    assert "aliases" in response.json()["detail"]["message"]
+
+
+async def test_a_refused_secret_never_puts_the_clusters_words_in_the_audit(env):
+    [row] = await rows(env, "apiVersion: v1\nkind: Secret\nmetadata: {name: s}\n")
+    env.fakes["dev-a"].create_refusals["s"] = (403, "policy denied value hunter2")
+    done = await apply(env, row["plan_id"])
+    assert done.status_code != 200 and "hunter2" not in done.text
+    [record] = await records(env)
+    assert "hunter2" not in str(record.message)
+
+
+async def test_a_review_that_cannot_keep_every_plan_keeps_none(env, monkeypatch):
+    plans = env.app.state.plans
+    put, kept = plans.put, []
+
+    def second_is_full(*args, **kwargs):
+        if kept:
+            return None
+        kept.append(put(*args, **kwargs))
+        return kept[0]
+
+    monkeypatch.setattr(plans, "put", second_is_full)
+    assert (await review(env, WEB)).status_code == 429
+    assert (await apply(env, kept[0])).status_code != 200
+    assert env.fakes["dev-a"].created_objects == []
