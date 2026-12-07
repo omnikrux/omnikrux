@@ -1,0 +1,220 @@
+"""The translator. Golden files are the `.tf` each cloud gets; after a deliberate change,
+regenerate them with UPDATE_GOLDEN=1 and read the diff."""
+
+import os
+from pathlib import Path
+
+import pytest
+
+from omnikrux.infra import codegen
+from omnikrux.infra.codegen.hcl import quote
+
+GOLDEN = Path(__file__).parent / "golden"
+
+# cloud -> (region, vm size, image, disk type, db size, db version, node size)
+CLOUDS = {
+    "aws": ("eu-central-1", "t3.small", "ami-0abc", "gp3", "db.t4g.micro", "16", "t3.medium"),
+    "azure": ("westeurope", "Standard_B2s", "Canonical:ubuntu-24_04-lts:server:latest",
+              "Premium_LRS", "B_Standard_B1ms", "16", "Standard_D2s_v5"),
+    "gcp": ("europe-west3", "e2-small", "debian-cloud/debian-12", "pd-balanced",
+            "db-f1-micro", "16", "e2-medium"),
+    "oci": ("eu-frankfurt-1", "VM.Standard.E4.Flex", "ocid1.image.oc1..aaa", None,
+            "MySQL.Free", "8.4", "VM.Standard.E4.Flex"),
+}  # fmt: skip
+EXTRAS = {
+    "azure": {
+        "certificate": {"key_vault_id": "/subscriptions/s/vaults/v", "issuer_name": "Self"},
+        "database": {
+            "delegated_subnet_id": "/subscriptions/s/subnets/db",
+            "private_dns_zone_id": "/subscriptions/s/privateDnsZones/z",
+        },
+    },
+    "oci": {
+        "certificate": {"issuer_certificate_authority_id": "ocid1.certificateauthority.oc1..aaa"},
+        "kubernetes": {"node_image_id": "ocid1.image.oc1..node"},
+    },
+}
+
+
+def make(cloud, key, type_, core, *links, **more):
+    return {
+        "key": key,
+        "type": type_,
+        "provider": cloud,
+        "account_id": "acc12345-6789",
+        "region": CLOUDS[cloud][0],
+        "core": core,
+        "extras": dict(EXTRAS.get(cloud, {}).get(type_, {})),
+        "links": [{"to": to, "kind": kind} for to, kind in links],
+        "adopted_from": None,
+    } | more
+
+
+def everything(cloud):
+    _, size, image, disk_type, db_size, db_version, node = CLOUDS[cloud]
+    rules = [
+        {"direction": "in", "protocol": "tcp", "ports": "443", "peer": "0.0.0.0/0",
+         "action": "allow"},
+        {"direction": "in", "protocol": "tcp", "ports": "8000-8100", "peer": "10.0.0.0/16",
+         "action": "allow"},
+        {"direction": "out", "protocol": "all", "ports": "", "peer": "0.0.0.0/0",
+         "action": "allow"},
+    ]  # fmt: skip
+    disk = {"size_gb": 100} | ({"disk_type": disk_type} if disk_type else {})
+    engine = "mysql" if cloud == "oci" else "postgres"
+    listeners = [
+        {"port": 80, "protocol": "tcp" if cloud == "azure" else "http"},
+        {"port": 443, "protocol": "tcp"}
+        if cloud == "azure"
+        else {"port": 443, "protocol": "https", "certificate_key": "cert"},
+    ]
+
+    def protect(type_):
+        takes = {"database": ("aws",), "load_balancer": ("aws", "oci")}[type_]
+        return [("web-fw", "firewall")] if cloud in takes else []
+
+    return {
+        "service": "shop",
+        "name": "staging",
+        "definitions": [
+            make(cloud, "net", "network", {"cidr": "10.0.0.0/16", "subnets": [
+                {"name": "front", "cidr": "10.0.1.0/24", "public": True},
+                {"name": "back", "cidr": "10.0.2.0/24", "public": False},
+            ]}),
+            make(cloud, "web-fw", "firewall", {"rules": rules}, ("net", "network")),
+            make(cloud, "web", "vm",
+                 {"size": size, "image": image, "disk_gb": 30, "public_ip": True},
+                 ("net", "network"), ("web-fw", "firewall")),
+            make(cloud, "data", "disk", disk, ("web", "attach")),
+            make(cloud, "db", "database",
+                 {"engine": engine, "version": db_version, "size": db_size, "storage_gb": 50,
+                  "backups_days": 7, "public": False},
+                 ("net", "network"), *protect("database")),
+            make(cloud, "files", "bucket",
+                 {"public": False, "versioning": True, "encryption": True}),
+            make(cloud, "cert", "certificate",
+                 {"domains": ["shop.example.com"], "validation": "dns"}),
+            make(cloud, "front", "load_balancer",
+                 {"scheme": "tcp" if cloud == "azure" else "http", "listeners": listeners},
+                 ("net", "network"), *protect("load_balancer"), ("web", "target")),
+            make(cloud, "zone", "dns_zone",
+                 {"domain": "example.com", "records": [
+                     {"name": "shop", "type": "A", "ttl": 300, "values": ["192.0.2.10"]},
+                 ]},
+                 ("front", "record")),
+            make(cloud, "cluster", "kubernetes",
+                 {"version": "1.33",
+                  "node_pools": [{"name": "main", "size": node, "min": 1, "max": 3}]},
+                 ("net", "network")),
+        ],
+    }  # fmt: skip
+
+
+def check_golden(folder, files):
+    where = GOLDEN / folder
+    if os.environ.get("UPDATE_GOLDEN"):
+        where.mkdir(parents=True, exist_ok=True)
+        for old in where.glob("*.tf"):
+            old.unlink()
+        for name, text in files.items():
+            (where / name).write_text(text, encoding="utf-8", newline="\n")
+    assert sorted(files) == sorted(p.name for p in where.glob("*.tf"))
+    for name, text in files.items():
+        assert text == (where / name).read_text(encoding="utf-8"), f"{folder}/{name}"
+
+
+@pytest.mark.parametrize("cloud", CLOUDS)
+def test_all_ten_types(cloud):
+    environment = everything(cloud)
+    assert {d["type"] for d in environment["definitions"]} == set(codegen.check.CORE)
+    for definition in environment["definitions"]:
+        assert codegen.validate(definition) == [], definition["key"]
+    files = codegen.render(environment)
+    assert "fix_the_problems" not in files["main.tf"]
+    check_golden(cloud, files)
+
+
+@pytest.mark.parametrize("cloud", CLOUDS)
+def test_passwords_are_sensitive_variables(cloud):
+    files = codegen.render(everything(cloud))
+    assert 'variable "db_password"' in files["variables.tf"]
+    assert "sensitive   = true" in files["variables.tf"]
+    assert "var.db_password" in files["main.tf"]
+
+
+def one(definition, **environment):
+    return codegen.render({"service": "s", "name": "e", "definitions": [definition], **environment})
+
+
+def test_text_can_never_become_code():
+    assert quote('a"\n${file("/etc/passwd")} %{x}') == r'"a\"\n$${file(\"/etc/passwd\")} %%{x}"'
+    bad = make("aws", "files", "bucket", {}, extras={"tags": {'a" = 1': "${var.db_password}"}})
+    assert '"a\\" = 1" = "$${var.db_password}"' in one(bad)["main.tf"]
+
+
+@pytest.mark.parametrize(
+    "extras",
+    [
+        {"provisioner": [{"local_exec": "x"}]},
+        {"lifecycle": [{"ignore_changes": []}]},
+        {'x = file("/etc/passwd")\ny': 1},
+        {"rule": [{"count": 2}]},
+        {"rule": [{"a}\nb": 2}]},
+        {"password": "hunter2"},
+        {"admin_password": "hunter2"},
+    ],
+)
+def test_extras_that_are_not_plain_arguments_stop_the_plan(extras):
+    definition = make("aws", "files", "bucket", {}, extras=extras)
+    assert codegen.validate(definition)
+    main = one(definition)["main.tf"]
+    assert "var.fix_the_problems_of_files" in main
+    assert "resource" not in main
+    assert not [line for line in main.splitlines() if "hunter2" in line]
+
+
+def test_a_broken_link_stops_the_plan_instead_of_dropping_the_resource():
+    definition = make(
+        "aws", "web", "vm", {"size": "t3.small", "image": "ami-1"}, ("gone", "network")
+    )
+    assert "var.fix_the_problems_of_web" in one(definition)["main.tf"]
+
+
+@pytest.mark.parametrize("cloud", ["azure", "gcp", "oci"])
+def test_a_firewall_that_would_not_apply_is_refused(cloud):
+    definition = make(cloud, "db", "database", {}, ("fw", "firewall"), adopted_from="x")
+    assert "links" in [p["field"] for p in codegen.validate(definition)]
+
+
+def test_a_removed_definition_keeps_its_provider():
+    gone = make("gcp", "files", "bucket", {})
+    files = codegen.render({"service": "s", "name": "e", "definitions": [], "removed": [gone]})
+    assert 'provider "google"' in files["providers.tf"]
+    assert "resource" not in files["main.tf"]
+
+
+@pytest.mark.parametrize(
+    ("type_", "core", "field"),
+    [
+        ("network", {"cidr": "10.0.0.1"}, "core.cidr"),
+        ("firewall", {"rules": [{"direction": "in", "protocol": "tcp", "ports": "9-1",
+                                 "peer": "0.0.0.0/0", "action": "allow"}]}, "core.rules.0.ports"),
+        ("firewall", {"rules": [{"direction": "in", "protocol": "all", "ports": "",
+                                 "peer": "0.0.0.0/0", "action": "deny"}]}, "core.rules.0.action"),
+        ("database", {"engine": "oracle"}, "core.engine"),
+        ("dns_zone", {"domain": "not a domain"}, "core.domain"),
+        ("bucket", {"public": "yes"}, "core.public"),
+        ("bucket", {"colour": "red"}, "core.colour"),
+        ("vm", {}, "core.size"),
+    ],
+)  # fmt: skip
+def test_validate_names_the_field(type_, core, field):
+    problems = codegen.validate(make("aws", "x", type_, core))
+    assert field in [p["field"] for p in problems]
+    assert all(p["message"] for p in problems)
+
+
+@pytest.mark.parametrize("definition", [{}, {"key": None}, {"key": "a", "core": 3, "links": 1}])
+def test_nonsense_never_raises(definition):
+    assert codegen.validate(definition)
+    assert "fix_the_problems" in one(definition)["main.tf"]
