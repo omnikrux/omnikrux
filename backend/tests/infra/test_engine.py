@@ -86,6 +86,16 @@ def test_changes_hide_sensitive_values_and_name_the_action():
     assert not destructive({"resource_changes": [shown["resource_changes"][0]]})
 
 
+def test_a_secret_by_name_is_hidden_even_without_a_mask():
+    shown = {"resource_changes": [change("terraform_data.db", ["delete"],
+             before={"output": {"password": "plain", "admin_password": ["p"], "size": "s",
+                                "disable_password": True}})]}  # fmt: skip
+    fields = {f["name"]: f["before"] for f in changes(shown, {})[0]["fields"]}
+    assert "plain" not in json.dumps(fields) and '"p"' not in json.dumps(fields)
+    assert fields == {"output.password": SENSITIVE, "output.admin_password[0]": SENSITIVE,
+                      "output.size": "s", "output.disable_password": True}  # fmt: skip
+
+
 def test_an_import_that_must_replace_is_a_replace():
     shown = {"resource_changes": [change("aws_instance.web", ["delete", "create"],
              before={"ami": "a"}, after={"ami": "b"}, importing={"id": "i-1"})]}  # fmt: skip

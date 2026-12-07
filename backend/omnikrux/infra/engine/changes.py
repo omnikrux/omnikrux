@@ -154,6 +154,9 @@ def _marked(mask) -> list[str]:
 def _redact(name: str, value, hidden: list[str]):
     if value is None:
         return None
+    last = re.sub(r"\[\d+\]", "", name).rsplit(".", 1)[-1]
+    if SECRET.search(last) and not isinstance(value, bool):  # also when no mask says so
+        return SENSITIVE
     for marked in hidden:
         if not marked or name == marked or name.startswith((marked + ".", marked + "[")):
             return SENSITIVE
