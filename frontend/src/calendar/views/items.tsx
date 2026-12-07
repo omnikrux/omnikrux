@@ -96,7 +96,7 @@ const range = (d: ViewData, e: EventOut) => (e.all_day ? "All day" : `${hhmm(new
  *  `keys` lets Alt and the arrow keys move the event: "grid" to the next :00 or :30 and by a day, "days" by a day and a week. */
 export function EventChip({ d, e, timed, detail, keys, drag }: { d: ViewData; e: EventOut; timed?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean }) {
   const meta = detail ? `${range(d, e)}${d.names[e.calendar] ? `, ${d.names[e.calendar]}` : ""}` : null;
-  const movable = !!d.onShift && d.writable[e.calendar] === true;
+  const movable = !!d.onShift && d.writable[e.calendar] === true && !e.guests?.length;
   const onKeyDown = (k: KeyboardEvent<HTMLButtonElement>) => {
     if (!movable || !keys || !k.altKey || !d.onShift) return;
     const dir = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -1, ArrowRight: 1 }[k.key];

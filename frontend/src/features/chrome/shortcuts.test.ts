@@ -315,7 +315,7 @@ describe("shortcut registry", () => {
     expect(allGroups(undefined, "kubernetes")).toEqual(kube());
     expect(allGroups("pods", "kubernetes")).toEqual(kube("pods"));
     expect(allGroups().find(([t]) => t === "Anywhere")![1].map((s) => s.id)).toEqual(
-      ["kinds", "palette", "filter", "help", "deleteFocused", "confirmReview"],
+      ["kinds", "palette", "filter", "newYaml", "help", "deleteFocused", "confirmReview"],
     );
   });
 

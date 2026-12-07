@@ -35,6 +35,7 @@ from zoneinfo import ZoneInfo
 import icalendar
 from caldav import DAVClient
 from caldav.elements.base import ValuedBaseElement
+from caldav.elements.cdav import ScheduleOutboxURL
 from caldav.elements.dav import DisplayName, SyncToken
 from caldav.elements.ical import CalendarColor
 from caldav.lib import error
@@ -45,17 +46,23 @@ from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
     CERTAIN,
     DEFAULT_COLOUR,
+    NO_INVITES,
+    NOT_INVITED,
     PROVIDER_SECONDS,
     SPLIT_FAILED,
     SPLIT_HALF,
+    SPLIT_REFUSED,
     SPLIT_UNSURE,
+    Answer,
     CalendarInfo,
     Event,
     EventIn,
+    Guest,
     ProviderError,
     Scope,
     count_before,
     cut_rule,
+    guest_list,
     oversized_zone,
     rule_fields,
     rule_for,
@@ -155,15 +162,102 @@ class _Client(DAVClient):
         self.session.hooks["response"].append(limit)
 
 
-def _status_of(comp: icalendar.Event, me: str | None) -> str | None:
+PARTSTAT = {"accepted": "ACCEPTED", "maybe": "TENTATIVE", "declined": "DECLINED"}
+SHOWN = {theirs: ours for ours, theirs in PARTSTAT.items()}
+
+
+def _mine(creds: dict) -> set[str]:
+    """The addresses that are this person: the account's, and the sign-in name when it is one.
+    shortcut: aliases the server knows are not asked for, add the calendar-user-address-set when
+    someone's own events show as invitations."""
+    return {str(a).lower() for a in (creds.get("address"), creds.get("username")) if a and "@" in a}
+
+
+def _address(who) -> str:
+    text = str(who).strip()
+    if not text.lower().startswith("mailto:"):  # a principal path names the mailbox in EMAIL
+        text = str(getattr(who, "params", {}).get("EMAIL") or text)
+    return text.removeprefix("mailto:").removeprefix("MAILTO:").lower()
+
+
+def _attendees_of(comp: icalendar.Event) -> list:
+    found = comp.get("ATTENDEE") or []
+    return found if isinstance(found, list) else [found]
+
+
+def _guest(who, me: set[str], organizer: bool = False) -> Guest:
+    address = _address(who)
+    return Guest(
+        address=address,
+        name=str(who.params.get("CN") or "") or None,
+        answer="accepted" if organizer else SHOWN.get(str(who.params.get("PARTSTAT", "")).upper()),
+        organizer=organizer,
+        me=address in me,
+    )
+
+
+def _people(comp: icalendar.Event, me: set[str]) -> dict:
+    """guests, invited and my_answer of an event."""
+    listed = [w for w in _attendees_of(comp) if "@" in _address(w)]
+    by = comp.get("ORGANIZER")
+    organizer = _guest(by, me, organizer=True) if by is not None and "@" in _address(by) else None
+    guests = guest_list(organizer, [_guest(w, me) for w in listed])
+    invited = bool(guests) and organizer is not None and not organizer.me
+    mine = next((w for w in listed if _address(w) in me), None)
+    answer = SHOWN.get(str(mine.params.get("PARTSTAT", "")).upper(), "none") if mine else None
+    return {"guests": guests, "invited": invited, "my_answer": answer if invited else None}
+
+
+def _set_guests(comp: icalendar.Event, wanted: list[str], me: set[str], organizer: str) -> None:
+    """Replace the guests: who stays keeps their line and answer. Lines the panel never shows
+    (the organizer's own, ones without a mail address) stay. No guest left, no organizer."""
+    old = _attendees_of(comp)
+    have = {_address(w): w for w in old}
+    by = {_address(comp["ORGANIZER"])} if "ORGANIZER" in comp else set()
+    unseen = [w for w in old if "@" not in _address(w)]
+    own = [w for w in old if w not in unseen and _address(w) in me | by]
+    wanted = [a for a in wanted if a not in me | by]
+    _set(comp, "ATTENDEE", None)
+    if not wanted and not unseen:
+        _set(comp, "ORGANIZER", None)
+        return
+    if "ORGANIZER" not in comp:
+        comp.add("ORGANIZER", icalendar.vCalAddress(f"mailto:{organizer}"))
+    for who in unseen + own:
+        comp.add("ATTENDEE", who, encode=False)
+    for address in wanted:
+        who = have.get(address)
+        if who is None:
+            who = icalendar.vCalAddress(f"mailto:{address}")
+            who.params["ROLE"] = "REQ-PARTICIPANT"
+            who.params["PARTSTAT"] = "NEEDS-ACTION"
+            who.params["RSVP"] = "TRUE"
+        comp.add("ATTENDEE", who, encode=False)
+
+
+def _organizer_of(me: set[str], creds: dict) -> str:
+    if not me:
+        raise ProviderError("rejected", NO_INVITES)
+    own = str(creds.get("address") or "").lower()
+    return own if own in me else min(me)
+
+
+def _schedules(client: DAVClient, principal) -> bool:
+    """Whether the server sends invites and answers itself (RFC 6638)."""
+    try:
+        header = client.options(str(principal.url)).headers.get("DAV") or ""
+        if "calendar-auto-schedule" in header:
+            return True
+        return bool(principal.get_property(ScheduleOutboxURL()))
+    except Exception:  # noqa: BLE001 (a server that can't say does not get guests)
+        return False
+
+
+def _status_of(comp: icalendar.Event, me: set[str]) -> str | None:
     if str(comp.get("STATUS", "")).upper() == "CANCELLED":
         return "cancelled"
-    if not me:
-        return None
-    attendees = comp.get("ATTENDEE") or []
-    for who in attendees if isinstance(attendees, list) else [attendees]:
-        mine = str(who).lower().removeprefix("mailto:") == me
-        if mine and str(who.params.get("PARTSTAT", "")).upper() == "DECLINED":
+    for who in _attendees_of(comp):
+        if _address(who) in me and str(who.params.get("PARTSTAT", "")).upper() == "DECLINED":
             return "declined"
     return None
 
@@ -181,7 +275,7 @@ def _etag_of(obj) -> str | None:
     return (getattr(obj, "props", None) or {}).get("{DAV:}getetag")
 
 
-def _event_of(url: str, comp: icalendar.Event, me: str | None = None, etag: str | None = None):
+def _event_of(url: str, comp: icalendar.Event, me: set[str], etag: str | None = None):
     start_raw = comp.decoded("DTSTART")
     all_day = not isinstance(start_raw, datetime)
     end_raw = _end_of(comp)
@@ -199,6 +293,7 @@ def _event_of(url: str, comp: icalendar.Event, me: str | None = None, etag: str 
         location=location or None,
         etag=etag,
         status=_status_of(comp, me),
+        **_people(comp, me),
     )
 
 
@@ -500,7 +595,13 @@ class CalDavCalendar:
                 self._accounts.forget(self._account_id)
             raise problem from None
 
+    async def _me(self) -> tuple[set[str], dict]:
+        creds = await self._accounts.creds(self._account_id)
+        return _mine(creds), creds
+
     async def calendars(self) -> list[CalendarInfo]:
+        me, _ = await self._me()
+
         def work(client: DAVClient) -> list[CalendarInfo]:
             principal = client.principal()
             props = [DisplayName(), CalendarColor(), GetCTag(), SyncToken()]
@@ -510,6 +611,7 @@ class CalDavCalendar:
                 )
             except Exception:  # noqa: BLE001 (a server that won't: one request per calendar below)
                 every = {}
+            invites = bool(me) and _schedules(client, principal)
             found = []
             for cal in principal.calendars():
                 got = every.get(unquote(cal.url.path)) or every.get(cal.url.path)
@@ -527,6 +629,7 @@ class CalDavCalendar:
                         # refused by the server on save, upgrade when users hit that.
                         writable=True,
                         version=str(version) if version else None,
+                        invites=invites,
                     )
                 )
             return found
@@ -534,9 +637,7 @@ class CalDavCalendar:
         return await self._run(work)
 
     async def events(self, calendar_id: str, start: datetime, end: datetime) -> list[Event]:
-        # shortcut: "declined" is matched on the sign-in name when it is an address; a server whose
-        # user name is not the address never marks declines, upgrade if users report it.
-        me = str((await self._accounts.creds(self._account_id)).get("username") or "").lower()
+        me, _ = await self._me()
 
         def work(client: DAVClient) -> list[Event]:
             found = _expanded(client.calendar(url=calendar_id), start, end)
@@ -568,6 +669,7 @@ class CalDavCalendar:
     ) -> Event | None:
         href, _, text = event_id.partition("|")
         recid = parse_recurrence_id(text)
+        me, _ = await self._me()
 
         def work(client: DAVClient) -> Event | None:
             try:
@@ -587,11 +689,11 @@ class CalDavCalendar:
                 if recid is None:
                     if master is None:
                         return None
-                    return shown(_event_of(href, master, None, _etag_of(obj)))
+                    return shown(_event_of(href, master, me, _etag_of(obj)))
                 # A moved occurrence is no longer at its original time: its own override has the times.
                 override = _override_of(obj.icalendar_instance, recid)
                 if override is not None:
-                    return shown(_event_of(href, override, None, _etag_of(obj)))
+                    return shown(_event_of(href, override, me, _etag_of(obj)))
                 moment = (
                     recid
                     if isinstance(recid, datetime)
@@ -606,7 +708,7 @@ class CalDavCalendar:
                 return None
             for obj in found:
                 for comp in obj.icalendar_instance.walk("VEVENT"):
-                    event = _event_of(str(obj.url), comp, None, _etag_of(obj))
+                    event = _event_of(str(obj.url), comp, me, _etag_of(obj))
                     if event.id == event_id:
                         return shown(event)
             return None
@@ -619,6 +721,9 @@ class CalDavCalendar:
             raise
 
     async def create(self, calendar_id: str, data: EventIn) -> Event:
+        me, creds = await self._me()
+        organizer = _organizer_of(me, creds) if data.guests else ""
+
         def work(client: DAVClient) -> Event:
             cal = client.calendar(url=calendar_id)
             if data.uid:  # a retry of a create that may have reached the server
@@ -627,7 +732,7 @@ class CalDavCalendar:
                 except error.NotFoundError:
                     pass
                 else:
-                    return self._made(str(old.url), _master_of(old.icalendar_instance), data)
+                    return self._made(str(old.url), _master_of(old.icalendar_instance), data, me)
             ics = icalendar.Calendar()
             ics.add("PRODID", "-//OmniKrux//Calendar//EN")
             ics.add("VERSION", "2.0")
@@ -643,16 +748,20 @@ class CalDavCalendar:
                 comp.add("RRULE", rule_for(None, data, zone))
             comp.add("DTSTART", start)
             comp.add("DTEND", end)
+            if data.guests:
+                _set_guests(comp, data.guests, me, organizer)
             ics.add_component(comp)
             ics.add_missing_timezones()
             saved = cal.save_event(ics.to_ical().decode())
-            return self._made(str(saved.url), comp, data, _etag_of(saved))
+            return self._made(str(saved.url), comp, data, me, _etag_of(saved))
 
         return await self._run(work)
 
     @staticmethod
-    def _made(url: str, comp: icalendar.Event, data: EventIn, etag: str | None = None) -> Event:
-        event = _event_of(url, comp, None, etag)
+    def _made(
+        url: str, comp: icalendar.Event, data: EventIn, me: set[str], etag: str | None = None
+    ) -> Event:
+        event = _event_of(url, comp, me, etag)
         if data.repeat:
             event.id += recurrence_id(event.start)
             event.series_id = url
@@ -718,10 +827,12 @@ class CalDavCalendar:
                 _times(moved, data.start, data.end)
         return start, end
 
-    def _split(self, client: DAVClient, calendar_id: str, href: str, obj, data: EventIn, recid):
+    def _split(self, client: DAVClient, calendar_id: str, obj, data: EventIn, recid, me: set[str]):
         """ "This and following": the new series is written first, then the old one is cut short,
         so a failure in between never loses events (the new one is taken back again)."""
         cal = obj.icalendar_instance
+        if any(_attendees_of(c) for c in cal.walk("VEVENT")):  # a copy would invite them again
+            raise ProviderError("rejected", SPLIT_REFUSED)
         master = _master_of(cal)
         first = master.decoded("DTSTART")
         rule = rules_of(master)[0]
@@ -776,7 +887,7 @@ class CalDavCalendar:
             if problem.code in ("conflict", "sign_in_expired"):
                 raise problem from None
             raise ProviderError("split_failed", SPLIT_FAILED) from None
-        event = _event_of(str(saved.url), new_master, None, _etag_of(saved))
+        event = _event_of(str(saved.url), new_master, me, _etag_of(saved))
         event.id += recurrence_id(event.start)
         event.series_id = str(saved.url)
         return event
@@ -798,13 +909,18 @@ class CalDavCalendar:
     async def update(self, calendar_id: str, event_id: str, data: EventIn, scope: Scope) -> Event:
         href, _, text = event_id.partition("|")
         recid = parse_recurrence_id(text)
+        me, creds = await self._me()
+        organizer = _organizer_of(me, creds) if data.guests else ""
 
         def work(client: DAVClient) -> Event:
             obj = self._load(client, calendar_id, href)
             cal = obj.icalendar_instance
             master = _master_of(cal)
             if scope == "following" and recid is not None and rules_of(master):
-                return self._split(client, calendar_id, href, obj, data, recid)
+                return self._split(client, calendar_id, obj, data, recid, me)
+            # who the opened occurrence had, read before a whole-series edit moves the overrides
+            seen = _override_of(cal, recid) if recid is not None else None
+            shown = {_address(w) for w in _attendees_of(seen)} if seen is not None else set()
             fresh = False
             if recid is None or scope != "this":
                 start, end = self._edit_all(cal, master, recid, data)
@@ -836,8 +952,56 @@ class CalDavCalendar:
                 cal.add_missing_timezones()
             else:
                 _times(target, start, end)
+            invited_before = bool(_attendees_of(target))
+            if data.guests is not None:
+                had = {_address(w) for w in _attendees_of(target)} | shown
+                _set_guests(target, data.guests, me, organizer)
+                if target is master:  # its changed events get the same additions and removals,
+                    for comp in cal.walk("VEVENT"):  # and keep anyone invited to them alone
+                        if comp is master:
+                            continue
+                        theirs = [_address(w) for w in _attendees_of(comp)]
+                        kept = [
+                            a for a in theirs if "@" in a and (a in data.guests or a not in had)
+                        ]
+                        _set_guests(comp, list(dict.fromkeys(kept + data.guests)), me, organizer)
+            if invited_before or _attendees_of(target):  # tells the guests' side this is newer
+                _set(target, "SEQUENCE", int(target.get("SEQUENCE", 0)) + 1)
             obj.save(precondition="etag", increase_seqno=False)
-            return _event_of(href, target, None, _etag_of(obj))
+            return _event_of(href, target, me, _etag_of(obj))
+
+        return await self._run(work)
+
+    async def answer(self, calendar_id: str, event_id: str, answer: Answer, scope: Scope) -> Event:
+        href, _, text = event_id.partition("|")
+        recid = parse_recurrence_id(text)
+        me, _ = await self._me()
+
+        def work(client: DAVClient) -> Event:
+            obj = self._load(client, calendar_id, href)
+            cal = obj.icalendar_instance
+            every = list(cal.walk("VEVENT"))
+            if recid is None or scope == "all":
+                targets = every
+            else:
+                target = _override_of(cal, recid)
+                if target is None:
+                    master = _master_of(cal)
+                    target = copy.deepcopy(master)
+                    for name in ("RRULE", "RDATE", "EXDATE"):
+                        _set(target, name, None)
+                    _set(target, "RECURRENCE-ID", recid)
+                    length = _end_of(master) - master.decoded("DTSTART")
+                    _times(target, recid, recid + length)
+                    cal.add_component(target)
+                targets = [target]
+            mine = [w for c in targets for w in _attendees_of(c) if _address(w) in me]
+            if not mine:
+                raise ProviderError("rejected", NOT_INVITED)
+            for who in mine:
+                who.params["PARTSTAT"] = PARTSTAT[answer]
+            obj.save(precondition="etag", increase_seqno=False)
+            return _event_of(href, targets[0], me, _etag_of(obj))
 
         return await self._run(work)
 

@@ -19,7 +19,7 @@ export function panelPosition(bell: { right: number; bottom: number }, viewportW
 
 /** The bell in the top bar: unread count, the notices, and the browser notifications switch. */
 export function NoticeBell() {
-  const { notices, unread, failed, loadedAt, markRead, markAllRead } = useNotices();
+  const { notices, unread, failed, loadedAt, problem, markRead, markAllRead, dismiss, clearRead, forgetProblem } = useNotices();
   const [open, setOpen] = useState(false);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "default" : Notification.permission);
   const root = useRef<HTMLDivElement>(null);
@@ -37,8 +37,8 @@ export function NoticeBell() {
     panel.current?.focus();
     const away = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
     document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
+    return () => { document.removeEventListener("mousedown", away); forgetProblem(); };
+  }, [open, forgetProblem]);
 
   return <div className={s.bell} ref={root} onBlur={e => { if (open && e.relatedTarget && !root.current?.contains(e.relatedTarget as Node)) setOpen(false); }} onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); (root.current?.firstElementChild as HTMLElement | null)?.focus(); } }}>
     <button type="button" className={s.bellBtn} aria-expanded={open} aria-haspopup="dialog" aria-label={failed ? "Notices, could not load" : unread ? `Notices, ${unread} unread` : "Notices"} onClick={() => setOpen(o => !o)}>
@@ -46,21 +46,34 @@ export function NoticeBell() {
       {failed ? <span className={s.badge} aria-hidden="true">!</span> : unread > 0 && <span className={s.badge} aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
     </button>
     {open && <div className={s.panel} ref={panel} style={place} tabIndex={-1} role="dialog" aria-label="Notices">
-      <h2>Notices {unread > 0 && !failed && <button type="button" className={s.btn} onClick={() => { panel.current?.focus(); void markAllRead(); }}>Mark all read</button>}</h2>
+      <h2>Notices {!failed && notices.length > 0 && <span className={s.bulk}>
+        <button type="button" className={s.btn} disabled={unread === notices.length} onClick={() => { panel.current?.focus(); void clearRead(); }}>Clear read</button>
+        {unread > 0 && <button type="button" className={s.btn} onClick={() => { panel.current?.focus(); void markAllRead(); }}>Mark all read</button>}
+      </span>}</h2>
+      {problem && <p className={s.err} role="alert">{problem}</p>}
       {failed && <p className={s.err} role="alert">Could not load notices. {loadedAt ? `Last loaded at ${hhmm(loadedAt)}.` : "Nothing has loaded yet."}</p>}
-      {!failed && notices.length === 0 && <p className={s.sm}>No notices.</p>}
+      {!failed && notices.length === 0 && <div className={s.empty}><b>No notices.</b><span className={s.sm}>New alerts, invites and reminders show up here.</span></div>}
       {!failed && notices.length > 0 && <ul className={s.notices}>{notices.map(n => <li key={n.id} className={s.notice} data-unread={n.read ? undefined : ""}>
         <strong>{n.title}</strong>
         <span className={s.sm}>{n.app}{n.when ? `, ${when(n.when)}` : ""}, {ago(n.created_at)}</span>
         {n.link && <a href={n.link} onClick={() => { void markRead(n.id); setOpen(false); }}>Open</a>}
-        {!n.link && !n.read && <button type="button" className={s.btn} style={{ marginLeft: 0 }} onClick={() => void markRead(n.id)}>Mark read</button>}
+        {!n.link && !n.read && <button type="button" className={s.btn} onClick={() => { panel.current?.focus(); void markRead(n.id); }}>Mark read</button>}
+        <button type="button" className={s.dismiss} aria-label={`Dismiss ${n.title}`} onClick={e => {
+          const row = e.currentTarget.parentElement!;
+          const next = (row.nextElementSibling ?? row.previousElementSibling)?.querySelector<HTMLElement>("[aria-label^='Dismiss ']");
+          (next ?? panel.current)?.focus();
+          void dismiss(n);
+        }}>&times;</button>
       </li>)}</ul>}
+      <div className={s.foot}>
+      <p className={s.sm}>Read notices older than 30 days go away on their own.</p>
       <p className={s.sm}>
         {!canNotify() ? "Browser notifications need HTTPS or localhost."
           : permission === "denied" ? "Browser notifications are blocked for this site."
           : permission === "granted" ? "Browser notifications are on."
-          : <button type="button" className={s.btn} style={{ marginLeft: 0 }} onClick={() => void Notification.requestPermission().then(p => setPermission(p))}>Turn on browser notifications</button>}
+          : <button type="button" className={s.btn} onClick={() => void Notification.requestPermission().then(p => setPermission(p))}>Turn on browser notifications</button>}
       </p>
+      </div>
     </div>}
   </div>;
 }

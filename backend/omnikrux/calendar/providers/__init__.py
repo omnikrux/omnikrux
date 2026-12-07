@@ -1,8 +1,9 @@
 """What a calendar provider is to Calendar: the types, the errors and the interface the three
 adapters (Google, Microsoft Graph, CalDAV) implement."""
 
+import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from itertools import islice, takewhile
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -18,6 +19,13 @@ if TYPE_CHECKING:
     from omnikrux.calendar.accounts import HubAccounts
 
 Scope = Literal["this", "following", "all"]
+Answer = Literal["accepted", "maybe", "declined"]
+# Strict on purpose: nothing that could start a second address or a parameter gets through.
+ADDRESS = re.compile(r"[^@\s,;:<>\"()\[\]\\]+@[^@\s,;:<>\"()\[\]\\]+\.[^@\s,;:<>\"()\[\]\\.]+")
+MAX_GUESTS = 100
+NO_INVITES = "This calendar's server does not send invites, so guests cannot be added here"
+NOT_ORGANIZER = "Only the organizer can change this event. You can answer it instead."
+NOT_INVITED = "You are not on this event's guest list, so there is nothing to answer."
 ErrorCode = Literal[
     "sign_in_expired",
     "need_missing",
@@ -47,6 +55,31 @@ class CalendarInfo:
     writable: bool
     # Changes whenever an event in the calendar changes (CalDAV ctag); None when the provider has none.
     version: str | None = None
+    invites: bool = False  # the calendar's own server sends invites and answers
+
+
+@dataclass
+class Guest:
+    address: str
+    name: str | None = None
+    answer: Answer | None = None  # None: no answer yet
+    organizer: bool = False
+    me: bool = False
+
+
+def guest_list(organizer: Guest | None, others: list[Guest]) -> list[Guest]:
+    """The organizer first, then the guests; empty for an event nobody else is on."""
+    if organizer is not None:
+        mine = organizer.address.lower()
+        own = next((g for g in others if g.address.lower() == mine), None)
+        others = [g for g in others if g is not own]
+        if own is not None:
+            organizer.name = organizer.name or own.name
+            organizer.me = organizer.me or own.me
+            organizer.answer = own.answer or organizer.answer
+    if not others:
+        return []
+    return [organizer, *others] if organizer else others
 
 
 @dataclass
@@ -66,6 +99,9 @@ class Event:
     repeat: str | None = None
     until: date | None = None
     count: int | None = None
+    guests: list[Guest] = field(default_factory=list)
+    invited: bool = False  # someone else organizes it: read only here, apart from the answer
+    my_answer: Literal["accepted", "maybe", "declined", "none"] | None = None  # None: can't answer
 
 
 class ProviderError(Exception):
@@ -86,6 +122,8 @@ class EventIn(BaseModel):
     # How the repeat ends (standard UNTIL, the last day, or COUNT); neither: never.
     until: date | None = None
     count: int | None = Field(default=None, ge=1, le=999)
+    # None leaves the guests as they are; a list replaces them.
+    guests: list[str] | None = Field(default=None, max_length=MAX_GUESTS)
     # A move or resize writes the times only: the title and body in the browser may be stale or partial.
     keep_text: bool = False
     # The zone name of a repeating event ("Europe/Berlin"): it repeats at the same local time all
@@ -93,6 +131,16 @@ class EventIn(BaseModel):
     zone: str | None = Field(default=None, max_length=64)
     # Reused by a retry of a create that failed, so the provider keeps one event, not two.
     uid: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$", exclude=True)
+
+    @field_validator("guests")
+    @classmethod
+    def _addresses(cls, value):
+        if value is None:
+            return None
+        out = {a.strip().lower(): None for a in value}
+        if any(len(a) > 254 or not ADDRESS.fullmatch(a) for a in out):
+            raise ValueError("A guest must be an email address, like name@example.com.")
+        return list(out)
 
     @field_validator("zone")
     @classmethod
@@ -148,6 +196,10 @@ class Provider(Protocol):
 
     async def delete(self, calendar_id: str, event_id: str, scope: Scope) -> None: ...
 
+    async def answer(
+        self, calendar_id: str, event_id: str, answer: Answer, scope: Scope
+    ) -> Event: ...
+
 
 def provider_for(
     account: dict,
@@ -163,7 +215,7 @@ def provider_for(
     if kind == "microsoft":
         from omnikrux.calendar.providers.graph import GraphCalendar
 
-        return GraphCalendar(account_id, accounts, http, endpoints.graph)
+        return GraphCalendar(account_id, accounts, http, endpoints.graph, account.get("address"))
     if kind == "caldav":
         from omnikrux.calendar.providers.caldav import CalDavCalendar
 

@@ -1,6 +1,7 @@
 """Actions: every change OmniKrux makes to a cluster, each a handler registered with the
 pipeline (`omnikrux.actions.pipeline`) under its action name."""
 
+from omnikrux.actions import create as _create  # noqa: F401  its route joins the pipeline's
 from omnikrux.actions.delete import DeleteAction
 from omnikrux.actions.edit import EditAction
 from omnikrux.actions.evict import EvictAction

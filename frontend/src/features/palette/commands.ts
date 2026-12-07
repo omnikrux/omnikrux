@@ -4,7 +4,7 @@ import { capsOf } from "../chrome/shortcuts";
 import { DEFAULT_PINNED } from "../settings/pinnedKinds";
 import { kindTitle, rowTitle } from "../territories/model";
 
-export type CommandGroup = "Kinds" | "Actions" | "Views" | "Flux" | "Custom resources";
+export type CommandGroup = "Kinds" | "Actions" | "Create" | "Views" | "Flux" | "Custom resources";
 
 export interface Command {
   id: string;
@@ -44,10 +44,12 @@ export interface CommandContext {
   onCloseTab?: () => void;
   /** Opens the port-forwards menu; absent while there are none. */
   onForwards?: () => void;
+  /** Opens an empty New from YAML; absent outside Kubernetes. */
+  onNewYaml?: () => void;
 }
 
 /** Groups in the order an empty palette lists them. */
-export const GROUP_ORDER: readonly CommandGroup[] = ["Actions", "Views", "Kinds", "Flux", "Custom resources"];
+export const GROUP_ORDER: readonly CommandGroup[] = ["Actions", "Create", "Views", "Kinds", "Flux", "Custom resources"];
 /** The groups kind mode (`:`) shows. */
 export const KIND_GROUPS: ReadonlySet<CommandGroup> = new Set<CommandGroup>(["Kinds", "Flux", "Custom resources"]);
 
@@ -109,6 +111,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       });
     }
   }
+  if (ctx.onNewYaml) out.push({ id: "action:new-yaml", label: "New from YAML", group: "Create", keywords: ["create", "apply", "yaml", "new"], keys: capsOf("newYaml"), run: ctx.onNewYaml });
   out.push({ id: "view:audit", label: "Audit log", group: "Views", keywords: ["audit", "history", "changes"], run: ctx.onAudit });
   if (ctx.onSettings) out.push({id:"view:settings",label:"Settings",group:"Views",keywords:["settings","preferences","pinned kinds"],run:ctx.onSettings});
   if (ctx.onNewTab) out.push({id:"view:new-tab",label:"New tab",group:"Views",keywords:["new tab"],run:ctx.onNewTab});

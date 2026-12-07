@@ -207,7 +207,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     const back = () => createEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), { title: e.title, all_day: e.all_day, start: e.start, end: e.end, description: e.description, location: e.location, repeat: null, zone })
       .then(() => { setNotice({ text: `Put "${e.title}" back as a new event. Its guests, reminder and note are not restored.` }); return refreshEvents(); })
       .catch(err => setNotice({ text: `"${e.title}" could not be put back. ${failure(err)}`, tone: "bad" }));
-    setNotice({ text: `Deleted "${e.title}". Any guests were sent a cancellation. Undo brings back only its title, time, description and location.`, undo: () => void back() });
+    setNotice({ text: `Deleted "${e.title}". ${e.invited ? "" : "Any guests were sent a cancellation. "}Undo brings back only its title, time, description and location.`, undo: () => void back() });
   };
   const calendars = events.data?.calendars ?? [];
   const q = options.query.trim().toLowerCase();

@@ -352,6 +352,7 @@ class FakeKubeApi:
         self._evicting = 0
         # Every PUT and PATCH of an object: method, path, query, content type and body.
         self.writes: list[dict] = []
+        self.create_refusals: dict[str, tuple[int, str]] = {}  # name -> a POST's refusal
         # (namespace, "name:port" or "https:name:port") -> base URL the service proxy relays to.
         self.service_backends: dict[tuple[str, str], str] = {}
         # True: every service proxy request answers 403, as when RBAC lacks `services/proxy`.
@@ -670,6 +671,9 @@ class FakeKubeApi:
                 "name or generateName is required"
             )
             return invalid(message)
+        if name in self.create_refusals:
+            code, message = self.create_refusals[name]
+            return web.json_response(status_body(code, "Refused", message), status=code)
         key = (ns or "", name)
         if key in self.objects[res.key]:
             label = f"{res.plural}.{res.group}" if res.group else res.plural

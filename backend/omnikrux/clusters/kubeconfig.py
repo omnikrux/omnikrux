@@ -8,6 +8,7 @@ import yaml
 
 from omnikrux.clusters.models import Environment, Provider
 from omnikrux.kube import plugins
+from omnikrux.yaml_aliases import AliasFound, NoAliases
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +28,10 @@ class KubeconfigError(ValueError):
 class KubeconfigRefused(KubeconfigError):
     """A context OmniKrux won't keep: a login command it doesn't run, or a pasted kubeconfig
     that points at local files. The message is plain words that never quote the file."""
+
+
+class _PastedLoader(NoAliases, yaml.SafeLoader):
+    pass
 
 
 # Fields that make the client read a local file (path forms; the `-data` forms are inline).
@@ -132,13 +137,23 @@ def parse_kubeconfig_file(
     the operator's own file in this folder, whose file paths may point inside it; a refused
     context is then skipped with a warning. None: pasted, so no local file paths at all."""
     try:
-        doc = yaml.safe_load(text)
+        # A mounted file is the operator's own, so only a paste is refused its aliases.
+        doc = yaml.load(text, Loader=_PastedLoader if folder is None else yaml.SafeLoader)
+    except AliasFound:
+        raise KubeconfigRefused(
+            "YAML anchors and aliases are not supported in a pasted kubeconfig. "
+            "Write the values out and add it again."
+        ) from None
     except yaml.YAMLError as exc:
         # Position only: the YAML error's own text quotes the offending line, which may hold a token.
         mark = getattr(exc, "problem_mark", None)
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
         raise KubeconfigError(
             f"Not a kubeconfig: invalid YAML{where}", error_type=type(exc).__name__
+        ) from None
+    except Exception as exc:  # noqa: BLE001 (a bad tag's error quotes the value: type only)
+        raise KubeconfigError(
+            "Not a kubeconfig: invalid YAML", error_type=type(exc).__name__
         ) from None
     if not isinstance(doc, dict) or not isinstance(doc.get("contexts"), list):
         raise ValueError("Not a kubeconfig: missing 'contexts' list")  # noqa: TRY004

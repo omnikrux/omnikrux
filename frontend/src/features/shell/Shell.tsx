@@ -25,7 +25,7 @@ import { AppHost } from "./AppHost";
 import { AppStop } from "./AppStop";
 import { useHubApps, type HubApp } from "./hubApps";
 import { Rail } from "./Rail";
-import { ShellBridge, type PaletteTarget } from "./ShellBridge";
+import { askNewYaml, ShellBridge, type PaletteTarget } from "./ShellBridge";
 import { useWorkspace } from "./storage";
 import { tabLabel } from "./tabLabel";
 import { kindView, type AppId, type KubeView, type Tab } from "./workspace";
@@ -392,6 +392,7 @@ export function Shell() {
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}
+        onNewYaml={kube ? activeTarget?.onNewYaml ?? (() => { askNewYaml(); onKind("pods"); }) : undefined}
         onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} />}
     </ActionsProvider>
   );

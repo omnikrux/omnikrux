@@ -1,3 +1,4 @@
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -182,7 +183,9 @@ async def import_kubeconfig(body: KubeconfigIn, request: Request) -> list[Cluste
             "chose the right file.",
         )
     try:
-        contexts = parse_kubeconfig(body.kubeconfig, rewrite_loopback=settings.loopback_rewrite)
+        contexts = await asyncio.to_thread(  # a large paste takes seconds
+            parse_kubeconfig, body.kubeconfig, rewrite_loopback=settings.loopback_rewrite
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     names = [ctx.context_name for ctx in contexts]
