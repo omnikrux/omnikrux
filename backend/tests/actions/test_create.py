@@ -1,6 +1,10 @@
 """New from YAML: the review makes one plan per object that can be created, and nothing else."""
 
+import pytest
+from fastapi import HTTPException
+
 from omnikrux.actions import authz
+from omnikrux.actions.create import _documents
 from tests.actions.clusters import apply, plan, records
 
 WEB = """
@@ -190,3 +194,10 @@ async def test_a_review_that_cannot_keep_every_plan_keeps_none(env, monkeypatch)
     assert (await review(env, WEB)).status_code == 429
     assert (await apply(env, kept[0])).status_code != 200
     assert env.fakes["dev-a"].created_objects == []
+
+
+def test_create_refuses_a_paste_over_2_mb():
+    with pytest.raises(HTTPException) as refused:
+        _documents("x" * (2 * 1024 * 1024 + 1))
+
+    assert (refused.value.status_code, refused.value.detail["code"]) == (413, "too_large")

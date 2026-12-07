@@ -124,7 +124,7 @@ class EditAction:
             raise ActionError(422, SECRET_EDIT)
         if "update" not in spec.verbs:
             raise ActionError(422, NOT_UPDATABLE.format(kind=spec.kind))
-        # A thread: a large document takes seconds.
+        # shortcut: near 2 MB a parse holds a worker thread ~20 s, lower the cap if that bites.
         body = await asyncio.to_thread(_parse, params.get("yaml"))
         metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
         if (
