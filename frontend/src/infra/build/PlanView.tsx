@@ -69,7 +69,7 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
   const act = (fn: () => Promise<void>) => { setSending(true); setRefused(null); fn().catch(err => setRefused(failure(err))).finally(() => setSending(false)); };
   const changes = plan ? real(plan.changes) : [];
   const gone = destructive(changes);
-  const adopting = changes.some(c => c.action === "import");
+  const adopting = !!plan?.adopt || changes.some(c => c.action === "import");
   const needsName = env.protected && gone.length > 0;
   const colours = plan && plan.status !== "planning" ? Object.fromEntries(plan.changes.map(c => [c.key, c.action])) : {};
   const typeName = (key: string) => { const d = env.definitions.find(x => x.key === key); return d ? labelOf(d.type) : ""; };
