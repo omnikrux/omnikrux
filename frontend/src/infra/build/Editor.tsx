@@ -131,7 +131,7 @@ function Workspace({ env, account, siblings, onEnv }: { env: Environment; accoun
 
   const problems = saved?.problems ?? [];
   const def = defs.find(d => d.key === selected);
-  const drifted = drift.data?.drift ?? [];
+  const drifted = drift.data?.items ?? [];
   const driftCount = new Set(drifted.map(d => d.key)).size;
 
   return (

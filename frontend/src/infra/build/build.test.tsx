@@ -41,7 +41,7 @@ function serve() {
     if (url === "/api/infra/environments" && method === "GET") return answer({ environments: [env] });
     if (url === "/api/infra/environments/e1") return answer(env);
     if (url === "/api/infra/environments/e1/definitions") return answer({ code: { "main.tf": `resource "x" {}\n# ${body.definitions.length}` }, problems: [] });
-    if (url === "/api/infra/environments/e1/drift") return answer({ drift: [], checked_at: iso() });
+    if (url === "/api/infra/environments/e1/drift") return answer({ items: [], checked_at: iso() });
     if (url === "/api/infra/environments/e1/plans") return answer(current);
     if (url === "/api/infra/plans/p1") return answer(current);
     if (url.startsWith("/api/infra/plans/p1/output")) return answer({ lines: [], next: 0 });
@@ -136,7 +136,7 @@ describe("editor", () => {
   });
   it("offers both choices for drift and opens the plan that puts it back", async () => {
     env = environment({ status: "drift" });
-    routes["GET /api/infra/environments/e1/drift"] = () => [200, { drift: [{ key: "orders-db", field: "size", definition: "db.t3.micro", live: "db.t3.large" }], checked_at: iso() }];
+    routes["GET /api/infra/environments/e1/drift"] = () => [200, { items: [{ key: "orders-db", field: "size", definition: "db.t3.micro", live: "db.t3.large" }], checked_at: iso() }];
     routes["POST /api/infra/environments/e1/drift/orders-db"] = () => [200, { environment: env, plan: current }];
     open("#/infra/build/e1");
     fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));

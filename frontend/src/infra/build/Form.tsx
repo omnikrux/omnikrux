@@ -57,11 +57,13 @@ function Rows({ f, value, onChange, certificates }: { f: Field; value: unknown; 
 function Extras({ value, provider, onChange }: { value: Rec; provider: string; onChange(v: Rec): void }) {
   const [name, setName] = useState("");
   const parse = (s: string) => { try { return JSON.parse(s) as unknown; } catch { return s; } };
-  const add = () => { const n = name.trim(); if (n && !(n in value)) onChange({ ...value, [n]: "" }); setName(""); };
+  const add = () => { const n = name.trim(); if (n && !n.startsWith("_") && !(n in value)) onChange({ ...value, [n]: "" }); setName(""); };
+  // Names starting with _ belong to OmniKrux (the import id): not shown, kept on save.
+  const shown = Object.entries(value).filter(([k]) => !k.startsWith("_"));
   return (
-    <details className={styles.extras} open={Object.keys(value).length > 0 || undefined}>
+    <details className={styles.extras} open={shown.length > 0 || undefined}>
       <summary>Extras for {providerOf(provider).label} <small>only used there</small></summary>
-      {Object.entries(value).map(([k, v]) => {
+      {shown.map(([k, v]) => {
         const text = typeof v === "string" ? v : JSON.stringify(v);
         return (
           <div key={k} className={styles.extra}>

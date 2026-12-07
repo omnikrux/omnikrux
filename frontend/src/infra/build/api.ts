@@ -52,5 +52,5 @@ export const useEnvironments = () => useQuery({
 /** Never served from an old cache: the editor starts from these definitions and saves them back. */
 export const useEnvironment = (id: string) => useQuery({ queryKey: ["infra", "environment", id], queryFn: () => getJson<Environment>(env(id)), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false });
 export const useDrift = (id: string, enabled: boolean) => useQuery({
-  queryKey: ["infra", "drift", id], queryFn: () => getJson<{ drift: Drift[]; checked_at: string | null }>(`${env(id)}/drift`), enabled, gcTime: 0, refetchInterval: 60_000,
+  queryKey: ["infra", "drift", id], queryFn: () => getJson<{ items: Drift[]; checked_at: string | null }>(`${env(id)}/drift`), enabled, gcTime: 0, refetchInterval: 60_000,
 });
