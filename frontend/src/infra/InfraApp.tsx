@@ -21,7 +21,7 @@ function EmptyState() {
   return (
     <section className={`${styles.island} ${styles.empty}`} aria-label="Cloud">
       <h1>Cloud</h1>
-      <p>See and search everything you run in AWS, Azure, Google Cloud and Oracle in one place. Debugging and building in the clouds come next.</p>
+      <p>See, search and debug everything you run in AWS, Azure, Google Cloud and Oracle in one place.</p>
       <p className={styles.hint}>OmniKrux reads your clouds with the logins you add in Settings. Nothing in a cloud is changed.</p>
       <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/accounts">Add a cloud login in Settings</a>
     </section>
