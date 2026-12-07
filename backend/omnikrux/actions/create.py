@@ -13,13 +13,12 @@ import json
 import re
 from typing import Literal
 
-import yaml
 from fastapi import HTTPException, Request
 from kubernetes_asyncio.client import ApiClient
 from kubernetes_asyncio.client.exceptions import ApiException
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnikrux.actions.edit import MAX_YAML_BYTES, _JsonLoader, _yaml_problem
+from omnikrux.actions.edit import _load_documents
 from omnikrux.actions.pipeline import (
     HELM_READ_ONLY,
     PRODUCTION,
@@ -42,7 +41,6 @@ from omnikrux.resources.yaml_out import is_secret_resource
 MAX_DOCUMENTS = 20
 TOO_LARGE = "The YAML is over 2 MB, too large to review here. Use kubectl to create it."
 UNREADABLE = "The YAML can't be read: {problem}. Fix it and review again."
-ALIASES = "YAML anchors and aliases are not supported here. Write the values out and review again."
 EMPTY = "There is nothing to create: the YAML holds no object."
 TOO_MANY = f"One review takes at most {MAX_DOCUMENTS} objects. Split the YAML and review again."
 NOT_AN_OBJECT = "This document is not an object: it needs apiVersion, kind and metadata."
@@ -166,17 +164,11 @@ def _refuse(status: int, code: str, message: str) -> HTTPException:
 
 def _documents(text: str) -> list:
     """Every object the paste holds, `List`s expanded."""
-    if len(text) > MAX_YAML_BYTES // 4 and len(text.encode()) > MAX_YAML_BYTES:
-        raise _refuse(413, "too_large", TOO_LARGE)
     try:
-        # Nested aliases let a few hundred bytes grow to gigabytes once written out as JSON.
-        if any(isinstance(e, yaml.AliasEvent) for e in yaml.parse(text, Loader=_JsonLoader)):
-            raise _refuse(422, "yaml", ALIASES)
-        loaded = [d for d in yaml.load_all(text, Loader=_JsonLoader) if d is not None]
-    except yaml.YAMLError as exc:
-        raise _refuse(422, "yaml", UNREADABLE.format(problem=_yaml_problem(exc))) from None
-    except (ValueError, RecursionError):  # e.g. !!int on a word, or nesting without end
-        raise _refuse(422, "yaml", UNREADABLE.format(problem="it isn't valid YAML")) from None
+        loaded = _load_documents(text, too_large=TOO_LARGE, unreadable=UNREADABLE)
+    except ActionError as exc:
+        code = "too_large" if exc.status == 413 else "yaml"
+        raise _refuse(exc.status, code, exc.message) from None
     documents = []
     for doc in loaded:
         items = doc.get("items") if isinstance(doc, dict) and doc.get("kind") == "List" else None
