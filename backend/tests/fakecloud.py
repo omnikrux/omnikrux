@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from configparser import ConfigParser
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from functools import partial
@@ -749,17 +749,27 @@ class FakeCloud:
         self.oci = FakeOci()
 
     def endpoints(self) -> CloudEndpoints:
+        # The Cloud app's endpoints are not served here; they still point at this machine
+        # (keeping `{region}` where the real one has it).
+        unserved = {
+            f.name: f"{self.url}/unserved/{f.name}"
+            + ("/{region}" if "{region}" in f.default else "")
+            for f in fields(CloudEndpoints)
+        }
         return CloudEndpoints(
-            azure_login=self.url,
-            azure_arm=self.url,
-            aws_sts=self.url,
-            aws_eks=self.url,
-            aws_sso=self.url,
-            gcp_oauth=f"{self.url}{_GCP_TOKEN_PATH}",
-            gcp_container=self.url,
-            oci_identity=f"{self.url}/oci/identity/{{region}}",
-            oci_containerengine=f"{self.url}/oci/containerengine/{{region}}",
-            oci_cluster_request=f"{self.url}/oci/cluster-request/{{region}}",
+            **{
+                **unserved,
+                "azure_login": self.url,
+                "azure_arm": self.url,
+                "aws_sts": self.url,
+                "aws_eks": self.url,
+                "aws_sso": self.url,
+                "gcp_oauth": f"{self.url}{_GCP_TOKEN_PATH}",
+                "gcp_container": self.url,
+                "oci_identity": f"{self.url}/oci/identity/{{region}}",
+                "oci_containerengine": f"{self.url}/oci/containerengine/{{region}}",
+                "oci_cluster_request": f"{self.url}/oci/cluster-request/{{region}}",
+            }
         )
 
     def read_only_violations(self) -> list[str]:
