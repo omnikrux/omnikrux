@@ -76,7 +76,8 @@ export function useNotices() {
     newest.current++;
     setProblem("");
     setNotices(old => old.filter(n => !ids.has(n.id)));
-    try { await send(); } catch (err) {
+    // The reload also drops the answer of a poll that left before the removal was saved.
+    try { await send(); void load(); } catch (err) {
       setNotices(old => [...old.filter(n => !ids.has(n.id)), ...gone].sort((a, b) => b.id - a.id));
       setProblem(`Could not ${what}. ${words(err)}`);
       void load();

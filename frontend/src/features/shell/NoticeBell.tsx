@@ -57,7 +57,7 @@ export function NoticeBell() {
         <strong>{n.title}</strong>
         <span className={s.sm}>{n.app}{n.when ? `, ${when(n.when)}` : ""}, {ago(n.created_at)}</span>
         {n.link && <a href={n.link} onClick={() => { void markRead(n.id); setOpen(false); }}>Open</a>}
-        {!n.link && !n.read && <button type="button" className={s.btn} onClick={() => void markRead(n.id)}>Mark read</button>}
+        {!n.link && !n.read && <button type="button" className={s.btn} onClick={() => { panel.current?.focus(); void markRead(n.id); }}>Mark read</button>}
         <button type="button" className={s.dismiss} aria-label={`Dismiss ${n.title}`} onClick={e => {
           const row = e.currentTarget.parentElement!;
           const next = (row.nextElementSibling ?? row.previousElementSibling)?.querySelector<HTMLElement>("[aria-label^='Dismiss ']");

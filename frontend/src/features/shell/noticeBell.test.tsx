@@ -147,7 +147,7 @@ it.each([[1600, 1560, 360, 1200], [768, 100, 360, 8], [375, 120, 359, 8], [375, 
 
 it("dismiss removes at once and moves focus on; Clear read removes only read ones", async () => {
   list = [notice(3), notice(2), notice(1, { read: true })];
-  const f = fakeHub({ "GET /notices": () => ({ notices: list }), "DELETE /notices/3": { status: 204 }, "POST /notices/clear-read": { status: 204 } });
+  const f = fakeHub({ "GET /notices": () => ({ notices: list }), "DELETE /notices/3": () => { list = list.filter(n => n.id !== 3); return { status: 204 }; }, "POST /notices/clear-read": () => { list = list.filter(n => !n.read); return { status: 204 }; } });
   stubBrowser("default");
   render(<NoticeBell />);
   await screen.findByRole("button", { name: "Notices, 2 unread" });
@@ -173,4 +173,15 @@ it("a refused dismiss puts the notice back and says why", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Dismiss Task 1" }));
   expect((await screen.findByRole("alert")).textContent).toBe('Could not dismiss "Task 1". The database is busy.');
   expect(screen.getByText("Task 1")).toBeTruthy();
+});
+
+it("Mark read on a notice without a link keeps focus in the panel", async () => {
+  list = [notice(1, { link: null })];
+  fakeHub({ "GET /notices": () => ({ notices: list }), "POST /notices/1/read": { status: 204 } });
+  stubBrowser("default");
+  render(<NoticeBell />);
+  await screen.findByRole("button", { name: "Notices, 1 unread" });
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "Mark read" }));
+  expect(document.activeElement).toBe(screen.getByRole("dialog", { name: "Notices" }));
 });
