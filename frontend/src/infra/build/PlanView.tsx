@@ -110,7 +110,7 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
               <span>
                 <b>{c.key}</b> {typeName(c.key)} <span className={shared.sr}>{c.action}</span>
                 {c.action === "delete" || c.action === "replace" ? <small className={styles.bad}>{c.action === "delete" ? "It will be destroyed." : "It will be destroyed and made again."}</small> : null}
-                {c.fields.map(f => <small key={f.name}>{f.name}: {show(f.before)} to {show(f.after)}</small>)}
+                {c.fields.filter(f => f.before !== null || f.after !== null).map(f => <small key={f.name}>{f.name}: {f.before === null ? show(f.after) : f.after === null ? show(f.before) : `${show(f.before)} to ${show(f.after)}`}</small>)}
                 {c.note && <small>{c.note}</small>}
                 {adopting && c.fields.length > 0 && plan?.status === "ready" && (
                   <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={sending} onClick={() => keepLive(c.key)}>Keep the live value</button>
