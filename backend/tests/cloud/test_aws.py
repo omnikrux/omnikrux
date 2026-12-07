@@ -7,8 +7,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from aiohttp import web
+from botocore.exceptions import ClientError
 from botocore.httpsession import URLLib3Session
 
+from omnikrux.cloud import aws
 from omnikrux.cloud.adapters import AccountIdentity, ClusterAccess, make_adapters
 from omnikrux.cloud.aws import AwsKeys, AwsProfileLogin, assume_role, eks_token
 from omnikrux.cloud.dirs import CloudDirs
@@ -611,3 +613,18 @@ async def test_lend_turns_static_keys_into_a_short_session(aws_adapter, fake_clo
     assert lent["secret_access_key"] != SECRET_KEY
     assert lent["expires_at"]
     assert [r.body.get("Action") for r in fake_cloud.requests] == ["GetSessionToken"]
+
+
+def test_a_throttling_code_is_a_rate_limit(monkeypatch):
+    class Client:
+        def close(self):
+            pass
+
+        def list_certificates(self, **_):
+            error = {"Error": {"Code": "ThrottlingException"}, "ResponseMetadata": {"HTTPStatusCode": 400}}  # fmt: skip
+            raise ClientError(error, "ListCertificates")
+
+    monkeypatch.setattr(aws, "_client", lambda *a: Client())
+    with pytest.raises(CloudError) as caught:
+        aws._call("acm", "list_certificates", "list certificates", "eu-west-1", None, None)
+    assert caught.value.status == 429

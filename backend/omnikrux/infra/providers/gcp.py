@@ -87,15 +87,27 @@ def _from_asset(a: dict, p: str) -> Found:
 
 
 async def _direct(ctx, p, out: list[Found]) -> None:
+    """Lists each core type; a type whose API is off is skipped, a denied one is raised at the end
+    so the others are still listed."""
+    denied = None
     for t, endpoint, path, key, aggregated, host, template in _DIRECT:
         url = ctx.endpoints.url(endpoint) + path.format(p=p)
-        if aggregated:
-            page = await _get(
-                ctx, url, f"read {key} in {p}"
-            )  # shortcut: first page of the aggregated list, add pageToken if a project has more than 500
-            groups = [(scope, v.get(key) or []) for scope, v in (page.get("items") or {}).items()]
-        else:
-            groups = [("global", await _pages(ctx, url, f"read {key} in {p}", key))]
+        try:
+            if aggregated:
+                page = await _get(
+                    ctx, url, f"read {key} in {p}"
+                )  # shortcut: first page of the aggregated list, add pageToken if a project has more than 500
+                groups = [
+                    (scope, v.get(key) or []) for scope, v in (page.get("items") or {}).items()
+                ]
+            else:
+                groups = [("global", await _pages(ctx, url, f"read {key} in {p}", key))]
+        except CloudError as exc:
+            if exc.status != 403:
+                raise
+            if exc.code != "SERVICE_DISABLED":
+                denied = exc
+            continue
         for scope, items in groups:
             for i in items:
                 nics = i.get("networkInterfaces") or []
@@ -115,6 +127,8 @@ async def _direct(ctx, p, out: list[Found]) -> None:
                                or i.get("timeCreated") or i.get("creationTime")),
                     [ip for ip in ips if ip], facts,
                 ))  # fmt: skip
+    if denied is not None:
+        raise denied
 
 
 async def collect(ctx: Ctx) -> Collected:

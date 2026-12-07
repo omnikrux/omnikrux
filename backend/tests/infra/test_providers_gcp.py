@@ -102,3 +102,23 @@ async def test_firewall_detail_and_bucket_public():
         ),
     )
     assert got.facts == {"public": True}
+
+
+async def test_fallback_skips_an_api_that_is_off_and_lists_the_rest():
+    def routes(compute_answer):
+        r = {CRM: projects("p4"), ASSET.format("p4"): OFF,
+             "https://storage.googleapis.com/storage/v1/b?project=p4": {"items": [{"name": "bkt"}]}}  # fmt: skip
+        for kind in ("aggregated/instances", "aggregated/disks", "global/networks",
+                     "global/firewalls", "global/sslCertificates", "aggregated/forwardingRules"):  # fmt: skip
+            r[f"{COMPUTE.replace('p2', 'p4')}/{kind}"] = compute_answer
+        for url in ("https://sqladmin.googleapis.com/v1/projects/p4/instances",
+                    "https://container.googleapis.com/v1/projects/p4/locations/-/clusters",
+                    "https://dns.googleapis.com/dns/v1/projects/p4/managedZones"):  # fmt: skip
+            r[url] = {}
+        return r
+
+    got = await gcp.collect(make_ctx(CREDS, FakeHttp(routes(OFF))))
+    assert [r.name for r in got.resources] == ["bkt"] and got.problems == []
+    got = await gcp.collect(make_ctx(CREDS, FakeHttp(routes(CloudError("no", status=403)))))
+    assert [r.name for r in got.resources] == ["bkt"]
+    assert got.problems == ["Project p4: Grant Viewer (or Cloud Asset Viewer) on project p4."]

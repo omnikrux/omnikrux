@@ -87,3 +87,10 @@ async def test_vm_detail_counts_disks_and_unknown_type_is_not_rich():
         and got.fields[0] == ("Power state", "running")
     )
     assert (await azure.detail(make_ctx(CREDS, http), Stored("/x", "x", "Microsoft.Foo/bars", None, "s1", None))).rich is False  # fmt: skip
+
+
+async def test_an_off_origin_next_link_is_never_followed():
+    page = subs(("s1", "Enabled")) | {"nextLink": "https://management.azure.com.evil.test/x"}
+    http = FakeHttp({SUBS: page, GRAPH: {"data": []}})
+    await azure.collect(make_ctx(CREDS, http))
+    assert not [c for c in http.calls if "evil" in c[1]]

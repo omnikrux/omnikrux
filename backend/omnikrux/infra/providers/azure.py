@@ -1,5 +1,6 @@
 """Azure reader: subscriptions, then Resource Graph for everything the login can see."""
 
+from omnikrux.cloud.endpoints import same_origin
 from omnikrux.infra.providers.base import (
     Collected,
     Ctx,
@@ -73,9 +74,7 @@ async def collect(ctx: Ctx) -> Collected:
         page = await _send(ctx, "GET", url, "list subscriptions")
         subs += page.get("value") or []
         nxt = page.get("nextLink")
-        url = (
-            nxt if isinstance(nxt, str) and nxt.startswith(arm) else None
-        )  # never follow off-origin
+        url = nxt if isinstance(nxt, str) and same_origin(nxt, arm) else None  # never off-origin
     problems = [
         f"Subscription {s.get('displayName') or s['subscriptionId']}: it is {s.get('state')}."
         for s in subs

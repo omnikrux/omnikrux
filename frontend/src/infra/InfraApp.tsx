@@ -45,6 +45,7 @@ export default function InfraApp() {
   const search = useSearch(debounced, look, searching);
   const rows = useMemo(() => search.data?.groups.flatMap(g => g.resources) ?? [], [search.data]);
   useEffect(() => setCur(0), [search.data]);
+  useEffect(() => { const r = rows[cur]; if (r) document.getElementById(`infra-r-${r.id}`)?.scrollIntoView?.({ block: "nearest" }); }, [cur, rows]);
 
   // `/` focuses the search from anywhere in the app, unless a field has the keys.
   useEffect(() => {

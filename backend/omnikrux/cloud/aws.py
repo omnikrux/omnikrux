@@ -179,6 +179,15 @@ def _client(service, region, endpoints, action, keys: AwsKeys | None = None):
     return client
 
 
+_THROTTLED = {
+    "Throttling",
+    "ThrottlingException",
+    "RequestLimitExceeded",
+    "TooManyRequestsException",
+    "SlowDown",
+}
+
+
 def _call(service, operation, action, region, endpoints, keys, **params):
     try:
         with closing(_client(service, region, endpoints, action, keys)) as client:
@@ -189,7 +198,8 @@ def _call(service, operation, action, region, endpoints, keys, **params):
         raise cloud_error(
             "AWS",
             action,
-            status=response["ResponseMetadata"]["HTTPStatusCode"],
+            # some AWS services answer a rate limit with 400 and a throttling code
+            status=429 if code in _THROTTLED else response["ResponseMetadata"]["HTTPStatusCode"],
             reason=code if isinstance(code, str) else None,
         ) from None
     except (ConnectTimeoutError, ReadTimeoutError):

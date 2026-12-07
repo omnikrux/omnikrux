@@ -152,6 +152,8 @@ class Syncer:
         account_id, provider = account["id"], account["provider"]
         async with self.state.sessionmaker() as session:
             row = await session.get(Account, account_id)
+            if row is None:  # the login was removed while it was being read
+                return
             first = row.updated_at is None
             old = {
                 r.native_id: r
