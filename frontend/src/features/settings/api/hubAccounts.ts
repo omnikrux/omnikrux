@@ -92,3 +92,5 @@ export const testDraftChannel = (body: ChannelBody) => call<ChannelResult>("POST
 export const getNotices = (after?: number, signal?: AbortSignal) => call<{ notices: Notice[] }>("GET", `/notices${after === undefined ? "" : `?after=${after}`}`, undefined, signal).then(r => { if (!Array.isArray(r?.notices)) throw new Error("The hub's notices came back in a form this page does not know."); return r.notices; });
 export const readNotice = (id: number) => call<void>("POST", `/notices/${id}/read`);
 export const readAllNotices = () => call<void>("POST", "/notices/read-all");
+export const dismissNotice = (id: number) => call<void>("DELETE", `/notices/${id}`);
+export const clearReadNotices = () => call<void>("POST", "/notices/clear-read");

@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""A stand-in for the Azure CLI inside one OpenTofu run. The azurerm provider asks `az` for a
+token; this answers with the short-lived Resource Manager token the hub lent for this run (the
+file `OMNIKRUX_AZ_TOKEN` names). It holds no login and answers nothing else.
+shortcut: written from the provider's Azure CLI authorizer, not yet tried against a live Azure;
+check it on the first real Azure apply."""
+
+import json
+import os
+import sys
+from datetime import UTC, datetime, timedelta
+
+ARM = ("https://management.azure.com", "https://management.core.windows.net")
+
+
+class Refused(Exception):
+    pass
+
+
+def option(args: list[str], name: str) -> str | None:
+    for index, arg in enumerate(args):
+        if arg.startswith(name + "="):
+            return arg.split("=", 1)[1]
+        if arg == name and index + 1 < len(args):
+            return args[index + 1]
+    return None
+
+
+def answer(args: list[str], lent: dict) -> dict:
+    words = [arg for arg in args if not arg.startswith("-")]
+    if words[:1] == ["version"]:
+        return {"azure-cli": "2.70.0", "azure-cli-core": "2.70.0", "extensions": {}}
+    if words[:2] == ["account", "show"]:
+        return {
+            "id": lent["subscription_id"],
+            "name": lent["subscription_id"],
+            "tenantId": lent["tenant_id"],
+            "isDefault": True,
+            "state": "Enabled",
+            "user": {"name": "omnikrux", "type": "servicePrincipal"},
+        }
+    if words[:2] == ["account", "get-access-token"]:
+        target = option(args, "--resource") or option(args, "--scope") or ARM[0]
+        if not target.removesuffix("/.default").rstrip("/").startswith(ARM):
+            raise Refused(f"OmniKrux lends an Azure Resource Manager token only, not one for {target}.")
+        expires = lent.get("expires_at")
+        until = datetime.fromisoformat(expires) if expires else datetime.now(UTC) + timedelta(minutes=5)
+        return {
+            "accessToken": lent["token"],
+            "expiresOn": until.astimezone().strftime("%Y-%m-%d %H:%M:%S.%f"),
+            "expires_on": int(until.timestamp()),
+            "subscription": lent["subscription_id"],
+            "tenant": lent["tenant_id"],
+            "tokenType": "Bearer",
+        }
+    raise Refused("OmniKrux answers only the Azure CLI calls OpenTofu needs for a token.")
+
+
+if __name__ == "__main__":
+    try:
+        with open(os.environ["OMNIKRUX_AZ_TOKEN"], encoding="utf-8") as file:
+            print(json.dumps(answer(sys.argv[1:], json.load(file))))
+    except (Refused, KeyError, OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)

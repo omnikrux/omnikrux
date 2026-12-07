@@ -182,6 +182,19 @@ async def read_one(notice_id: int, request: Request) -> Response:
     return Response(status_code=204)
 
 
+@router.post("/api/hub/notices/clear-read", status_code=204)
+async def clear_read(request: Request) -> Response:
+    await _notifier(request).notices.remove()
+    return Response(status_code=204)
+
+
+@router.delete("/api/hub/notices/{notice_id}", status_code=204)
+async def dismiss(notice_id: int, request: Request) -> Response:
+    # Already gone (another tab) is what was asked for, so no 404.
+    await _notifier(request).notices.remove(notice_id)
+    return Response(status_code=204)
+
+
 # --- delivery for apps (internal port) -----------------------------------------------------
 
 

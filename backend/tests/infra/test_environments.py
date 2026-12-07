@@ -1,0 +1,485 @@
+"""Building through the API with real OpenTofu runs of `terraform_data` only: no provider is
+downloaded and no cloud is touched. A stand-in translator writes the code until the real one is
+used. Skips when OpenTofu isn't installed (`OMNIKRUX_TOFU` or `tofu` on PATH)."""
+
+import asyncio
+import json
+import os
+import shutil
+import uuid
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select
+
+from omnikrux.infra.engine.runs import scope_variables, sensitive_variables
+from omnikrux.infra.models import Environment, Plan, Secret
+from tests.infra.conftest import found
+
+TOFU = shutil.which(os.environ.get("OMNIKRUX_TOFU") or "tofu")
+pytestmark = pytest.mark.skipif(TOFU is None, reason="OpenTofu is not installed")
+AZURE = {"kind": "bearer", "token": "t", "expires_at": "2099-01-01T00:00:00+00:00",
+         "tenant_id": "ten", "subscription_id": "sub"}  # fmt: skip
+
+
+def ident(key: str) -> str:
+    return key.replace("-", "_")
+
+
+class StandIn:
+    """`terraform_data` for every definition; a database gets a sensitive password variable."""
+
+    removed: tuple[str, ...] | list[str] = ()
+
+    def render(self, environment: dict) -> dict[str, str]:
+        main, variables, imports = [], [], []
+        self.removed = [d["key"] for d in environment.get("removed", [])]
+        for account in sorted({d["account_id"] for d in environment["definitions"]}):
+            variables.append(  # no default: the plan fails unless the engine passes the scope
+                f'variable "scope_{account}" {{\n  type = string\n'
+                f'  description = "scope:{account}"\n}}\n'
+            )
+        for d in environment["definitions"]:
+            name = ident(d["key"])
+            body = dict(d["core"])
+            if d["type"] == "database":
+                variables.append(
+                    f'variable "{name}__password" {{\n  type = string\n  sensitive = true\n}}\n'
+                )
+                inputs = f"merge({json.dumps(body)}, {{ password = var.{name}__password }})"
+            else:
+                inputs = json.dumps(body)
+            main.append(
+                f'resource "terraform_data" "{name}" {{\n'
+                + (f"  input = {inputs}\n" if body or d["type"] == "database" else "")
+                + "}\n"
+            )
+        for key, native in environment.get("imports", {}).items():
+            imports.append(
+                f'import {{\n  to = terraform_data.{ident(key)}\n  id = "{native}"\n}}\n'
+            )
+        files = {
+            "main.tf": "\n".join(main) or "# empty\n",
+            "variables.tf": "\n".join(variables) or "# none\n",
+        }
+        if imports:
+            files["imports.tf"] = "\n".join(imports)
+        return files
+
+    def validate(self, definition: dict) -> list[dict]:
+        if definition["core"].get("size") == "huge":
+            return [{"field": "core.size", "message": "No such size."}]
+        return []
+
+    def from_live(self, resource: dict, detail: dict | None) -> dict:
+        if resource["kind"] == "bucket":
+            raise ValueError("not yet")
+        return {"key": resource["name"], "type": "vm", "provider": resource["provider"],
+                "account_id": resource["account_id"], "region": resource["region"] or "",
+                "core": dict(resource["facts"].get("core") or {}), "extras": {}, "links": []}  # fmt: skip
+
+    def drift(self, definition: dict, live: dict) -> list[dict]:
+        names = sorted(set(definition["core"]) | set(live["core"]))
+        return [
+            {"key": definition["key"], "field": f"core.{n}", "definition": definition["core"].get(n),
+             "live": live["core"].get(n)}
+            for n in names if definition["core"].get(n) != live["core"].get(n)
+        ]  # fmt: skip
+
+
+@pytest.fixture
+async def build(infra):
+    infra.hub.lend["az1"] = AZURE
+    await infra.synced()
+    infra.app.state.codegen = StandIn()
+    infra.app.state.runs.tofu = TOFU
+    infra.app.state.runs.extra_env = {
+        "HTTPS_PROXY": "http://127.0.0.1:9",
+        "HTTP_PROXY": "http://127.0.0.1:9",
+    }
+    return infra
+
+
+def vm(key: str, **core) -> dict:
+    return {"key": key, "type": "vm", "provider": "azure", "account_id": "az1", "region": "westeurope",
+            "core": core, "extras": {}, "links": []}  # fmt: skip
+
+
+async def new_env(client, name="dev") -> dict:
+    answer = await client.post("/api/infra/environments",
+                               json={"service": "shop", "name": name, "account_id": "az1", "region": "westeurope"})  # fmt: skip
+    assert answer.status_code == 201, answer.text
+    return answer.json()
+
+
+async def define(client, env_id: str, definitions: list[dict]) -> dict:
+    answer = await client.put(
+        f"/api/infra/environments/{env_id}/definitions", json={"definitions": definitions}
+    )
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def ended(client, plan_id: str, until=("ready", "applied", "failed", "cancelled")) -> dict:
+    for _ in range(1200):
+        plan = (await client.get(f"/api/infra/plans/{plan_id}")).json()
+        if plan["status"] in until:
+            return plan
+        await asyncio.sleep(0.1)
+    raise AssertionError(f"plan stuck in {plan['status']}")
+
+
+async def planned(client, env_id: str) -> dict:
+    answer = await client.post(f"/api/infra/environments/{env_id}/plans")
+    assert answer.status_code == 201, answer.text
+    plan = await ended(client, answer.json()["id"])
+    assert plan["status"] == "ready", plan
+    return plan
+
+
+async def applied(client, plan: dict, **body) -> dict:
+    answer = await client.post(f"/api/infra/plans/{plan['id']}/apply", json=body)
+    assert answer.status_code == 200, answer.text
+    done = await ended(client, plan["id"], ("applied", "failed", "cancelled"))
+    assert done["status"] == "applied", done
+    return done
+
+
+def actions(hub) -> list[tuple[str, str]]:
+    return [(r["action"], r["outcome"]) for r in hub.audit]
+
+
+async def test_plan_apply_and_one_run_per_environment(build):
+    client = build.client
+    env = await new_env(client)
+    assert env["status"] == "new" and env["protected"] is False and env["managed"] is True
+    answer = await define(client, env["id"], [vm("web", size="s")])
+    assert answer["problems"] == [] and "terraform_data" in answer["code"]["main.tf"]
+
+    first = await client.post(f"/api/infra/environments/{env['id']}/plans")
+    assert first.status_code == 201 and first.json()["status"] == "planning"
+    again = await client.post(f"/api/infra/environments/{env['id']}/plans")
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "run_going"
+    plan = await ended(client, first.json()["id"])
+    assert plan["status"] == "ready", plan
+    assert plan["changes"] == [{"key": "web", "action": "create", "note": None,
+                                "fields": [{"name": "id", "before": None, "after": "(known after apply)"},
+                                               {"name": "input.size", "before": None, "after": "s"},
+                                           {"name": "output", "before": None, "after": "(known after apply)"}]}]  # fmt: skip
+    assert plan["destructive"] is False and plan["needs_name"] is False
+    env = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert env["plan_id"] == plan["id"] and env["status"] == "plan_waiting"
+    await define(client, env["id"], env["definitions"])  # an unchanged save keeps the plan
+    assert (await client.get(f"/api/infra/plans/{plan['id']}")).json()["status"] == "ready"
+
+    started = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    assert started.status_code == 200 and started.json()["status"] == "applying"
+    second = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    assert second.status_code == 409 and second.json()["detail"]["code"] == "plan_not_ready"
+    busy = await client.post(f"/api/infra/environments/{env['id']}/plans")
+    assert busy.status_code == 409 and busy.json()["detail"]["code"] == "run_going"
+    done = await ended(client, plan["id"], ("applied", "failed"))
+    assert done["status"] == "applied", done
+    output = (await client.get(f"/api/infra/plans/{plan['id']}/output")).json()
+    assert output["done"] is True and any("Apply complete" in line for line in output["lines"])
+    tail = (
+        await client.get(f"/api/infra/plans/{plan['id']}/output", params={"after": output["next"]})
+    ).json()
+    assert tail["lines"] == []
+
+    env = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert env["status"] == "in_sync" and env["last_apply_at"] and env["plan_id"] is None
+    again = await planned(client, env["id"])
+    assert again["changes"] == [{"key": "web", "action": "none", "fields": [], "note": None}]
+    assert actions(build.hub) == [("infra_environment_add", "succeeded"), ("infra_plan", "succeeded"),
+                                  ("infra_apply", "succeeded"), ("infra_plan", "succeeded")]  # fmt: skip
+
+
+async def test_state_plan_file_and_secrets_are_encrypted_at_rest(build):
+    client = build.client
+    env = await new_env(client)
+    db = {**vm("orders-db", size="s"), "type": "database"}
+    await define(client, env["id"], [db])
+    plan = await planned(client, env["id"])
+    async with build.app.state.sessionmaker() as session:
+        secret = await session.scalar(select(Secret))
+        value = build.app.state.box.decrypt(secret.value).decode()
+        stored = await session.get(Plan, plan["id"])
+        assert stored.planfile and not stored.planfile.startswith(b"PK")
+    text = json.dumps(plan)
+    assert value not in text and "(sensitive value)" in text
+    await applied(client, plan)
+    output = (await client.get(f"/api/infra/plans/{plan['id']}/output")).json()
+    assert value not in json.dumps(output)
+
+    async with build.app.state.sessionmaker() as session:
+        row = await session.get(Environment, env["id"])
+        assert b"terraform_data" not in row.state
+        state = json.loads(build.app.state.box.decrypt(row.state))
+        assert state["resources"][0]["type"] == "terraform_data"
+        assert (await session.get(Plan, plan["id"])).planfile is None
+    folder = build.app.state.settings.data_dir
+    for path in folder.glob("omnikrux.db*"):
+        assert value.encode() not in path.read_bytes(), path.name
+
+    env = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert env["secrets"] == [{"id": secret.id, "key": "orders-db", "name": "password"}]
+    shown = await client.post(f"/api/infra/secrets/{secret.id}/reveal")
+    assert shown.json() == {"value": value}
+    reveal = build.hub.audit[-1]
+    assert (reveal["action"], reveal["outcome"]) == ("secret_reveal", "succeeded")
+    assert value not in json.dumps(build.hub.audit)
+
+
+async def test_a_delete_waits_ten_minutes_and_can_be_cancelled(build):
+    client = build.client
+    env = await new_env(client, "prod")
+    assert env["protected"] is True
+    await define(client, env["id"], [vm("web", size="s")])
+    await applied(client, await planned(client, env["id"]))
+    await define(client, env["id"], [])
+    plan = await planned(client, env["id"])
+    assert plan["changes"][0]["action"] == "delete" and build.app.state.codegen.removed == ["web"]
+    assert plan["destructive"] is True and plan["needs_name"] is True
+
+    wrong = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={"confirm_name": "dev"})
+    assert wrong.status_code == 422 and wrong.json()["detail"]["code"] == "confirm_name"
+    waiting = await client.post(
+        f"/api/infra/plans/{plan['id']}/apply", json={"confirm_name": "prod"}
+    )
+    assert waiting.status_code == 200, waiting.text
+    assert waiting.json()["status"] == "waiting"
+    assert waiting.json()["apply_at"] == "2026-12-07T10:10:00+00:00"
+    busy = await client.post(f"/api/infra/environments/{env['id']}/plans")
+    assert busy.status_code == 409 and busy.json()["detail"]["code"] == "run_going"
+    env_now = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert env_now["status"] == "plan_waiting"
+
+    cancelled = await client.post(f"/api/infra/plans/{plan['id']}/cancel")
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+    assert actions(build.hub)[-2:] == [("infra_apply", "ended"), ("infra_cancel", "succeeded")]
+    async with build.app.state.sessionmaker() as session:
+        state = json.loads(
+            build.app.state.box.decrypt((await session.get(Environment, env["id"])).state)
+        )
+    assert state["resources"], "nothing was deleted"
+    again = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={"confirm_name": "prod"})
+    assert again.status_code == 409
+
+
+async def test_a_delete_applies_once_the_wait_is_over(build):
+    client = build.client
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web", size="s")])
+    await applied(client, await planned(client, env["id"]))
+    await define(client, env["id"], [])
+    plan = await planned(client, env["id"])
+    waits = []
+
+    async def no_wait(seconds):
+        waits.append(seconds)
+
+    build.app.state.sleep = no_wait
+    await applied(client, plan)
+    assert waits == [600.0]
+    gone = await client.delete(f"/api/infra/environments/{env['id']}")
+    assert gone.status_code == 204, gone.text
+
+
+async def test_a_failed_apply_keeps_state_and_plans_again(build):
+    client = build.client
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web", size="s")])
+    plan = await planned(client, env["id"])
+    async with build.app.state.sessionmaker() as session:  # the state moved on since this plan
+        (await session.get(Plan, plan["id"])).planfile = build.app.state.box.encrypt(b"not a plan")
+        await session.commit()
+    await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    failed = await ended(client, plan["id"], ("applied", "failed"))
+    assert failed["status"] == "failed" and failed["error"]["message"]
+    assert "Traceback" not in failed["error"]["message"]
+    assert (await client.get(f"/api/infra/environments/{env['id']}")).json()["status"] == "failed"
+    assert actions(build.hub)[-1] == ("infra_apply", "failed")
+    await applied(client, await planned(client, env["id"]))
+
+
+async def test_refusals_say_why(build):
+    client = build.client
+    env = await new_env(client)
+    answer = await define(
+        client,
+        env["id"],
+        [vm("web", size="huge"), {**vm("db"), "links": [{"to": "net", "kind": "network"}]}],
+    )
+    assert {(p["key"], p["field"]) for p in answer["problems"]} == {
+        ("web", "core.size"),
+        ("db", "links"),
+    }
+    refused = await client.post(f"/api/infra/environments/{env['id']}/plans")
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "invalid"
+
+    async with build.app.state.sessionmaker() as session:
+        from omnikrux.infra.models import Account
+
+        session.add(Account(id="oc1", provider="oci", name="Oracle"))
+        await session.commit()
+    await define(client, env["id"], [{**vm("web"), "provider": "oci", "account_id": "oc1"}])
+    refused = await client.post(f"/api/infra/environments/{env['id']}/plans")
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == {
+        "code": "not_yet",
+        "message": "Oracle Cloud changes come in a later step.",
+    }
+
+    bad = await client.put(f"/api/infra/environments/{env['id']}/definitions",
+                           json={"definitions": [{**vm("Bad_Key")}]})  # fmt: skip
+    assert bad.status_code == 422
+    taken = await client.post("/api/infra/environments",
+                              json={"service": "shop", "name": "dev", "account_id": "az1"})  # fmt: skip
+    assert taken.status_code == 409 and taken.json()["detail"]["code"] == "name_taken"
+
+    build.hub.audit_down = True
+    await define(client, env["id"], [vm("web")])
+    down = await client.post(f"/api/infra/environments/{env['id']}/plans")
+    assert down.status_code == 503 and down.json()["detail"]["code"] == "audit_unavailable"
+    build.hub.audit_down = False
+    assert (await client.post(f"/api/infra/environments/{env['id']}/plans")).status_code == 201
+
+
+async def test_protection_and_name_are_audited(build):
+    client = build.client
+    env = await new_env(client)
+    answer = await client.patch(
+        f"/api/infra/environments/{env['id']}", json={"protected": True, "name": "stage"}
+    )
+    assert answer.status_code == 200 and answer.json()["protected"] is True
+    assert answer.json()["name"] == "stage"
+    assert actions(build.hub)[-2:] == [
+        ("infra_environment_change", "succeeded"),
+        ("infra_protect", "succeeded"),
+    ]
+
+
+async def test_adopt_imports_and_ends_in_sync_then_drift(build):
+    client = build.client
+    tags = {"service": "shop", "env": "dev"}
+    build.readers["azure"].resources = [
+        found("/subs/sub/vms/web-1", tags=tags),
+        found("/subs/sub/vms/legacy", tags=tags | {"managed-by": "terraform"}),
+        found("/subs/sub/b/logs", kind="bucket", tags=tags),
+    ]
+    await build.synced()
+    listed = (await client.get("/api/infra/environments")).json()
+    assert {"service": "shop", "environment": "dev", "resources": 3} in listed["suggested"]
+
+    look = await client.post("/api/infra/environments/adopt",
+                             json={"service": "shop", "environment": "dev", "preview": True})  # fmt: skip
+    assert look.status_code == 200, look.text
+    seen = {r["name"]: (r["include"], r["pickable"], r["reason"]) for r in look.json()["resources"]}
+    assert seen["web-1"] == (True, True, None)
+    assert seen["legacy"][:2] == (False, True) and "Another tool" in seen["legacy"][2]
+    assert seen["logs"] == (False, False, "not yet")
+    assert not (await client.get("/api/infra/environments")).json()["environments"]
+    assert not [a for a in actions(build.hub) if a[0] == "infra_adopt"]
+
+    answer = await client.post(
+        "/api/infra/environments/adopt", json={"service": "shop", "environment": "dev"}
+    )
+    assert answer.status_code == 201, answer.text
+    body = answer.json()
+    assert {s["name"] for s in body["skipped"]} == {"legacy", "logs"}
+    assert [d["key"] for d in body["environment"]["definitions"]] == ["web-1"]
+    assert "import {" in body["plan"]["code"]["imports.tf"]
+    plan = await ended(client, body["plan"]["id"], ("applied", "failed"))
+    assert plan["status"] == "applied" and plan["changes"][0]["action"] == "import"
+    env = (await client.get(f"/api/infra/environments/{body['environment']['id']}")).json()
+    assert env["status"] == "in_sync" and env["adopted_from"] == {
+        "service": "shop",
+        "environment": "dev",
+    }
+    assert actions(build.hub)[-2:] == [("infra_adopt", "succeeded"), ("infra_apply", "succeeded")]
+    listed = (await client.get("/api/infra/environments")).json()
+    assert listed["suggested"] == []
+
+    build.readers["azure"].resources = [
+        found("/subs/sub/vms/web-1", tags=tags, facts={"core": {"size": "big"}})
+    ]
+    await build.synced()
+    env = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert env["status"] == "drift"
+    drift = (await client.get(f"/api/infra/environments/{env['id']}/drift")).json()
+    assert drift["items"] == [
+        {"key": "web-1", "field": "core.size", "definition": None, "live": "big"}
+    ]
+    kept = await client.post(
+        f"/api/infra/environments/{env['id']}/drift/web-1", json={"choice": "keep"}
+    )
+    assert kept.status_code == 200 and kept.json()["plan"] is None
+    assert kept.json()["environment"]["definitions"][0]["core"] == {"size": "big"}
+    assert kept.json()["environment"]["status"] == "in_sync"
+
+
+async def test_a_restart_fails_what_ran_and_waits_again_for_what_waited(build):
+    env = await new_env(build.client)
+    state = build.app.state
+    now = state.clock()
+
+    def row(status):
+        return Plan(id=uuid.uuid4().hex, environment_id=env["id"], status=status, definitions=[],
+                    code={}, changes=[], output=[], adopt=False, created_at=now,
+                    apply_at=now + timedelta(minutes=5) if status == "waiting" else None)  # fmt: skip
+
+    ran, waited = row("applying"), row("waiting")
+    async with state.sessionmaker() as session:
+        session.add_all([ran, waited])
+        await session.commit()
+    await state.runs.recover()
+    got = (await build.client.get(f"/api/infra/plans/{ran.id}")).json()
+    assert got["status"] == "failed" and got["error"]["code"] == "stopped"
+    assert waited.id in state.runs.tasks and env["id"] in state.runs.busy
+
+
+async def test_keep_on_an_import_plan_writes_the_cloud_values_and_plans_again(build):
+    client = build.client
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web", size="s")])
+    state = build.app.state
+    first = Plan(id=uuid.uuid4().hex, environment_id=env["id"], status="ready", definitions=[],
+                 code={}, changes=[{"key": "web", "action": "import", "note": None,
+                                    "fields": [{"name": "size", "before": "B2s", "after": "B1s"}]}],
+                 output=[], adopt=True, live={"web": {"size": "B2s"}},
+                 created_at=state.clock())  # fmt: skip
+    async with state.sessionmaker() as session:
+        session.add(first)
+        await session.commit()
+    url = f"/api/infra/environments/{env['id']}/drift/web"
+    back = await client.post(url, json={"choice": "revert"})
+    assert back.status_code == 409 and back.json()["detail"]["code"] == "apply_the_plan"
+    kept = await client.post(url, json={"choice": "keep"})
+    assert kept.status_code == 200, kept.text
+    body = kept.json()
+    assert body["environment"]["definitions"][0]["extras"] == {"size": "B2s"}
+    assert body["plan"]["adopt"] is True and body["plan"]["id"] != first.id
+    await ended(client, body["plan"]["id"])
+    assert (await client.get(f"/api/infra/plans/{first.id}")).json()["status"] == "cancelled"
+    gone = await client.post(
+        f"/api/infra/environments/{env['id']}/drift/other", json={"choice": "keep"}
+    )
+    assert gone.status_code == 404
+
+
+async def test_the_real_translator_writes_what_the_engine_reads(infra):
+    """Without OpenTofu: the code the API answers names the secret and the scope to pass."""
+    infra.hub.lend["az1"] = AZURE
+    await infra.synced()
+    env = await new_env(infra.client)
+    db = {"key": "db", "type": "database", "provider": "azure", "account_id": "az1",
+          "region": "westeurope", "links": [], "core": {"engine": "postgres", "version": "16",
+          "size": "B_Standard_B1ms", "storage_gb": 50, "backups_days": 7, "public": True},
+          "extras": {}}  # fmt: skip
+    answer = await define(infra.client, env["id"], [db])
+    assert answer["problems"] == [], answer["problems"]
+    code = answer["code"]
+    assert sensitive_variables(code) == ["db__password"]
+    assert scope_variables(code) == {"scope_az1": "az1"}
+    assert "= var.db__password" in code["main.tf"]  # a reference, never a value

@@ -322,3 +322,8 @@ async def refresh(body: RefreshIn, request: Request) -> dict:
             raise fail(404, "unknown_account", "This cloud account was removed in Settings.")
     started, running = state.syncer.refresh(listed)
     return {"started": started, "running": running}
+
+
+from omnikrux.infra import environments  # it builds on the helpers above
+
+router.include_router(environments.router)

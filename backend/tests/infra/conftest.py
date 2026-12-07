@@ -24,6 +24,9 @@ class FakeHub:
     refused: set[str] = field(default_factory=set)
     lent: list[str] = field(default_factory=list)
     heartbeats: list[dict] = field(default_factory=list)
+    lend: dict[str, dict] = field(default_factory=dict)  # what /credentials answers per account
+    audit: list[dict] = field(default_factory=list)  # each record with its `outcome`
+    audit_down: bool = False
 
     def app(self) -> FastAPI:
         api, hub = FastAPI(), self
@@ -43,7 +46,20 @@ class FakeHub:
                 detail = {"code": "cloud_login", "message": "The login expired.", "status": 401}
                 raise HTTPException(409, detail)
             hub.lent.append(account_id)
-            return {"kind": "bearer", "token": "t", "expires_at": "2099-01-01T00:00:00+00:00"}
+            plain = {"kind": "bearer", "token": "t", "expires_at": "2099-01-01T00:00:00+00:00"}
+            return hub.lend.get(account_id, plain)
+
+        @api.post("/internal/audit")
+        async def begin(body: dict) -> dict:
+            if hub.audit_down:
+                raise HTTPException(503, {"reason": "the audit store is full"})
+            hub.audit.append(body | {"outcome": "started", "message": None})
+            return {"id": len(hub.audit)}
+
+        @api.post("/internal/audit/{record_id}/finish")
+        async def finish(record_id: int, body: dict) -> dict:
+            hub.audit[record_id - 1] |= {"outcome": body["outcome"], "message": body["message"]}
+            return {"finished": True}
 
         return api
 

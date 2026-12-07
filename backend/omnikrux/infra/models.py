@@ -3,7 +3,17 @@ Kept identical to the migrations in `migrations/versions/`; a later change is a 
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from omnikrux.db import Base
@@ -109,3 +119,65 @@ class Read(Base):
     key: Mapped[str] = mapped_column(String, primary_key=True)
     body: Mapped[dict] = mapped_column(JSON)
     fetched_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Environment(Base):
+    """A service's environment: its definitions, OpenTofu state (encrypted with the app's key)
+    and the definitions as last applied (what drift compares the clouds with)."""
+
+    __tablename__ = "infra_environments"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    service: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    region: Mapped[str | None] = mapped_column(String, nullable=True)
+    protected: Mapped[bool] = mapped_column(Boolean, default=False)
+    account_ids: Mapped[list] = mapped_column(JSON, default=list)
+    definitions: Mapped[list] = mapped_column(JSON, default=list)
+    applied: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    state: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # encrypted
+    lock_file: Mapped[str | None] = mapped_column(Text, nullable=True)  # provider checksums
+    adopted_from: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {service, environment}
+    last_apply_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+    __table_args__ = (UniqueConstraint("service", "name", name="uq_infra_environments_name"),)
+
+
+class Plan(Base):
+    """One `tofu plan` and, once confirmed, its apply. The saved plan file holds secret values,
+    so it is kept encrypted, like the state."""
+
+    __tablename__ = "infra_plans"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    environment_id: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)
+    definitions: Mapped[list] = mapped_column(JSON, default=list)  # what was planned
+    code: Mapped[dict] = mapped_column(JSON, default=dict)
+    changes: Mapped[list] = mapped_column(JSON, default=list)
+    destructive: Mapped[bool] = mapped_column(Boolean, default=False)
+    adopt: Mapped[bool] = mapped_column(Boolean, default=False)
+    # an adopt plan: the imported value of each changed argument, per key, for "keep" (no secrets)
+    live: Mapped[dict] = mapped_column(JSON, default=dict)
+    planfile: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # encrypted
+    output: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    audit_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the open apply record
+    apply_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+    __table_args__ = (Index("ix_infra_plans_environment", "environment_id", "created_at"),)
+
+
+class Secret(Base):
+    """A value OmniKrux generated for a sensitive variable (a database password), encrypted."""
+
+    __tablename__ = "infra_secrets"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    environment_id: Mapped[str] = mapped_column(String)
+    variable: Mapped[str] = mapped_column(String)
+    value: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+    __table_args__ = (
+        UniqueConstraint("environment_id", "variable", name="uq_infra_secrets_variable"),
+    )

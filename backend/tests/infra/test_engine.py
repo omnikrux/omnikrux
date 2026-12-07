@@ -1,0 +1,265 @@
+"""The engine's pure parts: reading a plan (with its secrets hidden), secrets, credentials per
+cloud and the Azure CLI stand-in. No OpenTofu and no cloud needed."""
+
+import json
+import subprocess
+import sys
+from datetime import UTC, datetime
+
+import pytest
+
+from omnikrux.cloud.http import CloudError
+from omnikrux.infra.engine import creds
+from omnikrux.infra.engine.changes import SENSITIVE, UNKNOWN, changes, destructive, kept_values
+from omnikrux.infra.engine.runs import (
+    accounts_of,
+    new_secret,
+    scope_variables,
+    sensitive_variables,
+)
+from omnikrux.infra.engine.tofu import Run, TofuFailed, key_of
+from omnikrux.infra.environments import managed_ids, other_iac, put
+
+AZ = creds.BIN / "az"
+
+
+def test_key_of_maps_addresses_back_to_definition_keys():
+    assert key_of("aws_db_instance.orders_db") == "orders-db"
+    assert key_of("aws_subnet.orders_net__public_a") == "orders-net"
+    assert key_of("module.x.aws_instance.web[0]") == "web"
+    assert key_of('aws_instance.web["a"]') == "web"
+    assert key_of("nonsense") is None
+
+
+def change(address, actions, before=None, after=None, **more):
+    return {"address": address, "mode": "managed", "change": {"actions": actions, "before": before,
+            "after": after, **more}}  # fmt: skip
+
+
+def test_changes_hide_sensitive_values_and_name_the_action():
+    shown = {
+        "resource_changes": [
+            change(
+                "terraform_data.orders_db",
+                ["update"],
+                before={"input": {"size": "s", "password": "old-secret"}},
+                after={"input": {"size": "m", "password": "new-secret"}},
+                before_sensitive={"input": {"password": True}},
+                after_sensitive={"input": {"password": True}},
+                after_unknown={"output": True},
+            ),
+            change(
+                "terraform_data.web",
+                ["delete", "create"],
+                before={"input": "a"},
+                after={"input": "b"},
+            ),
+            change("terraform_data.old", ["delete"], before={"input": "x"}),
+            change(
+                "terraform_data.kept",
+                ["no-op"],
+                before={"input": "x"},
+                after={"input": "x"},
+                importing={"id": "abc"},
+            ),
+            change(
+                "terraform_data.whole", ["create"], after={"input": "hidden"}, after_sensitive=True
+            ),
+            {"address": "data.x.y", "mode": "data", "change": {"actions": ["read"]}},
+        ]
+    }
+    listed = {c["key"]: c for c in changes(shown, {"old": "database"})}
+    assert "old-secret" not in json.dumps(listed) and "new-secret" not in json.dumps(listed)
+    assert "hidden" not in json.dumps(listed)
+    db = listed["orders-db"]
+    assert db["action"] == "update"
+    assert {"name": "input.password", "before": SENSITIVE, "after": SENSITIVE} in db["fields"]
+    assert {"name": "input.size", "before": "s", "after": "m"} in db["fields"]
+    assert {"name": "output", "before": None, "after": UNKNOWN} in db["fields"]
+    assert listed["web"]["action"] == "replace"
+    assert listed["old"]["action"] == "delete"
+    assert listed["old"]["note"].startswith("No final snapshot")
+    assert listed["kept"] == {"key": "kept", "action": "import", "fields": [], "note": None}
+    assert listed["whole"]["fields"] == [{"name": "input", "before": None, "after": SENSITIVE}]
+    assert set(listed) == {"orders-db", "web", "old", "kept", "whole"}
+    assert destructive(shown)
+    assert not destructive({"resource_changes": [shown["resource_changes"][0]]})
+
+
+def test_a_secret_by_name_is_hidden_even_without_a_mask():
+    shown = {"resource_changes": [change("terraform_data.db", ["delete"],
+             before={"output": {"password": "plain", "admin_password": ["p"], "size": "s",
+                                "disable_password": True}})]}  # fmt: skip
+    fields = {f["name"]: f["before"] for f in changes(shown, {})[0]["fields"]}
+    assert "plain" not in json.dumps(fields) and '"p"' not in json.dumps(fields)
+    assert fields == {"output.password": SENSITIVE, "output.admin_password[0]": SENSITIVE,
+                      "output.size": "s", "output.disable_password": True}  # fmt: skip
+
+
+def test_an_import_that_must_replace_is_a_replace():
+    shown = {"resource_changes": [change("aws_instance.web", ["delete", "create"],
+             before={"ami": "a"}, after={"ami": "b"}, importing={"id": "i-1"})]}  # fmt: skip
+    assert changes(shown, {})[0]["action"] == "replace"
+    assert destructive(shown)
+
+
+def test_several_blocks_of_one_definition_make_one_change():
+    shown = {
+        "resource_changes": [
+            change("aws_vpc.net", ["update"], before={"cidr": "a"}, after={"cidr": "b"}),
+            change(
+                "aws_subnet.net__a",
+                ["delete"],
+                before={"cidr": "c"},
+            ),
+            change(
+                "aws_db_instance.db",
+                ["delete"],
+                before={"final_snapshot_identifier": "db-final", "skip_final_snapshot": False},
+            ),
+        ]
+    }
+    listed = {c["key"]: c for c in changes(shown, {"db": "database"})}
+    assert listed["net"]["action"] == "replace"
+    assert {f["name"] for f in listed["net"]["fields"]} == {
+        "aws_vpc.net.cidr",
+        "aws_subnet.net__a.cidr",
+    }
+    assert listed["db"]["note"] == "A final snapshot named db-final is taken before the delete."
+
+
+def test_sensitive_variables_and_generated_secrets():
+    files = {
+        "variables.tf": 'variable "orders_db__password" {\n  type = string\n  sensitive = true\n}\n'
+        'variable "region" {\n  type = string\n}\n'
+        'variable "web__token" { sensitive=true }\n'
+    }
+    assert sensitive_variables(files) == ["orders_db__password", "web__token"]
+    files["scope.tf"] = 'variable "scope_az1" {\n  description = "scope:az1"\n}\n'
+    assert scope_variables(files) == {"scope_az1": "az1"}
+    value = new_secret()
+    assert len(value) == 36
+    assert any(c.islower() for c in value) and any(c.isupper() for c in value)
+    assert any(c.isdigit() for c in value) and "_" in value
+    assert new_secret() != value
+
+
+def test_one_account_per_cloud():
+    assert accounts_of([{"account_id": "a", "provider": "aws"}], None) == {"a": "aws"}
+    with pytest.raises(TofuFailed) as failed:
+        accounts_of(
+            [{"account_id": "a", "provider": "aws"}], [{"account_id": "b", "provider": "aws"}]
+        )
+    assert failed.value.code == "accounts"
+
+
+class Lender:
+    def __init__(self, lent=None, error=None):
+        self.lent, self.error = lent, error
+
+    async def creds(self, account_id):
+        if self.error:
+            raise self.error
+        return self.lent
+
+    def drop(self, account_id):
+        pass
+
+
+async def test_credentials_per_cloud(tmp_path):
+    aws = {"access_key_id": "AK", "secret_access_key": "SK", "session_token": "ST"}
+    env = await creds.cloud_env(Lender(aws), {"a": "aws"}, tmp_path)
+    assert env == {
+        "AWS_ACCESS_KEY_ID": "AK",
+        "AWS_SECRET_ACCESS_KEY": "SK",
+        "AWS_SESSION_TOKEN": "ST",
+    }
+    env = await creds.cloud_env(Lender({"token": "GT", "project": "p"}), {"g": "gcp"}, tmp_path)
+    assert env == {"GOOGLE_OAUTH_ACCESS_TOKEN": "GT", "GOOGLE_PROJECT": "p"}
+    azure = {"token": "AT", "tenant_id": "t", "subscription_id": "s", "expires_at": None}
+    env = await creds.cloud_env(Lender(azure), {"z": "azure"}, tmp_path)
+    assert env["ARM_SUBSCRIPTION_ID"] == "s" and env["ARM_TENANT_ID"] == "t"
+    assert env["PATH"].startswith(str(creds.BIN))
+    assert json.loads((tmp_path / "az-token.json").read_text())["token"] == "AT"
+    with pytest.raises(TofuFailed) as failed:
+        await creds.cloud_env(Lender(aws), {"o": "oci"}, tmp_path)
+    assert failed.value.code == "not_yet" and "Oracle" in failed.value.message
+    with pytest.raises(TofuFailed) as failed:
+        await creds.cloud_env(Lender(error=CloudError("The login expired.", code="cloud_login")),
+                              {"a": "aws"}, tmp_path)  # fmt: skip
+    assert failed.value.message == "The login expired."
+
+
+def az(tmp_path, *args):
+    token = tmp_path / "token.json"
+    lent = {"token": "AT", "tenant_id": "t", "subscription_id": "s",
+            "expires_at": "2026-12-07T11:00:00+00:00"}  # fmt: skip
+    token.write_text(json.dumps(lent))
+    return subprocess.run(
+        [sys.executable, str(AZ), *args],
+        check=False,
+        env={"OMNIKRUX_AZ_TOKEN": str(token), "SYSTEMROOT": "C:\\Windows"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_the_azure_cli_stand_in_answers_a_resource_manager_token(tmp_path):
+    done = az(tmp_path, "account", "get-access-token",
+              "--resource=https://management.core.windows.net/", "-o=json")  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    answer = json.loads(done.stdout)
+    assert answer["accessToken"] == "AT" and answer["tenant"] == "t"
+    assert answer["expires_on"] == int(datetime(2026, 12, 7, 11, tzinfo=UTC).timestamp())
+    done = az(
+        tmp_path, "account", "get-access-token", "--scope", "https://management.azure.com//.default"
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(az(tmp_path, "account", "show", "-o=json").stdout)["id"] == "s"
+    assert json.loads(az(tmp_path, "version", "-o=json").stdout)["azure-cli"]
+    refused = az(tmp_path, "account", "get-access-token", "--resource=https://storage.azure.com/")
+    assert refused.returncode == 1 and "Resource Manager" in refused.stderr
+    assert az(tmp_path, "login").returncode == 1
+
+
+def test_a_run_writes_only_tf_files(tmp_path):
+    with pytest.raises(ValueError), Run("tofu", tmp_path, {"../x.tf": ""}):
+        pass
+
+
+def test_helpers_for_drift_and_adopt():
+    state = {"resources": [
+        {"mode": "managed", "type": "aws_instance", "name": "web",
+         "instances": [{"attributes": {"id": "i-ABC", "arn": "arn:x"}}]},
+        {"mode": "data", "type": "aws_ami", "name": "img", "instances": [{"attributes": {"id": "a"}}]},
+    ]}  # fmt: skip
+    assert managed_ids(state) == {"web": {"i-abc", "arn:x"}}
+    assert other_iac({"managed-by": "Terraform"}) and other_iac(
+        {"aws:cloudformation:stack-name": "x"}
+    )
+    assert not other_iac({"service": "shop"})
+    target = {"core": {"subnets": [{"cidr": "a"}]}}
+    put(target, "core.subnets[0].cidr", "b")
+    put(target, "core.size", "m")
+    assert target == {"core": {"subnets": [{"cidr": "b"}], "size": "m"}}
+
+
+def test_an_import_plan_names_the_values_keep_can_write():
+    shown = {"resource_changes": [
+        change("azurerm_linux_virtual_machine.web", ["update"], importing={"id": "x"},
+               before={"size": "B2s", "tags": {"a": "1"}, "pw": "secret", "disk": [{"id": "d"}],
+                       "zone": "1", "ip": "1.2.3.4", "same": 1, "admin_password": "p",
+                       "disable_password": True, "Bad": 1, "ports": []},
+               after={"size": "B1s", "tags": {}, "pw": "other", "disk": [], "zone": None,
+                      "same": 1, "admin_password": "q", "disable_password": False, "Bad": 2,
+                      "ports": [80]},
+               before_sensitive={"pw": True}, after_unknown={"ip": True}),
+        change("azurerm_subnet.web__a", ["update"], importing={"id": "y"},
+               before={"cidr": "a"}, after={"cidr": "b"}),
+        change("azurerm_linux_virtual_machine.db", ["no-op"], importing={"id": "z"},
+               before={"size": "a"}, after={"size": "a"}),
+    ]}  # fmt: skip
+    assert kept_values(shown) == {
+        "web": {"size": "B2s", "tags": {"a": "1"}, "zone": "1", "disable_password": True}
+    }

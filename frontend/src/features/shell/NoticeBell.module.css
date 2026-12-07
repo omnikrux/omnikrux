@@ -5,12 +5,22 @@
 .panel { position: fixed; z-index: 30; max-height: 70vh; box-sizing: border-box; overflow: auto; padding: 12px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); background: var(--surf-2); box-shadow: var(--okx-shadow-lg); }
 .panel h2 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; font-size: 14px; }
 .notices { margin: 0; padding: 0; list-style: none; }
-.notice { padding: 8px 0; border-top: 1px solid var(--rule); font-size: 13px; line-height: 1.4; }
+.notice { position: relative; padding: 8px 26px 8px 0; border-top: 1px solid var(--rule); font-size: 13px; line-height: 1.4; }
+.notice strong { color: var(--ink-2); font-weight: 600; overflow-wrap: anywhere; }
 .notice[data-unread] strong { color: var(--ink); }
+.notice[data-unread]::before { content: ""; position: absolute; left: -7px; top: 14px; width: 5px; height: 5px; border-radius: 50%; background: var(--okx-accent); }
 .notice a { color: var(--focus); }
 .notice .sm { display: block; }
-.btn { margin-left: 8px; padding: 4px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surf); color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; }
+.btn { padding: 4px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surf); color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; }
 .btn:hover { background: var(--surf-2); color: var(--ink); }
-.bellBtn:focus-visible, .btn:focus-visible, .notice a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn:disabled { opacity: .5; background: var(--surf); color: var(--ink-2); cursor: default; }
+.bulk { display: flex; gap: 6px; }
+.dismiss { position: absolute; right: 0; top: 6px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+.dismiss:hover { background: var(--surf-3); color: var(--ink); }
+.empty { padding: 14px 0 6px; }
+.empty b { display: block; margin-bottom: 2px; font-size: 13px; }
+.foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--rule); }
+.foot p { margin: 0 0 4px; }
+.bellBtn:focus-visible, .btn:focus-visible, .dismiss:focus-visible, .notice a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .sm { color: var(--ink-2); font-size: 12px; line-height: 1.45; }
 .err { margin: 0 0 8px; color: var(--warn); font-size: 13px; }
