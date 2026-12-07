@@ -263,6 +263,11 @@ async def test_a_delete_waits_ten_minutes_and_can_be_cancelled(build):
             build.app.state.box.decrypt((await session.get(Environment, env["id"])).state)
         )
     assert state["resources"], "nothing was deleted"
+    env_now = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert env_now["status"] == "changed", "the delete is saved but was not applied"
+    await define(client, env["id"], [vm("web", size="s")])
+    env_now = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert env_now["status"] == "in_sync"
     again = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={"confirm_name": "prod"})
     assert again.status_code == 409
 
@@ -315,6 +320,8 @@ async def test_refusals_say_why(build):
         ("web", "core.size"),
         ("db", "links"),
     }
+    read = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert read["problems"] == answer["problems"]
     refused = await client.post(f"/api/infra/environments/{env['id']}/plans")
     assert refused.status_code == 422 and refused.json()["detail"]["code"] == "invalid"
 

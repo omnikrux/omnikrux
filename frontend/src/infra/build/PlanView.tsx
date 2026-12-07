@@ -1,0 +1,171 @@
+import { useEffect, useRef, useState } from "react";
+import { failure, HttpError } from "../../api/http";
+import { useNow } from "../../hooks/useNow";
+import { ago } from "../api";
+import { applyPlan, cancelPlan, chooseDrift, getPlan, planOutput, startPlan, type Action, type Environment, type Plan } from "./api";
+import BuildCanvas from "./BuildCanvas";
+import { counts, destructive, labelOf, real, show } from "./model";
+import shared from "../Infra.module.css";
+import styles from "./Build.module.css";
+
+const SIGN: Record<Action, string> = { create: "+", update: "~", replace: "±", delete: "-", import: "⇣", none: "" };
+const RUNNING = ["planning", "applying", "waiting"];
+
+/** Follows one plan: its state and its output lines, until nothing runs any more. */
+function usePlan(id: string) {
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [lines, setLines] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  const after = useRef(0);
+  useEffect(() => { setPlan(null); setLines([]); after.current = 0; }, [id]);
+  useEffect(() => {
+    let on = true, timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        const p = await getPlan(id);
+        // Output is read after the state, so the last lines of a run that just ended are not lost.
+        const out = await planOutput(id, after.current);
+        if (!on) return;
+        after.current = out.next;
+        if (out.lines.length) setLines(l => [...l, ...out.lines]);
+        setPlan(p);
+        setError(null);
+        // A clean adoption finishes on its own right after "ready", so keep looking.
+        const finishing = p.adopt && p.status === "ready" && p.changes.every(c => c.action === "import" || c.action === "none");
+        if (RUNNING.includes(p.status) || finishing) timer = setTimeout(tick, 1500);
+      } catch (err) {
+        if (!on) return;
+        setError(failure(err));
+        if (!(err instanceof HttpError && err.status < 500)) timer = setTimeout(tick, 5000);
+      }
+    };
+    void tick();
+    return () => { on = false; clearTimeout(timer); };
+  }, [id, round]);
+  return { plan, lines, error, take: (p: Plan) => { setPlan(p); setRound(r => r + 1); } };
+}
+
+function Countdown({ to }: { to: string }) {
+  const now = useNow(1000);
+  const s = Math.max(0, Math.round((new Date(to).getTime() - now.getTime()) / 1000));
+  return <b className={styles.count}>{String(Math.floor(s / 60)).padStart(2, "0")}:{String(s % 60).padStart(2, "0")}</b>;
+}
+
+export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged }: {
+  env: Environment; planId: string; onBack(): void; onPlan(id: string): void; onRun(): void; onChanged(e: Environment): void;
+}) {
+  const now = useNow(30_000);
+  const { plan, lines, error, take } = usePlan(planId);
+  const [typed, setTyped] = useState("");
+  const [sending, setSending] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const log = useRef<HTMLPreElement>(null);
+  useEffect(() => { setTyped(""); setRefused(null); }, [planId]);
+  // The environment bar must not keep saying what was true before this run moved on.
+  useEffect(() => { if (plan) onRun(); }, [plan?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [lines]);
+
+  const act = (fn: () => Promise<void>) => { setSending(true); setRefused(null); fn().catch(err => setRefused(failure(err))).finally(() => setSending(false)); };
+  const changes = plan ? real(plan.changes) : [];
+  const gone = destructive(changes);
+  const adopting = !!plan?.adopt || changes.some(c => c.action === "import");
+  const needsName = env.protected && gone.length > 0;
+  const colours = plan && plan.status !== "planning" ? Object.fromEntries(plan.changes.map(c => [c.key, c.action])) : {};
+  const typeName = (key: string) => { const d = env.definitions.find(x => x.key === key); return d ? labelOf(d.type) : ""; };
+  const again = () => act(async () => onPlan((await startPlan(env.id)).id));
+  const keepLive = (key: string) => act(async () => {
+    const r = await chooseDrift(env.id, key, "keep");
+    onChanged(r.environment);
+    // On an unfinished adoption the server starts the new import plan itself.
+    onPlan(r.plan?.id ?? (await startPlan(env.id)).id);
+  });
+
+  return (
+    <div className={styles.planMain}>
+      <section className={`${shared.island} ${styles.cv}`} aria-label="Plan on the diagram">
+        <p className={styles.legend}>
+          <span><i data-plan="create" />Added</span><span><i data-plan="update" />Changed</span><span><i data-plan="delete" />Destroyed or replaced</span>
+          <span className={shared.push}>{plan?.status === "ready" ? "Reviewing a plan, nothing has changed yet" : ""}</span>
+        </p>
+        <BuildCanvas defs={env.definitions} plan={colours} bad={plan?.error?.key ? [plan.error.key] : []} />
+        {lines.length > 0 && <pre ref={log} className={styles.log} tabIndex={0} aria-label="Live output">{lines.join("\n")}</pre>}
+      </section>
+      <section className={`${shared.island} ${styles.planSide}`} aria-label={`Plan for ${env.service} / ${env.name}`}>
+        <div className={styles.planHead}>
+          <h2>Plan for {env.service} / {env.name}</h2>
+          {env.protected && <span className={shared.badge} data-tone="warn">Protected</span>}
+        </div>
+        <p className={styles.planSum} role="status">
+          {!plan && !error && "Loading the plan…"}
+          {plan?.status === "planning" && <><span className={shared.spin} aria-hidden="true" /> Planning. This can take a minute.</>}
+          {plan && plan.status !== "planning" && (changes.length ? `${changes.length} ${changes.length === 1 ? "change" : "changes"}: ${counts(changes)}.` : plan.status === "failed" ? "The plan failed." : "Nothing to change. Live matches the definitions.")}
+          {plan && ` Planned ${ago(plan.created_at, now)}.`}
+        </p>
+        {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
+        <ul className={shared.plain}>
+          {changes.map(c => (
+            <li key={c.key} className={styles.change} data-plan={c.action}>
+              <span aria-hidden="true">{SIGN[c.action]}</span>
+              <span>
+                <b>{c.key}</b> {typeName(c.key)} <span className={shared.sr}>{c.action}</span>
+                {c.action === "delete" || c.action === "replace" ? <small className={styles.bad}>{c.action === "delete" ? "It will be destroyed." : "It will be destroyed and made again."}</small> : null}
+                {c.fields.filter(f => f.before !== null || f.after !== null).map(f => <small key={f.name}>{f.name}: {f.before === null ? show(f.after) : f.after === null ? show(f.before) : `${show(f.before)} to ${show(f.after)}`}</small>)}
+                {c.note && <small>{c.note}</small>}
+                {adopting && c.fields.length > 0 && plan?.status === "ready" && (
+                  <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={sending} onClick={() => keepLive(c.key)}>Keep the live value</button>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {gone.length > 0 && plan?.status === "ready" && (
+          <p className={styles.danger}><b>Destroy:</b> {gone.map(c => c.key).join(", ")}. Deletes wait 10 minutes and can be cancelled until then.</p>
+        )}
+        {adopting && plan?.status === "ready" && changes.some(c => c.fields.length > 0) && <p className={shared.alert} data-tone="warn">Some resources differ from what is live. Keep the live value, or apply to put back what is written here.</p>}
+
+        <div className={styles.confirm}>
+          {plan?.status === "ready" && changes.length > 0 && (
+            <>
+              {needsName && (
+                <label className={styles.typeName}>
+                  <span>{env.name} is protected. Type <b>{env.name}</b> to confirm.</span>
+                  <input className={shared.field} value={typed} spellCheck={false} autoComplete="off" onChange={e => setTyped(e.target.value)} />
+                </label>
+              )}
+              <div className={styles.buttons}>
+                <button type="button" className={shared.btn} onClick={onBack}>Back to canvas</button>
+                <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending || (needsName && typed !== env.name)}
+                  onClick={() => act(async () => take(await applyPlan(planId, needsName ? typed : undefined)))}>
+                  Apply {changes.length} {changes.length === 1 ? "change" : "changes"}
+                </button>
+              </div>
+              <small className={shared.hint}>OpenTofu applies it and saves the state. The audit log records who applied this plan.</small>
+            </>
+          )}
+          {plan?.status === "waiting" && (
+            <div role="group" aria-label="Waiting to delete">
+              {plan.apply_at && <p>Deletes start in <Countdown to={plan.apply_at} />. Nothing is destroyed before then.</p>}
+              <div className={styles.buttons}>
+                <button type="button" className={shared.btn} onClick={onBack}>Back to canvas</button>
+                <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={() => act(async () => take(await cancelPlan(planId)))}>Cancel the delete</button>
+              </div>
+            </div>
+          )}
+          {plan?.status === "applying" && <p><span className={shared.spin} aria-hidden="true" /> Applying. You can leave this page, it keeps running.</p>}
+          {plan?.status === "applied" && <p className={shared.alert}><span><b>Applied.</b></span></p>}
+          {plan?.status === "cancelled" && <p className={shared.alert} data-tone="warn"><span><b>Cancelled.</b> What was still waiting was not done.</span></p>}
+          {plan?.status === "failed" && <p className={shared.alert} data-tone="bad" role="alert"><span><b>{plan.error?.key ? `${plan.error.key} failed. ` : "It failed. "}</b>{plan.error?.message}</span></p>}
+          {refused && <p className={shared.alert} data-tone="bad" role="alert">{refused}</p>}
+          {plan && !["ready", "waiting"].includes(plan.status) && (
+            <div className={styles.buttons}>
+              <button type="button" className={shared.btn} onClick={onBack}>Back to canvas</button>
+              {(plan.status === "failed" || plan.status === "cancelled") && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={again}>Plan again</button>}
+            </div>
+          )}
+          {(!plan || (plan.status === "ready" && changes.length === 0)) && <div className={styles.buttons}><button type="button" className={shared.btn} onClick={onBack}>Back to canvas</button></div>}
+        </div>
+      </section>
+    </div>
+  );
+}

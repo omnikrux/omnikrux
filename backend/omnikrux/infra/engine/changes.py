@@ -164,11 +164,21 @@ def _redact(name: str, value, hidden: list[str]):
 
 
 def _snapshot_note(kind: str | None, action: str, before: dict) -> str | None:
-    """Named in the plan when a database or disk goes: whether its data is kept anywhere. Only
-    the name is read from `before`, which is never shown whole."""
+    """Named in the plan when a database or disk goes: whether its data is kept anywhere. Read
+    from what the state holds, which is what the provider acts on; `before` is never shown whole."""
     if kind not in ("database", "disk") or action not in DESTRUCTIVE:
         return None
     snapshot = before.get("final_snapshot_identifier")
     if isinstance(snapshot, str) and snapshot and before.get("skip_final_snapshot") is not True:
         return f"A final snapshot named {snapshot} is taken before the delete."
+    # AWS EBS volume, GCP disk
+    if True in (before.get("final_snapshot"), before.get("create_snapshot_before_destroy")):
+        return f"A final snapshot of this {kind} is taken before the delete."
+    cloud_sql = "settings[0].final_backup_config[0]."
+    if before.get(cloud_sql + "enabled") is True:
+        days = before.get(cloud_sql + "retention_days")
+        kept = f" and kept for {days} days" if days else ""
+        return f"A final backup of this database is taken before the delete{kept}."
+    if before.get("deletion_policy[0].final_backup") == "REQUIRE_FINAL_BACKUP":  # OCI MySQL
+        return "A final backup of this database is taken before the delete."
     return f"No final snapshot is taken: the data on this {kind} is gone once it is deleted."

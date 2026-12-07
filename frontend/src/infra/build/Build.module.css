@@ -1,0 +1,109 @@
+/* Build (L3): the K1 editing and K2 plan layouts in Islands. Plan colours: added green, changed amber, destroyed red. */
+.listHead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 0 6px; color: var(--okx-text-muted); }
+.listHead p { margin: 0; flex: 1; min-width: 240px; }
+.cards { display: flex; flex-wrap: wrap; gap: 8px; }
+.card { width: 200px; display: grid; gap: 6px; justify-items: start; align-content: start; padding: 10px 12px; border-radius: 12px; background: var(--okx-surface-2); color: var(--okx-text); text-decoration: none; }
+.card b { display: flex; align-items: center; gap: 6px; font-size: 14.5px; overflow-wrap: anywhere; }
+.card small { color: var(--okx-text-muted); font-size: 12.5px; }
+a.card:hover { background: var(--okx-surface-3); }
+.suggested { background: none; border: 1px dashed var(--okx-border-strong); }
+
+.envbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 14px; min-height: 36px; }
+.crumb { font-size: 15px; font-weight: 600; }
+.crumb a { color: var(--okx-text-faint); font-weight: 400; }
+.seg { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 12px; background: var(--okx-surface-2); }
+.seg a { padding: 4px 14px; border-radius: 9px; color: var(--okx-text-muted); text-decoration: none; font-weight: 550; }
+.seg a[aria-current] { background: var(--okx-bg); color: var(--okx-text); box-shadow: inset 0 0 0 1px var(--okx-border-strong); }
+.protect { display: inline-flex; align-items: center; gap: 6px; }
+
+.mid { flex: 1 0 380px; min-height: 380px; display: grid; grid-template-columns: 150px minmax(0, 1fr) 360px; grid-template-rows: minmax(0, 1fr); gap: 10px; }
+.palette { display: flex; flex-direction: column; gap: 4px; padding: 10px; overflow: auto; }
+.palette button { flex: none; text-align: left; font: 13px var(--okx-font-ui); padding: 6px 10px; border: 1px solid var(--okx-border); border-radius: 10px; background: var(--okx-surface-2); color: var(--okx-text); cursor: grab; }
+.palette button:hover { background: var(--okx-surface-3); }
+.palette button:disabled { opacity: .5; cursor: default; }
+.cv { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+.legend { flex: none; display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 9px 16px; border-bottom: 1px solid var(--okx-border); font-size: 12.5px; color: var(--okx-text-muted); }
+.legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 2px solid var(--okx-success); border-radius: 4px; }
+.legend i[data-plan="update"] { border-color: var(--okx-warning); }
+.legend i[data-plan="delete"] { border-color: var(--okx-danger); border-style: dashed; }
+.cvScroll { flex: 1; min-height: 220px; overflow: auto; background: var(--okx-bg); }
+.cvScroll svg { display: block; touch-action: pan-x pan-y; user-select: none; }
+.cvEmpty { margin: 0; padding: 32px; color: var(--okx-text-faint); text-align: center; }
+.blk { cursor: pointer; }
+.line { pointer-events: none; }
+.blk[data-selected] > rect { stroke: #2bd1d1; stroke-width: 2.2; filter: drop-shadow(0 0 10px rgb(43 209 209 / .4)); }
+.blk[data-bad] > rect { stroke: var(--okx-danger); stroke-width: 2; }
+.blk[data-plan="create"] > rect, .blk[data-plan="import"] > rect { fill: var(--okx-success-bg); stroke: var(--okx-success); stroke-width: 2; stroke-dasharray: none; }
+.blk[data-plan="update"] > rect { fill: var(--okx-warning-bg); stroke: var(--okx-warning); stroke-width: 2; stroke-dasharray: none; }
+.blk[data-plan="delete"] > rect, .blk[data-plan="replace"] > rect { fill: var(--okx-danger-bg); stroke: var(--okx-danger); stroke-width: 2; stroke-dasharray: 6 4; }
+.blk[data-plan="none"] { opacity: .5; }
+
+.form { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; overflow: auto; }
+.form > * { flex: none; }
+.form h2 { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.form h3 { margin: 6px 0; font-size: 13px; font-weight: 600; color: var(--okx-text-muted); }
+.fl { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 4px 8px; color: var(--okx-text-muted); }
+.fl input[type="checkbox"] { justify-self: start; }
+.fl[data-changed] input, .fl[data-changed] select { border-color: var(--okx-warning); background: var(--okx-warning-bg); }
+.fl small { grid-column: 2; color: var(--okx-warning); font-size: 11.5px; }
+.row, .checks { margin: 0 0 6px; padding: 8px 10px; border: 1px solid var(--okx-border); border-radius: 12px; display: grid; gap: 6px; min-width: 0; }
+.row legend, .checks legend { font-size: 12px; color: var(--okx-text-faint); }
+.row button { justify-self: end; }
+.checks label { display: flex; align-items: center; gap: 8px; }
+.extras { border: 1px solid var(--okx-border); border-radius: 12px; padding: 8px 12px; }
+.extras summary { cursor: pointer; font-weight: 600; }
+.extras summary small { font-weight: 400; color: var(--okx-text-faint); }
+.extra { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.extra > :first-child { flex: 1; min-width: 0; }
+.secret { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.secret code { flex: 1; font: 12.5px var(--okx-font-code); overflow-wrap: anywhere; }
+.removeDef { align-self: flex-start; color: var(--okx-danger); }
+p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
+
+.drawer { flex: none; height: 260px; display: flex; flex-direction: column; overflow: hidden; }
+.drawerHead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--okx-border); color: var(--okx-text-muted); }
+.file { font: 12.5px var(--okx-font-code); padding: 3px 10px; border: 0; border-radius: 8px; background: none; color: var(--okx-text-muted); cursor: pointer; }
+.file[aria-pressed="true"] { background: var(--okx-surface-3); color: var(--okx-text); }
+.code { flex: 1; margin: 0; padding: 8px 0; overflow: auto; font: 12.5px/1.5 var(--okx-font-code); counter-reset: line; }
+.code span { display: block; position: relative; padding: 0 14px 0 52px; white-space: pre; min-width: max-content; }
+.code span::before { counter-increment: line; content: counter(line); position: absolute; left: 0; width: 36px; text-align: right; color: var(--okx-text-faint); }
+.code span[data-changed] { background: var(--okx-warning-bg); box-shadow: inset 3px 0 0 var(--okx-warning); }
+.pad { padding: 0 14px; }
+
+.drift { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--okx-border); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.planMain { flex: 1 0 420px; min-height: 420px; display: grid; grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: minmax(0, 1fr); gap: 10px; }
+.log { flex: none; max-height: 180px; margin: 0; padding: 10px 14px; overflow: auto; border-top: 1px solid var(--okx-border); font: 12px/1.5 var(--okx-font-code); white-space: pre-wrap; overflow-wrap: anywhere; }
+.planSide { display: flex; flex-direction: column; overflow: auto; }
+.planSide > * { flex: none; }
+.planHead { display: flex; align-items: center; gap: 8px; padding: 14px 18px 0; }
+.planHead h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.planSum { margin: 0; padding: 4px 18px 10px; border-bottom: 1px solid var(--okx-border); color: var(--okx-text-muted); }
+.planSide > p[role="alert"] { margin: 8px 18px; }
+.change { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; padding: 9px 18px; border-bottom: 1px solid var(--okx-border); overflow-wrap: anywhere; }
+.change > span:first-child { font: 700 15px var(--okx-font-code); color: var(--okx-success); }
+.change[data-plan="update"] > span:first-child { color: var(--okx-warning); }
+.change[data-plan="delete"] > span:first-child, .change[data-plan="replace"] > span:first-child { color: var(--okx-danger); }
+.change[data-plan="delete"], .change[data-plan="replace"] { background: var(--okx-danger-bg); }
+.change small { display: block; color: var(--okx-text-muted); font-size: 12.5px; }
+.change small.bad { color: var(--okx-danger); }
+.danger { margin: 12px 18px 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--okx-danger); background: var(--okx-danger-bg); }
+.confirm { margin-top: auto; display: grid; gap: 10px; padding: 14px 18px; }
+.confirm p { margin: 0; }
+.confirm div[role="group"] { display: grid; gap: 10px; }
+.typeName { display: grid; gap: 6px; }
+.count { font: 600 20px var(--okx-font-code); color: var(--okx-warning); }
+
+.adoptRow { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--okx-border); }
+.adoptRow small { display: block; color: var(--okx-text-muted); font-size: 12.5px; }
+.adoptRow small.warn { color: var(--okx-warning); }
+.warn { color: var(--okx-warning); }
+
+/* Narrow: everything stacks and the page scrolls; the diagram pans inside its own box. */
+@container (max-width: 1000px) {
+  .mid, .planMain { flex: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+  .palette { flex-direction: row; flex-wrap: wrap; }
+  .cv { height: 420px; }
+  .form, .planSide { overflow: visible; }
+}

@@ -263,3 +263,44 @@ def test_an_import_plan_names_the_values_keep_can_write():
     assert kept_values(shown) == {
         "web": {"size": "B2s", "tags": {"a": "1"}, "zone": "1", "disable_password": True}
     }
+
+
+SNAPSHOT = "A final snapshot of this disk is taken before the delete."
+BACKUP = "A final backup of this database is taken before the delete."
+NONE = "No final snapshot is taken: the data on this {} is gone once it is deleted."
+
+
+@pytest.mark.parametrize(
+    ("resource", "kind", "before", "note"),
+    [
+        ("aws_ebs_volume", "disk", {"final_snapshot": True}, SNAPSHOT),
+        ("aws_ebs_volume", "disk", {"final_snapshot": False}, NONE.format("disk")),
+        (
+            "aws_db_instance",
+            "database",
+            {"final_snapshot_identifier": "db-final", "skip_final_snapshot": False},
+            "A final snapshot named db-final is taken before the delete.",
+        ),
+        ("google_compute_disk", "disk", {"create_snapshot_before_destroy": True}, SNAPSHOT),
+        (
+            "google_sql_database_instance",
+            "database",
+            {"settings": [{"final_backup_config": [{"enabled": True, "retention_days": 7}]}]},
+            BACKUP[:-1] + " and kept for 7 days.",
+        ),
+        ("azurerm_managed_disk", "disk", {"disk_size_gb": 10}, NONE.format("disk")),
+        ("azurerm_postgresql_flexible_server", "database", {}, NONE.format("database")),
+        ("azurerm_mysql_flexible_server", "database", {}, NONE.format("database")),
+        ("oci_core_volume", "disk", {"size_in_gbs": "50"}, NONE.format("disk")),
+        (
+            "oci_mysql_mysql_db_system",
+            "database",
+            {"deletion_policy": [{"final_backup": "REQUIRE_FINAL_BACKUP"}]},
+            BACKUP,
+        ),
+        ("oci_psql_db_system", "database", {}, NONE.format("database")),
+    ],
+)
+def test_a_delete_says_what_is_kept(resource, kind, before, note):
+    shown = {"resource_changes": [change(f"{resource}.x", ["delete"], before=before)]}
+    assert changes(shown, {"x": kind})[0]["note"] == note

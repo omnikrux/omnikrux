@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
 import { ago, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
+import Build, { buildHash } from "./build/Build";
 import Canvas from "./Canvas";
 import PathCheck, { endsFor, type End } from "./PathCheck";
 import { Changes, Clouds, Grid, Mark, NeedsLook } from "./Landing";
@@ -22,7 +23,7 @@ function EmptyState() {
     <section className={`${styles.island} ${styles.empty}`} aria-label="Cloud">
       <h1>Cloud</h1>
       <p>See, search and debug everything you run in AWS, Azure, Google Cloud and Oracle in one place.</p>
-      <p className={styles.hint}>OmniKrux reads your clouds with the logins you add in Settings. Nothing in a cloud is changed.</p>
+      <p className={styles.hint}>OmniKrux reads your clouds with the logins you add in Settings. Nothing in a cloud changes until you apply a plan.</p>
       <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/accounts">Add a cloud login in Settings</a>
     </section>
   );
@@ -30,6 +31,7 @@ function EmptyState() {
 
 export default function InfraApp() {
   const now = useNow(30_000);
+  const [hash, setHash] = useState(() => location.hash);
   const client = useQueryClient();
   const overview = useOverview();
   const [text, setText] = useState("");
@@ -59,7 +61,7 @@ export default function InfraApp() {
       e.preventDefault();
       input.current?.focus();
     };
-    const onHash = () => setOpenId(resourceHash(location.hash));
+    const onHash = () => { setHash(location.hash); setOpenId(resourceHash(location.hash)); };
     window.addEventListener("keydown", onKey);
     window.addEventListener("hashchange", onHash);
     return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("hashchange", onHash); };
@@ -99,6 +101,22 @@ export default function InfraApp() {
   const o = overview.data;
   if (o && !o.has_logins) return <div className={styles.app}><EmptyState /></div>;
 
+  const building = buildHash(hash);
+  const views = (
+    <nav className={styles.views} aria-label="Cloud views">
+      <a href="#/infra" aria-current={building ? undefined : "page"}>Overview</a>
+      <a href="#/infra/build" aria-current={building ? "page" : undefined}>Build</a>
+    </nav>
+  );
+  if (building) return (
+    <section className={styles.app} aria-label="Cloud">
+      <header className={styles.top}><h1>Cloud</h1>{views}</header>
+      {overview.isError && !o && <p className={styles.alert} data-tone="bad" role="alert"><span><b>Cloud could not be loaded.</b> {failure(overview.error)}</span><button type="button" className={styles.btn} onClick={() => void overview.refetch()}>Try again</button></p>}
+      {overview.isPending && <p className={styles.hint} role="status">Loading Cloud…</p>}
+      {o && <Build hash={hash} o={o} />}
+    </section>
+  );
+
   // The oldest successful sync is how fresh the whole picture is.
   const stamps = o?.accounts.map(a => a.updated_at) ?? [];
   const oldest = stamps.length && stamps.every(Boolean) ? stamps.reduce((a, b) => (a! < b! ? a : b)) : null;
@@ -110,6 +128,7 @@ export default function InfraApp() {
     <section className={styles.app} aria-label="Cloud">
       <header className={styles.top}>
         <h1>Cloud</h1>
+        {views}
         {o && <span className={styles.sync} role="status"><i className={styles.dot} data-tone={syncing || !o.accounts.every(a => a.current) ? "warn" : "ok"} />{headline}</span>}
       </header>
       <div className={`${styles.island} ${styles.band}`}>
