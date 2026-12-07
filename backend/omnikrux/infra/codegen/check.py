@@ -1,0 +1,307 @@
+"""`validate`: what is wrong with one definition, in plain words. Everything `render` writes has
+passed here first, so this is also where user input is kept from becoming code."""
+
+import ipaddress
+import re
+
+KEY = re.compile(r"[a-z0-9-]{1,40}")
+PROVIDERS = ("aws", "azure", "gcp", "oci")
+_NAME = re.compile(r"[a-z_][a-z0-9_]*")
+_META = {"provider", "count", "for_each", "depends_on", "lifecycle", "provisioner", "connection",
+         "dynamic"}  # fmt: skip
+_SECRET = re.compile(r"(^|_)(password|secret|private_key)(_wo)?$")
+_PORTS = re.compile(r"(\d{1,5})(-(\d{1,5}))?")
+_DOMAIN = re.compile(r"(\*\.)?([A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?\.)+[A-Za-z0-9-]+\.?")
+
+# type -> {core field: (what it must be, needed to create)}
+CORE = {
+    "vm": {"size": ("text", True), "image": ("text", True), "disk_gb": ("count", False),
+           "public_ip": ("bool", False)},
+    "disk": {"size_gb": ("count", True), "disk_type": ("text", False)},
+    "network": {"cidr": ("cidr", True), "subnets": ("subnets", False)},
+    "firewall": {"rules": ("rules", False)},
+    "database": {"engine": ("engine", True), "version": ("text", True), "size": ("text", True),
+                 "storage_gb": ("count", True), "backups_days": ("days", False),
+                 "public": ("bool", False)},
+    "bucket": {"public": ("bool", False), "versioning": ("bool", False),
+               "encryption": ("bool", False)},
+    "dns_zone": {"domain": ("domain", True), "records": ("records", False)},
+    "load_balancer": {"scheme": ("scheme", True), "listeners": ("listeners", True)},
+    "certificate": {"domains": ("domains", True), "validation": ("validation", False)},
+    "kubernetes": {"version": ("text", True), "node_pools": ("pools", True)},
+}  # fmt: skip
+LINKS = {
+    "vm": ("network", "firewall"),
+    "disk": ("attach",),
+    "firewall": ("network",),
+    "database": ("network", "firewall"),
+    "load_balancer": ("network", "firewall", "target"),
+    "dns_zone": ("record",),
+    "kubernetes": ("network",),
+}
+_NEEDS_NETWORK = {
+    "vm": PROVIDERS,
+    "kubernetes": PROVIDERS,
+    "load_balancer": ("aws", "oci"),
+    "firewall": ("gcp", "oci"),
+    "database": ("oci",),
+}
+# where a cloud can really apply a firewall link; elsewhere it would look protected and not be
+_TAKES_FIREWALL = {"vm": PROVIDERS, "database": ("aws",), "load_balancer": ("aws", "oci")}
+_NEW_EXTRAS = {
+    ("azure", "certificate"): ("key_vault_id", "issuer_name"),
+    ("oci", "certificate"): ("issuer_certificate_authority_id",),
+    ("oci", "kubernetes"): ("node_image_id",),
+}
+# what the provider needs of an adopted resource and may not have been read from the cloud
+_ADOPTED_EXTRAS = {
+    ("aws", "disk"): ("availability_zone",),
+    ("aws", "firewall"): ("name", "description"),
+    ("aws", "kubernetes"): ("role_arn", "vpc_config"),
+    ("azure", "vm"): ("network_interface_ids", "os_disk", "admin_username"),
+    ("azure", "bucket"): ("account_tier", "account_replication_type"),
+    ("azure", "certificate"): ("key_vault_id", "certificate_policy"),
+    ("azure", "kubernetes"): ("dns_prefix", "default_node_pool"),
+    ("gcp", "vm"): ("boot_disk", "network_interface"),
+    ("gcp", "firewall"): ("network",),
+    ("oci", "vm"): ("availability_domain",),
+    ("oci", "disk"): ("availability_domain",),
+    ("oci", "firewall"): ("vcn_id",),
+    ("oci", "database"): ("availability_domain", "subnet_id"),
+    ("oci", "load_balancer"): ("subnet_ids",),
+    ("oci", "certificate"): ("certificate_config",),
+    ("oci", "kubernetes"): ("vcn_id",),
+}
+_FROM_A_LINK = {"subnet_id", "subnet_ids", "vcn_id", "network", "vpc_config"}
+
+
+def _text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _int(value, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def _cidr(value) -> bool:
+    if not isinstance(value, str) or "/" not in value:
+        return False
+    try:
+        ipaddress.ip_network(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _ports(value) -> bool:
+    match = _PORTS.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        return False
+    low, high = int(match[1]), int(match[3] or match[1])
+    return 1 <= low <= high <= 65535
+
+
+def _items(value, field: str, problems: list):
+    if not isinstance(value, list) or not all(isinstance(i, dict) for i in value):
+        problems.append((field, "This must be a list."))
+        return []
+    return enumerate(value)
+
+
+def _unique(seen: set, key, field: str, what: str, problems: list) -> None:
+    if key in seen:
+        problems.append((field, f"{what} is listed twice."))
+    seen.add(key)
+
+
+def _core(kind: str, value, field: str, provider: str, problems: list) -> None:
+    def wrong(where: str, message: str) -> None:
+        problems.append((f"{field}{where}", message))
+
+    if kind == "text" and not _text(value):
+        wrong("", "Type a value.")
+    elif kind == "bool" and not isinstance(value, bool):
+        wrong("", "Choose yes or no.")
+    elif kind == "count" and not _int(value, 1, 1_000_000):
+        wrong("", "Use a whole number of 1 or more.")
+    elif kind == "days" and not _int(value, 0, 365):
+        wrong("", "Use a number of days from 0 to 365.")
+    elif kind == "cidr" and not _cidr(value):
+        wrong("", "Use an address range such as 10.0.0.0/16.")
+    elif kind == "engine" and value not in ("postgres", "mysql"):
+        wrong("", "Choose postgres or mysql.")
+    elif kind == "scheme" and value not in ("http", "tcp"):
+        wrong("", "Choose http or tcp.")
+    elif kind == "validation" and value != "dns":
+        wrong("", "Certificates are validated with DNS.")
+    elif kind == "domain" and not (isinstance(value, str) and _DOMAIN.fullmatch(value)):
+        wrong("", "Use a domain name such as example.com.")
+    elif kind == "domains":
+        if not isinstance(value, list) or not value:
+            wrong("", "List at least one domain.")
+        elif not all(isinstance(d, str) and _DOMAIN.fullmatch(d) for d in value):
+            wrong("", "Use domain names such as shop.example.com.")
+    elif kind == "subnets":
+        seen: set = set()
+        for i, s in _items(value, field, problems):
+            name = s.get("name")
+            if not (isinstance(name, str) and KEY.fullmatch(name)):
+                wrong(f".{i}.name", "Use small letters, digits and hyphens.")
+            _unique(seen, name, f"{field}.{i}.name", "This subnet name", problems)
+            if not _cidr(s.get("cidr")):
+                wrong(f".{i}.cidr", "Use an address range such as 10.0.1.0/24.")
+            if s.get("zone") is not None and not isinstance(s["zone"], str):
+                wrong(f".{i}.zone", "Type a zone name.")
+    elif kind == "rules":
+        for i, r in _items(value, field, problems):
+            if r.get("direction") not in ("in", "out"):
+                wrong(f".{i}.direction", "Choose in or out.")
+            if r.get("protocol") not in ("tcp", "udp", "icmp", "all"):
+                wrong(f".{i}.protocol", "Choose tcp, udp, icmp or all.")
+            ports = r.get("ports") or ""
+            if ports and (r.get("protocol") not in ("tcp", "udp") or not _ports(ports)):
+                wrong(f".{i}.ports", "Use one port (443) or a range (8000-8100), for tcp or udp.")
+            if not _text(r.get("peer")):
+                wrong(f".{i}.peer", "Say which addresses or which block this rule is about.")
+            elif "/" in r["peer"] and not _cidr(r["peer"]):
+                wrong(f".{i}.peer", "Use an address range such as 10.0.0.0/16.")
+            if r.get("action") not in ("allow", "deny"):
+                wrong(f".{i}.action", "Choose allow or deny.")
+            elif r["action"] == "deny" and provider in ("aws", "oci"):
+                wrong(f".{i}.action", "This cloud's firewall only has allow rules.")
+    elif kind == "records":
+        seen = set()
+        for i, r in _items(value, field, problems):
+            if r.get("name") is not None and not isinstance(r["name"], str):
+                wrong(f".{i}.name", "Type the record name.")
+            if not (isinstance(r.get("type"), str) and re.fullmatch(r"[A-Z]{1,10}", r["type"])):
+                wrong(f".{i}.type", "Choose a record type such as A or CNAME.")
+            if not _int(r.get("ttl"), 1, 604800):
+                wrong(f".{i}.ttl", "Use a time in seconds, such as 300.")
+            values = r.get("values")
+            if not isinstance(values, list) or not values or not all(_text(v) for v in values):
+                wrong(f".{i}.values", "Give at least one value.")
+            _unique(seen, (str(r.get("name")), str(r.get("type"))), f"{field}.{i}.name",
+                    "This record", problems)  # fmt: skip
+    elif kind == "listeners":
+        seen = set()
+        for i, x in _items(value, field, problems):
+            if not _int(x.get("port"), 1, 65535):
+                wrong(f".{i}.port", "Use a port from 1 to 65535.")
+            _unique(seen, str(x.get("port")), f"{field}.{i}.port", "This port", problems)
+            if str(x.get("protocol")).lower() not in ("http", "https", "tcp", "udp"):
+                wrong(f".{i}.protocol", "Choose http, https, tcp or udp.")
+            elif str(x["protocol"]).lower() == "https" and not x.get("certificate_key"):
+                wrong(f".{i}.certificate_key", "An https listener needs a certificate.")
+    elif kind == "pools":
+        seen = set()
+        for i, p in _items(value, field, problems):
+            name = p.get("name")
+            if not (isinstance(name, str) and KEY.fullmatch(name)):
+                wrong(f".{i}.name", "Use small letters, digits and hyphens.")
+            _unique(seen, name, f"{field}.{i}.name", "This pool name", problems)
+            if not _text(p.get("size")):
+                wrong(f".{i}.size", "Type the node size.")
+            if not _int(p.get("min"), 0, 1000):
+                wrong(f".{i}.min", "Use a number of nodes from 0 to 1000.")
+            elif not _int(p.get("max"), max(p["min"], 1), 1000):
+                wrong(f".{i}.max", "Use at least the minimum, and at least 1.")
+
+
+def _arguments(data: dict, field: str, problems: list) -> None:
+    """Extras become provider arguments: names must be plain, and no meta argument or secret."""
+    for name, value in data.items():
+        where = f"{field}.{name}"
+        if not isinstance(name, str) or not _NAME.fullmatch(name) or name in _META:
+            problems.append((where, "This is not a provider argument OmniKrux can write."))
+        elif _SECRET.search(name) and isinstance(value, str):
+            problems.append((where, "Passwords and keys are never written into the code."))
+        elif isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict):
+                    _arguments(item, where, problems)
+
+
+def _cloud(provider: str, type_: str, core: dict, problems: list) -> None:
+    """What one cloud cannot do with an otherwise good value."""
+    if (provider, type_) == ("azure", "load_balancer"):
+        for x in core.get("listeners") or []:
+            if isinstance(x, dict) and x.get("certificate_key"):
+                said = "An Azure load balancer passes traffic through; it holds no certificate."
+                problems.append(("core.listeners", said))
+    if (provider, type_) == ("azure", "dns_zone"):
+        for r in core.get("records") or []:
+            if isinstance(r, dict) and r.get("type") not in ("A", "AAAA", "CNAME", "TXT"):
+                problems.append(("core.records", "On Azure use A, AAAA, CNAME or TXT records."))
+    types = ("lower_cost", "balanced", "higher_performance", None)
+    if (provider, type_) == ("oci", "disk") and core.get("disk_type") not in types:
+        problems.append(("core.disk_type", "Choose lower_cost, balanced or higher_performance."))
+    if (provider, type_) == ("oci", "database") and core.get("public"):
+        problems.append(("core.public", "An Oracle database here has no public address."))
+
+
+def validate(definition: dict) -> list[dict]:
+    problems: list[tuple[str, str]] = []
+    key, type_, provider = (definition.get(k) for k in ("key", "type", "provider"))
+    if not (isinstance(key, str) and KEY.fullmatch(key)):
+        problems.append(("key", "Use small letters, digits and hyphens, up to 40."))
+    if type_ not in CORE:
+        problems.append(("type", "OmniKrux cannot build this type."))
+    if provider not in PROVIDERS:
+        problems.append(("provider", "Choose AWS, Azure, Google Cloud or Oracle."))
+    if not _text(definition.get("account_id")):
+        problems.append(("account_id", "Choose a cloud account."))
+    if not _text(definition.get("region")):
+        problems.append(("region", "Choose a region."))
+    core, extras = definition.get("core") or {}, definition.get("extras") or {}
+    links = definition.get("links") or []
+    if not isinstance(core, dict) or not isinstance(extras, dict) or not isinstance(links, list):
+        problems.append(("core", "This definition is not readable."))
+        return [{"field": f, "message": m} for f, m in problems]
+    if problems:
+        return [{"field": f, "message": m} for f, m in problems]
+    adopted = bool(definition.get("adopted_from"))
+    fields = CORE[type_]
+    for name in core:
+        if name not in fields:
+            problems.append((f"core.{name}", "This type has no such field."))
+    for name, (kind, needed) in fields.items():
+        value = core.get(name)
+        if value is None or value == "":
+            if needed and not adopted:
+                problems.append((f"core.{name}", "This is needed."))
+        else:
+            _core(kind, value, f"core.{name}", provider, problems)
+    if not problems:
+        _cloud(provider, type_, core, problems)
+    _arguments({k: v for k, v in extras.items() if not str(k).startswith("_")}, "extras", problems)
+    kinds = set()
+    for link in links:
+        if (
+            not isinstance(link, dict)
+            or link.get("kind") not in LINKS.get(type_, ())
+            or not isinstance(link.get("to"), str)
+        ):
+            problems.append(("links", "This connection is not possible for this type."))
+        else:
+            kinds.add(link["kind"])
+    if "firewall" in kinds and provider not in _TAKES_FIREWALL.get(type_, ()):
+        problems.append(("links", "This cloud cannot put a firewall on this."))
+    if adopted:
+        for name in _ADOPTED_EXTRAS.get((provider, type_), ()):
+            if name not in extras and not (name in _FROM_A_LINK and "network" in kinds):
+                problems.append((f"extras.{name}", f"OmniKrux could not read {name}; fill it in."))
+        if provider == "azure" and "resource_group_name" not in extras:
+            problems.append(("extras.resource_group_name", "Say which resource group it is in."))
+    else:
+        if provider in _NEEDS_NETWORK.get(type_, ()) and "network" not in kinds:
+            problems.append(("links", "Connect this to a network."))
+        needed = _NEW_EXTRAS.get((provider, type_), ())
+        private = "network" in kinds and not core.get("public")
+        if (provider, type_) == ("azure", "database") and private:
+            # a private flexible server needs a subnet delegated to it and a private DNS zone
+            needed = ("delegated_subnet_id", "private_dns_zone_id")
+        for name in needed:
+            if not _text(extras.get(name)):
+                problems.append((f"extras.{name}", f"This cloud needs {name}."))
+    return [{"field": f, "message": m} for f, m in problems]
