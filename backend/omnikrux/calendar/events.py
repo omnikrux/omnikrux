@@ -645,6 +645,14 @@ async def _checked_update(provider: Provider, body: EditIn) -> Event:
     return await provider.update(body.calendar_id, body.event_id, body.event, body.scope)
 
 
+async def _checked_delete(provider: Provider, body: DeleteIn) -> None:
+    if body.scope == "following":  # cutting a series rewrites its rule: the organizer's to do
+        now = await provider.get_event(body.calendar_id, body.event_id)
+        if now is not None and now.invited:
+            raise ProviderError("rejected", NOT_ORGANIZER)
+    await provider.delete(body.calendar_id, body.event_id, body.scope)
+
+
 @router.put("/events")
 async def edit_event(body: EditIn, request: Request) -> dict:
     event = await _change(
@@ -703,7 +711,7 @@ async def delete_event(body: DeleteIn, request: Request) -> None:
         body.calendar_id,
         "calendar_event_remove",
         {"account": body.account_id, "scope": body.scope},
-        lambda p: p.delete(body.calendar_id, body.event_id, body.scope),
+        lambda p: _checked_delete(p, body),
     )
     request.app.state.events.changed(
         body.account_id,

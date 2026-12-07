@@ -174,7 +174,10 @@ def _mine(creds: dict) -> set[str]:
 
 
 def _address(who) -> str:
-    return str(who).strip().removeprefix("mailto:").removeprefix("MAILTO:").lower()
+    text = str(who).strip()
+    if not text.lower().startswith("mailto:"):  # a principal path names the mailbox in EMAIL
+        text = str(getattr(who, "params", {}).get("EMAIL") or text)
+    return text.removeprefix("mailto:").removeprefix("MAILTO:").lower()
 
 
 def _attendees_of(comp: icalendar.Event) -> list:
@@ -206,15 +209,22 @@ def _people(comp: icalendar.Event, me: set[str]) -> dict:
 
 
 def _set_guests(comp: icalendar.Event, wanted: list[str], me: set[str], organizer: str) -> None:
-    """Replace the guests: who stays keeps their line and answer. No guest left, no organizer."""
-    have = {_address(w): w for w in _attendees_of(comp)}
-    wanted = [a for a in wanted if a not in me]
+    """Replace the guests: who stays keeps their line and answer. Lines the panel never shows
+    (the organizer's own, ones without a mail address) stay. No guest left, no organizer."""
+    old = _attendees_of(comp)
+    have = {_address(w): w for w in old}
+    by = {_address(comp["ORGANIZER"])} if "ORGANIZER" in comp else set()
+    unseen = [w for w in old if "@" not in _address(w)]
+    own = [w for w in old if _address(w) in me | by]
+    wanted = [a for a in wanted if a not in me | by]
     _set(comp, "ATTENDEE", None)
-    if not wanted:
+    if not wanted and not unseen:
         _set(comp, "ORGANIZER", None)
         return
     if "ORGANIZER" not in comp:
         comp.add("ORGANIZER", icalendar.vCalAddress(f"mailto:{organizer}"))
+    for who in unseen + own:
+        comp.add("ATTENDEE", who, encode=False)
     for address in wanted:
         who = have.get(address)
         if who is None:
@@ -940,10 +950,18 @@ class CalDavCalendar:
             else:
                 _times(target, start, end)
             invited_before = bool(_attendees_of(target))
-            if data.guests is not None:  # the whole series: its changed events too
-                whole = target is master
-                for comp in list(cal.walk("VEVENT")) if whole else [target]:
-                    _set_guests(comp, data.guests, me, organizer)
+            if data.guests is not None:
+                had = {_address(w) for w in _attendees_of(target)}
+                _set_guests(target, data.guests, me, organizer)
+                if target is master:  # its changed events get the same additions and removals,
+                    for comp in cal.walk("VEVENT"):  # and keep anyone invited to them alone
+                        if comp is master:
+                            continue
+                        theirs = [_address(w) for w in _attendees_of(comp)]
+                        kept = [
+                            a for a in theirs if "@" in a and (a in data.guests or a not in had)
+                        ]
+                        _set_guests(comp, list(dict.fromkeys(kept + data.guests)), me, organizer)
             if invited_before or _attendees_of(target):  # tells the guests' side this is newer
                 _set(target, "SEQUENCE", int(target.get("SEQUENCE", 0)) + 1)
             obj.save(precondition="etag", increase_seqno=False)

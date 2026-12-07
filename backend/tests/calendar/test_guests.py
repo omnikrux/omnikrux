@@ -5,6 +5,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import icalendar
 import pytest
 from pydantic import ValidationError
 
@@ -188,6 +189,32 @@ async def test_caldav_answer_for_one_event_of_a_series(dav):
         data = EventIn(**event(start="2026-12-16T10:00:00Z", end="2026-12-16T11:00:00Z"))
         await dav.provider.update(dav.ops, first[1].id, data, "following")
     assert refusal.value.code == "rejected"
+
+
+def test_replacing_guests_keeps_the_lines_the_panel_never_shows():
+    comp = icalendar.Event()
+    comp.add("ORGANIZER", icalendar.vCalAddress("mailto:ana@example.com"))
+    for who in ("mailto:ana@example.com", "urn:uuid:room", "mailto:old@example.com"):
+        comp.add("ATTENDEE", icalendar.vCalAddress(who), encode=False)
+    caldav._set_guests(comp, ["new@example.com"], {"ana@example.com"}, "ana@example.com")
+    assert [str(w) for w in comp["ATTENDEE"]] == [
+        "urn:uuid:room",
+        "mailto:ana@example.com",
+        "mailto:new@example.com",
+    ]
+    path = icalendar.vCalAddress("/principals/mara/")
+    path.params["EMAIL"] = "Mara@example.com"
+    assert caldav._address(path) == "mara@example.com"
+
+
+async def test_a_guest_cannot_cut_a_series(cal_two):
+    cal_two.google.events["inv1"] = invitation("inv1")
+    got = await cal_two.client.post(
+        "/api/calendar/events/delete",
+        json=where("acc_g", "ops", event_id="inv1", scope="following"),
+    )
+    assert got.status_code == 403
+    assert not [c for c in cal_two.google.calls if c[0] in ("PATCH", "DELETE")]
 
 
 async def stored(event_id: str) -> str:

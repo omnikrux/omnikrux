@@ -430,10 +430,16 @@ class GraphCalendar:
             f"{self._event_url(raw['id'])}/{ANSWER_CALLS[answer]}",
             json={"sendResponse": True},
         )
-        # Microsoft may take a declined meeting off the calendar: then the answer is what we sent.
-        response = "tentativelyAccepted" if answer == "maybe" else answer
-        after = await self._raw(raw["id"]) or {**raw, "responseStatus": {"response": response}}
-        return parse_event(after, self._me)
+        # Microsoft applies the answer later and may drop a declined meeting, so a read now
+        # would show the old answer or nothing: what it accepted is what we sent.
+        said = {"response": "tentativelyAccepted" if answer == "maybe" else answer}
+        listed = [
+            {**a, "status": said}
+            if ((a.get("emailAddress") or {}).get("address") or "").lower() == self._me
+            else a
+            for a in raw.get("attendees") or []
+        ]
+        return parse_event({**raw, "responseStatus": said, "attendees": listed}, self._me)
 
     async def _changed_after(self, master: dict, at: date) -> bool:
         """Whether the series has a changed or deleted occurrence from `at` on: they would stay
