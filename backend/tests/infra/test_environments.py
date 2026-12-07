@@ -26,8 +26,16 @@ def ident(key: str) -> str:
 class StandIn:
     """`terraform_data` for every definition; a database gets a sensitive password variable."""
 
+    removed: tuple[str, ...] | list[str] = ()
+
     def render(self, environment: dict) -> dict[str, str]:
         main, variables, imports = [], [], []
+        self.removed = [d["key"] for d in environment.get("removed", [])]
+        for account in sorted({d["account_id"] for d in environment["definitions"]}):
+            variables.append(  # no default: the plan fails unless the engine passes the scope
+                f'variable "scope_{account}" {{\n  type = string\n'
+                f'  description = "scope:{account}"\n}}\n'
+            )
         for d in environment["definitions"]:
             name = ident(d["key"])
             body = dict(d["core"])
@@ -156,6 +164,10 @@ async def test_plan_apply_and_one_run_per_environment(build):
                                                {"name": "input.size", "before": None, "after": "s"},
                                            {"name": "output", "before": None, "after": "(known after apply)"}]}]  # fmt: skip
     assert plan["destructive"] is False and plan["needs_name"] is False
+    env = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert env["plan_id"] == plan["id"] and env["status"] == "plan_waiting"
+    await define(client, env["id"], env["definitions"])  # an unchanged save keeps the plan
+    assert (await client.get(f"/api/infra/plans/{plan['id']}")).json()["status"] == "ready"
 
     started = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
     assert started.status_code == 200 and started.json()["status"] == "applying"
@@ -173,7 +185,7 @@ async def test_plan_apply_and_one_run_per_environment(build):
     assert tail["lines"] == []
 
     env = (await client.get(f"/api/infra/environments/{env['id']}")).json()
-    assert env["status"] == "in_sync" and env["last_apply_at"]
+    assert env["status"] == "in_sync" and env["last_apply_at"] and env["plan_id"] is None
     again = await planned(client, env["id"])
     assert again["changes"] == [{"key": "web", "action": "none", "fields": [], "note": None}]
     assert actions(build.hub) == [("infra_environment_add", "succeeded"), ("infra_plan", "succeeded"),
@@ -224,7 +236,7 @@ async def test_a_delete_waits_ten_minutes_and_can_be_cancelled(build):
     await applied(client, await planned(client, env["id"]))
     await define(client, env["id"], [])
     plan = await planned(client, env["id"])
-    assert plan["changes"][0]["action"] == "delete"
+    assert plan["changes"][0]["action"] == "delete" and build.app.state.codegen.removed == ["web"]
     assert plan["destructive"] is True and plan["needs_name"] is True
 
     wrong = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={"confirm_name": "dev"})
@@ -357,15 +369,22 @@ async def test_adopt_imports_and_ends_in_sync_then_drift(build):
     listed = (await client.get("/api/infra/environments")).json()
     assert {"service": "shop", "environment": "dev", "resources": 3} in listed["suggested"]
 
+    look = await client.post("/api/infra/environments/adopt",
+                             json={"service": "shop", "environment": "dev", "preview": True})  # fmt: skip
+    assert look.status_code == 200, look.text
+    seen = {r["name"]: (r["include"], r["pickable"], r["reason"]) for r in look.json()["resources"]}
+    assert seen["web-1"] == (True, True, None)
+    assert seen["legacy"][:2] == (False, True) and "Another tool" in seen["legacy"][2]
+    assert seen["logs"] == (False, False, "not yet")
+    assert not (await client.get("/api/infra/environments")).json()["environments"]
+    assert not [a for a in actions(build.hub) if a[0] == "infra_adopt"]
+
     answer = await client.post(
         "/api/infra/environments/adopt", json={"service": "shop", "environment": "dev"}
     )
     assert answer.status_code == 201, answer.text
     body = answer.json()
-    assert {(s["name"], s["reason"]) for s in body["skipped"]} == {
-        ("legacy", "other_terraform"),
-        ("logs", "unsupported"),
-    }
+    assert {s["name"] for s in body["skipped"]} == {"legacy", "logs"}
     assert [d["key"] for d in body["environment"]["definitions"]] == ["web-1"]
     assert "import {" in body["plan"]["code"]["imports.tf"]
     plan = await ended(client, body["plan"]["id"], ("applied", "failed"))

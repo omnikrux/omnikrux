@@ -9,7 +9,7 @@ import re
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -30,6 +30,9 @@ TYPES = Literal[
 PROVIDERS = Literal["aws", "azure", "gcp", "oci"]
 MAX_DEFINITION = 64 * 1024
 OTHER_IAC = ("terraform", "opentofu", "pulumi", "cloudformation", "crossplane")
+OTHER_TOOL = (
+    "Another tool (Terraform, CloudFormation, Pulumi) seems to manage it. Tick it to bring it in."
+)
 RUN_GOING = "A change is running or waiting in this environment. Wait for it or cancel it."
 ENDED = ("applied", "failed", "cancelled")
 
@@ -90,6 +93,7 @@ class Adopt(BaseModel):
     service: str = Field(min_length=1, max_length=300)
     environment: str = Field(default="", max_length=300)
     include: list[str] = Field(default_factory=list, max_length=1000)
+    preview: bool = False
 
 
 class DriftChoice(BaseModel):
@@ -170,12 +174,22 @@ def environment_dict(environment: Environment) -> dict:
     }
 
 
+def render_input(environment: Environment, imports: dict[str, str]) -> dict:
+    """What `codegen.render` reads: applied definitions now gone are `removed`, so they can be
+    destroyed."""
+    keys = {d["key"] for d in environment.definitions}
+    removed = [d for d in environment.applied or [] if d["key"] not in keys]
+    return environment_dict(environment) | {"imports": imports, "removed": removed}
+
+
 async def environment_out(request: Request, session, environment: Environment) -> dict:
     secrets = await session.scalars(
         select(Secret).where(Secret.environment_id == environment.id).order_by(Secret.variable)
     )
+    status, plan_id = await status_of(request, session, environment)
     return environment_dict(environment) | {
-        "status": await status_of(request, session, environment),
+        "status": status,
+        "plan_id": plan_id,  # the newest plan that still matters, so a page can resume it
         "secrets": [
             {"id": row.id, "key": row.variable.split("__")[0].replace("_", "-"),
              "name": row.variable.split("__", 1)[-1]}
@@ -200,22 +214,27 @@ def plan_out(plan: Plan, environment: Environment) -> dict:
     }
 
 
-async def status_of(request: Request, session, environment: Environment) -> str:
-    latest = await session.scalar(
-        select(Plan.status)
-        .where(Plan.environment_id == environment.id, Plan.status != "cancelled")
-        .order_by(Plan.created_at.desc())
-        .limit(1)
-    )
+async def status_of(request: Request, session, environment: Environment) -> tuple[str, str | None]:
+    """The environment's status and the id of the plan behind it, if one still matters."""
+    newest = (
+        await session.execute(
+            select(Plan.id, Plan.status)
+            .where(Plan.environment_id == environment.id, Plan.status != "cancelled")
+            .order_by(Plan.created_at.desc())
+            .limit(1)
+        )
+    ).first()
+    plan_id, latest = newest or (None, None)
     if latest == "applying":
-        return "applying"
+        return "applying", plan_id
     if latest in ("planning", "ready", "waiting"):
-        return "plan_waiting"
+        return "plan_waiting", plan_id
     if latest == "failed":
-        return "failed"
+        return "failed", plan_id
     if environment.last_apply_at is None:
-        return "new"
-    return "drift" if await drift_items(request, session, environment) else "in_sync"
+        return "new", None
+    drift = await drift_items(request, session, environment)
+    return ("drift" if drift else "in_sync"), None
 
 
 async def live_rows(request: Request, session, environment: Environment) -> dict[str, Resource]:
@@ -322,7 +341,7 @@ async def make_plan(
                 row = await session.get(Resource, adopted)
                 if row is not None:
                     imports[definition["key"]] = row.native_id
-        code = codegen(request).render(environment_dict(environment) | {"imports": imports})
+        code = codegen(request).render(render_input(environment, imports))
         runs.claim(environment.id)
     except Exception:
         if record is not None:
@@ -470,18 +489,21 @@ async def put_definitions(
 ) -> dict:
     """Saves the draft whatever its problems; nothing reaches a cloud until a plan is applied."""
     environment = await environment_or_404(session, environment_id)
-    environment.definitions = [d.model_dump() for d in body.definitions]
+    definitions = [d.model_dump() for d in body.definitions]
+    changed = definitions != environment.definitions
+    environment.definitions = definitions
     problems = problems_of(request, environment.definitions, await account_providers(session))
     try:
-        code = codegen(request).render(environment_dict(environment) | {"imports": {}})
+        code = codegen(request).render(render_input(environment, {}))
     except ValueError as exc:
         code = {}
         problems.append({"key": None, "field": None, "message": str(exc)})
-    await session.execute(
-        update(Plan)
-        .where(Plan.environment_id == environment.id, Plan.status == "ready")
-        .values(status="cancelled", planfile=None)
-    )
+    if changed:  # a ready plan no longer matches the definitions; an unchanged save keeps it
+        await session.execute(
+            update(Plan)
+            .where(Plan.environment_id == environment.id, Plan.status == "ready")
+            .values(status="cancelled", planfile=None)
+        )
     await session.commit()
     return {"code": code, "problems": problems}
 
@@ -571,7 +593,7 @@ async def cancel_plan(plan_id: str, request: Request, session: Session) -> dict:
 
 
 @router.post("/environments/adopt", status_code=201)
-async def adopt(body: Adopt, request: Request, session: Session) -> dict:
+async def adopt(body: Adopt, request: Request, response: Response, session: Session) -> dict:
     group = await session.get(Group, (body.service, body.environment))
     if group is None or group.status != "suggested":
         raise fail(404, "not_found", "This group isn't waiting to be adopted.")
@@ -585,15 +607,36 @@ async def adopt(body: Adopt, request: Request, session: Session) -> dict:
         )
         .order_by(Resource.name, Resource.id)
     )
-    definitions, skipped, used = [], [], set()
+    looked = []  # (row, definition or None, reason or None)
     for row in rows:
-        if other_iac(row.tags) and row.id not in body.include:
-            skipped.append({"resource_id": row.id, "name": row.name, "reason": "other_terraform"})
-            continue
         try:
             definition = await live_definition(request, session, row)
-        except ValueError:
-            skipped.append({"resource_id": row.id, "name": row.name, "reason": "unsupported"})
+        except ValueError as exc:
+            looked.append((row, None, str(exc) or "OmniKrux can't manage this type yet."))
+            continue
+        problems = codegen(request).validate(definition)
+        if problems:
+            looked.append(
+                (row, None, f"OmniKrux could not read it whole: {problems[0]['message']}")
+            )
+        elif other_iac(row.tags):
+            looked.append((row, definition, OTHER_TOOL))
+        else:
+            looked.append((row, definition, None))
+    if body.preview:  # a look before confirming: nothing is created or audited
+        response.status_code = 200
+        return {
+            "resources": [
+                {"id": row.id, "name": row.name, "type": row.type, "provider": row.provider,
+                 "include": definition is not None and reason is None,
+                 "reason": reason, "pickable": definition is not None}
+                for row, definition, reason in looked
+            ]
+        }  # fmt: skip
+    definitions, skipped, used = [], [], set()
+    for row, definition, reason in looked:
+        if definition is None or reason is not None and row.id not in body.include:
+            skipped.append({"resource_id": row.id, "name": row.name, "reason": reason})
             continue
         key, number = definition["key"], 2
         while definition["key"] in used:
@@ -608,7 +651,7 @@ async def adopt(body: Adopt, request: Request, session: Session) -> dict:
         id=uuid.uuid4().hex,
         service=body.service,
         name=name,
-        region=None,
+        region=definitions[0].get("region") or "",
         protected=name.lower() in rules.PROTECTED,
         account_ids=sorted({d["account_id"] for d in definitions}),
         definitions=definitions,

@@ -11,7 +11,12 @@ import pytest
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.engine import creds
 from omnikrux.infra.engine.changes import SENSITIVE, UNKNOWN, changes
-from omnikrux.infra.engine.runs import accounts_of, new_secret, sensitive_variables
+from omnikrux.infra.engine.runs import (
+    accounts_of,
+    new_secret,
+    scope_variables,
+    sensitive_variables,
+)
 from omnikrux.infra.engine.tofu import Run, TofuFailed, key_of
 from omnikrux.infra.environments import managed_ids, other_iac, put
 
@@ -111,6 +116,8 @@ def test_sensitive_variables_and_generated_secrets():
         'variable "web__token" { sensitive=true }\n'
     }
     assert sensitive_variables(files) == ["orders_db__password", "web__token"]
+    files["scope.tf"] = 'variable "scope_az1" {\n  description = "scope:az1"\n}\n'
+    assert scope_variables(files) == {"scope_az1": "az1"}
     value = new_secret()
     assert len(value) == 36
     assert any(c.islower() for c in value) and any(c.isupper() for c in value)

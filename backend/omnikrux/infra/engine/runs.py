@@ -25,6 +25,8 @@ STOPPED = "OmniKrux stopped during this run. Plan again to see where things stan
 ONE_ACCOUNT = "An environment uses one account per cloud for now."
 _VARIABLE = re.compile(r'variable\s+"([A-Za-z0-9_]+)"\s*\{')
 _SENSITIVE = re.compile(r"\bsensitive\s*=\s*true\b")
+_SCOPE = re.compile(r'\bdescription\s*=\s*"scope:([^"]+)"')
+SCOPE_ENV = {"azure": "ARM_SUBSCRIPTION_ID", "gcp": "GOOGLE_PROJECT"}
 
 log = logging.getLogger(__name__)
 
@@ -33,16 +35,29 @@ class Busy(Exception):
     """A run is going (or waiting) in this environment."""
 
 
-def sensitive_variables(files: dict[str, str]) -> list[str]:
-    """Names of the `variable` blocks marked `sensitive = true`, which get a generated value."""
-    names = []
+def _variables(files: dict[str, str]):
+    """Each `variable` block's name and the text up to the next one."""
     for text in files.values():
         heads = list(_VARIABLE.finditer(text))
         for index, head in enumerate(heads):
             end = heads[index + 1].start() if index + 1 < len(heads) else len(text)
-            if _SENSITIVE.search(text, head.end(), end):
-                names.append(head.group(1))
-    return names
+            yield head.group(1), text[head.end() : end]
+
+
+def sensitive_variables(files: dict[str, str]) -> list[str]:
+    """Names of the `variable` blocks marked `sensitive = true`, which get a generated value."""
+    return [name for name, body in _variables(files) if _SENSITIVE.search(body)]
+
+
+def scope_variables(files: dict[str, str]) -> dict[str, str]:
+    """Variable name to account id, for blocks described `scope:<account id>` (the account's
+    Azure subscription or Google project, passed from the lent credentials)."""
+    found = {}
+    for name, body in _variables(files):
+        described = _SCOPE.search(body)
+        if described:
+            found[name] = described.group(1)
+    return found
 
 
 def new_secret() -> str:
@@ -158,11 +173,12 @@ class Runs:
         )
 
     async def _env(self, run: Run, plan: Plan, environment: Environment) -> None:
-        run.env |= await cloud_env(
-            self.state.hub_cloud,
-            accounts_of(plan.definitions, environment.applied),
-            run.folder,
-        )
+        accounts = accounts_of(plan.definitions, environment.applied)
+        run.env |= await cloud_env(self.state.hub_cloud, accounts, run.folder)
+        for name, account_id in scope_variables(plan.code).items():
+            value = run.env.get(SCOPE_ENV.get(accounts.get(account_id, ""), ""))
+            if value:
+                run.env[f"TF_VAR_{name}"] = value
         run.env |= self.extra_env
 
     async def _plan(self, plan_id: str, actor: str) -> None:
@@ -187,7 +203,7 @@ class Runs:
                 environment.lock_file = run.lock_file
             except TofuFailed as exc:
                 outcome, message = "failed", exc.message
-                plan.status, plan.error = "failed", {"code": exc.code, "message": exc.message}
+                plan.status, plan.error = "failed", _error(exc)
             except asyncio.CancelledError:
                 outcome, message = ("failed", STOPPED) if self.stopping else ("ended", "Cancelled.")
                 plan.status = "failed" if self.stopping else "cancelled"
@@ -252,7 +268,7 @@ class Runs:
                 )
             except TofuFailed as exc:
                 outcome, message = "failed", exc.message
-                plan.status, plan.error = "failed", {"code": exc.code, "message": exc.message}
+                plan.status, plan.error = "failed", _error(exc)
             except asyncio.CancelledError:
                 outcome, message = "failed", STOPPED
                 plan.status, plan.error = "failed", {"code": "stopped", "message": STOPPED}
@@ -291,6 +307,11 @@ class Runs:
     async def _finish_audit(self, record: int | None, outcome: str, message: str | None) -> None:
         if record is not None:
             await self.state.audit.finish(record, outcome, message)
+
+
+def _error(exc: TofuFailed) -> dict:
+    """`key` names the definition it failed on, when OpenTofu's message said."""
+    return {"code": exc.code, "message": exc.message, "key": exc.key}
 
 
 def _clean(listed: list[dict]) -> bool:
