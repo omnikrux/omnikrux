@@ -7,8 +7,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from aiohttp import web
+from botocore.exceptions import ClientError
 from botocore.httpsession import URLLib3Session
 
+from omnikrux.cloud import aws
 from omnikrux.cloud.adapters import AccountIdentity, ClusterAccess, make_adapters
 from omnikrux.cloud.aws import AwsKeys, AwsProfileLogin, assume_role, eks_token
 from omnikrux.cloud.dirs import CloudDirs
@@ -602,3 +604,27 @@ async def test_clusters_and_node_groups_in_one_region_are_described_concurrently
     assert all(cluster.node_count == 2 for cluster in result.clusters)
     # Serial calls take at least calls * 0.2 s; client setup per call costs CPU on top.
     assert elapsed < calls * 0.2 / 2
+
+
+async def test_lend_turns_static_keys_into_a_short_session(aws_adapter, fake_cloud):
+    lent = await aws_adapter.lend(entered(REGION))
+    assert lent["kind"] == "aws" and lent["regions"] == [REGION]
+    assert lent["access_key_id"].startswith("ASIA") and lent["session_token"]
+    assert lent["secret_access_key"] != SECRET_KEY
+    assert lent["expires_at"]
+    assert [r.body.get("Action") for r in fake_cloud.requests] == ["GetSessionToken"]
+
+
+def test_a_throttling_code_is_a_rate_limit(monkeypatch):
+    class Client:
+        def close(self):
+            pass
+
+        def list_certificates(self, **_):
+            error = {"Error": {"Code": "ThrottlingException"}, "ResponseMetadata": {"HTTPStatusCode": 400}}  # fmt: skip
+            raise ClientError(error, "ListCertificates")
+
+    monkeypatch.setattr(aws, "_client", lambda *a: Client())
+    with pytest.raises(CloudError) as caught:
+        aws._call("acm", "list_certificates", "list certificates", "eu-west-1", None, None)
+    assert caught.value.status == 429

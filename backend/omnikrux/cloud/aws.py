@@ -128,7 +128,7 @@ def _sdk_session() -> Session:
 
 
 def _client(service, region, endpoints, action, keys: AwsKeys | None = None):
-    endpoint = endpoints.url(f"aws_{service}", _region(region))
+    endpoint = endpoints.url(f"aws_{service.replace('-', '_')}", _region(region))
     if not same_origin(endpoint, endpoint):
         raise CloudError("AWS has an invalid endpoint. Check the cloud endpoint.")
     session = _sdk_session()
@@ -146,7 +146,8 @@ def _client(service, region, endpoints, action, keys: AwsKeys | None = None):
             region_name=region,
             endpoint_url=endpoint,
             verify=True,
-            config=_SDK_CONFIG,
+            # Path-style S3 keeps every bucket call on the checked endpoint origin.
+            config=_SDK_CONFIG.merge(Config(s3={"addressing_style": "path"})),
             aws_access_key_id=keys.access_key_id,
             aws_secret_access_key=keys.secret_access_key,
             aws_session_token=keys.session_token,
@@ -178,6 +179,15 @@ def _client(service, region, endpoints, action, keys: AwsKeys | None = None):
     return client
 
 
+_THROTTLED = {
+    "Throttling",
+    "ThrottlingException",
+    "RequestLimitExceeded",
+    "TooManyRequestsException",
+    "SlowDown",
+}
+
+
 def _call(service, operation, action, region, endpoints, keys, **params):
     try:
         with closing(_client(service, region, endpoints, action, keys)) as client:
@@ -188,7 +198,8 @@ def _call(service, operation, action, region, endpoints, keys, **params):
         raise cloud_error(
             "AWS",
             action,
-            status=response["ResponseMetadata"]["HTTPStatusCode"],
+            # some AWS services answer a rate limit with 400 and a throttling code
+            status=429 if code in _THROTTLED else response["ResponseMetadata"]["HTTPStatusCode"],
             reason=code if isinstance(code, str) else None,
         ) from None
     except (ConnectTimeoutError, ReadTimeoutError):
@@ -484,6 +495,32 @@ class AwsAdapter(PartialDiscoveryAdapter):
             return AccountIdentity(result["Account"], f"AWS {result['Account']}", result["Arn"])
         except KeyError:
             raise _unreadable_reply("verify the AWS login") from None
+
+    async def lend(self, account: AccountConfig) -> dict:
+        """Keys for the Cloud app that expire: long-lived access keys become a one-hour session
+        (STS GetSessionToken, free); SSO and assumed-role keys are short-lived already."""
+        login, regions = await self._credentials(account)
+        keys = await login.keys()
+        expires = None
+        if keys.session_token is None:
+            action = "start a short AWS session"
+            result = await self._read(
+                "sts", "get_session_token", action, regions[0], keys, DurationSeconds=3600
+            )
+            try:
+                lent = result["Credentials"]
+                keys = AwsKeys(lent["AccessKeyId"], lent["SecretAccessKey"], lent["SessionToken"])
+                expires = lent["Expiration"].isoformat()
+            except (KeyError, TypeError, AttributeError):
+                raise _unreadable_reply(action) from None
+        return {
+            "kind": "aws",
+            "access_key_id": keys.access_key_id,
+            "secret_access_key": keys.secret_access_key,
+            "session_token": keys.session_token,
+            "expires_at": expires,
+            "regions": regions,
+        }
 
     async def discover(self, account: AccountConfig) -> DiscoveryResult:
         result = DiscoveryResult([], [])

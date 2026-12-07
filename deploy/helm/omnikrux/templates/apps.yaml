@@ -1,4 +1,4 @@
-{{- range $id, $port := dict "kubernetes" 8082 "monitoring" 8083 "email" 8084 "calendar" 8085 }}
+{{- range $id, $port := dict "kubernetes" 8082 "monitoring" 8083 "email" 8084 "calendar" 8085 "infra" 8086 }}
 {{- $app := index $.Values $id }}
 {{- if $app.enabled }}
 {{- $name := printf "%s-%s" (include "omnikrux.name" $) $id }}

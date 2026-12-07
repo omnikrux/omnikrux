@@ -1,0 +1,95 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import InfraApp from "./InfraApp";
+
+const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
+const account = (over: object = {}) => ({
+  id: "a1", provider: "aws", name: "AWS 1234", state: "ok", phase: null, updated_at: iso(), tried_at: iso(), current: true, resources: 2, scopes: 1,
+  error: null, notices: [], problems: [], ...over,
+});
+const overview = (over: object = {}) => ({
+  accounts: [account()], has_logins: true, totals: { resources: 2, services: 1, environments: 1, by_provider: { aws: 2 } },
+  grid: { environments: ["prod"], protected: ["prod"], services: [{ name: "orders", team: null, cells: { prod: { resources: 2, providers: ["aws"], current: true } } }] },
+  not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [], ...over,
+});
+const res = (id: string, name: string) => ({
+  id, name, kind: "vm", type: "ec2:instance", provider: "aws", account_id: "a1", account: "AWS 1234", scope: "1234", region: "eu-west-1",
+  state: "running", service: "orders", environment: "prod", tags: { env: "prod" }, ips: [], current: true,
+});
+const found = { total: 2, groups: [{ service: "orders", resources: [res("r1", "web-1"), res("r2", "web-2")] }], stale_accounts: [] };
+
+let ov: object;
+let detail: () => object;
+function serve() {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
+    if (url === "/api/infra/overview") return answer(ov);
+    if (url.startsWith("/api/infra/search")) return answer(found);
+    if (url === "/api/infra/resources/r1") return answer({ resource: { ...res("r1", "web-1"), native_id: "i-1", created_at: null, first_seen: iso(), last_seen: iso() }, detail: { fields: [{ label: "Size", value: "t3.small" }], sections: [], fetched_at: iso(30), error: null, rich: true } });
+    if (url === "/api/infra/resources/r1/detail") return answer(detail());
+    return answer({}, 404);
+  }));
+}
+const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><InfraApp /></QueryClientProvider>);
+
+beforeEach(() => { ov = overview(); detail = () => ({ fields: [], sections: [], fetched_at: null, error: null, rich: false }); serve(); location.hash = "#/infra"; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("Cloud", () => {
+  it("explains itself and links to Settings when the hub has no cloud login", async () => {
+    ov = overview({ has_logins: false, accounts: [] });
+    show();
+    const link = await screen.findByRole("link", { name: /Add a cloud login/ });
+    expect(link.getAttribute("href")).toBe("#/settings/accounts");
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("searches with the keyboard: / focuses, arrows move, Enter opens, Escape clears", async () => {
+    show();
+    await screen.findByText("Services and environments");
+    fireEvent.keyDown(window, { key: "/" });
+    const box = screen.getByRole("combobox");
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: "web" } });
+    await screen.findByText("web-2");
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(screen.getByRole("option", { name: /web-2/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(box, { key: "ArrowUp" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(await screen.findByRole("dialog", { name: "Resource web-1" })).toBeTruthy();
+    expect(location.hash).toBe("#/infra/resource/r1");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect((box as HTMLInputElement).value).toBe("");
+  });
+
+  it("does not steal / from a field", async () => {
+    show();
+    const box = await screen.findByRole("combobox");
+    const other = document.createElement("input");
+    document.body.append(other);
+    other.focus();
+    fireEvent.keyDown(other, { key: "/" });
+    expect(document.activeElement).not.toBe(box);
+    other.remove();
+  });
+
+  it("shows the cached detail with its age and the error when the live read fails", async () => {
+    detail = () => ({ fields: [{ label: "Size", value: "t3.small" }], sections: [], fetched_at: iso(30), error: { code: "expired_login", message: "The login expired." }, rich: true });
+    location.hash = "#/infra/resource/r1";
+    show();
+    expect(await screen.findByText(/The login expired\./)).toBeTruthy();
+    expect(screen.getByText(/Showing what was read 30 min ago/)).toBeTruthy();
+    expect(screen.getByText("t3.small")).toBeTruthy();
+  });
+
+  it("disables the refresh button of an account that is syncing and says its phase", async () => {
+    ov = overview({ accounts: [account({ state: "syncing", phase: "Finding subscriptions" }), account({ id: "a2", name: "AWS 5678" })] });
+    show();
+    expect(await screen.findByText("Syncing: Finding subscriptions")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Refresh AWS 1234" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Refresh AWS 5678" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});

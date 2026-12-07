@@ -1,0 +1,324 @@
+"""Every route under /api/infra. Reads answer from the local copy; only a resource's detail
+reads the cloud live. Errors are {code, message} in plain words."""
+
+import asyncio
+import logging
+from collections import Counter, defaultdict
+from collections.abc import AsyncIterator
+from datetime import datetime, timedelta
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import distinct, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from omnikrux.cloud.http import CloudError
+from omnikrux.infra import rules, search
+from omnikrux.infra.models import Account, Change, Detail, Resource, utc
+from omnikrux.infra.providers.base import Stored
+from omnikrux.infra.sync import failure
+from omnikrux.web_security import is_cross_origin
+
+STALE = timedelta(minutes=45)
+DETAIL_SECONDS = 30.0
+LOOKS = tuple(rules.LOOK_TEXT)
+NO_ENV = "none"  # the grid column of resources with no env tag; `env:none` finds them
+
+log = logging.getLogger(__name__)
+
+
+def fail(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+async def refuse_cross_origin(request: Request) -> None:
+    """Reads too: another site's page must not read what runs in the user's clouds."""
+    if is_cross_origin(request):
+        raise fail(403, "cross_origin", "Cross-origin request refused")
+
+
+async def db(request: Request) -> AsyncIterator[AsyncSession]:
+    async with request.app.state.sessionmaker() as session:
+        yield session
+
+
+Session = Annotated[AsyncSession, Depends(db)]
+router = APIRouter(prefix="/api/infra", dependencies=[Depends(refuse_cross_origin)])
+
+
+def iso(moment: datetime | None) -> str | None:
+    return utc(moment).isoformat() if moment is not None else None
+
+
+class View:
+    """The accounts as the hub lists them now, with what the app knows of each."""
+
+    def __init__(self, listed: list[dict] | None, rows: dict[str, Account], state) -> None:
+        self.now = state.clock()
+        self.syncer = state.syncer
+        if listed is None:  # the hub is away: show what was synced before
+            listed = [{"id": r.id, "provider": r.provider, "name": r.name} for r in rows.values()]
+        self.listed = listed
+        self.rows = rows
+        self.ids = {a["id"] for a in listed}
+        self.names = {a["id"]: a["name"] for a in listed}
+        self.failing = {i for i in self.ids if rows.get(i) and rows[i].error}
+        self.search_off = {
+            i for i in self.ids if rows.get(i) and any(n["code"] == "search_off" for n in rows[i].notices)
+        }  # fmt: skip
+        self.current = {i for i in self.ids if self._current(rows.get(i))}
+
+    def _current(self, row: Account | None) -> bool:
+        if row is None or row.error or row.updated_at is None:
+            return False
+        return self.now - utc(row.updated_at) < STALE
+
+    def account(self, listed: dict) -> dict:
+        row = self.rows.get(listed["id"])
+        syncing = listed["id"] in self.syncer.running
+        updated = row.updated_at if row else None
+        if syncing:
+            state = "syncing"
+        elif row is not None and row.error:
+            state = "failed"
+        else:
+            state = "ok" if updated else "never"
+        return {
+            "id": listed["id"],
+            "provider": listed["provider"],
+            "name": listed["name"],
+            "state": state,
+            "phase": self.syncer.phases.get(listed["id"]) if syncing else None,
+            "updated_at": iso(updated),
+            "tried_at": iso(row.tried_at if row else None),
+            "current": listed["id"] in self.current,
+            "resources": row.resources if row else 0,
+            "scopes": row.scopes if row else 0,
+            "error": row.error if row else None,
+            "notices": row.notices if row else [],
+            "problems": row.problems if row else [],
+        }
+
+    def resource(self, r: Resource) -> dict:
+        return {
+            "id": r.id, "name": r.name, "kind": r.kind, "type": r.type, "provider": r.provider,
+            "account_id": r.account_id, "account": self.names.get(r.account_id, ""),
+            "scope": r.scope, "region": r.region, "state": r.state, "service": r.service,
+            "environment": r.environment, "tags": r.tags, "ips": r.ips,
+            "current": r.account_id in self.current,
+        }  # fmt: skip
+
+
+async def view(request: Request, session: AsyncSession, *, fresh: bool = False) -> View:
+    state = request.app.state
+    try:
+        listed = await state.hub_cloud.accounts(fresh=fresh)
+    except CloudError:
+        listed = None
+    rows = {r.id: r for r in await session.scalars(select(Account))}
+    return View(listed, rows, state)
+
+
+@router.get("/overview")
+async def overview(request: Request, session: Session) -> dict:
+    v = await view(request, session)
+    mine = Resource.account_id.in_(v.ids)
+    by_provider = dict(
+        (await session.execute(select(Resource.provider, func.count()).where(mine)
+                               .group_by(Resource.provider))).all()
+    )  # fmt: skip
+    cells = (
+        await session.execute(
+            select(Resource.service, Resource.environment, Resource.provider, Resource.account_id,
+                   Resource.team, func.count())
+            .where(mine, Resource.service.is_not(None))
+            .group_by(Resource.service, Resource.environment, Resource.provider,
+                      Resource.account_id, Resource.team)
+        )
+    ).all()  # fmt: skip
+    services: dict[str, dict] = {}
+    teams: dict[str, Counter] = defaultdict(Counter)
+    environments: set[str] = set()
+    for service, env, provider, account_id, team, count in cells:
+        env = env or NO_ENV
+        environments.add(env)
+        cell = services.setdefault(service, {}).setdefault(
+            env, {"resources": 0, "providers": set(), "current": True}
+        )
+        cell["resources"] += count
+        cell["providers"].add(provider)
+        cell["current"] = cell["current"] and account_id in v.current
+        teams[service][team] += count
+    grid_services = []
+    for name in sorted(services):
+        team, most = (teams[name].most_common(1) or [(None, 0)])[0]
+        total = sum(teams[name].values())
+        grid_services.append({
+            "name": name,
+            "team": team if team and most * 2 > total else None,
+            "cells": {env: {**c, "providers": sorted(c["providers"])}
+                      for env, c in services[name].items()},
+        })  # fmt: skip
+    loose = (
+        await session.execute(
+            select(func.count(), func.count(distinct(Resource.provider)))
+            .where(mine, Resource.service.is_(None))
+        )
+    ).one()  # fmt: skip
+    needs = []
+    for code in ("public_buckets", "stopped_vms", "no_owner", "certs_expiring"):
+        count = await session.scalar(
+            select(func.count()).where(mine, search.look_condition(code, set(), set()))
+        )
+        needs.append((code, count or 0))
+    needs += [("accounts_failing", len(v.failing)), ("search_off", len(v.search_off))]
+    changes = await session.scalars(
+        select(Change).where(Change.account_id.in_(v.ids)).order_by(Change.id.desc()).limit(20)
+    )
+    return {
+        "accounts": [v.account(a) for a in v.listed],
+        "has_logins": bool(v.listed),
+        "totals": {
+            "resources": sum(by_provider.values()),
+            "services": len(services),
+            "environments": len(environments - {NO_ENV}),
+            "by_provider": by_provider,
+        },
+        "grid": {
+            "environments": rules.env_order(environments),
+            "protected": [e for e in environments if e in rules.PROTECTED],
+            "services": grid_services,
+        },
+        "not_grouped": {"resources": loose[0], "providers": loose[1]},
+        "needs_look": [
+            {"code": code, "count": count, "text": rules.look_text(code, count)}
+            for code, count in needs
+            if count
+        ],
+        "changes": [
+            {
+                "at": iso(c.at),
+                "change": c.change,
+                "resource_id": c.resource_id,
+                "name": c.name,
+                "kind": c.kind,
+                "provider": c.provider,
+                "account": v.names.get(c.account_id, ""),
+                "before": c.before,
+                "after": c.after,
+            }
+            for c in changes
+        ],
+    }
+
+
+@router.get("/search")
+async def find(
+    request: Request,
+    session: Session,
+    q: Annotated[str, Query(max_length=500)] = "",
+    look: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+) -> dict:
+    if look is not None and look not in LOOKS:
+        raise fail(422, "unknown_look", "This needs-a-look list doesn't exist.")
+    v = await view(request, session)
+    where = search.where(q, look, v.failing, v.search_off) & Resource.account_id.in_(v.ids)
+    total = await session.scalar(select(func.count()).where(where))
+    rows = await session.scalars(
+        select(Resource)
+        .where(where)
+        .order_by(Resource.service.is_(None), Resource.service, Resource.name)
+        .limit(limit)
+    )
+    groups: list[dict] = []
+    for r in rows:
+        if not groups or groups[-1]["service"] != r.service:
+            groups.append({"service": r.service, "resources": []})
+        groups[-1]["resources"].append(v.resource(r))
+    stale = [{"id": i, "name": v.names[i]} for i in sorted(v.ids - v.current)]
+    return {"total": total, "groups": groups, "stale_accounts": stale}
+
+
+def detail_out(d: Detail | None, error: dict | None = None) -> dict | None:
+    if d is None:
+        return None if error is None else {
+            "fields": [], "sections": [], "fetched_at": None, "error": error, "rich": True,
+        }  # fmt: skip
+    return {"fields": d.fields, "sections": d.sections, "fetched_at": iso(d.fetched_at),
+            "error": error, "rich": d.rich}  # fmt: skip
+
+
+async def _resource(session: AsyncSession, v: View, resource_id: str) -> Resource:
+    row = await session.get(Resource, resource_id)
+    if row is None or row.account_id not in v.ids:
+        raise fail(404, "not_found", "This resource is no longer in the local copy.")
+    return row
+
+
+@router.get("/resources/{resource_id}")
+async def resource(resource_id: str, request: Request, session: Session) -> dict:
+    v = await view(request, session)
+    row = await _resource(session, v, resource_id)
+    return {
+        "resource": v.resource(row) | {
+            "native_id": row.native_id, "created_at": iso(row.created_at),
+            "first_seen": iso(row.first_seen), "last_seen": iso(row.last_seen),
+        },
+        "detail": detail_out(await session.get(Detail, resource_id)),
+    }  # fmt: skip
+
+
+@router.get("/resources/{resource_id}/detail")
+async def live_detail(resource_id: str, request: Request, session: Session) -> dict:
+    state = request.app.state
+    v = await view(request, session)
+    row = await _resource(session, v, resource_id)
+    account = next(a for a in v.listed if a["id"] == row.account_id)
+    stored = Stored(row.native_id, row.name, row.type, row.kind, row.scope, row.region)
+    try:
+        reader = state.readers[row.provider]
+        found = await asyncio.wait_for(
+            reader.detail(state.syncer.ctx(account), stored), DETAIL_SECONDS
+        )
+    except CloudError as exc:
+        error = {"code": failure(exc, row.provider)["code"], "message": exc.message}
+        return detail_out(await session.get(Detail, resource_id), error)
+    except TimeoutError:
+        error = {"code": "timeout", "message": "The cloud didn't answer within 30 s."}
+        return detail_out(await session.get(Detail, resource_id), error)
+    except Exception as exc:  # noqa: BLE001 (said in words; logged by type, never the reply)
+        log.error("Reading the detail of a %s resource failed: %s", row.provider,
+                  type(exc).__name__)  # fmt: skip
+        error = {"code": "unreadable", "message": "OmniKrux couldn't read this cloud's answer."}
+        return detail_out(await session.get(Detail, resource_id), error)
+    now = state.clock()
+    saved = await session.get(Detail, resource_id) or Detail(resource_id=resource_id)
+    saved.fields = [{"label": label, "value": value} for label, value in found.fields]
+    saved.sections, saved.rich, saved.fetched_at = found.sections, found.rich, now
+    session.add(saved)
+    if found.facts:
+        row.facts = {**row.facts, **found.facts}
+        row.looks = rules.looks(row.kind, row.state, row.tags, row.facts, now)
+    await session.commit()
+    return detail_out(saved)
+
+
+class RefreshIn(BaseModel):
+    account_id: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/refresh", status_code=202)
+async def refresh(body: RefreshIn, request: Request) -> dict:
+    state = request.app.state
+    try:
+        listed = await state.hub_cloud.accounts(fresh=True)
+    except CloudError as exc:
+        raise fail(503, "hub_down", exc.message) from None
+    if body.account_id is not None:
+        listed = [a for a in listed if a["id"] == body.account_id]
+        if not listed:
+            raise fail(404, "unknown_account", "This cloud account was removed in Settings.")
+    started, running = state.syncer.refresh(listed)
+    return {"started": started, "running": running}

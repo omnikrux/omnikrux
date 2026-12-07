@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from configparser import ConfigParser
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from functools import partial
@@ -215,7 +215,7 @@ def _arm_error(status: int, code: str, message: str) -> web.Response:
 _AWS_STS = re.compile(r"/")
 _AWS_EKS = re.compile(r"/clusters(?:/(?P<cluster>[^/]+)(?:/node-groups(?:/(?P<group>[^/]+))?)?)?")
 _AWS_SSO = re.compile(r"/federation/credentials")
-_STS_ACTIONS = {"GetCallerIdentity", "AssumeRole"}
+_STS_ACTIONS = {"GetCallerIdentity", "AssumeRole", "GetSessionToken"}
 _CREDENTIAL_SCOPE = re.compile(r"([^/]+)/(\d{8})/([^/]+)/(sts|eks)/aws4_request")
 _STS_NAMESPACE = "https://sts.amazonaws.com/doc/2011-06-15/"
 
@@ -359,10 +359,10 @@ class FakeAws:
         action = body.get("Action")
         if action == "GetCallerIdentity":
             result = {"Account": self.account, "Arn": self.arn, "UserId": "OMNIKRUX"}
-        elif action == "AssumeRole":
+        elif action in ("AssumeRole", "GetSessionToken"):
             role = body.get("RoleArn")
             session = body.get("RoleSessionName")
-            if not role or not session:
+            if action == "AssumeRole" and (not role or not session):
                 return _aws_error("sts", 400, "ValidationError", "Role and session are required.")
             access_key = f"ASIA{len(self._sessions):016d}"
             secret = f"fake-assumed-role-secret-{access_key}"
@@ -749,17 +749,27 @@ class FakeCloud:
         self.oci = FakeOci()
 
     def endpoints(self) -> CloudEndpoints:
+        # The Cloud app's endpoints are not served here; they still point at this machine
+        # (keeping `{region}` where the real one has it).
+        unserved = {
+            f.name: f"{self.url}/unserved/{f.name}"
+            + ("/{region}" if "{region}" in f.default else "")
+            for f in fields(CloudEndpoints)
+        }
         return CloudEndpoints(
-            azure_login=self.url,
-            azure_arm=self.url,
-            aws_sts=self.url,
-            aws_eks=self.url,
-            aws_sso=self.url,
-            gcp_oauth=f"{self.url}{_GCP_TOKEN_PATH}",
-            gcp_container=self.url,
-            oci_identity=f"{self.url}/oci/identity/{{region}}",
-            oci_containerengine=f"{self.url}/oci/containerengine/{{region}}",
-            oci_cluster_request=f"{self.url}/oci/cluster-request/{{region}}",
+            **{
+                **unserved,
+                "azure_login": self.url,
+                "azure_arm": self.url,
+                "aws_sts": self.url,
+                "aws_eks": self.url,
+                "aws_sso": self.url,
+                "gcp_oauth": f"{self.url}{_GCP_TOKEN_PATH}",
+                "gcp_container": self.url,
+                "oci_identity": f"{self.url}/oci/identity/{{region}}",
+                "oci_containerengine": f"{self.url}/oci/containerengine/{{region}}",
+                "oci_cluster_request": f"{self.url}/oci/cluster-request/{{region}}",
+            }
         )
 
     def read_only_violations(self) -> list[str]:

@@ -1,0 +1,134 @@
+"""Cloud's served app against a fake hub and fake cloud readers: no cloud is ever reached."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+import httpx
+import pytest_asyncio
+from fastapi import FastAPI, HTTPException
+
+from omnikrux.config import Settings
+from omnikrux.infra.app import create_app
+from omnikrux.infra.providers.base import Collected, Detail, Found
+from tests.hub.split import KEY, bind, serving
+
+NOW = datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
+
+
+@dataclass
+class FakeHub:
+    accounts: list[dict] = field(default_factory=list)
+    refused: set[str] = field(default_factory=set)
+    lent: list[str] = field(default_factory=list)
+    heartbeats: list[dict] = field(default_factory=list)
+
+    def app(self) -> FastAPI:
+        api, hub = FastAPI(), self
+
+        @api.post("/internal/apps/heartbeat")
+        async def beat() -> dict:
+            hub.heartbeats.append({})
+            return {"hub_version": "0.2.0", "state": "running"}
+
+        @api.get("/internal/cloud/accounts")
+        async def accounts() -> list[dict]:
+            return hub.accounts
+
+        @api.post("/internal/cloud/accounts/{account_id}/credentials")
+        async def credentials(account_id: str) -> dict:
+            if account_id in hub.refused:
+                detail = {"code": "cloud_login", "message": "The login expired.", "status": 401}
+                raise HTTPException(409, detail)
+            hub.lent.append(account_id)
+            return {"kind": "bearer", "token": "t", "expires_at": "2099-01-01T00:00:00+00:00"}
+
+        return api
+
+
+@dataclass
+class FakeReader:
+    """One cloud. `resources` is what the next sync finds; `fail` raises instead; `gate` holds
+    a sync until set."""
+
+    resources: list[Found] = field(default_factory=list)
+    fail: Exception | None = None
+    gate: asyncio.Event | None = None
+    detail_answer: Detail | Exception = field(
+        default_factory=lambda: Detail([("Size", "Standard_B2s")], facts={"public": True})
+    )
+    collects: int = 0
+
+    async def collect(self, ctx) -> Collected:
+        self.collects += 1
+        await ctx.creds()
+        ctx.phase("Reading resources")
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.fail is not None:
+            raise self.fail
+        return Collected(list(self.resources), scopes=1)
+
+    async def detail(self, ctx, stored) -> Detail:
+        await ctx.creds()
+        if isinstance(self.detail_answer, Exception):
+            raise self.detail_answer
+        return self.detail_answer
+
+
+def found(native_id: str, kind="vm", tags=None, state="running", **extra) -> Found:
+    return Found(native_id, native_id.rsplit("/", 1)[-1], f"type.{kind}", kind, "sub-1",
+                 "westeurope", state, tags or {}, **extra)  # fmt: skip
+
+
+@dataclass
+class Infra:
+    client: httpx.AsyncClient
+    hub: FakeHub
+    app: FastAPI
+    readers: dict[str, FakeReader]
+    base: str
+
+    async def synced(self, account_id: str | None = None) -> None:
+        answer = await self.client.post("/api/infra/refresh", json={"account_id": account_id})
+        assert answer.status_code == 202, answer.text
+        await self.settle()
+
+    async def settle(self) -> None:
+        for _ in range(500):
+            if not self.app.state.syncer.running:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("a sync never ended")
+
+
+@pytest_asyncio.fixture
+async def infra(tmp_path) -> AsyncIterator[Infra]:
+    async with AsyncExitStack() as stack:
+        hub = FakeHub(
+            accounts=[{"id": "az1", "provider": "azure", "name": "Contoso", "scope": "t"}]
+        )
+        hub_sock = bind()
+        await stack.enter_async_context(serving(hub.app(), [hub_sock]))
+        sock = bind()
+        port = sock.getsockname()[1]
+        settings = Settings(
+            data_dir=tmp_path / "infra",
+            kubeconfig="",
+            in_container=False,
+            join_key=KEY,
+            hub_url=f"http://127.0.0.1:{hub_sock.getsockname()[1]}",
+            app_url=f"http://127.0.0.1:{port}",
+        )
+        readers = {p: FakeReader() for p in ("aws", "azure", "gcp", "oci")}
+        app = create_app(settings, port=port, readers=readers, sync_loop=False)
+        await stack.enter_async_context(serving(app, [sock]))
+        base = f"http://127.0.0.1:{port}"
+        client = httpx.AsyncClient(
+            base_url=base, headers={"X-OmniKrux-Join-Key": KEY, "Origin": base}, timeout=30
+        )
+        stack.push_async_callback(client.aclose)
+        app.state.clock = lambda: NOW
+        yield Infra(client, hub, app, readers, base)

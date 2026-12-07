@@ -611,3 +611,9 @@ async def test_one_malformed_cluster_is_skipped_with_a_problem(
     assert result.problems == [
         "Skipped cluster broken: Azure sent unreadable details for it. Try again in a minute."
     ]
+
+
+async def test_lend_gives_an_arm_token_for_the_subscription(adapter, entered_account):
+    lent = await adapter.lend(entered_account)
+    assert lent["kind"] == "bearer" and lent["token"]
+    assert (lent["tenant_id"], lent["subscription_id"]) == (TENANT, SUBSCRIPTION)

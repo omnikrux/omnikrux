@@ -1,0 +1,178 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { failure } from "../api/http";
+import { useNow } from "../hooks/useNow";
+import { ago, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type Resource } from "./api";
+import { Changes, Clouds, Grid, Mark, NeedsLook } from "./Landing";
+import ResourcePanel from "./ResourcePanel";
+import styles from "./Infra.module.css";
+
+const SUGGEST = ["env=prod", "type:database", "state:stopped"];
+const LOOK_LABEL: Record<string, string> = {
+  public_buckets: "Buckets open to the internet", stopped_vms: "Stopped VMs still holding disks", no_owner: "Resources with no owner tag",
+  certs_expiring: "Certificates ending soon", accounts_failing: "Accounts that did not sync", search_off: "Accounts with their search turned off",
+};
+const resourceHash = (hash: string) => { const m = /^#\/infra\/resource\/([^/?]+)$/.exec(hash); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } };
+const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+
+function EmptyState() {
+  return (
+    <section className={`${styles.island} ${styles.empty}`} aria-label="Cloud">
+      <h1>Cloud</h1>
+      <p>See and search everything you run in AWS, Azure, Google Cloud and Oracle in one place. Debugging and building in the clouds come next.</p>
+      <p className={styles.hint}>OmniKrux reads your clouds with the logins you add in Settings. Nothing in a cloud is changed.</p>
+      <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/accounts">Add a cloud login in Settings</a>
+    </section>
+  );
+}
+
+export default function InfraApp() {
+  const now = useNow(30_000);
+  const client = useQueryClient();
+  const overview = useOverview();
+  const [text, setText] = useState("");
+  const [look, setLook] = useState<string | null>(null);
+  const [debounced, setDebounced] = useState("");
+  const [cur, setCur] = useState(0);
+  const [openId, setOpenId] = useState<string | null>(() => resourceHash(location.hash));
+  const [note, setNote] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+
+  useEffect(() => { const id = setTimeout(() => setDebounced(text.trim()), 150); return () => clearTimeout(id); }, [text]);
+  const searching = debounced !== "" || look !== null;
+  const search = useSearch(debounced, look, searching);
+  const rows = useMemo(() => search.data?.groups.flatMap(g => g.resources) ?? [], [search.data]);
+  useEffect(() => setCur(0), [search.data]);
+  useEffect(() => { const r = rows[cur]; if (r) document.getElementById(`infra-r-${r.id}`)?.scrollIntoView?.({ block: "nearest" }); }, [cur, rows]);
+
+  // `/` focuses the search from anywhere in the app, unless a field has the keys.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+      e.preventDefault();
+      input.current?.focus();
+    };
+    const onHash = () => setOpenId(resourceHash(location.hash));
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("hashchange", onHash);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("hashchange", onHash); };
+  }, []);
+
+  // A sync that just finished makes the answers of earlier searches old.
+  const syncing = overview.data?.accounts.some(a => a.state === "syncing") ?? false;
+  const wasSyncing = useRef(false);
+  useEffect(() => { if (wasSyncing.current && !syncing) void client.invalidateQueries({ queryKey: ["infra", "search"] }); wasSyncing.current = syncing; }, [syncing, client]);
+
+  const open = (id: string) => { opener.current = document.activeElement as HTMLElement | null; setOpenId(id); history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`); };
+  const close = () => {
+    setOpenId(null);
+    history.replaceState(null, "", "#/infra");
+    const back = opener.current;
+    setTimeout(() => (back?.isConnected ? back : input.current)?.focus(), 0);
+  };
+  const run = (q: string) => { setLook(null); setText(q); setDebounced(q); input.current?.focus(); };
+  const clear = () => { setText(""); setDebounced(""); setLook(null); };
+  const toggleCloud = (id: string) => {
+    const token = `cloud:${id}`;
+    const parts = text.split(/\s+/).filter(Boolean);
+    setText((parts.includes(token) ? parts.filter(p => p !== token) : [...parts, token]).join(" "));
+  };
+  const doRefresh = (id: string | null) => {
+    setRefreshing(true);
+    setNote(null);
+    refresh(id).catch(err => setNote(failure(err))).finally(() => { setRefreshing(false); void client.invalidateQueries({ queryKey: ["infra", "overview"] }); });
+  };
+
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { if (!rows.length) return; e.preventDefault(); setCur(c => Math.min(rows.length - 1, Math.max(0, c + (e.key === "ArrowDown" ? 1 : -1)))); }
+    else if (e.key === "Enter") { if (rows[cur]) { e.preventDefault(); open(rows[cur].id); } }
+    else if (e.key === "Escape") { if (text || look) { e.preventDefault(); e.stopPropagation(); clear(); } }
+  };
+
+  const o = overview.data;
+  if (o && !o.has_logins) return <div className={styles.app}><EmptyState /></div>;
+
+  // The oldest successful sync is how fresh the whole picture is.
+  const stamps = o?.accounts.map(a => a.updated_at) ?? [];
+  const oldest = stamps.length && stamps.every(Boolean) ? stamps.reduce((a, b) => (a! < b! ? a : b)) : null;
+  const headline = !o ? "" : syncing ? "Syncing" : oldest ? `Synced ${ago(oldest, now)}` : "Not synced yet";
+  const chosenClouds = text.split(/\s+/);
+  let index = -1;
+
+  return (
+    <section className={styles.app} aria-label="Cloud">
+      <header className={styles.top}>
+        <h1>Cloud</h1>
+        {o && <span className={styles.sync} role="status"><i className={styles.dot} data-tone={syncing || !o.accounts.every(a => a.current) ? "warn" : "ok"} />{headline}</span>}
+      </header>
+      <div className={`${styles.island} ${styles.band}`}>
+        <label className={styles.srch}>
+          <svg className={styles.i} viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+          <span className={styles.sr}>Search everything in your clouds</span>
+          <input ref={input} type="text" role="combobox" aria-expanded={searching && rows.length > 0} aria-controls="infra-results" aria-autocomplete="list"
+            aria-activedescendant={searching && rows[cur] ? `infra-r-${rows[cur].id}` : undefined} autoComplete="off" spellCheck={false}
+            placeholder={o ? `Search ${o.totals.resources.toLocaleString()} resources by name, IP, tag, type or account` : "Search"}
+            value={text} onChange={e => { setText(e.target.value); setLook(null); }} onKeyDown={onKey} />
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        <div className={styles.chips}>
+          <span>Cloud</span>
+          {PROVIDERS.map(p => <button key={p.id} type="button" className="okx-chip" aria-pressed={chosenClouds.includes(`cloud:${p.id}`)} onClick={() => toggleCloud(p.id)}>{p.label}</button>)}
+          <span className={styles.sep} />
+          <span>Try</span>
+          {SUGGEST.map(s => <button key={s} type="button" className={styles.sug} onClick={() => run(s)}>{s}</button>)}
+        </div>
+      </div>
+      {note && <p className={styles.alert} data-tone="bad" role="alert">{note}</p>}
+      {overview.isError && !o && <p className={styles.alert} data-tone="bad" role="alert"><span><b>Cloud could not be loaded.</b> {failure(overview.error)}</span><button type="button" className={styles.btn} onClick={() => void overview.refetch()}>Try again</button></p>}
+      {overview.isPending && <p className={styles.hint} role="status">Loading Cloud…</p>}
+
+      {searching ? (
+        <div className={`${styles.island} ${styles.results}`}>
+          <div className={styles.resHead}>
+            <b>{look ? LOOK_LABEL[look] ?? "Needs a look" : "Results"}</b>
+            {search.data && <span className={styles.hint} role="status">{search.data.total > SEARCH_LIMIT ? `Showing ${SEARCH_LIMIT} of ${search.data.total.toLocaleString()}, refine the search` : `${search.data.total.toLocaleString()} found`}</span>}
+            <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.push}`} onClick={clear}>Clear search</button>
+          </div>
+          {search.data && search.data.stale_accounts.length > 0 && <p className={styles.alert} data-tone="warn">Not current: {search.data.stale_accounts.map(a => a.name).join(", ")}. Their rows are marked and may be out of date.</p>}
+          {search.isError && <p className={styles.alert} data-tone="bad" role="alert"><span>{failure(search.error)}</span><button type="button" className={styles.btn} onClick={() => void search.refetch()}>Try again</button></p>}
+          {search.isPending && <p className={styles.hint} role="status">Searching…</p>}
+          {search.data && rows.length === 0 && <p className={styles.hint}>Nothing matches. Try a name, an IP address, a tag like env=prod or a type like type:database.</p>}
+          <div id="infra-results" role="listbox" aria-label="Search results" className={styles.list}>
+            {search.data?.groups.map(g => (
+              <div key={g.service ?? "none"} role="group" aria-label={g.service ?? "Not in a service"}>
+                <div className={styles.sec}>{g.service ?? "Not in a service"} <small>suggested</small></div>
+                {g.resources.map((r: Resource) => {
+                  index += 1;
+                  const mine = index;
+                  return (
+                    <div key={r.id} id={`infra-r-${r.id}`} role="option" aria-selected={mine === cur} className={styles.res} data-on={mine === cur || undefined}
+                      onClick={() => { setCur(mine); open(r.id); }}>
+                      <Mark provider={r.provider} />
+                      <span><b>{r.name}</b><small>{r.type}{r.region ? `, ${r.region}` : ""}, {r.account}{r.ips.length ? `, ${r.ips[0]}` : ""}</small></span>
+                      <span className={styles.r}>
+                        {r.environment && <span>{r.environment}</span>}
+                        {r.state && <span>{r.state}</span>}
+                        {!r.current && <span className={styles.stale}>not current</span>}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : o && (
+        <div className={styles.grid}>
+          <Grid o={o} syncing={syncing} onSearch={run} />
+          <Clouds o={o} now={now} refreshing={refreshing} onRefresh={doRefresh} />
+          <NeedsLook o={o} onLook={code => { setText(""); setDebounced(""); setLook(code); input.current?.focus(); }} />
+          <Changes o={o} now={now} onOpen={open} />
+        </div>
+      )}
+      {openId && <ResourcePanel key={openId} id={openId} now={now} onClose={close} />}
+    </section>
+  );
+}

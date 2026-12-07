@@ -65,6 +65,28 @@ class CloudEndpoints:
     oci_identity: str = "https://identity.{region}.oci.oraclecloud.com"
     oci_containerengine: str = "https://containerengine.{region}.oci.oraclecloud.com"
     oci_cluster_request: str = "https://containerengine.{region}.oraclecloud.com"
+    # Read by the Cloud app (infra) with credentials the hub lends; OCI requests the hub signs.
+    aws_ec2: str = "https://ec2.{region}.amazonaws.com"
+    aws_rds: str = "https://rds.{region}.amazonaws.com"
+    aws_s3: str = "https://s3.{region}.amazonaws.com"
+    aws_elbv2: str = "https://elasticloadbalancing.{region}.amazonaws.com"
+    aws_route53: str = "https://route53.amazonaws.com"
+    aws_acm: str = "https://acm.{region}.amazonaws.com"
+    aws_resource_explorer_2: str = "https://resource-explorer-2.{region}.api.aws"
+    gcp_asset: str = "https://cloudasset.googleapis.com"
+    gcp_crm: str = "https://cloudresourcemanager.googleapis.com"
+    gcp_compute: str = "https://compute.googleapis.com"
+    gcp_sql: str = "https://sqladmin.googleapis.com"
+    gcp_storage: str = "https://storage.googleapis.com"
+    gcp_dns: str = "https://dns.googleapis.com"
+    gcp_certificates: str = "https://certificatemanager.googleapis.com"
+    oci_query: str = "https://query.{region}.oci.oraclecloud.com"
+    oci_iaas: str = "https://iaas.{region}.oraclecloud.com"
+    oci_database: str = "https://database.{region}.oraclecloud.com"
+    oci_mysql: str = "https://mysql.{region}.oci.oraclecloud.com"
+    oci_objectstorage: str = "https://objectstorage.{region}.oraclecloud.com"
+    oci_dns: str = "https://dns.{region}.oci.oraclecloud.com"
+    oci_certificates: str = "https://certificatesmanagement.{region}.oci.oraclecloud.com"
 
     def url(self, name: str, region: str | None = None) -> str:
         if name not in _ENDPOINT_NAMES:

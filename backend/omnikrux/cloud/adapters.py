@@ -61,6 +61,10 @@ class ProviderAdapter(Protocol):
 
     def token_fetch(self, account: AccountConfig, ref: CloudClusterRef) -> TokenFetch: ...
 
+    async def lend(self, account: AccountConfig) -> dict:
+        """Short-lived credentials for the Cloud app (never a long-lived secret)."""
+        ...
+
     def forget(self, account_id: str) -> None: ...
 
 

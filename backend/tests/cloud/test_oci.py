@@ -603,3 +603,47 @@ async def test_compartments_are_listed_concurrently(fake_cloud, oci_setup, monke
     assert result.problems == []
     assert [found.name for found in result.clusters] == ["child"]
     assert 4 <= peak <= 8
+
+
+async def test_lend_gives_tenancy_and_regions_only(oci_setup):
+    adapter, account = oci_setup
+    lent = await adapter.lend(account)
+    assert lent == {"kind": "oci", "tenancy": TENANCY, "regions": [REGION, OTHER_REGION]}
+
+
+async def test_sign_signs_reads_and_search_on_the_login_regions(fake_cloud, oci_setup, key):
+    adapter, account = oci_setup
+    base = fake_cloud.endpoints().url("oci_iaas", region=OTHER_REGION)
+    headers = await adapter.sign(account, "GET", f"{base}/20160918/instances?limit=1", None)
+    assert fields_of(headers)["keyId"] == KEY_ID
+    query = fake_cloud.endpoints().url("oci_query", region=REGION)
+    body = b'{"type":"Structured","query":"query all resources"}'
+    signed = await adapter.sign(account, "POST", f"{query}/20180409/resources", body)
+    assert "x-content-sha256" in {name.lower() for name in signed}
+
+
+@pytest.mark.parametrize(
+    ("method", "where", "path"),
+    [
+        ("POST", "oci_iaas", "/20160918/instances/x/actions/stop"),
+        ("PUT", "oci_iaas", "/20160918/instances/x"),
+        ("DELETE", "oci_objectstorage", "/n/ns/b/bucket"),
+        ("POST", "oci_query", "/20180409/resources/other"),
+        ("GET", "elsewhere", "/20160918/instances"),
+        ("GET", "other_region", "/20160918/instances"),
+    ],
+)
+async def test_sign_refuses_writes_and_foreign_urls(fake_cloud, oci_setup, method, where, path):
+    adapter, account = oci_setup
+    if where == "elsewhere":
+        base = "https://attacker.example"
+    elif where == "other_region":
+        base = fake_cloud.endpoints().url("oci_iaas", region="us-ashburn-1")
+    else:
+        base = fake_cloud.endpoints().url(where, region=REGION)
+    with pytest.raises(CloudError, match="signs only reads"):
+        await adapter.sign(account, method, base + path, b"{}" if method != "GET" else None)
+
+
+def fields_of(headers):
+    return auth_fields({name.lower(): value for name, value in headers.items()}["authorization"])

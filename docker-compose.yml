@@ -1,11 +1,12 @@
 # OmniKrux: the hub plus the apps you choose.
-#   docker compose --profile all up -d          the hub, Kubernetes, Monitoring, Email and Calendar
+#   docker compose --profile all up -d          the hub, Kubernetes, Monitoring, Email, Calendar, Cloud
 #   docker compose --profile kubernetes up -d   the hub and Kubernetes only
 #   docker compose --profile monitoring up -d   the hub and Monitoring only
 #   docker compose --profile email up -d        the hub and Email only
 #   docker compose --profile calendar up -d     the hub and Calendar only
+#   docker compose --profile infra up -d        the hub and Cloud only
 # Needs one join key per app in a .env file next to this one (see the README):
-# OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL and _CALENDAR, each different.
+# OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL, _CALENDAR and _INFRA, each different.
 # Only the hub's port is published; the apps are reached through it. It has no login: keep
 # it on 127.0.0.1, or put authentication in front of it.
 # Each app has its own network with the hub, so apps never reach each other.
@@ -31,13 +32,14 @@ x-keys:
   monitoring: &key-monitoring "${OMNIKRUX_JOIN_KEY_MONITORING:?Set OMNIKRUX_JOIN_KEY_MONITORING in .env (openssl rand -hex 32)}"
   email: &key-email "${OMNIKRUX_JOIN_KEY_EMAIL:?Set OMNIKRUX_JOIN_KEY_EMAIL in .env (openssl rand -hex 32)}"
   calendar: &key-calendar "${OMNIKRUX_JOIN_KEY_CALENDAR:?Set OMNIKRUX_JOIN_KEY_CALENDAR in .env (openssl rand -hex 32)}"
+  infra: &key-infra "${OMNIKRUX_JOIN_KEY_INFRA:?Set OMNIKRUX_JOIN_KEY_INFRA in .env (openssl rand -hex 32)}"
 
 services:
   hub:
     <<: *app
     build: {context: ., target: hub}
     image: omnikrux-hub:dev
-    profiles: [kubernetes, monitoring, email, calendar, all]
+    profiles: [kubernetes, monitoring, email, calendar, infra, all]
     ports:
       - 127.0.0.1:8080:8080
     environment:
@@ -45,7 +47,8 @@ services:
       OMNIKRUX_JOIN_KEY_MONITORING: *key-monitoring
       OMNIKRUX_JOIN_KEY_EMAIL: *key-email
       OMNIKRUX_JOIN_KEY_CALENDAR: *key-calendar
-    networks: [kubernetes, monitoring, email, calendar]
+      OMNIKRUX_JOIN_KEY_INFRA: *key-infra
+    networks: [kubernetes, monitoring, email, calendar, infra]
     volumes:
       - ~/.kube:/kube:ro
       - hub-data:/data
@@ -113,6 +116,20 @@ services:
     volumes:
       - calendar-data:/data
 
+  # Cloud: reads what runs in the clouds through the hub's logins; it holds no cloud login.
+  infra:
+    <<: *app
+    build: {context: ., target: infra}
+    image: omnikrux-infra:dev
+    profiles: [infra, all]
+    networks: [infra]
+    environment:
+      OMNIKRUX_JOIN_KEY: *key-infra
+      OMNIKRUX_HUB_URL: http://hub:8081
+      OMNIKRUX_APP_URL: http://infra:8086
+    volumes:
+      - infra-data:/data
+
   # Once, from the single-image OmniKrux: copies the old volume into the hub's and Monitoring's.
   #   docker compose --profile migrate run --rm migrate
   # The old volume is mounted read-only and never changed. OMNIKRUX_OLD_VOLUME: its name.
@@ -132,12 +149,14 @@ networks:
   monitoring:
   email:
   calendar:
+  infra:
 
 volumes:
   hub-data:
   monitoring-data:
   email-data:
   calendar-data:
+  infra-data:
   old-data:
     external: true
     name: ${OMNIKRUX_OLD_VOLUME:-omnikrux-data}

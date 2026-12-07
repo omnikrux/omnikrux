@@ -190,3 +190,16 @@ async def test_cloud_rejects_authenticated_redirect(cloud_http, same_origin):
                     data={"client_secret": "fake-client-secret"},
                 )
     assert requests == []
+
+
+async def test_json_page_returns_the_next_page_header(cloud_http):
+    async def reply(request):
+        page = {} if request.query.get("page") else {"opc-next-page": "p2"}
+        return web.json_response({"items": [await request.text()]}, headers=page)
+
+    async with serve_cloud_handler(reply) as url:
+        first = await cloud_http.json_page(
+            "POST", f"{url}/r", cloud="OCI", action="search", data=b"q"
+        )
+        last = await cloud_http.json_page("POST", f"{url}/r?page=p2", cloud="OCI", action="search")
+    assert first == ({"items": ["q"]}, "p2") and last == ({"items": [""]}, None)

@@ -10,7 +10,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT/backend"
 # One join key per app: the hub gets them all, each app only its own.
-for name in KUBERNETES MONITORING EMAIL CALENDAR; do
+for name in KUBERNETES MONITORING EMAIL CALENDAR INFRA; do
   var="OMNIKRUX_JOIN_KEY_$name"
   export "$var=${!var:-$(python -c 'import secrets; print(secrets.token_hex(32))')}"
 done

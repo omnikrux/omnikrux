@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-# Five images from one file: hub (the default target), kubernetes, monitoring, email, calendar.
+# Six images from one file: hub (the default target), kubernetes, monitoring, email, calendar,
+# infra (the Cloud app).
 # Every runtime image is Alpine, runs as uid and gid 10001 (the same ids as every earlier
 # image, so old volumes keep working) and shares the base and Python dependency layers.
 # Base images are pinned by tag and digest, each at least two weeks old when chosen.
@@ -14,9 +15,9 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 # Each image gets its own UI bundle from dist/<app>/. shortcut: until the UI is split into
-# dist/{hub,kubernetes,monitoring,email,calendar}/ (X4), the hub serves the whole build and the apps none.
+# dist/{hub,kubernetes,monitoring,email,calendar,infra}/ (X4), the hub serves the whole build and the apps none.
 RUN set -eu; mkdir /ui; \
-    for app in hub kubernetes monitoring email calendar; do \
+    for app in hub kubernetes monitoring email calendar infra; do \
         if [ -d "dist/$app" ]; then cp -r "dist/$app" "/ui/$app"; else mkdir "/ui/$app"; fi; \
     done; \
     if [ ! -d dist/hub ]; then rm -rf /ui/hub && cp -r dist /ui/hub; fi
@@ -138,7 +139,7 @@ ENTRYPOINT ["/sbin/tini", "--"]
 # app, so a change to one app's folder rebuilds only that app's image.
 
 FROM python AS kubernetes
-COPY --exclude=hub --exclude=monitoring --exclude=email --exclude=calendar --exclude=main.py backend/omnikrux ./omnikrux
+COPY --exclude=hub --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=main.py backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/kubernetes /app/static
 LABEL org.opencontainers.image.title="omnikrux-kubernetes" \
       org.opencontainers.image.description="OmniKrux Kubernetes app"
@@ -151,7 +152,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.kubernetes"]
 
 FROM python AS monitoring
-COPY --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=main.py backend/omnikrux ./omnikrux
+COPY --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=infra --exclude=main.py backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/monitoring /app/static
 COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
 COPY --from=monitoring-tools /out/charts /app/charts
@@ -169,7 +170,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.monitoring"]
 
 FROM python AS email
-COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=calendar --exclude=main.py backend/omnikrux ./omnikrux
+COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=calendar --exclude=infra --exclude=main.py backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/email /app/static
 LABEL org.opencontainers.image.title="omnikrux-email" \
       org.opencontainers.image.description="OmniKrux Email app"
@@ -183,7 +184,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.email"]
 
 FROM python AS calendar
-COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=main.py \
+COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=infra --exclude=main.py \
     --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
     --exclude=stream_sessions.py --exclude=kube/source.py \
@@ -200,10 +201,28 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/api/health')"]
 CMD ["python", "-m", "omnikrux.calendar"]
 
+FROM python AS infra
+COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
+    --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
+    --exclude=portforward --exclude=resources --exclude=watch \
+    --exclude=stream_sessions.py --exclude=kube/source.py \
+    backend/omnikrux ./omnikrux
+COPY --from=frontend /ui/infra /app/static
+LABEL org.opencontainers.image.title="omnikrux-infra" \
+      org.opencontainers.image.description="OmniKrux Cloud app"
+# Bytecode at build time: the root filesystem is read-only at run time.
+RUN python -m compileall -q omnikrux
+USER 10001:10001
+VOLUME /data
+EXPOSE 8086
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8086/api/health')"]
+CMD ["python", "-m", "omnikrux.infra"]
+
 # The hub last: a plain `docker build .` builds it.
 FROM python AS hub
 # Nor the Kubernetes app's code: the hub only lends clusters, it never reads them.
-COPY --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar --exclude=main.py \
+COPY --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=main.py \
     --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
     --exclude=stream_sessions.py --exclude=kube/source.py \

@@ -20,6 +20,7 @@ KUBERNETES = (
 MONITORING = ("omnikrux.monitoring",)
 EMAIL = ("omnikrux.email",)
 CALENDAR = ("omnikrux.calendar",)
+INFRA = ("omnikrux.infra",)
 # What Monitoring still uses from the Kubernetes app as a library (said in the hand-over).
 MONITORING_LIBRARY = ("omnikrux.resources", "omnikrux.actions")
 
@@ -48,14 +49,15 @@ def inside(names: set[str], packages: tuple[str, ...]) -> set[str]:
 @pytest.mark.parametrize(
     ("entry", "forbidden"),
     [
-        ("omnikrux.hub.main", KUBERNETES + MONITORING + EMAIL + CALENDAR),
-        ("omnikrux.kubernetes.main", MONITORING + EMAIL + CALENDAR),
+        ("omnikrux.hub.main", KUBERNETES + MONITORING + EMAIL + CALENDAR + INFRA),
+        ("omnikrux.kubernetes.main", MONITORING + EMAIL + CALENDAR + INFRA),
         (
             "omnikrux.monitoring.app",
-            tuple(p for p in KUBERNETES if p not in MONITORING_LIBRARY) + EMAIL + CALENDAR,
+            tuple(p for p in KUBERNETES if p not in MONITORING_LIBRARY) + EMAIL + CALENDAR + INFRA,
         ),
-        ("omnikrux.email.app", KUBERNETES + MONITORING + CALENDAR),
-        ("omnikrux.calendar.app", KUBERNETES + MONITORING + EMAIL),
+        ("omnikrux.email.app", KUBERNETES + MONITORING + CALENDAR + INFRA),
+        ("omnikrux.calendar.app", KUBERNETES + MONITORING + EMAIL + INFRA),
+        ("omnikrux.infra.app", KUBERNETES + MONITORING + EMAIL + CALENDAR),
     ],
 )
 def test_entrypoint_loads_no_other_app(entry, forbidden):

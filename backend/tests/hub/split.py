@@ -13,11 +13,18 @@ from omnikrux.calendar.app import create_app as create_calendar
 from omnikrux.config import Settings
 from omnikrux.email.app import create_app as create_email
 from omnikrux.hub.main import create_app as create_hub
+from omnikrux.infra.app import create_app as create_infra
 from omnikrux.kubernetes.main import create_app as create_kubernetes
 from omnikrux.monitoring.app import create_app as create_monitoring
 
 # Each app's own join key, as the hub knows them (OMNIKRUX_JOIN_KEY_<APP>).
-KEYS = {"kubernetes": "k" * 40, "monitoring": "m" * 40, "email": "e" * 40, "calendar": "c" * 40}
+KEYS = {
+    "kubernetes": "k" * 40,
+    "monitoring": "m" * 40,
+    "email": "e" * 40,
+    "calendar": "c" * 40,
+    "infra": "i" * 40,
+}
 KEY = KEYS["kubernetes"]
 HUB_KEYS = {f"join_key_{app}": key for app, key in KEYS.items()}
 
@@ -75,6 +82,7 @@ async def split(tmp_path, kubeconfig: dict | None = None, apps=("kubernetes", "m
             "monitoring": create_monitoring,
             "email": create_email,
             "calendar": create_calendar,
+            "infra": create_infra,
         }
         for app_id in apps:
             sock = bind()

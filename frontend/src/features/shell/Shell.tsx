@@ -80,7 +80,7 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 
 // The bell loads after the first paint, so the startup bundle does not carry it.
 /** Apps that draw their own islands on the floor. The shell gives every other app one island (X14: Settings, Email and Calendar join in steps 2 to 4). */
-const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar"]);
+const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra"]);
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
 const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: m.AuditView })));
 const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ default: m.SettingsView })));
@@ -141,6 +141,7 @@ export function Shell() {
   const monitoring = current === "monitoring";
   const email = current === "email";
   const calendar = current === "calendar";
+  const infra = current === "infra";
   const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, number>>(new Map());
   // A forwarded call answered "app not responding": show that app's page now, before the list catches up.
   useEffect(() => {
@@ -338,14 +339,14 @@ export function Shell() {
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
             onAppSettings={kube || monitoring || email || calendar ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
-            onPalette={email || calendar ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && { hint: "clusters, kinds, pods…" })} />
+            onPalette={email || calendar || infra ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar || infra) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && !infra && { hint: "clusters, kinds, pods…" })} />
           <div className={s.island} data-bare={OWN_ISLANDS.has(current) || undefined}>
-          {!monitoring && !email && !calendar && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
+          {!monitoring && !email && !calendar && !infra && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
           <main ref={main} className={s.main} tabIndex={-1} data-page-keys>
-            {kube || monitoring || email || calendar ? (
+            {kube || monitoring || email || calendar || infra ? (
               !hubApps || !appById(current) ? (
                 hub.isError ? <AppStop title="The hub is not answering" text="OmniKrux could not read its list of apps. Check that the hub is running, then try again." onRetry={() => void hub.refetch()} />
                   : <p className={dockStyles.hint} role="status">Loading the apps…</p>
@@ -365,7 +366,7 @@ export function Shell() {
                         ))}
                       </div>
                     </>
-                  ) : calendar ? (() => { const Calendar = Entry as ComponentType<{ onOpenSettings(section?: "mail-accounts" | "channels"): void }>; return <Calendar onOpenSettings={openSettings} />; })() : monitoring ? (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })() : (() => { const Email = Entry as ComponentType<{ onOpenSettings(section?: string): void; onOpenAppSettings(): void }>; return <Email onOpenSettings={openSettings} onOpenAppSettings={() => openAppSettings("email")} />; })()} />
+                  ) : infra ? (() => { const Infra = Entry as ComponentType<Record<string, never>>; return <Infra />; })() : calendar ? (() => { const Calendar = Entry as ComponentType<{ onOpenSettings(section?: "mail-accounts" | "channels"): void }>; return <Calendar onOpenSettings={openSettings} />; })() : monitoring ? (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })() : (() => { const Email = Entry as ComponentType<{ onOpenSettings(section?: string): void; onOpenAppSettings(): void }>; return <Email onOpenSettings={openSettings} onOpenAppSettings={() => openAppSettings("email")} />; })()} />
               )
             ) : current === "audit" ? (
               <ViewBoundary key="audit" label="the audit log">

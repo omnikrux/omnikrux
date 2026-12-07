@@ -9,6 +9,6 @@ Do not expose this Service to the internet. If you let other pods or an ingress 
 {{- if .Values.existingJoinKeySecret }}
 
 Upgrading from a version with one shared join key: the Secret {{ .Values.existingJoinKeySecret }}
-needs join-key-kubernetes, join-key-monitoring, join-key-email and join-key-calendar, each at
+needs join-key-kubernetes, join-key-monitoring, join-key-email, join-key-calendar and join-key-infra, each at
 least 32 characters and all different (openssl rand -hex 32).
 {{- end }}
