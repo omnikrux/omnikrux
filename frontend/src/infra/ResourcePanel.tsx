@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
-import { ago, providerOf, useDetail, useResource, type Detail } from "./api";
+import { ago, providerOf, useDetail, useResource, type Detail, type Resource } from "./api";
+import { AccessTab, ChangesTab, HealthTab, TabRow, type TabId } from "./DebugTabs";
 import styles from "./Infra.module.css";
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "unknown");
@@ -25,7 +26,10 @@ function DetailBody({ d }: { d: Detail }) {
 }
 
 /** The side panel of one resource: the local copy at once, then the live detail. Escape closes. */
-export default function ResourcePanel({ id, now, onClose }: { id: string; now: Date; onClose(): void }) {
+export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, onCanvas }: {
+  id: string; now: Date; onClose(): void; onOpen(id: string): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void;
+}) {
+  const [tab, setTab] = useState<TabId>("overview");
   const root = useRef<HTMLElement>(null);
   const one = useResource(id);
   const live = useDetail(id, one.isSuccess);
@@ -39,9 +43,16 @@ export default function ResourcePanel({ id, now, onClose }: { id: string; now: D
       onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <div className={styles.panelHead}>
         <h2>{r?.name ?? "Resource"}</h2>
+        {r && ["vm", "database", "lb"].includes(r.kind ?? "") && <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={() => onCheckPath(r)}>Check a path</button>}
+        {r?.kind === "network" && <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={() => onCanvas(r)}>Canvas</button>}
         <button type="button" className={`${styles.btn} ${styles.btnGhost}`} onClick={onClose}>Close</button>
       </div>
-      <div className={styles.panelBody}>
+      <TabRow tab={tab} onTab={setTab} />
+      <div className={styles.panelBody} role="tabpanel" id={`infra-tp-${tab}`} aria-labelledby={`infra-tab-${tab}`}>
+        {r && tab === "changes" && <ChangesTab id={id} now={now} />}
+        {r && tab === "health" && <HealthTab id={id} now={now} />}
+        {r && tab === "access" && <AccessTab id={id} now={now} onOpen={onOpen} />}
+        {tab === "overview" && <>
         {one.isPending && <p className={styles.hint} role="status">Loading…</p>}
         {one.isError && <p className={styles.alert} data-tone="bad" role="alert">{failure(one.error)}</p>}
         {r && (
@@ -80,6 +91,7 @@ export default function ResourcePanel({ id, now, onClose }: { id: string; now: D
             {detail && rich === false && !live.isFetching && <p className={styles.hint}>OmniKrux shows the common fields and tags for this type.</p>}
           </>
         )}
+        </>}
       </div>
     </aside>
   );
