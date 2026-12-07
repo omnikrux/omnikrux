@@ -215,7 +215,7 @@ def _set_guests(comp: icalendar.Event, wanted: list[str], me: set[str], organize
     have = {_address(w): w for w in old}
     by = {_address(comp["ORGANIZER"])} if "ORGANIZER" in comp else set()
     unseen = [w for w in old if "@" not in _address(w)]
-    own = [w for w in old if _address(w) in me | by]
+    own = [w for w in old if w not in unseen and _address(w) in me | by]
     wanted = [a for a in wanted if a not in me | by]
     _set(comp, "ATTENDEE", None)
     if not wanted and not unseen:
@@ -918,6 +918,9 @@ class CalDavCalendar:
             master = _master_of(cal)
             if scope == "following" and recid is not None and rules_of(master):
                 return self._split(client, calendar_id, obj, data, recid, me)
+            # who the opened occurrence had, read before a whole-series edit moves the overrides
+            seen = _override_of(cal, recid) if recid is not None else None
+            shown = {_address(w) for w in _attendees_of(seen)} if seen is not None else set()
             fresh = False
             if recid is None or scope != "this":
                 start, end = self._edit_all(cal, master, recid, data)
@@ -951,7 +954,7 @@ class CalDavCalendar:
                 _times(target, start, end)
             invited_before = bool(_attendees_of(target))
             if data.guests is not None:
-                had = {_address(w) for w in _attendees_of(target)}
+                had = {_address(w) for w in _attendees_of(target)} | shown
                 _set_guests(target, data.guests, me, organizer)
                 if target is master:  # its changed events get the same additions and removals,
                     for comp in cal.walk("VEVENT"):  # and keep anyone invited to them alone

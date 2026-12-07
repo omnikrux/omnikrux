@@ -49,7 +49,8 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
 
   useEffect(() => {
     const opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastButton;
-    (root.current?.querySelector<HTMLElement>(FIELDS) ?? root.current)?.focus();
+    // A read-only form marks where to start, so opening it does not scroll past that.
+    (root.current?.querySelector<HTMLElement>("[data-focus]") ?? root.current?.querySelector<HTMLElement>(FIELDS) ?? root.current)?.focus();
     return () => {
       // When the opener is gone (a deleted card), fall back to the selected tab rather than the page body.
       const back = opener instanceof HTMLElement && opener.isConnected ? opener : document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');

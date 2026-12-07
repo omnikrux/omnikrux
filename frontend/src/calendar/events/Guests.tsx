@@ -133,7 +133,7 @@ interface BarProps { organizer: string; mine: Shown | null | undefined; sent: bo
 
 export function AnswerBar({ organizer, mine, sent, blocked, busy, onAnswer }: BarProps) {
   return (
-    <div className={styles.answer}>
+    <div className={styles.answer} data-focus tabIndex={-1}>
       <span>Invited by <b>{organizer}</b></span>
       {mine && (
         <>

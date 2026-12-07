@@ -286,7 +286,7 @@
 /* Guests: the chip field, the suggestions, the list and a guest's own answer. */
 .guestBox { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-2); }
 .guestBox:focus-within { border-color: var(--okx-focus); box-shadow: var(--okx-glow); }
-.field .guestBox input { flex: 1; min-width: 160px; height: 26px; border: 0; background: transparent; padding: 0 6px; outline: none; box-shadow: none; }
+.field .guestBox input { flex: 1 1 80px; min-width: 80px; height: 26px; border: 0; background: transparent; padding: 0 6px; outline: none; box-shadow: none; }
 .guestChip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 26px; padding: 0 4px 0 10px; border-radius: 13px; background: var(--okx-surface-3); font-size: 13px; overflow-wrap: anywhere; }
 .guestChip button { border: 0; background: transparent; color: var(--okx-text-muted); width: 20px; height: 20px; border-radius: 50%; cursor: pointer; }
 .guestChip button:focus-visible { outline: 2px solid var(--okx-focus); }
@@ -313,4 +313,5 @@
 .answer button[data-answer="accepted"][aria-pressed="true"] { background: var(--okx-success-bg); box-shadow: inset 0 -2px var(--okx-success); }
 .answer button[data-answer="maybe"][aria-pressed="true"] { background: var(--okx-warning-bg); box-shadow: inset 0 -2px var(--okx-warning); }
 .answer button[data-answer="declined"][aria-pressed="true"] { box-shadow: inset 0 -2px var(--okx-danger); }
+.field input:disabled, .field select:disabled, .field textarea:disabled { opacity: .55; }
 .footNote { margin-right: auto; align-self: center; font-size: 12px; color: var(--okx-text-muted); }

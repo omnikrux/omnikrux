@@ -185,6 +185,31 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   const farewell = !invites ? "" : invited ? " The organizer may be told you declined." : before.length ? ` ${before.length} ${before.length === 1 ? "guest" : "guests"} will get a cancellation.` : "";
   const dropped = answered?.my_answer === "declined" && current?.provider === "microsoft";
 
+  const question = ask && (
+    <div className={styles.dialog} role="alertdialog" aria-label={ask === "confirm" ? "Delete event" : "Which events?"}>
+      <span>{ask === "confirm" ? `Delete this event?${farewell}`
+        : ask === "answer" ? "Answer only this event, or all events in the series?"
+        : ask === "delete" ? `${invited ? "Delete only this event, or all events in the series?" : "Delete only this event, this and the events after it, or all events in the series?"}${farewell}`
+        : hasGuests ? (ruleChanged ? "The repeat changed. It applies to all events in the series." : "Change only this event, or all events in the series?")
+        : ruleChanged ? "The repeat changed. Apply it from this event on, or to all events in the series?" : "Change only this event, this and the events after it, or all events in the series?"}</span>
+      <div className={styles.row}>
+        {ask === "answer" ? (
+          <>
+            <button type="button" className={styles.btn} disabled={busy} onClick={() => void answer(choice, "this")}>This event</button>
+            <button type="button" className={styles.btn} disabled={busy} onClick={() => void answer(choice, "all")}>All events</button>
+          </>
+        ) : ask === "confirm" ? <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void remove("this")}>Yes, delete event</button> : (
+          <>
+            {!(ask === "save" && ruleChanged) && <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("this") : remove("this"))}>{ask === "delete" ? "Delete this event" : "This event"}</button>}
+            {!(ask === "save" ? hasGuests : invited) && <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("following") : remove("following"))}>{ask === "delete" ? "Delete this and following" : "This and following"}</button>}
+            <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("all") : remove("all"))}>{ask === "delete" ? "Delete all events" : "All events"}</button>
+          </>
+        )}
+        <button type="button" className={styles.btn} autoFocus onClick={() => setAsk(null)}>Cancel</button>
+      </div>
+    </div>
+  );
+
   return (
     <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} busy={busy} dirty={noteDirty || guestsChanged} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
       footer={writes && (
@@ -201,6 +226,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
             blocked={dropped ? "Your answer: Declined. Outlook usually takes a declined meeting off the calendar; if it is still there later, you can answer again." : !current?.writable ? "This calendar is read only, so you cannot answer here" : !current.invites ? "This calendar's server does not send invites, so you cannot answer here" : null}
             onAnswer={value => { if (series) { setChoice(value); setAsk("answer"); } else void answer(value, "this"); }} />
         )}
+        {ask === "answer" && question}
         <div className={styles.field}><label htmlFor="ev-title">Title</label><input id="ev-title" maxLength={300} {...invalidProps(error, "ev-title")} value={title} disabled={!editable} onChange={e => setTitle(e.target.value)} /></div>
         {event === null ? (
           <div className={styles.field}>
@@ -240,30 +266,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
         <div className={styles.field}><label htmlFor="ev-desc">Description</label><textarea id="ev-desc" maxLength={20000} value={description} disabled={!editable} onChange={e => setDescription(e.target.value)} /></div>
         {writes && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} allDay={allDay} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />}
         {event && <NoteBox kind="event" noteKey={event.key} label="OmniKrux note" hint="Stays in OmniKrux. It is not sent to the calendar." onDirty={setNoteDirty} />}
-        {ask && (
-          <div className={styles.dialog} role="alertdialog" aria-label={ask === "confirm" ? "Delete event" : "Which events?"}>
-            <span>{ask === "confirm" ? `Delete this event?${farewell}`
-              : ask === "answer" ? "Answer only this event, or all events in the series?"
-              : ask === "delete" ? `${invited ? "Delete only this event, or all events in the series?" : "Delete only this event, this and the events after it, or all events in the series?"}${farewell}`
-              : hasGuests ? (ruleChanged ? "The repeat changed. It applies to all events in the series." : "Change only this event, or all events in the series?")
-              : ruleChanged ? "The repeat changed. Apply it from this event on, or to all events in the series?" : "Change only this event, this and the events after it, or all events in the series?"}</span>
-            <div className={styles.row}>
-              {ask === "answer" ? (
-                <>
-                  <button type="button" className={styles.btn} disabled={busy} onClick={() => void answer(choice, "this")}>This event</button>
-                  <button type="button" className={styles.btn} disabled={busy} onClick={() => void answer(choice, "all")}>All events</button>
-                </>
-              ) : ask === "confirm" ? <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void remove("this")}>Yes, delete event</button> : (
-                <>
-                  {!(ask === "save" && ruleChanged) && <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("this") : remove("this"))}>{ask === "delete" ? "Delete this event" : "This event"}</button>}
-                  {!(ask === "save" ? hasGuests : invited) && <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("following") : remove("following"))}>{ask === "delete" ? "Delete this and following" : "This and following"}</button>}
-                  <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("all") : remove("all"))}>{ask === "delete" ? "Delete all events" : "All events"}</button>
-                </>
-              )}
-              <button type="button" className={styles.btn} autoFocus onClick={() => setAsk(null)}>Cancel</button>
-            </div>
-          </div>
-        )}
+        {ask !== "answer" && question}
     </Panel>
   );
 }
