@@ -1,0 +1,208 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { failure } from "../../api/http";
+import { useNow } from "../../hooks/useNow";
+import { ago, type Account } from "../api";
+import { chooseDrift, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
+import BuildCanvas, { DRAG_TYPE } from "./BuildCanvas";
+import Form from "./Form";
+import PlanView from "./PlanView";
+import { blank, changedLines, connect, nextKey, remove, rename, show, TYPES, typeOf } from "./model";
+import { StatusBadge } from "./Environments";
+import shared from "../Infra.module.css";
+import styles from "./Build.module.css";
+
+function CodeDrawer({ code, before, saving }: { code: Record<string, string> | null; before: Record<string, string>; saving: boolean }) {
+  const files = Object.keys(code ?? {});
+  const [chosen, setChosen] = useState("main.tf");
+  const file = files.includes(chosen) ? chosen : files[0];
+  const text = file ? code![file] : "";
+  const marks = file ? changedLines(before[file] ?? "", text) : [];
+  const changed = marks.filter(Boolean).length;
+  return (
+    <section className={`${shared.island} ${styles.drawer}`} aria-label="Generated OpenTofu code">
+      <div className={styles.drawerHead}>
+        <b>OpenTofu</b>
+        {files.map(f => <button key={f} type="button" className={styles.file} aria-pressed={f === file} onClick={() => setChosen(f)}>{f}</button>)}
+        <span className={shared.push} role="status">{saving ? "Saving…" : code ? `${changed} ${changed === 1 ? "line" : "lines"} changed since you opened this` : ""}</span>
+      </div>
+      {file
+        ? <pre className={styles.code} tabIndex={0}>{text.split("\n").map((line, i) => <span key={i} data-changed={marks[i] || undefined}>{line || " "}</span>)}</pre>
+        : <p className={`${shared.hint} ${styles.pad}`}>OmniKrux writes the code here as you add resources.</p>}
+    </section>
+  );
+}
+
+function DriftList({ drift, checkedAt, busy, onChoose }: { drift: Drift[]; checkedAt: string | null; busy: boolean; onChoose(key: string, choice: "keep" | "revert"): void }) {
+  const now = useNow(30_000);
+  return (
+    <>
+      <h2>Changed outside OmniKrux</h2>
+      <p className={shared.hint}>Checked {ago(checkedAt, now)}.</p>
+      {[...new Set(drift.map(d => d.key))].map(key => (
+        <div key={key} className={styles.drift} role="group" aria-label={`Drift of ${key}`}>
+          <b>{key}</b>
+          <table className={shared.table}>
+            <thead><tr><th>Field</th><th>Written here</th><th>Live</th></tr></thead>
+            <tbody>{drift.filter(d => d.key === key).map(d => <tr key={d.field}><td>{d.field}</td><td>{show(d.definition)}</td><td>{show(d.live)}</td></tr>)}</tbody>
+          </table>
+          <div className={styles.buttons}>
+            <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "keep")}>Keep live change</button>
+            <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "revert")}>Put it back</button>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Workspace({ env, account, siblings, onEnv }: { env: Environment; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void }) {
+  const client = useQueryClient();
+  const [defs, setDefs] = useState(env.definitions);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [driftOpen, setDriftOpen] = useState(false);
+  const [saved, setSaved] = useState<Saved | null>(null);
+  const [pending, setPending] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [acting, setActing] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  // A run that is waiting, applying or ready to confirm opens on the plan.
+  const [planId, setPlanId] = useState<string | null>(() => (env.status === "plan_waiting" || env.status === "applying" ? env.plan_id : null));
+  const [opened] = useState(() => env.definitions);
+  const baseline = useRef<Record<string, string> | null>(env.status === "new" ? {} : null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const unsent = useRef<Definition[] | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const drift = useDrift(env.id, env.last_apply_at !== null);
+
+  /** Sends what is unsent, one write at a time, so an older list can never land after a newer one. */
+  const flush = useCallback(() => {
+    clearTimeout(timer.current);
+    const list = unsent.current;
+    if (!list) return queue.current;
+    unsent.current = null;
+    setPending(n => n + 1);
+    queue.current = queue.current.then(() => saveDefinitions(env.id, list)).then(
+      r => { baseline.current ??= r.code; setSaved(r); setSaveError(null); return r; },
+      err => { unsent.current ??= list; setSaveError(failure(err)); return null; },
+    ).finally(() => setPending(n => n - 1));
+    return queue.current;
+  }, [env.id]);
+  // The first save of an opened environment brings the code and the problems.
+  useEffect(() => { if (!planId && env.definitions.length) { unsent.current ??= env.definitions; void flush(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Leaving the page must not lose the last keystrokes.
+  useEffect(() => () => { void flush(); }, [flush]);
+
+  const edit = (next: Definition[]) => {
+    setDefs(next);
+    onEnv({ ...env, definitions: next });
+    unsent.current = next;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), 500);
+  };
+  const add = (type: DefType, onKey: string | null) => {
+    const t = typeOf(type)!;
+    const key = nextKey(defs, t.slug, env.service);
+    const def: Definition = { key, type, provider: account!.provider, account_id: account!.id, region: env.region, core: blank(t.fields), extras: {}, links: [], adopted_from: null };
+    const next = [...defs, def];
+    edit((onKey && connect(next, key, onKey)) || next);
+    setSelected(key);
+    setDriftOpen(false);
+  };
+  const drop = (key: string) => { edit(remove(defs, key)); if (selected === key) setSelected(null); };
+
+  const act = (fn: () => Promise<void>) => { setActing(true); setNote(null); fn().catch(err => setNote(failure(err))).finally(() => setActing(false)); };
+  const review = () => act(async () => {
+    await flush();
+    const r = await queue.current as Saved | null | undefined;
+    if (unsent.current) throw new Error("The last change is not saved yet, so there is nothing safe to plan.");
+    if (r?.problems.length) { setSelected(r.problems[0].key); setDriftOpen(false); throw new Error("Fix the marked fields first."); }
+    setPlanId((await startPlan(env.id)).id);
+  });
+  const chooseDriftFor = (key: string, choice: "keep" | "revert") => act(async () => {
+    await flush();
+    const r = await chooseDrift(env.id, key, choice);
+    void client.invalidateQueries({ queryKey: ["infra", "drift", env.id] });
+    if (r.plan) { onEnv(r.environment); setPlanId(r.plan.id); }
+    else onEnv(r.environment, true);
+  });
+  const back = () => { setPlanId(null); onEnv(env, true); };
+
+  const problems = saved?.problems ?? [];
+  const def = defs.find(d => d.key === selected);
+  const drifted = drift.data?.drift ?? [];
+  const driftCount = new Set(drifted.map(d => d.key)).size;
+
+  return (
+    <>
+      <section className={`${shared.island} ${styles.envbar}`} aria-label="Environment">
+        <span className={styles.crumb}><a href="#/infra/build">Services</a> / {env.service}</span>
+        <nav className={styles.seg} aria-label={`Environments of ${env.service}`}>
+          {siblings.map(s => <a key={s.id} href={`#/infra/build/${encodeURIComponent(s.id)}`} aria-current={s.id === env.id ? "page" : undefined}>{s.name}</a>)}
+        </nav>
+        <StatusBadge status={env.status} />
+        {driftCount > 0 && !planId && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => setDriftOpen(o => !o)}>Drift {driftCount}</button>}
+        <label className={styles.protect}>
+          <input type="checkbox" checked={env.protected} disabled={acting} onChange={e => act(async () => onEnv(await patchEnvironment(env.id, { protected: e.target.checked })))} />
+          Protected
+        </label>
+        <span className={shared.push} />
+        {env.status === "new" && !planId && (
+          <button type="button" className={`${shared.btn} ${shared.btnGhost}`} disabled={acting} onBlur={() => setRemoving(false)}
+            onClick={() => (removing ? act(async () => { await removeEnvironment(env.id); location.hash = "#/infra/build"; }) : setRemoving(true))}>
+            {removing ? "Press again to remove" : "Remove environment"}
+          </button>
+        )}
+        {!planId && env.plan_id && <button type="button" className={shared.btn} onClick={() => setPlanId(env.plan_id)}>Last plan</button>}
+        {!planId && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || (defs.length === 0 && !env.last_apply_at)} onClick={review}>Review plan</button>}
+      </section>
+      {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
+      {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
+      {drift.isError && <p className={shared.alert} data-tone="warn"><span>Drift could not be checked. {failure(drift.error)}</span></p>}
+
+      {planId
+        ? <PlanView env={{ ...env, definitions: defs }} planId={planId} onBack={back} onPlan={setPlanId} onChanged={e => { setDefs(e.definitions); onEnv(e); }} />
+        : (
+          <>
+            <div className={styles.mid}>
+              <section className={`${shared.island} ${styles.palette}`} aria-label="Add a resource">
+                {TYPES.map(t => (
+                  <button key={t.id} type="button" draggable={!!account} disabled={!account} onDragStart={e => e.dataTransfer.setData(DRAG_TYPE, t.id)} onClick={() => add(t.id, null)}>{t.label}</button>
+                ))}
+              </section>
+              <section className={`${shared.island} ${styles.cv}`} aria-label="Diagram">
+                <p className={styles.legend}><span>Drag one block onto another to connect them. Delete removes the selected one.</span></p>
+                <BuildCanvas defs={defs} selected={selected} bad={problems.map(p => p.key)} onSelect={k => { setSelected(k); if (k) setDriftOpen(false); }} onDrop={add}
+                  onConnect={(a, b) => { const next = connect(defs, a, b); if (next) edit(next); else setNote("Those two cannot be connected."); }} onDelete={drop} />
+              </section>
+              <section className={`${shared.island} ${styles.form}`} aria-label="Settings">
+                {driftOpen && drifted.length > 0 ? <DriftList drift={drifted} checkedAt={drift.data!.checked_at} busy={acting} onChoose={chooseDriftFor} />
+                  : def ? <Form key={def.key} def={def} defs={defs} before={opened.find(d => d.key === def.key)} env={env} problems={problems}
+                      onChange={d => edit(defs.map(x => (x.key === d.key ? d : x)))} onRename={to => { edit(rename(defs, def.key, to)); setSelected(to); }} onDelete={() => drop(def.key)} />
+                  : <p className={shared.hint}>{account ? "Select a block to set it up. Nothing is sent to a cloud while you edit." : "The cloud login of this environment is not available, so nothing can be added."}</p>}
+              </section>
+            </div>
+            <CodeDrawer code={saved?.code ?? null} before={baseline.current ?? {}} saving={pending > 0} />
+          </>
+        )}
+    </>
+  );
+}
+
+export default function Editor({ id, accounts, environments }: { id: string; accounts: Account[]; environments: Environment[] }) {
+  const q = useEnvironment(id);
+  const client = useQueryClient();
+  const [revision, setRevision] = useState(0);
+  const set = (e: Environment) => client.setQueryData(["infra", "environment", id], e);
+  const onEnv = (e: Environment, reload?: boolean) => {
+    set(e);
+    void client.invalidateQueries({ queryKey: ["infra", "environments"] });
+    // Definitions the server rewrote (drift kept, a finished run) must replace the ones on screen.
+    if (reload) void q.refetch().then(() => setRevision(r => r + 1));
+  };
+  if (q.isPending) return <p className={shared.hint} role="status">Loading the environment…</p>;
+  if (q.isError) return <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><a href="#/infra/build">All environments</a></p>;
+  const env = q.data;
+  return <Workspace key={revision} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} />;
+}

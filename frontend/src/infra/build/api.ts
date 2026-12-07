@@ -1,0 +1,56 @@
+import { useQuery } from "@tanstack/react-query";
+import { deleteEmpty, getJson, patchJson, postJson, putJson } from "../../api/http";
+import type { Provider } from "../api";
+
+export type DefType = "vm" | "disk" | "network" | "firewall" | "database" | "bucket" | "dns_zone" | "load_balancer" | "certificate" | "kubernetes";
+export type LinkKind = "network" | "firewall" | "target" | "record" | "attach";
+export interface Definition {
+  key: string; type: DefType; provider: Provider; account_id: string; region: string;
+  core: Record<string, unknown>; extras: Record<string, unknown>;
+  links: { to: string; kind: LinkKind }[]; adopted_from: string | null;
+}
+export type EnvStatus = "in_sync" | "drift" | "plan_waiting" | "applying" | "failed" | "new";
+export interface Environment {
+  id: string; service: string; name: string; protected: boolean; account_ids: string[]; region: string; definitions: Definition[];
+  status: EnvStatus; last_apply_at: string | null; plan_id: string | null; secrets: { id: string; key: string; name: string }[];
+}
+export type Action = "create" | "update" | "replace" | "delete" | "import" | "none";
+export interface Change { key: string; action: Action; fields: { name: string; before: unknown; after: unknown }[]; note: string | null }
+export type PlanStatus = "planning" | "ready" | "applying" | "waiting" | "applied" | "failed" | "cancelled";
+export interface Plan {
+  id: string; environment_id: string; status: PlanStatus; changes: Change[]; code: Record<string, string>;
+  apply_at: string | null; error: { code: string; message: string; key?: string } | null; created_at: string;
+}
+export interface Saved { code: Record<string, string>; problems: { key: string; field: string; message: string }[] }
+export interface Drift { key: string; field: string; definition: unknown; live: unknown }
+export interface AdoptRow { id: string; name: string; type: string; provider: Provider; include: boolean; reason: string | null; pickable: boolean }
+
+const BASE = "/api/infra";
+const enc = encodeURIComponent;
+const env = (id: string) => `${BASE}/environments/${enc(id)}`;
+const plan = (id: string) => `${BASE}/plans/${enc(id)}`;
+
+export const createEnvironment = (body: { service: string; name: string; account_id: string; region: string }) => postJson<Environment>(`${BASE}/environments`, body);
+export const patchEnvironment = (id: string, body: { protected?: boolean; name?: string }) => patchJson<Environment>(env(id), body);
+export const removeEnvironment = (id: string) => deleteEmpty(env(id));
+export const saveDefinitions = (id: string, definitions: Definition[]) => putJson<Saved>(`${env(id)}/definitions`, { definitions });
+export const startPlan = (id: string) => postJson<Plan>(`${env(id)}/plans`);
+export const getPlan = (id: string) => getJson<Plan>(plan(id));
+export const applyPlan = (id: string, confirm_name?: string) => postJson<Plan>(`${plan(id)}/apply`, confirm_name === undefined ? {} : { confirm_name });
+export const cancelPlan = (id: string) => postJson<Plan>(`${plan(id)}/cancel`);
+export const planOutput = (id: string, after: number) => getJson<{ lines: string[]; next: number }>(`${plan(id)}/output?after=${after}`);
+export const adoptPreview = (service: string, environment: string) => postJson<{ resources: AdoptRow[] }>(`${BASE}/environments/adopt`, { service, environment, preview: true });
+export const adopt = (service: string, environment: string, include: string[]) => postJson<{ environment: Environment; plan: Plan }>(`${BASE}/environments/adopt`, { service, environment, include });
+export const chooseDrift = (id: string, key: string, choice: "keep" | "revert") => postJson<{ environment: Environment; plan: Plan | null }>(`${env(id)}/drift/${enc(key)}`, { choice });
+export const reveal = (id: string) => postJson<{ value: string }>(`${BASE}/secrets/${enc(id)}/reveal`);
+
+export const busy = (s: EnvStatus) => s === "applying";
+export const useEnvironments = () => useQuery({
+  queryKey: ["infra", "environments"], queryFn: () => getJson<{ environments: Environment[] }>(`${BASE}/environments`).then(r => r.environments),
+  refetchInterval: q => (q.state.data?.some(e => busy(e.status)) ? 5_000 : 60_000),
+});
+/** Never served from an old cache: the editor starts from these definitions and saves them back. */
+export const useEnvironment = (id: string) => useQuery({ queryKey: ["infra", "environment", id], queryFn: () => getJson<Environment>(env(id)), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false });
+export const useDrift = (id: string, enabled: boolean) => useQuery({
+  queryKey: ["infra", "drift", id], queryFn: () => getJson<{ drift: Drift[]; checked_at: string | null }>(`${env(id)}/drift`), enabled, gcTime: 0, refetchInterval: 60_000,
+});

@@ -1,0 +1,147 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { failure } from "../../api/http";
+import { useNow } from "../../hooks/useNow";
+import { ago, type Overview } from "../api";
+import { Mark } from "../Landing";
+import { adopt, adoptPreview, createEnvironment, useEnvironments, type AdoptRow, type EnvStatus } from "./api";
+import shared from "../Infra.module.css";
+import styles from "./Build.module.css";
+
+const STATUS: Record<EnvStatus, [string, string]> = {
+  in_sync: ["In sync", "ok"], drift: ["Drift", "warn"], plan_waiting: ["Plan waiting", "info"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"],
+};
+export function StatusBadge({ status }: { status: EnvStatus }) {
+  const [text, tone] = STATUS[status] ?? [status, "info"];
+  return <span className={shared.badge} data-tone={tone}>{text}</span>;
+}
+const open = (id: string) => { location.hash = `#/infra/build/${encodeURIComponent(id)}`; };
+
+function Panel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    return () => back?.focus?.();
+  }, []);
+  return (
+    <aside ref={ref} className={shared.panel} role="dialog" aria-label={title} tabIndex={-1} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+      <div className={shared.panelHead}><h2>{title}</h2><button type="button" className={`${shared.btn} ${shared.btnGhost}`} onClick={onClose}>Close</button></div>
+      <div className={shared.panelBody}>{children}</div>
+    </aside>
+  );
+}
+
+function NewEnvironment({ o, services, onClose }: { o: Overview; services: string[]; onClose(): void }) {
+  const [v, setV] = useState({ service: "", name: "", account_id: o.accounts[0]?.id ?? "", region: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV(x => ({ ...x, [k]: e.target.value }));
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    createEnvironment({ ...v, service: v.service.trim(), name: v.name.trim(), region: v.region.trim() }).then(env => open(env.id), err => { setError(failure(err)); setBusy(false); });
+  };
+  return (
+    <Panel title="New environment" onClose={onClose}>
+      <form className={shared.pathForm} onSubmit={submit}>
+        <label className={styles.fl}><span>Service</span><input className={shared.field} required list="okx-services" value={v.service} onChange={set("service")} /></label>
+        <datalist id="okx-services">{services.map(s => <option key={s} value={s} />)}</datalist>
+        <label className={styles.fl}><span>Name</span><input className={shared.field} required placeholder="dev, staging, prod" value={v.name} onChange={set("name")} /></label>
+        <label className={styles.fl}><span>Account</span><select className={shared.field} required value={v.account_id} onChange={set("account_id")}>{o.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+        <label className={styles.fl}><span>Region</span><input className={shared.field} required placeholder="eu-west-1" value={v.region} onChange={set("region")} /></label>
+        <p className={shared.hint}>An environment named prod or production starts protected. Nothing is created in the cloud until you apply a plan.</p>
+        {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
+        <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || !v.account_id}>Create environment</button>
+      </form>
+    </Panel>
+  );
+}
+
+function Adopt({ service, environment, onClose }: { service: string; environment: string; onClose(): void }) {
+  const [rows, setRows] = useState<AdoptRow[] | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    adoptPreview(service, environment).then(r => { setRows(r.resources); setChosen(r.resources.filter(x => x.include).map(x => x.id)); }, err => setError(failure(err)));
+  }, [service, environment]);
+  const go = () => {
+    setBusy(true);
+    setError(null);
+    adopt(service, environment, chosen).then(r => open(r.environment.id), err => { setError(failure(err)); setBusy(false); });
+  };
+  return (
+    <Panel title={`Adopt ${service} / ${environment}`} onClose={onClose}>
+      <p>OmniKrux writes definitions for these resources and imports them. Nothing in the cloud changes: you review the import plan first.</p>
+      {!rows && !error && <p className={shared.hint} role="status"><span className={shared.spin} aria-hidden="true" /> Looking at the resources…</p>}
+      {rows && (
+        <ul className={shared.plain}>
+          {rows.map(r => (
+            <li key={r.id}>
+              <label className={styles.adoptRow}>
+                <input type="checkbox" disabled={!r.pickable || busy} checked={chosen.includes(r.id)} onChange={e => setChosen(c => (e.target.checked ? [...c, r.id] : c.filter(x => x !== r.id)))} />
+                <Mark provider={r.provider} />
+                <span><b>{r.name}</b><small>{r.type}</small>{r.reason && <small className={styles.warn}>{r.reason}</small>}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
+      {rows && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || chosen.length === 0} onClick={go}>{busy ? "Writing the definitions…" : `Adopt ${chosen.length} ${chosen.length === 1 ? "resource" : "resources"}`}</button>}
+    </Panel>
+  );
+}
+
+export default function Environments({ o }: { o: Overview }) {
+  const now = useNow(30_000);
+  const client = useQueryClient();
+  const q = useEnvironments();
+  const [creating, setCreating] = useState(false);
+  const [adopting, setAdopting] = useState<{ service: string; environment: string } | null>(null);
+  useEffect(() => { void client.invalidateQueries({ queryKey: ["infra", "environments"] }); }, [client]);
+  const managed = q.data ?? [];
+  const suggested = o.grid.services.flatMap(s => Object.keys(s.cells).filter(e => e !== "none" && !managed.some(m => m.service === s.name && m.name === e)).map(e => ({ service: s.name, environment: e, resources: s.cells[e].resources })));
+  const services = [...new Set([...managed.map(e => e.service), ...suggested.map(s => s.service)])].sort();
+
+  return (
+    <>
+      {q.isPending && <p className={shared.hint} role="status">Loading environments…</p>}
+      {q.isError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>The environments could not be loaded.</b> {failure(q.error)}</span><button type="button" className={shared.btn} onClick={() => void q.refetch()}>Try again</button></p>}
+      {q.data && (
+        <>
+          <div className={styles.listHead}>
+            <p>Create and change resources through plans. Every change is written as code and applied only after you confirm.</p>
+            <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} onClick={() => setCreating(true)}>New environment</button>
+          </div>
+          {services.length === 0 && <p className={shared.hint}>No environments yet. Make a new one, or tag resources with a service and an environment so they can be adopted.</p>}
+          {services.map(service => (
+            <section key={service} className={`${shared.island} ${shared.tile}`} aria-label={service}>
+              <h2>{service}</h2>
+              <div className={styles.cards}>
+                {managed.filter(e => e.service === service).map(e => (
+                  <a key={e.id} className={styles.card} href={`#/infra/build/${encodeURIComponent(e.id)}`}>
+                    <b>{e.name}{e.protected && <svg className={shared.lock} viewBox="0 0 24 24" role="img" aria-label="Protected"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>}</b>
+                    <StatusBadge status={e.status} />
+                    <small>{e.last_apply_at ? `Applied ${ago(e.last_apply_at, now)}` : "Never applied"}</small>
+                  </a>
+                ))}
+                {suggested.filter(s => s.service === service).map(s => (
+                  <div key={s.environment} className={`${styles.card} ${styles.suggested}`}>
+                    <b>{s.environment}</b>
+                    <small>Suggested, {s.resources} {s.resources === 1 ? "resource" : "resources"}, not managed</small>
+                    <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`Adopt ${service} ${s.environment}`} onClick={() => setAdopting(s)}>Adopt</button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </>
+      )}
+      {creating && <NewEnvironment o={o} services={services} onClose={() => setCreating(false)} />}
+      {adopting && <Adopt {...adopting} onClose={() => setAdopting(null)} />}
+    </>
+  );
+}
