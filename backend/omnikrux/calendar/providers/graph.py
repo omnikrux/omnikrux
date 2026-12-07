@@ -24,14 +24,18 @@ import aiohttp
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
     DEFAULT_COLOUR,
+    NOT_INVITED,
     SERIES_MOVE,
     SPLIT_REFUSED,
+    Answer,
     CalendarInfo,
     Event,
     EventIn,
+    Guest,
     ProviderError,
     Scope,
     as_utc,
+    guest_list,
     shifted_series,
     undo_split,
     zone_named,
@@ -135,7 +139,55 @@ def _edge(moment: datetime | date, zone: str | None = None) -> dict:
     return {"dateTime": f"{moment.isoformat()}T00:00:00", "timeZone": "UTC"}
 
 
-def parse_event(raw: dict) -> Event:
+SHOWN = {"accepted": "accepted", "tentativelyAccepted": "maybe", "declined": "declined"}
+ANSWER_CALLS = {"accepted": "accept", "maybe": "tentativelyAccept", "declined": "decline"}
+
+
+def _guest(raw: dict, me: str | None, organizer: bool = False) -> Guest:
+    who = raw["emailAddress"]
+    return Guest(
+        address=who["address"],
+        name=who.get("name") if who.get("name") != who["address"] else None,
+        answer="accepted" if organizer else SHOWN.get((raw.get("status") or {}).get("response")),
+        organizer=organizer,
+        me=who["address"].lower() == me,
+    )
+
+
+def _people(raw: dict, me: str | None) -> dict:
+    """guests, invited and my_answer of an event. Graph does not mark "me" in the list, so my
+    own row is matched on the account's address; my answer is the event's `responseStatus`."""
+    listed = [
+        a
+        for a in raw.get("attendees") or []
+        if (a.get("emailAddress") or {}).get("address") and a.get("type") != "resource"
+    ]
+    by = raw.get("organizer") or {}
+    organizer = (
+        _guest(by, me, organizer=True) if (by.get("emailAddress") or {}).get("address") else None
+    )
+    guests = guest_list(organizer, [_guest(a, me) for a in listed])
+    invited = bool(guests) and not raw.get("isOrganizer", True)
+    mine = SHOWN.get((raw.get("responseStatus") or {}).get("response"), "none")
+    if invited:
+        for guest in guests:
+            if guest.me and mine != "none":
+                guest.answer = mine
+    return {"guests": guests, "invited": invited, "my_answer": mine if invited else None}
+
+
+def _attendees(old: dict | None, wanted: list[str]) -> list[dict]:
+    """The attendee list for `wanted`: who stays keeps their entry, rooms stay."""
+    have = {
+        (a.get("emailAddress") or {}).get("address", "").lower(): a
+        for a in (old or {}).get("attendees") or []
+    }
+    kept = [a for k, a in have.items() if a.get("type") == "resource" or k in wanted]
+    new = [{"emailAddress": {"address": a}, "type": "required"} for a in wanted if a not in have]
+    return kept + new
+
+
+def parse_event(raw: dict, me: str | None = None) -> Event:
     all_day = bool(raw.get("isAllDay"))
     start, end = _moment(raw["start"]), _moment(raw["end"])
     body = raw.get("body") or {}
@@ -157,6 +209,7 @@ def parse_event(raw: dict) -> Event:
             if (raw.get("responseStatus") or {}).get("response") == "declined"
             else None
         ),
+        **_people(raw, me),
     )
 
 
@@ -220,8 +273,14 @@ def _renewed(old: dict | None, data: EventIn, start_date: str | None = None) -> 
 
 class GraphCalendar:
     def __init__(
-        self, account_id: str, accounts: HubAccounts, http: aiohttp.ClientSession, base: str
+        self,
+        account_id: str,
+        accounts: HubAccounts,
+        http: aiohttp.ClientSession,
+        base: str,
+        address: str | None = None,
     ) -> None:
+        self._me = address.lower() if address else None
         self._api = Bearer(account_id, accounts, http, "Microsoft 365")
         self._base = base.rstrip("/")
 
@@ -244,6 +303,7 @@ class GraphCalendar:
                 name=item.get("name") or item["id"],
                 colour=item.get("hexColor") or DEFAULT_COLOUR,
                 writable=bool(item.get("canEdit")),
+                invites=bool(item.get("canEdit")),
             )
             for item in await self._pages(f"{self._base}/me/calendars")
         ]
@@ -262,7 +322,7 @@ class GraphCalendar:
             if item.get("isCancelled"):
                 continue
             try:
-                out.append(parse_event(item))
+                out.append(parse_event(item, self._me))
             except (KeyError, ValueError, TypeError, AttributeError):
                 pass  # one event that can't be read must not hide the calendar
         return out
@@ -286,7 +346,7 @@ class GraphCalendar:
         raw = await self._raw(event_id)
         if not raw or raw.get("isCancelled"):
             return None
-        event = parse_event(raw)
+        event = parse_event(raw, self._me)
         if with_rule:  # one more request, only for the edit form
             master = raw
             if not raw.get("recurrence") and raw.get("seriesMasterId"):
@@ -314,13 +374,15 @@ class GraphCalendar:
             body["recurrence"] = recurrence
         if data.uid:  # Graph keeps one event for a retried create with the same id
             body["transactionId"] = data.uid
+        if data.guests:
+            body["attendees"] = _attendees(None, data.guests)
         raw = await self._api.call(
             "POST",
             f"{self._base}/me/calendars/{quote(calendar_id, safe='')}/events",
             json=body,
             headers=UTC_HEADER,
         )
-        return parse_event(raw)
+        return parse_event(raw, self._me)
 
     async def update(self, calendar_id: str, event_id: str, data: EventIn, scope: Scope) -> Event:
         body = self._body(data)
@@ -350,8 +412,34 @@ class GraphCalendar:
                 target = master_id
             elif data.repeat:  # a single event that starts to repeat
                 body["recurrence"] = _recurrence(data)
+        if data.guests is not None:
+            body["attendees"] = _attendees(await self._raw(target), data.guests)
         raw = await self._api.call("PATCH", self._event_url(target), json=body, headers=UTC_HEADER)
-        return parse_event(raw)
+        return parse_event(raw, self._me)
+
+    async def answer(self, calendar_id: str, event_id: str, answer: Answer, scope: Scope) -> Event:
+        raw = await self._raw(event_id)
+        if raw is not None and scope == "all" and raw.get("seriesMasterId"):
+            raw = await self._raw(raw["seriesMasterId"])
+        if raw is None:
+            raise ProviderError("not_found", "This event is no longer in the calendar.")
+        if parse_event(raw, self._me).my_answer is None:
+            raise ProviderError("rejected", NOT_INVITED)
+        await self._api.call(
+            "POST",
+            f"{self._event_url(raw['id'])}/{ANSWER_CALLS[answer]}",
+            json={"sendResponse": True},
+        )
+        # Microsoft applies the answer later and may drop a declined meeting, so a read now
+        # would show the old answer or nothing: what it accepted is what we sent.
+        said = {"response": "tentativelyAccepted" if answer == "maybe" else answer}
+        listed = [
+            {**a, "status": said}
+            if ((a.get("emailAddress") or {}).get("address") or "").lower() == self._me
+            else a
+            for a in raw.get("attendees") or []
+        ]
+        return parse_event({**raw, "responseStatus": said, "attendees": listed}, self._me)
 
     async def _changed_after(self, master: dict, at: date) -> bool:
         """Whether the series has a changed or deleted occurrence from `at` on: they would stay
@@ -427,7 +515,7 @@ class GraphCalendar:
             await self._cut(master, day(at), day(first), old)
         except ProviderError as exc:
             raise await undo_split(lambda: self._delete(made["id"]), exc) from None
-        return parse_event(made)
+        return parse_event(made, self._me)
 
     async def _delete(self, event_id: str) -> None:
         await self._api.call("DELETE", self._event_url(event_id))

@@ -1,5 +1,6 @@
 import { deleteEmpty, fail, getJson, postEmpty, postJson, putJson } from "../../api/http";
 import type {
+  Answer,
   ChecklistIn, ChecklistOut, WindowIn,
   ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotationIn, PersonIn, PersonOut, PtoIn, PtoOut, OncallSettings, Scope, ShiftIn, ShiftOut, StatusOut, TaskIn, TaskOut, TasksOut, Column, BoardColumn, ColumnsIn, WindowOut,
 } from "./types";
@@ -16,6 +17,9 @@ export const editEvent = (account_id: string, calendar_id: string, event_id: str
   putJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event_id, event, scope, ...(seen ? { seen } : {}), ...(etag ? { etag } : {}) });
 export const removeEvent = (account_id: string, calendar_id: string, event_id: string, scope: Scope) =>
   postEmpty(`${BASE}/events/delete`, { account_id, calendar_id, event_id, scope });
+export const answerEvent = (account_id: string, calendar_id: string, event_id: string, answer: Answer, scope: Scope) =>
+  postJson<EventOut>(`${BASE}/events/answer`, { account_id, calendar_id, event_id, answer, scope });
+export const suggestGuests = (query: string) => postJson<{ guests: { address: string; events: number }[] }>(`${BASE}/guests/suggest`, { query });
 
 /** Open tasks and done ones of the last 30 days; `done: "older"` asks for the older done ones instead. */
 export const listTasks = (due_from?: string, due_to?: string, done?: "older", offset = 0) => {

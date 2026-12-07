@@ -4,6 +4,8 @@ export type CalendarState = "ok" | "sign_in_expired" | "need_missing" | "unreach
 export interface CalendarOut {
   key: string; account_id: string; name: string; provider: Provider; address: string | null; colour: string | null;
   writable: boolean; state: CalendarState; message: string | null; updated_at: string | null;
+  /** The calendar sends invites and answers itself. */
+  invites?: boolean;
 }
 export interface EventOut {
   key: string; calendar: string; id: string; series_id: string | null; title: string;
@@ -13,11 +15,17 @@ export interface EventOut {
   location?: string | null;
   /** The series' rule, set only on the answer of `getEvent`: "custom" is a rule made elsewhere that is kept as it is. */
   repeat?: Repeat | "custom" | null; until?: string | null; count?: number | null;
+  guests?: Guest[];
+  /** Someone else organizes the event. */
+  invited?: boolean;
+  my_answer?: Answer | "none" | null;
 }
+export type Answer = "accepted" | "maybe" | "declined";
+export interface Guest { address: string; name: string | null; answer: Answer | null; organizer: boolean; me: boolean }
 export interface EventsOut { calendars: CalendarOut[]; events: EventOut[]; syncing?: boolean }
 export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
 export type Scope = "this" | "following" | "all";
-export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null; until?: string | null; count?: number | null; location?: string | null; keep_text?: boolean; zone?: string }
+export interface EventIn { title: string; start: string; end: string; all_day: boolean; description: string | null; repeat: Repeat | null; until?: string | null; count?: number | null; location?: string | null; keep_text?: boolean; zone?: string; guests?: string[] }
 
 /** A column key: todo, doing, waiting and done to begin with, then whatever the person made. */
 export type Column = string;
