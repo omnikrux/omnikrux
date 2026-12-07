@@ -233,8 +233,12 @@ async def status_of(request: Request, session, environment: Environment) -> tupl
         return "failed", plan_id
     if environment.last_apply_at is None:
         return "new", None
-    drift = await drift_items(request, session, environment)
-    return ("drift" if drift else "in_sync"), None
+    if await drift_items(request, session, environment):
+        return "drift", None
+    saved, done = (
+        {d["key"]: d for d in x or []} for x in (environment.definitions, environment.applied)
+    )
+    return ("in_sync" if saved == done else "changed"), None
 
 
 async def live_rows(request: Request, session, environment: Environment) -> dict[str, Resource]:
@@ -306,6 +310,15 @@ def problems_of(request: Request, definitions: list[dict], accounts: dict[str, s
     if len(clouds) != len(set(clouds)):
         out.append({"key": None, "field": "account_id", "message": ONE_ACCOUNT})
     return out
+
+
+async def draft_of(request: Request, session, environment: Environment) -> tuple[dict, list]:
+    """The saved definitions as code, and what stops them from being planned."""
+    problems = problems_of(request, environment.definitions, await account_providers(session))
+    try:
+        return codegen(request).render(render_input(environment, {})), problems
+    except ValueError as exc:
+        return {}, [*problems, {"key": None, "field": None, "message": str(exc)}]
 
 
 async def account_providers(session) -> dict[str, str]:
@@ -439,7 +452,8 @@ async def name_free(session, service: str, name: str) -> None:
 @router.get("/environments/{environment_id}")
 async def get_environment(environment_id: str, request: Request, session: Session) -> dict:
     environment = await environment_or_404(session, environment_id)
-    return await environment_out(request, session, environment)
+    _, problems = await draft_of(request, session, environment)
+    return await environment_out(request, session, environment) | {"problems": problems}
 
 
 @router.patch("/environments/{environment_id}")
@@ -502,12 +516,7 @@ async def put_definitions(
     definitions = [d.model_dump() for d in body.definitions]
     changed = definitions != environment.definitions
     environment.definitions = definitions
-    problems = problems_of(request, environment.definitions, await account_providers(session))
-    try:
-        code = codegen(request).render(render_input(environment, {}))
-    except ValueError as exc:
-        code = {}
-        problems.append({"key": None, "field": None, "message": str(exc)})
+    code, problems = await draft_of(request, session, environment)
     if changed:  # a ready plan no longer matches the definitions; an unchanged save keeps it
         await session.execute(
             update(Plan)

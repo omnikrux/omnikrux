@@ -9,10 +9,11 @@ export interface Definition {
   core: Record<string, unknown>; extras: Record<string, unknown>;
   links: { to: string; kind: LinkKind }[]; adopted_from: string | null;
 }
-export type EnvStatus = "in_sync" | "drift" | "plan_waiting" | "applying" | "failed" | "new";
+export type EnvStatus = "in_sync" | "drift" | "plan_waiting" | "applying" | "failed" | "new" | "changed";
 export interface Environment {
   id: string; service: string; name: string; protected: boolean; account_ids: string[]; region: string; definitions: Definition[];
   status: EnvStatus; last_apply_at: string | null; plan_id: string | null; secrets: { id: string; key: string; name: string }[];
+  problems?: Saved["problems"]; // sent when one environment is read
 }
 export type Action = "create" | "update" | "replace" | "delete" | "import" | "none";
 export interface Change { key: string; action: Action; fields: { name: string; before: unknown; after: unknown }[]; note: string | null }

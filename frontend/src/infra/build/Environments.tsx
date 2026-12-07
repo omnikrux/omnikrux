@@ -10,7 +10,7 @@ import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
 const STATUS: Record<EnvStatus, [string, string]> = {
-  in_sync: ["In sync", "ok"], drift: ["Drift", "warn"], plan_waiting: ["Plan waiting", "info"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"],
+  in_sync: ["In sync", "ok"], drift: ["Drift", "warn"], plan_waiting: ["Plan waiting", "info"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"], changed: ["Not applied", "info"],
 };
 export function StatusBadge({ status }: { status: EnvStatus }) {
   const [text, tone] = STATUS[status] ?? [status, "info"];

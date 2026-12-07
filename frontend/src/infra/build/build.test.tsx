@@ -112,6 +112,13 @@ describe("editor", () => {
     expect(await screen.findByText("Choose a size.")).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(0);
   });
+  it("marks the fields that came with the environment, before any save answers", async () => {
+    env = environment({ problems: [{ key: "orders-db", field: "core.size", message: "Choose a size." }] });
+    routes["PUT /api/infra/environments/e1/definitions"] = () => [500, { detail: { code: "x", message: "Disk full." } }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: /orders-db, / }));
+    expect(await screen.findByText("Choose a size.")).toBeTruthy();
+  });
   it("does not plan when the save failed", async () => {
     routes["PUT /api/infra/environments/e1/definitions"] = () => [500, { detail: { code: "x", message: "Disk full." } }];
     open("#/infra/build/e1");

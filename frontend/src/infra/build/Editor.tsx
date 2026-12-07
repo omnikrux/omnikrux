@@ -147,7 +147,8 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
   });
   const back = () => { setPlanId(null); onEnv(env, true); };
 
-  const problems = saved?.problems ?? [];
+  // Until the first save answers, what came with the environment holds for the list as it was opened.
+  const problems = saved?.problems ?? (defs === opened ? env.problems ?? [] : []);
   const def = defs.find(d => d.key === selected);
   const oracle = account?.provider === "oci" || defs.some(d => d.provider === "oci");
   const drifted = drift.data?.items ?? [];
