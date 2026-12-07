@@ -94,7 +94,7 @@ describe("New from YAML", () => {
     server([row("api", "exists")]);
     const { onOpen } = open();
     await review();
-    expect(((await screen.findByRole("button", { name: "Create 0 resources" })) as HTMLButtonElement).disabled).toBe(true);
+    expect(((await screen.findByRole("button", { name: "Nothing to create" })) as HTMLButtonElement).disabled).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Open the Edit YAML of Deployment api" }));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "api" }), true);
   });

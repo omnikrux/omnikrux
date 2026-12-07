@@ -30,7 +30,7 @@ let draft: string | null = null;
 const TAG = { ready: "will be created", exists: "refused", problem: "problem", created: "created", failed: "failed", notCreated: "not created" };
 const SKIPPED = { exists: "already exists", problem: "has a problem" };
 const nameOf = (row: Row) => `${row.kind} ${row.name}`.trim();
-const noun = (n: number) => (n === 1 ? "resource" : "resources");
+const createLabel = (n: number) => (n === 0 ? "Nothing to create" : `Create ${n} ${n === 1 ? "resource" : "resources"}`);
 
 export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf, from, onOpen, onClose }: {
   clusters: readonly Cluster[];
@@ -81,6 +81,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
   }, []);
 
   const chosen = clusters.find((c) => c.id === cluster);
+  const writing = rows === null;
   const ready = rows?.filter((r) => r.state === "ready") ?? [];
 
   const review = async () => {
@@ -151,7 +152,6 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
     onOpen({ clusterId: cluster, kind_key: row.kind_key!, namespace: row.namespace, name: row.name }, edit);
   };
 
-  const writing = rows === null;
   const keys = useRef({ review });
   keys.current = { review };
   useEffect(() => {
@@ -205,7 +205,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
       first={cancelRef} labelledBy={`${id}-title`} className={`${ad.dialog} ${s.dialog}`}>
       {chosen && <div className={cd.where}>
         <ProviderBadge provider={knownProvider(chosen.provider)} />
-        <span className={ad.path}>{chosen.name}{ns.trim() && <><span className={ad.sep}> / </span>{ns.trim()}</>}</span>
+        <span className={ad.path}>{chosen.name}{writing && ns.trim() && <><span className={ad.sep}> / </span>{ns.trim()}</>}</span>
         <span className={`${ad.env} ${chosen.environment === "production" ? ad.prod : ad.dev}`}>{chosen.environment}</span>
       </div>}
       <h2 id={`${id}-title`} className={cd.title}>{title}</h2>
@@ -260,14 +260,14 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
         </ul>
       </>}
 
-      <div className={ad.actions}>
+      <div className={`${ad.actions} ${s.footer}`}>
         {!writing && (outcomes === null || failedAt >= 0) && <button type="button" className={`${ad.btn} ${ad.again}`} onClick={back} disabled={creating}>Back to the YAML</button>}
         <button ref={cancelRef} type="button" className={ad.btn} onClick={outcomes ? onClose : cancel} disabled={creating}>{outcomes ? "Close" : "Cancel"}</button>
         {writing && <button ref={primary} type="button" className={`${ad.btn} ${ad.go}`} onClick={() => void review()} disabled={reviewing || !chosen || editorState !== "ready"}>
           {reviewing ? "Reviewing…" : "Review"}
         </button>}
         {!writing && !outcomes && <button ref={primary} type="button" className={`${ad.btn} ${ad.go}`} onClick={() => void create()} disabled={creating || ready.length === 0}>
-          Create {ready.length} {noun(ready.length)}
+          {createLabel(ready.length)}
         </button>}
       </div>
     </DialogShell>,
