@@ -1,14 +1,16 @@
 """The notices list behind the bell: every notify lands here, whatever its channels."""
 
-from datetime import UTC, datetime
+import time
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.hub.models import NoticeRecord
 
 KEEP = 500
 PAGE = 100
+READ_DAYS = 30
 
 
 def iso(value: datetime | None) -> str | None:
@@ -25,8 +27,14 @@ class Notices:
     async def add(
         self, app: str, title: str, when: str | None, link: str | None, level: str
     ) -> int:
+        # Notices can be removed and SQLite would hand the newest id out again, which browsers
+        # would take for one they already announced. The clock keeps ids from repeating.
+        next_id = select(
+            func.max(func.coalesce(func.max(NoticeRecord.id), 0) + 1, time.time_ns() // 1_000_000)
+        ).scalar_subquery()
         async with self._sessionmaker() as session:
             row = NoticeRecord(
+                id=next_id,
                 app=app,
                 title=title,
                 when=when,
@@ -54,7 +62,14 @@ class Notices:
         query = select(NoticeRecord).order_by(NoticeRecord.id.desc()).limit(min(limit, PAGE))
         if after is not None:
             query = query.where(NoticeRecord.id > after)
+        expired = datetime.now(UTC) - timedelta(days=READ_DAYS)
         async with self._sessionmaker() as session:
+            await session.execute(
+                delete(NoticeRecord).where(
+                    NoticeRecord.read_at.is_not(None), NoticeRecord.created_at < expired
+                )
+            )
+            await session.commit()
             rows = (await session.execute(query)).scalars().all()
         return [
             {
@@ -77,4 +92,13 @@ class Notices:
             query = query.where(NoticeRecord.id == notice_id)
         async with self._sessionmaker() as session:
             await session.execute(query.values(read_at=datetime.now(UTC)))
+            await session.commit()
+
+    async def remove(self, notice_id: int | None = None) -> None:
+        """One notice, or every read one when `notice_id` is None."""
+        which = (
+            NoticeRecord.read_at.is_not(None) if notice_id is None else NoticeRecord.id == notice_id
+        )
+        async with self._sessionmaker() as session:
+            await session.execute(delete(NoticeRecord).where(which))
             await session.commit()
