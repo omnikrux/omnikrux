@@ -7,7 +7,7 @@ import { chooseDrift, patchEnvironment, removeEnvironment, saveDefinitions, star
 import BuildCanvas, { DRAG_TYPE } from "./BuildCanvas";
 import Form from "./Form";
 import PlanView from "./PlanView";
-import { blank, changedLines, connect, nextKey, remove, rename, show, TYPES, typeOf } from "./model";
+import { blank, changedLines, connect, nextKey, ORACLE_LATER, remove, rename, show, TYPES, typeOf } from "./model";
 import { StatusBadge } from "./Environments";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
@@ -33,7 +33,7 @@ function CodeDrawer({ code, before, saving }: { code: Record<string, string> | n
   );
 }
 
-function DriftList({ drift, checkedAt, busy, onChoose }: { drift: Drift[]; checkedAt: string | null; busy: boolean; onChoose(key: string, choice: "keep" | "revert"): void }) {
+function DriftList({ drift, checkedAt, busy, oracle, onChoose }: { drift: Drift[]; checkedAt: string | null; busy: boolean; oracle: boolean; onChoose(key: string, choice: "keep" | "revert"): void }) {
   const now = useNow(30_000);
   return (
     <>
@@ -48,8 +48,9 @@ function DriftList({ drift, checkedAt, busy, onChoose }: { drift: Drift[]; check
           </table>
           <div className={styles.buttons}>
             <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "keep")}>Keep live change</button>
-            <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "revert")}>Put it back</button>
+            {!oracle && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "revert")}>Put it back</button>}
           </div>
+          {oracle && <p className={shared.hint}>{ORACLE_LATER} Until then it cannot be put back from here.</p>}
         </div>
       ))}
     </>
@@ -131,6 +132,7 @@ function Workspace({ env, account, siblings, onEnv }: { env: Environment; accoun
 
   const problems = saved?.problems ?? [];
   const def = defs.find(d => d.key === selected);
+  const oracle = account?.provider === "oci" || defs.some(d => d.provider === "oci");
   const drifted = drift.data?.items ?? [];
   const driftCount = new Set(drifted.map(d => d.key)).size;
 
@@ -154,8 +156,9 @@ function Workspace({ env, account, siblings, onEnv }: { env: Environment; accoun
             {removing ? "Press again to remove" : "Remove environment"}
           </button>
         )}
+        {!planId && oracle && <span className={shared.hint}>{ORACLE_LATER} You can design and read the code here.</span>}
         {!planId && env.plan_id && <button type="button" className={shared.btn} onClick={() => setPlanId(env.plan_id)}>Last plan</button>}
-        {!planId && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || (defs.length === 0 && !env.last_apply_at)} onClick={review}>Review plan</button>}
+        {!planId && !oracle && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || (defs.length === 0 && !env.last_apply_at)} onClick={review}>Review plan</button>}
       </section>
       {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
@@ -177,7 +180,7 @@ function Workspace({ env, account, siblings, onEnv }: { env: Environment; accoun
                   onConnect={(a, b) => { const next = connect(defs, a, b); if (next) edit(next); else setNote("Those two cannot be connected."); }} onDelete={drop} />
               </section>
               <section className={`${shared.island} ${styles.form}`} aria-label="Settings">
-                {driftOpen && drifted.length > 0 ? <DriftList drift={drifted} checkedAt={drift.data!.checked_at} busy={acting} onChoose={chooseDriftFor} />
+                {driftOpen && drifted.length > 0 ? <DriftList drift={drifted} checkedAt={drift.data!.checked_at} busy={acting} oracle={oracle} onChoose={chooseDriftFor} />
                   : def ? <Form key={def.key} def={def} defs={defs} before={opened.find(d => d.key === def.key)} env={env} problems={problems}
                       onChange={d => edit(defs.map(x => (x.key === d.key ? d : x)))} onRename={to => { edit(rename(defs, def.key, to)); setSelected(to); }} onDelete={() => drop(def.key)} />
                   : <p className={shared.hint}>{account ? "Select a block to set it up. Nothing is sent to a cloud while you edit." : "The cloud login of this environment is not available, so nothing can be added."}</p>}

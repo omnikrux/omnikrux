@@ -22,6 +22,9 @@ export const TYPES: { id: DefType; label: string; slug: string; fields: Field[] 
   { id: "kubernetes", label: "Kubernetes cluster", slug: "k8s", fields: [text("version", "Version"), rows("node_pools", "Node pools", [text("name", "Name"), text("size", "Size"), num("min", "Fewest nodes", 1), num("max", "Most nodes", 3)])] },
 ];
 export const typeOf = (id: string) => TYPES.find(t => t.id === id);
+/** Oracle writes need its private key, which stays in the hub: planned for a later step. */
+export const ORACLE_LATER = "Oracle Cloud changes come in a later step.";
+
 export const labelOf = (id: string) => typeOf(id)?.label ?? id;
 
 export const blank = (fields: Field[]) => Object.fromEntries(fields.map(f => [f.name, structuredClone(f.start)]));

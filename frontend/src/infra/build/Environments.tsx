@@ -5,6 +5,7 @@ import { useNow } from "../../hooks/useNow";
 import { ago, type Overview } from "../api";
 import { Mark } from "../Landing";
 import { adopt, adoptPreview, createEnvironment, useEnvironments, type AdoptRow, type EnvStatus } from "./api";
+import { ORACLE_LATER } from "./model";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
@@ -67,6 +68,7 @@ function Adopt({ service, environment, onClose }: { service: string; environment
   useEffect(() => {
     adoptPreview(service, environment).then(r => { setRows(r.resources); setChosen(r.resources.filter(x => x.include).map(x => x.id)); }, err => setError(failure(err)));
   }, [service, environment]);
+  const oracle = rows?.some(r => r.provider === "oci" && chosen.includes(r.id)) ?? false;
   const go = () => {
     setBusy(true);
     setError(null);
@@ -90,7 +92,8 @@ function Adopt({ service, environment, onClose }: { service: string; environment
         </ul>
       )}
       {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
-      {rows && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || chosen.length === 0} onClick={go}>{busy ? "Writing the definitions…" : `Adopt ${chosen.length} ${chosen.length === 1 ? "resource" : "resources"}`}</button>}
+      {oracle && <p className={shared.hint}>{ORACLE_LATER} Adopting needs a plan, so untick the Oracle resources to adopt the rest.</p>}
+      {rows && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || oracle || chosen.length === 0} onClick={go}>{busy ? "Writing the definitions…" : `Adopt ${chosen.length} ${chosen.length === 1 ? "resource" : "resources"}`}</button>}
     </Panel>
   );
 }

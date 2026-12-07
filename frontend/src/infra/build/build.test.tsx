@@ -119,6 +119,12 @@ describe("editor", () => {
     expect(await screen.findByText(/nothing safe to plan/)).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(0);
   });
+  it("offers no plan for Oracle and says why", async () => {
+    env = environment({ definitions: [{ ...def("orders-net", "network"), provider: "oci" }] });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/Oracle Cloud changes come in a later step/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Review plan" })).toBeNull();
+  });
   it("removes a selected block with Delete", async () => {
     open("#/infra/build/e1");
     fireEvent.keyDown(await screen.findByRole("button", { name: /orders-db, Database/ }), { key: "Delete" });
