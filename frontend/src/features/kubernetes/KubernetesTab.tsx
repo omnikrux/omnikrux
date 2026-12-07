@@ -9,6 +9,9 @@ import { failure } from "../../api/http";
 import type { Cluster, ClusterState, KindInfo, KindsResponse, OwnerRef, ResourceRow } from "../../api/types";
 import type { RowAction } from "../../features/actions/tools";
 import { FilterBar } from "../../features/chrome/FilterBar";
+import { capsOf, pageKey, pressed } from "../chrome/shortcuts";
+import { takeNewYaml, templateFor } from "../actions/newYaml";
+import type { Target } from "../navigation/navigation";
 import { KindTabs } from "../../features/chrome/KindTabs";
 import { NavigationNotice, NavigationProvider, useNavigator } from "../../features/navigation/navigation";
 import {
@@ -74,6 +77,7 @@ export interface KubernetesTabProps {
   paneActive?: boolean;
 }
 
+const NewFromYamlDialog = lazy(() => import("../actions/NewFromYamlDialog").then(m => ({ default: m.NewFromYamlDialog })));
 const TerritoryTable = lazy(() => import("../territories/TerritoryTable").then(m => ({ default: m.TerritoryTable })));
 
 export function KubernetesTab({ nav, dock, closed, onReopen, loadProblem, onDismissLoadProblem, onEditPinned, onOpenView, paneActive = true }: KubernetesTabProps) {
@@ -327,11 +331,44 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
     bridge.setScope(all.map((t) => ({ ...t, noun })));
     return () => bridge.setScope(null);
   }, [all, kind.plural_label, bridge.setScope, paneActive]);
+  /** The open New from YAML, with the text it starts from ("" is empty). */
+  const [newYaml, setNewYaml] = useState<string | null>(null);
+  const onNewYaml = useCallback(() => setNewYaml(""), []);
+  useEffect(() => { if (paneActive && takeNewYaml()) onNewYaml(); }, [paneActive, onNewYaml]);
   useEffect(() => {
     if (!paneActive) return;
-    bridge.setPaletteTarget({ selection: paletteSelection, onKind: onSelectKind, onRowAction });
+    const onKey = (e: KeyboardEvent) => {
+      if (!pressed("newYaml", e) || !pageKey(e)) return;
+      e.preventDefault();
+      onNewYaml();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [paneActive, onNewYaml]);
+  // An "already exists" row asks for that object's Edit YAML: opened once the jump has selected it.
+  const [editing, setEditing] = useState<Target | null>(null);
+  const onOpenCreated = useCallback((target: Target, edit: boolean) => {
+    setEditing(edit ? target : null);
+    nav.goTo(target);
+  }, [nav.goTo]);
+  useEffect(() => {
+    if (!editing || !paletteSelection) return;
+    const { row, cluster, kind: shownKind } = paletteSelection;
+    if (cluster.id !== editing.clusterId || shownKind.key !== editing.kind_key || row.name !== editing.name || (row.namespace || null) !== editing.namespace) return;
+    setEditing(null);
+    onRowAction("edit");
+  }, [editing, paletteSelection, onRowAction]);
+  useEffect(() => {
+    if (!paneActive) return;
+    bridge.setPaletteTarget({ selection: paletteSelection, onKind: onSelectKind, onRowAction, onNewYaml });
     return () => bridge.setPaletteTarget(null);
-  }, [bridge.setPaletteTarget, paletteSelection, onSelectKind, onRowAction, paneActive]);
+  }, [bridge.setPaletteTarget, paletteSelection, onSelectKind, onRowAction, onNewYaml, paneActive]);
+  // Why "New" is off: no cluster in view lets this kind be created. The server checks again.
+  const listed = served?.find((x) => x.key === kindKey);
+  const noNew = kindKey === "helm-releases" ? "Helm releases are read-only in OmniKrux. Use helm to change them."
+    : listed && scoped.length > 0 && !scoped.some((c) => (listed.verbs_by_cluster?.[c.id] ?? listed.verbs).includes("create"))
+      ? `${listed.plural_label} can't be created here: ${scoped.length === 1 ? "the cluster doesn't" : "these clusters don't"} allow it.`
+      : null;
   const onAllKinds = () => document.dispatchEvent(new KeyboardEvent("keydown",{key:":",bubbles:true}));
 
   let body;
@@ -368,7 +405,11 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
           onAllKinds={onAllKinds}
           onOpenKind={onOpenView && ((key, split) => onOpenView(kindView(HOME, key, view.clusters), split))}
         />
-        <FilterBar paneActive={paneActive} clusters={list} scope={view.clusters} onScope={scope => { cancelJump(); lastText.current = 0; setScopeNotice(null); tabNav.navigate(v => v.page === "kind" ? {...v, clusters: scope, fromAttention: undefined} : v, "push"); }} value={filters} onChange={onFilters} chips={chips} counts={counts} namespaces={namespaces} columns={kind.columns} pickSource={all} />
+        <FilterBar paneActive={paneActive} clusters={list} scope={view.clusters} onScope={scope => { cancelJump(); lastText.current = 0; setScopeNotice(null); tabNav.navigate(v => v.page === "kind" ? {...v, clusters: scope, fromAttention: undefined} : v, "push"); }} value={filters} onChange={onFilters} chips={chips} counts={counts} namespaces={namespaces} columns={kind.columns} pickSource={all} action={
+          <button type="button" className={`${s.btn} ${s.newButton}`} aria-disabled={noNew !== null} title={noNew ?? `New ${kind.label} from a template (${capsOf("newYaml")[0]} opens an empty one)`}
+            aria-label={noNew ? `New. ${noNew}` : undefined}
+            onClick={() => { if (!noNew) setNewYaml(templateFor(kind)); }}>New</button>
+        } />
         <NavigationNotice text={attention && landing.state === "missing" ? "This Pod is no longer available" : attention && landing.state === "error" ? "Could not verify this Pod. Try again." : attention && !landing.ready ? "Opening Pod… Waiting for live pod status" : nav.notice ?? scopeNoticeText} waiting={nav.waiting || (!!attention && landing.state === "waiting")} />
         {attention && landing.state === "error" && <button type="button" className={s.btn} onClick={landing.retry}>Try Pod again</button>}
         <div ref={landing.root} tabIndex={-1} className={s.main} data-kind-row-keys>
@@ -418,5 +459,16 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
       </button>
     </div>}
     {body}
+    {newYaml !== null && list !== undefined && list.length > 0 && <ViewBoundary label="New from YAML">
+      <NewFromYamlDialog
+        clusters={list}
+        clusterId={selectedRow?.cluster.id ?? (scoped.length === 1 ? scoped[0].id : null)}
+        namespace={effective.namespace ?? "default"}
+        namespacesOf={(id) => namespacesIn(all.filter((t) => t.cluster.id === id))}
+        template={newYaml}
+        onOpen={onOpenCreated}
+        onClose={() => setNewYaml(null)}
+      />
+    </ViewBoundary>}
   </NavigationProvider>;
 }

@@ -1,0 +1,136 @@
+/* New from YAML, in two steps: the text, then one row per object with what will happen to it. */
+.dialog.dialog {
+  width: min(720px, 100%);
+}
+
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.fields label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 220px;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.editor {
+  height: min(360px, 42vh);
+  margin-top: 12px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: var(--bg);
+}
+
+.editor:focus-within {
+  border-color: var(--focus);
+}
+
+.editor :global(.cm-editor) {
+  height: 100%;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: var(--ink-3);
+}
+
+.summary {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.summary strong {
+  color: var(--ink);
+}
+
+.rows {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The table's status shapes (dot, diamond, ring), so a row reads without colour too. */
+.row {
+  display: grid;
+  grid-template-columns: 8px 1fr auto;
+  align-items: baseline;
+  column-gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+
+.row p {
+  grid-column: 2 / -1;
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+.name small {
+  margin-left: 8px;
+  color: var(--ink-3);
+}
+
+.tag {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.shape {
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.row[data-state="ready"] .shape,
+.row[data-state="created"] .shape {
+  background: var(--ok);
+}
+
+.row[data-state="exists"],
+.row[data-state="failed"] {
+  border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+  background: color-mix(in srgb, var(--bad) 8%, transparent);
+}
+
+.row[data-state="exists"] .shape,
+.row[data-state="failed"] .shape {
+  border-radius: 2px;
+  background: var(--bad);
+  transform: rotate(45deg);
+}
+
+.row[data-state="problem"] {
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+}
+
+.row[data-state="problem"] .shape {
+  border: 2px solid var(--warn);
+}
+
+.row[data-state="notCreated"] .shape {
+  border: 2px solid var(--ink-3);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--focus);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

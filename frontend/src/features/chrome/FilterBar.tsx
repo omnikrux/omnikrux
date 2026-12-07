@@ -3,7 +3,7 @@ import { chipLabel, filterUiFor, type ColumnFilter } from "../territories/column
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import { ColumnFilterMenu } from "../territories/ColumnFilterMenu";
 import type { Territory } from "../territories/model";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { ChipDef, FilterCounts, Filters } from "../territories/model";
 import { capsOf, pageKey, pressed } from "./shortcuts";
 import k from "./key.module.css";
@@ -186,7 +186,7 @@ export function FilterBar({
   onChange,
   chips,
   counts,
-  namespaces, columns = [], pickSource = [], clusters, scope = null, onScope, paneActive = true,
+  namespaces, columns = [], pickSource = [], clusters, scope = null, onScope, paneActive = true, action,
 }: {
   value: Filters;
   onChange: (f: Filters) => void;
@@ -201,6 +201,8 @@ export function FilterBar({
   scope?: string[] | null;
   onScope?: (scope: string[] | null) => void;
   paneActive?: boolean;
+  /** What the list offers beside its filters. */
+  action?: ReactNode;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<"add" | { column: string } | null>(null);
@@ -319,6 +321,7 @@ export function FilterBar({
           onKeyDown={onInputKey}
         />
       </label>
+      {action}
     </div>
   );
 }

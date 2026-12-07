@@ -1,0 +1,116 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import userEvent from "@testing-library/user-event";
+import type { Cluster } from "../../api/types";
+import { FILE_CLUSTER_METADATA } from "../../test/clusters";
+import { countDocuments } from "./newYaml";
+import { NewFromYamlDialog } from "./NewFromYamlDialog";
+
+vi.mock("./lazyCodeMirror", () => ({
+  loadCodeMirror: () => Promise.resolve({
+    editor: (parent: HTMLElement, doc: string, onChange: (text: string) => void, label: string) => {
+      const area = document.createElement("textarea");
+      area.value = doc;
+      area.setAttribute("aria-label", label);
+      area.addEventListener("input", () => onChange(area.value));
+      parent.append(area);
+      return { focus: () => area.focus(), destroy: () => area.remove() };
+    },
+  }),
+}));
+
+const CLUSTER = { ...FILE_CLUSTER_METADATA, id: "a", name: "prod-eu", provider: "aws", environment: "production" } as unknown as Cluster;
+const row = (name: string, state = "ready", extra: object = {}) => ({
+  kind: "Deployment", name, namespace: "shop", kind_key: "deployments.apps", state, message: null, plan_id: state === "ready" ? `plan-${name}` : null, ...extra,
+});
+
+function server(rows: object[], failing: string[] = []) {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (url === "/api/actions/create-review") return new Response(JSON.stringify({ rows }));
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    if (failing.some((name) => url.includes(`plan-${name}/`))) return new Response(JSON.stringify({ detail: "The cluster said no." }), { status: 422 });
+    return new Response(JSON.stringify({ message: "Created." }));
+  }));
+  return calls;
+}
+
+function open(template = "kind: Deployment\n") {
+  const onOpen = vi.fn();
+  const onClose = vi.fn();
+  const view = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <NewFromYamlDialog clusters={[CLUSTER]} clusterId="a" namespace="shop" namespacesOf={() => []} template={template} onOpen={onOpen} onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  return { onOpen, onClose, view };
+}
+
+const editor = () => screen.findByRole("textbox", { name: "YAML to create" });
+const review = async () => {
+  await editor();
+  await userEvent.click(screen.getByRole("button", { name: "Review" }));
+};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("New from YAML", () => {
+  it("counts documents that hold more than comments", () => {
+    expect(countDocuments("# note\n")).toBe(0);
+    expect(countDocuments("a: 1\n---\n# only a comment\n--- # next\nb: 2\n")).toBe(2);
+  });
+
+  it("creates the ready rows in order and skips the others, naming them", async () => {
+    const calls = server([row("web"), row("api", "exists", { message: "already there" }), row("worker")]);
+    const { onOpen } = open();
+    await review();
+    expect(await screen.findByText(/Skipped: Deployment api \(already exists\)/)).toBeTruthy();
+    expect(calls.filter((c) => c.includes("/apply"))).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Create 2 resources" }));
+    await screen.findByRole("heading", { name: "Created" });
+    expect(calls.filter((c) => c.includes("/apply"))).toEqual(["POST /api/actions/plan-web/apply", "POST /api/actions/plan-worker/apply"]);
+    await userEvent.click(screen.getByRole("button", { name: "Open Deployment web" }));
+    expect(onOpen).toHaveBeenCalledWith({ clusterId: "a", kind_key: "deployments.apps", namespace: "shop", name: "web" }, false);
+  });
+
+  it("stops at the first failure, says so and closes the unused reviews", async () => {
+    const calls = server([row("one"), row("two"), row("three")], ["two"]);
+    open();
+    await review();
+    await userEvent.click(await screen.findByRole("button", { name: "Create 3 resources" }));
+    expect(await screen.findByText(/Creating stopped at Deployment two\. Nothing is rolled back/)).toBeTruthy();
+    expect(screen.getByText("The cluster said no.")).toBeTruthy();
+    expect(screen.getByText("not created")).toBeTruthy();
+    expect(calls).not.toContain("POST /api/actions/plan-three/apply");
+    await waitFor(() => expect(calls).toContain("DELETE /api/actions/plan-three"));
+  });
+
+  it("offers the Edit YAML of an object that exists and creates nothing", async () => {
+    server([row("api", "exists")]);
+    const { onOpen } = open();
+    await review();
+    expect(((await screen.findByRole("button", { name: "Create 0 resources" })) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Open the Edit YAML of Deployment api" }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "api" }), true);
+  });
+
+  it("keeps typed text through Esc and a reopen, until Cancel", async () => {
+    server([]);
+    const first = open();
+    fireEvent.input(await editor(), { target: { value: "kind: Service\n" } });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
+    expect(first.onClose).not.toHaveBeenCalled();
+    first.view.unmount();
+    open("other");
+    expect(((await editor()) as HTMLTextAreaElement).value).toBe("kind: Service\n");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    cleanup();
+    open("other");
+    expect(((await editor()) as HTMLTextAreaElement).value).toBe("other");
+  });
+});

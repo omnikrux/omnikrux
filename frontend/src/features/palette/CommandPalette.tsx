@@ -97,6 +97,7 @@ export function CommandPalette({
   onRowAction,
   onAudit, onSettings, onNewTab, onCloseTab,
   onForwards,
+  onNewYaml,
   onClose,
   onFocusLost,
 }: {
@@ -113,6 +114,7 @@ export function CommandPalette({
   onAudit: () => void;
   onSettings?: () => void; onNewTab?: () => void; onCloseTab?: () => void;
   onForwards?: () => void;
+  onNewYaml?: () => void;
   onClose: () => void;
   /**
    * On close, when the element that had focus has gone (a kind jump replaced the rows) or nothing
@@ -140,8 +142,8 @@ export function CommandPalette({
         workloadLogs: true,
       }),
     };
-    return buildCommands({ pinned, kinds: kinds ?? NO_KINDS, onKind, selected, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards });
-  }, [pinned, kinds, selection, canChange, onKind, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards]);
+    return buildCommands({ pinned, kinds: kinds ?? NO_KINDS, onKind, selected, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml });
+  }, [pinned, kinds, selection, canChange, onKind, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml]);
 
   const split = splitQuery(query);
   const kindsOnly = mode === "kinds" || split.kindsOnly;

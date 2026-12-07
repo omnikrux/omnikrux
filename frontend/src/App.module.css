@@ -37,6 +37,21 @@
   border-color: var(--ink-3);
 }
 
+/* The resource list's "New". */
+.newButton,
+.newButton:hover {
+  border-color: var(--focus);
+  background: var(--okx-accent);
+  color: var(--okx-text-on-accent);
+}
+
+.newButton[aria-disabled="true"] {
+  border-color: var(--rule);
+  background: var(--surf-2);
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
 .discoveryNotice {
   padding: 7px 16px;
   border-bottom: 1px solid var(--rule);

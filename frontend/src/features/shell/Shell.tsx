@@ -5,6 +5,7 @@ import { useClusters } from "../../api/useClusters";
 import { failure } from "../../api/http";
 import { useKinds } from "../../api/useKinds";
 import { ActionsProvider } from "../actions/ActionsProvider";
+import { askNewYaml } from "../actions/newYaml";
 import { ViewBoundary } from "./lazyView";
 import { focusTableRow } from "../chrome/pageKeys";
 import { useKeyboardZone } from "../chrome/useKeyboardZone";
@@ -392,6 +393,7 @@ export function Shell() {
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}
+        onNewYaml={kube ? activeTarget?.onNewYaml ?? (() => { askNewYaml(); onKind("pods"); }) : undefined}
         onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} />}
     </ActionsProvider>
   );
