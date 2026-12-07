@@ -19,6 +19,10 @@ _PROVIDER_REASONS = {
     "SubscriptionNotFound": "the subscription wasn't found",
     "ResourceNotFound": "the resource wasn't found",
     "SERVICE_DISABLED": "the API isn't enabled",
+    # AWS JSON services (CloudTrail, IAM) refuse with 400 and one of these codes.
+    "AccessDenied": "the login doesn't have permission",
+    "AccessDeniedException": "the login doesn't have permission",
+    "UnauthorizedOperation": "the login doesn't have permission",
 }
 _STATUS_REASONS = {
     401: "the login wasn't accepted",

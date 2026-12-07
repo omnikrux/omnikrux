@@ -163,3 +163,150 @@ def firewall_section(rows: list[list[str]]) -> list[dict]:
         if rows
         else []
     )
+
+
+# ---------------------------------------------------------------- debug (L2)
+#
+# A cloud's debug reader is a module `providers/<cloud>_debug.py` with five coroutines, all
+# read-only and free (describe, list, audit history, IAM reads; never metrics or analyzers):
+#
+#     async def endpoint(ctx, found: Stored) -> list[net.End]   # VM, database or load balancer
+#     async def history(ctx, found: Stored, cursor: str | None) -> History
+#     async def health(ctx, found: Stored) -> Health
+#     async def access(ctx, found: Stored) -> Access            # who can act on it (identity)
+#     async def canvas(ctx, network: Stored) -> Canvas          # one VPC, VNet, network or VCN
+#
+# A missing permission raises CloudError(status=403, code="no_permission") whose message names
+# the exact grant ("Grant cloudtrail:LookupEvents to this AWS login."). A type a function does
+# not cover raises `Unsupported` with plain words.
+
+
+class Unsupported(Exception):
+    """This check does not apply to this kind of resource; the message says so."""
+
+
+@dataclass
+class Event:
+    at: datetime
+    who: str | None  # user, role or service
+    action: str  # plain words: "Stop instances"
+    source_ip: str | None
+    raw: dict  # the cloud's own event, `scrub`bed
+    failed: bool = False
+
+
+@dataclass
+class History:
+    events: list[Event]  # newest first
+    next: str | None  # cursor for the next page
+    window: str  # how far back the cloud keeps it: "90 days"
+
+
+@dataclass
+class Check:
+    name: str  # "System status check"
+    status: str  # ok, bad, wait, unknown
+    text: str  # "Passed", "Impaired since 10:02"
+
+
+@dataclass
+class Health:
+    state: str | None  # lower case, as the cloud says it now
+    checks: list[Check] = field(default_factory=list)
+
+
+@dataclass
+class Grant:
+    who: str  # "Role deploy", "User alice@example.com", "Group ops"
+    can: str  # "can delete and change it"
+    via: str  # "bucket policy", "policy deploy-s3 attached to the role"
+    native_id: str | None = None  # the role, policy or assignment, for a link
+    unsure: str | None = None  # why OmniKrux is not sure ("a condition applies: aws:SourceIp")
+    deny: bool = False  # a statement that takes the right away
+
+
+@dataclass
+class Access:
+    grants: list[Grant]
+    notes: list[str] = field(default_factory=list)  # what was not read ("inline policies")
+
+
+@dataclass
+class Block:
+    id: str  # native id; matches the local copy where the resource is listed there
+    name: str
+    kind: str  # network, subnet, vm, database, lb, gateway, peer, other
+    parent: str | None = None  # the block it sits in
+
+
+@dataclass
+class Line:
+    a: str
+    b: str
+    kind: str  # rule, route, peering, target, dns
+    label: str = ""
+
+
+@dataclass
+class Canvas:
+    blocks: list[Block]
+    lines: list[Line]
+    notes: list[str] = field(default_factory=list)  # what is not drawn, in plain words
+
+
+_SECRET_WORDS = (
+    "secret",
+    "password",
+    "token",
+    "credential",
+    "privatekey",
+    "accesskey",
+    "sessionkey",
+)
+
+
+def scrub(raw: Any) -> Any:
+    """An audit event as shown: every value under a key that sounds secret is dropped."""
+    if isinstance(raw, dict):
+        return {
+            k: scrub(v)
+            for k, v in raw.items()
+            if not any(w in str(k).lower().replace("_", "") for w in _SECRET_WORDS)
+        }
+    if isinstance(raw, list):
+        return [scrub(v) for v in raw]
+    return raw
+
+
+def plain_action(name: str) -> str:
+    """ "StopInstances" -> "Stop instances"; "v1.compute.instances.setLabels" -> "Set labels
+    (instances)"; words stay words."""
+    if not name or " " in name:
+        return name or "Unknown action"
+    parts = name.split(".")
+    words = "".join(f" {c.lower()}" if c.isupper() else c for c in parts[-1]).strip()
+    words = words[:1].upper() + words[1:]
+    return f"{words} ({parts[-2]})" if len(parts) > 2 else words
+
+
+def can_text(verbs: set[str]) -> str:
+    """Neutral verbs (all, delete, change, read, use) as one phrase: "can delete and change it"."""
+    if "all" in verbs:
+        return "can do anything with it"
+    shown = [w for w in ("delete", "change", "use", "read") if w in verbs]
+    return f"can {' and '.join(shown)} it" if shown else "has some rights on it"
+
+
+def verb_of(action: str) -> str:
+    """One cloud action name ("s3:DeleteBucket", "Microsoft.Compute/virtualMachines/delete",
+    "*") as a neutral verb."""
+    tail = action.replace("/", ":").rsplit(":", 1)[-1].lower()
+    if tail == "*" or action == "*":
+        return "all"
+    if tail.startswith(("delete", "terminate", "remove", "destroy")):
+        return "delete"
+    if tail.startswith(("get", "list", "describe", "read", "head", "lookup", "search", "view")):
+        return "read"
+    if tail.startswith(("action", "start", "stop", "reboot", "restart", "connect", "invoke")):
+        return "use"
+    return "change"
