@@ -17,16 +17,20 @@ from icalendar import vRecur
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
     DEFAULT_COLOUR,
+    NOT_INVITED,
     SERIES_MOVE,
     SPLIT_REFUSED,
+    Answer,
     CalendarInfo,
     Event,
     EventIn,
+    Guest,
     ProviderError,
     Scope,
     as_utc,
     count_before,
     cut_rule,
+    guest_list,
     rule_fields,
     rule_for,
     shifted_series,
@@ -69,6 +73,45 @@ def _after(lines: list[str], at: datetime | date) -> list[str]:
 PLAIN = ("reminders", "colorId", "visibility", "transparency")
 
 
+ANSWERS = {"accepted": "accepted", "maybe": "tentative", "declined": "declined"}
+SHOWN = {theirs: ours for ours, theirs in ANSWERS.items()}
+SEND = {"sendUpdates": "all"}  # Google writes the invites, updates and cancellations itself
+
+
+def _guest(raw: dict, organizer: bool = False) -> Guest:
+    return Guest(
+        address=raw["email"],
+        name=raw.get("displayName"),
+        answer=SHOWN.get(raw.get("responseStatus")),
+        organizer=organizer,
+        me=bool(raw.get("self")),
+    )
+
+
+def _people(raw: dict) -> dict:
+    """guests, invited and my_answer of an event."""
+    listed = [a for a in raw.get("attendees") or [] if a.get("email") and not a.get("resource")]
+    by = raw.get("organizer") or {}
+    organizer = _guest(by, organizer=True) if by.get("email") else None
+    if organizer:
+        organizer.answer = "accepted"
+    guests = guest_list(organizer, [_guest(a) for a in listed])
+    invited = bool(guests) and not by.get("self")
+    mine = next((a for a in listed if a.get("self")), None)
+    return {
+        "guests": guests,
+        "invited": invited,
+        "my_answer": SHOWN.get(mine.get("responseStatus"), "none") if invited and mine else None,
+    }
+
+
+def _attendees(old: dict | None, wanted: list[str]) -> list[dict]:
+    """The attendee list for `wanted`: who stays keeps their answer, rooms stay."""
+    have = {a.get("email", "").lower(): a for a in (old or {}).get("attendees") or []}
+    kept = [a for k, a in have.items() if a.get("resource") or a.get("organizer") or k in wanted]
+    return kept + [{"email": a} for a in wanted if a not in have]
+
+
 def _stamp(moment: datetime) -> str:
     return as_utc(moment).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -109,6 +152,7 @@ def parse_event(raw: dict) -> Event:
         location=raw.get("location") or None,
         etag=raw.get("etag"),
         status=_status(raw),
+        **_people(raw),
     )
 
 
@@ -155,6 +199,7 @@ class GoogleCalendar:
                 name=item.get("summaryOverride") or item.get("summary") or item["id"],
                 colour=item.get("backgroundColor") or DEFAULT_COLOUR,
                 writable=item.get("accessRole") in ("owner", "writer"),
+                invites=item.get("accessRole") in ("owner", "writer"),
             )
             for item in items
         ]
@@ -217,8 +262,12 @@ class GoogleCalendar:
             body["recurrence"] = _lines(None, rule_for(None, data, zone_named(data.zone)))
         if data.uid:  # a retry of a create that may have reached Google finds the same event
             body["id"] = data.uid
+        if data.guests:
+            body["attendees"] = _attendees(None, data.guests)
         try:
-            raw = await self._api.call("POST", self._events_url(calendar_id), json=body)
+            raw = await self._api.call(
+                "POST", self._events_url(calendar_id), params=SEND, json=body
+            )
         except ProviderError as exc:
             if exc.code != "conflict" or not data.uid:
                 raise
@@ -258,8 +307,32 @@ class GoogleCalendar:
                 target = master_id
             elif data.repeat:  # a single event that starts to repeat
                 body["recurrence"] = _lines(None, rule_for(None, data, zone_named(data.zone)))
+        if data.guests is not None:
+            body["attendees"] = _attendees(await self._raw(calendar_id, target), data.guests)
         return parse_event(
-            await self._api.call("PATCH", self._events_url(calendar_id, target), json=body)
+            await self._api.call(
+                "PATCH", self._events_url(calendar_id, target), params=SEND, json=body
+            )
+        )
+
+    async def answer(self, calendar_id: str, event_id: str, answer: Answer, scope: Scope) -> Event:
+        raw = await self._raw(calendar_id, event_id)
+        if raw is not None and scope == "all" and raw.get("recurringEventId"):
+            raw = await self._raw(calendar_id, raw["recurringEventId"])
+        if raw is None:
+            raise ProviderError("not_found", "This event is no longer in the calendar.")
+        attendees = [dict(a) for a in raw.get("attendees") or []]
+        mine = next((a for a in attendees if a.get("self")), None)
+        if mine is None:
+            raise ProviderError("rejected", NOT_INVITED)
+        mine["responseStatus"] = ANSWERS[answer]
+        return parse_event(
+            await self._api.call(
+                "PATCH",
+                self._events_url(calendar_id, raw["id"]),
+                params=SEND,
+                json={"attendees": attendees},
+            )
         )
 
     async def _split(
@@ -330,7 +403,7 @@ class GoogleCalendar:
         return False
 
     async def _delete(self, calendar_id: str, event_id: str) -> None:
-        await self._api.call("DELETE", self._events_url(calendar_id, event_id))
+        await self._api.call("DELETE", self._events_url(calendar_id, event_id), params=SEND)
 
     async def _cut(self, calendar_id: str, master: dict, at: datetime | date) -> None:
         """End the series just before `at`; one with nothing before it goes whole."""
@@ -344,6 +417,7 @@ class GoogleCalendar:
         await self._api.call(
             "PATCH",
             self._events_url(calendar_id, master["id"]),
+            params=SEND,
             json={"recurrence": _lines(master, rule)},
         )
 

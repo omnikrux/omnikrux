@@ -10,18 +10,21 @@ import logging
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 
 import aiohttp
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.audit import begin_change, finish_change
 from omnikrux.calendar.providers import (
     DEFAULT_COLOUR,
+    NO_INVITES,
+    NOT_ORGANIZER,
     PROVIDER_SECONDS,
+    Answer,
     CalendarInfo,
     Endpoints,
     Event,
@@ -91,6 +94,9 @@ def event_out(account_id: str, calendar_id: str, event: Event) -> dict:
         "repeat": event.repeat,
         "until": event.until.isoformat() if event.until else None,
         "count": event.count,
+        "guests": [asdict(guest) for guest in event.guests],
+        "invited": event.invited,
+        "my_answer": event.my_answer,
     }
 
 
@@ -168,10 +174,28 @@ class EventsService:
         raise ProviderError("not_found", "This account is no longer connected to OmniKrux.")
 
     async def calendar_name(self, provider: Provider, account_id: str, calendar_id: str) -> str:
+        return (await self.calendar(provider, account_id, calendar_id)).name
+
+    async def calendar(self, provider: Provider, account_id: str, calendar_id: str) -> CalendarInfo:
         for info in self._known.get(account_id) or await provider.calendars():
             if info.id == calendar_id:
-                return info.name
+                return info
         raise ProviderError("not_found", "This calendar is no longer available.")
+
+    def guests_seen(self, query: str) -> list[dict]:
+        """Addresses on the events kept now that match, the most frequent first. A series counts
+        once. Only what the person's own calendars hold: there is no address book."""
+        query = query.strip().lower()
+        seen: dict[str, set[str]] = {}
+        for chunk in self._chunks.values():
+            for event in chunk.events:
+                for guest in event.get("guests") or []:
+                    address = guest["address"].lower()
+                    name = (guest["name"] or "").lower()
+                    if not guest["me"] and (query in address or query in name):
+                        seen.setdefault(address, set()).add(event["series_id"] or event["key"])
+        found = sorted(seen.items(), key=lambda item: (-len(item[1]), item[0]))[:6]
+        return [{"address": address, "events": len(events)} for address, events in found]
 
     def forget(self, account_id: str) -> int:
         gone = [key for key in self._chunks if key[0] == account_id]
@@ -239,6 +263,7 @@ class EventsService:
             "address": account.get("address"),
             "colour": info.colour,
             "writable": info.writable and state == "ok",
+            "invites": info.invites and info.writable and state == "ok",
             "state": state,
             "message": message,
             "updated_at": stamp(at) if at else None,
@@ -474,6 +499,14 @@ class DeleteIn(BaseModel):
     scope: Scope = "this"
 
 
+class AnswerIn(DeleteIn):
+    answer: Answer
+
+
+class SuggestIn(BaseModel):  # a POST: a half-typed address stays out of access logs
+    query: str = Field(min_length=2, max_length=254)
+
+
 def refused(exc: ProviderError):
     return fail(STATUS.get(exc.code, 502), exc.code, exc.message)
 
@@ -509,16 +542,20 @@ async def one_event(account_id: str, calendar_id: str, event_id: str, request: R
     return event_out(account_id, calendar_id, event)
 
 
-async def _change(request: Request, account_id: str, calendar_id: str, action, details, work):
+async def _change(
+    request: Request, account_id: str, calendar_id: str, action, details, work, invites=False
+):
     """Look up the account and calendar, write the audit record, make the change, finish it."""
     service: EventsService = request.app.state.events
     try:
         account = await service.account_named(account_id)
         provider = service.provider(account)
-        name = await service.calendar_name(provider, account_id, calendar_id)
+        info = await service.calendar(provider, account_id, calendar_id)
+        if invites and not info.invites:
+            raise ProviderError("rejected", NO_INVITES)
     except ProviderError as exc:
         raise refused(exc) from None
-    record = await begin_change(request, action, "event", name, details)
+    record = await begin_change(request, action, "event", info.name, details)
     try:
         result = await work(provider)
     except ProviderError as exc:
@@ -568,8 +605,11 @@ async def create_event(body: CreateIn, request: Request, session: Session) -> di
         body.account_id,
         body.calendar_id,
         "calendar_event_add",
-        {"account": body.account_id, "repeat": body.event.repeat},
+        # how many guests, never who
+        {"account": body.account_id, "repeat": body.event.repeat}
+        | ({"guests": len(data.guests)} if data.guests else {}),
         lambda p: _created(service, p, body, data),
+        invites=bool(data.guests),
     )
     out = event_out(body.account_id, body.calendar_id, event)
     whole = body.event.repeat is not None
@@ -585,8 +625,14 @@ async def _checked_update(provider: Provider, body: EditIn) -> Event:
     """A drag sends what it saw, a panel the etag it loaded: if the event is no longer like
     that, nothing is written. shortcut: checked just before the write, not by the provider in
     the same request; the gap left is one request long, upgrade if users report lost edits."""
+    if body.scope == "following" and body.event.guests:  # guests are never copied into a split
+        raise ProviderError(
+            "rejected", "Guests can be set for this event or the whole series, not from here on."
+        )
+    now = await provider.get_event(body.calendar_id, body.event_id)
+    if now is not None and now.invited:
+        raise ProviderError("rejected", NOT_ORGANIZER)
     if body.seen is not None or body.etag is not None:
-        now = await provider.get_event(body.calendar_id, body.event_id)
         if now is None:
             raise ProviderError("not_found", "This event is no longer in the calendar.")
         if body.seen is not None and (stamp(now.start), stamp(now.end)) != (
@@ -606,8 +652,10 @@ async def edit_event(body: EditIn, request: Request) -> dict:
         body.account_id,
         body.calendar_id,
         "calendar_event_change",
-        {"account": body.account_id, "scope": body.scope},
+        {"account": body.account_id, "scope": body.scope}
+        | ({} if body.event.guests is None else {"guests": len(body.event.guests)}),
         lambda p: _checked_update(p, body),
+        invites=body.event.guests is not None,
     )
     out = event_out(body.account_id, body.calendar_id, event)
     request.app.state.events.changed(
@@ -618,6 +666,33 @@ async def edit_event(body: EditIn, request: Request) -> dict:
         whole=body.scope != "this" or body.event.repeat is not None or event.series_id is not None,
     )
     return out
+
+
+@router.post("/events/answer")
+async def answer_event(body: AnswerIn, request: Request) -> dict:
+    event = await _change(
+        request,
+        body.account_id,
+        body.calendar_id,
+        "calendar_event_change",
+        {"account": body.account_id, "scope": body.scope, "answer": body.answer},
+        lambda p: p.answer(body.calendar_id, body.event_id, body.answer, body.scope),
+        invites=True,
+    )
+    out = event_out(body.account_id, body.calendar_id, event)
+    request.app.state.events.changed(
+        body.account_id,
+        body.calendar_id,
+        gone=f"{body.account_id}/{body.calendar_id}/{body.event_id}",
+        event=out,
+        whole=body.scope != "this" or event.series_id is not None,
+    )
+    return out
+
+
+@router.post("/guests/suggest")
+async def suggest_guests(body: SuggestIn, request: Request) -> dict:
+    return {"guests": request.app.state.events.guests_seen(body.query)}
 
 
 @router.post("/events/delete", status_code=204)

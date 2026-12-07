@@ -99,6 +99,15 @@ class FakeGraph:
             fake.events[made["id"]] = made
             return made
 
+        @api.post("/me/events/{eid}/{verb}")
+        async def answer(eid: str, verb: str, request: Request):
+            body = await request.json()
+            if (refused := await enter(request, body)) is not None:
+                return refused
+            word = {"accept": "accepted", "tentativelyAccept": "tentativelyAccepted"}
+            fake.events[eid]["responseStatus"] = {"response": word.get(verb, "declined")}
+            return Response(status_code=202)
+
         @api.patch("/me/events/{eid}")
         async def patch(eid: str, request: Request):
             body = await request.json()
