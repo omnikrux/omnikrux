@@ -78,6 +78,13 @@ class CloudEndpoints:
     gcp_compute: str = "https://compute.googleapis.com"
     gcp_sql: str = "https://sqladmin.googleapis.com"
     gcp_storage: str = "https://storage.googleapis.com"
+    # Cloud debug (L2): audit history and identity reads, all free.
+    aws_cloudtrail: str = "https://cloudtrail.{region}.amazonaws.com"
+    aws_iam: str = "https://iam.amazonaws.com"
+    gcp_logging: str = "https://logging.googleapis.com"
+    gcp_iam: str = "https://iam.googleapis.com"
+    oci_logging: str = "https://logging.{region}.oci.oraclecloud.com"
+    oci_audit: str = "https://audit.{region}.oraclecloud.com"
     gcp_dns: str = "https://dns.googleapis.com"
     gcp_certificates: str = "https://certificatemanager.googleapis.com"
     oci_query: str = "https://query.{region}.oci.oraclecloud.com"

@@ -1,5 +1,5 @@
 """Cloud's own tables: a local copy of what the clouds listed, read by search and the landing.
-Kept identical to `migrations/versions/i0001_baseline.py`; a later change is a new migration."""
+Kept identical to the migrations in `migrations/versions/`; a later change is a new migration."""
 
 from datetime import UTC, datetime
 
@@ -99,3 +99,13 @@ class Group(Base):
     status: Mapped[str] = mapped_column(String, default="suggested")
     resources: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Read(Base):
+    """The last answer of one live debug read, shown with its age when the cloud fails.
+    Key: "<what>:<resource id>[:<more>]"."""
+
+    __tablename__ = "infra_reads"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    body: Mapped[dict] = mapped_column(JSON)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime)

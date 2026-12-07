@@ -13,7 +13,7 @@ const val = (v: string) => (/[\s"'\\]/.test(v) ? `"${v.replace(/["\\]/g, "\\$&")
 const envLabel = (e: string) => (e === "none" ? "no env tag" : e);
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-export function Grid({ o, syncing, onSearch }: { o: Overview; syncing: boolean; onSearch(q: string): void }) {
+export function Grid({ o, syncing, onSearch, onCanvas }: { o: Overview; syncing: boolean; onSearch(q: string): void; onCanvas(service: string, env: string): void }) {
   const { environments, protected: locked, services } = o.grid;
   const empty = services.length === 0 && o.not_grouped.resources === 0;
   return (
@@ -31,7 +31,8 @@ export function Grid({ o, syncing, onSearch }: { o: Overview; syncing: boolean; 
                   const c = s.cells[e];
                   if (!c) return <div key={e} className={`${styles.envc} ${styles.no}`} aria-hidden="true" />;
                   return (
-                    <button key={e} type="button" className={styles.envc} onClick={() => onSearch(`service:${val(s.name)} env:${val(e)}`)}
+                    <div key={e} className={styles.envw}>
+                    <button type="button" className={styles.envc} onClick={() => onSearch(`service:${val(s.name)} env:${val(e)}`)}
                       aria-label={`${s.name}, ${envLabel(e)}${locked.includes(e) ? ", protected" : ""}: ${plural(c.resources, "resource")}${c.current ? "" : ", not current"}`}>
                       <span className={styles.a}>
                         <i className={styles.dot} data-tone={c.current ? "ok" : "warn"} />
@@ -40,6 +41,8 @@ export function Grid({ o, syncing, onSearch }: { o: Overview; syncing: boolean; 
                       </span>
                       <small>{plural(c.resources, "resource")}{c.current ? "" : ", not current"}</small>
                     </button>
+                      <button type="button" className={styles.cvOpen} aria-label={`Canvas for ${s.name}, ${envLabel(e)}`} onClick={() => onCanvas(s.name, e)}>Canvas</button>
+                    </div>
                   );
                 })}
               </Fragment>

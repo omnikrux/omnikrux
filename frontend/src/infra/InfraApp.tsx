@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
-import { ago, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type Resource } from "./api";
+import { ago, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
+import Canvas from "./Canvas";
+import PathCheck, { endsFor, type End } from "./PathCheck";
 import { Changes, Clouds, Grid, Mark, NeedsLook } from "./Landing";
 import ResourcePanel from "./ResourcePanel";
 import styles from "./Infra.module.css";
@@ -19,7 +21,7 @@ function EmptyState() {
   return (
     <section className={`${styles.island} ${styles.empty}`} aria-label="Cloud">
       <h1>Cloud</h1>
-      <p>See and search everything you run in AWS, Azure, Google Cloud and Oracle in one place. Debugging and building in the clouds come next.</p>
+      <p>See, search and debug everything you run in AWS, Azure, Google Cloud and Oracle in one place.</p>
       <p className={styles.hint}>OmniKrux reads your clouds with the logins you add in Settings. Nothing in a cloud is changed.</p>
       <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/accounts">Add a cloud login in Settings</a>
     </section>
@@ -37,6 +39,9 @@ export default function InfraApp() {
   const [openId, setOpenId] = useState<string | null>(() => resourceHash(location.hash));
   const [note, setNote] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [path, setPath] = useState<{ n: number; a: End; b: End } | null>(null);
+  const [lastPath, setLastPath] = useState<PathOut | null>(null);
+  const [canvas, setCanvas] = useState<{ target: CanvasTarget; title: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement | null>(null);
 
@@ -123,6 +128,7 @@ export default function InfraApp() {
           <span className={styles.sep} />
           <span>Try</span>
           {SUGGEST.map(s => <button key={s} type="button" className={styles.sug} onClick={() => run(s)}>{s}</button>)}
+          <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={() => setPath(p => ({ n: (p?.n ?? 0) + 1, a: null, b: null }))}>Can A reach B?</button>
         </div>
       </div>
       {note && <p className={styles.alert} data-tone="bad" role="alert">{note}</p>}
@@ -166,13 +172,16 @@ export default function InfraApp() {
         </div>
       ) : o && (
         <div className={styles.grid}>
-          <Grid o={o} syncing={syncing} onSearch={run} />
+          <Grid o={o} syncing={syncing} onSearch={run} onCanvas={(service, env) => setCanvas({ target: { service, env }, title: `${service}, ${env === "none" ? "no env tag" : env}` })} />
           <Clouds o={o} now={now} refreshing={refreshing} onRefresh={doRefresh} />
           <NeedsLook o={o} onLook={code => { setText(""); setDebounced(""); setLook(code); input.current?.focus(); }} />
           <Changes o={o} now={now} onOpen={open} />
         </div>
       )}
-      {openId && <ResourcePanel key={openId} id={openId} now={now} onClose={close} />}
+      {canvas && <Canvas key={JSON.stringify(canvas.target)} target={canvas.target} title={canvas.title} now={now} path={lastPath} onOpen={open} onClose={() => setCanvas(null)} />}
+      {openId && <ResourcePanel key={openId} id={openId} now={now} onClose={close} onOpen={open}
+        onCheckPath={r => setPath(p => ({ n: (p?.n ?? 0) + 1, ...endsFor(r) }))} onCanvas={r => setCanvas({ target: { resource: r.id }, title: r.name })} />}
+      {path && <PathCheck key={path.n} start={path} now={now} onClose={() => setPath(null)} onOpen={open} onResult={setLastPath} />}
     </section>
   );
 }

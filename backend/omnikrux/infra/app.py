@@ -14,8 +14,9 @@ from omnikrux.cloud import aws
 from omnikrux.cloud.http import CloudHttp
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import INFRA_CHAIN, init_db, make_engine, make_sessionmaker
+from omnikrux.infra import debug
 from omnikrux.infra.hub import HubCloud
-from omnikrux.infra.providers import READERS
+from omnikrux.infra.providers import READERS, aws_debug, azure_debug, gcp_debug, oci_debug
 from omnikrux.infra.routes import router
 from omnikrux.infra.sync import Syncer
 
@@ -23,6 +24,7 @@ INFRA_VERSION = "0.1.0"
 PORT = 8086
 NEEDS_HUB = "0.2.0"
 PREFIXES = ["/api/infra"]
+DEBUGGERS = {"aws": aws_debug, "azure": azure_debug, "gcp": gcp_debug, "oci": oci_debug}
 
 
 def create_app(
@@ -30,6 +32,7 @@ def create_app(
     *,
     port: int = PORT,
     readers: dict | None = None,
+    debuggers: dict | None = None,
     aws_call: Callable = aws._call,
     sync_loop: bool = True,
 ) -> FastAPI:
@@ -52,6 +55,7 @@ def create_app(
         state.endpoints = endpoints
         state.aws_call = aws_call
         state.readers = READERS if readers is None else readers
+        state.debuggers = DEBUGGERS if debuggers is None else debuggers
         state.sleep = asyncio.sleep
         state.syncer = Syncer(state)
         loop = asyncio.create_task(state.syncer.loop()) if sync_loop else None
@@ -72,6 +76,7 @@ def create_app(
     app.state.settings = settings
     secure_app(app, settings)
     app.include_router(router)
+    app.include_router(debug.router)
     mount_ui(app, me.id, settings.static_dir)
     return app
 

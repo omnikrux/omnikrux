@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { getJson, postJson } from "../api/http";
 
 export type Provider = "aws" | "azure" | "gcp" | "oci";
@@ -53,6 +53,44 @@ export const useResource = (id: string) => useQuery({ queryKey: ["infra", "resou
 /** Reads the cloud live, so it can take seconds; never retried by itself. */
 export const useDetail = (id: string, enabled: boolean) =>
   useQuery({ queryKey: ["infra", "detail", id], queryFn: () => getJson<Detail>(`${BASE}/resources/${enc(id)}/detail`), enabled, retry: false, staleTime: 0, gcTime: 0 });
+
+/** Common to every live debug read: a calm `note`, the age of the answer shown, and a read that failed (a kept answer may come with it). */
+export interface Live { note: string | null; fetched_at: string | null; error: { code: string; message: string } | null }
+export interface ChangeEvent { at: string; who: string | null; action: string; source_ip: string | null; raw: unknown; failed: boolean }
+export interface ChangesOut extends Live { events: ChangeEvent[]; next: string | null; window: string | null; seen: { at: string; text: string }[] }
+export interface HealthOut extends Live { state: string | null; checks: { name: string; status: "ok" | "bad" | "wait" | "unknown"; text: string }[] }
+export interface ReachLine { text: string; tone: "info" | "allow" | "deny" | "unsure"; native_id: string | null; resource_id: string | null }
+export interface Grant { who: string; can: string; via: string; native_id: string | null; resource_id: string | null; unsure: string | null; deny: boolean }
+export interface AccessOut { reach: Live & { lines: ReachLine[] }; act: Live & { grants: Grant[]; total: number; notes: string[] } }
+export interface Hop { side: "from" | "route" | "to"; name: string; native_id: string; resource_id: string | null; verdict: "allow" | "deny" | "unsure"; text: string }
+export interface PathEnd { id: string; name: string; kind: string | null; provider: Provider }
+export interface PathOut extends Live {
+  verdict: "reachable" | "blocked" | "unsure" | null; sentence: string; reasons: string[]; hops: Hop[]; a: PathEnd; b: PathEnd; protocol: string; port: number;
+}
+export interface PathBody { a: string; b: string; port: number; protocol: "tcp" | "udp" }
+export type BlockKind = "network" | "subnet" | "vm" | "database" | "lb" | "gateway" | "peer" | "other";
+export type LineKind = "rule" | "route" | "peering" | "target" | "dns";
+export interface CanvasOut extends Live {
+  title: string; grouped: boolean; notes: string[];
+  blocks: { id: string; name: string; kind: BlockKind; parent: string | null; resource_id: string | null }[];
+  lines: { a: string; b: string; kind: LineKind; label: string }[];
+}
+export type CanvasTarget = { resource: string } | { service: string; env: string };
+
+const live = { retry: false, staleTime: 0, gcTime: 0 } as const;
+/** Newest first, 50 a time; "Load more" asks for the next cursor. Reads the cloud, so only when the tab opens. */
+export const useChanges = (id: string, enabled: boolean) => useInfiniteQuery({
+  queryKey: ["infra", "changes", id], enabled, ...live, initialPageParam: "",
+  queryFn: ({ pageParam }) => getJson<ChangesOut>(`${BASE}/resources/${enc(id)}/changes${pageParam ? `?cursor=${enc(pageParam)}` : ""}`),
+  getNextPageParam: p => p.next ?? undefined,
+});
+export const useHealth = (id: string, enabled: boolean) => useQuery({ queryKey: ["infra", "health", id], queryFn: () => getJson<HealthOut>(`${BASE}/resources/${enc(id)}/health`), enabled, ...live });
+export const useAccess = (id: string, enabled: boolean) => useQuery({ queryKey: ["infra", "access", id], queryFn: () => getJson<AccessOut>(`${BASE}/resources/${enc(id)}/access`), enabled, ...live });
+export const useCanvas = (t: CanvasTarget) => useQuery({
+  queryKey: ["infra", "canvas", t],
+  queryFn: () => getJson<CanvasOut>(`${BASE}/canvas?${"resource" in t ? `resource=${enc(t.resource)}` : `service=${enc(t.service)}&env=${enc(t.env)}`}`), ...live,
+});
+export const usePath = () => useMutation({ mutationFn: (b: PathBody) => postJson<PathOut>(`${BASE}/paths`, b) });
 
 /** "just now", "5 min ago", "3 h ago", "2 d ago". */
 export function ago(iso: string | null, now: Date): string {
