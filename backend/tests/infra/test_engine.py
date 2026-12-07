@@ -10,7 +10,7 @@ import pytest
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.engine import creds
-from omnikrux.infra.engine.changes import SENSITIVE, UNKNOWN, changes
+from omnikrux.infra.engine.changes import SENSITIVE, UNKNOWN, changes, destructive
 from omnikrux.infra.engine.runs import (
     accounts_of,
     new_secret,
@@ -82,6 +82,15 @@ def test_changes_hide_sensitive_values_and_name_the_action():
     assert listed["kept"] == {"key": "kept", "action": "import", "fields": [], "note": None}
     assert listed["whole"]["fields"] == [{"name": "input", "before": None, "after": SENSITIVE}]
     assert set(listed) == {"orders-db", "web", "old", "kept", "whole"}
+    assert destructive(shown)
+    assert not destructive({"resource_changes": [shown["resource_changes"][0]]})
+
+
+def test_an_import_that_must_replace_is_a_replace():
+    shown = {"resource_changes": [change("aws_instance.web", ["delete", "create"],
+             before={"ami": "a"}, after={"ami": "b"}, importing={"id": "i-1"})]}  # fmt: skip
+    assert changes(shown, {})[0]["action"] == "replace"
+    assert destructive(shown)
 
 
 def test_several_blocks_of_one_definition_make_one_change():
@@ -142,6 +151,9 @@ class Lender:
         if self.error:
             raise self.error
         return self.lent
+
+    def drop(self, account_id):
+        pass
 
 
 async def test_credentials_per_cloud(tmp_path):

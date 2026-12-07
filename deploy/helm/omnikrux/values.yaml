@@ -60,10 +60,11 @@ calendar:
 infra:
   enabled: false
   image: {repository: omnikrux-infra, tag: dev, pullPolicy: IfNotPresent}
-  persistence: {size: 1Gi, storageClass: ""}
+  # Also holds the OpenTofu providers it fetches (each cloud's is a few hundred MB).
+  persistence: {size: 5Gi, storageClass: ""}
   resources:
-    requests: {cpu: 50m, memory: 128Mi}
-    limits: {memory: 384Mi}
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1536Mi}  # OpenTofu and a cloud provider run beside the app during a plan
 
 # Allowed Host header values, comma separated, when you reach the hub by a name other than
 # localhost (for example through an Ingress you add yourself). Empty: the hub's defaults.

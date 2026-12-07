@@ -42,12 +42,21 @@ def changes(shown: dict, types: dict[str, str]) -> list[dict]:
     return sorted(out, key=lambda change: change["key"])
 
 
+def destructive(shown: dict) -> bool:
+    """Any delete in the raw plan, also on an address no definition key names."""
+    return any(
+        "delete" in ((entry.get("change") or {}).get("actions") or [])
+        for entry in shown.get("resource_changes") or []
+        if entry.get("mode") != "data"
+    )
+
+
 def _action(change: dict) -> str:
     actions = change.get("actions") or ["no-op"]
-    if change.get("importing"):
-        return "import"
     if "delete" in actions and "create" in actions:
-        return "replace"
+        return "replace"  # even while importing: a replace must wait and be confirmed
+    if change.get("importing") and actions[0] in ("no-op", "update"):
+        return "import"
     return {"create": "create", "update": "update", "delete": "delete"}.get(actions[0], "none")
 
 

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Self
 
 PLAN_SECONDS = 20 * 60
+SHOW_SECONDS = 5 * 60
 # shortcut: one apply has the hub's one-hour credentials, longer applies fail; refresh mid-run later
 APPLY_SECONDS = 90 * 60
 STOP_SECONDS = 60  # after an interrupt, OpenTofu writes its state before it ends
@@ -105,6 +106,10 @@ class Run:
 
     async def _state_changed(self) -> None:
         state = self.read(STATE)
+        try:
+            json.loads(state or b"null")
+        except ValueError:
+            return  # caught mid-write; the next save, at the latest after exit, has it whole
         if state and state != self.state:
             self.state = state
             if self.on_state is not None:
@@ -115,7 +120,15 @@ class Run:
             self.tofu, *args, cwd=self.folder, env=self.env,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )  # fmt: skip
-        out, err = await process.communicate()
+        try:
+            async with asyncio.timeout(SHOW_SECONDS):
+                out, err = await process.communicate()
+        except TimeoutError:
+            process.kill()
+            raise TofuFailed("OpenTofu took too long to read its plan.") from None
+        except asyncio.CancelledError:
+            process.kill()
+            raise
         if process.returncode != 0:
             raise TofuFailed(
                 _plain(err.decode(errors="replace")) or "OpenTofu could not read its plan."

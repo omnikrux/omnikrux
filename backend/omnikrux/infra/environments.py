@@ -341,7 +341,10 @@ async def make_plan(
                 row = await session.get(Resource, adopted)
                 if row is not None:
                     imports[definition["key"]] = row.native_id
-        code = codegen(request).render(render_input(environment, imports))
+        try:
+            code = codegen(request).render(render_input(environment, imports))
+        except ValueError as exc:  # a definition the translator can't write yet
+            raise fail(422, "invalid", str(exc)) from None
         runs.claim(environment.id)
     except Exception:
         if record is not None:
@@ -463,24 +466,31 @@ async def change_environment(
 @router.delete("/environments/{environment_id}", status_code=204)
 async def remove_environment(environment_id: str, request: Request, session: Session) -> None:
     environment = await environment_or_404(session, environment_id)
-    if environment.id in request.app.state.runs.busy:
-        raise fail(409, "run_going", RUN_GOING)
-    if managed_ids(state_of(request, environment)):
-        raise fail(409, "has_resources",
-                   "It still holds resources. Remove its definitions and apply first.")  # fmt: skip
-    record = await begin(request, "infra_environment_remove", "environment", label(environment), {})
-    for table in (Plan, Secret):
-        await session.execute(delete(table).where(table.environment_id == environment.id))
-    if environment.adopted_from:
-        group = environment.adopted_from
-        await session.execute(
-            delete(Group).where(
-                Group.service == group["service"], Group.environment == group["environment"]
+    runs = request.app.state.runs
+    try:
+        runs.claim(environment.id)  # no plan may start while it goes
+    except Busy:
+        raise fail(409, "run_going", RUN_GOING) from None
+    try:
+        if managed_ids(state_of(request, environment)):
+            raise fail(409, "has_resources",
+                       "It still holds resources. Remove its definitions and apply first.")  # fmt: skip
+        record = await begin(request, "infra_environment_remove", "environment",
+                             label(environment), {})  # fmt: skip
+        for table in (Plan, Secret):
+            await session.execute(delete(table).where(table.environment_id == environment.id))
+        if environment.adopted_from:
+            group = environment.adopted_from
+            await session.execute(
+                delete(Group).where(
+                    Group.service == group["service"], Group.environment == group["environment"]
+                )
             )
-        )
-    await session.delete(environment)
-    await session.commit()
-    await finish(request, record, True)
+        await session.delete(environment)
+        await session.commit()
+        await finish(request, record, True)
+    finally:
+        runs.release(environment.id)
 
 
 @router.put("/environments/{environment_id}/definitions")
@@ -544,6 +554,9 @@ async def apply_plan(plan_id: str, body: Confirm, request: Request, session: Ses
     except Busy:
         raise fail(409, "run_going", RUN_GOING) from None
     try:
+        await session.refresh(plan)  # another request may have applied or cancelled it meanwhile
+        if plan.status != "ready" or plan.planfile is None:
+            raise fail(409, "plan_not_ready", "This plan can't be applied now. Plan again.")
         counts: dict[str, int] = {}
         for change in plan.changes:
             counts[change["action"]] = counts.get(change["action"], 0) + 1
@@ -571,6 +584,10 @@ async def cancel_plan(plan_id: str, request: Request, session: Session) -> dict:
         raise fail(409, "apply_going", applying)
     record = await begin(request, "infra_cancel", "environment", label(environment),
                          {"plan": plan.id})  # fmt: skip
+    await session.refresh(plan)  # it may have ended while the audit was written
+    if plan.status in ENDED:
+        await finish(request, record, False, "It had already ended.")
+        raise fail(409, "plan_ended", "This plan has already ended.")
     runs = request.app.state.runs
     task = runs.tasks.get(plan.id)
     phase = runs.cancel(plan.id)

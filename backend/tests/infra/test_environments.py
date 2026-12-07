@@ -6,6 +6,8 @@ import asyncio
 import json
 import os
 import shutil
+import uuid
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
@@ -414,3 +416,23 @@ async def test_adopt_imports_and_ends_in_sync_then_drift(build):
     assert kept.status_code == 200 and kept.json()["plan"] is None
     assert kept.json()["environment"]["definitions"][0]["core"] == {"size": "big"}
     assert kept.json()["environment"]["status"] == "in_sync"
+
+
+async def test_a_restart_fails_what_ran_and_waits_again_for_what_waited(build):
+    env = await new_env(build.client)
+    state = build.app.state
+    now = state.clock()
+
+    def row(status):
+        return Plan(id=uuid.uuid4().hex, environment_id=env["id"], status=status, definitions=[],
+                    code={}, changes=[], output=[], adopt=False, created_at=now,
+                    apply_at=now + timedelta(minutes=5) if status == "waiting" else None)  # fmt: skip
+
+    ran, waited = row("applying"), row("waiting")
+    async with state.sessionmaker() as session:
+        session.add_all([ran, waited])
+        await session.commit()
+    await state.runs.recover()
+    got = (await build.client.get(f"/api/infra/plans/{ran.id}")).json()
+    assert got["status"] == "failed" and got["error"]["code"] == "stopped"
+    assert waited.id in state.runs.tasks and env["id"] in state.runs.busy

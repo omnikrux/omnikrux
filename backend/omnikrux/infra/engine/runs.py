@@ -14,7 +14,7 @@ from datetime import timedelta
 from sqlalchemy import delete, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
-from omnikrux.infra.engine.changes import DESTRUCTIVE, changes
+from omnikrux.infra.engine.changes import changes, destructive
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.tofu import Run, TofuFailed
 from omnikrux.infra.models import Environment, Plan, Secret, utc
@@ -84,6 +84,7 @@ class Runs:
         self.phase: dict[str, str] = {}
         self.lines: dict[str, list[str]] = {}
         self.stopping = False
+        self.init_lock = asyncio.Lock()  # the provider cache takes one writer at a time
 
     # Claiming happens before any await, so two requests can never both start a run.
     def claim(self, environment_id: str) -> None:
@@ -125,7 +126,6 @@ class Runs:
             plans = (await session.scalars(select(Plan).where(Plan.status.in_(GOING)))).all()
             for plan in plans:
                 if plan.status == "waiting":
-                    self.busy.add(plan.environment_id)
                     continue
                 plan.status = "failed"
                 plan.error = {"code": "stopped", "message": STOPPED}
@@ -191,13 +191,14 @@ class Runs:
                 with self._run(plan, environment) as run:
                     await self._env(run, plan, environment)
                     run.env |= {f"TF_VAR_{name}": value for name, value in values.items()}
-                    await run.init()
+                    async with self.init_lock:
+                        await run.init()
                     shown, planfile = await run.plan()
                 types = {
                     d["key"]: d["type"] for d in [*(environment.applied or []), *plan.definitions]
                 }
                 plan.changes = changes(shown, types)
-                plan.destructive = any(c["action"] in DESTRUCTIVE for c in plan.changes)
+                plan.destructive = destructive(shown)
                 plan.planfile = self.state.box.encrypt(planfile)
                 plan.status = "ready"
                 environment.lock_file = run.lock_file
@@ -255,7 +256,8 @@ class Runs:
                 with self._run(plan, environment) as run:
                     run.on_state = keep
                     await self._env(run, plan, environment)
-                    await run.init()
+                    async with self.init_lock:
+                        await run.init()
                     await run.apply(self.state.box.decrypt(plan.planfile))
                 plan.status = "applied"
                 environment.applied = plan.definitions

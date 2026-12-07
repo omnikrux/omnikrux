@@ -20,6 +20,7 @@ async def cloud_env(hub, accounts: dict[str, str], folder: Path) -> dict[str, st
         if provider == "oci":  # its provider needs the API private key, which stays in the hub
             raise TofuFailed(NOT_YET, code="not_yet")
         try:
+            hub.drop(account_id)  # fresh for this run, not what sync cached an hour ago
             lent = await hub.creds(account_id)
         except CloudError as exc:
             raise TofuFailed(exc.message, code=exc.code or "cloud_login") from None
