@@ -10,11 +10,11 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra import net, rules
+from omnikrux.infra import net
 from omnikrux.infra.models import Change, Read, Resource
 from omnikrux.infra.providers.base import Access, Block, Canvas, Line, Stored, Unsupported
 from omnikrux.infra.routes import (
@@ -106,12 +106,20 @@ async def _kept(request: Request, session: AsyncSession, key: str | None, got: A
 
 
 async def _local(session: AsyncSession, account_ids: list[str], native_ids) -> dict[str, str]:
-    """Native ids that the local copy lists, mapped to their resource ids (for links)."""
-    wanted = {rules.resource_id(a, n): n for a in account_ids for n in set(native_ids) if n}
-    if not wanted:
+    """Native ids that the local copy lists, mapped to their resource ids (for links). Matched
+    without case: Azure's direct reads and Resource Graph spell the same id in different cases."""
+    given: dict[str, list[str]] = {}
+    for n in set(native_ids):
+        if n:
+            given.setdefault(n.lower(), []).append(n)
+    if not given:
         return {}
-    found = await session.scalars(select(Resource.id).where(Resource.id.in_(wanted)))
-    return {wanted[i]: i for i in found}
+    found = await session.execute(
+        select(Resource.id, Resource.native_id).where(
+            Resource.account_id.in_(account_ids), func.lower(Resource.native_id).in_(given)
+        )
+    )
+    return {n: rid for rid, native in found for n in given[native.lower()]}
 
 
 # ---------------------------------------------------------------- what changed

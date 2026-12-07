@@ -192,7 +192,7 @@ async def test_access_reach_and_act(infra, debug):
     debug.access_answer = Access(
         [
             Grant(
-                "Role deploy", "can read it", "the bucket policy", "/sg/web", unsure="aws:SourceIp"
+                "Role deploy", "can read it", "the bucket policy", "/SG/Web", unsure="aws:SourceIp"
             )
         ],
         notes=["Inline policies aren't read."],
