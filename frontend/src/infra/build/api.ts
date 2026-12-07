@@ -19,9 +19,9 @@ export interface Change { key: string; action: Action; fields: { name: string; b
 export type PlanStatus = "planning" | "ready" | "applying" | "waiting" | "applied" | "failed" | "cancelled";
 export interface Plan {
   id: string; environment_id: string; status: PlanStatus; changes: Change[]; code: Record<string, string>;
-  apply_at: string | null; error: { code: string; message: string; key?: string } | null; created_at: string;
+  apply_at: string | null; error: { code: string; message: string; key?: string | null } | null; created_at: string; adopt?: boolean;
 }
-export interface Saved { code: Record<string, string>; problems: { key: string; field: string; message: string }[] }
+export interface Saved { code: Record<string, string>; problems: { key: string | null; field: string | null; message: string }[] }
 export interface Drift { key: string; field: string; definition: unknown; live: unknown }
 export interface AdoptRow { id: string; name: string; type: string; provider: Provider; include: boolean; reason: string | null; pickable: boolean }
 
@@ -44,10 +44,10 @@ export const adopt = (service: string, environment: string, include: string[]) =
 export const chooseDrift = (id: string, key: string, choice: "keep" | "revert") => postJson<{ environment: Environment; plan: Plan | null }>(`${env(id)}/drift/${enc(key)}`, { choice });
 export const reveal = (id: string) => postJson<{ value: string }>(`${BASE}/secrets/${enc(id)}/reveal`);
 
-export const busy = (s: EnvStatus) => s === "applying";
+export interface Suggested { service: string; environment: string; resources: number }
 export const useEnvironments = () => useQuery({
-  queryKey: ["infra", "environments"], queryFn: () => getJson<{ environments: Environment[] }>(`${BASE}/environments`).then(r => r.environments),
-  refetchInterval: q => (q.state.data?.some(e => busy(e.status)) ? 5_000 : 60_000),
+  queryKey: ["infra", "environments"], queryFn: () => getJson<{ environments: Environment[]; suggested: Suggested[] }>(`${BASE}/environments`),
+  refetchInterval: q => (q.state.data?.environments.some(e => e.status === "applying") ? 5_000 : 60_000),
 });
 /** Never served from an old cache: the editor starts from these definitions and saves them back. */
 export const useEnvironment = (id: string) => useQuery({ queryKey: ["infra", "environment", id], queryFn: () => getJson<Environment>(env(id)), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false });

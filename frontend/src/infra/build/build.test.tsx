@@ -38,7 +38,7 @@ function serve() {
     const own = routes[`${method} ${url}`];
     if (own) { const [status, value] = own(body); return answer(value, status); }
     if (url === "/api/infra/overview") return answer(overview);
-    if (url === "/api/infra/environments" && method === "GET") return answer({ environments: [env] });
+    if (url === "/api/infra/environments" && method === "GET") return answer({ environments: [env], suggested: [{ service: "shop", environment: "prod", resources: 2 }] });
     if (url === "/api/infra/environments/e1") return answer(env);
     if (url === "/api/infra/environments/e1/definitions") return answer({ code: { "main.tf": `resource "x" {}\n# ${body.definitions.length}` }, problems: [] });
     if (url === "/api/infra/environments/e1/drift") return answer({ items: [], checked_at: iso() });
@@ -74,11 +74,10 @@ describe("model", () => {
 });
 
 describe("environments", () => {
-  it("lists managed and suggested environments, never the untagged group", async () => {
+  it("lists managed and suggested environments", async () => {
     open("#/infra/build");
     expect(await screen.findByRole("link", { name: /prod.*In sync/s })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Adopt shop prod" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Adopt shop none" })).toBeNull();
   });
   it("shows what comes in before adopting and sends only the ticked ones", async () => {
     routes["POST /api/infra/environments/adopt"] = body => body.preview
@@ -91,6 +90,7 @@ describe("environments", () => {
     open("#/infra/build");
     fireEvent.click(await screen.findByRole("button", { name: "Adopt shop prod" }));
     expect((await screen.findByRole("checkbox", { name: /fn-1/ }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("checkbox", { name: /web-1/ }) as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Adopt 1 resource" }));
     await waitFor(() => expect(location.hash).toBe("#/infra/build/e1"));
     expect(sent("POST", "/api/infra/environments/adopt")[1].body).toEqual({ service: "shop", environment: "prod", include: ["r1"] });

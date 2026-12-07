@@ -107,7 +107,7 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
   const fields = typeOf(def.type)?.fields ?? [];
   const certificates = defs.filter(d => d.type === "certificate").map(d => d.key);
   const mine = problems.filter(p => p.key === def.key);
-  const top = (field: string) => field.split(/[.[]/)[0];
+  const top = (field: string | null) => (field ?? "").split(/[.[]/)[0];
   const known = new Set([...fields.map(f => f.name), "key"]);
   const secrets = env.secrets.filter(s => s.key === def.key);
   const rename = () => {

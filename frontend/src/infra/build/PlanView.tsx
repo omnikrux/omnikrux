@@ -31,7 +31,9 @@ function usePlan(id: string) {
         if (out.lines.length) setLines(l => [...l, ...out.lines]);
         setPlan(p);
         setError(null);
-        if (RUNNING.includes(p.status)) timer = setTimeout(tick, 1500);
+        // A clean adoption finishes on its own right after "ready", so keep looking.
+        const finishing = p.adopt && p.status === "ready" && p.changes.every(c => c.action === "import" || c.action === "none");
+        if (RUNNING.includes(p.status) || finishing) timer = setTimeout(tick, 1500);
       } catch (err) {
         if (!on) return;
         setError(failure(err));

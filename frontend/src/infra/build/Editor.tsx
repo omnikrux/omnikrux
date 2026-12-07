@@ -91,7 +91,8 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
     setPending(n => n + 1);
     inFlight.current++;
     queue.current = queue.current.then(() => saveDefinitions(env.id, list)).then(
-      r => { baseline.current ??= r.code; setSaved(r); setSaveError(null); return r; },
+      // A changed list cancels a ready plan on the server: ask again which plan still matters.
+      r => { baseline.current ??= r.code; setSaved(r); setSaveError(null); onRun(); return r; },
       // Only the newest list is ever sent again: a failed older one must not overwrite a newer one.
       err => { if (list === latest.current) { unsent.current = list; setSaveError(failure(err)); } return null; },
     ).finally(() => { inFlight.current--; setPending(n => n - 1); });
@@ -133,7 +134,7 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
     await flush();
     const r = await queue.current as Saved | null | undefined;
     if (unsent.current) throw new Error("The last change is not saved yet, so there is nothing safe to plan.");
-    if (r?.problems.length) { select(r.problems[0].key); setDriftOpen(false); throw new Error("Fix the marked fields first."); }
+    if (r?.problems.length) { const p = r.problems[0]; select(p.key); setDriftOpen(false); throw new Error(p.key ? "Fix the marked fields first." : p.message); }
     setPlanId((await startPlan(env.id)).id);
   });
   const chooseDriftFor = (key: string, choice: "keep" | "revert") => act(async () => {
@@ -192,7 +193,7 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
               </section>
               <section className={`${shared.island} ${styles.cv}`} aria-label="Diagram">
                 <p className={styles.legend}><span>Drag one block onto another to connect them. Delete removes the selected one.</span></p>
-                <BuildCanvas defs={defs} selected={selected} bad={problems.map(p => p.key)} onSelect={k => { select(k); if (k) setDriftOpen(false); }} onDrop={add}
+                <BuildCanvas defs={defs} selected={selected} bad={problems.flatMap(p => p.key ?? [])} onSelect={k => { select(k); if (k) setDriftOpen(false); }} onDrop={add}
                   onConnect={(a, b) => { const next = connect(defs, a, b); if (next) edit(next); else setNote("Those two cannot be connected."); }} onDelete={drop} />
               </section>
               <section className={`${shared.island} ${styles.form}`} aria-label="Settings">

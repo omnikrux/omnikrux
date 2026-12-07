@@ -15,5 +15,5 @@ export default function Build({ hash, o }: { hash: string; o: Overview }) {
 
 function One({ id, o }: { id: string; o: Overview }) {
   const list = useEnvironments();
-  return <Editor id={id} accounts={o.accounts} environments={list.data ?? []} />;
+  return <Editor id={id} accounts={o.accounts} environments={list.data?.environments ?? []} />;
 }

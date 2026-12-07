@@ -69,21 +69,22 @@ function Adopt({ service, environment, onClose }: { service: string; environment
     adoptPreview(service, environment).then(r => { setRows(r.resources); setChosen(r.resources.filter(x => x.include).map(x => x.id)); }, err => setError(failure(err)));
   }, [service, environment]);
   const oracle = rows?.some(r => r.provider === "oci" && chosen.includes(r.id)) ?? false;
+  // The server always takes what it can manage; only what another tool seems to own is a choice.
   const go = () => {
     setBusy(true);
     setError(null);
     adopt(service, environment, chosen).then(r => open(r.environment.id), err => { setError(failure(err)); setBusy(false); });
   };
   return (
-    <Panel title={`Adopt ${service} / ${environment}`} onClose={onClose}>
-      <p>OmniKrux writes definitions for these resources and imports them. Nothing in the cloud changes: you review the import plan first.</p>
+    <Panel title={environment ? `Adopt ${service} / ${environment}` : `Adopt ${service}`} onClose={onClose}>
+      <p>OmniKrux writes definitions for the ticked resources and plans their import. Nothing in the cloud changes. If the plan finds no difference, the adoption finishes by itself; otherwise you review it first.</p>
       {!rows && !error && <p className={shared.hint} role="status"><span className={shared.spin} aria-hidden="true" /> Looking at the resources…</p>}
       {rows && (
         <ul className={shared.plain}>
           {rows.map(r => (
             <li key={r.id}>
               <label className={styles.adoptRow}>
-                <input type="checkbox" disabled={!r.pickable || busy} checked={chosen.includes(r.id)} onChange={e => setChosen(c => (e.target.checked ? [...c, r.id] : c.filter(x => x !== r.id)))} />
+                <input type="checkbox" disabled={!r.pickable || r.include || busy} checked={chosen.includes(r.id)} onChange={e => setChosen(c => (e.target.checked ? [...c, r.id] : c.filter(x => x !== r.id)))} />
                 <Mark provider={r.provider} />
                 <span><b>{r.name}</b><small>{r.type}</small>{r.reason && <small className={styles.warn}>{r.reason}</small>}</span>
               </label>
@@ -92,7 +93,7 @@ function Adopt({ service, environment, onClose }: { service: string; environment
         </ul>
       )}
       {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
-      {oracle && <p className={shared.hint}>{ORACLE_LATER} Adopting needs a plan, so untick the Oracle resources to adopt the rest.</p>}
+      {oracle && <p className={shared.hint}>{ORACLE_LATER} Adopting needs a plan, so a group with Oracle resources ticked cannot be adopted yet.</p>}
       {rows && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || oracle || chosen.length === 0} onClick={go}>{busy ? "Writing the definitions…" : `Adopt ${chosen.length} ${chosen.length === 1 ? "resource" : "resources"}`}</button>}
     </Panel>
   );
@@ -105,8 +106,8 @@ export default function Environments({ o }: { o: Overview }) {
   const [creating, setCreating] = useState(false);
   const [adopting, setAdopting] = useState<{ service: string; environment: string } | null>(null);
   useEffect(() => { void client.invalidateQueries({ queryKey: ["infra", "environments"] }); }, [client]);
-  const managed = q.data ?? [];
-  const suggested = o.grid.services.flatMap(s => Object.keys(s.cells).filter(e => e !== "none" && !managed.some(m => m.service === s.name && m.name === e)).map(e => ({ service: s.name, environment: e, resources: s.cells[e].resources })));
+  const managed = q.data?.environments ?? [];
+  const suggested = q.data?.suggested ?? [];
   const services = [...new Set([...managed.map(e => e.service), ...suggested.map(s => s.service)])].sort();
 
   return (
@@ -133,9 +134,9 @@ export default function Environments({ o }: { o: Overview }) {
                 ))}
                 {suggested.filter(s => s.service === service).map(s => (
                   <div key={s.environment} className={`${styles.card} ${styles.suggested}`}>
-                    <b>{s.environment}</b>
+                    <b>{s.environment || "No environment tag"}</b>
                     <small>Suggested, {s.resources} {s.resources === 1 ? "resource" : "resources"}, not managed</small>
-                    <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`Adopt ${service} ${s.environment}`} onClick={() => setAdopting(s)}>Adopt</button>
+                    <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`Adopt ${service} ${s.environment}`.trim()} onClick={() => setAdopting(s)}>Adopt</button>
                   </div>
                 ))}
               </div>
