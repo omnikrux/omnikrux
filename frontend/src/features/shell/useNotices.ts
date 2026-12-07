@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getNotices, readAllNotices, readNotice, type Notice } from "../settings/api/hubAccounts";
+import { clearReadNotices, dismissNotice, getNotices, readAllNotices, readNotice, words, type Notice } from "../settings/api/hubAccounts";
 
 const POLL_MS = 20000;
 const SHOWN = "omnikrux.notices.shown";
@@ -34,6 +34,7 @@ export function useNotices() {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [failed, setFailed] = useState(false);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
+  const [problem, setProblem] = useState("");
   const first = useRef(true);
   // Only the newest started request may apply its answer: an older one holds a list from before a mark as read.
   const newest = useRef(0);
@@ -69,5 +70,21 @@ export function useNotices() {
     try { await readAllNotices(); } catch { void load(); }
   }, [load]);
 
-  return { notices, unread: notices.filter(n => !n.read).length, failed, loadedAt, markRead, markAllRead };
+  // Removed from the list at once; a refusal puts them back and says why.
+  const remove = useCallback(async (gone: Notice[], send: () => Promise<void>, what: string) => {
+    const ids = new Set(gone.map(n => n.id));
+    newest.current++;
+    setProblem("");
+    setNotices(old => old.filter(n => !ids.has(n.id)));
+    try { await send(); } catch (err) {
+      setNotices(old => [...old.filter(n => !ids.has(n.id)), ...gone].sort((a, b) => b.id - a.id));
+      setProblem(`Could not ${what}. ${words(err)}`);
+      void load();
+    }
+  }, [load]);
+  const dismiss = useCallback((n: Notice) => remove([n], () => dismissNotice(n.id), `dismiss "${n.title}"`), [remove]);
+  const clearRead = useCallback(() => remove(notices.filter(n => n.read), clearReadNotices, "clear read notices"), [remove, notices]);
+  const forgetProblem = useCallback(() => setProblem(""), []);
+
+  return { notices, unread: notices.filter(n => !n.read).length, failed, loadedAt, problem, markRead, markAllRead, dismiss, clearRead, forgetProblem };
 }

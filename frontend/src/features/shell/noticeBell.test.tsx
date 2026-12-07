@@ -3,7 +3,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NoticeBell, panelPosition } from "./NoticeBell";
 import type { Notice } from "../settings/api/hubAccounts";
-import { fakeHub } from "../../test/fakeHub";
+import { calls, fakeHub, refusal } from "../../test/fakeHub";
 
 const notice = (id: number, over: Partial<Notice> = {}): Notice => ({ id, app: "Calendar", title: `Task ${id}`, when: null, link: `/#/calendar/task/${id}`, level: "info", created_at: new Date().toISOString(), read: false, ...over });
 const shown: { title: string }[] = [];
@@ -144,3 +144,33 @@ it.each([[1600, 1560, 360, 1200], [768, 100, 360, 8], [375, 120, 359, 8], [375, 
     expect(p.left).toBeGreaterThanOrEqual(8);
     expect(p.left + p.width).toBeLessThanOrEqual(vw - 8);
   });
+
+it("dismiss removes at once and moves focus on; Clear read removes only read ones", async () => {
+  list = [notice(3), notice(2), notice(1, { read: true })];
+  const f = fakeHub({ "GET /notices": () => ({ notices: list }), "DELETE /notices/3": { status: 204 }, "POST /notices/clear-read": { status: 204 } });
+  stubBrowser("default");
+  render(<NoticeBell />);
+  await screen.findByRole("button", { name: "Notices, 2 unread" });
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss Task 3" }));
+  expect(screen.queryByText("Task 3")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Dismiss Task 2" }));
+  await userEvent.click(screen.getByRole("button", { name: "Clear read" }));
+  expect(screen.queryByText("Task 1")).toBeNull();
+  expect(screen.getByText("Task 2")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Clear read" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(calls(f, "DELETE /notices/3")).toHaveLength(1);
+  expect(calls(f, "POST /notices/clear-read")).toHaveLength(1);
+});
+
+it("a refused dismiss puts the notice back and says why", async () => {
+  list = [notice(1)];
+  fakeHub({ "GET /notices": () => ({ notices: list }), "DELETE /notices/1": refusal(500, "boom", "The database is busy.") });
+  stubBrowser("default");
+  render(<NoticeBell />);
+  await screen.findByRole("button", { name: "Notices, 1 unread" });
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss Task 1" }));
+  expect((await screen.findByRole("alert")).textContent).toBe('Could not dismiss "Task 1". The database is busy.');
+  expect(screen.getByText("Task 1")).toBeTruthy();
+});

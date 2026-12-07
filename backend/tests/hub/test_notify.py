@@ -226,7 +226,8 @@ def test_notices_paging(hub):
     page = _bell(hub)
     assert len(page) == 100 and page[0]["title"] == "n500"
     newest = page[0]["id"]
-    assert hub.get(f"/api/hub/notices?after={newest - 3}").json()["notices"][-1]["id"] == newest - 2
+    after = hub.get(f"/api/hub/notices?after={page[3]['id']}").json()["notices"]
+    assert [n["id"] for n in after] == [n["id"] for n in page[:3]]
     assert hub.post(f"/api/hub/notices/{newest}/read").status_code == 204
     assert _bell(hub)[0]["read"] is True and _bell(hub)[1]["read"] is False
     assert hub.post("/api/hub/notices/read-all").status_code == 204
@@ -327,3 +328,51 @@ def test_the_notice_cap_is_per_app(hub, monkeypatch):
     titles = [n["title"] for n in hub.run(fill())]
     assert "reconnect" in titles
     assert titles.count("event 5") == 1 and "event 2" not in titles
+
+
+def test_dismiss_clear_read_and_old_read_ones(hub):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from omnikrux.hub.models import NoticeRecord
+
+    store = hub.app.state.notices
+    titles = ["unread", "read", "kept", "read29", "read31", "unread31"]
+    ids = {t: hub.run(store.add("calendar", t, None, None, "info")) for t in titles}
+    for title in ("read", "read29", "read31"):
+        hub.post(f"/api/hub/notices/{ids[title]}/read")
+
+    async def age(title, days):
+        async with hub.app.state.sessionmaker() as session:
+            await session.execute(
+                update(NoticeRecord)
+                .where(NoticeRecord.id == ids[title])
+                .values(created_at=datetime.now(UTC) - timedelta(days=days))
+            )
+            await session.commit()
+
+    for title, days in (("read29", 29), ("read31", 31), ("unread31", 31)):
+        hub.run(age(title, days))
+
+    def shown():
+        return {n["title"] for n in _bell(hub)}
+
+    assert shown() == set(titles) - {"read31"}
+    for title in ("unread", "read"):
+        assert hub.delete(f"/api/hub/notices/{ids[title]}").status_code == 204
+    assert hub.delete(f"/api/hub/notices/{ids['read']}").status_code == 204  # already gone
+    assert shown() == {"kept", "read29", "unread31"}
+    assert hub.post("/api/hub/notices/clear-read").status_code == 204
+    assert shown() == {"kept", "unread31"}
+    other = {"origin": "http://evil.example"}
+    assert hub.delete(f"/api/hub/notices/{ids['kept']}", headers=other).status_code == 403
+    assert hub.post("/api/hub/notices/clear-read", headers=other).status_code == 403
+
+
+def test_a_removed_newest_id_is_not_given_out_again(hub):
+    store = hub.app.state.notices
+    first = hub.run(store.add("calendar", "a", None, None, "info"))
+    hub.run(asyncio.sleep(0.005))
+    hub.run(store.remove(first))
+    assert hub.run(store.add("calendar", "b", None, None, "info")) > first
