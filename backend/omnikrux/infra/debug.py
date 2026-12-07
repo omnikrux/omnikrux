@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.cloud.http import CloudError
@@ -98,9 +99,9 @@ async def _kept(request: Request, session: AsyncSession, key: str | None, got: A
     body = await shape(got)
     now = request.app.state.clock()
     if key:
-        saved = await session.get(Read, key) or Read(key=key)
-        saved.body, saved.fetched_at = body, now
-        session.add(saved)
+        row = {"body": body, "fetched_at": now}  # an upsert: two first reads of a key never clash
+        await session.execute(insert(Read).values(key=key, **row).on_conflict_do_update(
+            index_elements=[Read.key], set_=row))  # fmt: skip
         await session.commit()
     return base | body | {"fetched_at": iso(now)}
 
@@ -246,6 +247,10 @@ async def path(body: PathIn, request: Request, session: Session) -> dict:
     if isinstance(trouble, Unsupported):  # the reader can't model this resource's network
         trouble = Failed("unsupported", str(trouble))
     froms = [net.THE_INTERNET] if a is None else got[0]
+    if not trouble:
+        for row, ends in zip(rows, got, strict=True):
+            if not ends:
+                raise fail(422, "unsupported", f"OmniKrux found no network address for {row.name}.")
 
     async def shape(_: Any) -> dict:
         answer = net.check(froms, got[-1], body.protocol, body.port)

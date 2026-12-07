@@ -40,6 +40,7 @@ class Layer:
     ingress: list[Rule] = field(default_factory=list)
     egress: list[Rule] = field(default_factory=list)
     # Nothing matched: deny. Readers add a cloud's implied rules (GCP's allow-all egress) as rules.
+    edge: bool = False  # checked only where traffic crosses a subnet edge (AWS network ACLs)
 
 
 @dataclass
@@ -67,6 +68,7 @@ class End:
     internet: str = UNSURE
     internet_why: str = ""
     unsure: list[str] = field(default_factory=list)  # what the reader knows it cannot check
+    subnet: str | None = None  # its subnet's id, where the cloud has edge-only layers
 
 
 THE_INTERNET = End("the internet", "internet", addrs=["0.0.0.0/0"])
@@ -226,56 +228,74 @@ _THROUGH = {"appliance": "a network appliance", "gateway": "a VPN or transit gat
             "nat": "a NAT gateway", "other": "a hop", "internet": "an internet gateway"}  # fmt: skip
 
 
-def _route(a: End, b: End, addr: str) -> Hop:
+def _route(a: End, b: End, addr: str, src: str) -> tuple[Hop, str]:
+    """The route hop, and the kind of route it matched ("" when none did)."""
     if a.kind == "internet":
         return Hop("route", "From the internet", None, b.internet, b.internet_why or (
             "It has a public address and a route from the internet." if b.internet == ALLOW
-            else "OmniKrux can't tell whether the internet can reach it."))  # fmt: skip
+            else "OmniKrux can't tell whether the internet can reach it.")), ""  # fmt: skip
     if a.cloud != b.cloud:
         return Hop("route", "Between accounts", None, UNSURE,
-                   "The two ends are in different cloud accounts; OmniKrux checks paths inside one.")  # fmt: skip
+                   "The two ends are in different cloud accounts; OmniKrux checks paths inside one."), ""  # fmt: skip
     route = _longest(a.routes, addr) if a.routes is not None else None
     same = a.network is not None and a.network == b.network
     if a.routes is None:
         verdict = ALLOW if same else UNSURE
         text = "Inside the same network." if same else "The routes of the first end were not read."
-        return Hop("route", "Route", None, verdict, text)
+        return Hop("route", "Route", None, verdict, text), ""
     if route is None:
         if same:
-            return Hop("route", "Route", None, ALLOW, "Inside the same network.")
-        return Hop("route", "Route", None, DENY, f"No route from {a.name}'s subnet to {addr}.")
+            return Hop("route", "Route", None, ALLOW, "Inside the same network."), ""
+        unread = next((r for r in a.routes if r.cidr.startswith("?")), None)
+        if unread:  # a route the reader could not read may be the one that applies
+            return Hop("route", "Route", None, UNSURE,
+                       f"{a.name}'s subnet has {unread.cidr[1:]}, which OmniKrux can't read."), ""  # fmt: skip
+        return Hop("route", "Route", None, DENY, f"No route from {a.name}'s subnet to {addr}."), ""
     name = f"Route {route.cidr} to {route.target}"
     if route.kind == "local":
-        return Hop("route", name, None, ALLOW, "Inside the same network.")
+        return Hop("route", name, None, ALLOW, "Inside the same network."), route.kind
     if route.kind == "peering":
-        return Hop("route", name, route.target, ALLOW, f"Through the peering {route.target}.")
+        if b.routes is not None:  # the replies need a route back to the sender
+            back = _longest(b.routes, src)
+            if back is not None and back.kind == "blackhole":
+                return Hop("route", name, route.target, DENY,
+                           f"The route back to {src} is a blackhole: its target is gone."), route.kind  # fmt: skip
+            if back is None or back.kind not in ("local", "peering"):
+                return Hop("route", name, route.target, UNSURE,
+                           f"{b.name}'s subnet has no route back to {src}."), route.kind  # fmt: skip
+        return Hop("route", name, route.target, ALLOW,
+                   f"Through the peering {route.target}."), route.kind  # fmt: skip
     if route.kind == "blackhole":
-        return Hop(
-            "route",
-            name,
-            None,
-            DENY,
-            f"The route to {route.cidr} is a blackhole: its target is gone.",
-        )
+        return Hop("route", name, None, DENY,
+                   f"The route to {route.cidr} is a blackhole: its target is gone."), route.kind  # fmt: skip
     what = _THROUGH.get(route.kind, "a hop")
     return Hop("route", name, route.target, UNSURE,
-               f"Traffic to {addr} goes through {what} ({route.target}), which OmniKrux can't see into.")  # fmt: skip
+               f"Traffic to {addr} goes through {what} ({route.target}), which OmniKrux can't see into."), route.kind  # fmt: skip
 
 
 def _pair(a: End, b: End, proto: str, port: int, src: str, dst: str) -> list[Hop]:
     ports = (port, port)
     net_in = a.kind == "internet"
     hops: list[Hop] = []
+    inside = a.subnet is not None and a.subnet == b.subnet  # edge layers never see this traffic
     for layer in a.egress:
+        if layer.edge and inside:
+            continue
         verdict, text = evaluate(layer, True, proto, ports, dst, b.groups)
         if verdict == ALLOW and _stateless(layer, True, proto, ports, dst, b.groups, False):
             verdict, text = _replies(layer, False, proto, dst, b.groups, False, text)
         hops.append(Hop("from", layer.name, layer.native_id, verdict, text))
-    hops.append(_route(a, b, dst))
+    route, kind = _route(a, b, dst, src)
+    hops.append(route)
     for layer in b.ingress:
+        if layer.edge and inside:
+            continue
         verdict, text = evaluate(layer, False, proto, ports, src, a.groups, net_in)
         if verdict == ALLOW and _stateless(layer, False, proto, ports, src, a.groups, net_in):
             verdict, text = _replies(layer, True, proto, src, a.groups, net_in, text)
+        if verdict == DENY and kind in ("nat", "internet"):  # B sees the gateway's address, not src
+            verdict = UNSURE
+            text = f"Not sure: the traffic leaves through {route.native_id}, so {b.name} sees a different source address."
         hops.append(Hop("to", layer.name, layer.native_id, verdict, text))
     return hops
 

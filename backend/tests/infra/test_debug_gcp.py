@@ -6,7 +6,7 @@ import pytest
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import net
 from omnikrux.infra.providers import gcp_debug
-from omnikrux.infra.providers.base import Stored, Unsupported
+from omnikrux.infra.providers.base import Stored, Unsupported, scrub
 from tests.infra.test_providers_fakes import FakeHttp, make_ctx
 
 CREDS = {"kind": "bearer", "token": "tok", "project": "p1"}
@@ -26,7 +26,7 @@ def stored(native_id, kind, name="x"):
     return Stored(native_id, name, "t", kind, "p1", None)
 
 
-def world(firewalls=()):
+def world(firewalls=(), policies=()):
     """One network: an external HTTPS load balancer in front of VM web (tag web), a Cloud SQL
     database on a private services range, a default internet route and a peering."""
     allow = {
@@ -44,12 +44,6 @@ def world(firewalls=()):
         "priority": 1000,
         "sourceTags": ["bastion"],
         "allowed": [{"IPProtocol": "tcp", "ports": ["22"]}],
-    }
-    other = {
-        "name": "elsewhere",
-        "network": f"{LINK}/global/networks/other",
-        "priority": 1,
-        "denied": [{"IPProtocol": "all"}],
     }
     vm = {
         "name": "web",
@@ -94,7 +88,8 @@ def world(firewalls=()):
             "name": "main", "subnetworks": [f"{LINK}/regions/r1/subnetworks/front"],
             "peerings": [{"name": "servicenetworking-googleapis-com", "state": "ACTIVE",
                           "network": "https://www.googleapis.com/compute/v1/projects/sn-1/global/networks/servicenetworking"}]},
-        f"{API}/global/firewalls": {"items": [allow, ssh, other, *firewalls]},
+        f"{API}/global/networks/main/getEffectiveFirewalls": {
+            "firewalls": [allow, ssh, *firewalls], "firewallPolicys": list(policies)},
         f"{API}/global/routes": {"items": [
             {"destRange": "10.0.1.0/24", "network": f"{LINK}/global/networks/main",
              "nextHopNetwork": f"{LINK}/global/networks/main", "priority": 0},
@@ -165,8 +160,45 @@ async def test_vm_reaches_the_private_database_through_the_peering():
         await ends(world(), BUCKET, "bucket")
 
 
+async def test_a_firewall_policy_makes_the_answer_unsure():
+    web = await ends(world(policies=[{"name": "org-policy"}]), WEB, "vm")
+    db = await ends(world(), DB, "database")
+    got = net.check(web, db, "tcp", 5432)
+    assert got.verdict == "unsure"
+    assert any("firewall policy" in r for r in got.reasons)
+
+
+def test_scrub_drops_more_secret_keys_and_script_values():
+    raw = {
+        "apiKey": "a",
+        "Signature": "b",
+        "connection_string": "c",
+        "ok": 1,
+        "metadata": {
+            "items": [
+                {"key": "startup-script", "value": "curl -u me:pw"},
+                {"name": "DB_PASSWORD", "value": "x"},
+                {"key": "zone", "value": "z1"},
+            ]
+        },
+    }
+    assert scrub(raw) == {
+        "ok": 1,
+        "metadata": {
+            "items": [
+                {"key": "startup-script"},
+                {"name": "DB_PASSWORD"},
+                {"key": "zone", "value": "z1"},
+            ]
+        },
+    }
+
+
 async def test_a_refusal_names_the_grant():
-    routes = {**world(), f"{API}/global/firewalls": CloudError("no", status=403)}
+    routes = {
+        **world(),
+        f"{API}/global/networks/main/getEffectiveFirewalls": CloudError("no", status=403),
+    }
     with pytest.raises(CloudError) as caught:
         await ends(routes, WEB, "vm")
     assert caught.value.message == "Grant Compute Viewer (roles/compute.viewer) on project p1."

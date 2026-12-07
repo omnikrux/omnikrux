@@ -110,6 +110,8 @@ def _groups(i: dict) -> set[str]:
 # ---------------------------------------------------------------- network model
 
 _PROTO = {"6": "tcp", "17": "udp", "1": "icmp"}
+POLICY = ("A firewall policy from the organization or network also applies, and OmniKrux doesn't "
+          "read it.")  # fmt: skip
 IMPLIED_IN = Rule(
     "the implied deny ingress rule", DENY, "all", None, ["0.0.0.0/0", "::/0"], 65535 * 2
 )
@@ -166,6 +168,7 @@ class _Vpc:
     firewalls: list[dict]
     routes: list[dict]
     psa: list[Route]  # private services access ranges (Cloud SQL private IP), through peering
+    policy: bool = False  # a firewall policy also applies, which OmniKrux doesn't read
 
     def layer(self, groups: set[str]) -> Layer:
         ingress, egress = [IMPLIED_IN], [IMPLIED_OUT]
@@ -182,17 +185,23 @@ class _Vpc:
             if r.get("destRange") and (not tags or tags & groups):
                 _, name, kind = _hop(r)
                 out.append(Route(r["destRange"], name, kind))
+        for peer in self.raw.get("peerings") or []:  # what a peer exports is not read
+            if peer.get("state") == "ACTIVE" and "servicenetworking" not in str(
+                peer.get("network")
+            ):
+                out.append(Route(f"?routes imported through peering {peer.get('name')}", "peering",
+                                 "peering"))  # fmt: skip
         return out + self.psa
 
 
 async def _vpc(ctx: Ctx, link: str) -> _Vpc:
     path, p = _path(link), _proj(link)
     base = f"{ctx.endpoints.url('gcp_compute')}/compute/v1/projects/{p}/global"
-    # shortcut: lists every firewall, route and address of the project and keeps this network's;
+    # shortcut: lists every route and address of the project and keeps this network's;
     # add a filter= query if a project holds thousands of them
-    raw, firewalls, routes, addresses = await asyncio.gather(
+    raw, effective, routes, addresses = await asyncio.gather(
         _read(ctx, _c(ctx, link), COMPUTE, p),
-        _read(ctx, f"{base}/firewalls", COMPUTE, p, key="items"),
+        _read(ctx, f"{base}/networks/{_last(link)}/getEffectiveFirewalls", COMPUTE, p),
         _read(ctx, f"{base}/routes", COMPUTE, p, key="items"),
         _read(ctx, f"{base}/addresses", COMPUTE, p, key="items"),
     )
@@ -204,8 +213,8 @@ async def _vpc(ctx: Ctx, link: str) -> _Vpc:
                     if "servicenetworking" in str(x.get("network"))), "private services access")  # fmt: skip
     psa = [Route(f"{a['address']}/{a['prefixLength']}", peering, "peering") for a in addresses
            if a.get("purpose") == "VPC_PEERING" and mine(a) and a.get("address")]  # fmt: skip
-    return _Vpc(_nid(link), raw, [f for f in firewalls if mine(f)], [r for r in routes if mine(r)],
-                psa)  # fmt: skip
+    return _Vpc(_nid(link), raw, effective.get("firewalls") or [], [r for r in routes if mine(r)],
+                psa, bool(effective.get("firewallPolicys")))  # fmt: skip
 
 
 def _end(found: Stored, kind: str, vpc: _Vpc | None, addrs: list[str], groups: set[str],
@@ -221,8 +230,9 @@ def _end(found: Stored, kind: str, vpc: _Vpc | None, addrs: list[str], groups: s
         internet, why = DENY, f"The network of {found.name} has no route to the internet gateway."
     else:
         internet, why = ALLOW, ""
+    caveats = list(unsure or []) + ([POLICY] if vpc and vpc.policy else [])
     return End(found.name, kind, found.scope, found.native_id, vpc.id if vpc else None, addrs,
-               groups, layers, layers, routes, internet, why, list(unsure or []))  # fmt: skip
+               groups, layers, layers, routes, internet, why, caveats)  # fmt: skip
 
 
 async def _services(ctx: Ctx, fr: dict, p: str) -> list[dict]:

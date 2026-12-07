@@ -111,7 +111,47 @@ def test_routes_appliance_blackhole_and_peering():
     a.routes = LOCAL
     assert check([a], [b], "tcp", 443).verdict == "blocked"  # no route to the other network
     a.routes = [*LOCAL, Route("10.1.0.0/16", "pcx-1", "peering")]
+    b.routes = [Route("10.1.0.0/16", "local", "local")]  # no route back to a
+    got = check([a], [b], "tcp", 443)
+    assert got.verdict == "unsure" and any("no route back to 10.0.1.5/32" in r for r in got.reasons)
+    b.routes = [*b.routes, Route("10.0.0.0/16", "pcx-1", "peering")]
     assert check([a], [b], "tcp", 443).verdict == "reachable"
+
+
+def test_a_nat_or_internet_route_turns_a_block_into_unsure():
+    a = vm("a", "10.0.1.5/32", sg("a"), routes=[*LOCAL, Route("0.0.0.0/0", "nat-1", "nat")])
+    b = vm("b", "203.0.113.5/32", sg("b", Rule("r", ALLOW, "tcp", (443, 443), ["10.9.0.0/16"])))
+    got = check([a], [b], "tcp", 443)
+    assert got.verdict == "unsure" and any("different source address" in r for r in got.reasons)
+
+
+def test_an_unread_route_makes_a_missing_route_unsure():
+    a = vm(
+        "a", "10.0.1.5/32", sg("a"), routes=[*LOCAL, Route("?a prefix list (pl-1)", "nat-1", "nat")]
+    )
+    b = vm("b", "10.1.9.5/32", sg("b", Rule("r", ALLOW, "all", None, ["*"])))
+    b.network = "vpc-2"
+    got = check([a], [b], "tcp", 443)
+    assert got.verdict == "unsure" and any("a prefix list (pl-1)" in r for r in got.reasons)
+    a.routes = LOCAL
+    assert check([a], [b], "tcp", 443).verdict == "blocked"
+
+
+def test_edge_layers_are_skipped_inside_one_subnet():
+    acl = Layer(
+        "network ACL acl-1",
+        "acl-1",
+        True,
+        [Rule("rule 100", ALLOW, "tcp", (443, 443), ["*"], 100)],
+        [Rule("rule 100", ALLOW, "all", None, ["*"], 100)],
+        edge=True,
+    )
+    web = Rule("r", ALLOW, "tcp", (5432, 5432), ["*"])
+    a = vm("a", "10.0.1.5/32", sg("a"), acl, subnet="sn-1")
+    b = vm("b", "10.0.1.6/32", sg("b", web), acl, subnet="sn-1")
+    assert check([a], [b], "tcp", 5432).verdict == "reachable"
+    b.subnet = "sn-2"
+    assert check([a], [b], "tcp", 5432).verdict == "blocked"
 
 
 def test_caveat_or_mixed_addresses_make_it_unsure():

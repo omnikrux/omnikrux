@@ -153,6 +153,28 @@ async def test_internet_needs_a_public_address_and_a_load_balancer_is_unsure():
     assert net.check(lb, web, "tcp", 443).verdict == "unsure"  # backends see the client
 
 
+async def test_a_public_vm_with_no_nsg_is_closed_to_the_internet():
+    routes = world()
+    bare = nic(WEB_NIC, WEB, "10.0.2.4", "web")
+    del bare["properties"]["networkSecurityGroup"]
+    bare["properties"]["ipConfigurations"][0]["properties"]["publicIPAddress"] = {"id": "/pip"}
+    web = await ends({**routes, u(WEB_NIC): bare}, WEB, "Microsoft.Compute/virtualMachines", "web")
+    assert web[0].internet == net.DENY and "Azure closes a public address" in web[0].internet_why
+
+
+def test_a_rule_limited_by_source_port_is_unsure():
+    sp = rule("from-1000", 100, "Allow", "Tcp", "443", src="10.0.1.0/24")
+    sp["properties"]["sourcePortRange"] = "1000"
+    got = azure_debug._rules(
+        {"id": NSG, "name": "n", "properties": {"securityRules": [sp]}},
+        False,
+        ["10.0.2.4/32"],
+        set(),
+        [],
+    )
+    assert got[0].peers == ["?n rule from-1000 limits source ports"]
+
+
 async def test_database_private_endpoint_and_refusals():
     db = await ends(world(), DB, "Microsoft.Sql/servers/databases", "main")
     assert db[0].addrs == ["10.0.2.9/32"] and db[0].ingress == []  # policies off: no NSG
@@ -191,7 +213,7 @@ async def test_activity_log_newest_first_scrubbed_and_paged(monkeypatch):
              "status": {"value": "Succeeded"}}  # fmt: skip
     old = [{"eventTimestamp": f"2026-11-{d:02d}T00:00:00Z", "operationName": {"value": "a/b/write"}}
            for d in range(1, 30)] * 2  # fmt: skip
-    nxt = f"{ARM}/next?skiptoken=2"
+    nxt = f"{ARM}/subscriptions/s1/providers/microsoft.insights/eventtypes/management/values?skiptoken=2"
     http = FakeHttp({log_url(): {"value": [stop, start, *old], "nextLink": nxt},
                      nxt: {"value": [start]}})  # fmt: skip
     ctx = make_ctx(CREDS, http)
@@ -210,6 +232,12 @@ async def test_activity_log_newest_first_scrubbed_and_paged(monkeypatch):
     assert len(last.events) == 1 and last.next is None
     with pytest.raises(CloudError):
         await azure_debug.history(ctx, stored(WEB, "x"), "0 https://evil.test/x")
+    with pytest.raises(
+        CloudError
+    ):  # Azure's own host, but not the Activity Log of this subscription
+        await azure_debug.history(
+            ctx, stored(WEB, "x"), f"0 {ARM}/subscriptions/s1/resourceGroups/rg"
+        )
 
 
 async def test_activity_log_refusal_and_unregistered_provider(monkeypatch):

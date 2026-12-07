@@ -135,6 +135,16 @@ async def test_path_refusals_and_the_internet(infra, debug):
     assert bad.status_code == 422
 
 
+async def test_an_end_with_no_address_is_a_refusal(infra, debug):
+    async def nothing(ctx, stored):
+        return []
+
+    debug.endpoint = nothing
+    got = await post_path(infra, rid("/lb/front"), rid("/vm/web"))
+    assert got.status_code == 422 and got.json()["detail"]["code"] == "unsupported"
+    assert got.json()["detail"]["message"].startswith("OmniKrux found no network address for")
+
+
 async def test_across_clouds_is_not_sure_and_reads_nothing(infra, debug):
     infra.hub.accounts.append({"id": "aw1", "provider": "aws", "name": "Shop", "scope": "1"})
     infra.readers["aws"].resources = [found("/vm/api")]

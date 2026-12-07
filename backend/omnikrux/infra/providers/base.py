@@ -264,16 +264,28 @@ _SECRET_WORDS = (
     "sessionkey",
     "authorization",
     "cookie",
+    "apikey",
+    "connectionstring",
+    "signature",
 )
+HIDDEN_VALUES = (
+    "startup-script",
+    "startupscript",
+    "user-data",
+    "userdata",
+)  # metadata entries named for scripts
 
 
 def scrub(raw: Any) -> Any:
     """An audit event as shown: every value under a key that sounds secret is dropped."""
     if isinstance(raw, dict):
+        label = str(raw.get("name") or raw.get("key") or "").lower().replace("_", "")
+        hide = label in HIDDEN_VALUES or any(w in label for w in _SECRET_WORDS)  # a {name, value}
         return {
             k: scrub(v)
             for k, v in raw.items()
             if not any(w in str(k).lower().replace("_", "") for w in _SECRET_WORDS)
+            and not (hide and k == "value")
         }
     if isinstance(raw, list):
         return [scrub(v) for v in raw]

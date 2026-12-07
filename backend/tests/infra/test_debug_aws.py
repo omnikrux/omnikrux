@@ -86,6 +86,30 @@ async def test_security_group_from_the_lb_reaches_then_a_changed_rule_blocks():
     assert got.hops[-1].native_id == f"arn:aws:ec2:eu-west-1:{ACCT}:security-group/sg-web"
 
 
+async def test_an_egress_only_gateway_is_no_internet_route_and_a_prefix_list_is_unread():
+    tables = {
+        "RouteTables": [
+            {
+                "Associations": [{"Main": True}],
+                "Routes": [
+                    {"DestinationCidrBlock": "10.0.0.0/16", "GatewayId": "local"},
+                    {"DestinationPrefixListId": "pl-1", "NatGatewayId": "nat-1"},
+                    {"DestinationCidrBlock": "0.0.0.0/0", "EgressOnlyInternetGatewayId": "eigw-1"},
+                ],
+            }
+        ]
+    }
+    web = await ends({**world(), ("ec2", "describe_route_tables"): tables}, WEB, "ec2:instance")
+    assert web[0].internet == net.DENY  # no public address, and no igw route either
+    assert [r.cidr for r in web[0].routes][1] == "?a prefix list (pl-1)"
+    lb = await ends(
+        {**world(), ("ec2", "describe_route_tables"): tables},
+        LB,
+        "elasticloadbalancing:loadbalancer",
+    )
+    assert lb[0].internet == net.DENY and "no route to an internet gateway" in lb[0].internet_why
+
+
 async def test_internet_needs_a_public_address_and_an_open_group():
     web = await ends(world(), WEB, "ec2:instance")
     got = net.check([net.THE_INTERNET], web, "tcp", 443)

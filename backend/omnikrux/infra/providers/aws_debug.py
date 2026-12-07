@@ -4,7 +4,6 @@ policies and customer managed IAM policies. All free reads: never CloudWatch met
 Reachability Analyzer or Network Access Analyzer."""
 
 import asyncio
-import ipaddress
 import json
 import time
 from dataclasses import dataclass
@@ -131,7 +130,8 @@ def _acl_layer(acl: dict, arn: str) -> Layer:
             stateless=True,
         )
         (egress if e.get("Egress") else ingress).append(rule)
-    return Layer(f"network ACL {_name(acl, acl['NetworkAclId'])}", arn, True, ingress, egress)
+    return Layer(f"network ACL {_name(acl, acl['NetworkAclId'])}", arn, True, ingress, egress,
+                 edge=True)  # fmt: skip
 
 
 def _route_kind(r: dict) -> tuple[str, str]:
@@ -152,9 +152,11 @@ def _routes(table: dict | None) -> list[Route]:
     out = []
     for r in (table or {}).get("Routes") or []:
         cidr = r.get("DestinationCidrBlock") or r.get("DestinationIpv6CidrBlock")
-        if cidr:  # prefix list destinations are left out; the longest CIDR match still holds
-            target, kind = _route_kind(r)
+        target, kind = _route_kind(r)
+        if cidr:
             out.append(Route(cidr, target, kind))
+        elif r.get("DestinationPrefixListId"):  # unreadable, so the check says unsure
+            out.append(Route(f"?a prefix list ({r['DestinationPrefixListId']})", target, kind))
     return out
 
 
@@ -191,8 +193,7 @@ class _Vpc:
         if acl is None:
             caveats.append(f"OmniKrux couldn't find the network ACL of subnet {subnet}.")
         routes = _routes(self.tables.get(subnet))
-        to_igw = any(r.kind == "internet" and ipaddress.ip_network(r.cidr).prefixlen == 0
-                     for r in routes)  # fmt: skip
+        to_igw = any(r.cidr == "0.0.0.0/0" and r.target.startswith("igw-") for r in routes)
         if not public:
             internet, why = DENY, private_why
         elif not to_igw:
@@ -201,7 +202,7 @@ class _Vpc:
             internet, why = ALLOW, ""
         return End(name, kind, None, native_id, self.id, addrs, {f"sg:{g}" for g in sgs},
                    [x for x in (sg, acl_layer) if x], [x for x in (acl_layer, sg) if x], routes,
-                   internet, why, caveats)  # fmt: skip
+                   internet, why, caveats, subnet)  # fmt: skip
 
     def cidr(self, subnet: str) -> str:
         return (self.subnets.get(subnet) or {}).get("CidrBlock") or "0.0.0.0/0"
@@ -498,28 +499,38 @@ async def _entities(ctx, keys, region, policy_arn: str) -> list[str]:
 async def _iam_grants(ctx, keys, region, found: Stored) -> tuple[list[Grant], list[str]]:
     grants, notes = [], []
     service = PREFIX.get(_service_of(found), _service_of(found))
-    for name in ADMIN:
+    gate = asyncio.Semaphore(5)  # the IAM reads run side by side, five at a time
+
+    async def admin(name: str) -> list[Grant]:
         arn = f"arn:aws:iam::aws:policy/{name}"
-        for who in await _entities(ctx, keys, region, arn):
-            grants.append(Grant(who, can_text({"all"}), f"the AWS managed policy {name}", arn))
+        async with gate:
+            whos = await _entities(ctx, keys, region, arn)
+        return [
+            Grant(who, can_text({"all"}), f"the AWS managed policy {name}", arn) for who in whos
+        ]
+
+    for found_grants in await asyncio.gather(*(admin(n) for n in ADMIN)):
+        grants += found_grants
     policies = await _pages(ctx, keys, "iam", "list_policies", region, "Policies", "Marker",
                             Scope="Local", OnlyAttached=True)  # fmt: skip
     if len(policies) > MAX_POLICIES:
         notes.append(
             f"OmniKrux read the first {MAX_POLICIES} of {len(policies)} customer policies."
         )
-    for p in policies[:MAX_POLICIES]:
-        version = await _r(ctx, keys, "iam", "get_policy_version", region, PolicyArn=p["Arn"],
-                           VersionId=p["DefaultVersionId"])  # fmt: skip
-        doc = _doc(pick(version, "PolicyVersion.Document"))
-        hits = [(s, v) for s in _list(doc.get("Statement"))
-                if (v := _covers(s, found.native_id, service)) is not None]  # fmt: skip
-        if not hits:
-            continue
-        for who in await _entities(ctx, keys, region, p["Arn"]):
-            for s, verbs in hits:
-                grants.append(Grant(who, can_text(verbs), f"the policy {p['PolicyName']}", p["Arn"],
-                                    _unsure(s), s.get("Effect") == "Deny"))  # fmt: skip
+
+    async def policy(p: dict) -> list[Grant]:
+        async with gate:
+            version = await _r(ctx, keys, "iam", "get_policy_version", region, PolicyArn=p["Arn"],
+                               VersionId=p["DefaultVersionId"])  # fmt: skip
+            doc = _doc(pick(version, "PolicyVersion.Document"))
+            hits = [(s, v) for s in _list(doc.get("Statement"))
+                    if (v := _covers(s, found.native_id, service)) is not None]  # fmt: skip
+            whos = await _entities(ctx, keys, region, p["Arn"]) if hits else []
+        return [Grant(who, can_text(verbs), f"the policy {p['PolicyName']}", p["Arn"], _unsure(s),
+                      s.get("Effect") == "Deny") for who in whos for s, verbs in hits]  # fmt: skip
+
+    for found_grants in await asyncio.gather(*(policy(p) for p in policies[:MAX_POLICIES])):
+        grants += found_grants
     notes.append("Inline policies and AWS managed policies other than AdministratorAccess and "
                  "PowerUserAccess are not read.")  # fmt: skip
     return grants, notes
@@ -575,7 +586,7 @@ async def canvas(ctx: Ctx, network: Stored) -> Canvas:
                 blocks.append(
                     Block(gid, route.target, "peer" if route.kind == "peering" else "gateway", me)
                 )
-            lines.append(Line(sid, gid, "route", route.cidr))
+            lines.append(Line(sid, gid, "route", route.cidr.lstrip("?")))
     members: dict[str, list[str]] = {}  # security group id -> blocks using it
     by_instance: dict[str, str] = {}
     for i in (i for r in reservations for i in r.get("Instances") or []):

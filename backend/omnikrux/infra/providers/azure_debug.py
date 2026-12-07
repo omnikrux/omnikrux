@@ -6,7 +6,7 @@ import asyncio
 import ipaddress
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from omnikrux.cloud.endpoints import same_origin
 from omnikrux.cloud.http import CloudError
@@ -218,6 +218,12 @@ def _rules(nsg: dict, out: bool, mine: list[str], groups: set[str], space: list[
         peers = [t for x in _prefixes(p, peer_side) for t in _tag(x, space)] + _asgs(p, peer_side)
         if own == "part":
             peers = [f"?{label}, which covers only some of this end's addresses"]
+        if p.get("sourcePortRange") not in (None, "*") or p.get("sourcePortRanges") not in (
+            None,
+            [],
+            ["*"],
+        ):  # the neutral model has no source ports; a limit on them makes the rule unsure
+            peers = [f"?{label} limits source ports"]
         action = ALLOW if p.get("access") == "Allow" else DENY
         for ports in _ports(p):
             rules.append(Rule(label, action, _proto(p.get("protocol")), ports, peers or ["*"],
@@ -279,6 +285,9 @@ async def _end(ctx: Ctx, found: Stored, kind: str, subnet_id: str | None,
     )
     ingress = [_layer(x, addrs, groups, space) for x in (sub_nsg, nic) if x]
     egress = [_layer(x, addrs, groups, space) for x in (nic, sub_nsg) if x]
+    if kind == "vm" and internet == ALLOW and not ingress:
+        internet = DENY
+        why = "Azure closes a public address to inbound traffic when no network security group allows it."
     # a route table's own routes win over the system routes of the same length, so they go first
     routes = (_udrs(table) + [Route(c, _last(vnet_id), "local") for c in local]
               + [Route(c, name, "peering") for name, cs in peers for c in cs]
@@ -399,7 +408,12 @@ async def history(ctx: Ctx, found: Stored, cursor: str | None) -> History:
     arm, sub = _arm(ctx), _sub(found.native_id)
     if cursor:
         skip_text, _, url = cursor.partition(" ")
-        if not skip_text.isdigit() or not same_origin(url, arm):
+        want = f"/subscriptions/{sub.lower()}/providers/microsoft.insights/eventtypes/management/values"
+        if (
+            not skip_text.isdigit()
+            or not same_origin(url, arm)
+            or urlsplit(url).path.lower() != want
+        ):
             raise CloudError("This page of the history isn't from Azure. Open the history again.",
                              status=400)  # fmt: skip
         skip = int(skip_text)
