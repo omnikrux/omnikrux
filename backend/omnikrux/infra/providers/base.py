@@ -262,6 +262,8 @@ _SECRET_WORDS = (
     "privatekey",
     "accesskey",
     "sessionkey",
+    "authorization",
+    "cookie",
 )
 
 
