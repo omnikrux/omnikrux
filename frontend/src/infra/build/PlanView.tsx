@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { failure } from "../../api/http";
+import { failure, HttpError } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago } from "../api";
 import { applyPlan, cancelPlan, chooseDrift, getPlan, planOutput, startPlan, type Action, type Environment, type Plan } from "./api";
@@ -35,7 +35,7 @@ function usePlan(id: string) {
       } catch (err) {
         if (!on) return;
         setError(failure(err));
-        timer = setTimeout(tick, 5000);
+        if (!(err instanceof HttpError && err.status < 500)) timer = setTimeout(tick, 5000);
       }
     };
     void tick();
@@ -50,8 +50,8 @@ function Countdown({ to }: { to: string }) {
   return <b className={styles.count}>{String(Math.floor(s / 60)).padStart(2, "0")}:{String(s % 60).padStart(2, "0")}</b>;
 }
 
-export default function PlanView({ env, planId, onBack, onPlan, onChanged }: {
-  env: Environment; planId: string; onBack(): void; onPlan(id: string): void; onChanged(e: Environment): void;
+export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged }: {
+  env: Environment; planId: string; onBack(): void; onPlan(id: string): void; onRun(): void; onChanged(e: Environment): void;
 }) {
   const now = useNow(30_000);
   const { plan, lines, error, take } = usePlan(planId);
@@ -60,6 +60,8 @@ export default function PlanView({ env, planId, onBack, onPlan, onChanged }: {
   const [refused, setRefused] = useState<string | null>(null);
   const log = useRef<HTMLPreElement>(null);
   useEffect(() => { setTyped(""); setRefused(null); }, [planId]);
+  // The environment bar must not keep saying what was true before this run moved on.
+  useEffect(() => { if (plan) onRun(); }, [plan?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [lines]);
 
   const act = (fn: () => Promise<void>) => { setSending(true); setRefused(null); fn().catch(err => setRefused(failure(err))).finally(() => setSending(false)); };
@@ -91,7 +93,7 @@ export default function PlanView({ env, planId, onBack, onPlan, onChanged }: {
           {env.protected && <span className={shared.badge} data-tone="warn">Protected</span>}
         </div>
         <p className={styles.planSum} role="status">
-          {!plan && "Loading the plan…"}
+          {!plan && !error && "Loading the plan…"}
           {plan?.status === "planning" && <><span className={shared.spin} aria-hidden="true" /> Planning. This can take a minute.</>}
           {plan && plan.status !== "planning" && (changes.length ? `${changes.length} ${changes.length === 1 ? "change" : "changes"}: ${counts(changes)}.` : plan.status === "failed" ? "The plan failed." : "Nothing to change. Live matches the definitions.")}
           {plan && ` Planned ${ago(plan.created_at, now)}.`}
@@ -147,7 +149,7 @@ export default function PlanView({ env, planId, onBack, onPlan, onChanged }: {
             </div>
           )}
           {plan?.status === "applying" && <p><span className={shared.spin} aria-hidden="true" /> Applying. You can leave this page, it keeps running.</p>}
-          {plan?.status === "applied" && <p className={shared.alert}><span><b>Applied.</b> Live matches this plan.</span></p>}
+          {plan?.status === "applied" && <p className={shared.alert}><span><b>Applied.</b></span></p>}
           {plan?.status === "cancelled" && <p className={shared.alert} data-tone="warn"><span><b>Cancelled.</b> What was still waiting was not done.</span></p>}
           {plan?.status === "failed" && <p className={shared.alert} data-tone="bad" role="alert"><span><b>{plan.error?.key ? `${plan.error.key} failed. ` : "It failed. "}</b>{plan.error?.message}</span></p>}
           {refused && <p className={shared.alert} data-tone="bad" role="alert">{refused}</p>}

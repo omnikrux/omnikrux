@@ -144,7 +144,7 @@ export default function Environments({ o }: { o: Overview }) {
         </>
       )}
       {creating && <NewEnvironment o={o} services={services} onClose={() => setCreating(false)} />}
-      {adopting && <Adopt {...adopting} onClose={() => setAdopting(null)} />}
+      {adopting && <Adopt key={`${adopting.service}/${adopting.environment}`} {...adopting} onClose={() => setAdopting(null)} />}
     </>
   );
 }

@@ -125,6 +125,26 @@ describe("editor", () => {
     expect(await screen.findByText(/Oracle Cloud changes come in a later step/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Review plan" })).toBeNull();
   });
+  it("never sends a failed older list over a newer one", async () => {
+    let release!: () => void;
+    let puts = 0;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") return real(url, init);
+      const response = await real(url, init);
+      if (++puts !== 1) return response;
+      await new Promise<void>(done => { release = done; });
+      return { ok: false, status: 500, json: async () => ({}) } as Response;
+    }));
+    open("#/infra/build/e1");
+    await waitFor(() => expect(puts).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: "VM" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    release();
+    await waitFor(() => expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(1));
+    expect(sent("PUT", "/api/infra/environments/e1/definitions").at(-1)!.body.definitions).toHaveLength(3);
+    expect(puts).toBe(2);
+  });
   it("removes a selected block with Delete", async () => {
     open("#/infra/build/e1");
     fireEvent.keyDown(await screen.findByRole("button", { name: /orders-db, Database/ }), { key: "Delete" });
@@ -171,6 +191,14 @@ describe("plan", () => {
     expect(sent("POST", "/api/infra/plans/p1/apply")[0].body).toEqual({ confirm_name: "prod" });
     // A plan to confirm must not be dropped by a save the user did not make.
     expect(sent("PUT", "/api/infra/environments/e1/definitions")).toHaveLength(0);
+  });
+  it("goes back to the canvas and stays there", async () => {
+    open("#/infra/build/e1");
+    await screen.findByRole("button", { name: "Apply 1 change" });
+    fireEvent.click(screen.getByRole("button", { name: "Back to canvas" }));
+    expect(await screen.findByRole("button", { name: "Review plan" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Last plan" })).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Apply 1 change" })).toBeNull();
   });
   it("cancels a waiting delete", async () => {
     current = plan({ status: "waiting", apply_at: new Date(Date.now() + 600_000).toISOString() });

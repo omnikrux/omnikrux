@@ -57,10 +57,13 @@ function DriftList({ drift, checkedAt, busy, oracle, onChoose }: { drift: Drift[
   );
 }
 
-function Workspace({ env, account, siblings, onEnv }: { env: Environment; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void }) {
+function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Environment; first: boolean; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void }) {
   const client = useQueryClient();
   const [defs, setDefs] = useState(env.definitions);
   const [selected, setSelected] = useState<string | null>(null);
+  // The form is remounted when another block is picked, not when this one is renamed, so focus stays.
+  const [formId, setFormId] = useState(0);
+  const select = (k: string | null) => { if (k !== selected) setFormId(n => n + 1); setSelected(k); };
   const [driftOpen, setDriftOpen] = useState(false);
   const [saved, setSaved] = useState<Saved | null>(null);
   const [pending, setPending] = useState(0);
@@ -68,12 +71,14 @@ function Workspace({ env, account, siblings, onEnv }: { env: Environment; accoun
   const [note, setNote] = useState<string | null>(null);
   const [acting, setActing] = useState(false);
   const [removing, setRemoving] = useState(false);
-  // A run that is waiting, applying or ready to confirm opens on the plan.
-  const [planId, setPlanId] = useState<string | null>(() => (env.status === "plan_waiting" || env.status === "applying" ? env.plan_id : null));
+  // Arriving on a run that is waiting, applying or ready opens the plan. "Back to canvas" must stay on the canvas.
+  const [planId, setPlanId] = useState<string | null>(() => (first && (env.status === "plan_waiting" || env.status === "applying") ? env.plan_id : null));
   const [opened] = useState(() => env.definitions);
   const baseline = useRef<Record<string, string> | null>(env.status === "new" ? {} : null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const unsent = useRef<Definition[] | null>(null);
+  const latest = useRef(env.definitions);
+  const inFlight = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const drift = useDrift(env.id, env.last_apply_at !== null);
 
@@ -84,18 +89,28 @@ function Workspace({ env, account, siblings, onEnv }: { env: Environment; accoun
     if (!list) return queue.current;
     unsent.current = null;
     setPending(n => n + 1);
+    inFlight.current++;
     queue.current = queue.current.then(() => saveDefinitions(env.id, list)).then(
       r => { baseline.current ??= r.code; setSaved(r); setSaveError(null); return r; },
-      err => { unsent.current ??= list; setSaveError(failure(err)); return null; },
-    ).finally(() => setPending(n => n - 1));
+      // Only the newest list is ever sent again: a failed older one must not overwrite a newer one.
+      err => { if (list === latest.current) { unsent.current = list; setSaveError(failure(err)); } return null; },
+    ).finally(() => { inFlight.current--; setPending(n => n - 1); });
     return queue.current;
   }, [env.id]);
   // The first save of an opened environment brings the code and the problems.
   useEffect(() => { if (!planId && env.definitions.length) { unsent.current ??= env.definitions; void flush(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Leaving the page must not lose the last keystrokes.
   useEffect(() => () => { void flush(); }, [flush]);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (unsent.current || inFlight.current) e.preventDefault(); };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
 
   const edit = (next: Definition[]) => {
+    // While a plan or a drift choice is being sent, what is on screen must stay what was sent.
+    if (acting) return;
+    latest.current = next;
     setDefs(next);
     onEnv({ ...env, definitions: next });
     unsent.current = next;
@@ -108,21 +123,22 @@ function Workspace({ env, account, siblings, onEnv }: { env: Environment; accoun
     const def: Definition = { key, type, provider: account!.provider, account_id: account!.id, region: env.region, core: blank(t.fields), extras: {}, links: [], adopted_from: null };
     const next = [...defs, def];
     edit((onKey && connect(next, key, onKey)) || next);
-    setSelected(key);
+    select(key);
     setDriftOpen(false);
   };
-  const drop = (key: string) => { edit(remove(defs, key)); if (selected === key) setSelected(null); };
+  const drop = (key: string) => { edit(remove(defs, key)); if (selected === key) select(null); };
 
   const act = (fn: () => Promise<void>) => { setActing(true); setNote(null); fn().catch(err => setNote(failure(err))).finally(() => setActing(false)); };
   const review = () => act(async () => {
     await flush();
     const r = await queue.current as Saved | null | undefined;
     if (unsent.current) throw new Error("The last change is not saved yet, so there is nothing safe to plan.");
-    if (r?.problems.length) { setSelected(r.problems[0].key); setDriftOpen(false); throw new Error("Fix the marked fields first."); }
+    if (r?.problems.length) { select(r.problems[0].key); setDriftOpen(false); throw new Error("Fix the marked fields first."); }
     setPlanId((await startPlan(env.id)).id);
   });
   const chooseDriftFor = (key: string, choice: "keep" | "revert") => act(async () => {
     await flush();
+    if (unsent.current) throw new Error("The last change is not saved yet. Save it first, then choose.");
     const r = await chooseDrift(env.id, key, choice);
     void client.invalidateQueries({ queryKey: ["infra", "drift", env.id] });
     if (r.plan) { onEnv(r.environment); setPlanId(r.plan.id); }
@@ -165,7 +181,7 @@ function Workspace({ env, account, siblings, onEnv }: { env: Environment; accoun
       {drift.isError && <p className={shared.alert} data-tone="warn"><span>Drift could not be checked. {failure(drift.error)}</span></p>}
 
       {planId
-        ? <PlanView env={{ ...env, definitions: defs }} planId={planId} onBack={back} onPlan={setPlanId} onChanged={e => { setDefs(e.definitions); onEnv(e); }} />
+        ? <PlanView env={{ ...env, definitions: defs }} planId={planId} onBack={back} onPlan={setPlanId} onRun={onRun} onChanged={e => { setDefs(e.definitions); onEnv(e); }} />
         : (
           <>
             <div className={styles.mid}>
@@ -176,12 +192,12 @@ function Workspace({ env, account, siblings, onEnv }: { env: Environment; accoun
               </section>
               <section className={`${shared.island} ${styles.cv}`} aria-label="Diagram">
                 <p className={styles.legend}><span>Drag one block onto another to connect them. Delete removes the selected one.</span></p>
-                <BuildCanvas defs={defs} selected={selected} bad={problems.map(p => p.key)} onSelect={k => { setSelected(k); if (k) setDriftOpen(false); }} onDrop={add}
+                <BuildCanvas defs={defs} selected={selected} bad={problems.map(p => p.key)} onSelect={k => { select(k); if (k) setDriftOpen(false); }} onDrop={add}
                   onConnect={(a, b) => { const next = connect(defs, a, b); if (next) edit(next); else setNote("Those two cannot be connected."); }} onDelete={drop} />
               </section>
               <section className={`${shared.island} ${styles.form}`} aria-label="Settings">
                 {driftOpen && drifted.length > 0 ? <DriftList drift={drifted} checkedAt={drift.data!.checked_at} busy={acting} oracle={oracle} onChoose={chooseDriftFor} />
-                  : def ? <Form key={def.key} def={def} defs={defs} before={opened.find(d => d.key === def.key)} env={env} problems={problems}
+                  : def ? <Form key={formId} def={def} defs={defs} before={opened.find(d => d.key === def.key)} env={env} problems={problems}
                       onChange={d => edit(defs.map(x => (x.key === d.key ? d : x)))} onRename={to => { edit(rename(defs, def.key, to)); setSelected(to); }} onDelete={() => drop(def.key)} />
                   : <p className={shared.hint}>{account ? "Select a block to set it up. Nothing is sent to a cloud while you edit." : "The cloud login of this environment is not available, so nothing can be added."}</p>}
               </section>
@@ -207,5 +223,9 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
   if (q.isPending) return <p className={shared.hint} role="status">Loading the environment…</p>;
   if (q.isError) return <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><a href="#/infra/build">All environments</a></p>;
   const env = q.data;
-  return <Workspace key={revision} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} />;
+  const onRun = () => {
+    void client.invalidateQueries({ queryKey: ["infra", "environment", id] });
+    void client.invalidateQueries({ queryKey: ["infra", "environments"] });
+  };
+  return <Workspace key={revision} first={revision === 0} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} />;
 }
