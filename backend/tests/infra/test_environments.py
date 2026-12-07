@@ -12,6 +12,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
+from omnikrux.infra.engine.runs import scope_variables, sensitive_variables
 from omnikrux.infra.models import Environment, Plan, Secret
 from tests.infra.conftest import found
 
@@ -465,3 +466,20 @@ async def test_keep_on_an_import_plan_writes_the_cloud_values_and_plans_again(bu
         f"/api/infra/environments/{env['id']}/drift/other", json={"choice": "keep"}
     )
     assert gone.status_code == 404
+
+
+async def test_the_real_translator_writes_what_the_engine_reads(infra):
+    """Without OpenTofu: the code the API answers names the secret and the scope to pass."""
+    infra.hub.lend["az1"] = AZURE
+    await infra.synced()
+    env = await new_env(infra.client)
+    db = {"key": "db", "type": "database", "provider": "azure", "account_id": "az1",
+          "region": "westeurope", "links": [], "core": {"engine": "postgres", "version": "16",
+          "size": "B_Standard_B1ms", "storage_gb": 50, "backups_days": 7, "public": True},
+          "extras": {}}  # fmt: skip
+    answer = await define(infra.client, env["id"], [db])
+    assert answer["problems"] == [], answer["problems"]
+    code = answer["code"]
+    assert sensitive_variables(code) == ["db__password"]
+    assert scope_variables(code) == {"scope_az1": "az1"}
+    assert "= var.db__password" in code["main.tf"]  # a reference, never a value
