@@ -106,7 +106,7 @@ describe("editor", () => {
     await waitFor(() => expect(screen.getByText("# 3")).toBeTruthy());
   });
   it("shows a problem at its field and does not plan", async () => {
-    routes["PUT /api/infra/environments/e1/definitions"] = () => [200, { code: {}, problems: [{ key: "orders-db", field: "size", message: "Choose a size." }] }];
+    routes["PUT /api/infra/environments/e1/definitions"] = () => [200, { code: {}, problems: [{ key: "orders-db", field: "core.size", message: "Choose a size." }] }];
     open("#/infra/build/e1");
     fireEvent.click(await screen.findByRole("button", { name: "Review plan" }));
     expect(await screen.findByText("Choose a size.")).toBeTruthy();
@@ -162,7 +162,7 @@ describe("editor", () => {
   });
   it("offers both choices for drift and opens the plan that puts it back", async () => {
     env = environment({ status: "drift" });
-    routes["GET /api/infra/environments/e1/drift"] = () => [200, { items: [{ key: "orders-db", field: "size", definition: "db.t3.micro", live: "db.t3.large" }], checked_at: iso() }];
+    routes["GET /api/infra/environments/e1/drift"] = () => [200, { items: [{ key: "orders-db", field: "core.size", definition: "db.t3.micro", live: "db.t3.large" }], checked_at: iso() }];
     routes["POST /api/infra/environments/e1/drift/orders-db"] = () => [200, { environment: env, plan: current }];
     open("#/infra/build/e1");
     fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));

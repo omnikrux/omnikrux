@@ -64,7 +64,7 @@ export default function BuildCanvas({ defs, selected, plan, bad, onSelect, onDro
     <div className={styles.cvScroll} onDragOver={edit ? e => { if (e.dataTransfer.types.includes(DRAG_TYPE)) e.preventDefault(); } : undefined} onDrop={edit ? drop : undefined}
       onClick={() => onSelect?.(null)} onPointerUp={edit ? up : undefined}>
       {blocks.length === 0
-        ? <p className={styles.cvEmpty}>{edit ? "Drag a type here from the left, or press one to add it." : "Nothing to draw."}</p>
+        ? <p className={styles.cvEmpty}>{edit ? "Drag a type here, or press one to add it." : "Nothing to draw."}</p>
         : (
           <svg width={lay.w} height={lay.h} role="group" aria-label="Diagram of the environment">
             {lay.containers.map(b => draw(b.id, true))}

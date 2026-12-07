@@ -44,7 +44,7 @@ function DriftList({ drift, checkedAt, busy, oracle, onChoose }: { drift: Drift[
           <b>{key}</b>
           <table className={shared.table}>
             <thead><tr><th>Field</th><th>Written here</th><th>Live</th></tr></thead>
-            <tbody>{drift.filter(d => d.key === key).map(d => <tr key={d.field}><td>{d.field}</td><td>{show(d.definition)}</td><td>{show(d.live)}</td></tr>)}</tbody>
+            <tbody>{drift.filter(d => d.key === key).map(d => <tr key={d.field}><td>{d.field.replace(/^core./, "")}</td><td>{show(d.definition)}</td><td>{show(d.live)}</td></tr>)}</tbody>
           </table>
           <div className={styles.buttons}>
             <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "keep")}>Keep live change</button>
