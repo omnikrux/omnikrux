@@ -10,7 +10,6 @@ import type { Cluster, ClusterState, KindInfo, KindsResponse, OwnerRef, Resource
 import type { RowAction } from "../../features/actions/tools";
 import { FilterBar } from "../../features/chrome/FilterBar";
 import { capsOf, pageKey, pressed } from "../chrome/shortcuts";
-import { takeNewYaml, templateFor } from "../actions/newYaml";
 import type { Target } from "../navigation/navigation";
 import { KindTabs } from "../../features/chrome/KindTabs";
 import { NavigationNotice, NavigationProvider, useNavigator } from "../../features/navigation/navigation";
@@ -35,7 +34,7 @@ import {
 import { ViewBoundary } from "../shell/lazyView";
 import type { RowRequest } from "../../features/territories/TerritoryTable";
 import { useNow } from "../../hooks/useNow";
-import { ShellBridge } from "../shell/ShellBridge";
+import { ShellBridge, takeNewYaml } from "../shell/ShellBridge";
 import { HOME, kindView, type ClosedTab, type KubeView } from "../shell/workspace";
 import type { TabNav } from "../shell/browserHistory";
 import type { useDock } from "../dock/useDock";
@@ -331,9 +330,9 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
     bridge.setScope(all.map((t) => ({ ...t, noun })));
     return () => bridge.setScope(null);
   }, [all, kind.plural_label, bridge.setScope, paneActive]);
-  /** The open New from YAML, with the text it starts from ("" is empty). */
-  const [newYaml, setNewYaml] = useState<string | null>(null);
-  const onNewYaml = useCallback(() => setNewYaml(""), []);
+  /** The open New from YAML: the kind whose template it starts from, or "empty". */
+  const [newYaml, setNewYaml] = useState<KindInfo | "empty" | null>(null);
+  const onNewYaml = useCallback(() => setNewYaml("empty"), []);
   useEffect(() => { if (paneActive && takeNewYaml()) onNewYaml(); }, [paneActive, onNewYaml]);
   useEffect(() => {
     if (!paneActive) return;
@@ -408,7 +407,7 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
         <FilterBar paneActive={paneActive} clusters={list} scope={view.clusters} onScope={scope => { cancelJump(); lastText.current = 0; setScopeNotice(null); tabNav.navigate(v => v.page === "kind" ? {...v, clusters: scope, fromAttention: undefined} : v, "push"); }} value={filters} onChange={onFilters} chips={chips} counts={counts} namespaces={namespaces} columns={kind.columns} pickSource={all} action={
           <button type="button" className={`${s.btn} ${s.newButton}`} aria-disabled={noNew !== null} title={noNew ?? `New ${kind.label} from a template (${capsOf("newYaml")[0]} opens an empty one)`}
             aria-label={noNew ? `New. ${noNew}` : undefined}
-            onClick={() => { if (!noNew) setNewYaml(templateFor(kind)); }}>New</button>
+            onClick={() => { if (!noNew) setNewYaml(kind); }}>New</button>
         } />
         <NavigationNotice text={attention && landing.state === "missing" ? "This Pod is no longer available" : attention && landing.state === "error" ? "Could not verify this Pod. Try again." : attention && !landing.ready ? "Opening Pod… Waiting for live pod status" : nav.notice ?? scopeNoticeText} waiting={nav.waiting || (!!attention && landing.state === "waiting")} />
         {attention && landing.state === "error" && <button type="button" className={s.btn} onClick={landing.retry}>Try Pod again</button>}
@@ -465,7 +464,7 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
         clusterId={selectedRow?.cluster.id ?? (scoped.length === 1 ? scoped[0].id : null)}
         namespace={effective.namespace ?? "default"}
         namespacesOf={(id) => namespacesIn(all.filter((t) => t.cluster.id === id))}
-        template={newYaml}
+        from={newYaml === "empty" ? null : newYaml}
         onOpen={onOpenCreated}
         onClose={() => setNewYaml(null)}
       />

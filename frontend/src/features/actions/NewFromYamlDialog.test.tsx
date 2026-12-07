@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import type { Cluster } from "../../api/types";
+import type { Cluster, KindInfo } from "../../api/types";
 import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 import { countDocuments } from "./newYaml";
 import { NewFromYamlDialog } from "./NewFromYamlDialog";
@@ -37,12 +37,12 @@ function server(rows: object[], failing: string[] = []) {
   return calls;
 }
 
-function open(template = "kind: Deployment\n") {
+function open(from: KindInfo | null = null) {
   const onOpen = vi.fn();
   const onClose = vi.fn();
   const view = render(
     <QueryClientProvider client={new QueryClient()}>
-      <NewFromYamlDialog clusters={[CLUSTER]} clusterId="a" namespace="shop" namespacesOf={() => []} template={template} onOpen={onOpen} onClose={onClose} />
+      <NewFromYamlDialog clusters={[CLUSTER]} clusterId="a" namespace="shop" namespacesOf={() => []} from={from} onOpen={onOpen} onClose={onClose} />
     </QueryClientProvider>,
   );
   return { onOpen, onClose, view };
@@ -106,11 +106,11 @@ describe("New from YAML", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
     expect(first.onClose).not.toHaveBeenCalled();
     first.view.unmount();
-    open("other");
+    open();
     expect(((await editor()) as HTMLTextAreaElement).value).toBe("kind: Service\n");
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     cleanup();
-    open("other");
-    expect(((await editor()) as HTMLTextAreaElement).value).toBe("other");
+    open();
+    expect(((await editor()) as HTMLTextAreaElement).value).toBe("# Paste one or more documents, separated by ---\n");
   });
 });

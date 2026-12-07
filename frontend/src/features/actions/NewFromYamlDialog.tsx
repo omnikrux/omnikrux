@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { failure, postJson } from "../../api/http";
-import type { Cluster, Link } from "../../api/types";
+import type { Cluster, KindInfo, Link } from "../../api/types";
 import { DialogShell } from "../dock/ConfirmDialog";
 import cd from "../dock/ConfirmDialog.module.css";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import ad from "./ActionDialog.module.css";
-import { countDocuments, EMPTY_YAML } from "./newYaml";
+import { countDocuments, EMPTY_YAML, templateFor } from "./newYaml";
 import { EDITOR_UNAVAILABLE, loadCodeMirror, type MountedEditor } from "./lazyCodeMirror";
 import { discardPlans, useActions } from "./useActions";
 import s from "./NewFromYamlDialog.module.css";
@@ -32,21 +32,21 @@ const SKIPPED = { exists: "already exists", problem: "has a problem" };
 const nameOf = (row: Row) => `${row.kind} ${row.name}`.trim();
 const noun = (n: number) => (n === 1 ? "resource" : "resources");
 
-export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf, template, onOpen, onClose }: {
+export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf, from, onOpen, onClose }: {
   clusters: readonly Cluster[];
   /** The cluster in view; null when several are, and one has to be chosen. */
   clusterId: string | null;
   namespace: string;
   namespacesOf: (clusterId: string) => readonly string[];
-  /** The text to start from; "" for an empty editor. */
-  template: string;
+  /** The kind whose template to start from; null for an empty editor. */
+  from: KindInfo | null;
   /** Goes to an object; `edit` opens its Edit YAML. */
   onOpen: (target: Link & { clusterId: string }, edit: boolean) => void;
   onClose: () => void;
 }) {
   const id = useId();
   const { apply } = useActions();
-  const [start] = useState(() => draft ?? (template || EMPTY_YAML));
+  const [start] = useState(() => draft ?? (from ? templateFor(from) : EMPTY_YAML));
   const [restored] = useState(() => draft !== null);
   const text = useRef(start);
   const [changed, setChanged] = useState(restored);

@@ -1,10 +1,5 @@
 import type { KindInfo } from "../../api/types";
 
-// Asked for where no resource list is open (Kubernetes Home): the list that opens next takes it.
-let asked = false;
-export const askNewYaml = () => { asked = true; };
-export const takeNewYaml = () => { const was = asked; asked = false; return was; };
-
 const pods = (indent: string) => [
   "containers:",
   "  - name: app",
