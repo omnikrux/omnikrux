@@ -436,3 +436,32 @@ async def test_a_restart_fails_what_ran_and_waits_again_for_what_waited(build):
     got = (await build.client.get(f"/api/infra/plans/{ran.id}")).json()
     assert got["status"] == "failed" and got["error"]["code"] == "stopped"
     assert waited.id in state.runs.tasks and env["id"] in state.runs.busy
+
+
+async def test_keep_on_an_import_plan_writes_the_cloud_values_and_plans_again(build):
+    client = build.client
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web", size="s")])
+    state = build.app.state
+    first = Plan(id=uuid.uuid4().hex, environment_id=env["id"], status="ready", definitions=[],
+                 code={}, changes=[{"key": "web", "action": "import", "note": None,
+                                    "fields": [{"name": "size", "before": "B2s", "after": "B1s"}]}],
+                 output=[], adopt=True, live={"web": {"size": "B2s"}},
+                 created_at=state.clock())  # fmt: skip
+    async with state.sessionmaker() as session:
+        session.add(first)
+        await session.commit()
+    url = f"/api/infra/environments/{env['id']}/drift/web"
+    back = await client.post(url, json={"choice": "revert"})
+    assert back.status_code == 409 and back.json()["detail"]["code"] == "apply_the_plan"
+    kept = await client.post(url, json={"choice": "keep"})
+    assert kept.status_code == 200, kept.text
+    body = kept.json()
+    assert body["environment"]["definitions"][0]["extras"] == {"size": "B2s"}
+    assert body["plan"]["adopt"] is True and body["plan"]["id"] != first.id
+    await ended(client, body["plan"]["id"])
+    assert (await client.get(f"/api/infra/plans/{first.id}")).json()["status"] == "cancelled"
+    gone = await client.post(
+        f"/api/infra/environments/{env['id']}/drift/other", json={"choice": "keep"}
+    )
+    assert gone.status_code == 404

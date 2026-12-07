@@ -711,7 +711,7 @@ async def settle_drift(
     environment = await environment_or_404(session, environment_id)
     items = [i for i in await drift_items(request, session, environment) if i["key"] == key]
     if not items:
-        raise fail(404, "not_found", "This resource no longer differs from its definition.")
+        return await keep_imported(request, session, environment, key, body.choice)
     if body.choice == "revert":
         try:
             plan = await make_plan(request, session, environment)
@@ -731,6 +731,44 @@ async def settle_drift(
     await session.commit()
     await finish(request, record, True)
     return {"environment": await environment_out(request, session, environment), "plan": None}
+
+
+async def keep_imported(
+    request: Request, session, environment: Environment, key: str, choice: str
+) -> dict:
+    """An adopt whose import plan would change a resource: "keep" writes the cloud's values into
+    the definition's extras and plans the import again. "Put back" is applying that plan."""
+    plan = await session.scalar(
+        select(Plan)
+        .where(Plan.environment_id == environment.id, Plan.status != "cancelled")
+        .order_by(Plan.created_at.desc())
+        .limit(1)
+    )
+    differs = (
+        plan is not None
+        and plan.adopt
+        and plan.status == "ready"
+        and any(c["key"] == key and c["fields"] for c in plan.changes)
+    )
+    if not differs:
+        raise fail(404, "not_found", "This resource no longer differs from its definition.")
+    if choice == "revert":
+        raise fail(409, "apply_the_plan", "Apply the import plan to put the definition back.")
+    kept = (plan.live or {}).get(key)
+    if not kept:
+        raise fail(422, "cant_keep",
+                   "These values can't be kept. Apply the import plan to put the definition back.")  # fmt: skip
+    definitions = [dict(d) for d in environment.definitions]
+    for definition in definitions:
+        if definition["key"] == key:
+            definition["extras"] = {**(definition.get("extras") or {}), **kept}
+    environment.definitions = definitions
+    try:
+        plan = await make_plan(request, session, environment, adopt=True)
+    except Busy:
+        raise fail(409, "run_going", RUN_GOING) from None
+    return {"environment": await environment_out(request, session, environment),
+            "plan": plan_out(plan, environment)}  # fmt: skip
 
 
 def put(target: dict, field: str, value) -> None:

@@ -38,6 +38,7 @@ _SCHEMA = [
     changes JSON NOT NULL,
     destructive BOOLEAN NOT NULL,
     adopt BOOLEAN NOT NULL,
+    live JSON NOT NULL,
     planfile BLOB,
     output JSON NOT NULL,
     error JSON,

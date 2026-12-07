@@ -14,7 +14,7 @@ from datetime import timedelta
 from sqlalchemy import delete, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
-from omnikrux.infra.engine.changes import changes, destructive
+from omnikrux.infra.engine.changes import changes, destructive, kept_values
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.tofu import Run, TofuFailed
 from omnikrux.infra.models import Environment, Plan, Secret, utc
@@ -199,6 +199,7 @@ class Runs:
                 }
                 plan.changes = changes(shown, types)
                 plan.destructive = destructive(shown)
+                plan.live = kept_values(shown) if plan.adopt else {}
                 plan.planfile = self.state.box.encrypt(planfile)
                 plan.status = "ready"
                 environment.lock_file = run.lock_file

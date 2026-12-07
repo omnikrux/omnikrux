@@ -51,6 +51,39 @@ def destructive(shown: dict) -> bool:
     )
 
 
+def kept_values(shown: dict) -> dict[str, dict]:
+    """For an import plan: the value each changed argument of a definition's main resource has in
+    the cloud now, so "keep" can write it into the definition's extras. Sensitive values and
+    values OpenTofu only knows after apply are left out."""
+    out: dict[str, dict] = {}
+    for entry in shown.get("resource_changes") or []:
+        change = entry.get("change") or {}
+        address = str(entry.get("address") or "")
+        key = key_of(address)
+        main = "__" not in address.rsplit(".", 1)[-1]  # `<key>__<suffix>` blocks take no extras
+        if not (key and main and change.get("importing") and change.get("actions") == ["update"]):
+            continue
+        before, after = change.get("before") or {}, change.get("after") or {}
+        hidden = change.get("before_sensitive") or {}
+        unknown = change.get("after_unknown") or {}
+        for name, value in before.items():
+            if value == after.get(name) or _marked(unknown.get(name)) or _marked(hidden.get(name)):
+                continue
+            if _plain(value):
+                out.setdefault(key, {})[name] = value
+    return out
+
+
+def _plain(value) -> bool:
+    """shortcut: a nested block holds read-only values it can't be given back, so it is not kept;
+    keep blocks too once the translator says which of their fields are arguments."""
+    if isinstance(value, dict):
+        return all(_plain(v) and not isinstance(v, dict | list) for v in value.values())
+    if isinstance(value, list):
+        return all(not isinstance(v, dict | list) for v in value)
+    return value is not None
+
+
 def _action(change: dict) -> str:
     actions = change.get("actions") or ["no-op"]
     if "delete" in actions and "create" in actions:

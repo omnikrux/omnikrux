@@ -10,7 +10,7 @@ import pytest
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.engine import creds
-from omnikrux.infra.engine.changes import SENSITIVE, UNKNOWN, changes, destructive
+from omnikrux.infra.engine.changes import SENSITIVE, UNKNOWN, changes, destructive, kept_values
 from omnikrux.infra.engine.runs import (
     accounts_of,
     new_secret,
@@ -233,3 +233,19 @@ def test_helpers_for_drift_and_adopt():
     put(target, "core.subnets[0].cidr", "b")
     put(target, "core.size", "m")
     assert target == {"core": {"subnets": [{"cidr": "b"}], "size": "m"}}
+
+
+def test_an_import_plan_names_the_values_keep_can_write():
+    shown = {"resource_changes": [
+        change("azurerm_linux_virtual_machine.web", ["update"], importing={"id": "x"},
+               before={"size": "B2s", "tags": {"a": "1"}, "pw": "secret", "disk": [{"id": "d"}],
+                       "zone": "1", "ip": "1.2.3.4", "same": 1},
+               after={"size": "B1s", "tags": {}, "pw": "other", "disk": [], "zone": None,
+                      "same": 1},
+               before_sensitive={"pw": True}, after_unknown={"ip": True}),
+        change("azurerm_subnet.web__a", ["update"], importing={"id": "y"},
+               before={"cidr": "a"}, after={"cidr": "b"}),
+        change("azurerm_linux_virtual_machine.db", ["no-op"], importing={"id": "z"},
+               before={"size": "a"}, after={"size": "a"}),
+    ]}  # fmt: skip
+    assert kept_values(shown) == {"web": {"size": "B2s", "tags": {"a": "1"}, "zone": "1"}}

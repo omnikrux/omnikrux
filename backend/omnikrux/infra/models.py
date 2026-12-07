@@ -156,6 +156,8 @@ class Plan(Base):
     changes: Mapped[list] = mapped_column(JSON, default=list)
     destructive: Mapped[bool] = mapped_column(Boolean, default=False)
     adopt: Mapped[bool] = mapped_column(Boolean, default=False)
+    # an adopt plan: the imported value of each changed argument, per key, for "keep" (no secrets)
+    live: Mapped[dict] = mapped_column(JSON, default=dict)
     planfile: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # encrypted
     output: Mapped[list] = mapped_column(JSON, default=list)
     error: Mapped[dict | None] = mapped_column(JSON, nullable=True)
