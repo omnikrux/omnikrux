@@ -2,11 +2,16 @@
 with the fields that change. `tofu show -json` holds secret values in plain text next to masks
 saying which are sensitive, so every value passes through `_redact` first."""
 
+import re
+
 from omnikrux.infra.engine.tofu import key_of
 
 SENSITIVE = "(sensitive value)"
 UNKNOWN = "(known after apply)"
 DESTRUCTIVE = ("delete", "replace")
+# what the translator accepts as an extras argument (its validate refuses the rest)
+ARGUMENT = re.compile(r"[a-z_][a-z0-9_]*")
+SECRET = re.compile(r"(^|_)(password|secret|private_key)(_wo)?$")
 
 
 def changes(shown: dict, types: dict[str, str]) -> list[dict]:
@@ -69,7 +74,8 @@ def kept_values(shown: dict) -> dict[str, dict]:
         for name, value in before.items():
             if value == after.get(name) or _marked(unknown.get(name)) or _marked(hidden.get(name)):
                 continue
-            if _plain(value):
+            secret = SECRET.search(name) and not isinstance(value, bool)
+            if ARGUMENT.fullmatch(name) and not secret and _plain(value):
                 out.setdefault(key, {})[name] = value
     return out
 
@@ -79,8 +85,8 @@ def _plain(value) -> bool:
     keep blocks too once the translator says which of their fields are arguments."""
     if isinstance(value, dict):
         return all(_plain(v) and not isinstance(v, dict | list) for v in value.values())
-    if isinstance(value, list):
-        return all(not isinstance(v, dict | list) for v in value)
+    if isinstance(value, list):  # an empty list could be an empty block, which can't be written
+        return bool(value) and all(not isinstance(v, dict | list) for v in value)
     return value is not None
 
 

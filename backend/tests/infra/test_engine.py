@@ -239,13 +239,17 @@ def test_an_import_plan_names_the_values_keep_can_write():
     shown = {"resource_changes": [
         change("azurerm_linux_virtual_machine.web", ["update"], importing={"id": "x"},
                before={"size": "B2s", "tags": {"a": "1"}, "pw": "secret", "disk": [{"id": "d"}],
-                       "zone": "1", "ip": "1.2.3.4", "same": 1},
+                       "zone": "1", "ip": "1.2.3.4", "same": 1, "admin_password": "p",
+                       "disable_password": True, "Bad": 1, "ports": []},
                after={"size": "B1s", "tags": {}, "pw": "other", "disk": [], "zone": None,
-                      "same": 1},
+                      "same": 1, "admin_password": "q", "disable_password": False, "Bad": 2,
+                      "ports": [80]},
                before_sensitive={"pw": True}, after_unknown={"ip": True}),
         change("azurerm_subnet.web__a", ["update"], importing={"id": "y"},
                before={"cidr": "a"}, after={"cidr": "b"}),
         change("azurerm_linux_virtual_machine.db", ["no-op"], importing={"id": "z"},
                before={"size": "a"}, after={"size": "a"}),
     ]}  # fmt: skip
-    assert kept_values(shown) == {"web": {"size": "B2s", "tags": {"a": "1"}, "zone": "1"}}
+    assert kept_values(shown) == {
+        "web": {"size": "B2s", "tags": {"a": "1"}, "zone": "1", "disable_password": True}
+    }
