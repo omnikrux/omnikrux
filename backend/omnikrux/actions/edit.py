@@ -28,6 +28,7 @@ from omnikrux.kube.http import call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
 from omnikrux.resources.kinds import KindSpec
 from omnikrux.resources.yaml_out import SERVER_FIELDS, is_secret_resource
+from omnikrux.yaml_aliases import AliasFound, NoAliases
 
 CHANGED_IN_BETWEEN = (
     "{kind} {name} changed while you were editing. Your YAML is shown against the current"
@@ -44,6 +45,7 @@ NOT_TEXT = "Send the edited YAML as text."
 MAX_YAML_BYTES = 2 * 1024 * 1024
 TOO_LARGE = "The edited YAML is over 2 MB, too large to review here. Use kubectl to change it."
 UNREADABLE = "The edited YAML can't be read: {problem}. Fix it and review again."
+ALIASES = "YAML anchors and aliases are not supported here. Write the values out and review again."
 NOT_ONE_OBJECT = "The edited YAML must hold one object, a mapping such as the YAML tab shows."
 NO_VERSION = (
     "The edited YAML has no metadata.resourceVersion, so OmniKrux can't tell whether it was "
@@ -55,7 +57,7 @@ NOT_UPDATABLE = (
 )
 
 
-class _JsonLoader(yaml.SafeLoader):
+class _JsonLoader(NoAliases, yaml.SafeLoader):
     """YAML as Kubernetes reads it: a timestamp stays text, as JSON has no timestamps."""
 
 
@@ -69,13 +71,28 @@ def _parse(text: object) -> dict:
     """The one object the YAML holds; ActionError (422) in plain words otherwise."""
     if not isinstance(text, str):
         raise ActionError(422, NOT_TEXT)
-    try:
-        documents = [d for d in yaml.load_all(text, Loader=_JsonLoader) if d is not None]
-    except yaml.YAMLError as exc:
-        raise ActionError(422, UNREADABLE.format(problem=_yaml_problem(exc))) from None
+    documents = _load_documents(text, too_large=TOO_LARGE, unreadable=UNREADABLE)
     if len(documents) != 1 or not isinstance(documents[0], dict):
         raise ActionError(422, NOT_ONE_OBJECT)
     return documents[0]
+
+
+def _load_documents(text: str, *, too_large: str, unreadable: str) -> list:
+    """The documents of text a user typed or pasted; ActionError (413 or 422) otherwise."""
+    # surrogatepass: JSON can carry half a character, which must not break the size check.
+    if (
+        len(text) > MAX_YAML_BYTES // 4
+        and len(text.encode(errors="surrogatepass")) > MAX_YAML_BYTES
+    ):
+        raise ActionError(413, too_large)
+    try:
+        return [d for d in yaml.load_all(text, Loader=_JsonLoader) if d is not None]
+    except AliasFound:
+        raise ActionError(422, ALIASES) from None
+    except yaml.YAMLError as exc:
+        raise ActionError(422, unreadable.format(problem=_yaml_problem(exc))) from None
+    except Exception:  # noqa: BLE001 (a bad tag raises KeyError and others; so does deep nesting)
+        raise ActionError(422, unreadable.format(problem="it isn't valid YAML")) from None
 
 
 def _yaml_problem(exc: yaml.YAMLError) -> str:
@@ -107,14 +124,8 @@ class EditAction:
             raise ActionError(422, SECRET_EDIT)
         if "update" not in spec.verbs:
             raise ActionError(422, NOT_UPDATABLE.format(kind=spec.kind))
-        text = params.get("yaml")
-        if (
-            isinstance(text, str)
-            and len(text) > MAX_YAML_BYTES // 4
-            and (len(text.encode()) > MAX_YAML_BYTES)
-        ):
-            raise ActionError(413, TOO_LARGE)
-        body = await asyncio.to_thread(_parse, text)  # a large document takes seconds
+        # A thread: a large document takes seconds.
+        body = await asyncio.to_thread(_parse, params.get("yaml"))
         metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
         if (
             body.get("kind") != spec.kind

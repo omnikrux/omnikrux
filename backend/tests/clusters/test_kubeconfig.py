@@ -4,9 +4,11 @@ import pytest
 import yaml
 
 from omnikrux.clusters.kubeconfig import (
+    KubeconfigError,
     detect_provider,
     guess_environment,
     parse_kubeconfig,
+    parse_kubeconfig_file,
     read_kubeconfig_files,
     to_docker_host,
 )
@@ -234,3 +236,23 @@ def test_one_broken_context_does_not_drop_the_others(caplog):
     assert [c.context_name for c in out] == ["kind-good"]
     [warning] = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert "kind-bad" in warning and "64x3" not in warning
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("a: &a [x]\ncontexts: *a\n", "YAML anchors and aliases"),
+        ("contexts: !!bool secretword\n", "invalid YAML"),
+        ("contexts: " + "[" * 100_000, "invalid YAML"),
+    ],
+    ids=["alias", "bad-tag", "endless-nesting"],
+)
+def test_a_hostile_paste_is_refused_in_plain_words(text, words):
+    with pytest.raises(KubeconfigError, match=words) as refused:
+        parse_kubeconfig(text, rewrite_loopback=False)
+    assert "secretword" not in str(refused.value)
+
+
+def test_a_mounted_file_may_use_aliases(tmp_path):
+    text = "x: &none []\ncontexts: *none\n"
+    assert parse_kubeconfig_file(text, rewrite_loopback=False, folder=tmp_path).contexts == []

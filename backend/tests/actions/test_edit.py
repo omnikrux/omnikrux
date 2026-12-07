@@ -2,10 +2,14 @@
 diffs the API server's dry run, and the apply is a PUT carrying the resourceVersion the user
 opened, so a change since then answers with the conflict copy."""
 
+import time
 from dataclasses import replace
 
+import pytest
 import yaml
 
+from omnikrux.actions.edit import _parse
+from omnikrux.actions.pipeline import ActionError
 from tests.actions.clusters import apply, deployment, plan, records
 
 CONFLICT = "Deployment web changed since you reviewed this change. Review it again."
@@ -249,3 +253,39 @@ async def test_edit_review_again_rebases_onto_the_live_version(env):
     assert (await apply(env, body["plan_id"])).status_code == 200
     assert live(env)["spec"]["replicas"] == 4
     assert puts(env)[-1]["body"]["metadata"]["resourceVersion"] == "8"
+
+
+async def test_edit_refuses_aliases_before_they_grow(env):
+    levels = ["a: &a [lol, lol, lol, lol, lol, lol, lol, lol, lol]"]
+    for name, before in zip("bcdefghi", "abcdefgh", strict=True):
+        levels.append(f"{name}: &{name} [{', '.join([f'*{before}'] * 9)}]")
+    started = time.monotonic()
+
+    r = await plan_edit(env, "\n".join(levels))
+
+    assert time.monotonic() - started < 1
+    assert r.status_code == 422 and r.json()["detail"].startswith("YAML anchors and aliases")
+    assert env.fakes["dev-a"].writes == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a: !!int word", "a: !!bool word", "a: !!timestamp word", 'a: !!int ""', "[" * 1_000_000],
+    ids=["int", "bool", "timestamp", "empty-int", "endless-nesting"],
+)
+async def test_edit_unreadable_values_are_a_422(env, text):
+    started = time.monotonic()
+
+    r = await plan_edit(env, text)
+
+    assert time.monotonic() - started < 5
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"].startswith("The edited YAML can't be read")
+
+
+def test_edit_size_cap_survives_half_a_character():
+    # A request can carry it as a JSON escape; httpx cannot send it, so the parser is called.
+    with pytest.raises(ActionError) as refused:
+        _parse(chr(0xD800) + "x" * (2 * 1024 * 1024))
+
+    assert refused.value.status == 413
