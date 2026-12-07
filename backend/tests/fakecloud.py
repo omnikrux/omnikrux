@@ -215,7 +215,7 @@ def _arm_error(status: int, code: str, message: str) -> web.Response:
 _AWS_STS = re.compile(r"/")
 _AWS_EKS = re.compile(r"/clusters(?:/(?P<cluster>[^/]+)(?:/node-groups(?:/(?P<group>[^/]+))?)?)?")
 _AWS_SSO = re.compile(r"/federation/credentials")
-_STS_ACTIONS = {"GetCallerIdentity", "AssumeRole"}
+_STS_ACTIONS = {"GetCallerIdentity", "AssumeRole", "GetSessionToken"}
 _CREDENTIAL_SCOPE = re.compile(r"([^/]+)/(\d{8})/([^/]+)/(sts|eks)/aws4_request")
 _STS_NAMESPACE = "https://sts.amazonaws.com/doc/2011-06-15/"
 
@@ -359,10 +359,10 @@ class FakeAws:
         action = body.get("Action")
         if action == "GetCallerIdentity":
             result = {"Account": self.account, "Arn": self.arn, "UserId": "OMNIKRUX"}
-        elif action == "AssumeRole":
+        elif action in ("AssumeRole", "GetSessionToken"):
             role = body.get("RoleArn")
             session = body.get("RoleSessionName")
-            if not role or not session:
+            if action == "AssumeRole" and (not role or not session):
                 return _aws_error("sts", 400, "ValidationError", "Role and session are required.")
             access_key = f"ASIA{len(self._sessions):016d}"
             secret = f"fake-assumed-role-secret-{access_key}"

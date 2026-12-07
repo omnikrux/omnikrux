@@ -703,3 +703,8 @@ async def test_one_malformed_cluster_is_skipped_with_a_problem(
     assert [cluster.name for cluster in result.clusters] == ["good"]
     problem = "Skipped cluster creating: Google Cloud sent unreadable details for it."
     assert result.problems == [f"{problem} Try again in a minute."]
+
+
+async def test_lend_gives_a_bearer_token_and_project(adapter, cli_account, cli_folder, gcp_cloud):
+    lent = await adapter.lend(cli_account)
+    assert lent["kind"] == "bearer" and lent["token"] and lent["project"] == PROJECT

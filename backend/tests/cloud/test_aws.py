@@ -602,3 +602,12 @@ async def test_clusters_and_node_groups_in_one_region_are_described_concurrently
     assert all(cluster.node_count == 2 for cluster in result.clusters)
     # Serial calls take at least calls * 0.2 s; client setup per call costs CPU on top.
     assert elapsed < calls * 0.2 / 2
+
+
+async def test_lend_turns_static_keys_into_a_short_session(aws_adapter, fake_cloud):
+    lent = await aws_adapter.lend(entered(REGION))
+    assert lent["kind"] == "aws" and lent["regions"] == [REGION]
+    assert lent["access_key_id"].startswith("ASIA") and lent["session_token"]
+    assert lent["secret_access_key"] != SECRET_KEY
+    assert lent["expires_at"]
+    assert [r.body.get("Action") for r in fake_cloud.requests] == ["GetSessionToken"]

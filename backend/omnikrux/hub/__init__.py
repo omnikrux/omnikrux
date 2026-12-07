@@ -13,6 +13,7 @@ KNOWN_APPS = {
     "monitoring": "Monitoring",
     "email": "Email",
     "calendar": "Calendar",
+    "infra": "Cloud",
 }
 
 # What each app may ask of accounts and which browser paths it may serve; a heartbeat outside
@@ -22,6 +23,7 @@ APP_NEEDS = {
     "monitoring": set(),
     "email": {"mail.read", "mail.send", "calendar"},
     "calendar": {"calendar"},
+    "infra": set(),
 }
 APP_PREFIXES = {
     "kubernetes": (
@@ -38,7 +40,10 @@ APP_PREFIXES = {
     "monitoring": ("/api/monitoring", "/api/actions/monitoring-"),
     "email": ("/api/email",),
     "calendar": ("/api/calendar",),
+    "infra": ("/api/infra",),
 }
+# The apps the hub lends cloud credentials to (`/internal/cloud/...`).
+CLOUD_APPS = {"infra"}
 
 # Browser paths only the hub answers; no app may claim them.
 HUB_PATHS = (

@@ -453,6 +453,19 @@ class AzureAdapter:
             self._arm_tokens[account.id] = CachedToken(login.arm_token)
         return self._accounts[account.id]
 
+    async def lend(self, account: AccountConfig) -> dict:
+        """An ARM token for the Cloud app: it reads every subscription of the login's tenant."""
+        subscription = self._subscription(account)
+        login = self._cached_login(account, subscription)
+        token = await self._arm_tokens[account.id]()
+        return {
+            "kind": "bearer",
+            "token": token.value,
+            "expires_at": token.expires_at.isoformat() if token.expires_at else None,
+            "tenant_id": login.tenant_id,
+            "subscription_id": subscription,
+        }
+
     async def verify(self, account: AccountConfig) -> AccountIdentity:
         subscription = self._subscription(account)
         login = self._login(account, subscription)

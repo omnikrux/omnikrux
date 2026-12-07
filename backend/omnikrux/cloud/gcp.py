@@ -453,6 +453,17 @@ class GcpAdapter:
                 result.problems.append(messages.unreadable_cluster(_CLOUD, row))
         return result
 
+    async def lend(self, account: AccountConfig) -> dict:
+        """A one-hour cloud-platform token for the Cloud app; the login's project comes along."""
+        project = self._project(account)
+        token = await self._cached_token(account)()
+        return {
+            "kind": "bearer",
+            "token": token.value,
+            "expires_at": token.expires_at.isoformat() if token.expires_at else None,
+            "project": project,
+        }
+
     async def verify(self, account: AccountConfig) -> AccountIdentity:
         project = self._project(account)
         login = self._login(account)

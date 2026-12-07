@@ -28,7 +28,7 @@ from omnikrux.cloud.adapters import (
     DiscoveryResult,
     PartialDiscoveryAdapter,
 )
-from omnikrux.cloud.endpoints import CloudEndpoints
+from omnikrux.cloud.endpoints import CloudEndpoints, same_origin
 from omnikrux.cloud.http import CloudError, CloudHttp
 from omnikrux.cloud.types import (
     OCI_OCID,
@@ -255,6 +255,29 @@ def oke_token(
     return BearerToken(encoded, now + timedelta(seconds=OKE_TOKEN_SECONDS))
 
 
+_SIGNED_READS = (
+    "oci_identity",
+    "oci_containerengine",
+    "oci_query",
+    "oci_iaas",
+    "oci_database",
+    "oci_mysql",
+    "oci_objectstorage",
+    "oci_dns",
+    "oci_certificates",
+)
+_SEARCH_PATH = "/20180409/resources"
+_SIGN_REFUSED = "OmniKrux signs only reads on this login's Oracle Cloud endpoints."
+
+
+def _path(base: str) -> str:
+    return urlsplit(base).path.rstrip("/")
+
+
+def _below(path: str, base: str) -> bool:
+    return path == _path(base) or path.startswith(_path(base) + "/")
+
+
 def _string(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
@@ -472,17 +495,40 @@ class OciAdapter(PartialDiscoveryAdapter):
                 result.problems.append(messages.CHECK_TIMED_OUT)
         return result
 
-    async def _discover(self, account: AccountConfig, result: DiscoveryResult) -> None:
+    def _login(self, account: AccountConfig) -> tuple[str, OciSigner, list[str]]:
         if account.source == "workload":
             raise CloudError(messages.WORKLOAD)
         if account.source == "cli":
             profile = self._profile(account)
-            tenancy, signer = profile.tenancy(), profile.signer()
-            regions = self._regions(account, profile.region())
-        else:
-            api_key = self._entered(account)
-            tenancy, signer = api_key.tenancy, api_key.signer()
-            regions = self._regions(account)
+            return profile.tenancy(), profile.signer(), self._regions(account, profile.region())
+        api_key = self._entered(account)
+        return api_key.tenancy, api_key.signer(), self._regions(account)
+
+    async def lend(self, account: AccountConfig) -> dict:
+        """OCI signs each request with the login's private key, which never leaves the hub: the
+        Cloud app gets the tenancy and regions here and asks `sign` for each request."""
+        tenancy, _signer, regions = await asyncio.to_thread(self._login, account)
+        return {"kind": "oci", "tenancy": tenancy, "regions": regions}
+
+    async def sign(self, account: AccountConfig, method: str, url: str, body: bytes) -> dict:
+        """Signed headers for one read: a GET, or the Resource Search POST, on an OCI endpoint of
+        the login's regions. The signature covers this request only and expires in minutes."""
+        _tenancy, signer, regions = await asyncio.to_thread(self._login, account)
+        try:
+            path = urlsplit(url).path
+        except ValueError:
+            raise CloudError(_SIGN_REFUSED) from None
+        bases = {(name, self._base(name, region)) for name in _SIGNED_READS for region in regions}
+        found = next(((n, b) for n, b in bases if same_origin(url, b) and _below(path, b)), None)
+        search = (
+            found is not None and found[0] == "oci_query" and path == _path(found[1]) + _SEARCH_PATH
+        )
+        if found is None or not (method == "GET" or (method == "POST" and search)):
+            raise CloudError(_SIGN_REFUSED)
+        return signer.sign(method, url, {}, body)
+
+    async def _discover(self, account: AccountConfig, result: DiscoveryResult) -> None:
+        tenancy, signer, regions = self._login(account)
 
         concurrency = asyncio.Semaphore(4)
 

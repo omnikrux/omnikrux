@@ -20,7 +20,8 @@ from omnikrux.audit.store import (
     Outcome,
 )
 from omnikrux.clusters.registry import info_json
-from omnikrux.hub import HUB_VERSION
+from omnikrux.cloud.http import CloudError
+from omnikrux.hub import CLOUD_APPS, HUB_VERSION
 from omnikrux.hub.address import public_address
 from omnikrux.hub.apps import CLUSTER_APPS, AppDirectory, Heartbeat, HeartbeatRefused
 from omnikrux.joinkey import caller
@@ -101,6 +102,74 @@ async def credentials(cluster_id: str, body: CredentialsIn, request: Request) ->
         "expires_at": token.expires_at.isoformat() if token and token.expires_at else None,
         "cloud": cloud or cloud_token,
     }
+
+
+def _cloud_app(request: Request) -> None:
+    if caller(request) not in CLOUD_APPS:
+        raise not_yours("This app doesn't read cloud accounts.")
+
+
+@router.get("/cloud/accounts")
+async def cloud_accounts(request: Request) -> list[dict]:
+    """The cloud logins, without any secret."""
+    _cloud_app(request)
+    return [
+        {"id": a.id, "provider": a.provider, "name": a.name, "scope": a.scope}
+        for a in await request.app.state.cloud.store.list()
+    ]
+
+
+async def _cloud_config(request: Request, account_id: str):
+    try:
+        return await request.app.state.cloud.store.config(account_id)
+    except KeyError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "unknown_account", "message": "This cloud login was removed."},
+        ) from None
+
+
+def _cloud_refused(exc: CloudError) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={"code": "cloud_login", "message": exc.message, "status": exc.status},
+    )
+
+
+@router.post("/cloud/accounts/{account_id}/credentials")
+async def cloud_credentials(account_id: str, request: Request) -> dict[str, Any]:
+    """Short-lived credentials for one cloud login (an hour at most, or OCI's tenancy and regions
+    with `sign` for each request). The app keeps them in memory only; never logged."""
+    _cloud_app(request)
+    account = await _cloud_config(request, account_id)
+    try:
+        return await request.app.state.cloud.adapters[account.provider].lend(account)
+    except CloudError as exc:
+        raise _cloud_refused(exc) from None
+
+
+class SignIn(BaseModel):
+    method: Literal["GET", "POST"]
+    url: str = Field(max_length=4096)
+    body: str = Field(default="", max_length=65536)
+
+
+@router.post("/cloud/accounts/{account_id}/sign")
+async def cloud_sign(account_id: str, body: SignIn, request: Request) -> dict[str, Any]:
+    """Signed headers for one Oracle Cloud read; the private key stays in the hub."""
+    _cloud_app(request)
+    account = await _cloud_config(request, account_id)
+    if account.provider != "oci":
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "not_signed", "message": "Only Oracle Cloud requests are signed."},
+        )
+    adapter = request.app.state.cloud.adapters["oci"]
+    try:
+        headers = await adapter.sign(account, body.method, body.url, body.body.encode())
+    except CloudError as exc:
+        raise _cloud_refused(exc) from None
+    return {"headers": headers}
 
 
 def _unavailable(message: str, cloud: bool) -> HTTPException:
