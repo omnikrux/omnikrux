@@ -14,10 +14,12 @@ ARGUMENT = re.compile(r"[a-z_][a-z0-9_]*")
 SECRET = re.compile(r"(^|_)(password|secret|private_key)(_wo)?$")
 
 
-def changes(shown: dict, types: dict[str, str]) -> list[dict]:
-    """`types` maps each key to its definition type (planned or applied), for the snapshot note."""
+def changes(shown: dict, types: dict[str, str], removes: str | None = None) -> list[dict]:
+    """`types` maps each key to its definition type (planned or applied), for the snapshot note;
+    `removes` is the day OmniKrux removes the final snapshots a delete takes ("14 Dec")."""
     found: dict[str, list[tuple[str, str, list[dict]]]] = {}
     was: dict[str, dict] = {}
+    azure_disks = set()
     for entry in shown.get("resource_changes") or []:
         if entry.get("mode") == "data":
             continue
@@ -26,6 +28,8 @@ def changes(shown: dict, types: dict[str, str]) -> list[dict]:
             continue
         change = entry.get("change") or {}
         was.setdefault(key, {}).update(_flat(change.get("before")))
+        if entry.get("type") == "azurerm_managed_disk":
+            azure_disks.add(key)
         found.setdefault(key, []).append((str(entry["address"]), _action(change), _fields(change)))
     out = []
     for key, entries in found.items():
@@ -41,7 +45,9 @@ def changes(shown: dict, types: dict[str, str]) -> list[dict]:
                 "key": key,
                 "action": action,
                 "fields": fields,
-                "note": _snapshot_note(types.get(key), action, was.get(key, {})),
+                "note": _snapshot_note(
+                    types.get(key), action, was.get(key, {}), removes, key in azure_disks
+                ),
             }
         )
     return sorted(out, key=lambda change: change["key"])
@@ -163,21 +169,28 @@ def _redact(name: str, value, hidden: list[str]):
     return value
 
 
-def _snapshot_note(kind: str | None, action: str, before: dict) -> str | None:
+def _snapshot_note(
+    kind: str | None, action: str, before: dict, removes: str | None, azure_disk: bool
+) -> str | None:
     """Named in the plan when a database or disk goes: whether its data is kept anywhere. Read
-    from what the state holds, which is what the provider acts on; `before` is never shown whole."""
+    from what the state holds, which is what the provider acts on; `before` is never shown whole.
+    With `removes`, the snapshots OmniKrux takes or records say when OmniKrux removes them."""
     if kind not in ("database", "disk") or action not in DESTRUCTIVE:
         return None
+    then = f" and removed on {removes}" if removes else ""
     snapshot = before.get("final_snapshot_identifier")
     if isinstance(snapshot, str) and snapshot and before.get("skip_final_snapshot") is not True:
-        return f"A final snapshot named {snapshot} is taken before the delete."
-    # AWS EBS volume, GCP disk
-    if True in (before.get("final_snapshot"), before.get("create_snapshot_before_destroy")):
-        return f"A final snapshot of this {kind} is taken before the delete."
+        return f"A final snapshot named {snapshot} is taken before the delete{then}."
+    # AWS EBS volume, GCP disk; an Azure disk gets one from OmniKrux itself
+    taken = (before.get("final_snapshot"), before.get("create_snapshot_before_destroy"))
+    if True in taken or azure_disk and removes:
+        return f"A final snapshot of this {kind} is taken before the delete{then}."
     cloud_sql = "settings[0].final_backup_config[0]."
     if before.get(cloud_sql + "enabled") is True:
         days = before.get(cloud_sql + "retention_days")
         kept = f" and kept for {days} days" if days else ""
+        if days and removes:
+            kept = f" and kept {days} days by Google Cloud"
         return f"A final backup of this database is taken before the delete{kept}."
     if before.get("deletion_policy[0].final_backup") == "REQUIRE_FINAL_BACKUP":  # OCI MySQL
         return "A final backup of this database is taken before the delete."

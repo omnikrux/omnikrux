@@ -19,8 +19,18 @@ from omnikrux.infra import rules
 from omnikrux.infra.engine.creds import NOT_YET
 from omnikrux.infra.engine.runs import ONE_ACCOUNT, WAIT, Busy
 from omnikrux.infra.engine.tofu import key_of
-from omnikrux.infra.models import Account, Detail, Environment, Group, Plan, Resource, Secret
+from omnikrux.infra.models import (
+    Account,
+    Detail,
+    Environment,
+    Group,
+    Plan,
+    Resource,
+    Secret,
+    Snapshot,
+)
 from omnikrux.infra.routes import Session, fail, iso
+from omnikrux.infra.snapshots import KEPT, OPEN, removes_day
 
 KEY = r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
 TYPES = Literal[
@@ -187,7 +197,13 @@ async def environment_out(request: Request, session, environment: Environment) -
         select(Secret).where(Secret.environment_id == environment.id).order_by(Secret.variable)
     )
     status, plan_id = await status_of(request, session, environment)
+    snapshots = await session.scalars(
+        select(Snapshot)
+        .where(Snapshot.environment_id == environment.id)
+        .order_by(Snapshot.taken_at.desc())
+    )
     return environment_dict(environment) | {
+        "snapshots": [snapshot_out(row) for row in snapshots],
         "status": status,
         "plan_id": plan_id,  # the newest plan that still matters, so a page can resume it
         "secrets": [
@@ -196,6 +212,22 @@ async def environment_out(request: Request, session, environment: Environment) -
             for row in secrets
         ],
     }  # fmt: skip
+
+
+def snapshot_out(row: Snapshot) -> dict:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "source": row.source,
+        "kind": row.kind,
+        "type": row.type,
+        "provider": row.provider,
+        "status": row.status,
+        "reason": row.reason,
+        "taken_at": iso(row.taken_at),
+        "remove_after": iso(row.remove_after),
+        "removed_at": iso(row.removed_at),
+    }
 
 
 def plan_out(plan: Plan, environment: Environment) -> dict:
@@ -489,6 +521,17 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
         if managed_ids(state_of(request, environment)):
             raise fail(409, "has_resources",
                        "It still holds resources. Remove its definitions and apply first.")  # fmt: skip
+        due = await session.scalar(
+            select(func.max(Snapshot.remove_after)).where(
+                Snapshot.environment_id == environment.id,
+                Snapshot.status.in_(OPEN),
+                Snapshot.type != "cloud_sql",
+            )
+        )
+        if due is not None:  # its Final snapshots list, and Keep, would go with it
+            raise fail(409, "has_snapshots",
+                       f"Its final snapshots are removed on {removes_day(due)}. Keep them, "
+                       "or remove the environment after that.")  # fmt: skip
         record = await begin(request, "infra_environment_remove", "environment",
                              label(environment), {})  # fmt: skip
         for table in (Plan, Secret):
@@ -616,6 +659,30 @@ async def cancel_plan(plan_id: str, request: Request, session: Session) -> dict:
             )
     await finish(request, record, True)
     return plan_out(plan, environment)
+
+
+@router.post("/snapshots/{snapshot_id}/keep")
+async def keep_snapshot(snapshot_id: str, request: Request, session: Session) -> dict:
+    """OmniKrux never removes this snapshot; there is no undo, the cloud console removes it."""
+    row = await session.get(Snapshot, snapshot_id)
+    if row is None:
+        raise fail(404, "not_found", "This snapshot is no longer listed.")
+    if row.type == "cloud_sql":
+        raise fail(409, "kept_by_cloud", "Google Cloud keeps this backup 7 days and removes it.")
+    if row.status == "kept":
+        return snapshot_out(row)
+    async with request.app.state.snapshots_lock:  # never while the cleaner is removing it
+        await session.refresh(row)
+        if row.status not in ("waiting", "failed", "left") or row.delete_sent:
+            raise fail(409, "snapshot_gone", "This snapshot is already being removed.")
+        environment = await session.get(Environment, row.environment_id)
+        record = await begin(request, "infra_snapshot_keep", "snapshot", row.name or row.source,
+                             {"type": row.type, "cloud": row.provider, "snapshot": row.native_id,
+                              "environment": label(environment) if environment else None})  # fmt: skip
+        row.status, row.reason = "kept", KEPT
+        await session.commit()
+    await finish(request, record, True)
+    return snapshot_out(row)
 
 
 @router.post("/environments/adopt", status_code=201)

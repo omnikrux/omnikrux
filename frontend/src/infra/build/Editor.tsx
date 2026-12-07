@@ -7,6 +7,7 @@ import { chooseDrift, patchEnvironment, removeEnvironment, saveDefinitions, star
 import BuildCanvas, { DRAG_TYPE } from "./BuildCanvas";
 import Form from "./Form";
 import PlanView from "./PlanView";
+import FinalSnapshots from "./Snapshots";
 import { blank, changedLines, connect, nextKey, ORACLE_LATER, remove, rename, show, TYPES, typeOf } from "./model";
 import { StatusBadge } from "./Environments";
 import shared from "../Infra.module.css";
@@ -229,5 +230,12 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
     void client.invalidateQueries({ queryKey: ["infra", "environment", id] });
     void client.invalidateQueries({ queryKey: ["infra", "environments"] });
   };
-  return <Workspace key={revision} first={revision === 0} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} />;
+  // The list refreshes on its own, so its rows keep the snapshot states current.
+  const snapshots = environments.find(e => e.id === id)?.snapshots ?? env.snapshots ?? [];
+  return (
+    <>
+      <Workspace key={revision} first={revision === 0} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} />
+      <FinalSnapshots envId={id} rows={snapshots} />
+    </>
+  );
 }

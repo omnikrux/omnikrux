@@ -162,6 +162,8 @@ class Plan(Base):
     output: Mapped[list] = mapped_column(JSON, default=list)
     error: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     audit_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the open apply record
+    # what each delete leaves as a final snapshot, read at plan time (`snapshots.finals`)
+    finals: Mapped[list] = mapped_column(JSON, default=list)
     apply_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
 
@@ -181,3 +183,30 @@ class Secret(Base):
     __table_args__ = (
         UniqueConstraint("environment_id", "variable", name="uq_infra_secrets_variable"),
     )
+
+
+class Snapshot(Base):
+    """A final snapshot OmniKrux took (or a Cloud SQL final backup Google Cloud keeps), recorded
+    when taken and removed by OmniKrux after `remove_after` unless kept. Ids only; no secret."""
+
+    __tablename__ = "infra_snapshots"
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # also the value of its cloud tag
+    environment_id: Mapped[str] = mapped_column(String)
+    account_id: Mapped[str] = mapped_column(String)
+    provider: Mapped[str] = mapped_column(String)
+    region: Mapped[str | None] = mapped_column(String, nullable=True)
+    type: Mapped[str] = mapped_column(String)  # rds, ebs, gcp_disk, azure_disk, cloud_sql
+    kind: Mapped[str] = mapped_column(String)  # database or disk
+    source: Mapped[str] = mapped_column(String)  # the definition key it was taken from
+    name: Mapped[str | None] = mapped_column(String, nullable=True)  # None until found
+    native_id: Mapped[str | None] = mapped_column(String, nullable=True)  # how the cloud finds it
+    ref: Mapped[dict] = mapped_column(JSON, default=dict)  # what finding it needs, its unique id
+    tagged: Mapped[bool] = mapped_column(Boolean, default=False)
+    delete_sent: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String)  # waiting removing removed kept failed left
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    taken_at: Mapped[datetime] = mapped_column(DateTime)
+    remove_after: Mapped[datetime] = mapped_column(DateTime)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    __table_args__ = (Index("ix_infra_snapshots_environment", "environment_id", "taken_at"),)

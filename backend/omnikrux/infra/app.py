@@ -23,7 +23,7 @@ from omnikrux.cloud import aws
 from omnikrux.cloud.http import CloudHttp
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import INFRA_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.infra import debug
+from omnikrux.infra import debug, snapshots
 from omnikrux.infra.engine.runs import Runs
 from omnikrux.infra.hub import HubCloud
 from omnikrux.infra.providers import READERS, aws_debug, azure_debug, gcp_debug, oci_debug
@@ -78,13 +78,15 @@ def create_app(
         cache.mkdir(parents=True, exist_ok=True)
         state.runs = Runs(state, os.environ.get("OMNIKRUX_TOFU") or "tofu", cache)
         await state.runs.recover()
+        state.snapshots_lock = asyncio.Lock()
         loop = asyncio.create_task(state.syncer.loop()) if sync_loop else None
+        cleaner = asyncio.create_task(snapshots.loop(state)) if sync_loop else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
         finally:
             await state.runs.close()
-            for task in [loop, *state.syncer.running.values()]:
+            for task in [loop, cleaner, *state.syncer.running.values()]:
                 if task is not None:
                     task.cancel()
                     with suppress(asyncio.CancelledError):

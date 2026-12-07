@@ -107,3 +107,10 @@ p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
   .cv { height: 420px; }
   .form, .planSide { overflow: visible; }
 }
+
+/* L4: final snapshots under the code drawer. */
+.finals { flex: none; max-height: 240px; overflow: auto; padding: 10px 14px; }
+.finalsHead { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.finalsNote { display: block; margin-top: 3px; color: var(--okx-text-muted); font-size: 12px; }
+.finals td:last-child { text-align: right; }
+.finals table { min-width: 640px; }

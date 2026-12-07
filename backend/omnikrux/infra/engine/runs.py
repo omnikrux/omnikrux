@@ -14,6 +14,7 @@ from datetime import timedelta
 from sqlalchemy import delete, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
+from omnikrux.infra import snapshots
 from omnikrux.infra.engine.changes import changes, destructive, kept_values
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.tofu import Run, TofuFailed
@@ -197,7 +198,9 @@ class Runs:
                 types = {
                     d["key"]: d["type"] for d in [*(environment.applied or []), *plan.definitions]
                 }
-                plan.changes = changes(shown, types)
+                # shortcut: the date counts from the plan, a day early when applied days later
+                plan.changes = changes(shown, types, snapshots.removes_on(self.state.clock()))
+                plan.finals = snapshots.finals(shown)
                 plan.destructive = destructive(shown)
                 plan.live = kept_values(shown) if plan.adopt else {}
                 plan.planfile = self.state.box.encrypt(planfile)
@@ -248,6 +251,14 @@ class Runs:
             plan.status = "applying"
             await session.commit()
             outcome, message = "succeeded", None
+            began = self.state.clock()
+            owners = {
+                d["key"]: (d["account_id"], d["provider"])
+                for d in [
+                    *plan.definitions,
+                    *(environment.applied or []),
+                ]  # a deleted one lives where applied
+            }
 
             async def keep(state: bytes) -> None:
                 environment.state = self.state.box.encrypt(state)
@@ -259,6 +270,12 @@ class Runs:
                     await self._env(run, plan, environment)
                     async with self.init_lock:
                         await run.init()
+                    for final in plan.finals or []:
+                        if final["type"] == "azure_disk" and final["key"] in owners:
+                            owner = owners[final["key"]]
+                            await snapshots.take_azure(
+                                self.state, session, final, environment.id, owner
+                            )
                     await run.apply(self.state.box.decrypt(plan.planfile))
                 plan.status = "applied"
                 environment.applied = plan.definitions
@@ -279,6 +296,8 @@ class Runs:
                 log.exception("Applying %s failed", plan_id)
                 outcome, message = "failed", "The apply could not finish. The output says why."
                 plan.status, plan.error = "failed", {"code": "run_failed", "message": message}
+            state = self.state.box.decrypt(environment.state) if environment.state else None
+            session.add_all(snapshots.record(plan, state, owners, began, self.state.clock()))
             plan.output = self.lines.get(plan_id, [])
             plan.planfile = None  # applied or not, the state moved on: plan again
             record, plan.audit_id = plan.audit_id, None
