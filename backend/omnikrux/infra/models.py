@@ -1,0 +1,101 @@
+"""Cloud's own tables: a local copy of what the clouds listed, read by search and the landing.
+Kept identical to `migrations/versions/i0001_baseline.py`; a later change is a new migration."""
+
+from datetime import UTC, datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from omnikrux.db import Base
+
+
+def utc(moment: datetime | None) -> datetime | None:
+    """SQLite hands datetimes back without their zone; they were written in UTC."""
+    if moment is None or moment.tzinfo is not None:
+        return moment
+    return moment.replace(tzinfo=UTC)
+
+
+class Account(Base):
+    """One hub cloud login and how its last syncs went. Only ids and names; no secret."""
+
+    __tablename__ = "infra_accounts"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    provider: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    scopes: Mapped[int] = mapped_column(Integer, default=0)
+    resources: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    tried_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {code, message, fix}
+    notices: Mapped[list] = mapped_column(JSON, default=list)
+    problems: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class Resource(Base):
+    __tablename__ = "infra_resources"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    account_id: Mapped[str] = mapped_column(String)
+    provider: Mapped[str] = mapped_column(String)
+    native_id: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    type: Mapped[str] = mapped_column(String)
+    kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    scope: Mapped[str] = mapped_column(String)
+    region: Mapped[str | None] = mapped_column(String, nullable=True)
+    state: Mapped[str | None] = mapped_column(String, nullable=True)
+    tags: Mapped[dict] = mapped_column(JSON, default=dict)
+    ips: Mapped[list] = mapped_column(JSON, default=list)
+    facts: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    first_seen: Mapped[datetime] = mapped_column(DateTime)
+    last_seen: Mapped[datetime] = mapped_column(DateTime)
+    service: Mapped[str | None] = mapped_column(String, nullable=True)  # suggested, from tags
+    environment: Mapped[str | None] = mapped_column(String, nullable=True)
+    team: Mapped[str | None] = mapped_column(String, nullable=True)
+    looks: Mapped[str] = mapped_column(String, default=" ")  # " public_buckets no_owner "
+    search_text: Mapped[str] = mapped_column(Text, default="")  # lower case, for LIKE
+    tags_text: Mapped[str] = mapped_column(Text, default="")  # "\nkey=value" lines, lower case
+
+    __table_args__ = (
+        Index("ix_infra_resources_account", "account_id"),
+        Index("ix_infra_resources_service", "service", "environment"),
+    )
+
+
+class Detail(Base):
+    """The rich detail last read live, with its own time."""
+
+    __tablename__ = "infra_details"
+    resource_id: Mapped[str] = mapped_column(String, primary_key=True)
+    fields: Mapped[list] = mapped_column(JSON, default=list)
+    sections: Mapped[list] = mapped_column(JSON, default=list)
+    rich: Mapped[bool] = mapped_column(Boolean, default=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Change(Base):
+    """What OmniKrux saw change between two of its own syncs."""
+
+    __tablename__ = "infra_changes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime)
+    change: Mapped[str] = mapped_column(String)  # appeared, disappeared, state
+    resource_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    account_id: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    provider: Mapped[str] = mapped_column(String)
+    before: Mapped[str | None] = mapped_column(String, nullable=True)
+    after: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class Group(Base):
+    """A service and environment suggested from tags. Kept so L3 can adopt one (status)."""
+
+    __tablename__ = "infra_groups"
+    service: Mapped[str] = mapped_column(String, primary_key=True)
+    environment: Mapped[str] = mapped_column(String, primary_key=True)  # "" when untagged
+    status: Mapped[str] = mapped_column(String, default="suggested")
+    resources: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime)

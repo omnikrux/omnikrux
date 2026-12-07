@@ -14,13 +14,13 @@ const DEFERRED = [
 
 /**
  * A fake build: the hub (entry + one shared module + React + a lazy chunk), the Kubernetes bundle
- * (its entry imports the shared module and React through the import map) and the Monitoring, Email and Calendar bundles.
+ * (its entry imports the shared module and React through the import map) and the Monitoring, Email, Calendar and Cloud bundles.
  */
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "omnikrux-startup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "node_modules/.cache/omnikrux"), { recursive: true });
-  for (const build of ["hub", "kubernetes", "monitoring", "email", "calendar"]) mkdirSync(join(dir, "dist", build, "assets"), { recursive: true });
+  for (const build of ["hub", "kubernetes", "monitoring", "email", "calendar", "infra"]) mkdirSync(join(dir, "dist", build, "assets"), { recursive: true });
   const chunk = (file, over = {}) => ({ file, entry: false, imports: [], modules: [], ...over });
   const graphs = {
     hub: [
@@ -33,6 +33,7 @@ function fixture(t) {
     monitoring: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/monitoring/entry.tsx", "/src/monitoring/MonitoringApp.tsx"] })],
     email: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/email/entry.tsx", "/src/email/EmailApp.tsx"] })],
     calendar: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/calendar/entry.tsx", "/src/calendar/CalendarApp.tsx"] })],
+    infra: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/infra/entry.tsx", "/src/infra/InfraApp.tsx"] })],
   };
   const state = { graphs, preload: "/assets/shared-x.js" };
   const write = () => {

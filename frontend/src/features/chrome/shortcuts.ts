@@ -273,7 +273,7 @@ const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs"
 export function allGroups(kindKey?: string, app?: AppId, installed?: readonly string[]): ShortcutGroup[] {
   const monitoring = app === "monitoring";
   // Email, Calendar, Audit and Settings have no table keys: the app switch and "?" work everywhere, plus the app's own.
-  const plain = app === "email" || app === "calendar" || app === "audit" || app === "settings";
+  const plain = app === "email" || app === "calendar" || app === "infra" || app === "audit" || app === "settings";
   const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
   // Monitoring has no table, kinds, palette, dock or reviews, and the apps beside it only the switch and "?".
   const shown = (s: Shortcut, scope: Shortcut["scope"]) => s.scope === scope && (plain
@@ -290,7 +290,7 @@ export function allGroups(kindKey?: string, app?: AppId, installed?: readonly st
 }
 
 /** The apps the hub may or may not run (Audit and Settings are the hub's own). */
-const HUB_RUN = new Set<AppId>(["kubernetes", "monitoring", "email", "calendar"]);
+const HUB_RUN = new Set<AppId>(["kubernetes", "monitoring", "email", "calendar", "infra"]);
 
 /** Every group with every shortcut, whatever the kind. */
 export const ALL_GROUPS: readonly ShortcutGroup[] = allGroups();

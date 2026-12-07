@@ -183,6 +183,29 @@ class CloudHttp:
             format="array_page",
         )
 
+    async def json_page(
+        self,
+        method: str,
+        url: str | URL,
+        *,
+        cloud: str,
+        action: str,
+        headers: dict[str, str] | None = None,
+        data: bytes | None = None,
+    ) -> tuple[dict, str | None]:
+        """A JSON object and OCI's `opc-next-page` header (None on the last page)."""
+        return await self._request(
+            method,
+            url,
+            cloud=cloud,
+            action=action,
+            headers=headers,
+            data=data,
+            json_body=None,
+            id_label="id",
+            format="json_page",
+        )
+
     async def _request(
         self,
         method: str,
@@ -194,7 +217,7 @@ class CloudHttp:
         data: dict | bytes | None,
         json_body: object,
         id_label: str,
-        format: Literal["json", "text", "array_page"],
+        format: Literal["json", "text", "array_page", "json_page"],
     ):
         if self._closed:
             raise CloudError(
@@ -237,6 +260,8 @@ class CloudHttp:
                     return payload, response.headers.get("opc-next-page")
                 if not isinstance(payload, dict):
                     raise TypeError
+                if format == "json_page":
+                    return payload, response.headers.get("opc-next-page")
                 return payload
         except TimeoutError:
             raise cloud_error(cloud, action, timed_out=True) from None

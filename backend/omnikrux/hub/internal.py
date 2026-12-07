@@ -19,8 +19,8 @@ from omnikrux.audit.store import (
     AuditUnavailable,
     Outcome,
 )
-from omnikrux.clusters.registry import info_json
 from omnikrux.cloud.http import CloudError
+from omnikrux.clusters.registry import info_json
 from omnikrux.hub import CLOUD_APPS, HUB_VERSION
 from omnikrux.hub.address import public_address
 from omnikrux.hub.apps import CLUSTER_APPS, AppDirectory, Heartbeat, HeartbeatRefused

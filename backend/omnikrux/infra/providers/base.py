@@ -1,0 +1,165 @@
+"""What every cloud reader shares: what it finds, what it reports, and how it reaches the cloud.
+
+A reader is a module with two coroutines:
+
+    async def collect(ctx: Ctx) -> Collected       # the whole account, for the background sync
+    async def detail(ctx: Ctx, found: Stored) -> Detail   # one resource, read live when opened
+
+Readers only read. They never change a cloud account, never turn on an API, and never log what
+the hub lends. A failure the user can fix becomes a `notice` or a `problem`, not an exception;
+an exception (`CloudError`) means the whole account failed this time.
+"""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from omnikrux.cloud.endpoints import CloudEndpoints
+from omnikrux.cloud.http import CloudError, CloudHttp
+
+KINDS = ("vm", "disk", "network", "firewall", "database", "bucket", "dns", "lb", "certificate",
+         "kubernetes")  # fmt: skip
+BACKOFF_SECONDS = (2.0, 5.0, 15.0)
+RETRY_STATUSES = {429, 503}
+
+
+@dataclass
+class Found:
+    """One resource as a cloud listed it. `type` is the cloud's own type name; `kind` is one of
+    KINDS or None. `facts` holds what the needs-a-look rules read:
+    public (bool), expires (ISO time), disks (int, VMs only; unknown means it holds its boot disk),
+    owner (str)."""
+
+    native_id: str
+    name: str
+    type: str
+    kind: str | None
+    scope: str  # the subscription, project, compartment or AWS account it lives in
+    region: str | None = None
+    state: str | None = None  # lower case: running, stopped, deallocated, available, ...
+    tags: dict[str, str] = field(default_factory=dict)
+    created_at: datetime | None = None
+    ips: list[str] = field(default_factory=list)
+    facts: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class Notice:
+    code: str  # search_off, permission, ...
+    message: str
+    link: str | None = None
+
+
+@dataclass
+class Collected:
+    resources: list[Found]
+    scopes: int  # subscriptions, projects, compartments or AWS accounts reached
+    notices: list[Notice] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)  # partial: the account still synced
+
+
+@dataclass
+class Stored:
+    """A resource as the app keeps it, handed to `detail`."""
+
+    native_id: str
+    name: str
+    type: str
+    kind: str | None
+    scope: str
+    region: str | None
+
+
+@dataclass
+class Detail:
+    fields: list[tuple[str, str]]
+    sections: list[dict] = field(default_factory=list)  # {title, columns, rows}
+    facts: dict[str, Any] = field(default_factory=dict)  # written back to the resource
+    rich: bool = True
+
+
+@dataclass
+class Ctx:
+    """How a reader reaches its cloud. `creds()` is the hub's short-lived handover (cached by
+    the app until shortly before it expires); `sign` asks the hub to sign one OCI read."""
+
+    account: dict  # {id, provider, name, scope} as the hub lists it
+    creds: Callable[[], Awaitable[dict]]
+    http: CloudHttp
+    endpoints: CloudEndpoints
+    sign: Callable[[str, str, bytes], Awaitable[dict]]
+    aws_call: Callable[..., Any]  # omnikrux.cloud.aws._call, run in a thread
+    phase: Callable[[str], None] = lambda _text: None  # "Finding subscriptions", shown in the UI
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+
+
+async def backoff(ctx: Ctx, call: Callable[[], Awaitable[Any]]) -> Any:
+    """Retries a call the cloud throttled (429, or 503 as EC2 says it), waiting longer each time."""
+    for wait in (*BACKOFF_SECONDS, None):
+        try:
+            return await call()
+        except CloudError as exc:
+            if wait is None or exc.status not in RETRY_STATUSES:
+                raise
+            await ctx.sleep(wait)
+
+
+def pick(data: Any, path: str) -> Any:
+    """`pick(x, "a.b.0.c")`: the value at a dotted path, or None."""
+    for part in path.split("."):
+        if isinstance(data, dict):
+            data = data.get(part)
+        elif isinstance(data, list) and part.isdigit() and int(part) < len(data):
+            data = data[int(part)]
+        else:
+            return None
+    return data
+
+
+def text(value: Any) -> str | None:
+    """A field value as shown: None and empty stay out, lists are joined."""
+    if value is None or value == "" or value == [] or value == {}:
+        return None
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, list):
+        return ", ".join(str(item) for item in value if item not in (None, ""))
+    return str(value)
+
+
+def fields_from(raw: dict, wanted: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The labelled values present in `raw`, in order."""
+    return [(label, shown) for label, path in wanted if (shown := text(pick(raw, path)))]
+
+
+def parse_time(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+_PROTOCOLS = {"-1": "all", "*": "all", "ALL": "all", "6": "TCP", "17": "UDP", "1": "ICMP"}
+
+
+def rule_row(out: bool, allow: bool, proto: Any, ports: Any, peers: Any) -> list[str]:
+    """One firewall rule as a table row: ["In", "Allow TCP 443 from 0.0.0.0/0"]."""
+    proto = _PROTOCOLS.get(str(proto).upper(), str(proto).upper())
+    shown = text(ports)
+    peer = text(peers) or "anywhere"
+    rule = f"{'Allow' if allow else 'Deny'} {proto}{f' {shown}' if shown else ''}"
+    return ["Out" if out else "In", f"{rule} {'to' if out else 'from'} {peer}"]
+
+
+def firewall_section(rows: list[list[str]]) -> list[dict]:
+    return (
+        [{"title": "Firewall rules", "columns": ["Direction", "Rule"], "rows": rows}]
+        if rows
+        else []
+    )

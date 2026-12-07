@@ -50,6 +50,7 @@ async def test_apps_register_and_their_paths_go_through_the_hub(tmp_path, fake_a
         assert body["available"] == [
             {"id": "email", "title": "Email"},
             {"id": "calendar", "title": "Calendar"},
+            {"id": "infra", "title": "Cloud"},
         ]
 
         status, clusters = await get(f"{s.public}/api/clusters")
@@ -85,6 +86,7 @@ async def test_only_kubernetes_lists_monitoring_as_available(tmp_path):
             {"id": "monitoring", "title": "Monitoring"},
             {"id": "email", "title": "Email"},
             {"id": "calendar", "title": "Calendar"},
+            {"id": "infra", "title": "Cloud"},
         ]
         status, answer = await get(f"{s.public}/apps/monitoring/entry.js")
         assert status == 404 and answer["detail"]["code"] == "app_not_installed"
@@ -128,6 +130,7 @@ async def test_an_app_that_stops_answering_reads_503_and_can_be_removed(tmp_path
             {"id": "monitoring", "title": "Monitoring"},
             {"id": "email", "title": "Email"},
             {"id": "calendar", "title": "Calendar"},
+            {"id": "infra", "title": "Cloud"},
         ]
 
         # The next heartbeat brings it back without restarting the hub.
@@ -249,3 +252,11 @@ async def test_finishing_an_audit_record_is_tried_again_after_a_hub_hiccup(tmp_p
         _, body = await get(f"{s.public}/api/audit")
         assert [r["outcome"] for r in body["records"]] == ["succeeded"]
         await hub.close()
+
+
+async def test_cloud_reads_the_hubs_logins_through_its_own_key(tmp_path):
+    async with split(tmp_path, apps=("infra",)) as s:
+        _, body = await get(f"{s.public}/api/hub/apps")
+        assert [(a["id"], a["state"]) for a in body["apps"]] == [("infra", "running")]
+        status, overview = await get(f"{s.public}/api/infra/overview")
+        assert status == 200 and overview["has_logins"] is False and overview["accounts"] == []

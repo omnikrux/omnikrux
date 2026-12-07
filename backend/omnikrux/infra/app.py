@@ -1,0 +1,83 @@
+"""The Cloud app on its own: its own database (a copy of what runs in the clouds); the logins
+stay in the hub, which lends short-lived credentials per call (`hub.py`)."""
+
+import asyncio
+import os
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
+
+from fastapi import FastAPI
+
+from omnikrux.appkit import AppIdentity, HubClient, heartbeat, mount_ui, own_url, secure_app
+from omnikrux.cloud import aws
+from omnikrux.cloud.http import CloudHttp
+from omnikrux.config import Settings, load_settings
+from omnikrux.db import INFRA_CHAIN, init_db, make_engine, make_sessionmaker
+from omnikrux.infra.hub import HubCloud
+from omnikrux.infra.providers import READERS
+from omnikrux.infra.routes import router
+from omnikrux.infra.sync import Syncer
+
+INFRA_VERSION = "0.1.0"
+PORT = 8086
+NEEDS_HUB = "0.2.0"
+PREFIXES = ["/api/infra"]
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    port: int = PORT,
+    readers: dict | None = None,
+    aws_call: Callable = aws._call,
+    sync_loop: bool = True,
+) -> FastAPI:
+    if settings is None:
+        settings = load_settings(join_key=True)
+    endpoints = settings.endpoints
+    me = AppIdentity("infra", "Cloud", INFRA_VERSION, NEEDS_HUB, PREFIXES)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        engine = make_engine(settings.db_url)
+        await init_db(engine, (INFRA_CHAIN,))
+        hub_client = HubClient(settings.hub_url, settings.join_key or "")
+        state = app.state
+        state.engine = engine
+        state.sessionmaker = make_sessionmaker(engine)
+        state.clock = lambda: datetime.now(UTC)
+        state.hub_cloud = HubCloud(hub_client, lambda: state.clock())
+        state.http = CloudHttp()
+        state.endpoints = endpoints
+        state.aws_call = aws_call
+        state.readers = READERS if readers is None else readers
+        state.sleep = asyncio.sleep
+        state.syncer = Syncer(state)
+        loop = asyncio.create_task(state.syncer.loop()) if sync_loop else None
+        try:
+            async with heartbeat(hub_client, me, own_url(settings, port)):
+                yield
+        finally:
+            for task in [loop, *state.syncer.running.values()]:
+                if task is not None:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
+            await state.http.close()
+            await hub_client.close()
+            await engine.dispose()
+
+    app = FastAPI(title="OmniKrux Cloud", lifespan=lifespan)
+    app.state.settings = settings
+    secure_app(app, settings)
+    app.include_router(router)
+    mount_ui(app, me.id, settings.static_dir)
+    return app
+
+
+def main() -> None:
+    from omnikrux.serve import serve
+
+    port = int(os.environ.get("OMNIKRUX_PORT", PORT))
+    serve(create_app(port=port), [port])
