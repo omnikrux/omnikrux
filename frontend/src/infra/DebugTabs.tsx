@@ -7,7 +7,7 @@ export const TABS = [["overview", "Overview"], ["changes", "What changed"], ["he
 export type TabId = (typeof TABS)[number][0];
 
 /** ARIA tabs: arrows, Home and End move between them. The panel is rendered by the caller. */
-export function TabRow<T extends string = TabId>({ tab, onTab, tabs }: { tab: T; onTab(t: T): void; tabs?: readonly (readonly [T, string])[] }) {
+export function TabRow<T extends string = TabId>({ tab, onTab, tabs }: { tab: T; onTab(t: NoInfer<T>): void; tabs?: readonly (readonly [T, string])[] }) {
   const list = tabs ?? (TABS as unknown as readonly (readonly [T, string])[]);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent) => {
