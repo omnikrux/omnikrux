@@ -48,12 +48,22 @@ _AZURE_KUBECONFIG = re.compile(
 _AKS_SCOPE = re.compile(rf"{_GUID}/\.default", re.IGNORECASE)
 _AZURE_SUBSCRIPTIONS = re.compile(r"/subscriptions")
 _AZURE_GRAPH = re.compile(r"/providers/Microsoft\.ResourceGraph/resources")
+_AZURE_PERMISSIONS = re.compile(
+    rf"/subscriptions/(?P<sub>{_GUID})/providers/Microsoft\.Authorization/permissions",
+    re.IGNORECASE,
+)
+_AZURE_STACKS = re.compile(
+    rf"/subscriptions/(?P<sub>{_GUID})/providers/Microsoft\.Resources/deploymentStacks",
+    re.IGNORECASE,
+)
 _READ_ONLY = (
     ("POST", _AZURE_TOKEN),
     ("GET", _AZURE_SUBSCRIPTION),
     ("GET", _AZURE_CLUSTERS),
     ("POST", _AZURE_KUBECONFIG),
     ("GET", _AZURE_SUBSCRIPTIONS),
+    ("GET", _AZURE_PERMISSIONS),
+    ("GET", _AZURE_STACKS),
     ("POST", _AZURE_GRAPH),  # a query: it reads
 )
 
@@ -86,6 +96,8 @@ class FakeAzure:
         self.resource_groups: dict[str, list[dict]] = {}
         self.denied: set[str] = set()  # subscriptions whose Resource Graph read is refused
         self.graph_page = 7
+        self.partial: set[str] = set()  # subscriptions with no role on all of it
+        self.stacks: dict[str, list[dict]] = {}
 
     def login(self, token: str, tenant: str) -> None:
         """A live ARM token, as if the hub had already signed in."""
@@ -234,6 +246,11 @@ class FakeAzure:
             return _arm_error(
                 403, "AuthorizationFailed", "The ARM token is for a different tenant."
             )
+        if route is _AZURE_PERMISSIONS:
+            granted = [] if sub in self.partial else [{"actions": ["*/read"], "notActions": []}]
+            return web.json_response({"value": granted})
+        if route is _AZURE_STACKS:
+            return web.json_response({"value": self.stacks.get(sub, [])})
         if route is _AZURE_SUBSCRIPTION:
             return web.json_response({"subscriptionId": sub, "displayName": subscription["name"]})
         if route is _AZURE_CLUSTERS:

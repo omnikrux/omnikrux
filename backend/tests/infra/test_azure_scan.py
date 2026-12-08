@@ -108,11 +108,11 @@ def estate(cloud) -> None:
     add("compute/virtualmachinescalesets", "aks-system-vmss", group=NODES)
     add("managedidentity/userassignedidentities", "aks-agentpool", group=NODES)
     az.resource_groups[SUB] = [{"name": NODES.lower(), "managedBy": AKS}]
-    add(
-        "keyvault/vaults",
-        "vault",
-        managedBy=rid("shop", "microsoft.resources/deploymentStacks", "landing"),
-    )
+    vault = add("keyvault/vaults", "vault")
+    az.stacks[SUB] = [{"name": "landing", "properties": {"resources": [{"id": vault}]}}]
+    # shapes nobody expects: the rows stay plain and the scan goes on
+    add("network/networksecuritygroups", "odd", properties={"securityRules": ["x"]})
+    add("containerservice/managedclusters", "odder", properties={"agentPoolProfiles": [{}]})
     add("web/certificates", "tls", properties={"expirationDate": "2026-12-20T00:00:00Z"})
     add("web/serverfarms", "plan")
     add(
@@ -263,6 +263,21 @@ async def test_a_refused_subscription_names_the_role_and_keeps_the_rest(tmp_path
         assert [(s["status"], s["action"]) for s in rows] == [("denied", "Reader")] * 2
 
 
+async def test_a_role_on_part_of_a_subscription_never_drops_what_it_stops_showing(
+    tmp_path, fake_cloud
+):
+    estate(fake_cloud)
+    az = fake_cloud.azure
+    async with azure_app(tmp_path, fake_cloud) as it:
+        total = (await get(it, "inventory"))["totals"]["resources"]
+        az.partial = {SUB}
+        az.resources[SUB] = az.resources[SUB][:3]  # Resource Graph just answers with less
+        await it.synced(seconds=20)
+        assert (await get(it, "inventory"))["totals"]["resources"] == total
+        rows = (await get(it, "coverage"))["accounts"][0]["services"]
+        assert (rows[0]["status"], rows[0]["action"]) == ("denied", "Reader")
+
+
 def test_the_first_rule_that_speaks_for_the_internet_decides():
     def rule(priority, access, ports, source="*", **more):
         return {
@@ -294,6 +309,9 @@ def test_secret_shaped_properties_are_hidden_and_plain_ones_kept():
         "tags": [{"key": "env", "value": "prod"}],
         "parameters": {"p": "c"},
         "url": "https://x/?code=d&x=1",
+        "link": "https://h:8443/a@b?access_token=e&api_key=f",
+        "proxy": "mongodb://acct:ab/cd==@host",
+        "outputs": {"result": "g"},
         "enabled": True,
     }
     assert azure._hide(doc) == {
@@ -304,5 +322,8 @@ def test_secret_shaped_properties_are_hidden_and_plain_ones_kept():
         "tags": [{"key": "env", "value": "prod"}],
         "parameters": "(hidden)",
         "url": "https://x/?code=(hidden)&x=1",
+        "link": "https://h:8443/a@b?access_token=(hidden)&api_key=(hidden)",
+        "proxy": "mongodb://acct:(hidden)@host",
+        "outputs": "(hidden)",
         "enabled": True,
     }

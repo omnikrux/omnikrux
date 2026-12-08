@@ -2,6 +2,7 @@
 resource with its properties. Ownership rules and what is hidden before it is kept live here."""
 
 import re
+import time
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -9,6 +10,7 @@ from omnikrux.cloud.endpoints import same_origin
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.providers.aws import ADMIN_PORTS, _minor
 from omnikrux.infra.providers.base import (
+    _SECRET_WORDS,
     HIDDEN,
     Collected,
     Ctx,
@@ -100,21 +102,67 @@ async def _graph(ctx: Ctx, subscription: str, query: str) -> list[dict]:
             return rows
 
 
+# no new subscription is started after this, so the sync's own limit never throws all away
+# shortcut: one subscription at a time, read several at once if a tenant hits this
+_BUDGET_SECONDS = 480
+
+
+async def _listed(ctx: Ctx, url: str, what: str) -> list[dict]:
+    arm, items = ctx.endpoints.url("azure_arm"), []
+    while url:
+        page = await _send(ctx, "GET", url, what)
+        items += page.get("value") or []
+        nxt = page.get("nextLink")
+        url = nxt if isinstance(nxt, str) and same_origin(nxt, arm) else None  # never off-origin
+    return items
+
+
+def _lost_login(exc: CloudError) -> bool:
+    return exc.status == 401 or exc.code in ("hub_down", "unknown_account", "cloud_login")
+
+
+async def _may_read_all(ctx: Ctx, sub: str) -> bool:
+    """Resource Graph answers with whatever the login may see, so ask what it may see: without
+    a read of everything, a missing resource is not a deleted one."""
+    url = (
+        f"{ctx.endpoints.url('azure_arm')}/subscriptions/{sub}"
+        "/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
+    )
+    granted = await _listed(ctx, url, "read your role")
+    return any(
+        {"*", "*/read"} & set(p.get("actions") or [])
+        and not any(a == "*" or a.lower().endswith("/read") for a in p.get("notActions") or [])
+        for p in granted
+    )
+
+
+async def _stacked(ctx: Ctx, sub: str) -> dict[str, str]:
+    """Each resource a Deployment Stack manages, to the stack's name."""
+    # shortcut: stacks made on the subscription only, add each resource group's when asked for
+    url = (
+        f"{ctx.endpoints.url('azure_arm')}/subscriptions/{sub}"
+        "/providers/Microsoft.Resources/deploymentStacks?api-version=2024-03-01"
+    )
+    return {
+        str(r["id"]).lower(): s.get("name")
+        for s in await _listed(ctx, url, "list deployment stacks")
+        for r in pick(s, "properties.resources") or []
+        if r.get("id")
+    }
+
+
 async def collect(ctx: Ctx) -> Collected:
     arm = ctx.endpoints.url("azure_arm")
     ctx.phase("Finding subscriptions")
-    subs, url = [], f"{arm}/subscriptions?api-version=2022-12-01"
-    while url:
-        page = await _send(ctx, "GET", url, "list subscriptions")
-        subs += page.get("value") or []
-        nxt = page.get("nextLink")
-        url = nxt if isinstance(nxt, str) and same_origin(nxt, arm) else None  # never off-origin
+    url = f"{arm}/subscriptions?api-version=2022-12-01"
+    subs = await _listed(ctx, url, "list subscriptions")
+    off = ("Disabled", "Deleted")  # Warned and PastDue still run and can still be read
     problems = [
         f"Subscription {s.get('displayName') or s['subscriptionId']}: it is {s.get('state')}."
         for s in subs
-        if s.get("state") != "Enabled"
+        if s.get("state") in off
     ]
-    enabled = [s for s in subs if s.get("state") == "Enabled"]
+    enabled = [s for s in subs if s.get("state") not in off]
     names = Counter(s.get("displayName") for s in enabled)
     labels = {}
     for s in enabled:
@@ -127,16 +175,26 @@ async def collect(ctx: Ctx) -> Collected:
     coverage: list[dict] = []
     unread: set[str] = set()
     refused: CloudError | None = None
+    stacks: dict[str, str] = {}
+    answered = 0
+    stop_at = time.monotonic() + _BUDGET_SECONDS
     for sub, label in labels.items():
         ctx.phase(f"Reading subscription {label}")
         ctx.step("resource-graph", label, "reading", None)
         row = {"service": "resource-graph", "region": label, "status": "read", "count": None,
                "action": None, "message": None}  # fmt: skip
+        if time.monotonic() > stop_at:
+            unread.add(sub)
+            row |= {"status": "failed", "message": "Not read in time."}
+            problems.append(f"Subscription {label}: {row['message']}")
+            ctx.step("resource-graph", label, "failed", None)
+            coverage.append(row)
+            continue
         try:
             mine = await _graph(ctx, sub, _QUERY)
             containers = await _graph(ctx, sub, _GROUPS)
         except CloudError as exc:
-            if exc.status == 401 or exc.code in ("hub_down", "unknown_account", "cloud_login"):
+            if _lost_login(exc):
                 raise
             refused = refused or exc
             unread.add(sub)
@@ -153,17 +211,36 @@ async def collect(ctx: Ctx) -> Collected:
                 if g.get("managedBy"):
                     groups[sub, g["name"].lower()] = g["managedBy"]
             row["count"] = len(mine)
+            answered += 1
+            try:
+                if not await _may_read_all(ctx, sub):
+                    row |= {"status": "denied", "action": "Reader",
+                            "message": "Only part of it can be read. Grant the Reader role on "
+                                       "this subscription."}  # fmt: skip
+            except CloudError as exc:
+                if _lost_login(exc):
+                    raise
+                row |= {"status": "failed", "message": f"Your role couldn't be read. {exc.message}"}
+            if row["status"] != "read":  # what it didn't show this time may still be there
+                unread.add(sub)
+                problems.append(f"Subscription {label}: {row['message']}")
+            try:
+                stacks |= await _stacked(ctx, sub)
+            except CloudError as exc:
+                if _lost_login(exc):
+                    raise
+                problems.append(f"Subscription {label}: deployment stacks couldn't be read.")
         status = "done" if row["status"] == "read" else row["status"]
         ctx.step("resource-graph", label, status, row["count"])
         coverage.append(row)
         if row["status"] == "read":
             per_type = Counter(r["type"].lower() for r in mine)
             coverage += [row | {"service": t, "count": n} for t, n in sorted(per_type.items())]
-    if refused and len(unread) == len(labels):  # nothing read: the account failed, say where
+    if refused and not answered:  # nothing read: the account failed, say where
         refused.coverage = coverage
         raise refused
     found = _resources(rows)
-    _own(found, rows, groups)
+    _own(found, rows, groups, stacks)
     regions = sorted({f.region for f in found if f.region and f.region != "global"})
     return Collected(
         found,
@@ -219,7 +296,10 @@ def _resources(rows: list[dict]) -> list[Found]:
     found = []
     for r in rows:
         low, props = r["type"].lower(), r.get("properties") or {}
-        facts, cells, ips = _typed(r, low, props, index, used)
+        try:
+            facts, cells, ips = _typed(r, low, props, index, used)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            facts, cells, ips = {}, {}, []  # an odd shape stays a plain row, the scan goes on
         if low == _VM:
             facts["disks"] = disks.get(r["id"].lower(), 0)
         times = ("timeCreated", "creationTime", "creationDate")
@@ -233,7 +313,7 @@ def _resources(rows: list[dict]) -> list[Found]:
                 r["subscriptionId"],
                 r.get("location"),
                 _state(low, props),
-                {str(k): str(v) for k, v in (r.get("tags") or {}).items()},
+                _tags(r.get("tags")),
                 parse_time(next((props[k] for k in times if props.get(k)), None)),
                 ips,
                 facts,
@@ -388,6 +468,8 @@ def _pools(r: dict, props: dict) -> list[Found]:
     """A cluster's node pools: Resource Graph keeps them inside the cluster."""
     out = []
     for p in props.get("agentPoolProfiles") or []:
+        if not isinstance(p, dict) or not p.get("name"):
+            continue
         count = p.get("count")
         out.append(
             Found(
@@ -398,7 +480,7 @@ def _pools(r: dict, props: dict) -> list[Found]:
                 r["subscriptionId"],
                 r.get("location"),
                 str(p.get("provisioningState") or "").lower() or None,
-                {str(k): str(v) for k, v in (p.get("tags") or {}).items()},
+                _tags(p.get("tags")),
                 props=_hide(p),
                 cells={
                     "cluster": r["name"],
@@ -459,7 +541,12 @@ def _open_ports(rules: list[dict]) -> list[int]:
 # ---------------------------------------------------------------- ownership
 
 
-def _own(found: list[Found], rows: list[dict], groups: dict[tuple[str, str], str]) -> None:
+def _own(
+    found: list[Found],
+    rows: list[dict],
+    groups: dict[tuple[str, str], str],
+    stacks: dict[str, str],
+) -> None:
     ids = {f.native_id.lower(): f.native_id for f in found}
     managers = {r["id"].lower(): r["managedBy"] for r in rows if r.get("managedBy")}
     os_disks: dict[str, Found] = {}
@@ -484,13 +571,15 @@ def _own(found: list[Found], rows: list[dict], groups: dict[tuple[str, str], str
         by = managers.get(low)
         group = str(f.cells.get("resource_group") or "")
         above = groups.get((f.scope, group.lower()))
-        stack = next((m for m in (by, above) if m and _STACK in m.lower()), None)
+        stack = stacks.get(low) or next(
+            (_tail(m) for m in (by, above) if m and _STACK in m.lower()), None
+        )
         if low in data_disks:
             f.parent = data_disks[low].native_id  # service, environment and owner come with it
         elif f.type == _SQL_DB:
             f.parent = ids.get(low.rsplit("/databases/", 1)[0])
         if stack:
-            f.ownership, f.reason = "elsewhere", f"Managed by Deployment Stack {_tail(stack)}."
+            f.ownership, f.reason = "elsewhere", f"Managed by Deployment Stack {stack}."
         elif above:
             made(f, f"In resource group {group}, which {_tail(above)} manages.", above)
         elif low in os_disks:
@@ -531,26 +620,34 @@ def _own(found: list[Found], rows: list[dict], groups: dict[tuple[str, str], str
 
 # the whole value goes: scripts, startup data, free-form configuration, secret-carrying links
 _WHOLE = {
-    "customdata", "userdata", "settings", "protectedsettings", "script", "scriptcontent",
+    "customdata", "outputs", "settings", "protectedsettings", "script", "scriptcontent",
     "scripturi", "commandtoexecute", "arguments", "inline", "definition", "parameters",
     "securevalue", "webhookurl", "webhookuri", "serviceuri", "callbackurl",
 }  # fmt: skip
 # the names stay, every value goes
 _PAIRS = {
-    "appsettings", "env", "environmentvariables", "headers", "httpheaders", "customheaders",
+    "appsettings", "env", "headers", "httpheaders", "customheaders",
     "webhookheaders",
 }  # fmt: skip
-_IN_TEXT = re.compile(
-    r"(?i)\b((?:sig|code|key|token|secret|accountkey|accesskey|sharedaccesskey|"
-    r"sharedaccesssignature|client_secret)=)[^&;\s\"']+"
-)
+_IN_TEXT = re.compile(r"(?i)((?:sig|code|key|token|secret|signature|password|pwd)=)[^&;\s\"']+")
+# a URI password with a slash in it (base64 keys), which base.redact leaves alone; not a port
+_URI = re.compile(r"(://[^/\s:@]+:)(?!\d+/)[^@\s\"']+@")
+
+
+def _tags(tags: Any) -> dict[str, str]:
+    return {
+        str(k): HIDDEN
+        if any(w in str(k).lower().replace("_", "") for w in _SECRET_WORDS)
+        else _hide(str(v))
+        for k, v in (tags or {}).items()
+    }
 
 
 def _hide(doc: Any) -> Any:
     if isinstance(doc, list):
         return [_hide(v) for v in doc]
     if isinstance(doc, str):
-        return _IN_TEXT.sub(lambda m: m.group(1) + HIDDEN, doc)
+        return _URI.sub(rf"\g<1>{HIDDEN}@", _IN_TEXT.sub(lambda m: m.group(1) + HIDDEN, doc))
     if not isinstance(doc, dict):
         return doc
     out = {}
@@ -570,7 +667,9 @@ def _hide(doc: Any) -> Any:
             out[key] = dict.fromkeys(value, HIDDEN)
         elif label in _PAIRS and isinstance(value, list):
             out[key] = [
-                {"name": v.get("name"), "value": HIDDEN} if isinstance(v, dict) else HIDDEN
+                {"name": v.get("name") or v.get("key"), "value": HIDDEN}
+                if isinstance(v, dict)
+                else HIDDEN
                 for v in value
             ]
         else:
