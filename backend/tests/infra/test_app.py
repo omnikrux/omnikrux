@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from dataclasses import replace
 from datetime import timedelta
 
 from sqlalchemy import insert
@@ -241,7 +242,10 @@ async def test_attention_ranks_by_risk_and_names_the_worst(infra):
         cert("soon.example", 4),
         found("/bucket/a-dev", kind="bucket", facts={"public": True}, tags={"env": "dev"}),
         found("/bucket/z-prod", kind="bucket", facts={"public": True}, tags={"env": "prod-euw"}),
-        found("/disk/leftover", kind="disk", state="unattached", tags={"owner": "unknown"}),
+        replace(
+            found("/disk/leftover", kind="disk", state="available", tags={"owner": "unknown"}),
+            type="ec2:volume",
+        ),
     ]
     await infra.synced()
     body = (await infra.client.get("/api/infra/overview")).json()

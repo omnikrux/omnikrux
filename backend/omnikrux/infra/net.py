@@ -320,12 +320,16 @@ def _verdict(hops: list[Hop]) -> str:
 
 
 def _only_route(hops: list[Hop], what: str, source: str) -> list[str]:
-    """Says when one route table change would open the path: every rule on it allows."""
+    """Says when the rules would let the path through, so that one other change opens it."""
     rules = [h for h in hops if h.side != "route"]
-    into = next((h for h in rules if h.side == "to"), None)
-    if into is None or any(h.verdict != ALLOW for h in rules):
+    into = [h for h in rules if h.side == "to"]
+    if not into or any(h.verdict != ALLOW for h in rules):
         return []
-    return [f"Only the route blocks this. The {into.name} allows {what} from {source}."]
+    # the last inbound layer is the one closest to the target: the security group, not the ACL
+    allows = f"The {into[-1].name} allows {what} from {source}."
+    # a missing public address blocks too, but then the route is not what to name
+    route = any(h.verdict == DENY and "route" in h.text for h in hops if h.side == "route")
+    return [f"Only the route blocks this. {allows}" if route else allows]
 
 
 def check(froms: list[End], tos: list[End], proto: str, port: int) -> Answer:

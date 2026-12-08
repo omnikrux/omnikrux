@@ -126,9 +126,11 @@ async def _attention(session: AsyncSession, v: View, mine) -> list[dict]:
     row counts its things and names the worst one."""
 
     async def found(code: str) -> list:
-        """(id, name, environment, facts) of the resources with this look, worst first."""
+        """(id, name, environment) of the resources with this look, worst first."""
+        # facts only where used: most of a big estate can lack an owner tag
+        extra = [Resource.facts] if code == "certs_expiring" else []
         rows = await session.execute(
-            select(Resource.id, Resource.name, Resource.environment, Resource.facts)
+            select(Resource.id, Resource.name, Resource.environment, *extra)
             .where(mine, search.look_condition(code, set(), set()))
         )  # fmt: skip
         return sorted(rows, key=lambda r: (not rules.protected(r.environment or ""), r.name))

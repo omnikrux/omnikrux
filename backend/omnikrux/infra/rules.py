@@ -58,9 +58,7 @@ def looks(
     if kind == "vm" and state in STOPPED and facts.get("disks", 1) > 0:
         found.append("stopped_vms")
     # "available" means unattached only on EC2; elsewhere it is a volume's healthy state
-    if kind == "disk" and (
-        state == "unattached" or (state == "available" and type_ == "ec2:volume")
-    ):
+    if kind == "disk" and (state == "available" and type_ == "ec2:volume"):
         found.append("unattached_disks")
     if kind is not None and tag(tags, OWNER_TAGS) is None:
         found.append("no_owner")
