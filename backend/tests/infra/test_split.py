@@ -70,6 +70,21 @@ def test_shared_things_go_to_a_foundation_and_the_rest_follows():
     assert got["lost"].home == split.NO_HOME and not got["lost"].sure
 
 
+def test_a_resource_that_fits_two_states_names_the_likelier_first():
+    items = [
+        item("pay", "ec2:instance", "pay", "prod"),
+        item("shop1", "ec2:instance", "shop", "prod"),
+        item("shop2", "ec2:instance", "shop", "prod"),
+        item("queue", "sqs:queue"),
+    ]
+    uses = {"pay": {"queue"}, "shop1": {"queue"}, "shop2": {"queue"}}
+    got = split.propose(items, uses, {})["queue"]
+    assert got.home == split.NO_HOME
+    assert got.why == "Fits shop-prod and pay-prod; most links go to shop-prod"
+    got = split.propose(items[:2] + items[3:], {"pay": {"queue"}, "shop1": {"queue"}}, {})
+    assert got["queue"].why == "Fits pay-prod and shop-prod"  # a tie names no likelier one
+
+
 def test_states_that_use_each_other_share_through_a_foundation():
     items = [
         item("sg", "ec2:security-group", "a"),

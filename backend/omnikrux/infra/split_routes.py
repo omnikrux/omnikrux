@@ -24,6 +24,7 @@ from omnikrux.infra.models import (
     Group,
     Plan,
     Properties,
+    Question,
     Resource,
     Split,
     SplitMember,
@@ -574,6 +575,11 @@ async def move(body: Move, request: Request, session: Session) -> dict:
                 raise fail(422, "other_account", "A state holds one account's resources only.")
         for member, _ in rows:
             member.state_id, member.why, member.sure = body.to, "Moved by you", True
+        # the user picked its home: a "which state" question about it is answered
+        await session.execute(delete(Question).where(
+            Question.resource_id.in_([m.resource_id for m, _ in rows]),
+            Question.answer.is_(None),
+        ))  # fmt: skip
         await session.flush()
         await session.execute(
             delete(SplitState).where(
@@ -659,22 +665,30 @@ async def accept(body: Accept, request: Request, session: Session) -> dict:
 async def code_counts(session, v: View) -> dict:
     """The AWS resources by where they stand on the way into code; the parts add up to total."""
     ids = aws_ids(v)
+    # Needs you is exactly what the open questions hold back, so the bar and the list agree
+    asked = (
+        select(Question.id)
+        .where(Question.resource_id == Resource.id, Question.answer.is_(None))
+        .exists()
+    )
     rows = await session.execute(
-        select(Resource.ownership, SplitMember.status, func.count())
+        select(Resource.ownership, SplitMember.status, asked, func.count())
         .outerjoin(SplitMember, SplitMember.resource_id == Resource.id)
         .where(Resource.account_id.in_(ids))
-        .group_by(Resource.ownership, SplitMember.status)
+        .group_by(Resource.ownership, SplitMember.status, asked)
     )
     out = dict.fromkeys(
         ("in_code", "exceptions", "needs_you", "cloud_made", "elsewhere", "not_yet"), 0
     )
-    for ownership, status, n in rows:
-        if ownership in ("cloud_made", "elsewhere"):
+    for ownership, status, held, n in rows:
+        if held:
+            out["needs_you"] += n
+        elif ownership in ("cloud_made", "elsewhere"):
             out[ownership] += n
         elif ownership == "omnikrux":
             out["in_code"] += n
         else:
-            out[status if status in out else "not_yet"] += n
+            out[status if status in out and status != "needs_you" else "not_yet"] += n
     planned = await session.scalar(
         select(func.max(Plan.created_at))
         .join(Environment, Environment.id == Plan.environment_id)

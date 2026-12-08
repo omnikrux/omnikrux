@@ -403,23 +403,64 @@ async def test_a_failed_import_saves_no_state_and_no_secret(infra, fake):
     assert SECRET not in json.dumps(messages) and SECRET not in json.dumps(infra.hub.audit)
 
 
-async def test_a_resource_with_no_clear_home_asks_which_state(infra, fake):
+async def homeless(infra, whys: dict[int, str]) -> list[str]:
+    """Puts estate resources (by index) in No clear home with these reasons."""
+    keys = [rules.resource_id("aws1", estate()[i].native_id) for i in whys]
+    async with infra.app.state.sessionmaker() as session:
+        for key, why in zip(keys, whys.values(), strict=True):
+            member = await session.get(SplitMember, key)
+            member.state_id, member.why = "no_clear_home", why
+        await session.commit()
+    return keys
+
+
+async def test_only_a_resource_the_split_found_two_states_for_asks_which(infra, fake):
     states = await accepted(infra)
     pay, network = states["payments-prod"], states["foundation-network"]
-    key = rules.resource_id("aws1", estate()[-1].native_id)
-    async with infra.app.state.sessionmaker() as session:
-        member = await session.get(SplitMember, key)
-        member.state_id, member.why = "no_clear_home", "Fits payments-prod and another"
-        await session.commit()
+    likely = "Fits payments-prod and foundation-network; most links go to payments-prod"
+    two, alone, linked, unknown = await homeless(infra, {
+        -1: likely,
+        1: "No tag, and nothing links it to a service",
+        2: "Linked to payments-prod, which is already an environment",
+        3: "Fits shop-prod and shop-dev",  # neither is accepted
+    })  # fmt: skip
     await codify(infra, [network])
     [question] = await call(infra, "GET", "/questions?state_id=no_clear_home")
-    assert question["kind"] == "two_states" and question["suggested"] == pay["id"]
-    assert {c["id"]: c["label"] for c in question["choices"]} == {
-        network["id"]: "foundation-network", pay["id"]: "payments-prod",
-        "leave_out": question["choices"][-1]["label"],
-    }  # fmt: skip
+    assert question["resource_id"] == two and question["kind"] == "two_states"
+    assert (
+        question["suggested"] == pay["id"]
+        and "most links go to payments-prod" in (question["message"])
+    )
+    assert [(c["id"], c["label"]) for c in question["choices"]] == [
+        (pay["id"], "payments-prod"), (network["id"], "foundation-network"),
+        ("leave_out", "Leave this resource out of the code"),
+    ]  # fmt: skip
+    await codify(infra, [network])  # asked once, not again on the next run
+    assert len(await call(infra, "GET", "/questions?state_id=no_clear_home")) == 1
     answered = await call(infra, "POST", f"/questions/{question['id']}", {"choice": pay["id"]})
     assert answered["run"]["states"][0]["state_id"] == pay["id"]
     await written(infra)
     async with infra.app.state.sessionmaker() as session:
-        assert (await session.get(SplitMember, key)).state_id == pay["id"]
+        assert (await session.get(SplitMember, two)).state_id == pay["id"]
+        for key in (alone, linked, unknown):  # resolved or left out in Split review
+            assert (await session.get(SplitMember, key)).state_id == "no_clear_home"
+
+
+async def test_needs_you_counts_the_resources_open_questions_hold_back(infra, fake):
+    states = await accepted(infra)
+    network = states["foundation-network"]
+    [two] = await homeless(infra, {-1: "Fits payments-prod and foundation-network"})
+    await codify(infra, [network])
+
+    async def agree() -> int:
+        held = {q["resource_id"] for q in await call(infra, "GET", "/questions")}
+        overview = await call(infra, "GET", "/overview")
+        assert overview["code"]["needs_you"] == len(held), (overview["code"], held)
+        return len(held)
+
+    assert await agree() >= 1
+    # moving it in Split review picks its home, so its question goes
+    split = await call(infra, "POST", "/split/move", {"resource_ids": [two], "to": "left_out"})
+    assert split
+    assert two not in {q["resource_id"] for q in await call(infra, "GET", "/questions")}
+    await agree()

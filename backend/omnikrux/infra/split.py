@@ -182,8 +182,14 @@ def propose(
             elif family(item.type):
                 out[item.id] = shared(item, found)
             else:
+                # likelier first: the home most of its links go to (ties keep their order)
+                linked = uses.get(item.id, ()) if needs else used_by[item.id]
+                weight = Counter(out[i].home for i in linked if i in out)
+                found.sort(key=lambda h: -weight[h])
                 fits = " and ".join(label(h, names) for h in found[:3])
-                out[item.id] = Placed(NO_HOME, f"Fits {fits}", sure=False)
+                most = weight[found[0]] > weight[found[1]]
+                why = f"; most links go to {label(found[0], names)}" if most else ""
+                out[item.id] = Placed(NO_HOME, f"Fits {fits}{why}", sure=False)
         if len(later) == len(waiting):
             break
         waiting = later
