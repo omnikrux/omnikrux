@@ -17,6 +17,8 @@ STOPPED = ("stopped", "deallocated")
 CERT_DAYS = 30
 
 LOOK_TEXT = {
+    "open_admin_ports": ("resource is open to the internet on admin ports",
+                         "resources are open to the internet on admin ports"),
     "public_buckets": ("bucket is open to the internet", "buckets are open to the internet"),
     "stopped_vms": ("stopped VM still holds disks", "stopped VMs still hold disks"),
     "unattached_disks": ("disk is attached to nothing", "disks are attached to nothing"),
@@ -53,6 +55,8 @@ def looks(
 ) -> str:
     """The needs-a-look codes of one resource, as " code code " for a LIKE match."""
     found = []
+    if facts.get("open_ports"):  # SSH, RDP or a database port open to 0.0.0.0/0 or ::/0
+        found.append("open_admin_ports")
     if kind == "bucket" and facts.get("public") is True:
         found.append("public_buckets")
     if kind == "vm" and state in STOPPED and facts.get("disks", 1) > 0:
@@ -71,6 +75,22 @@ def looks(
         if when is not None and when <= now + timedelta(days=CERT_DAYS):
             found.append("certs_expiring")
     return " " + " ".join(found) + " " if found else " "
+
+
+LOOK_ONE = {
+    "open_admin_ports": "Open to the internet on admin ports",
+    "public_buckets": "Open to the internet",
+    "stopped_vms": "Stopped, still holds disks",
+    "unattached_disks": "Attached to nothing",
+    "no_owner": "No owner tag",
+    "certs_expiring": "Expires within 30 days",
+}
+
+
+def look_list(codes: str) -> list[dict]:
+    """One resource's looks as the screens show them."""
+    return [{"code": c, "text": LOOK_ONE.get(c, c),
+             "tone": "bad" if c == "open_admin_ports" else "warn"} for c in codes.split()]  # fmt: skip
 
 
 def look_text(code: str, count: int) -> str:

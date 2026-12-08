@@ -11,6 +11,7 @@ an exception (`CloudError`) means the whole account failed this time.
 """
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -43,6 +44,11 @@ class Found:
     created_at: datetime | None = None
     ips: list[str] = field(default_factory=list)
     facts: dict[str, Any] = field(default_factory=dict)
+    props: dict | None = None  # the describe document; redacted by the sync before it is kept
+    cells: dict[str, Any] = field(default_factory=dict)  # typed columns (catalog.COLUMNS)
+    parent: str | None = None  # native id of the resource it belongs to
+    ownership: str | None = None  # cloud_made or elsewhere; None is codable
+    reason: str | None = None  # one line on why, with ownership
 
 
 @dataclass
@@ -58,6 +64,11 @@ class Collected:
     scopes: int  # subscriptions, projects, compartments or AWS accounts reached
     notices: list[Notice] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # partial: the account still synced
+    # {service, region, status, count, action, message}; status read, denied, not_enabled, failed
+    coverage: list[dict] = field(default_factory=list)
+    regions: list[dict] = field(default_factory=list)  # {region, enabled}
+    # (type prefix, region or None) a read failed or was refused for: its old rows are kept
+    unread: set[tuple[str, str | None]] = field(default_factory=set)
 
 
 @dataclass
@@ -93,6 +104,8 @@ class Ctx:
     aws_call: Callable[..., Any]  # omnikrux.cloud.aws._call, run in a thread
     phase: Callable[[str], None] = lambda _text: None  # "Finding subscriptions", shown in the UI
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    # scan progress: (service, region, status, count); waiting, reading, done, denied, ...
+    step: Callable[[str, str, str, int | None], None] = lambda *_args: None
 
 
 async def backoff(ctx: Ctx, call: Callable[[], Awaitable[Any]]) -> Any:
@@ -290,6 +303,66 @@ def scrub(raw: Any) -> Any:
     if isinstance(raw, list):
         return [scrub(v) for v in raw]
     return raw
+
+
+_VARIABLES = {"environment", "environmentvariables", "variables"}  # names stay, values go
+_SCRIPTS = {"userdata", "user-data", "headervalue"}  # CloudFront origin headers carry keys
+_CONNECTION = re.compile(r"(?i)(://[^/\s:@]+:)[^@\s/]+@|((?:password|pwd)\s*=\s*)[^;\s]+")
+HIDDEN = "(hidden)"
+
+
+def redact(doc: Any) -> Any:
+    """A properties document as it may be kept and shown: `scrub`, then environment values,
+    user data and passwords inside connection strings are hidden. Times become ISO text and
+    bytes are dropped, so the result is plain JSON."""
+    return _redact(scrub(doc))
+
+
+def _redact(doc: Any) -> Any:
+    if isinstance(doc, dict):
+        out = {}
+        for key, value in doc.items():
+            label = str(key).lower().replace("_", "")
+            if label in _SCRIPTS:
+                value = HIDDEN
+            elif label in _VARIABLES and isinstance(value, dict):
+                value = {k: v if isinstance(v, dict | list) else HIDDEN for k, v in value.items()}
+            elif label in _VARIABLES and isinstance(value, list):
+                value = [{"name": v.get("name"), "value": HIDDEN} if isinstance(v, dict) else HIDDEN
+                         for v in value]  # fmt: skip
+            out[str(key)] = _redact(value)
+        return out
+    if isinstance(doc, list | tuple):
+        return [_redact(v) for v in doc]
+    if isinstance(doc, datetime):
+        return doc.isoformat()
+    if isinstance(doc, bytes | bytearray):
+        return None
+    if isinstance(doc, str):
+        return _CONNECTION.sub(
+            lambda m: (m.group(1) or m.group(2)) + HIDDEN + ("@" if m.group(1) else ""), doc
+        )
+    if doc is None or isinstance(doc, bool | int | float):
+        return doc
+    return str(doc)  # Decimal and the like
+
+
+_MANAGERS = ("managed-by", "managed_by", "managedby")
+
+
+def owned_elsewhere(tags: dict[str, str]) -> str | None:
+    """Why a resource belongs to another tool, from the tags those tools leave, or None.
+    `managed-by: omnikrux` is OmniKrux's own tag, never elsewhere."""
+    lowered = {str(k).lower(): str(v).strip() for k, v in tags.items()}
+    if stack := lowered.get("aws:cloudformation:stack-name"):
+        return f"Managed by CloudFormation stack {stack}."
+    for key in _MANAGERS:
+        tool = lowered.get(key)
+        if tool and tool.lower() != "omnikrux":
+            return f"Managed by {tool}."
+    if lowered.get("terraform", "").lower() in ("true", "yes", "1"):
+        return "Managed by Terraform."
+    return None
 
 
 def plain_action(name: str) -> str:

@@ -76,16 +76,24 @@ class FakeReader:
         default_factory=lambda: Detail([("Size", "Standard_B2s")], facts={"public": True})
     )
     collects: int = 0
+    coverage: list[dict] = field(default_factory=list)  # each row also reported as a step
+    unread: set = field(default_factory=set)
 
     async def collect(self, ctx) -> Collected:
         self.collects += 1
         await ctx.creds()
         ctx.phase("Reading resources")
+        for c in self.coverage:
+            ctx.step(c["service"], c["region"], "reading", None)
         if self.gate is not None:
             await self.gate.wait()
         if self.fail is not None:
             raise self.fail
-        return Collected(list(self.resources), scopes=1)
+        for c in self.coverage:
+            ctx.step(c["service"], c["region"], "done", c["count"])
+        return Collected(
+            list(self.resources), scopes=1, coverage=list(self.coverage), unread=set(self.unread)
+        )
 
     async def detail(self, ctx, stored) -> Detail:
         await ctx.creds()

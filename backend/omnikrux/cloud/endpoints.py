@@ -94,6 +94,28 @@ class CloudEndpoints:
     oci_objectstorage: str = "https://objectstorage.{region}.oraclecloud.com"
     oci_dns: str = "https://dns.{region}.oci.oraclecloud.com"
     oci_certificates: str = "https://certificatesmanagement.{region}.oci.oraclecloud.com"
+    # Cloud discovery (L9): the full AWS scan, list and describe reads only.
+    aws_lambda: str = "https://lambda.{region}.amazonaws.com"
+    aws_ecs: str = "https://ecs.{region}.amazonaws.com"
+    aws_ecr: str = "https://api.ecr.{region}.amazonaws.com"
+    aws_dynamodb: str = "https://dynamodb.{region}.amazonaws.com"
+    aws_elasticache: str = "https://elasticache.{region}.amazonaws.com"
+    aws_sqs: str = "https://sqs.{region}.amazonaws.com"
+    aws_sns: str = "https://sns.{region}.amazonaws.com"
+    aws_events: str = "https://events.{region}.amazonaws.com"
+    aws_stepfunctions: str = "https://states.{region}.amazonaws.com"
+    aws_apigateway: str = "https://apigateway.{region}.amazonaws.com"
+    aws_apigatewayv2: str = "https://apigateway.{region}.amazonaws.com"
+    aws_cloudfront: str = "https://cloudfront.amazonaws.com"
+    aws_wafv2: str = "https://wafv2.{region}.amazonaws.com"
+    aws_kms: str = "https://kms.{region}.amazonaws.com"
+    aws_secretsmanager: str = "https://secretsmanager.{region}.amazonaws.com"
+    aws_cloudwatch: str = "https://monitoring.{region}.amazonaws.com"
+    aws_logs: str = "https://logs.{region}.amazonaws.com"
+    aws_autoscaling: str = "https://autoscaling.{region}.amazonaws.com"
+    aws_efs: str = "https://elasticfilesystem.{region}.amazonaws.com"
+    aws_backup: str = "https://backup.{region}.amazonaws.com"
+    aws_resourcegroupstaggingapi: str = "https://tagging.{region}.amazonaws.com"
 
     def url(self, name: str, region: str | None = None) -> str:
         if name not in _ENDPOINT_NAMES:

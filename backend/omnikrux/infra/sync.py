@@ -3,7 +3,9 @@ A failed read keeps the account's old resources (marked not current by the overv
 how to fix it. What appeared, disappeared or changed state between two syncs is kept."""
 
 import asyncio
+import json
 import logging
+import re
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
@@ -11,8 +13,18 @@ from sqlalchemy import delete, func, insert, select
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import rules
-from omnikrux.infra.models import Account, Change, Detail, Group, Resource, utc
-from omnikrux.infra.providers.base import Collected, Ctx
+from omnikrux.infra.models import (
+    Account,
+    Change,
+    Coverage,
+    Detail,
+    Environment,
+    Group,
+    Properties,
+    Resource,
+    utc,
+)
+from omnikrux.infra.providers.base import Collected, Ctx, Found, redact
 
 SYNC_EVERY = timedelta(minutes=15)
 TICK_SECONDS = 60.0
@@ -53,6 +65,8 @@ class Syncer:
         self.state = state
         self.running: dict[str, asyncio.Task] = {}
         self.phases: dict[str, str] = {}
+        # the live progress of each account's scan, kept after it ends until the next one
+        self.scans: dict[str, dict] = {}
 
     def ctx(self, account: dict) -> Ctx:
         hub, account_id = self.state.hub_cloud, account["id"]
@@ -65,6 +79,10 @@ class Syncer:
             aws_call=self.state.aws_call,
             phase=lambda text: self.phases.__setitem__(account_id, text),
             sleep=self.state.sleep,
+            step=lambda service, region, status, count: self.scans[account_id]["steps"].__setitem__(
+                (service, region),
+                {"service": service, "region": region, "status": status, "count": count},
+            ),
         )
 
     def refresh(self, accounts: list[dict]) -> tuple[list[str], list[str]]:
@@ -76,6 +94,8 @@ class Syncer:
                 running.append(account_id)
                 continue
             self.phases[account_id] = "Starting"
+            self.scans[account_id] = {"running": True, "started_at": self.state.clock(),
+                                      "finished_at": None, "steps": {}}  # fmt: skip
             task = asyncio.create_task(self.sync(account))
             self.running[account_id] = task
             task.add_done_callback(lambda _t, i=account_id: self._done(i))
@@ -84,6 +104,8 @@ class Syncer:
 
     def _done(self, account_id: str) -> None:
         self.running.pop(account_id, None)
+        if scan := self.scans.get(account_id):
+            scan["running"], scan["finished_at"] = False, self.state.clock()
         self.phases.pop(account_id, None)
 
     async def loop(self) -> None:
@@ -161,7 +183,9 @@ class Syncer:
                     select(Resource).where(Resource.account_id == account_id)
                 )
             }
-            rows, changes, seen = [], [], set()
+            rows, changes, seen, docs = [], [], set(), []
+            by_id = {f.native_id: f for f in collected.resources}
+            ours = await _managed(session, self.state.box, account_id)
             for found in collected.resources:
                 if found.native_id in seen:
                     continue
@@ -169,6 +193,21 @@ class Syncer:
                 before = old.get(found.native_id)
                 facts = {**(before.facts if before else {}), **found.facts}
                 rid = rules.resource_id(account_id, found.native_id)
+                tags = _inherited(found, by_id)
+                parent = by_id.get(found.parent) if found.parent else None
+                owner = rules.tag(tags, rules.OWNER_TAGS)
+                env_id = (
+                    ours.get(rid)
+                    or ours.get(found.native_id.lower())
+                    or ours.get(found.native_id.rsplit("/", 1)[-1].lower())
+                )
+                status, reason = (
+                    ("omnikrux", "Made and kept by an OmniKrux environment.") if env_id
+                    else (found.ownership or "codable", found.reason or _CODABLE)
+                )  # fmt: skip
+                if found.props is not None:
+                    docs.append({"resource_id": rid, "account_id": account_id,
+                                 "doc": redact(found.props), "read_at": now})  # fmt: skip
                 rows.append({
                     "id": rid, "account_id": account_id, "provider": provider,
                     "native_id": found.native_id, "name": found.name or found.native_id,
@@ -176,15 +215,18 @@ class Syncer:
                     "region": found.region, "state": found.state, "tags": found.tags,
                     "ips": found.ips, "facts": facts, "created_at": found.created_at,
                     "first_seen": before.first_seen if before else now, "last_seen": now,
-                    "service": rules.tag(found.tags, rules.SERVICE_TAGS),
-                    "environment": rules.tag(found.tags, rules.ENV_TAGS),
-                    "team": rules.tag(found.tags, rules.TEAM_TAGS),
-                    "looks": rules.looks(found.kind, found.state, found.tags, facts, now, found.type),
+                    "service": rules.tag(tags, rules.SERVICE_TAGS),
+                    "environment": rules.tag(tags, rules.ENV_TAGS),
+                    "team": rules.tag(tags, rules.TEAM_TAGS),
+                    "looks": rules.looks(found.kind, found.state, tags, facts, now, found.type),
                     "search_text": rules.search_text(
                         [found.name, found.native_id, found.type, found.kind, found.region,
                          found.scope, found.state, provider, account["name"]],
                         found.tags, found.ips),
                     "tags_text": rules.tags_text(found.tags),
+                    "ownership": status, "ownership_reason": reason, "environment_id": env_id,
+                    "parent_id": rules.resource_id(account_id, parent.native_id) if parent else None,
+                    "cells": found.cells | ({"owner": owner} if owner else {}),
                 })  # fmt: skip
                 if first:
                     continue
@@ -192,6 +234,12 @@ class Syncer:
                     changes.append(_change(now, "appeared", rows[-1], None, found.state))
                 elif before.state != found.state:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
+            kept = [r.id for r in old.values() if r.native_id not in seen
+                    and (r.type.split(":")[0], r.region) in collected.unread]  # fmt: skip
+            for r in old.values():  # a read that failed this time keeps what it saw before
+                if r.id in kept:
+                    seen.add(r.native_id)
+                    rows.append({c.key: getattr(r, c.key) for c in Resource.__table__.columns})
             if not first:
                 for gone in old.values():
                     if gone.native_id not in seen:
@@ -204,6 +252,19 @@ class Syncer:
                 await session.execute(delete(Detail).where(Detail.resource_id.in_(gone_ids)))
             if rows:
                 await session.execute(insert(Resource), rows)
+            await session.execute(delete(Coverage).where(Coverage.account_id == account_id))
+            await session.execute(
+                delete(Properties).where(
+                    Properties.account_id == account_id, Properties.resource_id.notin_(kept)
+                )
+            )
+            for start in range(0, len(docs), 500):
+                await session.execute(insert(Properties), docs[start : start + 500])
+            if collected.coverage:
+                await session.execute(
+                    insert(Coverage),
+                    [c | {"account_id": account_id, "read_at": now} for c in collected.coverage],
+                )
             if changes:
                 await session.execute(insert(Change), changes)
                 await _prune_changes(session)
@@ -211,6 +272,7 @@ class Syncer:
             row.scopes, row.resources = collected.scopes, len(rows)
             row.notices = [asdict(n) for n in collected.notices]
             row.problems = list(collected.problems)
+            row.regions = list(collected.regions)
             await _regroup(session, now)
             await session.commit()
 
@@ -223,11 +285,56 @@ class Syncer:
                 return
             ids = select(Resource.id).where(Resource.account_id.in_(drop))
             await session.execute(delete(Detail).where(Detail.resource_id.in_(ids)))
-            for table in (Resource, Change):
+            for table in (Resource, Change, Properties, Coverage):
                 await session.execute(delete(table).where(table.account_id.in_(drop)))
             await session.execute(delete(Account).where(Account.id.in_(drop)))
             await _regroup(session, self.state.clock())
             await session.commit()
+
+
+_SHORT_ID = re.compile(r"[a-z]+-[0-9a-f]{8,17}")
+_CODABLE = "Made by hand or by a tool OmniKrux can't see: it can be written as code."
+_INHERIT = rules.SERVICE_TAGS + rules.ENV_TAGS + rules.OWNER_TAGS + rules.TEAM_TAGS
+
+
+def _inherited(found: Found, by_id: dict[str, Found]) -> dict:
+    """Its tags, with the service, environment and owner of its parents where it has none."""
+    tags, parent, depth = dict(found.tags), found.parent, 0
+    while parent in by_id and depth < 5:
+        above = by_id[parent]
+        have = {str(k).lower() for k in tags}
+        tags |= {k: v for k, v in above.tags.items()
+                 if str(k).lower() in _INHERIT and str(k).lower() not in have}  # fmt: skip
+        parent, depth = above.parent, depth + 1
+    return tags
+
+
+async def _managed(session, box, account_id: str) -> dict[str, str]:
+    """Each id an OmniKrux environment keeps (our resource ids, and the lower-case cloud ids and
+    ARNs in its state) to the environment's id."""
+    from omnikrux.infra.environments import managed_ids  # environments imports this module's app
+
+    ours: dict[str, str] = {}
+    for env in await session.scalars(select(Environment)):
+        if account_id not in (env.account_ids or []):
+            continue
+        for definition in env.definitions or []:
+            if definition.get("adopted_from"):
+                ours[definition["adopted_from"]] = env.id
+        if env.state is None or box is None:
+            continue
+        try:
+            state = json.loads(box.decrypt(env.state))
+        except Exception:  # noqa: BLE001 (a state this key cannot open leaves ownership to the scan)
+            log.warning("The state of environment %s could not be read", env.id)
+            continue
+        for ids in managed_ids(state).values():
+            for cloud_id in ids:
+                ours[cloud_id] = env.id
+                short = cloud_id.rsplit("/", 1)[-1]
+                if _SHORT_ID.fullmatch(short):  # i-0abc..., vol-...: unique on their own
+                    ours[short] = env.id
+    return ours
 
 
 def _as_dict(row: Resource) -> dict:
