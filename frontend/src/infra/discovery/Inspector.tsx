@@ -3,7 +3,7 @@ import { CopyButton } from "../../features/inspector/CopyButton";
 import { ago, providerOf, type Resource } from "../api";
 import { AccessTab, ChangesTab, TabRow } from "../DebugTabs";
 import { useColumns, useInspected, type Row } from "./api";
-import { Failed, Looks, Own, regionLabel, Skeleton } from "./parts";
+import { Coded, Failed, Looks, Own, regionLabel, Skeleton } from "./parts";
 import Properties from "./Properties";
 import { cellText, valueOf } from "./cells";
 import base from "../Infra.module.css";
@@ -50,12 +50,15 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             {!r.current && <p className={base.alert} data-tone="warn">{r.account} is not current, so this may be out of date.</p>}
             <div className={styles.badges}>
               {own && <Own status={own.status} />}
+              {r.status && <Coded status={r.status} />}
+              {r.status === "needs_you" && <a className={`${base.btn} ${base.btnSm}`} href="#/infra/code">Answer its question</a>}
               <Looks looks={looks} />
               {["vm", "database", "lb"].includes(r.kind ?? "") && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCheckPath(r)}>Check a path</button>}
               {r.kind === "network" && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCanvas(r)}>Canvas</button>}
             </div>
           </>
         )}
+        {r?.exception_reason && <p className={base.alert}><span><b>Exception.</b> {r.exception_reason}</span></p>}
         {extra}
       </div>
       <TabRow tabs={TABS} tab={tab} onTab={setTab} />

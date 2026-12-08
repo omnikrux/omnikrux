@@ -3,7 +3,7 @@ import type { Account, Resource } from "../api";
 import { useCoverage, useInventory, useTypeRows, type Inventory, type OwnStatus, type Row } from "./api";
 import { cellText, valueOf } from "./cells";
 import Inspector from "./Inspector";
-import { Failed, num, Own, plural, ReadAt, regionLabel, Skeleton, typeHash } from "./parts";
+import { Coded, Failed, num, Own, plural, ReadAt, regionLabel, Skeleton, typeHash } from "./parts";
 import base from "../Infra.module.css";
 import styles from "./Discovery.module.css";
 
@@ -120,7 +120,7 @@ function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, on
                     const text = c.key === "tags" && Array.isArray(v) && v.length > TAGS_SHOWN ? `${v.slice(0, TAGS_SHOWN).join(", ")} +${v.length - TAGS_SHOWN}` : cellText(v);
                     return <td key={c.key} title={cellText(v)}>{text}</td>;
                   })}
-                  <td><Own status={r.ownership.status} /></td>
+                  <td><Own status={r.ownership.status} />{r.status && <> <Coded status={r.status} /></>}</td>
                 </tr>
               ))}
             </tbody>
