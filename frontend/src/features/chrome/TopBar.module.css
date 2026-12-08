@@ -80,6 +80,10 @@
   gap: 4px;
 }
 
+.spacer {
+  flex: 1;
+}
+
 /* The pill search: it opens the palette. The colon is the prompt you would type, the keycap the other way in. */
 .cmd {
   flex: 0 1 340px;

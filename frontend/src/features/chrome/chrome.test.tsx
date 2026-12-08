@@ -9,6 +9,7 @@ import { useState, type ComponentProps } from "react";
 import { AllShortcuts, ShortcutBar as Bar } from "./ShortcutBar";
 import { FilterBar } from "./FilterBar";
 import { TopBar } from "./TopBar";
+import s from "./TopBar.module.css";
 import { KindTabs } from "./KindTabs";
 import { DEFAULT_PINNED, usePinnedKinds } from "../settings/pinnedKinds";
 import { allGroups, pressed, SHORTCUTS, type Shortcut } from "./shortcuts";
@@ -214,6 +215,12 @@ describe("TopBar", () => {
   it("without a palette the box stays a quiet placeholder", () => {
     render(<TopBar clusters={[]} />);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+  it("without a box a spacer pushes the right group over", () => {
+    const { container, rerender } = render(<TopBar clusters={[]} hint="" />);
+    expect(container.querySelector(`.${s.spacer}`)).toBeTruthy();
+    rerender(<TopBar clusters={[]} onPalette={() => {}} />);
+    expect(container.querySelector(`.${s.spacer}`)).toBeNull();
   });
   it("error token carries the message", () => {
     render(<TopBar clusters={[{ cluster: cluster(), state: "error", message: "Can't reach this cluster: timeout", failing: 0 }]} />);
