@@ -88,6 +88,10 @@ def test_internet_needs_a_public_address_and_whole_internet_rule():
              internet_why="web has no public address.")  # fmt: skip
     got = check([THE_INTERNET], [web], "tcp", 443)
     assert got.verdict == "blocked" and "no public address" in got.sentence
+    assert got.reasons == [
+        "Only the route blocks this. The security group w allows TCP 443 from anywhere."
+    ]
+    assert check([THE_INTERNET], [web], "tcp", 22).reasons == []  # the rules block it too
     web.internet = ALLOW
     assert check([THE_INTERNET], [web], "tcp", 443).verdict == "reachable"
     web.ingress = [sg("w", Rule("r", ALLOW, "tcp", None, ["8.8.8.0/24"]))]

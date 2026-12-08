@@ -319,6 +319,15 @@ def _verdict(hops: list[Hop]) -> str:
     return UNSURE if any(h.verdict == UNSURE for h in hops) else ALLOW
 
 
+def _only_route(hops: list[Hop], what: str, source: str) -> list[str]:
+    """Says when one route table change would open the path: every rule on it allows."""
+    rules = [h for h in hops if h.side != "route"]
+    into = next((h for h in rules if h.side == "to"), None)
+    if into is None or any(h.verdict != ALLOW for h in rules):
+        return []
+    return [f"Only the route blocks this. The {into.name} allows {what} from {source}."]
+
+
 def check(froms: list[End], tos: list[End], proto: str, port: int) -> Answer:
     """Can every address of `froms` reach every address of `tos` on proto/port?"""
     if not froms or not tos:
@@ -339,8 +348,9 @@ def check(froms: list[End], tos: list[End], proto: str, port: int) -> Answer:
     reasons = [h.text for h in hops if h.verdict == UNSURE] + caveats
     if verdicts == {DENY} and not caveats:
         block = next(h for h in hops if h.verdict == DENY)
+        open_after = _only_route(hops, what, "anywhere" if froms[0].kind == "internet" else a_name)
         return Answer("blocked", f"{a_name} can't reach {b_name} on {what}. {block.text}.",
-                      [], hops)  # fmt: skip
+                      open_after, hops)  # fmt: skip
     if verdicts == {ALLOW} and not caveats:
         return Answer("reachable", f"{a_name} can reach {b_name} on {what}.", [], hops)
     if len(verdicts) > 1:

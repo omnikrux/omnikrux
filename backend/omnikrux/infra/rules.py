@@ -11,6 +11,7 @@ ENV_TAGS = ("env", "environment", "stage")
 OWNER_TAGS = ("owner", "team", "contact")
 TEAM_TAGS = ("team",)
 PROTECTED = ("prod", "production")
+PLACEHOLDERS = ("unknown", "none", "tbd", "n/a")  # a tag value that says nothing
 DEV_ORDER = ("dev", "development", "test", "testing", "qa", "staging", "stage", "uat", "preprod")
 STOPPED = ("stopped", "deallocated")
 CERT_DAYS = 30
@@ -18,6 +19,8 @@ CERT_DAYS = 30
 LOOK_TEXT = {
     "public_buckets": ("bucket is open to the internet", "buckets are open to the internet"),
     "stopped_vms": ("stopped VM still holds disks", "stopped VMs still hold disks"),
+    "unattached_disks": ("disk is attached to nothing", "disks are attached to nothing"),
+    "waste": ("thing to clean up", "things to clean up"),
     "no_owner": ("resource has no owner tag", "resources have no owner tag"),
     "certs_expiring": ("certificate expires within 30 days", "certificates expire within 30 days"),
     "accounts_failing": ("cloud account failed its last sync", "cloud accounts failed their last sync"),
@@ -30,21 +33,35 @@ def resource_id(account_id: str, native_id: str) -> str:
 
 
 def tag(tags: dict[str, str], keys: tuple[str, ...]) -> str | None:
-    """The first non-empty value among `keys`, keys compared without case; lower-cased."""
+    """The first value among `keys` that says something, keys compared without case; lower-cased."""
     lowered = {str(k).lower(): str(v).strip() for k, v in tags.items()}
     for key in keys:
-        if lowered.get(key):
-            return lowered[key].lower()
+        value = lowered.get(key, "").lower()
+        if value and value not in PLACEHOLDERS:
+            return value
     return None
 
 
-def looks(kind: str | None, state: str | None, tags: dict, facts: dict, now: datetime) -> str:
+def protected(environment: str) -> bool:
+    """prod, production, and their regional names (prod-euw)."""
+    name = environment.lower()
+    return name in PROTECTED or name.startswith(tuple(f"{p}-" for p in PROTECTED))
+
+
+def looks(
+    kind: str | None, state: str | None, tags: dict, facts: dict, now: datetime, type_: str = ""
+) -> str:
     """The needs-a-look codes of one resource, as " code code " for a LIKE match."""
     found = []
     if kind == "bucket" and facts.get("public") is True:
         found.append("public_buckets")
     if kind == "vm" and state in STOPPED and facts.get("disks", 1) > 0:
         found.append("stopped_vms")
+    # "available" means unattached only on EC2; elsewhere it is a volume's healthy state
+    if kind == "disk" and (
+        state == "unattached" or (state == "available" and type_ == "ec2:volume")
+    ):
+        found.append("unattached_disks")
     if kind is not None and tag(tags, OWNER_TAGS) is None:
         found.append("no_owner")
     expires = facts.get("expires")
@@ -77,8 +94,8 @@ def env_order(environments: set[str]) -> list[str]:
     """dev-like first, then the others by name, prod-like last."""
 
     def rank(env: str) -> tuple:
-        if env in PROTECTED:
-            return (2, PROTECTED.index(env), env)
+        if protected(env):
+            return (2, 0, env)
         if env in DEV_ORDER:
             return (0, DEV_ORDER.index(env), env)
         return (1, 0, env)

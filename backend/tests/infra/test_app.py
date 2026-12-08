@@ -39,10 +39,12 @@ async def test_a_sync_fills_the_overview(infra):
     assert grid["environments"] == ["dev", "staging", "prod"]
     assert grid["protected"] == ["prod"]
     checkout = next(s for s in grid["services"] if s["name"] == "checkout")
-    assert checkout["cells"]["prod"] == {"resources": 1, "providers": ["azure"], "current": True}
+    assert checkout["cells"]["prod"] == {
+        "resources": 1, "providers": ["azure"], "current": True, "regions": [["westeurope", 1]],
+    }  # fmt: skip
     assert body["not_grouped"] == {"resources": 2, "providers": 1}
     looks = {n["code"]: n["count"] for n in body["needs_look"]}
-    assert looks == {"stopped_vms": 1, "no_owner": 3}
+    assert looks == {"waste": 1, "no_owner": 3}
     assert body["changes"] == []  # the first sync records no changes
 
 
@@ -143,7 +145,7 @@ async def test_changes_between_syncs(infra):
     }
 
 
-async def test_search_off_is_a_notice_and_a_look(infra):
+async def test_search_off_is_a_notice_not_attention(infra):
     reader = infra.readers["azure"]
     reader.resources = TAGGED[:1]
     original = reader.collect
@@ -157,7 +159,9 @@ async def test_search_off_is_a_notice_and_a_look(infra):
     await infra.synced()
     body = (await infra.client.get("/api/infra/overview")).json()
     assert body["accounts"][0]["notices"][0]["code"] == "search_off"
-    assert "search_off" in {n["code"] for n in body["needs_look"]}
+    assert "search_off" not in {n["code"] for n in body["needs_look"]}
+    off = await infra.client.get("/api/infra/search", params={"look": "search_off"})
+    assert off.json()["total"] == 1
 
 
 async def test_detail_is_read_live_and_falls_back_to_the_cache(infra):
@@ -224,3 +228,44 @@ async def test_twenty_thousand_resources_search_under_a_second(infra):
     started = time.perf_counter()
     assert (await infra.client.get("/api/infra/overview")).status_code == 200
     assert time.perf_counter() - started < 1.0
+
+
+async def test_attention_ranks_by_risk_and_names_the_worst(infra):
+    def cert(name, days):
+        expires = (NOW + timedelta(days=days)).isoformat()
+        return found(f"/cert/{name}", kind="certificate", facts={"expires": expires},
+                     tags={"owner": "x"})  # fmt: skip
+
+    infra.readers["azure"].resources = [
+        cert("later.example", 20),
+        cert("soon.example", 4),
+        found("/bucket/a-dev", kind="bucket", facts={"public": True}, tags={"env": "dev"}),
+        found("/bucket/z-prod", kind="bucket", facts={"public": True}, tags={"env": "prod-euw"}),
+        found("/disk/leftover", kind="disk", state="unattached", tags={"owner": "unknown"}),
+    ]
+    await infra.synced()
+    body = (await infra.client.get("/api/infra/overview")).json()
+    rows = [(n["code"], n["count"], n["worst"]) for n in body["needs_look"]]
+    assert rows == [
+        ("public_buckets", 2, "z-prod"),
+        ("certs_expiring", 2, "soon.example"),
+        ("waste", 1, "leftover"),
+        ("no_owner", 3, "z-prod"),
+    ]
+    waste = await infra.client.get("/api/infra/search", params={"look": "waste"})
+    assert [r["name"] for g in waste.json()["groups"] for r in g["resources"]] == ["leftover"]
+    certs = await infra.client.get("/api/infra/search", params={"q": "soon"})
+    assert certs.json()["groups"][0]["resources"][0]["expires"].startswith("20")
+
+
+def test_placeholder_tags_protected_names_and_unattached_disks():
+    tags = {"service": "TBD", "app": "shop", "owner": "N/A"}
+    assert rules.tag(tags, rules.SERVICE_TAGS) == "shop"
+    assert rules.tag(tags, rules.OWNER_TAGS) is None
+    assert [rules.protected(n) for n in ("prod", "Prod-euw", "production-us", "product", "preprod")] == [
+        True, True, True, False, False,
+    ]  # fmt: skip
+    assert rules.env_order({"prod-euw", "dev", "qa", "prod"}) == ["dev", "qa", "prod", "prod-euw"]
+    free = rules.looks("disk", "available", {"owner": "x"}, {}, NOW, "ec2:volume")
+    assert free == " unattached_disks "
+    assert rules.looks("disk", "available", {"owner": "x"}, {}, NOW, "Volume") == " "
