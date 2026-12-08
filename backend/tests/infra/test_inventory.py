@@ -67,9 +67,19 @@ async def test_typed_rows_children_inherit_and_page(infra):
                                  "parent_id": row["id"], "environment_id": None}  # fmt: skip
     detail = (await infra.client.get(f"/api/infra/resources/{disk['id']}")).json()["resource"]
     assert (detail["service"], detail["environment"]) == ("shop", "prod")  # from its parent
+    assert detail["related"] == [{"id": row["id"], "name": "web", "type": "ec2:instance",
+                                  "relation": "parent"}]  # fmt: skip
+    web = (await infra.client.get(f"/api/infra/resources/{row['id']}")).json()["resource"]
+    assert [(r["name"], r["relation"]) for r in web["related"]] == [("vol-root", "child")]
+    assert web["looks"] == row["looks"] == []
     generic = (await infra.client.get("/api/infra/inventory/glue:job")).json()
     assert [c["key"] for c in generic["columns"]] == ["name", "native_id", "region", "account",
                                                       "tags", "created", "state"]  # fmt: skip
+    infra.readers["azure"].resources = [aws("/sub/x/Microsoft.Web/sites/shop", "microsoft.web/sites",
+                                            tags={"team": "a"})]  # fmt: skip
+    await infra.synced()
+    site = (await infra.client.get("/api/infra/inventory/microsoft.web%2Fsites")).json()
+    assert site["total"] == 1 and site["rows"][0]["cells"]["tags"] == ["team=a"]
     infra.readers["azure"].resources = [aws(f"q-{n}", "sqs:queue") for n in range(5)]
     await infra.synced()
     page = (await infra.client.get("/api/infra/inventory/sqs:queue?limit=2")).json()

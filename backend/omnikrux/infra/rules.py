@@ -62,6 +62,21 @@ def looks(kind: str | None, state: str | None, tags: dict, facts: dict, now: dat
     return " " + " ".join(found) + " " if found else " "
 
 
+LOOK_ONE = {
+    "open_admin_ports": "Open to the internet on admin ports",
+    "public_buckets": "Open to the internet",
+    "stopped_vms": "Stopped, still holds disks",
+    "no_owner": "No owner tag",
+    "certs_expiring": "Expires within 30 days",
+}
+
+
+def look_list(codes: str) -> list[dict]:
+    """One resource's looks as the screens show them."""
+    return [{"code": c, "text": LOOK_ONE.get(c, c),
+             "tone": "bad" if c == "open_admin_ports" else "warn"} for c in codes.split()]  # fmt: skip
+
+
 def look_text(code: str, count: int) -> str:
     one, many = LOOK_TEXT[code]
     return f"{count} {one if count == 1 else many}"

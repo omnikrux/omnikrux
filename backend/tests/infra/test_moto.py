@@ -227,7 +227,8 @@ async def test_a_seeded_estate_is_read_whole(tmp_path, moto_urls, refusing):
         needs = (await read(cloud, "/overview"))["needs_look"]
         assert needs[0]["code"] == "open_admin_ports" and needs[0]["tone"] == "bad"
         wizard = (await rows(cloud, "ec2:security-group", "launch-wizard-3"))[0]
-        assert "open_admin_ports" in wizard["looks"]
+        assert {"code": "open_admin_ports", "text": "Open to the internet on admin ports",
+                "tone": "bad"} in wizard["looks"]  # fmt: skip
         assert wizard["cells"]["open_to_internet"] == "22, 3389"
 
         # raw properties, with the secrets hidden everywhere

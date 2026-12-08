@@ -91,7 +91,7 @@ def _cell(key: str, r: Resource, v: View, now: datetime):
     if key == "account":
         return v.names.get(r.account_id, "")
     if key == "tags":
-        return r.tags
+        return [f"{k}={v}" for k, v in r.tags.items()]
     if key == "created":
         return iso(r.created_at)
     if key == "age":
@@ -104,7 +104,7 @@ def _cell(key: str, r: Resource, v: View, now: datetime):
     return r.cells.get(key)
 
 
-@router.get("/inventory/{type_}")
+@router.get("/inventory/{type_:path}")  # Azure types hold "/"
 async def inventory_type(
     type_: str,
     request: Request,
@@ -150,7 +150,7 @@ async def inventory_type(
                 "tags": r.tags,
                 "created_at": iso(r.created_at),
                 "ownership": ownership(r),
-                "looks": r.looks.split(),
+                "looks": rules.look_list(r.looks),
                 "cells": {k: _cell(k, r, v, now) for k, _ in columns},
             }
             for r in rows
@@ -236,7 +236,7 @@ async def map_(
     regions: set[str] = set()
     for r in rows:
         tile = {"id": r.id, "name": r.name, "type": r.type, "kind": r.kind, "state": r.state,
-                "ownership": r.ownership, "looks": r.looks.split()}  # fmt: skip
+                "ownership": ownership(r), "looks": rules.look_list(r.looks)}  # fmt: skip
         if r.ownership in ("cloud_made", "elsewhere"):
             fog[r.ownership].append(tile)
         elif r.service is None:

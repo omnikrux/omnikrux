@@ -272,11 +272,20 @@ async def resource(resource_id: str, request: Request, session: Session) -> dict
     v = await view(request, session)
     row = await _resource(session, v, resource_id)
     props = await session.get(Properties, resource_id)
+    near = select(Resource).where(Resource.account_id == row.account_id)
+    parent = await session.get(Resource, row.parent_id) if row.parent_id else None
+    children = await session.scalars(
+        near.where(Resource.parent_id == row.id).order_by(Resource.name).limit(200)
+    )
+    related = [{"id": r.id, "name": r.name, "type": r.type, "relation": relation}
+               for relation, rs in (("parent", [parent] if parent else []), ("child", children))
+               for r in rs]  # fmt: skip
     return {
         "resource": v.resource(row) | {
             "native_id": row.native_id, "created_at": iso(row.created_at),
             "first_seen": iso(row.first_seen), "last_seen": iso(row.last_seen),
             "ownership": ownership(row), "cells": row.cells,
+            "looks": rules.look_list(row.looks), "related": related,
         },
         "detail": detail_out(await session.get(Detail, resource_id)),
         "properties": props.doc if props else None,
