@@ -5,6 +5,7 @@ import { useNow } from "../hooks/useNow";
 import { ago, daysLeft, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
 import Build, { buildHash } from "./build/Build";
 import Canvas from "./Canvas";
+import Discovery, { viewOf } from "./discovery/Discovery";
 import PathCheck, { endsFor, type End } from "./PathCheck";
 import { Attention, Changes, Clouds, Grid, Mark } from "./Landing";
 import ResourcePanel from "./ResourcePanel";
@@ -57,9 +58,13 @@ export default function InfraApp() {
   // `/` focuses the search from anywhere in the app, unless a field has the keys.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || buildHash(location.hash)) return;
       e.preventDefault();
-      input.current?.focus();
+      const own = document.querySelector<HTMLInputElement>("[data-infra-search]");
+      if (own) return own.focus();
+      if (input.current) return input.current.focus();
+      location.hash = "#/infra";
+      setTimeout(() => input.current?.focus(), 0);
     };
     const onHash = () => { setHash(location.hash); setOpenId(resourceHash(location.hash)); };
     window.addEventListener("keydown", onKey);
@@ -72,10 +77,18 @@ export default function InfraApp() {
   const wasSyncing = useRef(false);
   useEffect(() => { if (wasSyncing.current && !syncing) void client.invalidateQueries({ queryKey: ["infra", "search"] }); wasSyncing.current = syncing; }, [syncing, client]);
 
-  const open = (id: string) => { opener.current = document.activeElement as HTMLElement | null; setOpenId(id); history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`); };
+  // A first scan opens its live view once; leaving it is final.
+  const firstScan = overview.data?.accounts.find(a => a.state === "syncing" && !a.updated_at && a.provider === "aws")?.id;
+  useEffect(() => {
+    if (!firstScan || location.hash !== "#/infra" || sessionStorage.getItem(`okx.infra.scan.${firstScan}`)) return;
+    sessionStorage.setItem(`okx.infra.scan.${firstScan}`, "1");
+    location.hash = "#/infra/scan";
+  }, [firstScan]);
+
+  const open = (id: string) => { opener.current = document.activeElement as HTMLElement | null; setOpenId(id); if (!viewOf(location.hash)) history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`); };
   const close = () => {
     setOpenId(null);
-    history.replaceState(null, "", "#/infra");
+    if (!viewOf(location.hash)) history.replaceState(null, "", "#/infra");
     const back = opener.current;
     setTimeout(() => (back?.isConnected ? back : input.current)?.focus(), 0);
   };
@@ -102,11 +115,31 @@ export default function InfraApp() {
   if (o && !o.has_logins) return <div className={styles.app}><EmptyState /></div>;
 
   const building = buildHash(hash);
+  const view = viewOf(hash);
+  const here = building ? "build" : view ? (view.name === "scan" ? "inventory" : view.name) : "";
   const views = (
     <nav className={styles.views} aria-label="Cloud views">
-      <a href="#/infra" aria-current={building ? undefined : "page"}>Overview</a>
-      <a href="#/infra/build" aria-current={building ? "page" : undefined}>Build</a>
+      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["build", "Build"]].map(([id, label]) =>
+        <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>{label}</a>)}
     </nav>
+  );
+  const checkPath = (r: Resource) => setPath(p => ({ n: (p?.n ?? 0) + 1, ...endsFor(r) }));
+  const showCanvas = (r: Resource) => setCanvas({ target: { resource: r.id }, title: r.name });
+  const dialogs = (
+    <>
+      {canvas && <Canvas key={JSON.stringify(canvas.target)} target={canvas.target} title={canvas.title} now={now} path={lastPath} onOpen={open} onClose={() => setCanvas(null)} />}
+      {openId && <ResourcePanel key={openId} id={openId} now={now} onClose={close} onOpen={open} onCheckPath={checkPath} onCanvas={showCanvas} />}
+      {path && <PathCheck key={path.n} start={path} now={now} onClose={() => setPath(null)} onOpen={open} onResult={setLastPath} />}
+    </>
+  );
+  if (view) return (
+    <section className={styles.app} aria-label="Cloud">
+      <header className={styles.top}><h1>Cloud</h1>{views}</header>
+      {overview.isError && !o && <p className={styles.alert} data-tone="bad" role="alert"><span><b>Cloud could not be loaded.</b> {failure(overview.error)}</span><button type="button" className={styles.btn} onClick={() => void overview.refetch()}>Try again</button></p>}
+      {overview.isPending && <p className={styles.hint} role="status">Loading Cloud…</p>}
+      {o && <Discovery view={view} now={now} accounts={o.accounts} onCheckPath={checkPath} onCanvas={showCanvas} />}
+      {dialogs}
+    </section>
   );
   if (building) return (
     <section className={styles.app} aria-label="Cloud">
@@ -200,10 +233,7 @@ export default function InfraApp() {
         </div>
         </>
       )}
-      {canvas && <Canvas key={JSON.stringify(canvas.target)} target={canvas.target} title={canvas.title} now={now} path={lastPath} onOpen={open} onClose={() => setCanvas(null)} />}
-      {openId && <ResourcePanel key={openId} id={openId} now={now} onClose={close} onOpen={open}
-        onCheckPath={r => setPath(p => ({ n: (p?.n ?? 0) + 1, ...endsFor(r) }))} onCanvas={r => setCanvas({ target: { resource: r.id }, title: r.name })} />}
-      {path && <PathCheck key={path.n} start={path} now={now} onClose={() => setPath(null)} onOpen={open} onResult={setLastPath} />}
+      {dialogs}
     </section>
   );
 }

@@ -1,0 +1,33 @@
+import { failure } from "../../api/http";
+import { ago } from "../api";
+import { OWN_LABEL, type Look, type OwnStatus } from "./api";
+import base from "../Infra.module.css";
+import styles from "./Discovery.module.css";
+
+export const num = (n: number) => n.toLocaleString();
+export const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+export const regionLabel = (r: string | null) => r ?? "global";
+export const typeHash = (type: string) => `#/infra/inventory/${encodeURIComponent(type)}`;
+
+export const Own = ({ status }: { status: OwnStatus }) => <span className={styles.own} data-own={status}>{OWN_LABEL[status] ?? status}</span>;
+export const Looks = ({ looks }: { looks: Look[] }) => <>{looks.map(l => <span key={l.code} className={base.badge} data-tone={l.tone}>{l.text}</span>)}</>;
+
+/** Every view says how old what it shows is. */
+export const ReadAt = ({ at, now, scanning }: { at: string | null; now: Date; scanning?: boolean }) => (
+  <span className={base.hint} role="status">
+    {at ? <>Read <time dateTime={at} title={new Date(at).toLocaleString()}>{ago(at, now)}</time></> : "Not read yet"}
+    {scanning && <>, <a href="#/infra/scan">a scan is running</a></>}
+  </span>
+);
+
+export const Skeleton = ({ what, lines = 6 }: { what: string; lines?: number }) => (
+  <div className={styles.skel} role="status" aria-label={`Loading ${what}`}>{Array.from({ length: lines }, (_, i) => <i key={i} />)}</div>
+);
+
+/** A failed read says why; an earlier answer, when kept, stays on screen under it. */
+export const Failed = ({ error, kept, retry }: { error: unknown; kept: boolean; retry(): void }) => (
+  <p className={base.alert} data-tone={kept ? "warn" : "bad"} role="alert">
+    <span>{failure(error)}{kept ? " What you see is the last answer that arrived." : ""}</span>
+    <button type="button" className={base.btn} onClick={retry}>Try again</button>
+  </p>
+);
