@@ -193,6 +193,15 @@ async def rows(cloud, type_: str, q: str = "") -> list[dict]:
     return (await read(cloud, f"/inventory/{type_}?limit=500&q={q}"))["rows"]
 
 
+async def split_ready(cloud, seconds: float = 120) -> dict:
+    answer = await cloud.client.post("/api/infra/split")
+    assert answer.status_code == 202, answer.text
+    await asyncio.wait_for(cloud.app.state.splitter.task, seconds)
+    got = await read(cloud, "/split")
+    assert got["status"] == "ready", got
+    return got
+
+
 async def test_a_seeded_estate_is_read_whole(tmp_path, moto_urls, refusing):
     made = await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 600)
     del made["kms:key"]  # KMS refuses below
@@ -268,34 +277,7 @@ async def test_a_seeded_estate_is_read_whole(tmp_path, moto_urls, refusing):
         search = [s for s in coverage["services"] if s["service"] == "resource-explorer-2"]
         assert search[0]["status"] == "not_enabled"
 
-
-@pytest.mark.skipif(not os.environ.get("OMNIKRUX_ESTATE_5000"),
-                    reason="set OMNIKRUX_ESTATE_5000=1 to time a 5,000 resource scan")  # fmt: skip
-async def test_a_5000_resource_scan_time(tmp_path, moto_urls, capsys):
-    made = await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 5000)
-    async with aws_app(tmp_path, json.dumps(moto_urls)) as cloud:
-        started = time.monotonic()
-        await cloud.synced(seconds=1800)
-        took = time.monotonic() - started
-        total = (await read(cloud, "/inventory"))["totals"]["resources"]
-        with capsys.disabled():  # a miss is reported, not failed
-            print(f"\nscanned {total} resources in {took:.0f} s (the target is 300 s)")
-        assert total >= sum(made.values()) * 0.98  # per type counts: the 2,000 test
-
-
-async def split_ready(cloud, seconds: float = 120) -> dict:
-    answer = await cloud.client.post("/api/infra/split")
-    assert answer.status_code == 202, answer.text
-    await asyncio.wait_for(cloud.app.state.splitter.task, seconds)
-    got = await read(cloud, "/split")
-    assert got["status"] == "ready", got
-    return got
-
-
-async def test_the_seeded_estate_splits_into_states(tmp_path, moto_urls):
-    await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 600)
-    async with aws_app(tmp_path, json.dumps(moto_urls)) as cloud:
-        await cloud.synced(seconds=300)
+        # and it splits into states that become environments
         got = await split_ready(cloud)
         states = got["states"]
         assert {s["kind"] for s in states} == {"service", "foundation"}
@@ -312,14 +294,20 @@ async def test_the_seeded_estate_splits_into_states(tmp_path, moto_urls):
 
 
 @pytest.mark.skipif(not os.environ.get("OMNIKRUX_ESTATE_5000"),
-                    reason="set OMNIKRUX_ESTATE_5000=1 to time a 5,000 resource split")  # fmt: skip
-async def test_a_5000_resource_split_time(tmp_path, moto_urls, capsys):
-    await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 5000)
+                    reason="set OMNIKRUX_ESTATE_5000=1 to time a 5,000 resource scan")  # fmt: skip
+async def test_a_5000_resource_scan_time(tmp_path, moto_urls, capsys):
+    made = await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 5000)
     async with aws_app(tmp_path, json.dumps(moto_urls)) as cloud:
+        started = time.monotonic()
         await cloud.synced(seconds=1800)
+        took = time.monotonic() - started
+        total = (await read(cloud, "/inventory"))["totals"]["resources"]
+        with capsys.disabled():  # a miss is reported, not failed
+            print(f"\nscanned {total} resources in {took:.0f} s (the target is 300 s)")
+        assert total >= sum(made.values()) * 0.98  # per type counts: the 2,000 test
         started = time.monotonic()
         got = await split_ready(cloud, 600)
         took = time.monotonic() - started
         with capsys.disabled():
-            print(f"\nsplit into {len(got['states'])} states in {took:.1f} s (the target is 60 s)")
+            print(f"split into {len(got['states'])} states in {took:.1f} s (the target is 60 s)")
         assert took < 60
