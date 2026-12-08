@@ -42,7 +42,7 @@ export default function Discovery({ view, now, accounts, onCheckPath, onCanvas }
       {view.name !== "scan" && accounts.filter(a => a.state === "failed" && a.error).map(a => (
         <p key={a.id} className={base.alert} data-tone="warn" role="alert"><span><b>{a.name} could not be scanned.</b> {a.error!.message} {a.updated_at ? `What you see of it was read ${ago(a.updated_at, now)}.` : "Nothing was read from it yet."}</span></p>
       ))}
-      {(view.name === "inventory" || view.name === "map") && <Unread />}
+      {(view.name === "inventory" || view.name === "map" || view.name === "split") && <Unread />}
       {view.name === "inventory" && <InventoryView type={view.type} {...inspect} />}
       {view.name === "map" && <MapView {...inspect} />}
       {view.name === "coverage" && <CoverageView now={now} />}

@@ -132,6 +132,28 @@ it("renames, splits by type and moves only when Move is pressed", async () => {
   await waitFor(() => expect(sent[3]).toEqual({ method: "POST", path: "split/move", body: { resource_ids: ["r1", "r2"], to: "s2" } }));
 });
 
+it("moves from the Inspector and comes back to the state as it was left", async () => {
+  const sent = api(ready());
+  show();
+  await press("shop");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select queue-2" }));
+  await press("queue-1");
+  fireEvent.change(await screen.findByRole("combobox", { name: "Move this resource to" }), { target: { value: "s2" } });
+  await press("Move");
+  await waitFor(() => expect(sent).toEqual([{ method: "POST", path: "split/move", body: { resource_ids: ["r1"], to: "s2" } }]));
+  await waitFor(() => expect((screen.getByRole("checkbox", { name: "Select queue-2" }) as HTMLInputElement).checked).toBe(true));
+});
+
+it("never offers to move what is in code or into another account", async () => {
+  const states = [state("s1", "shop", { account_id: "a1", account: "one" }), state("s2", "billing", { account_id: "a2", account: "two" })];
+  api(ready({ states }), { members: [member(1), member(2, { status: "in_code" })] });
+  show();
+  await press("shop");
+  const select = await screen.findByRole("combobox", { name: "Move queue-1 to" });
+  expect(within(select).queryByRole("option", { name: "billing" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Move queue-2 to" })).toBeNull();
+});
+
 it("shows the refusal of an action", async () => {
   api(ready(), { fail: "That name is taken." });
   show();
@@ -172,10 +194,13 @@ it("shows progress while the split is worked out, and why it failed", async () =
   expect(screen.getByRole("button", { name: "Propose again" })).toBeTruthy();
 });
 
-it("offers more members only while some are missing", async () => {
-  api(ready({ states: [state("s1", "shop", { count: 3 })] }));
+it("offers more after a full page, and moves the whole group", async () => {
+  const sent = api(ready({ states: [state("s1", "shop", { count: 101 })] }), { members: Array.from({ length: 100 }, (_, n) => member(n)) });
   show();
   await press("shop");
+  fireEvent.change(await screen.findByRole("combobox", { name: "Move the whole group to" }), { target: { value: "left_out" } });
+  await press("Move");
+  await waitFor(() => expect(sent).toEqual([{ method: "POST", path: "split/move", body: { group: { state_id: "s1", q: "" }, to: "left_out" } }]));
   await press("Load more");
   await waitFor(() => expect(screen.queryByRole("button", { name: "Load more" })).toBeNull());
 });
