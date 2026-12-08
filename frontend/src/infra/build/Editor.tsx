@@ -151,6 +151,10 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
   // Until the first save answers, what came with the environment holds for the list as it was opened.
   const problems = saved?.problems ?? (defs === opened ? env.problems ?? [] : []);
   const def = defs.find(d => d.key === selected);
+  // A reason that holds for several blocks is said once, above them.
+  const lost = !account && defs.length > 0;
+  const reasons = new Map<string, Set<string>>();
+  for (const p of problems) if (p.key) reasons.set(p.message, (reasons.get(p.message) ?? new Set()).add(p.key));
   const oracle = account?.provider === "oci" || defs.some(d => d.provider === "oci");
   const drifted = drift.data?.items ?? [];
   const driftCount = new Set(drifted.map(d => d.key)).size;
@@ -181,6 +185,8 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
       </section>
       {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
+      {!planId && lost && <p className={shared.alert} data-tone="warn"><span>The cloud login of this environment is not available, so its blocks cannot be planned. <a href="#/settings/kubernetes">Add the login in Settings</a></span></p>}
+      {!planId && !lost && [...reasons].filter(([, keys]) => keys.size > 1).map(([message, keys]) => <p key={message} className={shared.alert} data-tone="warn">{keys.size} blocks need attention: {message}</p>)}
       {drift.isError && <p className={shared.alert} data-tone="warn"><span>Drift could not be checked. {failure(drift.error)}</span></p>}
 
       {planId
@@ -195,14 +201,14 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
               </section>
               <section className={`${shared.island} ${styles.cv}`} aria-label="Diagram">
                 <p className={styles.legend}><span>Drag one block onto another to connect them. Delete removes the selected one.</span></p>
-                <BuildCanvas defs={defs} selected={selected} bad={problems.flatMap(p => p.key ?? [])} onSelect={k => { select(k); if (k) setDriftOpen(false); }} onDrop={add}
+                <BuildCanvas defs={defs} selected={selected} bad={problems.filter(p => !(lost && p.field === "account_id")).flatMap(p => p.key ?? [])} onSelect={k => { select(k); if (k) setDriftOpen(false); }} onDrop={add}
                   onConnect={(a, b) => { const next = connect(defs, a, b); if (next) edit(next); else setNote("Those two cannot be connected."); }} onDelete={drop} />
               </section>
               <section className={`${shared.island} ${styles.form}`} aria-label="Settings">
                 {driftOpen && drifted.length > 0 ? <DriftList drift={drifted} checkedAt={drift.data!.checked_at} busy={acting} oracle={oracle} onChoose={chooseDriftFor} />
                   : def ? <Form key={formId} def={def} defs={defs} before={opened.find(d => d.key === def.key)} env={env} problems={problems}
                       onChange={d => edit(defs.map(x => (x.key === d.key ? d : x)))} onRename={to => { edit(rename(defs, def.key, to)); setSelected(to); }} onDelete={() => drop(def.key)} />
-                  : <p className={shared.hint}>{account ? "Select a block to set it up. Nothing is sent to a cloud while you edit." : "The cloud login of this environment is not available, so nothing can be added."}</p>}
+                  : <p className={shared.hint}>{account ? "Select a block to set it up. Nothing is sent to a cloud while you edit." : lost ? "Select a block to read its settings." : "The cloud login of this environment is not available, so nothing can be added."}</p>}
               </section>
             </div>
             <CodeDrawer code={saved?.code ?? null} before={baseline.current ?? {}} saving={pending > 0} />

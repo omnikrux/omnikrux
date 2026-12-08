@@ -319,6 +319,19 @@ def _verdict(hops: list[Hop]) -> str:
     return UNSURE if any(h.verdict == UNSURE for h in hops) else ALLOW
 
 
+def _only_route(hops: list[Hop], what: str, source: str) -> list[str]:
+    """Says when the rules would let the path through, so that one other change opens it."""
+    rules = [h for h in hops if h.side != "route"]
+    into = [h for h in rules if h.side == "to"]
+    if not into or any(h.verdict != ALLOW for h in rules):
+        return []
+    # the last inbound layer is the one closest to the target: the security group, not the ACL
+    allows = f"The {into[-1].name} allows {what} from {source}."
+    # a missing public address blocks too, but then the route is not what to name
+    route = any(h.verdict == DENY and "route" in h.text for h in hops if h.side == "route")
+    return [f"Only the route blocks this. {allows}" if route else allows]
+
+
 def check(froms: list[End], tos: list[End], proto: str, port: int) -> Answer:
     """Can every address of `froms` reach every address of `tos` on proto/port?"""
     if not froms or not tos:
@@ -339,8 +352,10 @@ def check(froms: list[End], tos: list[End], proto: str, port: int) -> Answer:
     reasons = [h.text for h in hops if h.verdict == UNSURE] + caveats
     if verdicts == {DENY} and not caveats:
         block = next(h for h in hops if h.verdict == DENY)
-        return Answer("blocked", f"{a_name} can't reach {b_name} on {what}. {block.text}.",
-                      [], hops)  # fmt: skip
+        open_after = _only_route(hops, what, "anywhere" if froms[0].kind == "internet" else a_name)
+        sentence = f"{a_name} can't reach {b_name} on {what}. {block.text.rstrip('.')}."
+        return Answer("blocked", sentence[0].upper() + sentence[1:],
+                      open_after, hops)  # fmt: skip
     if verdicts == {ALLOW} and not caveats:
         return Answer("reachable", f"{a_name} can reach {b_name} on {what}.", [], hops)
     if len(verdicts) > 1:

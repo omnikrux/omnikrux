@@ -6,7 +6,11 @@ import asyncio
 import json
 import os
 import shutil
+import threading
+import time
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import pytest_asyncio
@@ -14,6 +18,7 @@ import pytest_asyncio
 from omnikrux.cloud.aws import AwsKeys, _call
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra import snapshots
+from tests.infra import estate
 from tests.infra.conftest import served
 
 moto_server = pytest.importorskip("moto.server")
@@ -24,7 +29,10 @@ KEYS = {"access_key_id": "testing", "secret_access_key": "testing"}
 
 
 @pytest.fixture
-def fake_aws():
+def moto_urls(tmp_path, monkeypatch):
+    # no public AMIs (and their 1,366 snapshots): the reader lists the account's own only
+    (tmp_path / "amis.json").write_text("[]")
+    monkeypatch.setenv("MOTO_AMIS_PATH", str(tmp_path / "amis.json"))
     server = moto_server.ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
     server.start()
     host, port = server.get_host_and_port()
@@ -32,13 +40,18 @@ def fake_aws():
     urls = {n: url for n in vars(CloudEndpoints()) if n.startswith("aws_")}
     # moto has no Resource Explorer and answers 500; a path it answers 404 reads as "off"
     urls["aws_resource_explorer_2"] = f"{url}/moto-api/off"
-    yield json.dumps(urls)
+    yield urls
     server.stop()
 
 
-@pytest_asyncio.fixture
-async def cloud(tmp_path, fake_aws):
-    async with served(tmp_path, None, cloud_endpoints=fake_aws) as it:
+@pytest.fixture
+def fake_aws(moto_urls):
+    return json.dumps(moto_urls)
+
+
+@asynccontextmanager
+async def aws_app(tmp_path, endpoints: str):
+    async with served(tmp_path, None, cloud_endpoints=endpoints) as it:
         it.hub.accounts = [
             {"id": "aws1", "provider": "aws", "name": "Fake AWS", "scope": "123456789012"}
         ]
@@ -50,6 +63,12 @@ async def cloud(tmp_path, fake_aws):
         it.offset = timedelta()
         it.app.state.clock = lambda: datetime.now(UTC) + it.offset
         it.app.state.sleep = lambda s: asyncio.sleep(min(s, 0.1))  # no ten minute delete wait
+        yield it
+
+
+@pytest_asyncio.fixture
+async def cloud(tmp_path, fake_aws):
+    async with aws_app(tmp_path, fake_aws) as it:
         yield it
 
 
@@ -144,3 +163,104 @@ async def test_plan_apply_delete_and_the_final_snapshot_cleanup(cloud):
     assert not aws(cloud, "ec2", "describe_snapshots", **own)["Snapshots"]
     left = (await read(cloud, f"/environments/{environment}"))["snapshots"]
     assert {row["status"] for row in left} == {"removed"}, left
+
+
+class _Refuse(BaseHTTPRequestHandler):
+    """AWS saying no to every call, the way a JSON service does."""
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = json.dumps({"__type": "AccessDeniedException", "message": "not allowed"}).encode()
+        self.send_response(403)
+        self.send_header("Content-Type", "application/x-amz-json-1.1")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def refusing():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Refuse)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+async def rows(cloud, type_: str, q: str = "") -> list[dict]:
+    return (await read(cloud, f"/inventory/{type_}?limit=500&q={q}"))["rows"]
+
+
+async def test_a_seeded_estate_is_read_whole(tmp_path, moto_urls, refusing):
+    made = await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 600)
+    del made["kms:key"]  # KMS refuses below
+    async with aws_app(tmp_path, json.dumps(moto_urls | {"aws_kms": refusing})) as cloud:
+        await cloud.synced(seconds=300)
+        inventory = await read(cloud, "/inventory")
+        counts = {t["type"]: t["count"] for c in inventory["categories"] for t in c["types"]}
+        assert len(counts) >= 40, sorted(counts)
+        assert {t: counts.get(t) for t in made} == dict(made)
+        steps = (await read(cloud, "/scan"))["steps"]
+        assert {"service": "ec2", "region": REGION, "status": "done"} in [
+            {k: s[k] for k in ("service", "region", "status")} for s in steps
+        ]
+
+        # what AWS made, with its parent
+        nodes = [r for r in await rows(cloud, "ec2:instance")
+                 if r["ownership"]["reason"] == "Made by EKS node group workers."]  # fmt: skip
+        assert len(nodes) == 5 and all(r["ownership"]["parent_id"] for r in nodes)
+        assert nodes[0]["ownership"]["status"] == "cloud_made"
+        assert nodes[0]["cells"]["instance_type"] == "t3.large"
+        roots = [r for r in await rows(cloud, "ec2:volume")
+                 if r["ownership"]["reason"].startswith("Root disk of instance")]  # fmt: skip
+        assert roots and all(r["ownership"]["parent_id"] for r in roots)
+        linked = await rows(cloud, "iam:role", "AWSServiceRoleForAutoScaling")
+        assert linked[0]["ownership"]["status"] == "cloud_made"
+        legacy = (await rows(cloud, "sqs:queue", "acme-legacy-jobs"))[0]["ownership"]
+        assert legacy["status"] == "elsewhere" and "CloudFormation" in legacy["reason"]
+        state = (await rows(cloud, "s3:bucket", "acme-terraform-state"))[0]["ownership"]
+        assert state["status"] == "elsewhere"
+
+        # launch-wizard-3, open on SSH and RDP, leads the list
+        needs = (await read(cloud, "/overview"))["needs_look"]
+        assert needs[0]["code"] == "open_admin_ports" and needs[0]["tone"] == "bad"
+        wizard = (await rows(cloud, "ec2:security-group", "launch-wizard-3"))[0]
+        assert {"code": "open_admin_ports", "text": "Open to the internet on admin ports",
+                "tone": "bad"} in wizard["looks"]  # fmt: skip
+        assert wizard["cells"]["open_to_internet"] == "22, 3389"
+
+        # raw properties, with the secrets hidden everywhere
+        fn = (await rows(cloud, "lambda:function", "acme-payments-webhook"))[0]
+        props = (await read(cloud, f"/resources/{fn['id']}"))["properties"]
+        assert props["FunctionName"] == "acme-payments-webhook"
+        assert props["Environment"]["Variables"] == {"DB_URL": "(hidden)"}  # a password key goes
+        shown = [await cloud.client.get("/api/infra/inventory")]
+        for type_ in ("lambda:function", "ecs:task-definition", "secretsmanager:secret",
+                      "rds:db", "rds:cluster"):  # fmt: skip
+            for row in await rows(cloud, type_):
+                shown.append(await cloud.client.get(f"/api/infra/resources/{row['id']}"))
+        assert len(shown) > 10 and all(estate.SECRET not in r.text for r in shown)
+        for db in (tmp_path / "infra").rglob("*.db*"):
+            assert estate.SECRET.encode() not in db.read_bytes(), db.name
+
+        # coverage names what AWS refused
+        coverage = (await read(cloud, "/coverage"))["accounts"][0]
+        assert coverage["next_scan_at"]
+        kms = [s for s in coverage["services"] if s["service"] == "kms"]
+        assert kms[0]["status"] == "denied" and kms[0]["action"] == "kms:ListKeys", kms
+
+
+@pytest.mark.skipif(not os.environ.get("OMNIKRUX_ESTATE_5000"),
+                    reason="set OMNIKRUX_ESTATE_5000=1 to time a 5,000 resource scan")  # fmt: skip
+async def test_a_5000_resource_scan_time(tmp_path, moto_urls, capsys):
+    made = await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 5000)
+    async with aws_app(tmp_path, json.dumps(moto_urls)) as cloud:
+        started = time.monotonic()
+        await cloud.synced(seconds=1800)
+        took = time.monotonic() - started
+        total = (await read(cloud, "/inventory"))["totals"]["resources"]
+        with capsys.disabled():  # a miss is reported, not failed
+            print(f"\nscanned {total} resources in {took:.0f} s (the target is 300 s)")
+        assert total >= sum(made.values()) * 0.98  # per type counts: the 2,000 test

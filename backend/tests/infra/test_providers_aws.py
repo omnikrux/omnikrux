@@ -79,17 +79,121 @@ async def test_resource_explorer_off_notice_and_bucket_fallback():
     assert [r.native_id for r in got.resources if r.kind == "bucket"] == ["arn:aws:s3:::logs"]
 
 
+class _AllDenied(dict):
+    """Every call refused in us-east-1 (or everywhere), answers from `base` elsewhere."""
+
+    def __init__(self, base, everywhere=False):
+        super().__init__(base)
+        self.everywhere = everywhere
+
+    def get(self, key, default=None):
+        answer = super().get(key, default)
+
+        def pick(region, **params):
+            if self.everywhere or region == "us-east-1":
+                return DENIED
+            return answer(region, **params) if callable(answer) else answer
+
+        return pick
+
+
 async def test_one_region_denied_is_a_problem_all_denied_raises():
     two = {**CREDS, "regions": ["eu-west-1", "us-east-1"]}
-
-    def second_denied(region, **_):
-        return DENIED if region == "us-east-1" else {"Vpcs": [{"VpcId": "vpc-1"}]}
-
-    got = await aws.collect(make_ctx(two, aws=reads({("ec2", "describe_vpcs"): second_denied})))
+    base = reads({("ec2", "describe_vpcs"): {"Vpcs": [{"VpcId": "vpc-1"}]}})
+    got = await aws.collect(make_ctx(two, aws=_AllDenied(base)))
     assert got.problems == ["Region us-east-1: grant read access (ReadOnlyAccess) in us-east-1."]
     assert [r.name for r in got.resources if r.kind == "network"] == ["vpc-1"]
     with pytest.raises(CloudError):
-        await aws.collect(make_ctx(two, aws=reads({("ec2", "describe_vpcs"): DENIED})))
+        await aws.collect(make_ctx(two, aws=_AllDenied(base, everywhere=True)))
+
+
+async def test_coverage_names_the_refused_action_and_steps_are_live():
+    steps = []
+    ctx = make_ctx(CREDS, aws=reads({
+        ("lambda", "list_functions"): CloudError("no", status=400, code="AccessDeniedException"),
+        ("sqs", "list_queues"): {"QueueUrls": ["https://sqs/123456789012/jobs"]},
+        ("dynamodb", "list_tables"): CloudError("broken", status=500),
+    }))  # fmt: skip
+    ctx.step = lambda *a: steps.append(a)
+    got = await aws.collect(ctx)
+    cov = {(c["service"], c["region"]): c for c in got.coverage}
+    assert cov[("lambda", "eu-west-1")]["status"] == "denied"
+    assert cov[("lambda", "eu-west-1")]["action"] == "lambda:ListFunctions"
+    assert cov[("sqs", "eu-west-1")] | {} == {"service": "sqs", "region": "eu-west-1",
+        "status": "read", "count": 1, "action": None, "message": None}  # fmt: skip
+    assert cov[("dynamodb", "eu-west-1")]["status"] == "failed"
+    assert cov[("dynamodb", "eu-west-1")]["message"] == "broken"
+    assert got.problems == [
+        "AWS refused some reads: grant ReadOnlyAccess. Coverage names each action."
+    ]
+    assert ("sqs", "eu-west-1", "waiting", None) in steps and (
+        "sqs",
+        "eu-west-1",
+        "done",
+        1,
+    ) in steps
+    assert ("lambda", "eu-west-1", "denied", 0) in steps
+    assert got.regions == [{"region": "eu-west-1", "enabled": True}]
+
+
+async def test_region_not_turned_on_is_not_enabled():
+    two = {**CREDS, "regions": ["eu-west-1", "ap-east-1"]}
+    ctx = make_ctx(two, aws=reads({("ec2", "describe_regions"): {"Regions": [
+        {"RegionName": "eu-west-1", "OptInStatus": "opt-in-not-required"},
+        {"RegionName": "ap-east-1", "OptInStatus": "not-opted-in"}]}}))  # fmt: skip
+    got = await aws.collect(ctx)
+    assert {c["status"] for c in got.coverage if c["region"] == "ap-east-1"} == {"not_enabled"}
+    assert got.regions[1] == {"region": "ap-east-1", "enabled": False} and not got.problems
+
+
+async def test_ownership_parents_and_admin_ports():
+    node = {"InstanceId": "i-n", "RootDeviceName": "/dev/xvda", "Tags": [
+        {"Key": "eks:cluster-name", "Value": "platform-prod"},
+        {"Key": "eks:nodegroup-name", "Value": "general"},
+        {"Key": "aws:autoscaling:groupName", "Value": "eks-general-1"}]}  # fmt: skip
+    wizard = {"GroupId": "sg-w", "GroupName": "launch-wizard-3", "IpPermissions": [
+        {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]},
+        {"IpProtocol": "tcp", "FromPort": 3389, "ToPort": 3389,
+         "Ipv6Ranges": [{"CidrIpv6": "::/0"}]},
+        {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]}  # fmt: skip
+    ctx = make_ctx(CREDS, aws=reads({
+        ("ec2", "describe_instances"): {"Reservations": [{"Instances": [node]}]},
+        ("ec2", "describe_volumes"): {"Volumes": [{"VolumeId": "vol-r", "Attachments": [
+            {"InstanceId": "i-n", "Device": "/dev/xvda"}]}]},
+        ("ec2", "describe_security_groups"): {"SecurityGroups": [wizard]},
+        ("eks", "list_clusters"): {"clusters": ["platform-prod"]},
+        ("eks", "describe_cluster"): {"cluster": {"name": "platform-prod", "arn": "arn:eks:c",
+                                                  "version": "1.29"}},
+        ("eks", "list_nodegroups"): {"nodegroups": ["general"]},
+        ("eks", "describe_nodegroup"): {"nodegroup": {"nodegroupName": "general",
+            "nodegroupArn": "arn:eks:ng", "instanceTypes": ["m5.large"],
+            "scalingConfig": {"minSize": 1, "desiredSize": 3, "maxSize": 5}}},
+        ("sns", "list_topics"): {"Topics": [{"TopicArn": "arn:aws:sns:eu-west-1:1:alerts"}]},
+        ("resource-explorer-2", "list_resources"): {"Resources": [
+            {"Arn": "arn:aws:sns:eu-west-1:1:alerts", "Properties": [{"Name": "tags", "Data": [
+                {"Key": "aws:cloudformation:stack-name", "Value": "shop-alerts"}]}]}]},
+    }))  # fmt: skip
+    by = {r.native_id: r for r in (await aws.collect(ctx)).resources}
+    vm = by["arn:aws:ec2:eu-west-1:123456789012:instance/i-n"]
+    assert (vm.ownership, vm.parent) == ("cloud_made", "arn:eks:ng")
+    disk = by["arn:aws:ec2:eu-west-1:123456789012:volume/vol-r"]
+    assert (disk.ownership, disk.parent) == ("cloud_made", vm.native_id)
+    topic = by["arn:aws:sns:eu-west-1:1:alerts"]
+    assert topic.ownership == "elsewhere" and "shop-alerts" in topic.reason
+    sg = by["arn:aws:ec2:eu-west-1:123456789012:security-group/sg-w"]
+    assert sg.facts["open_ports"] == [22, 3389] and sg.cells["open_to_internet"] == "22, 3389"
+    assert by["arn:eks:c"].cells["node_groups"] == "general (m5.large, 3 nodes)"
+    assert by["arn:eks:ng"].cells["sizes"] == "1, 3, 5"
+
+
+def test_iam_action_names():
+    assert aws.iam_action("ec2", "describe_instances") == "ec2:DescribeInstances"
+    assert aws.iam_action("stepfunctions", "list_state_machines") == "states:ListStateMachines"
+    assert aws.iam_action("s3", "list_buckets") == "s3:ListAllMyBuckets"
+    assert aws.iam_action("apigatewayv2", "get_apis") == "apigateway:GET"
+    assert aws.type_of("arn:aws:ec2:r:1:natgateway/nat-1") == "ec2:natgateway"
+    assert aws.type_of("arn:aws:sqs:r:1:jobs") == "sqs:queue"
+    assert aws.type_of("arn:aws:glue:r:1:job/x") == "glue:job"
 
 
 async def test_security_group_detail_has_firewall_rules():
