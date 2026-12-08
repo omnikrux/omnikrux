@@ -24,7 +24,6 @@ export interface TypeRows { type: string; label: string; category: string; read_
 
 export type ScannedResource = ResourceOut["resource"] & {
   ownership?: Ownership; looks?: Look[]; cells?: Record<string, CellValue>; related?: { id: string; name: string; type: string; relation: "parent" | "child" }[];
-  status?: CodeStatus | null; exception_reason?: string | null;
 };
 export interface Inspected {
   resource: ScannedResource; properties?: unknown; properties_read_at?: string | null;

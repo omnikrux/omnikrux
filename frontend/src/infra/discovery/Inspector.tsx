@@ -51,7 +51,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             <div className={styles.badges}>
               {own && <Own status={own.status} />}
               {r.status && <Coded status={r.status} />}
-              {r.status === "needs_you" && <a className={`${base.btn} ${base.btnSm}`} href="#/infra/code">Answer its question</a>}
+              {r.status === "needs_you" && <a className={`${base.btn} ${base.btnSm}`} href="#/infra/code" onClick={onClose}>Answer its question</a>}
               <Looks looks={looks} />
               {["vm", "database", "lb"].includes(r.kind ?? "") && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCheckPath(r)}>Check a path</button>}
               {r.kind === "network" && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCanvas(r)}>Canvas</button>}

@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { ago } from "../api";
-import { answerQuestion, CHANGED, cancelRun, toWrite, useChange, useQuestions, useRun, useStartCode, type Answer, type Question, type Run, type Step } from "./codify";
+import { answerQuestion, cancelRun, toWrite, useChange, useQuestions, useRun, useStartCode, type Answer, type Question, type Run, type Step } from "./codify";
 import Inspector from "./Inspector";
 import type { ViewProps } from "./InventoryView";
 import { Failed, num, plural, Skeleton } from "./parts";
@@ -27,7 +26,7 @@ function Track({ step, over, changes }: { step: Step; over: boolean; changes: nu
   return (
     <span className={styles.stepCell}>
       <span className={styles.steps} data-step={step} aria-hidden="true">{WORKING.map((s, i) => <i key={s} data-done={i < at || undefined} data-now={!over && i === at || undefined} />)}</span>
-      <span>{label}{step === "planning" && changes != null ? `, ${plural(changes, "change")} left` : ""}</span>
+      <span>{label}{!over && step === "planning" && changes != null ? `, ${plural(changes, "change")} left` : ""}</span>
     </span>
   );
 }
@@ -120,7 +119,6 @@ function QuestionCard({ q, onOpen }: { q: Question; onOpen(id: string): void }) 
 }
 
 export default function CodeView(view: ViewProps) {
-  const client = useQueryClient();
   const run = useRun();
   const split = useSplit();
   const running = run.data?.status === "running";
@@ -129,12 +127,10 @@ export default function CodeView(view: ViewProps) {
   const open = questions.data ?? [];
   const pending = toWrite(split.data?.states ?? []);
   const accepted = split.data?.states.some(s => s.accepted);
-  // When a run ends, the counts, questions and states it changed are read again.
-  const was = useRef(running);
-  useEffect(() => {
-    if (was.current && !running) CHANGED.filter(k => k !== "codify").forEach(k => void client.invalidateQueries({ queryKey: ["infra", k] }));
-    was.current = running;
-  }, [running, client]);
+  // Cancel, an answer or a finished run removes the control that had the focus.
+  const list = useRef<HTMLDivElement>(null);
+  const cancelling = run.data?.cancelling;
+  useEffect(() => { if (document.activeElement === document.body) list.current?.focus(); }, [open.length, running, cancelling]);
 
   const write = pending.length > 0 && !running && (
     <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={start.isPending} onClick={() => start.mutate(pending.map(s => s.id))}>
@@ -150,7 +146,7 @@ export default function CodeView(view: ViewProps) {
         {run.data && <span className={base.push}>{write}</span>}
       </div>
       <div className={styles.work} data-panel={view.openId ? true : undefined}>
-        <div className={`${styles.list} ${styles.scroll}`}>
+        <div ref={list} tabIndex={-1} className={`${styles.list} ${styles.scroll}`}>
           {run.isPending && <Skeleton what="the run" />}
           {run.isError && <Failed error={run.error} kept={!!run.data} retry={() => void run.refetch()} />}
           {split.isError && <Failed error={split.error} kept={!!split.data} retry={() => void split.refetch()} />}

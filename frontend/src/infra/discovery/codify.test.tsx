@@ -22,7 +22,7 @@ const question = {
 
 interface Sent { path: string; body: unknown }
 const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
-function api({ latest = null as unknown, questions = [] as unknown[], states = split(), fail = "" } = {}) {
+function api({ latest = null as unknown, questions = [] as unknown[], states = split(), fail = "", members = [] as unknown[] } = {}) {
   const sent: Sent[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0].replace("/api/infra/", "");
@@ -30,6 +30,7 @@ function api({ latest = null as unknown, questions = [] as unknown[], states = s
       sent.push({ path, body: init.body ? JSON.parse(init.body as string) : null });
       return fail ? answer({ detail: { code: "busy", message: fail } }, 409) : answer({});
     }
+    if (path.endsWith("/members")) return answer(members);
     const found = { overview, split: states, codify: latest, questions }[path as "overview"];
     return found === undefined ? answer({ detail: { code: "not_found", message: "Not found." } }, 404) : answer(found);
   }));
@@ -73,6 +74,7 @@ it("never shows a step as still working once the run is over", async () => {
   const region = await screen.findByRole("region", { name: "Run" });
   expect(region.textContent).toContain("Not written");
   expect(region.textContent).not.toContain("Planning");
+  expect(region.textContent).not.toContain("changes left");
   expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
 });
 
@@ -99,4 +101,35 @@ it("sends the suggested answer, and a secret or a reason only when the choice ne
   fireEvent.change(form.getByLabelText("Reason"), { target: { value: "Rotated outside" } });
   fireEvent.click(submit());
   await waitFor(() => expect(sent[2]).toEqual({ path: "questions/q1", body: { choice: "ignore", reason: "Rotated outside" } }));
+});
+
+it("shows each member's code status and exception reason", async () => {
+  const row = (id: string, status: string, exception_reason: string | null = null) => ({ resource_id: id, name: id, type: "aws_sqs_queue", category: "integration", why: null, sure: "sure", status, exception_reason });
+  api({ members: [row("done", "in_code"), row("gap", "exceptions", "The password is ignored."), row("stuck", "needs_you"), row("left", "not_yet")] });
+  show("#/infra/split");
+  await press("shop");
+  const text = async (name: string) => (await screen.findByRole("button", { name })).closest("li")!.textContent;
+  expect(await text("done")).toContain("In code");
+  expect(await text("gap")).toContain("Exception: The password is ignored.");
+  expect(await text("stuck")).toContain("Needs you");
+  expect(await text("left")).toContain("Not in code yet");
+});
+
+it("reads the statuses again when a run ends while another view is open", async () => {
+  let latest = run();
+  const asked: string[] = [];
+  api();
+  const fake = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    asked.push(url.split("?")[0].replace("/api/infra/", ""));
+    return url.endsWith("/codify") ? answer(latest) : fake(url, init);
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  location.hash = "#/infra/split";
+  render(<QueryClientProvider client={client}><InfraApp /></QueryClientProvider>);
+  await screen.findByRole("link", { name: "Code is being written" });
+  const before = asked.filter(p => p === "split").length;
+  latest = run({ status: "done" });
+  await client.invalidateQueries({ queryKey: ["infra", "codify"] });
+  await waitFor(() => expect(asked.filter(p => p === "split").length).toBeGreaterThan(before));
 });

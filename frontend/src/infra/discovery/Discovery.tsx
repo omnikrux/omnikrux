@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ago, type Account, type Resource } from "../api";
 import { useCoverage } from "./api";
+import { useRunEnd } from "./codify";
 import CodeView from "./CodeView";
 import CoverageView from "./CoverageView";
 import InventoryView from "./InventoryView";
@@ -31,6 +32,7 @@ function Unread() {
 export default function Discovery({ view, now, accounts, onCheckPath, onCanvas }: {
   view: View; now: Date; accounts: Account[]; onCheckPath(r: Resource): void; onCanvas(r: Resource): void;
 }) {
+  useRunEnd();
   const [openId, setOpenId] = useState<string | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const place = view.name === "inventory" ? `inventory ${view.type}` : view.name;

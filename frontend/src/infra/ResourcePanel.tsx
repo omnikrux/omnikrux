@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
 import { ago, daysLeft, providerOf, useDetail, useResource, type Detail, type Resource } from "./api";
 import { AccessTab, ChangesTab, HealthTab, TabRow, type TabId } from "./DebugTabs";
+import { Coded } from "./discovery/parts";
 import styles from "./Infra.module.css";
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "unknown");
@@ -66,6 +67,7 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
               <div><dt>Scope</dt><dd>{r.scope}</dd></div>
               {r.region && <div><dt>Region</dt><dd>{r.region}</dd></div>}
               {r.state && <div><dt>State</dt><dd>{r.state}</dd></div>}
+              {r.status && <div><dt>Code</dt><dd><Coded status={r.status} />{r.exception_reason && ` ${r.exception_reason}`}</dd></div>}
               <div><dt>Service</dt><dd>{r.service ? <>{r.service} <small className={styles.hint}>suggested from tags</small></> : "Not in a service"}</dd></div>
               <div><dt>Environment</dt><dd>{r.environment ? <>{r.environment} <small className={styles.hint}>suggested from tags</small></> : "None"}</dd></div>
               {r.ips.length > 0 && <div><dt>IP addresses</dt><dd className="mono">{r.ips.join(", ")}</dd></div>}
