@@ -10,6 +10,10 @@ export const regionLabel = (r: string | null) => r ?? "global";
 export const typeHash = (type: string) => `#/infra/inventory/${encodeURIComponent(type)}`;
 
 export const Own = ({ status }: { status: OwnStatus }) => <span className={styles.own} data-own={status}>{OWN_LABEL[status] ?? status}</span>;
+export const CODE_LABEL = { not_yet: "Not in code yet", in_code: "In code", exceptions: "In code with exceptions", needs_you: "Needs you" } as const;
+export type CodeStatus = keyof typeof CODE_LABEL;
+const CODE_TONE = { in_code: "ok", needs_you: "warn" } as Partial<Record<CodeStatus, string>>;
+export const Coded = ({ status }: { status: CodeStatus }) => <span className={status === "not_yet" ? styles.own : base.badge} data-tone={CODE_TONE[status]}>{CODE_LABEL[status]}</span>;
 export const Looks = ({ looks }: { looks: Look[] }) => <>{looks.map(l => <span key={l.code} className={base.badge} data-tone={l.tone}>{l.text}</span>)}</>;
 
 /** Every view says how old what it shows is. */

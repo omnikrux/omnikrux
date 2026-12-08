@@ -1,0 +1,70 @@
+import { useEffect, useRef } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { getJson, postJson } from "../../api/http";
+import { useEnvironments } from "../build/api";
+import type { SplitState } from "./split";
+
+export type Step = "waiting" | "writing" | "polishing" | "planning" | "importing" | "done" | "needs_you" | "failed" | "cancelled";
+export interface Run {
+  id: string; status: "running" | "done" | "cancelled"; cancel: boolean; created_at: string; finished_at: string | null;
+  states: { state_id: string; name: string; step: Step; changes_left: number | null; message: string | null }[];
+}
+export interface Choice { id: string; label: string; needs: "secret" | "reason" | null }
+export interface Question {
+  id: string; state_id: string; resource_id: string; name: string | null; type: string | null; kind: string;
+  label: string; message: string; choices: Choice[]; suggested: string | null; secrets: { id: string; name: string }[];
+}
+export interface Answer { choice: string; secret_id?: string; reason?: string }
+
+const BASE = "/api/infra";
+const enc = encodeURIComponent;
+
+/** The accepted states the server will write: one built from definitions in Build would refuse them all. */
+export function useWritable(states: SplitState[]) {
+  const environments = useEnvironments().data?.environments ?? [];
+  const byHand = new Set(environments.filter(e => e.definitions?.length).map(e => e.id));
+  return states.filter(s => s.accepted && !byHand.has(s.environment_id ?? ""));
+}
+
+/** The newest run, so a reload finds it again. */
+export const useRun = () => useQuery({
+  queryKey: ["infra", "codify"], queryFn: () => getJson<{ run: Run | null }>(`${BASE}/codify`).then(r => r.run),
+  refetchInterval: q => (q.state.data?.status === "running" ? 2_000 : 30_000),
+});
+export const useQuestions = (running: boolean) => useQuery({
+  queryKey: ["infra", "questions"], queryFn: () => getJson<Question[]>(`${BASE}/questions`), refetchInterval: running ? 5_000 : 30_000,
+});
+
+/** Everything a run or an answer changes. */
+export const CHANGED = ["codify", "questions", "split", "overview", "resource", "type", "environments"];
+export function useChange<T>(send: (value: T) => Promise<unknown>) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: send, onSettled: () => Promise.all(CHANGED.map(k => client.invalidateQueries({ queryKey: ["infra", k] }))) });
+}
+/** Starts a run and opens it. */
+function useOpenRun<T>(send: (value: T) => Promise<Run>) {
+  const client = useQueryClient();
+  return useChange(async (value: T) => {
+    // In the cache at once, so the code screen never opens on the run before this one.
+    client.setQueryData(["infra", "codify"], await send(value));
+    location.hash = "#/infra/code";
+  });
+}
+export const useStartCode = () => useOpenRun((state_ids: string[]) => postJson<Run>(`${BASE}/codify`, { state_ids }));
+export const useAdopt = (resource_id: string) => useOpenRun((state_id: string) => postJson<Run>(`${BASE}/codify/adopt`, { resource_id, state_id }));
+/** When a run ends, the counts, questions and statuses it changed are read again, whichever view is open. */
+export function useRunEnd() {
+  const client = useQueryClient();
+  const run = useRun().data;
+  const now = run === undefined ? undefined : `${run?.id} ${run?.status}`;
+  const was = useRef(now);
+  useEffect(() => {
+    if (was.current !== undefined && was.current !== now && run?.status !== "running") {
+      // The run too: an answer given while it went starts the next one on its own.
+      CHANGED.forEach(k => void client.invalidateQueries({ queryKey: ["infra", k] }));
+    }
+    was.current = now;
+  }, [now, run?.status, client]);
+}
+export const cancelRun = (id: string) => postJson<unknown>(`${BASE}/codify/${enc(id)}/cancel`);
+export const answerQuestion = (id: string, answer: Answer) => postJson<unknown>(`${BASE}/questions/${enc(id)}`, answer);

@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getJson, patchJson, postJson } from "../../api/http";
+import type { CodeStatus } from "./parts";
 
 export interface SplitState {
   id: string; name: string; kind: "service" | "foundation"; regions: (string | null)[]; count: number; sure: "sure" | "less_sure";
@@ -9,7 +10,7 @@ export interface Split {
   status: "none" | "running" | "ready" | "out_of_date" | "failed"; scan_read_at: string | null; made_at: string | null;
   states: SplitState[]; no_clear_home: number; left_out: number; progress?: { step?: string; done: number; total: number } | null; error?: { code: string; message: string } | null;
 }
-export interface Member { resource_id: string; name: string; type: string; category: string; why: string | null; sure: SplitState["sure"]; status?: string | null }
+export interface Member { resource_id: string; name: string; type: string; category: string; why: string | null; sure: SplitState["sure"]; status?: CodeStatus | null; exception_reason?: string | null }
 export const BUCKETS = { no_clear_home: "No clear home", left_out: "Leave out" } as const;
 export type Bucket = keyof typeof BUCKETS;
 /** Everything the members list shows for one state with this search. */

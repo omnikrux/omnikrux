@@ -455,7 +455,7 @@ class Codify:
             await self._save(environment_id, state_id, work, files, unsupported, run)
         left = len(work.asks) + len(work.failed) + len(unsupported)
         await self._step(run_id, state_id, step="needs_you" if left else "done", changes_left=0,
-                         message=f"{left} resources need you." if left else None)  # fmt: skip
+                         message=("1 resource needs you." if left == 1 else f"{left} resources need you.") if left else None)  # fmt: skip
         async with self.lock, self.state.sessionmaker() as session:
             run_row = await session.get(CodifyRun, run_id)
             run_row.planned_at = self.state.clock()

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { ago, useOverview } from "../api";
+import { useRun, useStartCode, useWritable } from "./codify";
 import Inspector from "./Inspector";
 import type { ViewProps } from "./InventoryView";
-import { Failed, num, plural, regionLabel, Skeleton } from "./parts";
+import { Coded, Failed, num, plural, regionLabel, Skeleton } from "./parts";
 import { accept, BUCKETS, merge, move, propose, rename, splitByType, useMembers, useSplit, type Bucket, type Split, type SplitState } from "./split";
 import base from "../Infra.module.css";
 import shared from "./Discovery.module.css";
@@ -134,7 +135,11 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, onReset, onOpen,
               <span className={styles.who}>
                 <button type="button" className={base.link} onClick={() => onOpen(r.resource_id, movable.includes(r.resource_id) ? id : "")}>{r.name}</button>
                 <small>{r.type}{r.why ? `. ${r.why}` : ""}</small>
+                {r.exception_reason && <small className={styles.exception}>Exception: {r.exception_reason}</small>}
               </span>
+              {/* Before a state is accepted, "not in code yet" would be on every row and say nothing. */}
+              {r.status && (state?.accepted || r.status !== "not_yet") && <Coded status={r.status} />}
+              {r.status === "needs_you" && <a className={`${base.btn} ${base.btnSm}`} href="#/infra/code">Answer</a>}
               {r.sure === "less_sure" && <Sure sure={r.sure} />}
               {movable.includes(r.resource_id) && <MoveTo states={split.states} from={id} what={r.name} busy={busy} onMove={to => send([r.resource_id], to)} />}
             </li>
@@ -176,6 +181,9 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
   ] as const;
   // shortcut: the account shows only when the states span more than one
   const several = new Set(states.map(s => s.account_id)).size > 1;
+  const write = useStartCode();
+  const running = useRun().data?.status === "running";
+  const writable = useWritable(states);
   const openState = (id: string) => { opener.current = document.activeElement as HTMLElement | null; job.reset(); view.onClose(); setPanel(id); };
   const closeState = () => { job.reset(); setPanel(null); opener.current?.focus(); };
   const home = states.find(s => s.id === from.state);
@@ -183,6 +191,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
   return (
     <>
       {!shown && !view.openId && refusal}
+      {write.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(write.error)}</span></p>}
       <div className={styles.work} data-panel={shown || view.openId ? true : undefined}>
         <div ref={list} tabIndex={-1} className={styles.list}>
           <div className={`${base.island} ${shared.wrapTable} ${styles.states}`}>
@@ -236,6 +245,8 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
                   {chosen.length > 1 && <button type="button" className={base.btn} disabled={busy} onClick={() => setMerging(true)}>Merge {chosen.length} states</button>}
                   {chosen.length > 0 && <button type="button" className={base.btn} disabled={busy} onClick={() => act(() => accept({ state_ids: chosen.map(s => s.id) }), () => setPicked([]))}>Accept {chosen.length} selected</button>}
                   {open.length > 0 && <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={busy} onClick={() => act(() => accept({ all: true }))}>Accept all</button>}
+                  {running ? <a className={base.btn} href="#/infra/code">Code is being written</a>
+                    : writable.length > 0 && <button type="button" className={`${base.btn} ${open.length ? "" : base.btnPrimary}`} disabled={write.isPending || job.isPending} onClick={() => write.mutate(writable.map(s => s.id))}>Write the code for {plural(writable.length, "state")}</button>}
                 </span>
               </>
             )}

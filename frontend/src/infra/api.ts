@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { getJson, postJson } from "../api/http";
+import type { CodeStatus } from "./discovery/parts";
 
 export type Provider = "aws" | "azure" | "gcp" | "oci";
 export const PROVIDERS: { id: Provider; label: string; mark: string }[] = [
@@ -42,7 +43,7 @@ export interface Detail {
   fields: { label: string; value: string }[]; sections: { title: string; columns: string[]; rows: string[][] }[];
   fetched_at: string | null; error: { code: string; message: string } | null; rich: boolean;
 }
-export interface ResourceOut { resource: Resource & { native_id: string; created_at: string | null; first_seen: string; last_seen: string }; detail: Detail | null }
+export interface ResourceOut { resource: Resource & { native_id: string; created_at: string | null; first_seen: string; last_seen: string; status?: CodeStatus | null; exception_reason?: string | null }; detail: Detail | null }
 
 const BASE = "/api/infra";
 const enc = encodeURIComponent;

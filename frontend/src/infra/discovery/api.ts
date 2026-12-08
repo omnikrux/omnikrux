@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
 import type { ResourceOut } from "../api";
+import type { CodeStatus } from "./parts";
 
 export type OwnStatus = "codable" | "cloud_made" | "elsewhere" | "omnikrux";
 export interface Ownership { status: OwnStatus; reason: string | null; parent_id: string | null; environment_id: string | null }
@@ -16,7 +17,7 @@ export interface Inventory {
 export type CellValue = string | number | boolean | null | string[];
 export interface Row {
   id: string; name: string; native_id: string; region: string | null; account_id: string; state: string | null; tags: Record<string, string>;
-  created_at: string | null; ownership: Ownership; looks: Look[]; cells: Record<string, CellValue>;
+  created_at: string | null; ownership: Ownership; looks: Look[]; cells: Record<string, CellValue>; status?: CodeStatus | null;
 }
 export interface Column { key: string; label: string }
 export interface TypeRows { type: string; label: string; category: string; read_at: string | null; columns: Column[]; rows: Row[]; total: number; next: string | null }

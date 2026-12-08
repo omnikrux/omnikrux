@@ -120,7 +120,7 @@ export default function InfraApp() {
   const here = building ? "build" : view ? (view.name === "scan" ? "inventory" : view.name) : "";
   const views = (
     <nav className={styles.views} aria-label="Cloud views">
-      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["build", "Build"]].map(([id, label]) =>
+      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"]].map(([id, label]) =>
         <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>{label}</a>)}
     </nav>
   );
