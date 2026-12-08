@@ -1,0 +1,54 @@
+/* L11: the split review (states table, panel docked right) and the home's In code bar. */
+.codeBar { padding: 14px 18px; display: grid; gap: 10px; }
+.codeHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.codeHead h2 { margin: 0; font-family: var(--okx-font-brand); font-size: 16px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.codeHead h2 b { font-size: 24px; color: var(--okx-success); }
+.codeHead a { align-self: center; }
+.track { display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden; }
+.track i { flex-basis: 0; min-width: 3px; }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--okx-text-muted); }
+.keys li { display: inline-flex; align-items: center; gap: 6px; }
+.keys i { width: 11px; height: 11px; border-radius: 3px; }
+.keys b { color: var(--okx-text); font-variant-numeric: tabular-nums; }
+.codeBar [data-s="in_code"] { background: var(--okx-success); }
+.codeBar [data-s="exceptions"] { background: var(--okx-info); }
+.codeBar [data-s="needs_you"] { background: var(--okx-warning); }
+.codeBar [data-s="cloud_made"] { background: color-mix(in srgb, var(--okx-text-faint) 55%, transparent); }
+.codeBar [data-s="elsewhere"] { background: repeating-linear-gradient(135deg, var(--series-7) 0 3px, transparent 3px 6px); }
+.codeBar [data-s="not_yet"] { background: var(--okx-surface-3); box-shadow: inset 0 0 0 1px var(--okx-border-strong); }
+
+.work { flex: 1; min-height: 360px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 10px; }
+.work[data-panel] { grid-template-columns: minmax(0, 1fr) minmax(360px, 460px); }
+.list { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.states { flex: 1; min-height: 0; }
+.group th { padding-top: 14px !important; max-width: none !important; font-family: var(--okx-font-brand); font-size: 13px; }
+.group th span { font: 400 12px var(--okx-font-ui); color: var(--okx-text-faint); margin-left: 6px; }
+.name { display: flex; align-items: center; gap: 8px; }
+.whys { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 4px; }
+td .whys { margin: 0; }
+.whys span { border: 1px solid var(--okx-border-strong); border-radius: 8px; padding: 0 8px; font-size: 11.5px; color: var(--okx-text-muted); white-space: nowrap; }
+.whys em { font-style: normal; color: var(--okx-text-faint); }
+.sure { display: inline-flex; flex: none; align-items: center; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11.5px; font-weight: 600; white-space: nowrap; background: var(--okx-success-bg); color: var(--okx-success); }
+.sure[data-sure="less_sure"] { background: var(--okx-warning-bg); color: var(--okx-warning); }
+.act { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.nameForm { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.h3 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: var(--okx-text-muted); }
+.filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.filter input { flex: 1 1 160px; width: auto; }
+.bulk { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--okx-border-strong); }
+.bulk label { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-weight: 600; }
+.member { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--okx-border); }
+.who { flex: 1 1 180px; min-width: 0; display: grid; justify-items: start; }
+.who button { margin-left: 0; text-align: left; overflow-wrap: anywhere; }
+.who small { color: var(--okx-text-faint); overflow-wrap: anywhere; }
+.moveTo { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.list:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
+.moveTo select { max-width: 150px; height: 28px; }
+.running { padding: 18px 22px; display: grid; gap: 8px; }
+.running p { display: flex; align-items: center; gap: 8px; margin: 0; }
+
+/* Narrow: the Inspector floats (its own rule); the state panel does too, so both look the same. */
+@container (max-width: 1000px) {
+  .work[data-panel] { grid-template-columns: minmax(0, 1fr); }
+}

@@ -5,6 +5,7 @@ import { useNow } from "../hooks/useNow";
 import { ago, daysLeft, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
 import Build, { buildHash } from "./build/Build";
 import Canvas from "./Canvas";
+import CodeBar from "./discovery/CodeBar";
 import Discovery, { viewOf } from "./discovery/Discovery";
 import PathCheck, { endsFor, type End } from "./PathCheck";
 import { Attention, Changes, Clouds, Grid, Mark } from "./Landing";
@@ -119,7 +120,7 @@ export default function InfraApp() {
   const here = building ? "build" : view ? (view.name === "scan" ? "inventory" : view.name) : "";
   const views = (
     <nav className={styles.views} aria-label="Cloud views">
-      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["build", "Build"]].map(([id, label]) =>
+      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["build", "Build"]].map(([id, label]) =>
         <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>{label}</a>)}
     </nav>
   );
@@ -225,6 +226,7 @@ export default function InfraApp() {
         </div>
       ) : o && (
         <>
+        {o.code && <CodeBar code={o.code} now={now} />}
         <Attention o={o} now={now} onOpen={open} onLook={code => { setText(""); setDebounced(""); setLook(code); input.current?.focus(); }} />
         <div className={styles.grid}>
           <Grid o={o} syncing={syncing} onSearch={run} onCanvas={(service, env) => setCanvas({ target: { service, env }, title: `${service}, ${env === "none" ? "no env tag" : env}` })} />

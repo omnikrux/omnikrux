@@ -1,0 +1,324 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { failure } from "../../api/http";
+import { ago, useOverview } from "../api";
+import Inspector from "./Inspector";
+import type { ViewProps } from "./InventoryView";
+import { Failed, num, plural, regionLabel, Skeleton } from "./parts";
+import { accept, BUCKETS, merge, move, propose, rename, splitByType, useMembers, useSplit, type Bucket, type Split, type SplitState } from "./split";
+import base from "../Infra.module.css";
+import shared from "./Discovery.module.css";
+import styles from "./Split.module.css";
+
+/** `done` runs only when the server took the change, so a refusal keeps what was typed or ticked. */
+type Act = (job: () => Promise<unknown>, done?: () => void) => void;
+const regionsOf = (s: SplitState) => s.regions.map(regionLabel).join(", ");
+const Sure = ({ sure }: { sure: SplitState["sure"] }) => <span className={styles.sure} data-sure={sure}>{sure === "sure" ? "Sure" : "Less sure"}</span>;
+
+/** A select and a button: choosing with the arrow keys must not move anything by itself. */
+function MoveTo({ states, from, what, busy, onMove }: { states: SplitState[]; from: string; what: string; busy: boolean; onMove(to: string): void }) {
+  const [to, setTo] = useState("");
+  const account = states.find(s => s.id === from)?.account_id;
+  return (
+    <span className={styles.moveTo}>
+      <select className={shared.select} aria-label={`Move ${what} to`} value={to} disabled={busy} onChange={e => setTo(e.target.value)}>
+        <option value="">Move to…</option>
+        {states.filter(s => s.id !== from && !s.accepted && (!account || s.account_id === account)).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        {(Object.keys(BUCKETS) as Bucket[]).filter(b => b !== from).map(b => <option key={b} value={b}>{BUCKETS[b]}</option>)}
+      </select>
+      {to && <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy} onClick={() => { onMove(to); setTo(""); }}>Move</button>}
+    </span>
+  );
+}
+
+function NameForm({ start, label, submit, busy, onName, onCancel }: { start: string; label: string; submit: string; busy: boolean; onName(name: string): void; onCancel(): void }) {
+  const [name, setName] = useState(start);
+  const send = (e: FormEvent) => { e.preventDefault(); if (name.trim()) onName(name.trim()); };
+  return (
+    <form className={styles.nameForm} onSubmit={send} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
+      <input className={shared.find} autoFocus aria-label={label} value={name} onChange={e => setName(e.target.value)} />
+      <button type="submit" className={`${base.btn} ${base.btnPrimary}`} disabled={busy || !name.trim()}>{submit}</button>
+      <button type="button" className={`${base.btn} ${base.btnGhost}`} onClick={onCancel}>Cancel</button>
+    </form>
+  );
+}
+
+/** The right panel: one state or one bucket, why it holds what it holds, and its resources. */
+function Panel({ id, split, locked, busy, hidden, refusal, act, onReset, onOpen, onClose }: {
+  id: string; split: Split; locked: boolean; busy: boolean; hidden: boolean; refusal: ReactNode; act: Act; onReset(): void; onOpen(resource: string, from: string): void; onClose(): void;
+}) {
+  const state = split.states.find(s => s.id === id);
+  const bucket = id in BUCKETS ? (id as Bucket) : null;
+  const count = state?.count ?? (bucket ? split[bucket] : 0);
+  const [text, setText] = useState("");
+  const [q, setQ] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 200); return () => clearTimeout(t); }, [text]);
+  useEffect(() => setPicked([]), [q]);
+  const root = useRef<HTMLElement>(null);
+  // A move, an accept or a split removes the control that had the focus; Escape must keep working.
+  useEffect(() => { if (!hidden && !busy && document.activeElement === document.body) root.current?.focus(); }, [hidden, busy]);
+  useEffect(() => { root.current?.focus(); }, []);
+  const members = useMembers(id, split.made_at, q);
+  const rows = members.data?.pages.flat() ?? [];
+  const fixed = locked || !!state?.accepted;
+  // What is already in code stays in its environment.
+  const movable = fixed ? [] : rows.filter(r => !r.status || r.status === "not_yet").map(r => r.resource_id);
+  const chosen = picked.filter(p => movable.includes(p));
+  const send = (ids: string[], to: string) => act(() => move({ resource_ids: ids }, to), () => setPicked(p => p.filter(x => !ids.includes(x))));
+  const targets = split.states.some(s => !s.accepted);
+  const title = state?.name ?? (bucket ? BUCKETS[bucket] : "");
+
+  return (
+    <aside ref={root} tabIndex={-1} className={shared.insp} aria-label={`${bucket ? "Bucket" : "State"} ${title}`}
+      onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+      <div className={shared.inspTop}>
+        <div className={shared.inspTitle}>
+          <h2>{title}</h2>
+          <button type="button" className={`${base.btn} ${base.btnGhost} ${base.btnSm}`} onClick={onClose}>Close</button>
+        </div>
+        <p className={base.hint}>
+          {state ? `${plural(state.count, "resource")}, ${state.kind}, ${regionsOf(state)}`
+            : `${plural(count, "resource")}. ${bucket === "left_out" ? "Scanned and searched, but not written as code." : targets ? "Nothing says where these belong. Move each to a state, leave it out, or leave it here." : "Every state is accepted, so these can only be left out or stay here."}`}
+        </p>
+        {state && (
+          <div className={shared.badges}>
+            <Sure sure={state.sure} />
+            {state.accepted && state.environment_id && <a className={`${base.btn} ${base.btnSm}`} href={`#/infra/build/${encodeURIComponent(state.environment_id)}`}>Open in Build</a>}
+            {!fixed && !renaming && (
+              <>
+                <button type="button" className={`${base.btn} ${base.btnSm} ${base.btnPrimary}`} disabled={busy} onClick={() => act(() => accept({ state_ids: [id] }))}>Accept this state</button>
+                <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy} onClick={() => setRenaming(true)}>Rename</button>
+                <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy} onClick={() => act(() => splitByType(id))}>Split by type</button>
+              </>
+            )}
+          </div>
+        )}
+        {state && renaming && <NameForm start={state.name} label="New name" submit="Save name" busy={busy} onCancel={() => { setRenaming(false); onReset(); }} onName={name => act(() => rename(id, name), () => setRenaming(false))} />}
+        {refusal}
+      </div>
+      <div className={shared.inspBody}>
+        {state && state.reasons.length > 0 && (
+          <section>
+            <h3 className={styles.h3}>Why these belong together</h3>
+            <p className={styles.whys}>{state.reasons.map(r => <span key={r}>{r}</span>)}</p>
+          </section>
+        )}
+        <div className={styles.filter}>
+          <input className={shared.find} data-infra-search type="search" aria-label="Search these resources" placeholder="Search name or type  ( / )" value={text} onChange={e => setText(e.target.value)} />
+        </div>
+        {members.isPending && <Skeleton what="the resources" />}
+        {members.isError && <Failed error={members.error} kept={rows.length > 0} retry={() => void members.refetch()} />}
+        {members.data && rows.length === 0 && <p className={base.hint}>{q ? "Nothing matches." : "Nothing here."}</p>}
+        {movable.length > 0 && (
+          <div className={styles.bulk}>
+            <label>
+              <input type="checkbox" checked={chosen.length === movable.length} onChange={e => setPicked(e.target.checked ? movable : [])} />
+              {chosen.length ? `${num(chosen.length)} selected` : `Select all ${num(movable.length)} shown`}
+            </label>
+            {chosen.length > 0 && <MoveTo states={split.states} from={id} what="the selected" busy={busy} onMove={to => send(chosen, to)} />}
+            {/* More than is loaded: the server moves the whole group. */}
+            {members.hasNextPage && !chosen.length && (
+              <span className={styles.moveTo}>
+                {q ? "All matches" : `All ${num(count)}`}
+                <MoveTo states={split.states} from={id} what="the whole group" busy={busy} onMove={to => act(() => move({ group: { state_id: id, q } }, to))} />
+              </span>
+            )}
+          </div>
+        )}
+        <ul className={base.plain}>
+          {rows.map(r => (
+            <li key={r.resource_id} className={styles.member}>
+              {movable.includes(r.resource_id) && <input type="checkbox" aria-label={`Select ${r.name}`} checked={picked.includes(r.resource_id)} onChange={e => setPicked(p => (e.target.checked ? [...p, r.resource_id] : p.filter(x => x !== r.resource_id)))} />}
+              <span className={styles.who}>
+                <button type="button" className={base.link} onClick={() => onOpen(r.resource_id, movable.includes(r.resource_id) ? id : "")}>{r.name}</button>
+                <small>{r.type}{r.why ? `. ${r.why}` : ""}</small>
+              </span>
+              {r.sure === "less_sure" && <Sure sure={r.sure} />}
+              {movable.includes(r.resource_id) && <MoveTo states={split.states} from={id} what={r.name} busy={busy} onMove={to => send([r.resource_id], to)} />}
+            </li>
+          ))}
+        </ul>
+        {members.hasNextPage && <button type="button" className={base.btn} disabled={members.isFetchingNextPage} onClick={() => void members.fetchNextPage()}>{members.isFetchingNextPage ? "Loading…" : "Load more"}</button>}
+      </div>
+    </aside>
+  );
+}
+
+function Review({ split, view }: { split: Split; view: ViewProps }) {
+  const client = useQueryClient();
+  const code = useOverview().data?.code;
+  const [panel, setPanel] = useState<string | null>(null);
+  const [from, setFrom] = useState({ state: "", resource: "" });
+  const [picked, setPicked] = useState<string[]>([]);
+  const [merging, setMerging] = useState(false);
+  const opener = useRef<HTMLElement | null>(null);
+  const job = useMutation({
+    mutationFn: (run: () => Promise<unknown>) => run(),
+    onSettled: () => Promise.all(["split", "overview", "environments"].map(k => client.invalidateQueries({ queryKey: ["infra", k] }))),
+  });
+  const act: Act = (run, done) => job.mutate(run, { onSuccess: done });
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { if ((job.isSuccess || job.isError) && document.activeElement === document.body) list.current?.focus(); }, [job.isSuccess, job.isError, merging]);
+  // The refusal shows where the action was taken, and goes when that place is left.
+  const refusal = job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)}</span></p>;
+  const locked = split.status === "out_of_date";
+  const busy = job.isPending || locked;
+  const states = [...split.states].sort((a, b) => a.name.localeCompare(b.name));
+  const open = states.filter(s => !s.accepted);
+  const chosen = open.filter(s => picked.includes(s.id));
+  const shown = panel && (panel in BUCKETS || states.some(s => s.id === panel)) ? panel : null;
+  const total = states.reduce((n, s) => n + s.count, 0);
+  const groups = [
+    ["Foundation", "shared by many states, the others refer to it", states.filter(s => s.kind === "foundation")],
+    ["Services", "one state per service and environment", states.filter(s => s.kind !== "foundation")],
+  ] as const;
+  // shortcut: the account shows only when the states span more than one
+  const several = new Set(states.map(s => s.account_id)).size > 1;
+  const openState = (id: string) => { opener.current = document.activeElement as HTMLElement | null; job.reset(); view.onClose(); setPanel(id); };
+  const closeState = () => { job.reset(); setPanel(null); opener.current?.focus(); };
+  const home = states.find(s => s.id === from.state);
+
+  return (
+    <>
+      {!shown && !view.openId && refusal}
+      <div className={styles.work} data-panel={shown || view.openId ? true : undefined}>
+        <div ref={list} tabIndex={-1} className={styles.list}>
+          <div className={`${base.island} ${shared.wrapTable} ${styles.states}`}>
+            <table className={shared.tbl}>
+              <thead><tr><th scope="col">State</th><th scope="col">Region</th><th scope="col">Resources</th><th scope="col">Why grouped</th><th scope="col">Sure</th></tr></thead>
+              {groups.map(([label, note, list]) => list.length > 0 && (
+                <tbody key={label}>
+                  <tr className={styles.group}><th colSpan={5} scope="colgroup">{label} <span>{note}</span></th></tr>
+                  {list.map(s => (
+                    <tr key={s.id} data-on={shown === s.id || undefined} data-tone={!s.accepted && s.sure === "less_sure" ? "warn" : undefined}>
+                      <th scope="row">
+                        <span className={styles.name}>
+                          <input type="checkbox" aria-label={`Select ${s.name}`} disabled={s.accepted || locked} checked={picked.includes(s.id) && !s.accepted}
+                            onChange={e => setPicked(p => (e.target.checked ? [...p, s.id] : p.filter(x => x !== s.id)))} />
+                          <button type="button" aria-current={shown === s.id || undefined} onClick={() => openState(s.id)}>{s.name}</button>
+                          {several && <span className={base.hint}>{s.account}</span>}
+                          {s.accepted && <span className={base.badge}>Accepted</span>}
+                        </span>
+                      </th>
+                      <td title={regionsOf(s)}>{regionsOf(s)}</td>
+                      <td>{num(s.count)}</td>
+                      <td title={s.reasons.join(", ")}><span className={styles.whys}>{s.reasons.slice(0, 3).map(r => <span key={r}>{r}</span>)}{s.reasons.length > 3 && <em>+{s.reasons.length - 3}</em>}</span></td>
+                      <td><Sure sure={s.sure} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
+              <tbody>
+                <tr className={styles.group}><th colSpan={5} scope="colgroup">Stays out of the code <span>still scanned and searched</span></th></tr>
+                {(Object.keys(BUCKETS) as Bucket[]).map(b => (
+                  <tr key={b} data-on={shown === b || undefined} data-tone={b === "no_clear_home" && split[b] > 0 ? "warn" : undefined}>
+                    <th scope="row"><button type="button" aria-current={shown === b || undefined} onClick={() => openState(b)}>{BUCKETS[b]}</button></th>
+                    <td /><td>{num(split[b])}</td>
+                    <td colSpan={2} className={shared.none}>{b === "left_out" ? "What you chose to leave out" : open.length ? "You decide: a state, or leave it out" : "No state is open: leave them out, or here"}</td>
+                  </tr>
+                ))}
+                {code && ([["Made by the cloud", code.cloud_made, "Made and removed with something else"], ["Owned elsewhere", code.elsewhere, "Another tool already manages these"]] as const).map(([label, n, why]) => (
+                  <tr key={label}><th scope="row">{label}</th><td /><td>{num(n)}</td><td colSpan={2} className={shared.none}>{why}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className={`${base.island} ${styles.act}`}>
+            {merging && chosen.length > 1 ? (
+              <NameForm start={chosen[0].name} label="Name of the merged state" submit={`Merge ${chosen.length} states`} busy={busy} onCancel={() => { setMerging(false); job.reset(); }}
+                onName={name => act(() => merge(chosen.map(s => s.id), name), () => { setMerging(false); setPicked([]); })} />
+            ) : (
+              <>
+                <span><b>{plural(states.length, "state")}, {plural(total, "resource")}.</b> <span className={base.hint}>{!states.length ? "No states are proposed, the rows above say where everything is." : open.length ? `${num(open.length)} to accept. Accepting makes an environment in Build.` : "All accepted."} Nothing changes in the cloud.</span></span>
+                <span className={styles.buttons}>
+                  {chosen.length > 1 && <button type="button" className={base.btn} disabled={busy} onClick={() => setMerging(true)}>Merge {chosen.length} states</button>}
+                  {chosen.length > 0 && <button type="button" className={base.btn} disabled={busy} onClick={() => act(() => accept({ state_ids: chosen.map(s => s.id) }), () => setPicked([]))}>Accept {chosen.length} selected</button>}
+                  {open.length > 0 && <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={busy} onClick={() => act(() => accept({ all: true }))}>Accept all</button>}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+        {/* Only the resource opened from the list is known to be in that state; one reached by a link may not be. */}
+        {view.openId && (
+          <Inspector key={view.openId} id={view.openId} now={view.now} onOpen={view.onOpen} onClose={view.onClose} onCheckPath={view.onCheckPath} onCanvas={view.onCanvas}
+            extra={!locked && view.openId === from.resource && from.state && !home?.accepted && (
+              <>
+                <MoveTo states={states} from={from.state} what="this resource" busy={busy} onMove={to => act(() => move({ resource_ids: [view.openId!] }, to), view.onClose)} />
+                {refusal}
+              </>
+            )} />
+        )}
+        {/* Hidden, not removed, while a resource is open: the search, ticks and focus come back. */}
+        {shown && (
+          <div style={{ display: view.openId ? "none" : "contents" }}>
+            <Panel key={shown} id={shown} split={{ ...split, states }} locked={locked} busy={busy} hidden={!!view.openId} refusal={!view.openId && refusal} act={act} onReset={job.reset} onClose={closeState}
+              onOpen={(resource, source) => { setFrom({ state: source, resource }); view.onOpen(resource); }} />
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+export default function SplitView(view: ViewProps) {
+  const client = useQueryClient();
+  const q = useSplit();
+  const code = useOverview().data?.code;
+  const start = useMutation({ mutationFn: propose, onSettled: () => client.invalidateQueries({ queryKey: ["infra", "split"] }) });
+  const split = q.data;
+  const scanned = view.accounts.some(a => a.provider === "aws" && a.updated_at) || !!split?.scan_read_at;
+  const again = (label: string) => <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={start.isPending} onClick={() => start.mutate()}>{label}</button>;
+  const ready = split?.status === "ready" || split?.status === "out_of_date";
+  const percent = split?.progress?.total ? Math.round((split.progress.done / split.progress.total) * 100) : null;
+
+  return (
+    <>
+      <div className={shared.head}>
+        <h2>How the code will be split</h2>
+        {ready && split.scan_read_at && <span className={base.hint} role="status">From the scan read {ago(split.scan_read_at, view.now)}</span>}
+      </div>
+      {q.isPending && <Skeleton what="the split" lines={8} />}
+      {q.isError && <Failed error={q.error} kept={!!split} retry={() => void q.refetch()} />}
+      {start.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(start.error)}</span></p>}
+      {split?.status === "none" && (
+        <section className={`${base.island} ${base.empty}`}>
+          {!scanned ? (
+            <>
+              <h2>Scan first</h2>
+              <p>The split is made from what a scan found, and no AWS account has been scanned yet. Only AWS can be split for now.</p>
+              <a className={base.btn} href="#/infra/scan">Open the scan</a>
+            </>
+          ) : code && code.total > 0 && code.not_yet === 0 ? (
+            <>
+              <h2>Nothing to split</h2>
+              <p>Nothing is left to write as code: {num(code.cloud_made)} made by the cloud, {num(code.elsewhere)} owned elsewhere, {num(code.in_code + code.exceptions + code.needs_you)} already handled.</p>
+            </>
+          ) : (
+            <>
+              <h2>Split into states</h2>
+              <p>{code?.not_yet ? `${num(code.not_yet)} resources can be coded. ` : ""}OmniKrux proposes one state per service and environment, with shared things in a foundation. You review it before any code is written, and nothing changes in the cloud.</p>
+              {again("Split into states")}
+            </>
+          )}
+        </section>
+      )}
+      {split?.status === "running" && (
+        <section className={`${base.island} ${styles.running}`} role="status">
+          <p><span className={base.spin} aria-hidden="true" /> {split.progress?.step ?? "Working out the split"}{split.progress && split.progress.total > 1 ? `, ${num(split.progress.done)} of ${num(split.progress.total)} done` : ""}</p>
+          {percent !== null && <div className={shared.prog} role="progressbar" aria-label="Split progress" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><b style={{ width: `${percent}%` }} /></div>}
+          <p className={base.hint}>You can leave this page, it goes on.</p>
+        </section>
+      )}
+      {split?.status === "failed" && (
+        <p className={base.alert} data-tone="bad" role="alert"><span><b>The split could not be made.</b> {split.error?.message}</span>{again("Propose again")}</p>
+      )}
+      {split?.status === "out_of_date" && (
+        <p className={base.alert} data-tone="warn" role="status"><span><b>Out of date, propose again.</b> What can go into a state has changed since this was proposed, so it cannot be changed or accepted. Accepted states stay.</span>{again("Propose again")}</p>
+      )}
+      {ready && <Review key={split.made_at} split={split} view={view} />}
+    </>
+  );
+}

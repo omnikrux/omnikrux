@@ -20,8 +20,12 @@ export interface Attention {
   code: string; count: number; text: string; worst: string | null; resource_id: string | null;
   expires?: string; resources?: number; snapshots?: { name: string; remove_after: string; environment_id: string }[];
 }
+/** How much of what was found is in code. The six statuses add up to `total`. */
+export interface CodeCounts {
+  in_code: number; exceptions: number; needs_you: number; cloud_made: number; elsewhere: number; not_yet: number; total: number; planned_at: string | null;
+}
 export interface Overview {
-  accounts: Account[]; has_logins: boolean;
+  accounts: Account[]; has_logins: boolean; code?: CodeCounts;
   totals: { resources: number; services: number; environments: number; by_provider: Record<string, number> };
   grid: { environments: string[]; protected: string[]; services: { name: string; team: string | null; cells: Record<string, Cell> }[] };
   not_grouped: { resources: number; providers: number };
