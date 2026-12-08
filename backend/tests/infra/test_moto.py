@@ -281,3 +281,45 @@ async def test_a_5000_resource_scan_time(tmp_path, moto_urls, capsys):
         with capsys.disabled():  # a miss is reported, not failed
             print(f"\nscanned {total} resources in {took:.0f} s (the target is 300 s)")
         assert total >= sum(made.values()) * 0.98  # per type counts: the 2,000 test
+
+
+async def split_ready(cloud, seconds: float = 120) -> dict:
+    answer = await cloud.client.post("/api/infra/split")
+    assert answer.status_code == 202, answer.text
+    await asyncio.wait_for(cloud.app.state.splitter.task, seconds)
+    got = await read(cloud, "/split")
+    assert got["status"] == "ready", got
+    return got
+
+
+async def test_the_seeded_estate_splits_into_states(tmp_path, moto_urls):
+    await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 600)
+    async with aws_app(tmp_path, json.dumps(moto_urls)) as cloud:
+        await cloud.synced(seconds=300)
+        got = await split_ready(cloud)
+        states = got["states"]
+        assert {s["kind"] for s in states} == {"service", "foundation"}
+        names = {s["name"] for s in states}
+        assert {"foundation-network", "foundation-identity", "foundation-dns"} <= names
+        assert all(s["reasons"] and s["count"] and s["regions"] for s in states)
+        code = (await read(cloud, "/overview"))["code"]
+        held = sum(s["count"] for s in states) + got["no_clear_home"] + got["left_out"]
+        assert held == code["not_yet"] + code["in_code"] and code["cloud_made"] > 0
+        done = await cloud.client.post("/api/infra/split/accept", json={"all": True})
+        assert done.status_code == 200, done.text
+        built = (await read(cloud, "/environments"))["environments"]
+        assert len(built) == len(states)
+
+
+@pytest.mark.skipif(not os.environ.get("OMNIKRUX_ESTATE_5000"),
+                    reason="set OMNIKRUX_ESTATE_5000=1 to time a 5,000 resource split")  # fmt: skip
+async def test_a_5000_resource_split_time(tmp_path, moto_urls, capsys):
+    await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 5000)
+    async with aws_app(tmp_path, json.dumps(moto_urls)) as cloud:
+        await cloud.synced(seconds=1800)
+        started = time.monotonic()
+        got = await split_ready(cloud, 600)
+        took = time.monotonic() - started
+        with capsys.disabled():
+            print(f"\nsplit into {len(got['states'])} states in {took:.1f} s (the target is 60 s)")
+        assert took < 60

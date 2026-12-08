@@ -249,6 +249,7 @@ async def overview(request: Request, session: Session) -> dict:
         },
         "not_grouped": {"resources": loose[0], "providers": loose[1]},
         "needs_look": needs,
+        "code": await split_routes.code_counts(session, v),
         "changes": [
             {
                 "at": iso(c.at),
@@ -396,7 +397,8 @@ async def refresh(body: RefreshIn, request: Request) -> dict:
     return {"started": started, "running": running}
 
 
-from omnikrux.infra import environments, inventory  # they build on the helpers above
+from omnikrux.infra import environments, inventory, split_routes  # they build on the helpers above
 
 router.include_router(environments.router)
 router.include_router(inventory.router)
+router.include_router(split_routes.router)
