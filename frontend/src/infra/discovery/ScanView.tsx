@@ -71,10 +71,11 @@ function AccountScan({ account, now }: { account: Account; now: Date }) {
   );
 }
 
-/** One account at a time: the first one still being scanned for the first time, until the user picks another. */
+/** One account at a time: the first one still being scanned for the first time, kept until the user picks another. */
 export default function ScanView({ accounts, now }: { accounts: Account[]; now: Date }) {
-  const [chosen, setChosen] = useState<string | null>(null);
-  const account = accounts.find(a => a.id === chosen) ?? accounts.find(a => a.state === "syncing" && !a.updated_at) ?? accounts.find(a => a.state === "syncing") ?? accounts[0];
+  // Chosen once, so a scan that ends stays on screen.
+  const [chosen, setChosen] = useState(() => (accounts.find(a => a.state === "syncing" && !a.updated_at) ?? accounts.find(a => a.state === "syncing") ?? accounts[0])?.id);
+  const account = accounts.find(a => a.id === chosen) ?? accounts[0];
   if (!account) return <p className={base.hint}>No account to scan yet.</p>;
   return (
     <div className={styles.page}>

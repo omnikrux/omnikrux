@@ -58,7 +58,7 @@ export default function InfraApp() {
   // `/` focuses the search from anywhere in the app, unless a field has the keys.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || buildHash(location.hash)) return;
       e.preventDefault();
       const own = document.querySelector<HTMLInputElement>("[data-infra-search]");
       if (own) return own.focus();

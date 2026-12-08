@@ -58,7 +58,7 @@ export const useTypeRows = (type: string, account: string, region: string, q: st
   getNextPageParam: p => p.next ?? undefined,
   refetchInterval: scanning ? 5_000 : 60_000,
 });
-export const useInspected = (id: string) => useQuery({ queryKey: ["infra", "resource", id], queryFn: () => getJson<Inspected>(`${BASE}/resources/${encodeURIComponent(id)}`) });
+export const useInspected = (id: string) => useQuery({ queryKey: ["infra", "resource", id], queryFn: () => getJson<Inspected>(`${BASE}/resources/${encodeURIComponent(id)}`), refetchInterval: 60_000 });
 export const useCoverage = (account: string) => useQuery({ queryKey: ["infra", "coverage", account], queryFn: () => getJson<Coverage>(`${BASE}/coverage${query({ account })}`), refetchInterval: 60_000 });
 /** The brief: every 2 seconds while a scan runs. */
 export const useScan = (account: string) => useQuery({

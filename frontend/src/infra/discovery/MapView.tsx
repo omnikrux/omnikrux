@@ -27,7 +27,11 @@ function Folded({ tiles, openId, onOpen }: { tiles: Tile[]; openId: string | nul
   const [open, setOpen] = useState<string[]>([]);
   if (tiles.length <= FOLD) return <Tiles tiles={tiles} openId={openId} onOpen={onOpen} />;
   const types = new Map<string, Tile[]>();
-  for (const t of tiles) types.set(t.type, [...(types.get(t.type) ?? []), t]);
+  for (const t of tiles) {
+    const mine = types.get(t.type);
+    if (mine) mine.push(t);
+    else types.set(t.type, [t]);
+  }
   return (
     <div className={styles.folds}>
       {[...types].sort((a, b) => b[1].length - a[1].length).map(([type, mine]) => {
@@ -104,7 +108,7 @@ export default function MapView(p: ViewProps) {
               ))}
             </div>
           </div>
-          {p.openId && <Inspector key={p.openId} id={p.openId} now={p.now} onOpen={p.onOpen} onClose={p.onClose} onCheckPath={p.onCheckPath} onCanvas={p.onCanvas} />}
+          {p.openId && <Inspector key={p.openId} id={p.openId} tileLooks={[...m.territories.flatMap(t => t.tiles), ...FOG.flatMap(([k]) => m.fog[k])].find(t => t.id === p.openId)?.looks} now={p.now} onOpen={p.onOpen} onClose={p.onClose} onCheckPath={p.onCheckPath} onCanvas={p.onCanvas} />}
         </div>
       )}
     </>

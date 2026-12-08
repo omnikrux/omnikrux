@@ -90,6 +90,24 @@ describe("Cloud discovery", () => {
     expect(screen.getByText(/not enabled in this account.*ap-east-1/)).toBeTruthy();
   });
 
+  it("keeps the last good data of a failed account, with the error and its time", async () => {
+    accounts = [account({ state: "failed", updated_at: iso(90), error: { code: "auth", message: "Sign in again." } })];
+    show("#/infra/inventory");
+    expect(await screen.findByText(/Sign in again\. What you see of it was read 2 h ago/)).toBeTruthy();
+    expect(await screen.findByRole("navigation", { name: "Resource types found" })).toBeTruthy();
+  });
+
+  it("leaves / alone in Build and jumps to the search from the map", async () => {
+    show("#/infra/build");
+    fireEvent.keyDown(window, { key: "/" });
+    expect(location.hash).toBe("#/infra/build");
+    cleanup();
+    show("#/infra/map");
+    await screen.findByRole("region", { name: "orders prod, protected" });
+    fireEvent.keyDown(window, { key: "/" });
+    expect(location.hash).toBe("#/infra");
+  });
+
   it("opens the first scan by itself once, with its live steps", async () => {
     accounts = [account({ state: "syncing", updated_at: null })];
     show("#/infra");

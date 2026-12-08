@@ -11,18 +11,23 @@ const TAGS_SHOWN = 2;
 
 export interface ViewProps { now: Date; accounts: Account[]; openId: string | null; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void }
 
-function TypeList({ inv, type, filter }: { inv: Inventory; type: string | null; filter: string }) {
+/** The types that match the filter, the most numerous first. */
+function matching(types: Inventory["categories"][number]["types"], filter: string) {
   const needle = filter.trim().toLowerCase();
+  return types.filter(t => !needle || t.label.toLowerCase().includes(needle) || t.type.toLowerCase().includes(needle)).sort((a, b) => b.count - a.count);
+}
+
+function TypeList({ inv, type, filter }: { inv: Inventory; type: string | null; filter: string }) {
   return (
     <nav className={`${base.island} ${styles.side}`} aria-label="Resource types found">
       <a className={styles.sideHome} href="#/infra/inventory" aria-current={type ? undefined : "page"}>Everything found</a>
       {inv.categories.map(c => {
-        const types = c.types.filter(t => !needle || t.label.toLowerCase().includes(needle) || t.type.toLowerCase().includes(needle));
+        const types = matching(c.types, filter);
         if (!types.length) return null;
         return (
           <div key={c.name} role="group" aria-label={c.name}>
             <h2>{c.name}</h2>
-            {[...types].sort((a, b) => b.count - a.count).map(t => (
+            {types.map(t => (
               <a key={t.type} href={typeHash(t.type)} aria-current={t.type === type ? "page" : undefined}>
                 <span>{t.label}</span>
                 {t.problems > 0 && <span className={base.badge} data-tone="bad" aria-label={plural(t.problems, "problem")}>{num(t.problems)}</span>}
@@ -37,7 +42,6 @@ function TypeList({ inv, type, filter }: { inv: Inventory; type: string | null; 
 }
 
 function Home({ inv, filter }: { inv: Inventory; filter: string }) {
-  const needle = filter.trim().toLowerCase();
   const own = inv.totals.ownership;
   return (
     <div className={styles.main}>
@@ -47,14 +51,14 @@ function Home({ inv, filter }: { inv: Inventory; filter: string }) {
       </p>
       <div className={styles.cats}>
         {inv.categories.map(c => {
-          const types = c.types.filter(t => !needle || t.label.toLowerCase().includes(needle) || t.type.toLowerCase().includes(needle));
+          const types = matching(c.types, filter);
           if (!types.length) return null;
           const total = c.types.reduce((n, t) => n + t.count, 0);
           const most = Math.max(...c.types.map(t => t.count), 1);
           return (
             <section key={c.name} className={`${base.island} ${styles.cat}`} aria-label={c.name}>
               <h2>{c.name} <em>{num(total)}</em></h2>
-              {[...types].sort((a, b) => b.count - a.count).map(t => (
+              {types.map(t => (
                 <a key={t.type} href={typeHash(t.type)}>
                   <span>{t.label}</span>
                   <span className={styles.bar} aria-hidden="true"><i style={{ width: `${(t.count / most) * 100}%` }} /></span>
@@ -160,7 +164,7 @@ export default function InventoryView({ type, ...p }: ViewProps & { type: string
       {inventory.isPending && <Skeleton what="the inventory" lines={10} />}
       {inv && inv.totals.resources === 0 && (
         <section className={`${base.island} ${base.empty}`}>
-          <h2>{inv.scanning ? "The first scan is running" : inv.read_at ? "Nothing found in this account" : "Not read yet"}</h2>
+          <h2>{inv.scanning ? "The first scan is running" : inv.read_at ? region ? "Nothing found in this region" : "Nothing found in this account" : "Not read yet"}</h2>
           <p>{inv.scanning ? "Resources appear here as they are found." : "Coverage shows what was read, and what was refused."}</p>
           <a className={base.btn} href={inv.scanning ? "#/infra/scan" : "#/infra/coverage"}>{inv.scanning ? "Watch the scan" : "Open coverage"}</a>
         </section>

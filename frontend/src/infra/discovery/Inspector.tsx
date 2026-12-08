@@ -14,8 +14,8 @@ type Tab = (typeof TABS)[number][0];
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "Not given by the cloud");
 
 /** Docked beside a table or the map. `row` is the table row it was opened from, which carries the typed columns. */
-export default function Inspector({ id, now, row, columns, onOpen, onClose, onCheckPath, onCanvas }: {
-  id: string; now: Date; row?: Row; columns?: Column[]; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void;
+export default function Inspector({ id, now, row, columns, tileLooks, onOpen, onClose, onCheckPath, onCanvas }: {
+  id: string; now: Date; row?: Row; columns?: Column[]; tileLooks?: Row["looks"]; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void;
 }) {
   const [tab, setTab] = useState<Tab>("details");
   const root = useRef<HTMLElement>(null);
@@ -23,7 +23,7 @@ export default function Inspector({ id, now, row, columns, onOpen, onClose, onCh
   useEffect(() => { root.current?.focus(); }, []);
   const r = q.data?.resource;
   const own = r?.ownership ?? row?.ownership;
-  const looks = r?.looks ?? row?.looks ?? [];
+  const looks = r?.looks ?? row?.looks ?? tileLooks ?? [];
   const related = q.data?.related ?? [];
   // The parent is known from the ownership even when no related list came.
   const parent = own?.parent_id && !related.some(x => x.id === own.parent_id) ? own.parent_id : null;
