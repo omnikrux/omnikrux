@@ -223,6 +223,7 @@ async def scan(
             {"service": c.service, "region": c.region,
              "status": "done" if c.status == "read" else c.status, "count": c.count}
             for c in steps
+            if "/" not in c.service  # Azure's count per type, already in its subscription's read
         ],
     }  # fmt: skip
 

@@ -46,11 +46,25 @@ _AZURE_KUBECONFIG = re.compile(
     re.IGNORECASE,
 )
 _AKS_SCOPE = re.compile(rf"{_GUID}/\.default", re.IGNORECASE)
+_AZURE_SUBSCRIPTIONS = re.compile(r"/subscriptions")
+_AZURE_GRAPH = re.compile(r"/providers/Microsoft\.ResourceGraph/resources")
+_AZURE_PERMISSIONS = re.compile(
+    rf"/subscriptions/(?P<sub>{_GUID})/providers/Microsoft\.Authorization/permissions",
+    re.IGNORECASE,
+)
+_AZURE_STACKS = re.compile(
+    rf"/subscriptions/(?P<sub>{_GUID})/providers/Microsoft\.Resources/deploymentStacks",
+    re.IGNORECASE,
+)
 _READ_ONLY = (
     ("POST", _AZURE_TOKEN),
     ("GET", _AZURE_SUBSCRIPTION),
     ("GET", _AZURE_CLUSTERS),
     ("POST", _AZURE_KUBECONFIG),
+    ("GET", _AZURE_SUBSCRIPTIONS),
+    ("GET", _AZURE_PERMISSIONS),
+    ("GET", _AZURE_STACKS),
+    ("POST", _AZURE_GRAPH),  # a query: it reads
 )
 
 
@@ -78,6 +92,50 @@ class FakeAzure:
         self.refresh_tokens: dict[str, tuple[str, str]] = {}
         self.issued_tokens: dict[str, _IssuedToken] = {}
         self._servers: dict[str, str] = {}
+        self.resources: dict[str, list[dict]] = {}  # Resource Graph rows per subscription
+        self.resource_groups: dict[str, list[dict]] = {}
+        self.denied: set[str] = set()  # subscriptions whose Resource Graph read is refused
+        self.graph_page = 7
+        self.partial: set[str] = set()  # subscriptions with no role on all of it
+        self.stacks: dict[str, list[dict]] = {}
+
+    def login(self, token: str, tenant: str) -> None:
+        """A live ARM token, as if the hub had already signed in."""
+        self.issued_tokens[token] = _IssuedToken(tenant, ARM_SCOPE, time.monotonic() + 3600)
+
+    def add_resource(self, sub, type_, name, *, group="rg", parent="", **more) -> str:
+        namespace, *kinds = type_.split("/")
+        path = f"{kinds[0]}/{parent}/{kinds[1]}" if parent else kinds[0]
+        resource_id = (
+            f"/subscriptions/{sub}/resourceGroups/{group}/providers/{namespace}/{path}/{name}"
+        )
+        row = {
+            "id": resource_id,
+            "name": name,
+            "type": type_.lower(),
+            "location": "westeurope",
+            "resourceGroup": group,
+            "subscriptionId": sub,
+            "properties": {},
+        }
+        self.resources.setdefault(sub, []).append(row | more)
+        return resource_id
+
+    def graph_response(self, token: _IssuedToken, body: dict) -> web.Response:
+        subs = body.get("subscriptions") or []
+        mine = [s for s in subs if self.subscriptions.get(s, {}).get("tenant") == token.tenant]
+        if mine != subs or self.denied.intersection(subs):
+            return _arm_error(403, "AccessDenied", "Please provide the Reader role.")
+        containers = body.get("query", "").startswith("ResourceContainers")
+        table = self.resource_groups if containers else self.resources
+        rows = [row for sub in subs for row in table.get(sub, [])]
+        options = body.get("options") or {}
+        start = int(options.get("$skipToken", "0"))
+        end = start + min(self.graph_page, options.get("$top", 100))
+        page = {"data": rows[start:end]}
+        if end < len(rows):
+            page["$skipToken"] = str(end)
+        return web.json_response(page)
 
     def add_aks(
         self,
@@ -170,6 +228,16 @@ class FakeAzure:
         token = self._live_token(request.headers.get("Authorization"))
         if not token or token.scope != ARM_SCOPE:
             return _arm_error(401, "InvalidAuthenticationToken", "An ARM token is required.")
+        if route is _AZURE_SUBSCRIPTIONS:
+            return web.json_response(
+                {
+                    "value": [
+                        {"subscriptionId": sub, "displayName": s["name"], "state": "Enabled"}
+                        for sub, s in self.subscriptions.items()
+                        if s["tenant"] == token.tenant
+                    ]
+                }
+            )
         sub = match["sub"].lower()
         subscription = self.subscriptions.get(sub)
         if not subscription:
@@ -178,6 +246,11 @@ class FakeAzure:
             return _arm_error(
                 403, "AuthorizationFailed", "The ARM token is for a different tenant."
             )
+        if route is _AZURE_PERMISSIONS:
+            granted = [] if sub in self.partial else [{"actions": ["*/read"], "notActions": []}]
+            return web.json_response({"value": granted})
+        if route is _AZURE_STACKS:
+            return web.json_response({"value": self.stacks.get(sub, [])})
         if route is _AZURE_SUBSCRIPTION:
             return web.json_response({"subscriptionId": sub, "displayName": subscription["name"]})
         if route is _AZURE_CLUSTERS:
@@ -843,6 +916,11 @@ class FakeCloud:
                         body if isinstance(body, dict) else {},
                         self.token_lifetime["azure"],
                     )
+                if route is _AZURE_GRAPH:
+                    token = self.azure._live_token(request.headers.get("Authorization"))
+                    if not token or token.scope != ARM_SCOPE:
+                        return _arm_error(401, "InvalidAuthenticationToken", "Sign in.")
+                    return self.azure.graph_response(token, json.loads(body))
                 return self.azure.arm_response(route, match, request, self.url)
         return _arm_error(404, "ResourceNotFound", "This operation isn't served by the fake cloud.")
 

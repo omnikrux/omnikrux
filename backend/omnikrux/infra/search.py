@@ -1,5 +1,6 @@
 """Search over the local copy. Tokens are ANDed: `key=value` (a tag, value prefix),
-`type:`, `cloud:`, `region:`, `account:`, `state:`, `service:` and `env:` (`none`: no such tag),
+`type:`, `cloud:`, `region:`, `account:`, `state:`, `group:` (Azure resource group), `service:`
+and `env:` (`none`: no such tag),
 and plain words (name, id, IP, type, region, account, tags). Quote a value with spaces."""
 
 import shlex
@@ -62,6 +63,7 @@ _FIELDS = {
     "provider": _cloud,
     "region": lambda v: _starts(Resource.region, v),
     "account": _account,
+    "group": lambda v: _contains(Resource.native_id, f"/resourcegroups/{v}/"),
     "state": lambda v: _starts(Resource.state, v),
     "service": lambda v: Resource.service.is_(None) if v == "none" else Resource.service == v,
     "env": lambda v: Resource.environment.is_(None) if v == "none" else Resource.environment == v,
