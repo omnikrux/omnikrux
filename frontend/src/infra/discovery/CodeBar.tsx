@@ -15,7 +15,7 @@ export default function CodeBar({ code, now }: { code: CodeCounts; now: Date }) 
   return (
     <section className={`${base.island} ${styles.codeBar}`} aria-label="In code">
       <div className={styles.codeHead}>
-        <h2>In code <b>{num(code.in_code + code.exceptions)}</b> of {num(code.total)}</h2>
+        <h2>In code <b>{num(code.in_code + code.exceptions)}</b> of {num(code.total)} AWS resources</h2>
         <span className={base.hint}>{code.planned_at ? <>Last plan <time dateTime={code.planned_at} title={new Date(code.planned_at).toLocaleString()}>{ago(code.planned_at, now)}</time></> : "No plan has run yet"}</span>
         <a className={`${base.btn} ${base.push}`} href="#/infra/split">Split into states{code.not_yet > 0 && <span className={base.hint}>{num(code.not_yet)} can be coded</span>}</a>
       </div>
