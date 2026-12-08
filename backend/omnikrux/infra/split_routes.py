@@ -60,11 +60,11 @@ async def _fingerprint(session, ids: set[str]) -> str:
     """Changes only when what can be in a state changes, so the 15 minute sync of an
     unchanged account does not put the proposal out of date."""
     rows = await session.execute(
-        select(Resource.id, Resource.ownership)
+        select(Resource.id)
         .where(Resource.account_id.in_(ids), Resource.ownership.in_(IN_PLAY))
         .order_by(Resource.id)
     )
-    return hashlib.sha256(repr(rows.all()).encode()).hexdigest()
+    return hashlib.sha256(repr(rows.scalars().all()).encode()).hexdigest()
 
 
 def _slug(text: str) -> str:
@@ -88,9 +88,9 @@ def environment_name(state: SplitState) -> tuple[str, str]:
 # ---------------------------------------------------------------- the proposal
 
 
-async def _states_of_account(session, state, account: dict, taken: set) -> None:
-    """Proposes one account's states and writes them. Accepted states and what the user left
-    out stay as they are."""
+async def _states_of_account(session, state, account: dict, taken: set) -> tuple:
+    """Proposes one account's states: (kept state ids, new states, new members). Only reads.
+    Accepted states and what the user left out stay as they are."""
     # shortcut: renames and moves in states not yet accepted are made again from the signals,
     # keep them across proposals if people lose review work to this
     rows = list(await session.scalars(
@@ -135,7 +135,7 @@ async def _states_of_account(session, state, account: dict, taken: set) -> None:
 
     placed = await asyncio.to_thread(decide)  # off the loop: thousands of documents
 
-    known = {m.resource_id for m in members}
+    known = {m.resource_id for m in members if m.state_id in kept}  # the rows that stay
     homes: dict[tuple, list[str]] = defaultdict(list)
     for rid, p in placed.items():
         homes[p.home].append(rid)
@@ -196,21 +196,23 @@ async def _states_of_account(session, state, account: dict, taken: set) -> None:
                 "status": "in_code" if rid in owned else "not_yet",
             })  # fmt: skip
 
-    open_ids = [s.id for s in existing if s.environment_id is None]
+    return list(kept), new_states, new_members
+
+
+async def _write(session, account_id: str, kept: list, new_states: list, new_members: list) -> None:
     await session.execute(
         delete(SplitMember).where(
-            SplitMember.account_id == account["id"],
-            SplitMember.state_id.in_([*open_ids, "no_clear_home"]),
+            SplitMember.account_id == account_id,
+            SplitMember.state_id.not_in([*kept, "left_out"]),
         )
     )
-    await session.execute(delete(SplitState).where(SplitState.id.in_(open_ids)))
+    await session.execute(
+        delete(SplitState).where(
+            SplitState.account_id == account_id, SplitState.environment_id.is_(None)
+        )
+    )
     session.add_all(new_states)
     if new_members:
-        await session.execute(
-            delete(SplitMember).where(
-                SplitMember.resource_id.in_([m["resource_id"] for m in new_members])
-            )
-        )
         await session.execute(insert(SplitMember), new_members)
 
 
@@ -241,10 +243,16 @@ async def run(state, v: View) -> None:
                 select(SplitState).where(SplitState.environment_id.is_not(None))
             ):
                 taken.add(s.name)
+            decided = []
             for number, account in enumerate(accounts):
                 job.progress = {"step": f"Splitting {account['name']}",
                                 "done": number, "total": len(accounts)}  # fmt: skip
-                await _states_of_account(session, state, account, taken)
+                found = await _states_of_account(session, state, account, taken)
+                decided.append((account["id"], found))
+            # written only now, so the database's one write lock is held briefly
+            await session.commit()
+            for account_id, found in decided:
+                await _write(session, account_id, *found)
             row = await session.get(Split, 1)
             row.status, row.error = "ready", None
             row.made_at, row.scan_read_at = state.clock(), min(read, default=None)
@@ -275,7 +283,8 @@ async def _summary(request: Request, session) -> dict:
     if status == "running" and not job.running:  # OmniKrux restarted in the middle
         status = "failed"
         error = {"code": "interrupted", "message": "The split was interrupted. Propose again."}
-    if status == "ready" and row.fingerprint != await _fingerprint(session, ids):
+    stale = row and row.fingerprint and row.fingerprint != await _fingerprint(session, ids)
+    if status != "running" and stale:
         status = "out_of_date"
     members = (
         await session.execute(
@@ -427,7 +436,7 @@ async def _editing(request: Request, session):
             raise fail(409, "split_running", "The split is being proposed. Wait for it to finish.")
         ids = aws_ids(await view(request, session))
         row = await session.get(Split, 1)
-        if row and row.status == "ready" and row.fingerprint != await _fingerprint(session, ids):
+        if row and row.fingerprint and row.fingerprint != await _fingerprint(session, ids):
             raise fail(409, "out_of_date", "A newer scan found changes. Propose again.")
         yield ids
 
@@ -620,11 +629,11 @@ async def accept(body: Accept, request: Request, session: Session) -> dict:
                     protected=protected, account_ids=[s.account_id], definitions=[],
                     created_at=request.app.state.clock(),
                 )  # fmt: skip
-                tagged = "" if name == "default" else name
-                group = await session.get(Group, (service, tagged))
+                tags = (s.service, s.environment or "")  # the group's key, whatever the name
+                group = await session.get(Group, tags) if s.service else None
                 if group is not None and group.status == "suggested":
                     group.status = "adopted"  # Build stops suggesting what is now a state
-                    environment.adopted_from = {"service": service, "environment": tagged}
+                    environment.adopted_from = {"service": tags[0], "environment": tags[1]}
                 session.add(environment)
                 s.environment_id = environment.id
             await session.commit()

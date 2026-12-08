@@ -3,6 +3,7 @@
 import asyncio
 
 from omnikrux.infra import split
+from omnikrux.infra.models import Resource
 from omnikrux.infra.providers.base import Found
 
 ACCOUNT = "arn:aws:ec2:eu-west-1:111122223333"
@@ -211,3 +212,31 @@ async def test_removing_the_environment_opens_the_state_and_a_gone_account_takes
     infra.hub.accounts = []
     got = await get(infra)
     assert got["status"] == "none" and got["states"] == []
+
+
+async def test_proposing_again_keeps_what_an_environment_took_meanwhile(infra):
+    await scanned(infra)
+    shop = (await proposed(infra))["shop-prod"]
+    taken = (await members(infra, shop["id"]))[0]["resource_id"]
+    added = await infra.client.post(
+        "/api/infra/environments", json={"service": "x", "name": "y", "account_id": "aws1"}
+    )
+    assert added.status_code == 201, added.text
+    async with infra.app.state.sessionmaker() as session:  # as a sync after Build adopts it
+        (await session.get(Resource, taken)).environment_id = added.json()["id"]
+        await session.commit()
+    again = await proposed(infra)
+    assert again["x-y"]["count"] == 1 and again["x-y"]["accepted"]
+    assert [m["resource_id"] for m in await members(infra, again["x-y"]["id"])] == [taken]
+
+
+async def test_a_failed_proposal_over_changed_resources_is_out_of_date(infra, monkeypatch):
+    await scanned(infra)
+    shop = (await proposed(infra))["shop-prod"]
+    await scanned(infra, [*estate(), aws("volume", "vol-0ffffffffffffffff")])
+    monkeypatch.setattr(split, "propose", lambda *a: 1 / 0)
+    await post(infra, "/split", status=202)
+    await asyncio.wait_for(infra.app.state.splitter.task, 20)
+    assert (await get(infra))["status"] == "out_of_date"
+    refused = await post(infra, "/split/accept", {"state_ids": [shop["id"]]}, status=409)
+    assert refused["detail"]["code"] == "out_of_date"
