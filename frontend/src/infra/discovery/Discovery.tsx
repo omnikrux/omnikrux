@@ -6,15 +6,16 @@ import InventoryView from "./InventoryView";
 import MapView from "./MapView";
 import { plural } from "./parts";
 import ScanView from "./ScanView";
+import SplitView from "./SplitView";
 import base from "../Infra.module.css";
 
-export type View = { name: "inventory"; type: string | null } | { name: "map" | "coverage" | "scan" };
+export type View = { name: "inventory"; type: string | null } | { name: "map" | "coverage" | "scan" | "split" };
 
-/** `#/infra/inventory`, `#/infra/inventory/<type>`, `#/infra/map`, `#/infra/coverage`, `#/infra/scan`. */
+/** `#/infra/inventory`, `#/infra/inventory/<type>`, `#/infra/map`, `#/infra/coverage`, `#/infra/scan`, `#/infra/split`. */
 export function viewOf(hash: string): View | null {
-  const m = /^#\/infra\/(inventory|map|coverage|scan)(?:\/([^?]*))?$/.exec(hash);
+  const m = /^#\/infra\/(inventory|map|coverage|scan|split)(?:\/([^?]*))?$/.exec(hash);
   if (!m) return null;
-  if (m[1] !== "inventory") return { name: m[1] as "map" | "coverage" | "scan" };
+  if (m[1] !== "inventory") return { name: m[1] as "map" | "coverage" | "scan" | "split" };
   try { return { name: "inventory", type: m[2] ? decodeURIComponent(m[2]) : null }; } catch { return { name: "inventory", type: null }; }
 }
 
@@ -45,6 +46,7 @@ export default function Discovery({ view, now, accounts, onCheckPath, onCanvas }
       {view.name === "inventory" && <InventoryView type={view.type} {...inspect} />}
       {view.name === "map" && <MapView {...inspect} />}
       {view.name === "coverage" && <CoverageView now={now} />}
+      {view.name === "split" && <SplitView {...inspect} />}
       {view.name === "scan" && <ScanView accounts={accounts} now={now} />}
     </>
   );

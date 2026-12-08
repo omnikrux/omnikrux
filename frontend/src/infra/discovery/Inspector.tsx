@@ -17,8 +17,8 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "No
 const ABOVE = ["name", "native_id", "region", "account", "tags", "created", "state"];
 
 /** Docked beside a table or the map. `row` is the table row it was opened from, if any. */
-export default function Inspector({ id, now, row, tileLooks, onOpen, onClose, onCheckPath, onCanvas }: {
-  id: string; now: Date; row?: Row; tileLooks?: Row["looks"]; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void;
+export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onClose, onCheckPath, onCanvas }: {
+  id: string; now: Date; row?: Row; tileLooks?: Row["looks"]; extra?: ReactNode; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void;
 }) {
   const [tab, setTab] = useState<Tab>("details");
   const root = useRef<HTMLElement>(null);
@@ -56,6 +56,7 @@ export default function Inspector({ id, now, row, tileLooks, onOpen, onClose, on
             </div>
           </>
         )}
+        {extra}
       </div>
       <TabRow tabs={TABS} tab={tab} onTab={setTab} />
       <div className={styles.inspBody} role="tabpanel" id={`infra-tp-${tab}`} aria-labelledby={`infra-tab-${tab}`}>
