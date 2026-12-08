@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { ago, useOverview } from "../api";
-import { toWrite, useRun, useStartCode } from "./codify";
+import { useRun, useStartCode, useWritable } from "./codify";
 import Inspector from "./Inspector";
 import type { ViewProps } from "./InventoryView";
 import { Coded, Failed, num, plural, regionLabel, Skeleton } from "./parts";
@@ -183,7 +183,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
   const several = new Set(states.map(s => s.account_id)).size > 1;
   const write = useStartCode();
   const running = useRun().data?.status === "running";
-  const writable = toWrite(states);
+  const writable = useWritable(states);
   const openState = (id: string) => { opener.current = document.activeElement as HTMLElement | null; job.reset(); view.onClose(); setPanel(id); };
   const closeState = () => { job.reset(); setPanel(null); opener.current?.focus(); };
   const home = states.find(s => s.id === from.state);

@@ -63,6 +63,7 @@ td .whys { margin: 0; }
 .steps i[data-done] { background: var(--okx-success); box-shadow: none; }
 .steps i[data-now] { background: var(--okx-accent); box-shadow: none; animation: pulse 1.4s ease-in-out infinite; }
 .steps[data-step="needs_you"] i { background: var(--okx-warning); box-shadow: none; }
+.steps[data-step="failed"] i { background: var(--okx-danger); box-shadow: none; }
 @keyframes pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .steps i[data-now] { animation: none; } }
 .questions { display: flex; flex-direction: column; gap: 8px; }

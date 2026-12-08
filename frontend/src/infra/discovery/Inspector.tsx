@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { failure } from "../../api/http";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import { ago, providerOf, type Resource } from "../api";
 import { AccessTab, ChangesTab, TabRow } from "../DebugTabs";
 import { useColumns, useInspected, type Row } from "./api";
+import { useAdopt, useWritable } from "./codify";
 import { Coded, Failed, Looks, Own, regionLabel, Skeleton } from "./parts";
 import Properties from "./Properties";
+import { useSplit } from "./split";
 import { cellText, valueOf } from "./cells";
 import base from "../Infra.module.css";
 import styles from "./Discovery.module.css";
@@ -15,6 +18,24 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "No
 
 // Columns the header, the Tags tab or the lines below already show.
 const ABOVE = ["name", "native_id", "region", "account", "tags", "created", "state"];
+
+/** One resource into an accepted state of its account; that state's code is then written again. */
+function Adopt({ id, account }: { id: string; account: string }) {
+  const states = useWritable(useSplit().data?.states ?? []).filter(s => s.account_id === account);
+  const [state, setState] = useState("");
+  const job = useAdopt(id);
+  if (!states.length) return null;
+  return (
+    <div className={styles.badges}>
+      <select className={styles.select} aria-label="State to adopt it into" value={state} onChange={e => setState(e.target.value)}>
+        <option value="">Adopt into a state…</option>
+        {states.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+      </select>
+      <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={!state || job.isPending} onClick={() => job.mutate(state)}>Adopt</button>
+      {job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)}</span></p>}
+    </div>
+  );
+}
 
 /** Docked beside a table or the map. `row` is the table row it was opened from, if any. */
 export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onClose, onCheckPath, onCanvas }: {
@@ -58,6 +79,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             </div>
           </>
         )}
+        {r?.status === "not_yet" && own?.status === "codable" && <Adopt id={r.id} account={r.account_id} />}
         {r?.exception_reason && <p className={base.alert}><span><b>Exception.</b> {r.exception_reason}</span></p>}
         {extra}
       </div>
