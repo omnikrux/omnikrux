@@ -46,10 +46,13 @@ export function NoticeBell() {
       {failed ? <span className={s.badge} aria-hidden="true">!</span> : unread > 0 && <span className={s.badge} aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
     </button>
     {open && <div className={s.panel} ref={panel} style={place} tabIndex={-1} role="dialog" aria-label="Notices">
-      <h2>Notices {!failed && notices.length > 0 && <span className={s.bulk}>
+      <div className={s.head}>
+        <h2>Notices</h2>
+        {!failed && notices.length > 0 && <span className={s.bulk}>
         <button type="button" className={s.btn} disabled={unread === notices.length} onClick={() => { panel.current?.focus(); void clearRead(); }}>Clear read</button>
         {unread > 0 && <button type="button" className={s.btn} onClick={() => { panel.current?.focus(); void markAllRead(); }}>Mark all read</button>}
-      </span>}</h2>
+      </span>}
+      </div>
       {problem && <p className={s.err} role="alert">{problem}</p>}
       {failed && <p className={s.err} role="alert">Could not load notices. {loadedAt ? `Last loaded at ${hhmm(loadedAt)}.` : "Nothing has loaded yet."}</p>}
       {!failed && notices.length === 0 && <div className={s.empty}><b>No notices.</b><span className={s.sm}>New alerts, invites and reminders show up here.</span></div>}

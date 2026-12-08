@@ -80,6 +80,15 @@
   gap: 4px;
 }
 
+.push {
+  margin-left: auto;
+}
+
+/* After .push the tools sit right beside it; this also beats the narrow-screen auto margin. */
+.push ~ .tools {
+  margin-left: 0;
+}
+
 /* The pill search: it opens the palette. The colon is the prompt you would type, the keycap the other way in. */
 .cmd {
   flex: 0 1 340px;

@@ -48,6 +48,7 @@ it("a new notice after a poll shows on top, and Mark all read clears the badge",
   await screen.findByRole("button", { name: "Notices, 2 unread" });
   await open();
   expect(screen.getAllByRole("listitem")[0].textContent).toContain("Task 2");
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Notices");
   await userEvent.click(screen.getByRole("button", { name: "Mark all read" }));
   await screen.findByRole("button", { name: "Notices" });
   expect(f.mock.calls.some(([u]) => String(u).endsWith("/notices/read-all"))).toBe(true);

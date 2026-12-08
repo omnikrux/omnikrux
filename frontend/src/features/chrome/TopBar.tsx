@@ -57,6 +57,8 @@ export function TopBar({
   prompt?: string;
   keys?: string;
 }) {
+  // The pill pushes the right group over; without it the group's first item must do it.
+  const noBox = !onPalette && !hint;
   return (
     <header className={s.top} data-page-keys>
       <div className={s.title}>{appName ?? "OmniKrux"}</div>
@@ -104,11 +106,11 @@ export function TopBar({
         </div>
       ) : null}
       {onHelp && (
-        <button type="button" className="okx-btn okx-btn--ghost okx-btn--icon" aria-label="Keyboard keys" title="Keyboard keys" onClick={onHelp}>
+        <button type="button" className={`okx-btn okx-btn--ghost okx-btn--icon${noBox ? ` ${s.push}` : ""}`} aria-label="Keyboard keys" title="Keyboard keys" onClick={onHelp}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
         </button>
       )}
-      <div className={s.tools}>
+      <div className={noBox && !onHelp ? `${s.tools} ${s.push}` : s.tools}>
         {forwards}
         {onAudit && (
           <button type="button" className="okx-btn okx-btn--ghost okx-btn--sm" aria-pressed={auditOpen} onClick={onAudit}>
