@@ -75,7 +75,7 @@ function Home({ inv, filter }: { inv: Inventory; filter: string }) {
 }
 
 function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, onSelect }: {
-  type: string; account: string; region: string; q: string; scanning: boolean; now: Date; openId: string | null; onOpen(id: string): void; onSelect(row: Row | null, columns: { key: string; label: string }[]): void;
+  type: string; account: string; region: string; q: string; scanning: boolean; now: Date; openId: string | null; onOpen(id: string): void; onSelect(row: Row | null): void;
 }) {
   const data = useTypeRows(type, account, region, q, scanning);
   const pages = data.data?.pages;
@@ -83,7 +83,7 @@ function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, on
   const rows = useMemo(() => pages?.flatMap(p => p.rows) ?? [], [pages]);
   const columns = (first?.columns ?? []).filter(c => c.key !== "name");
   const openRow = rows.find(r => r.id === openId) ?? null;
-  useEffect(() => { onSelect(openRow, columns); }, [openRow, first]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onSelect(openRow); }, [openRow, onSelect]);
 
   // Arrows move between rows; Enter on the focused name opens it.
   const onKey = (e: KeyboardEvent<HTMLTableSectionElement>) => {
@@ -137,7 +137,7 @@ export default function InventoryView({ type, ...p }: ViewProps & { type: string
   const [region, setRegion] = useState("");
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
-  const [selected, setSelected] = useState<{ row: Row | null; columns: { key: string; label: string }[] }>({ row: null, columns: [] });
+  const [selected, setSelected] = useState<Row | null>(null);
   useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 200); return () => clearTimeout(t); }, [text]);
   useEffect(() => { setText(""); setQ(""); }, [type]);
   const inventory = useInventory(account, region);
@@ -171,9 +171,9 @@ export default function InventoryView({ type, ...p }: ViewProps & { type: string
       {inv && inv.totals.resources > 0 && (
         <div className={styles.work} data-inspect={p.openId ? true : undefined}>
           <TypeList inv={inv} type={type} filter={type ? "" : text} />
-          {type ? <TypeTable key={type} type={type} account={account} region={region} q={q} scanning={inv.scanning} now={p.now} openId={p.openId} onOpen={p.onOpen} onSelect={(row, columns) => setSelected({ row, columns })} />
+          {type ? <TypeTable key={type} type={type} account={account} region={region} q={q} scanning={inv.scanning} now={p.now} openId={p.openId} onOpen={p.onOpen} onSelect={setSelected} />
             : <Home inv={inv} filter={text} />}
-          {p.openId && <Inspector key={p.openId} id={p.openId} now={p.now} row={selected.row?.id === p.openId ? selected.row : undefined} columns={selected.columns} onOpen={p.onOpen} onClose={p.onClose} onCheckPath={p.onCheckPath} onCanvas={p.onCanvas} />}
+          {p.openId && <Inspector key={p.openId} id={p.openId} now={p.now} row={selected?.id === p.openId ? selected : undefined} onOpen={p.onOpen} onClose={p.onClose} onCheckPath={p.onCheckPath} onCanvas={p.onCanvas} />}
         </div>
       )}
     </>

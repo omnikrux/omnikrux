@@ -34,16 +34,17 @@ const scan = { running: true, started_at: iso(2), finished_at: null, steps: [{ s
 
 let accounts: object[];
 let inv: object;
+let resourceFor = "r1";
 const asked: string[] = [];
 beforeEach(() => {
-  accounts = [account()]; inv = inventory; asked.length = 0; sessionStorage.clear();
+  accounts = [account()]; inv = inventory; resourceFor = "r1"; asked.length = 0; sessionStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     asked.push(url);
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
     const path = url.split("?")[0].replace("/api/infra/", "");
     const all: Record<string, unknown> = {
       overview: { accounts, has_logins: true, totals: { resources: 3, services: 0, environments: 0, by_provider: {} }, grid: { environments: [], protected: [], services: [] }, not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [] },
-      inventory: inv, "inventory/ec2%3Ainstance": table, "resources/r1": resource, coverage, scan, map,
+      [`resources/${resourceFor}`]: resource, inventory: inv, "inventory/ec2%3Ainstance": table, "inventory/sqs%3Aqueue": { ...table, columns: [{ key: "retention", label: "Retention" }], rows: [] }, coverage, scan, map,
     };
     return path in all ? answer(all[path]) : answer({ code: "not_found", message: "Not found." }, 404);
   }));
@@ -71,7 +72,7 @@ describe("Cloud discovery", () => {
     show("#/infra/inventory/ec2%3Ainstance");
     fireEvent.click(await screen.findByRole("button", { name: "web-1" }));
     const panel = await screen.findByRole("complementary", { name: "Resource web-1" });
-    expect(within(panel).getByText("t3.small")).toBeTruthy();
+    expect(await within(panel).findByText("t3.small")).toBeTruthy();
     expect(within(panel).getByText("python3.12")).toBeTruthy();
     expect(within(panel).getByRole("button", { name: "Copy all properties" })).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Variables" }));
@@ -90,6 +91,23 @@ describe("Cloud discovery", () => {
     expect(valueOf("iam:role", "region", null)).toBe("global");
     expect(valueOf("s3:bucket", "region", null)).toBeNull();
     expect(valueOf("ec2:instance", "age", 1)).toBe("1 day");
+  });
+
+  it("warns that a failed or refused read leaves the lists incomplete", async () => {
+    show("#/infra/inventory");
+    expect(await screen.findByText(/1 read failed or was refused/)).toBeTruthy();
+  });
+
+  it("shows typed fields for a resource opened without its table", async () => {
+    const was = resource.resource.cells;
+    resource.resource.cells = { ...was, size: "m5.large" };
+    show("#/infra/map");
+    const land = await screen.findByRole("region", { name: "orders prod, protected" });
+    fireEvent.click(within(land).getByRole("button", { name: /sqs:queue/ }));
+    resourceFor = "t0";
+    fireEvent.click(within(land).getByRole("button", { name: "queue-0, sqs:queue" }));
+    expect(await screen.findByText("m5.large")).toBeTruthy();
+    resource.resource.cells = was;
   });
 
   it("shows the exact missing action and the next scan in coverage", async () => {

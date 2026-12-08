@@ -22,7 +22,7 @@ export interface Column { key: string; label: string }
 export interface TypeRows { type: string; label: string; category: string; read_at: string | null; columns: Column[]; rows: Row[]; total: number; next: string | null }
 
 export type ScannedResource = ResourceOut["resource"] & {
-  ownership?: Ownership; looks?: Look[]; related?: { id: string; name: string; type: string; relation: "parent" | "child" }[];
+  ownership?: Ownership; looks?: Look[]; cells?: Record<string, CellValue>; related?: { id: string; name: string; type: string; relation: "parent" | "child" }[];
 };
 export interface Inspected {
   resource: ScannedResource; properties?: unknown; properties_read_at?: string | null;
@@ -58,6 +58,11 @@ export const useTypeRows = (type: string, account: string, region: string, q: st
   queryFn: ({ pageParam }) => getJson<TypeRows>(`${BASE}/inventory/${encodeURIComponent(type)}${query({ account, region, q, cursor: pageParam, limit: PAGE })}`),
   getNextPageParam: p => p.next ?? undefined,
   refetchInterval: scanning ? 5_000 : 60_000,
+});
+/** A type's column names, for an Inspector opened without its table. */
+export const useColumns = (type: string | undefined) => useQuery({
+  queryKey: ["infra", "columns", type], enabled: !!type, staleTime: Infinity,
+  queryFn: () => getJson<TypeRows>(`${BASE}/inventory/${encodeURIComponent(type!)}?limit=1`),
 });
 export const useInspected = (id: string) => useQuery({ queryKey: ["infra", "resource", id], queryFn: () => getJson<Inspected>(`${BASE}/resources/${encodeURIComponent(id)}`), refetchInterval: 60_000 });
 export const useCoverage = (account: string) => useQuery({ queryKey: ["infra", "coverage", account], queryFn: () => getJson<Coverage>(`${BASE}/coverage${query({ account })}`), refetchInterval: 60_000 });

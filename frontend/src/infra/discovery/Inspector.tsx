@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import { ago, providerOf, type Resource } from "../api";
 import { AccessTab, ChangesTab, TabRow } from "../DebugTabs";
-import { useInspected, type Column, type Row } from "./api";
+import { useColumns, useInspected, type Row } from "./api";
 import { Failed, Looks, Own, regionLabel, Skeleton } from "./parts";
 import Properties from "./Properties";
 import { cellText, valueOf } from "./cells";
@@ -16,15 +16,18 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "No
 // Columns the header, the Tags tab or the lines below already show.
 const ABOVE = ["name", "native_id", "region", "account", "tags", "created", "state"];
 
-/** Docked beside a table or the map. `row` is the table row it was opened from, which carries the typed columns. */
-export default function Inspector({ id, now, row, columns, tileLooks, onOpen, onClose, onCheckPath, onCanvas }: {
-  id: string; now: Date; row?: Row; columns?: Column[]; tileLooks?: Row["looks"]; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void;
+/** Docked beside a table or the map. `row` is the table row it was opened from, if any. */
+export default function Inspector({ id, now, row, tileLooks, onOpen, onClose, onCheckPath, onCanvas }: {
+  id: string; now: Date; row?: Row; tileLooks?: Row["looks"]; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void;
 }) {
   const [tab, setTab] = useState<Tab>("details");
   const root = useRef<HTMLElement>(null);
   const q = useInspected(id);
   useEffect(() => { root.current?.focus(); }, []);
   const r = q.data?.resource;
+  const columns = useColumns(r?.type).data?.columns ?? [];
+  // The row's values add what the server works out when asked, such as an age.
+  const cells = { ...r?.cells, ...row?.cells };
   const own = r?.ownership ?? row?.ownership;
   const looks = r?.looks ?? row?.looks ?? tileLooks ?? [];
   const related = r?.related ?? [];
@@ -61,7 +64,7 @@ export default function Inspector({ id, now, row, columns, tileLooks, onOpen, on
         {r && tab === "details" && (
           <>
             <dl className={base.dl}>
-              {row && columns?.filter(c => !ABOVE.includes(c.key) && cellText(row.cells[c.key]) !== "").map(c => <div key={c.key}><dt>{c.label}</dt><dd>{cellText(valueOf(r.type, c.key, row.cells[c.key]))}</dd></div>)}
+              {columns.filter(c => !ABOVE.includes(c.key) && cellText(cells[c.key]) !== "").map(c => <div key={c.key}><dt>{c.label}</dt><dd>{cellText(valueOf(r.type, c.key, cells[c.key]))}</dd></div>)}
               <div><dt>Cloud</dt><dd>{providerOf(r.provider).label}</dd></div>
               <div><dt>Service</dt><dd>{r.service ?? "Not in a service"}</dd></div>
               <div><dt>Environment</dt><dd>{r.environment ?? "None"}</dd></div>

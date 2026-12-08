@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMap, type Territory, type Tile } from "./api";
+import { useInventory, useMap, type Territory, type Tile } from "./api";
 import type { ViewProps } from "./InventoryView";
 import Inspector from "./Inspector";
 import { Failed, num, plural, ReadAt, regionLabel, Skeleton } from "./parts";
@@ -23,7 +23,7 @@ function Tiles({ tiles, openId, onOpen }: { tiles: Tile[]; openId: string | null
   );
 }
 
-function Folded({ tiles, openId, onOpen }: { tiles: Tile[]; openId: string | null; onOpen(id: string): void }) {
+function Folded({ tiles, labels, openId, onOpen }: { labels: Map<string, string>; tiles: Tile[]; openId: string | null; onOpen(id: string): void }) {
   const [open, setOpen] = useState<string[]>([]);
   if (tiles.length <= FOLD) return <Tiles tiles={tiles} openId={openId} onOpen={onOpen} />;
   const types = new Map<string, Tile[]>();
@@ -39,7 +39,7 @@ function Folded({ tiles, openId, onOpen }: { tiles: Tile[]; openId: string | nul
         return (
           <div key={type}>
             <button type="button" className={styles.foldType} data-tone={tone(mine)} aria-expanded={shown} onClick={() => setOpen(o => (shown ? o.filter(x => x !== type) : [...o, type]))}>
-              {type} <b>{num(mine.length)}</b>
+              {labels.get(type) ?? type} <b>{num(mine.length)}</b>
             </button>
             {shown && <Tiles tiles={mine} openId={openId} onOpen={onOpen} />}
           </div>
@@ -49,12 +49,12 @@ function Folded({ tiles, openId, onOpen }: { tiles: Tile[]; openId: string | nul
   );
 }
 
-function Land({ t, openId, onOpen }: { t: Territory; openId: string | null; onOpen(id: string): void }) {
+function Land({ t, labels, openId, onOpen }: { labels: Map<string, string>; t: Territory; openId: string | null; onOpen(id: string): void }) {
   const name = `${t.service}${t.env && t.env !== "none" ? ` ${t.env}` : ""}`;
   return (
     <section className={styles.terr} data-protected={t.protected || undefined} aria-label={`${name}${t.protected ? ", protected" : ""}`}>
       <h3><b>{name}</b> <span>{num(t.tiles.length)}{t.protected ? ", protected" : ""}</span></h3>
-      <Folded tiles={t.tiles} openId={openId} onOpen={onOpen} />
+      <Folded labels={labels} tiles={t.tiles} openId={openId} onOpen={onOpen} />
     </section>
   );
 }
@@ -64,6 +64,8 @@ const FOG = [["cloud_made", "Made by the cloud"], ["elsewhere", "Owned elsewhere
 export default function MapView(p: ViewProps) {
   const [account, setAccount] = useState("");
   const q = useMap(account);
+  const inventory = useInventory(account, "").data;
+  const labels = new Map(inventory?.categories.flatMap(c => c.types.map(t => [t.type, t.label] as const)));
   const m = q.data;
   const regions = m ? [...new Set([...m.regions, ...m.territories.map(t => t.region)])] : [];
   const empty = m && m.territories.length === 0 && FOG.every(([k]) => m.fog[k].length === 0);
@@ -78,7 +80,7 @@ export default function MapView(p: ViewProps) {
         <p className={styles.legend}>
           <span><i className={styles.mtile} />Can be coded</span><span><i className={styles.mtile} data-own="cloud_made" />Made by the cloud</span>
           <span><i className={styles.mtile} data-own="elsewhere" />Owned elsewhere</span><span><i className={styles.mtile} data-own="omnikrux" />In OmniKrux</span>
-          <span><i className={styles.mtile} data-tone="bad" />Needs a look</span><span><i className={styles.mtile} data-off="true" />Stopped</span>
+          <span><i className={styles.mtile} data-tone="bad" />Needs a look</span><span><i className={styles.mtile} data-tone="warn" />Worth a look</span><span><i className={styles.mtile} data-off="true" />Stopped</span>
         </p>
       </div>
       {q.isPending && <Skeleton what="the map" lines={10} />}
@@ -94,7 +96,7 @@ export default function MapView(p: ViewProps) {
                 return (
                   <section key={region ?? "global"} className={`${base.island} ${styles.col}`} aria-label={`Region ${regionLabel(region)}`}>
                     <h2>{regionLabel(region)} <span>{plural(mine.reduce((n, t) => n + t.tiles.length, 0), "resource")}</span></h2>
-                    {mine.map(t => <Land key={`${t.service} ${t.env}`} t={t} openId={p.openId} onOpen={p.onOpen} />)}
+                    {mine.map(t => <Land key={`${t.service} ${t.env}`} labels={labels} t={t} openId={p.openId} onOpen={p.onOpen} />)}
                   </section>
                 );
               })}
@@ -103,7 +105,7 @@ export default function MapView(p: ViewProps) {
               {FOG.filter(([k]) => m.fog[k].length > 0).map(([k, title]) => (
                 <section key={k} className={styles.fog} aria-label={title}>
                   <h3><b>{title}</b> <span>{num(m.fog[k].length)}</span></h3>
-                  <Folded tiles={m.fog[k]} openId={p.openId} onOpen={p.onOpen} />
+                  <Folded labels={labels} tiles={m.fog[k]} openId={p.openId} onOpen={p.onOpen} />
                 </section>
               ))}
             </div>

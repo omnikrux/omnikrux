@@ -68,6 +68,7 @@
 .inspTitle h2 { flex: 1; min-width: 0; margin: 0; font-family: var(--okx-font-brand); font-size: 16px; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .ids { display: flex; gap: 8px; align-items: center; color: var(--okx-text-muted); overflow-wrap: anywhere; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.insp [role="tablist"] { flex-wrap: wrap; overflow: visible; }
 .inspBody { flex: 1; min-height: 0; overflow: auto; padding: 12px 18px 20px; }
 .rel { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--okx-border); }
 .rel > span { width: 52px; color: var(--okx-text-faint); }
@@ -77,11 +78,11 @@
 .doc { margin-top: 8px; font: 12px/1.5 var(--okx-font-code); }
 .props { list-style: none; margin: 0; padding: 0; }
 .branch > .props { margin-left: 8px; padding-left: 10px; border-left: 2px solid var(--okx-border-strong); }
-.prop { display: grid; grid-template-columns: minmax(100px, 38%) minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 3px 0; border-bottom: 1px solid var(--okx-border); }
+.prop { display: grid; grid-template-columns: minmax(0, 45%) minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 3px 0; border-bottom: 1px solid var(--okx-border); }
 .key { color: var(--okx-text-muted); overflow-wrap: anywhere; }
 .val { overflow-wrap: anywhere; white-space: pre-wrap; }
-.fold { background: none; border: 0; padding: 0; font: inherit; color: var(--okx-text); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
-.fold::before { content: "+"; display: inline-block; width: 1.2em; color: var(--okx-text-faint); }
+.fold { background: none; border: 0; padding: 0; font: inherit; color: var(--okx-text); cursor: pointer; text-align: left; overflow-wrap: anywhere; display: flex; }
+.fold::before { content: "+"; flex: none; width: 1.2em; color: var(--okx-text-faint); }
 .fold[aria-expanded="true"]::before { content: "−"; }
 .copy { font: 11px var(--okx-font-ui); background: none; border: 1px solid var(--okx-border-strong); border-radius: 6px; padding: 0 6px; color: var(--okx-text-muted); cursor: pointer; white-space: nowrap; }
 .copy:hover { color: var(--okx-text); }
