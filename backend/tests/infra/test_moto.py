@@ -49,6 +49,7 @@ async def cloud(tmp_path, fake_aws):
         }
         it.offset = timedelta()
         it.app.state.clock = lambda: datetime.now(UTC) + it.offset
+        it.app.state.sleep = lambda s: asyncio.sleep(min(s, 0.1))  # no ten minute delete wait
         yield it
 
 
@@ -94,7 +95,6 @@ async def plan_and_apply(cloud, environment_id: str, definitions: list[dict]) ->
     plan = await ran(cloud, made.json()["id"], "ready")
     started = await cloud.client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
     assert started.status_code == 200, started.text
-    cloud.offset += timedelta(hours=1)  # past the wait before a delete
     return await ran(cloud, plan["id"], "applied")
 
 
@@ -127,12 +127,14 @@ async def test_plan_apply_delete_and_the_final_snapshot_cleanup(cloud):
 
     await plan_and_apply(cloud, environment, [network, database, disk])
     assert {"rds:db", "ec2:volume", "ec2:vpc"} <= await synced_types(cloud)
+    ours = [{"Name": "tag:Name", "Values": ["shop-try-data"]}]
+    volume = aws(cloud, "ec2", "describe_volumes", Filters=ours)["Volumes"][0]["VolumeId"]
     await plan_and_apply(cloud, environment, [network])
 
     kept = (await read(cloud, f"/environments/{environment}"))["snapshots"]
     assert len(kept) == 2, kept
     assert aws(cloud, "rds", "describe_db_snapshots", SnapshotType="manual")["DBSnapshots"]
-    own = {"OwnerIds": ["self"]}
+    own = {"Filters": [{"Name": "volume-id", "Values": [volume]}]}  # moto preloads others
     assert aws(cloud, "ec2", "describe_snapshots", **own)["Snapshots"]
 
     await snapshots.tick(cloud.app.state)  # finds and tags them
