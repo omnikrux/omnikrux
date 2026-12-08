@@ -1,0 +1,255 @@
+"""How one AWS account splits into states: tags first, then the links between resources, then
+region; what many states use goes to a foundation state. Pure: no I/O.
+
+A home is a tuple: ("service", service, env, region), ("foundation", family, region),
+("env", environment id) for what an environment already holds, ("left_out",) or ("no_home",)."""
+
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from typing import Any
+
+from omnikrux.infra import catalog
+
+LEFT_OUT = ("left_out",)
+NO_HOME = ("no_home",)
+CAP = 300  # a state above this is offered a split by type
+
+# the parts of one VPC that stay together
+_PLUMBING = {
+    "ec2:vpc", "ec2:subnet", "ec2:internet-gateway", "ec2:route-table", "ec2:natgateway",
+    "ec2:vpc-endpoint", "ec2:transit-gateway", "ec2:transit-gateway-attachment",
+}  # fmt: skip
+_SHARED = {t: "network" for t in _PLUMBING | {"ec2:security-group", "ec2:elastic-ip"}} | {
+    "kms:key": "identity",
+    "acm:certificate": "dns",
+}
+_GLOBAL = {"iam": "identity", "route53": "dns", "cloudfront": "dns"}
+_CLOUD_ID = re.compile(r"[a-z]+(?:-[a-z]+)?-[0-9a-f]{8,17}")  # vpc-0ab..., tgw-attach-0ab...
+
+
+@dataclass
+class Item:
+    id: str
+    native_id: str
+    name: str
+    type: str
+    region: str | None
+    service: str | None  # from tags, as the scan read them
+    environment: str | None
+
+
+@dataclass
+class Placed:
+    home: tuple
+    why: str
+    sure: bool = True
+
+
+def family(type_: str) -> str | None:
+    """The foundation a resource of this type goes to when many states use it."""
+    return _GLOBAL.get(type_.split(":")[0]) or _SHARED.get(type_)
+
+
+def links(items: list[Item], docs: dict[str, Any]) -> dict[str, set[str]]:
+    """Resource id to the ids it names in its own properties: ARNs and ids like subnet-0ab."""
+    index: dict[str, str] = {}
+    for item in items:
+        index[item.native_id] = item.id
+        short = item.native_id.rsplit("/", 1)[-1]
+        if _CLOUD_ID.fullmatch(short):
+            index[short] = item.id
+
+    def walk(value: Any, found: set[str]) -> None:
+        if isinstance(value, dict):
+            for v in value.values():
+                walk(v, found)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v, found)
+        elif isinstance(value, str):
+            for part in value.split(","):  # VPCZoneIdentifier lists subnets in one string
+                if part in index:
+                    found.add(index[part])
+
+    out: dict[str, set[str]] = {}
+    for item in items:
+        found: set[str] = set()
+        walk(docs.get(item.id), found)
+        out[item.id] = found - {item.id}
+    return out
+
+
+def label(home: tuple, names: dict[str, str]) -> str:
+    """A home in a sentence. `names` gives each environment's name."""
+    if home[0] == "service":
+        return "-".join(x for x in home[1:3] if x)
+    if home[0] == "env":
+        return names.get(home[1], "an environment")
+    return f"foundation-{home[1]}"
+
+
+def propose(
+    items: list[Item],
+    uses: dict[str, set[str]],
+    fixed: dict[str, tuple],
+    names: dict[str, str] | None = None,
+) -> dict[str, Placed]:
+    """Where each resource goes. `fixed` (already in an environment, or left out) never moves."""
+    names = names or {}
+    by_id = {i.id: i for i in items}
+    items = sorted(items, key=lambda i: (i.name, i.id))
+    used_by: dict[str, set[str]] = defaultdict(set)
+    for user, targets in uses.items():
+        for target in targets:
+            used_by[target].add(user)
+    out = {i: Placed(h, "Already there") for i, h in fixed.items() if i in by_id}
+
+    def homes(ids) -> list[tuple]:
+        """The states (never a foundation or a bucket) these resources sit in."""
+        found = {out[i].home for i in ids if i in out}
+        return sorted((h for h in found if h[0] in ("service", "env")), key=repr)
+
+    def shared(item: Item, among: list[tuple]) -> Placed:
+        who = " and ".join(label(h, names) for h in among[:3])
+        more = f" and {len(among) - 3} more" if len(among) > 3 else ""
+        fam = family(item.type)
+        region = item.region if fam == "network" else None
+        return Placed(("foundation", fam, region), f"Shared by {who}{more}")
+
+    # 1. tags; global resources without a service tag belong to a foundation
+    for item in items:
+        if item.id in out:
+            continue
+        if item.service:
+            tags = f"service={item.service}"
+            tags += f", env={item.environment}" if item.environment else ""
+            home = ("service", item.service, item.environment, item.region)
+            out[item.id] = Placed(home, f"Tag {tags}")
+        elif fam := _GLOBAL.get(item.type.split(":")[0]):
+            out[item.id] = Placed(("foundation", fam, None), "Global, no service tag")
+
+    # 2. each VPC and its plumbing: one state's own, or a foundation
+    parts: dict[str, list[Item]] = defaultdict(list)
+    for item in items:
+        if item.type == "ec2:vpc":
+            parts[item.id].append(item)
+        elif item.type in _PLUMBING:
+            vpc = next((t for t in sorted(uses.get(item.id, ()))
+                        if by_id[t].type == "ec2:vpc"), None)  # fmt: skip
+            if vpc:
+                parts[vpc].append(item)
+    for vpc_id, members in parts.items():
+        ids = {m.id for m in members}
+        users = {u for i in ids for u in used_by[i]} - ids
+        using = homes(users)
+        vpc = by_id[vpc_id]
+        own = out[vpc_id].home if vpc_id in out else None
+        if own and own[0] != "service":  # in an environment or left out: its parts follow it
+            decided = Placed(own, f"Part of network {vpc.name}") if own != LEFT_OUT else None
+        else:
+            others = [h for h in using if own is None or h[1:3] != own[1:3]]
+            if len(using) > 1 or (own and others):
+                everyone = sorted(set(using) | ({own} if own else set()), key=repr)
+                decided = shared(vpc, everyone)
+            elif own:
+                decided = Placed(own, f"Part of network {vpc.name}")
+            elif using:
+                decided = Placed(using[0], f"Only {label(using[0], names)} uses this network")
+            else:
+                home = ("foundation", "network", vpc.region)
+                decided = Placed(home, "A network no tagged resource uses", sure=False)
+        if decided is None:
+            continue
+        for member in members:
+            # a part's own tag wins; the VPC itself moves when others use it
+            if member.id in fixed or (member.service and member.id != vpc_id):
+                continue
+            out[member.id] = decided
+
+    # 3. the rest follows what it cannot live without, else what uses it
+    waiting = [i for i in items if i.id not in out]
+    while True:
+        later = []
+        for item in waiting:
+            needs = homes(uses.get(item.id, ()))
+            found = needs or homes(used_by[item.id])
+            if not found:
+                later.append(item)
+            elif len(found) == 1:
+                verb = "Needs a resource of" if needs else "Used only by"
+                out[item.id] = Placed(found[0], f"{verb} {label(found[0], names)}")
+            elif family(item.type):
+                out[item.id] = shared(item, found)
+            else:
+                fits = " and ".join(label(h, names) for h in found[:3])
+                out[item.id] = Placed(NO_HOME, f"Fits {fits}", sure=False)
+        if len(later) == len(waiting):
+            break
+        waiting = later
+
+    # 4. network, identity and DNS that other states use too move to their foundation
+    for item in items:
+        placed = out.get(item.id)
+        if item.id in fixed or not placed or placed.home[0] != "service" or not family(item.type):
+            continue
+        using = homes(used_by[item.id])
+        if len(using) > 1 and any(h[1:3] != placed.home[1:3] for h in using):
+            out[item.id] = shared(item, using)
+
+    # 5. two states that use each other: what they share moves to a foundation
+    edges: dict[tuple, set[str]] = defaultdict(set)
+    for user, targets in uses.items():
+        for target in targets:
+            if user not in out or target not in out:
+                continue
+            a, b = out[user].home, out[target].home
+            if a != b and a[0] == b[0] == "service":
+                edges[a, b].add(target)
+    for (a, b), targets in edges.items():
+        if (b, a) not in edges:
+            continue
+        for target in targets:
+            if family(by_id[target].type) and target not in fixed:
+                out[target] = shared(by_id[target], sorted((a, b), key=repr))
+
+    # 6. nothing links the rest
+    for item in items:
+        if item.id in out:
+            continue
+        if fam := family(item.type):
+            home = ("foundation", fam, item.region if fam == "network" else None)
+            out[item.id] = Placed(home, "Not linked to one service", sure=False)
+        else:
+            out[item.id] = Placed(NO_HOME, "No tag, and nothing links it to a service", sure=False)
+
+    # 7. an environment takes nothing new on its own: what leads there waits for the user
+    for item in items:
+        home = out[item.id].home
+        if home[0] == "env" and item.id not in fixed:
+            why = f"Linked to {label(home, names)}, which is already an environment"
+            out[item.id] = Placed(NO_HOME, why, sure=False)
+
+    # 8. a state prefers one region: global members join their service's biggest one
+    sizes = Counter(p.home for p in out.values() if p.home[0] == "service" and p.home[3])
+    for placed in out.values():
+        if placed.home[0] == "service" and placed.home[3] is None:
+            same = [h for h in sizes if h[1:3] == placed.home[1:3]]
+            if same:
+                placed.home = max(same, key=lambda h: (sizes[h], h[3]))
+    return out
+
+
+PARTS = {
+    "Networking": "network",
+    "Databases": "data",
+    "Storage": "data",
+    "Compute": "compute",
+    "Containers": "compute",
+    "Serverless": "compute",
+}
+
+
+def part(type_: str) -> str:
+    """Which side of a split by type a resource goes to."""
+    return PARTS.get(catalog.category(type_), "other")

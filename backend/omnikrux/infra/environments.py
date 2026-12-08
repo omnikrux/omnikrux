@@ -28,6 +28,7 @@ from omnikrux.infra.models import (
     Resource,
     Secret,
     Snapshot,
+    SplitState,
 )
 from omnikrux.infra.routes import Session, fail, iso
 from omnikrux.infra.snapshots import KEPT, OPEN, removes_day
@@ -540,6 +541,11 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
                              label(environment), {})  # fmt: skip
         for table in (Plan, Secret):
             await session.execute(delete(table).where(table.environment_id == environment.id))
+        await session.execute(  # its split state is a proposal again
+            update(SplitState)
+            .where(SplitState.environment_id == environment.id)
+            .values(environment_id=None)
+        )
         if environment.adopted_from:
             group = environment.adopted_from
             await session.execute(

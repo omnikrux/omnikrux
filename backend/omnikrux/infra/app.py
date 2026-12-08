@@ -28,6 +28,7 @@ from omnikrux.infra.engine.runs import Runs
 from omnikrux.infra.hub import HubCloud
 from omnikrux.infra.providers import READERS, aws_debug, azure_debug, gcp_debug, oci_debug
 from omnikrux.infra.routes import router
+from omnikrux.infra.split_routes import Job
 from omnikrux.infra.sync import Syncer
 from omnikrux.security.secrets import SecretBox
 
@@ -69,6 +70,7 @@ def create_app(
         state.debuggers = DEBUGGERS if debuggers is None else debuggers
         state.sleep = asyncio.sleep
         state.syncer = Syncer(state)
+        state.splitter = Job()
         state.box = SecretBox.from_settings(settings)
         state.audit = RemoteAudit(hub_client, "infra")
         state.codegen = (
@@ -86,7 +88,7 @@ def create_app(
                 yield
         finally:
             await state.runs.close()
-            for task in [loop, cleaner, *state.syncer.running.values()]:
+            for task in [loop, cleaner, state.splitter.task, *state.syncer.running.values()]:
                 if task is not None:
                     task.cancel()
                     with suppress(asyncio.CancelledError):
