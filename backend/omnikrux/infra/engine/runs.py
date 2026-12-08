@@ -15,6 +15,7 @@ from sqlalchemy import delete, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
 from omnikrux.infra import snapshots
+from omnikrux.infra.codegen import aws
 from omnikrux.infra.engine.changes import changes, destructive, kept_values
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.tofu import Run, TofuFailed
@@ -180,6 +181,14 @@ class Runs:
             value = run.env.get(SCOPE_ENV.get(accounts.get(account_id, ""), ""))
             if value:
                 run.env[f"TF_VAR_{name}"] = value
+        if "aws" in accounts.values():
+            try:
+                run.env |= aws.local_env(self.state.endpoints)
+                if aws.stale(self.state.endpoints, plan.code):
+                    message = "The AWS endpoints changed since this plan was made. Plan again."
+                    raise TofuFailed(message, code="invalid")
+            except ValueError as exc:
+                raise TofuFailed(str(exc), code="invalid") from None
         run.env |= self.extra_env
 
     async def _plan(self, plan_id: str, actor: str) -> None:

@@ -184,12 +184,13 @@ def environment_dict(environment: Environment) -> dict:
     }
 
 
-def render_input(environment: Environment, imports: dict[str, str]) -> dict:
+def render_input(environment: Environment, imports: dict[str, str], endpoints) -> dict:
     """What `codegen.render` reads: applied definitions now gone are `removed`, so they can be
     destroyed."""
     keys = {d["key"] for d in environment.definitions}
     removed = [d for d in environment.applied or [] if d["key"] not in keys]
-    return environment_dict(environment) | {"imports": imports, "removed": removed}
+    own = {"imports": imports, "removed": removed, "endpoints": endpoints}
+    return environment_dict(environment) | own
 
 
 async def environment_out(request: Request, session, environment: Environment) -> dict:
@@ -348,7 +349,9 @@ async def draft_of(request: Request, session, environment: Environment) -> tuple
     """The saved definitions as code, and what stops them from being planned."""
     problems = problems_of(request, environment.definitions, await account_providers(session))
     try:
-        return codegen(request).render(render_input(environment, {})), problems
+        return codegen(request).render(
+            render_input(environment, {}, request.app.state.endpoints)
+        ), problems
     except ValueError as exc:
         return {}, [*problems, {"key": None, "field": None, "message": str(exc)}]
 
@@ -387,7 +390,8 @@ async def make_plan(
                 if row is not None:
                     imports[definition["key"]] = row.native_id
         try:
-            code = codegen(request).render(render_input(environment, imports))
+            source = render_input(environment, imports, request.app.state.endpoints)
+            code = codegen(request).render(source)
         except ValueError as exc:  # a definition the translator can't write yet
             raise fail(422, "invalid", str(exc)) from None
         runs.claim(environment.id)

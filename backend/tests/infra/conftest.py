@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -107,13 +107,13 @@ class Infra:
     readers: dict[str, FakeReader]
     base: str
 
-    async def synced(self, account_id: str | None = None) -> None:
+    async def synced(self, account_id: str | None = None, seconds: float = 5) -> None:
         answer = await self.client.post("/api/infra/refresh", json={"account_id": account_id})
         assert answer.status_code == 202, answer.text
-        await self.settle()
+        await self.settle(seconds)
 
-    async def settle(self) -> None:
-        for _ in range(500):
+    async def settle(self, seconds: float = 5) -> None:
+        for _ in range(int(seconds * 100)):
             if not self.app.state.syncer.running:
                 return
             await asyncio.sleep(0.01)
@@ -122,6 +122,13 @@ class Infra:
 
 @pytest_asyncio.fixture
 async def infra(tmp_path) -> AsyncIterator[Infra]:
+    async with served(tmp_path, {p: FakeReader() for p in ("aws", "azure", "gcp", "oci")}) as it:
+        yield it
+
+
+@asynccontextmanager
+async def served(tmp_path, readers: dict | None, **more) -> AsyncIterator[Infra]:
+    """The app on a fake hub; `readers=None` is the real ones."""
     async with AsyncExitStack() as stack:
         hub = FakeHub(
             accounts=[{"id": "az1", "provider": "azure", "name": "Contoso", "scope": "t"}]
@@ -137,8 +144,8 @@ async def infra(tmp_path) -> AsyncIterator[Infra]:
             join_key=KEY,
             hub_url=f"http://127.0.0.1:{hub_sock.getsockname()[1]}",
             app_url=f"http://127.0.0.1:{port}",
+            **more,
         )
-        readers = {p: FakeReader() for p in ("aws", "azure", "gcp", "oci")}
         app = create_app(settings, port=port, readers=readers, sync_loop=False)
         await stack.enter_async_context(serving(app, [sock]))
         base = f"http://127.0.0.1:{port}"
