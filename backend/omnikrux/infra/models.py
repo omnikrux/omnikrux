@@ -40,6 +40,7 @@ class Account(Base):
     error: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {code, message, fix}
     notices: Mapped[list] = mapped_column(JSON, default=list)
     problems: Mapped[list] = mapped_column(JSON, default=list)
+    regions: Mapped[list] = mapped_column(JSON, default=list)  # [{region, enabled}]
 
 
 class Resource(Base):
@@ -66,11 +67,48 @@ class Resource(Base):
     looks: Mapped[str] = mapped_column(String, default=" ")  # " public_buckets no_owner "
     search_text: Mapped[str] = mapped_column(Text, default="")  # lower case, for LIKE
     tags_text: Mapped[str] = mapped_column(Text, default="")  # "\nkey=value" lines, lower case
+    # codable, cloud_made, elsewhere or omnikrux, with a one-line reason
+    ownership: Mapped[str] = mapped_column(String, default="codable")
+    ownership_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parent_id: Mapped[str | None] = mapped_column(String, nullable=True)  # our resource id
+    environment_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    cells: Mapped[dict] = mapped_column(JSON, default=dict)  # the type's typed columns
 
     __table_args__ = (
         Index("ix_infra_resources_account", "account_id"),
         Index("ix_infra_resources_service", "service", "environment"),
+        Index("ix_infra_resources_type", "type"),
     )
+
+
+class Properties(Base):
+    """Everything the scan read about one resource, redacted before it is written."""
+
+    __tablename__ = "infra_properties"
+    resource_id: Mapped[str] = mapped_column(String, primary_key=True)
+    account_id: Mapped[str] = mapped_column(String)
+    doc: Mapped[dict] = mapped_column(JSON)
+    read_at: Mapped[datetime] = mapped_column(DateTime)
+
+    __table_args__ = (Index("ix_infra_properties_account", "account_id"),)
+
+
+class Coverage(Base):
+    """What the last scan of one service in one region gave: read, denied (with the action the
+    cloud refused), not_enabled or failed (with its message)."""
+
+    __tablename__ = "infra_coverage"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account_id: Mapped[str] = mapped_column(String)
+    service: Mapped[str] = mapped_column(String)
+    region: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    action: Mapped[str | None] = mapped_column(Text, nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    read_at: Mapped[datetime] = mapped_column(DateTime)
+
+    __table_args__ = (Index("ix_infra_coverage_account", "account_id"),)
 
 
 class Detail(Base):

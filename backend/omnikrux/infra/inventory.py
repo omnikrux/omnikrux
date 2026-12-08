@@ -1,0 +1,266 @@
+"""Discovery reads: the inventory by category and type, one type's rows with its typed columns,
+coverage per service and region, the live scan progress, and the map. All from the local copy."""
+
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request
+from sqlalchemy import case, func, select
+
+from omnikrux.infra import catalog, rules, search
+from omnikrux.infra.models import Account, Coverage, Resource, utc
+from omnikrux.infra.routes import Session, View, fail, iso, ownership, view
+from omnikrux.infra.sync import SYNC_EVERY
+
+router = APIRouter()
+GLOBAL = "global"  # the map column of resources with no region (IAM, Route 53, S3 listing)
+
+
+def _accounts(v: View, account: str | None) -> set[str]:
+    if account is None:
+        return v.ids
+    if account not in v.ids:
+        raise fail(404, "unknown_account", "This cloud account was removed in Settings.")
+    return {account}
+
+
+def _where(ids: set[str], region: str | None):
+    where = Resource.account_id.in_(ids)
+    return where & (Resource.region == region) if region else where
+
+
+def _read_at(v: View, ids: set[str]) -> str | None:
+    times = [utc(v.rows[i].updated_at) for i in ids if i in v.rows and v.rows[i].updated_at]
+    return iso(max(times)) if times else None
+
+
+@router.get("/inventory")
+async def inventory(
+    request: Request,
+    session: Session,
+    account: Annotated[str | None, Query(max_length=200)] = None,
+    region: Annotated[str | None, Query(max_length=100)] = None,
+) -> dict:
+    v = await view(request, session)
+    ids = _accounts(v, account)
+    where = _where(ids, region)
+    problems = func.sum(case((Resource.looks != " ", 1), else_=0))
+    by_type = (
+        await session.execute(
+            select(Resource.type, func.count(), problems).where(where).group_by(Resource.type)
+        )
+    ).all()
+    owned = dict(
+        (await session.execute(
+            select(Resource.ownership, func.count()).where(where).group_by(Resource.ownership)
+        )).all()
+    )  # fmt: skip
+    categories: dict[str, list] = {name: [] for name in catalog.CATEGORIES}
+    for type_, count, bad in by_type:
+        categories[catalog.category(type_)].append({
+            "type": type_, "label": catalog.label(type_), "count": count, "problems": bad or 0,
+            "typed": type_ in catalog.COLUMNS,
+        })  # fmt: skip
+    return {
+        "read_at": _read_at(v, ids),
+        "scanning": any(i in v.syncer.running for i in ids),
+        "totals": {
+            "resources": sum(c for _, c, _ in by_type),
+            "types": len(by_type),
+            "ownership": {
+                s: owned.get(s, 0) for s in ("codable", "cloud_made", "elsewhere", "omnikrux")
+            },
+        },
+        "categories": [
+            {"name": name, "types": sorted(types, key=lambda t: t["label"].lower())}
+            for name, types in categories.items()
+            if types
+        ],
+    }
+
+
+def _cell(key: str, r: Resource, v: View, now: datetime):
+    if key == "name":
+        return r.name
+    if key == "state":
+        return r.state
+    if key == "region" and r.type != "s3:bucket":
+        return r.region
+    if key == "native_id":
+        return r.native_id
+    if key == "account":
+        return v.names.get(r.account_id, "")
+    if key == "tags":
+        return r.tags
+    if key == "created":
+        return iso(r.created_at)
+    if key == "age":
+        return (now - utc(r.created_at)).days if r.created_at else None
+    if key == "days_left":
+        try:
+            return (utc(datetime.fromisoformat(r.facts["expires"])) - now).days
+        except (KeyError, TypeError, ValueError):
+            return None
+    return r.cells.get(key)
+
+
+@router.get("/inventory/{type_}")
+async def inventory_type(
+    type_: str,
+    request: Request,
+    session: Session,
+    account: Annotated[str | None, Query(max_length=200)] = None,
+    region: Annotated[str | None, Query(max_length=100)] = None,
+    q: Annotated[str, Query(max_length=500)] = "",
+    cursor: Annotated[str | None, Query(max_length=20)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> dict:
+    v = await view(request, session)
+    ids = _accounts(v, account)
+    # shortcut: the cursor is a row offset, so a scan landing between two pages can shift a row;
+    # switch to a (name, id) keyset if that shows up in use
+    if cursor is not None and not cursor.isdigit():
+        raise fail(422, "bad_cursor", "This page link is no longer valid. Start from the top.")
+    start = int(cursor or 0)
+    where = _where(ids, region) & (Resource.type == type_) & search.where(q, None, set(), set())
+    total = await session.scalar(select(func.count()).where(where)) or 0
+    rows = await session.scalars(
+        select(Resource)
+        .where(where)
+        .order_by(Resource.name, Resource.id)
+        .offset(start)
+        .limit(limit)
+    )
+    columns = catalog.columns(type_)
+    now = v.now
+    return {
+        "type": type_,
+        "label": catalog.label(type_),
+        "category": catalog.category(type_),
+        "read_at": _read_at(v, ids),
+        "columns": [{"key": k, "label": label} for k, label in columns],
+        "rows": [
+            {
+                "id": r.id,
+                "name": r.name,
+                "native_id": r.native_id,
+                "region": r.region,
+                "account_id": r.account_id,
+                "state": r.state,
+                "tags": r.tags,
+                "created_at": iso(r.created_at),
+                "ownership": ownership(r),
+                "looks": r.looks.split(),
+                "cells": {k: _cell(k, r, v, now) for k, _ in columns},
+            }
+            for r in rows
+        ],
+        "total": total,
+        "next": str(start + limit) if start + limit < total else None,
+    }
+
+
+@router.get("/coverage")
+async def coverage(
+    request: Request, session: Session, account: Annotated[str | None, Query(max_length=200)] = None
+) -> dict:
+    v = await view(request, session)
+    ids = _accounts(v, account)
+    rows = await session.scalars(
+        select(Coverage)
+        .where(Coverage.account_id.in_(ids))
+        .order_by(Coverage.service, Coverage.region)
+    )
+    services: dict[str, list] = {i: [] for i in ids}
+    for c in rows:
+        services[c.account_id].append({
+            "service": c.service, "region": c.region, "status": c.status, "count": c.count,
+            "action": c.action, "message": c.message,
+        })  # fmt: skip
+    out = []
+    for listed in v.listed:
+        i = listed["id"]
+        if i not in ids:
+            continue
+        row: Account | None = v.rows.get(i)
+        tried = row.tried_at if row else None
+        out.append({
+            "id": i, "name": listed["name"], "read_at": iso(row.updated_at if row else None),
+            "next_scan_at": iso(utc(tried) + SYNC_EVERY) if tried else None,
+            "regions": row.regions if row else [], "services": services[i],
+        })  # fmt: skip
+    return {"accounts": out}
+
+
+@router.get("/scan")
+async def scan(
+    request: Request, session: Session, account: Annotated[str | None, Query(max_length=200)] = None
+) -> dict:
+    v = await view(request, session)
+    ids = _accounts(v, account)
+    i = account or next((a["id"] for a in v.listed), None)
+    live = v.syncer.scans.get(i) if i else None
+    if live is not None:
+        return {
+            "running": live["running"], "started_at": iso(live["started_at"]),
+            "finished_at": iso(live["finished_at"]), "steps": list(live["steps"].values()),
+        }  # fmt: skip
+    # after a restart: the last scan as coverage kept it
+    row = v.rows.get(i) if i else None
+    steps = await session.scalars(
+        select(Coverage).where(Coverage.account_id.in_(ids & {i})).order_by(Coverage.id)
+    )
+    return {
+        "running": False,
+        "started_at": iso(row.tried_at if row else None),
+        "finished_at": iso(row.updated_at if row else None),
+        "steps": [
+            {"service": c.service, "region": c.region,
+             "status": "done" if c.status == "read" else c.status, "count": c.count}
+            for c in steps
+        ],
+    }  # fmt: skip
+
+
+@router.get("/map")
+async def map_(
+    request: Request, session: Session, account: Annotated[str | None, Query(max_length=200)] = None
+) -> dict:
+    v = await view(request, session)
+    ids = _accounts(v, account)
+    rows = await session.scalars(
+        select(Resource).where(Resource.account_id.in_(ids)).order_by(Resource.name, Resource.id)
+    )
+    fog = {"cloud_made": 0, "elsewhere": 0, "no_service": 0}
+    territories: dict[tuple, list] = {}
+    regions: set[str] = set()
+    for r in rows:
+        if r.ownership in ("cloud_made", "elsewhere"):
+            fog[r.ownership] += 1
+            continue
+        if r.service is None:
+            fog["no_service"] += 1
+            continue
+        where = r.region or GLOBAL
+        regions.add(where)
+        territories.setdefault((r.service, r.environment, where), []).append({
+            "id": r.id, "name": r.name, "type": r.type, "kind": r.kind, "state": r.state,
+            "ownership": r.ownership, "looks": r.looks.split(),
+        })  # fmt: skip
+    return {
+        "read_at": _read_at(v, ids),
+        "regions": sorted(regions, key=lambda x: (x == GLOBAL, x)),
+        "territories": [
+            {
+                "service": s,
+                "env": e,
+                "region": region,
+                "protected": e in rules.PROTECTED,
+                "tiles": tiles,
+            }
+            for (s, e, region), tiles in sorted(
+                territories.items(), key=lambda t: (t[0][0], t[0][1] or "", t[0][2])
+            )
+        ],
+        "fog": fog,
+    }

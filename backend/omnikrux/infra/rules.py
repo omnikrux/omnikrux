@@ -16,6 +16,8 @@ STOPPED = ("stopped", "deallocated")
 CERT_DAYS = 30
 
 LOOK_TEXT = {
+    "open_admin_ports": ("resource is open to the internet on admin ports",
+                         "resources are open to the internet on admin ports"),
     "public_buckets": ("bucket is open to the internet", "buckets are open to the internet"),
     "stopped_vms": ("stopped VM still holds disks", "stopped VMs still hold disks"),
     "no_owner": ("resource has no owner tag", "resources have no owner tag"),
@@ -41,6 +43,8 @@ def tag(tags: dict[str, str], keys: tuple[str, ...]) -> str | None:
 def looks(kind: str | None, state: str | None, tags: dict, facts: dict, now: datetime) -> str:
     """The needs-a-look codes of one resource, as " code code " for a LIKE match."""
     found = []
+    if facts.get("open_ports"):  # SSH, RDP or a database port open to 0.0.0.0/0 or ::/0
+        found.append("open_admin_ports")
     if kind == "bucket" and facts.get("public") is True:
         found.append("public_buckets")
     if kind == "vm" and state in STOPPED and facts.get("disks", 1) > 0:

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import rules, search
-from omnikrux.infra.models import Account, Change, Detail, Resource, utc
+from omnikrux.infra.models import Account, Change, Detail, Properties, Resource, utc
 from omnikrux.infra.providers.base import Stored
 from omnikrux.infra.sync import failure
 from omnikrux.web_security import is_cross_origin
@@ -167,7 +167,7 @@ async def overview(request: Request, session: Session) -> dict:
         )
     ).one()  # fmt: skip
     needs = []
-    for code in ("public_buckets", "stopped_vms", "no_owner", "certs_expiring"):
+    for code in ("open_admin_ports", "public_buckets", "stopped_vms", "no_owner", "certs_expiring"):
         count = await session.scalar(
             select(func.count()).where(mine, search.look_condition(code, set(), set()))
         )
@@ -192,7 +192,12 @@ async def overview(request: Request, session: Session) -> dict:
         },
         "not_grouped": {"resources": loose[0], "providers": loose[1]},
         "needs_look": [
-            {"code": code, "count": count, "text": rules.look_text(code, count)}
+            {
+                "code": code,
+                "count": count,
+                "text": rules.look_text(code, count),
+                "tone": "bad" if code == "open_admin_ports" else None,
+            }
             for code, count in needs
             if count
         ],
@@ -250,6 +255,11 @@ def detail_out(d: Detail | None, error: dict | None = None) -> dict | None:
             "error": error, "rich": d.rich}  # fmt: skip
 
 
+def ownership(r: Resource) -> dict:
+    return {"status": r.ownership, "reason": r.ownership_reason, "parent_id": r.parent_id,
+            "environment_id": r.environment_id}  # fmt: skip
+
+
 async def _resource(session: AsyncSession, v: View, resource_id: str) -> Resource:
     row = await session.get(Resource, resource_id)
     if row is None or row.account_id not in v.ids:
@@ -261,12 +271,16 @@ async def _resource(session: AsyncSession, v: View, resource_id: str) -> Resourc
 async def resource(resource_id: str, request: Request, session: Session) -> dict:
     v = await view(request, session)
     row = await _resource(session, v, resource_id)
+    props = await session.get(Properties, resource_id)
     return {
         "resource": v.resource(row) | {
             "native_id": row.native_id, "created_at": iso(row.created_at),
             "first_seen": iso(row.first_seen), "last_seen": iso(row.last_seen),
+            "ownership": ownership(row), "cells": row.cells,
         },
         "detail": detail_out(await session.get(Detail, resource_id)),
+        "properties": props.doc if props else None,
+        "properties_read_at": iso(props.read_at) if props else None,
     }  # fmt: skip
 
 
@@ -300,7 +314,8 @@ async def live_detail(resource_id: str, request: Request, session: Session) -> d
     session.add(saved)
     if found.facts:
         row.facts = {**row.facts, **found.facts}
-        row.looks = rules.looks(row.kind, row.state, row.tags, row.facts, now)
+        owner = {"owner": row.cells["owner"]} if row.cells.get("owner") else {}  # maybe inherited
+        row.looks = rules.looks(row.kind, row.state, row.tags | owner, row.facts, now)
     await session.commit()
     return detail_out(saved)
 
@@ -324,6 +339,7 @@ async def refresh(body: RefreshIn, request: Request) -> dict:
     return {"started": started, "running": running}
 
 
-from omnikrux.infra import environments  # it builds on the helpers above
+from omnikrux.infra import environments, inventory  # they build on the helpers above
 
 router.include_router(environments.router)
+router.include_router(inventory.router)
