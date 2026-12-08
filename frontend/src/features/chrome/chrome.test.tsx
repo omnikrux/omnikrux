@@ -216,13 +216,11 @@ describe("TopBar", () => {
     render(<TopBar clusters={[]} />);
     expect(screen.queryByRole("button")).toBeNull();
   });
-  it("without a box the right group is pushed over by its first item only", () => {
-    const { rerender } = render(<TopBar clusters={[]} hint="" onHelp={() => {}} />);
-    const help = () => screen.getByRole("button", { name: "Keyboard keys" });
-    expect(help().classList.contains(s.push)).toBe(true);
-    expect(help().nextElementSibling!.classList.contains(s.push)).toBe(false);
-    rerender(<TopBar clusters={[]} onHelp={() => {}} onPalette={() => {}} />);
-    expect(help().classList.contains(s.push)).toBe(false);
+  it("without a box a spacer pushes the right group over", () => {
+    const { container, rerender } = render(<TopBar clusters={[]} hint="" />);
+    expect(container.querySelector(`.${s.spacer}`)).toBeTruthy();
+    rerender(<TopBar clusters={[]} onPalette={() => {}} />);
+    expect(container.querySelector(`.${s.spacer}`)).toBeNull();
   });
   it("error token carries the message", () => {
     render(<TopBar clusters={[{ cluster: cluster(), state: "error", message: "Can't reach this cluster: timeout", failing: 0 }]} />);
