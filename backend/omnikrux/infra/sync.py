@@ -293,11 +293,14 @@ class Syncer:
             drop = (gone or set()) | (known - listed if listed is not None else set())
             if not drop:
                 return
+            from omnikrux.infra.split_routes import forget_accounts  # it imports the routes
+
             ids = select(Resource.id).where(Resource.account_id.in_(drop))
             await session.execute(delete(Detail).where(Detail.resource_id.in_(ids)))
             for table in (Resource, Change, Properties, Coverage):
                 await session.execute(delete(table).where(table.account_id.in_(drop)))
             await session.execute(delete(Account).where(Account.id.in_(drop)))
+            await forget_accounts(session, drop)
             await _regroup(session, self.state.clock())
             await session.commit()
 

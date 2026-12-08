@@ -248,3 +248,47 @@ class Snapshot(Base):
     removed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     __table_args__ = (Index("ix_infra_snapshots_environment", "environment_id", "taken_at"),)
+
+
+class Split(Base):
+    """The one split proposal (row 1) and the scan it was made from."""
+
+    __tablename__ = "infra_split"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(String)  # running, ready or failed
+    made_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    scan_read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    fingerprint: Mapped[str | None] = mapped_column(String, nullable=True)
+    error: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class SplitState(Base):
+    """One proposed state; once accepted it is the environment `environment_id`."""
+
+    __tablename__ = "infra_states"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    account_id: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)  # service or foundation
+    service: Mapped[str | None] = mapped_column(String, nullable=True)  # from tags
+    environment: Mapped[str | None] = mapped_column(String, nullable=True)
+    reasons: Mapped[list] = mapped_column(JSON, default=list)  # the "why" chips
+    environment_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class SplitMember(Base):
+    """One resource's place: a state's id, "no_clear_home" or "left_out"."""
+
+    __tablename__ = "infra_state_members"
+    resource_id: Mapped[str] = mapped_column(String, primary_key=True)
+    account_id: Mapped[str] = mapped_column(String)
+    state_id: Mapped[str] = mapped_column(String)
+    type: Mapped[str] = mapped_column(String)
+    why: Mapped[str] = mapped_column(Text)
+    sure: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(
+        String, default="not_yet"
+    )  # or in_code, exceptions, needs_you
+
+    __table_args__ = (Index("ix_infra_state_members_state", "state_id"),)
