@@ -2,17 +2,17 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
-import { ago, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
+import { ago, daysLeft, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
 import Build, { buildHash } from "./build/Build";
 import Canvas from "./Canvas";
 import PathCheck, { endsFor, type End } from "./PathCheck";
-import { Changes, Clouds, Grid, Mark, NeedsLook } from "./Landing";
+import { Attention, Changes, Clouds, Grid, Mark } from "./Landing";
 import ResourcePanel from "./ResourcePanel";
 import styles from "./Infra.module.css";
 
 const SUGGEST = ["env=prod", "type:database", "state:stopped"];
 const LOOK_LABEL: Record<string, string> = {
-  public_buckets: "Buckets open to the internet", stopped_vms: "Stopped VMs still holding disks", no_owner: "Resources with no owner tag",
+  public_buckets: "Buckets open to the internet", stopped_vms: "Stopped VMs still holding disks", unattached_disks: "Disks attached to nothing", waste: "Stopped VMs and unused disks", no_owner: "Resources with no owner tag",
   certs_expiring: "Certificates ending soon", accounts_failing: "Accounts that did not sync", search_off: "Accounts with their search turned off",
 };
 const resourceHash = (hash: string) => { const m = /^#\/infra\/resource\/([^/?]+)$/.exec(hash); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } };
@@ -178,6 +178,7 @@ export default function InfraApp() {
                       <Mark provider={r.provider} />
                       <span><b>{r.name}</b><small>{r.type}{r.region ? `, ${r.region}` : ""}, {r.account}{r.ips.length ? `, ${r.ips[0]}` : ""}</small></span>
                       <span className={styles.r}>
+                        {r.expires && <span className={styles.badge} data-tone={daysLeft(r.expires, now).tone}>{daysLeft(r.expires, now).text}</span>}
                         {r.environment && <span>{r.environment}</span>}
                         {r.state && <span>{r.state}</span>}
                         {!r.current && <span className={styles.stale}>not current</span>}
@@ -190,12 +191,14 @@ export default function InfraApp() {
           </div>
         </div>
       ) : o && (
+        <>
+        <Attention o={o} now={now} onOpen={open} onLook={code => { setText(""); setDebounced(""); setLook(code); input.current?.focus(); }} />
         <div className={styles.grid}>
           <Grid o={o} syncing={syncing} onSearch={run} onCanvas={(service, env) => setCanvas({ target: { service, env }, title: `${service}, ${env === "none" ? "no env tag" : env}` })} />
           <Clouds o={o} now={now} refreshing={refreshing} onRefresh={doRefresh} />
-          <NeedsLook o={o} onLook={code => { setText(""); setDebounced(""); setLook(code); input.current?.focus(); }} />
           <Changes o={o} now={now} onOpen={open} />
         </div>
+        </>
       )}
       {canvas && <Canvas key={JSON.stringify(canvas.target)} target={canvas.target} title={canvas.title} now={now} path={lastPath} onOpen={open} onClose={() => setCanvas(null)} />}
       {openId && <ResourcePanel key={openId} id={openId} now={now} onClose={close} onOpen={open}

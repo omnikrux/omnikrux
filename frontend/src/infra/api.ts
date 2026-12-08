@@ -14,18 +14,24 @@ export interface Account {
   updated_at: string | null; tried_at: string | null; current: boolean; resources: number; scopes: number;
   error: Problem | null; notices: { code: string; message: string; link: string | null }[]; problems: string[];
 }
-export interface Cell { resources: number; providers: Provider[]; current: boolean }
+export interface Cell { resources: number; providers: Provider[]; regions: [string, number][]; current: boolean }
+/** One row of what needs a look, riskiest first; `worst` names its worst thing. */
+export interface Attention {
+  code: string; count: number; text: string; worst: string | null; resource_id: string | null;
+  expires?: string; resources?: number; snapshots?: { name: string; remove_after: string; environment_id: string }[];
+}
 export interface Overview {
   accounts: Account[]; has_logins: boolean;
   totals: { resources: number; services: number; environments: number; by_provider: Record<string, number> };
   grid: { environments: string[]; protected: string[]; services: { name: string; team: string | null; cells: Record<string, Cell> }[] };
   not_grouped: { resources: number; providers: number };
-  needs_look: { code: string; count: number; text: string }[];
+  needs_look: Attention[];
   changes: { at: string; change: "appeared" | "disappeared" | "state"; resource_id: string | null; name: string; kind: string | null; provider: Provider; account: string; before: string | null; after: string | null }[];
 }
 export interface Resource {
   id: string; name: string; kind: string | null; type: string; provider: Provider; account_id: string; account: string; scope: string;
   region: string | null; state: string | null; service: string | null; environment: string | null; tags: Record<string, string>; ips: string[]; current: boolean;
+  expires?: string | null;
 }
 export interface SearchOut { total: number; groups: { service: string | null; resources: Resource[] }[]; stale_accounts: { id: string; name: string }[] }
 export interface Detail {
@@ -101,3 +107,12 @@ export function ago(iso: string | null, now: Date): string {
   if (s < 129600) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} d ago`;
 }
+
+/** Calendar days until a certificate ends (UTC), with its tone: danger under 7, warning under 30. */
+export function daysLeft(iso: string, now: Date): { text: string; tone: "bad" | "warn" | "ok" } {
+  const end = new Date(iso);
+  const days = Math.floor(end.getTime() / 86_400_000) - Math.floor(now.getTime() / 86_400_000);
+  const text = end <= now ? "expired" : days === 0 ? "expires today" : `${days} ${days === 1 ? "day" : "days"} left`;
+  return { text, tone: days < 7 ? "bad" : days < 30 ? "warn" : "ok" };
+}
+export const shortDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });

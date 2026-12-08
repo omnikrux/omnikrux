@@ -5,6 +5,8 @@
 .card { width: 200px; display: grid; gap: 6px; justify-items: start; align-content: start; padding: 10px 12px; border-radius: 12px; background: var(--okx-surface-2); color: var(--okx-text); text-decoration: none; }
 .card b { display: flex; align-items: center; gap: 6px; font-size: 14.5px; overflow-wrap: anywhere; }
 .card small { color: var(--okx-text-muted); font-size: 12.5px; }
+.card small[data-tone="bad"] { color: var(--okx-danger); }
+.card small[data-tone="warn"] { color: var(--okx-warning); }
 a.card:hover { background: var(--okx-surface-3); }
 .suggested { background: none; border: 1px dashed var(--okx-border-strong); }
 

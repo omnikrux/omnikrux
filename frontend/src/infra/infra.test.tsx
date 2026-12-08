@@ -10,7 +10,7 @@ const account = (over: object = {}) => ({
 });
 const overview = (over: object = {}) => ({
   accounts: [account()], has_logins: true, totals: { resources: 2, services: 1, environments: 1, by_provider: { aws: 2 } },
-  grid: { environments: ["prod"], protected: ["prod"], services: [{ name: "orders", team: null, cells: { prod: { resources: 2, providers: ["aws"], current: true } } }] },
+  grid: { environments: ["prod"], protected: ["prod"], services: [{ name: "orders", team: null, cells: { prod: { resources: 2, providers: ["aws"], regions: [["eu-west-1", 2]], current: true } } }] },
   not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [], ...over,
 });
 const res = (id: string, name: string) => ({
@@ -91,5 +91,28 @@ describe("Cloud", () => {
     expect(await screen.findByText("Syncing: Finding subscriptions")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Refresh AWS 1234" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Refresh AWS 5678" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("ranks what needs a look above the grid, names the worst item with its days, and splits the regions", async () => {
+    const expires = new Date(Date.now() + 4 * 86_400_000 + 3_600_000).toISOString();
+    ov = overview({
+      grid: { environments: ["prod"], protected: ["prod"], services: [{ name: "orders", team: "team-data", cells: { prod: { resources: 25, providers: ["aws"], regions: [["us-east-1", 16], ["eu-west-1", 9]], current: true } } }] },
+      needs_look: [
+        { code: "certs_expiring", count: 2, text: "2 certificates expire within 30 days", worst: "api.acme-pay.com", resource_id: "r1", expires },
+        { code: "waste", count: 1, text: "1 final snapshot waiting for removal", worst: "orders-db-final", resource_id: null, resources: 0, snapshots: [{ name: "orders-db-final", remove_after: "2026-12-15T10:00:00Z", environment_id: "e1" }] },
+      ],
+    });
+    show();
+    const strip = await screen.findByRole("region", { name: "Needs a look" });
+    expect(strip.textContent).toContain("api.acme-pay.com4 days left");
+    expect(screen.getByRole("link", { name: "orders-db-final removed on 15 Dec" }).getAttribute("href")).toBe("#/infra/build/e1");
+    expect(screen.getByRole("button", { name: "orders, prod, protected: 25 resources, us-east-1 16, eu-west-1 9" })).toBeTruthy();
+    expect(screen.getByTitle("team tag").textContent).toBe("team-data");
+  });
+
+  it("draws no attention box when nothing needs a look", async () => {
+    show();
+    await screen.findByText("Services and environments");
+    expect(screen.queryByRole("region", { name: "Needs a look" })).toBeNull();
   });
 });

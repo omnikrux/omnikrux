@@ -13,7 +13,7 @@ const res = (id: string, name: string, kind = "vm") => ({
 const overview = {
   accounts: [{ id: "a1", provider: "aws", name: "AWS 1234", state: "ok", phase: null, updated_at: iso(), tried_at: iso(), current: true, resources: 2, scopes: 1, error: null, notices: [], problems: [] }],
   has_logins: true, totals: { resources: 2, services: 1, environments: 1, by_provider: { aws: 2 } },
-  grid: { environments: ["prod"], protected: [], services: [{ name: "orders", team: null, cells: { prod: { resources: 2, providers: ["aws"], current: true } } }] },
+  grid: { environments: ["prod"], protected: [], services: [{ name: "orders", team: null, cells: { prod: { resources: 2, providers: ["aws"], regions: [["eu-west-1", 2]], current: true } } }] },
   not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [],
 };
 const blocked: PathOut = {
