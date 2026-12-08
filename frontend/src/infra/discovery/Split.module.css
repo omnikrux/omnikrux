@@ -25,7 +25,7 @@
 .group th span { font: 400 12px var(--okx-font-ui); color: var(--okx-text-faint); margin-left: 6px; }
 .name { display: flex; align-items: center; gap: 8px; }
 .whys { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 4px; }
-td .whys { flex-wrap: nowrap; margin: 0; }
+td .whys { margin: 0; }
 .whys span { border: 1px solid var(--okx-border-strong); border-radius: 8px; padding: 0 8px; font-size: 11.5px; color: var(--okx-text-muted); white-space: nowrap; }
 .whys em { font-style: normal; color: var(--okx-text-faint); }
 .sure { display: inline-flex; flex: none; align-items: center; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11.5px; font-weight: 600; white-space: nowrap; background: var(--okx-success-bg); color: var(--okx-success); }
@@ -38,11 +38,12 @@ td .whys { flex-wrap: nowrap; margin: 0; }
 .filter input { flex: 1 1 160px; width: auto; }
 .bulk { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--okx-border-strong); }
 .bulk label { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-weight: 600; }
-.member { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--okx-border); }
-.who { flex: 1; min-width: 0; display: grid; justify-items: start; }
+.member { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--okx-border); }
+.who { flex: 1 1 180px; min-width: 0; display: grid; justify-items: start; }
 .who button { margin-left: 0; text-align: left; overflow-wrap: anywhere; }
 .who small { color: var(--okx-text-faint); overflow-wrap: anywhere; }
-.moveTo { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.moveTo { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.list:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 .moveTo select { max-width: 150px; height: 28px; }
 .running { padding: 18px 22px; display: grid; gap: 8px; }
 .running p { display: flex; align-items: center; gap: 8px; margin: 0; }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { ago, useOverview } from "../api";
@@ -44,8 +44,8 @@ function NameForm({ start, label, submit, busy, onName, onCancel }: { start: str
 }
 
 /** The right panel: one state or one bucket, why it holds what it holds, and its resources. */
-function Panel({ id, split, locked, busy, act, onOpen, onClose }: {
-  id: string; split: Split; locked: boolean; busy: boolean; act: Act; onOpen(resource: string, from: string): void; onClose(): void;
+function Panel({ id, split, locked, busy, hidden, refusal, act, onReset, onOpen, onClose }: {
+  id: string; split: Split; locked: boolean; busy: boolean; hidden: boolean; refusal: ReactNode; act: Act; onReset(): void; onOpen(resource: string, from: string): void; onClose(): void;
 }) {
   const state = split.states.find(s => s.id === id);
   const bucket = id in BUCKETS ? (id as Bucket) : null;
@@ -57,6 +57,8 @@ function Panel({ id, split, locked, busy, act, onOpen, onClose }: {
   useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 200); return () => clearTimeout(t); }, [text]);
   useEffect(() => setPicked([]), [q]);
   const root = useRef<HTMLElement>(null);
+  // A move, an accept or a split removes the control that had the focus; Escape must keep working.
+  useEffect(() => { if (!hidden && !busy && document.activeElement === document.body) root.current?.focus(); }, [hidden, busy]);
   useEffect(() => { root.current?.focus(); }, []);
   const members = useMembers(id, split.made_at, q);
   const rows = members.data?.pages.flat() ?? [];
@@ -64,7 +66,8 @@ function Panel({ id, split, locked, busy, act, onOpen, onClose }: {
   // What is already in code stays in its environment.
   const movable = fixed ? [] : rows.filter(r => !r.status || r.status === "not_yet").map(r => r.resource_id);
   const chosen = picked.filter(p => movable.includes(p));
-  const send = (ids: string[], to: string) => act(() => move({ resource_ids: ids }, to), () => setPicked([]));
+  const send = (ids: string[], to: string) => act(() => move({ resource_ids: ids }, to), () => setPicked(p => p.filter(x => !ids.includes(x))));
+  const targets = split.states.some(s => !s.accepted);
   const title = state?.name ?? (bucket ? BUCKETS[bucket] : "");
 
   return (
@@ -77,7 +80,7 @@ function Panel({ id, split, locked, busy, act, onOpen, onClose }: {
         </div>
         <p className={base.hint}>
           {state ? `${plural(state.count, "resource")}, ${state.kind}, ${regionsOf(state)}`
-            : `${plural(count, "resource")}. ${bucket === "left_out" ? "Scanned and searched, but not written as code." : "Nothing says where these belong. Move each to a state, leave it out, or leave it here."}`}
+            : `${plural(count, "resource")}. ${bucket === "left_out" ? "Scanned and searched, but not written as code." : targets ? "Nothing says where these belong. Move each to a state, leave it out, or leave it here." : "Every state is accepted, so these can only be left out or stay here."}`}
         </p>
         {state && (
           <div className={shared.badges}>
@@ -92,7 +95,8 @@ function Panel({ id, split, locked, busy, act, onOpen, onClose }: {
             )}
           </div>
         )}
-        {state && renaming && <NameForm start={state.name} label="New name" submit="Save name" busy={busy} onCancel={() => setRenaming(false)} onName={name => act(() => rename(id, name), () => setRenaming(false))} />}
+        {state && renaming && <NameForm start={state.name} label="New name" submit="Save name" busy={busy} onCancel={() => { setRenaming(false); onReset(); }} onName={name => act(() => rename(id, name), () => setRenaming(false))} />}
+        {refusal}
       </div>
       <div className={shared.inspBody}>
         {state && state.reasons.length > 0 && (
@@ -155,6 +159,10 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
     onSettled: () => Promise.all(["split", "overview", "environments"].map(k => client.invalidateQueries({ queryKey: ["infra", k] }))),
   });
   const act: Act = (run, done) => job.mutate(run, { onSuccess: done });
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { if ((job.isSuccess || job.isError) && document.activeElement === document.body) list.current?.focus(); }, [job.isSuccess, job.isError, merging]);
+  // The refusal shows where the action was taken, and goes when that place is left.
+  const refusal = job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)}</span></p>;
   const locked = split.status === "out_of_date";
   const busy = job.isPending || locked;
   const states = [...split.states].sort((a, b) => a.name.localeCompare(b.name));
@@ -168,15 +176,15 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
   ] as const;
   // shortcut: the account shows only when the states span more than one
   const several = new Set(states.map(s => s.account_id)).size > 1;
-  const openState = (id: string) => { opener.current = document.activeElement as HTMLElement | null; view.onClose(); setPanel(id); };
-  const closeState = () => { setPanel(null); opener.current?.focus(); };
+  const openState = (id: string) => { opener.current = document.activeElement as HTMLElement | null; job.reset(); view.onClose(); setPanel(id); };
+  const closeState = () => { job.reset(); setPanel(null); opener.current?.focus(); };
   const home = states.find(s => s.id === from.state);
 
   return (
     <>
-      {job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)}</span></p>}
+      {!shown && !view.openId && refusal}
       <div className={styles.work} data-panel={shown || view.openId ? true : undefined}>
-        <div className={styles.list}>
+        <div ref={list} tabIndex={-1} className={styles.list}>
           <div className={`${base.island} ${shared.wrapTable} ${styles.states}`}>
             <table className={shared.tbl}>
               <thead><tr><th scope="col">State</th><th scope="col">Region</th><th scope="col">Resources</th><th scope="col">Why grouped</th><th scope="col">Sure</th></tr></thead>
@@ -208,7 +216,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
                   <tr key={b} data-on={shown === b || undefined} data-tone={b === "no_clear_home" && split[b] > 0 ? "warn" : undefined}>
                     <th scope="row"><button type="button" aria-current={shown === b || undefined} onClick={() => openState(b)}>{BUCKETS[b]}</button></th>
                     <td /><td>{num(split[b])}</td>
-                    <td colSpan={2} className={shared.none}>{b === "left_out" ? "What you chose to leave out" : "You decide: a state, or leave it out"}</td>
+                    <td colSpan={2} className={shared.none}>{b === "left_out" ? "What you chose to leave out" : open.length ? "You decide: a state, or leave it out" : "No state is open: leave them out, or here"}</td>
                   </tr>
                 ))}
                 {code && ([["Made by the cloud", code.cloud_made, "Made and removed with something else"], ["Owned elsewhere", code.elsewhere, "Another tool already manages these"]] as const).map(([label, n, why]) => (
@@ -219,7 +227,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
           </div>
           <div className={`${base.island} ${styles.act}`}>
             {merging && chosen.length > 1 ? (
-              <NameForm start={chosen[0].name} label="Name of the merged state" submit={`Merge ${chosen.length} states`} busy={busy} onCancel={() => setMerging(false)}
+              <NameForm start={chosen[0].name} label="Name of the merged state" submit={`Merge ${chosen.length} states`} busy={busy} onCancel={() => { setMerging(false); job.reset(); }}
                 onName={name => act(() => merge(chosen.map(s => s.id), name), () => { setMerging(false); setPicked([]); })} />
             ) : (
               <>
@@ -237,13 +245,16 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
         {view.openId && (
           <Inspector key={view.openId} id={view.openId} now={view.now} onOpen={view.onOpen} onClose={view.onClose} onCheckPath={view.onCheckPath} onCanvas={view.onCanvas}
             extra={!locked && view.openId === from.resource && from.state && !home?.accepted && (
-              <MoveTo states={states} from={from.state} what="this resource" busy={busy} onMove={to => act(() => move({ resource_ids: [view.openId!] }, to), view.onClose)} />
+              <>
+                <MoveTo states={states} from={from.state} what="this resource" busy={busy} onMove={to => act(() => move({ resource_ids: [view.openId!] }, to), view.onClose)} />
+                {refusal}
+              </>
             )} />
         )}
         {/* Hidden, not removed, while a resource is open: the search, ticks and focus come back. */}
         {shown && (
           <div style={{ display: view.openId ? "none" : "contents" }}>
-            <Panel key={shown} id={shown} split={{ ...split, states }} locked={locked} busy={busy} act={act} onClose={closeState}
+            <Panel key={shown} id={shown} split={{ ...split, states }} locked={locked} busy={busy} hidden={!!view.openId} refusal={!view.openId && refusal} act={act} onReset={job.reset} onClose={closeState}
               onOpen={(resource, source) => { setFrom({ state: source, resource }); view.onOpen(resource); }} />
           </div>
         )}

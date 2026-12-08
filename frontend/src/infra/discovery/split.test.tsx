@@ -204,3 +204,15 @@ it("offers more after a full page, and moves the whole group", async () => {
   await press("Load more");
   await waitFor(() => expect(screen.queryByRole("button", { name: "Load more" })).toBeNull());
 });
+
+it("shows a refusal inside the open state, keeps the focus there and drops it on close", async () => {
+  api(ready(), { fail: "The name is already used." });
+  show();
+  await press("shop");
+  const panel = await screen.findByRole("complementary", { name: "State shop" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Split by type" }));
+  expect((await within(panel).findByRole("alert")).textContent).toContain("already used");
+  await waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
+  fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
