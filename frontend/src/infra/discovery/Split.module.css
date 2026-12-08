@@ -51,6 +51,7 @@ td .whys { margin: 0; }
 .keys a { color: var(--okx-focus); font-weight: 600; }
 .exception { color: var(--okx-info) !important; }
 .scroll { overflow: auto; }
+.scroll:focus-visible { outline-offset: -2px; }
 .run, .question { flex: none; display: grid; gap: 8px; padding: 14px 18px; }
 .runHead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .runHead h3, .questions > h3 { margin: 0; font-family: var(--okx-font-brand); font-size: 15px; font-weight: 600; }

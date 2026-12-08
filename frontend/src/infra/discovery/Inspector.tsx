@@ -20,7 +20,7 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "No
 const ABOVE = ["name", "native_id", "region", "account", "tags", "created", "state"];
 
 /** One resource into an accepted state of its account; that state's code is then written again. */
-function Adopt({ id, account }: { id: string; account: string }) {
+function Adopt({ id, account, onDone }: { id: string; account: string; onDone(): void }) {
   const states = useWritable(useSplit().data?.states ?? []).filter(s => s.account_id === account);
   const [state, setState] = useState("");
   const job = useAdopt(id);
@@ -31,7 +31,7 @@ function Adopt({ id, account }: { id: string; account: string }) {
         <option value="">Adopt into a state…</option>
         {states.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>
-      <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={!state || job.isPending} onClick={() => job.mutate(state)}>Adopt</button>
+      <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={!state || job.isPending} onClick={() => job.mutate(state, { onSuccess: onDone })}>Adopt</button>
       {job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)}</span></p>}
     </div>
   );
@@ -79,7 +79,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             </div>
           </>
         )}
-        {r?.status === "not_yet" && own?.status === "codable" && <Adopt id={r.id} account={r.account_id} />}
+        {r?.status === "not_yet" && own?.status === "codable" && <Adopt id={r.id} account={r.account_id} onDone={onClose} />}
         {r?.exception_reason && <p className={base.alert}><span><b>Exception.</b> {r.exception_reason}</span></p>}
         {extra}
       </div>

@@ -151,6 +151,8 @@ it("adopts one resource into an accepted state of its account and opens the run"
   fireEvent.change(pick, { target: { value: "s1" } });
   await press("Adopt");
   await waitFor(() => expect(sent).toEqual([{ path: "codify/adopt", body: { resource_id: "r9", state_id: "s1" } }]));
+  // The panel closes, so it never sits over the new run with the old status.
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "Resource queue" })).toBeNull());
 });
 
 it("puts what holds the code back before the homes to pick, 20 at a time", async () => {
