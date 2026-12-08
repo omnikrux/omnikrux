@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -122,6 +122,13 @@ class Infra:
 
 @pytest_asyncio.fixture
 async def infra(tmp_path) -> AsyncIterator[Infra]:
+    async with served(tmp_path, {p: FakeReader() for p in ("aws", "azure", "gcp", "oci")}) as it:
+        yield it
+
+
+@asynccontextmanager
+async def served(tmp_path, readers: dict | None, **more) -> AsyncIterator[Infra]:
+    """The app on a fake hub; `readers=None` is the real ones."""
     async with AsyncExitStack() as stack:
         hub = FakeHub(
             accounts=[{"id": "az1", "provider": "azure", "name": "Contoso", "scope": "t"}]
@@ -137,8 +144,8 @@ async def infra(tmp_path) -> AsyncIterator[Infra]:
             join_key=KEY,
             hub_url=f"http://127.0.0.1:{hub_sock.getsockname()[1]}",
             app_url=f"http://127.0.0.1:{port}",
+            **more,
         )
-        readers = {p: FakeReader() for p in ("aws", "azure", "gcp", "oci")}
         app = create_app(settings, port=port, readers=readers, sync_loop=False)
         await stack.enter_async_context(serving(app, [sock]))
         base = f"http://127.0.0.1:{port}"

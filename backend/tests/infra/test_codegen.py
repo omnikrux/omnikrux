@@ -1,11 +1,14 @@
 """The translator. Golden files are the `.tf` each cloud gets; after a deliberate change,
 regenerate them with UPDATE_GOLDEN=1 and read the diff."""
 
+import json
 import os
+import re
 from pathlib import Path
 
 import pytest
 
+from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra import codegen
 from omnikrux.infra.codegen.hcl import quote
 
@@ -262,3 +265,36 @@ def test_aws_listeners_and_records_match_the_load_balancer():
     assert '"TLS"' in main and "evaluate_target_health" in main
     by_key["front"]["core"]["scheme"] = "http"
     assert [p["field"] for p in codegen.validate(by_key["front"])] == ["core.listeners"]
+
+
+def _fake_aws(url="http://127.0.0.1:5000", *left_out):
+    names = [n for n in vars(CloudEndpoints()) if n.startswith("aws_") and n not in left_out]
+    return CloudEndpoints.from_json(json.dumps(dict.fromkeys(names, url)))
+
+
+def test_the_aws_provider_goes_local_only_with_an_endpoint_override():
+    environment = {"definitions": [make("aws", "data", "disk", {"size_gb": 1, "disk_type": "gp3"})]}
+    plain = codegen.render(environment)
+    assert "endpoints" not in plain["providers.tf"]
+    assert codegen.render(environment | {"endpoints": CloudEndpoints()}) == plain
+    # another cloud's fake changes nothing for AWS
+    azure_only = CloudEndpoints.from_json('{"azure_arm": "http://127.0.0.1:1"}')
+    assert codegen.render(environment | {"endpoints": azure_only}) == plain
+    assert codegen.aws.local_env(azure_only) == {}
+
+    code = codegen.render(environment | {"endpoints": _fake_aws()})["providers.tf"]
+    for service in ("acm", "ec2", "eks", "elbv2", "iam", "rds", "route53", "s3", "sts"):
+        assert re.search(rf'\n    {service} += "http://127\.0\.0\.1:5000"', code), service
+    for flag in ("skip_credentials_validation", "skip_requesting_account_id",
+                 "skip_metadata_api_check", "s3_use_path_style"):  # fmt: skip
+        assert re.search(rf'{flag} += "?true"?', code), flag
+    assert codegen.aws.local_env(_fake_aws()) == {"AWS_ENDPOINT_URL": "http://127.0.0.1:5000"}
+
+
+def test_a_half_set_aws_override_is_refused_so_nothing_reaches_the_real_cloud():
+    environment = {"definitions": [make("aws", "data", "disk", {"size_gb": 1, "disk_type": "gp3"})]}
+    half = _fake_aws("http://127.0.0.1:5000", "aws_rds")
+    with pytest.raises(ValueError, match="aws_rds"):
+        codegen.render(environment | {"endpoints": half})
+    with pytest.raises(ValueError, match="aws_rds"):
+        codegen.aws.local_env(half)

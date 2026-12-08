@@ -1,0 +1,144 @@
+"""Cloud against moto, a fake AWS on this machine: the real reader, and with `tofu` around
+(OMNIKRUX_TOFU or PATH) a real plan, apply, delete and the final snapshot cleanup. `tofu init`
+fetches the AWS provider from the OpenTofu registry."""
+
+import asyncio
+import json
+import os
+import shutil
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import pytest_asyncio
+
+from omnikrux.cloud.aws import AwsKeys, _call
+from omnikrux.cloud.endpoints import CloudEndpoints
+from omnikrux.infra import snapshots
+from tests.infra.conftest import served
+
+moto_server = pytest.importorskip("moto.server")
+pytestmark = pytest.mark.moto
+
+REGION = "us-east-1"
+KEYS = {"access_key_id": "testing", "secret_access_key": "testing"}
+
+
+@pytest.fixture
+def fake_aws():
+    server = moto_server.ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
+    server.start()
+    host, port = server.get_host_and_port()
+    url = f"http://{host}:{port}"
+    urls = {n: url for n in vars(CloudEndpoints()) if n.startswith("aws_")}
+    # moto has no Resource Explorer and answers 500; a path it answers 404 reads as "off"
+    urls["aws_resource_explorer_2"] = f"{url}/moto-api/off"
+    yield json.dumps(urls)
+    server.stop()
+
+
+@pytest_asyncio.fixture
+async def cloud(tmp_path, fake_aws):
+    async with served(tmp_path, None, cloud_endpoints=fake_aws) as it:
+        it.hub.accounts = [
+            {"id": "aws1", "provider": "aws", "name": "Fake AWS", "scope": "123456789012"}
+        ]
+        it.hub.lend["aws1"] = KEYS | {
+            "kind": "aws",
+            "regions": [REGION],
+            "expires_at": "2099-01-01T00:00:00+00:00",
+        }
+        it.offset = timedelta()
+        it.app.state.clock = lambda: datetime.now(UTC) + it.offset
+        yield it
+
+
+def aws(cloud, service, operation, **params):
+    endpoints, keys = cloud.app.state.endpoints, AwsKeys(*KEYS.values(), None)
+    return _call(service, operation, "check", REGION, endpoints, keys, **params)
+
+
+async def read(cloud, path: str) -> dict:
+    answer = await cloud.client.get(f"/api/infra{path}")
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def synced_types(cloud) -> set[str]:
+    await cloud.synced()
+    account = (await read(cloud, "/overview"))["accounts"][0]
+    assert account["state"] == "ok", account
+    found = await read(cloud, "/search?limit=1000")
+    return {r["type"] for group in found["groups"] for r in group["resources"]}
+
+
+async def test_the_aws_reader_reads_the_fake(cloud):
+    assert {"ec2:vpc", "ec2:subnet", "ec2:security-group"} <= await synced_types(cloud)
+
+
+async def ran(cloud, plan_id: str, *until: str) -> dict:
+    for _ in range(3000):
+        plan = await read(cloud, f"/plans/{plan_id}")
+        if plan["status"] in (*until, "failed"):
+            assert plan["status"] != "failed", (plan["error"], plan_id)
+            return plan
+        await asyncio.sleep(0.2)
+    raise AssertionError(f"the plan stayed {plan['status']}")
+
+
+async def plan_and_apply(cloud, environment_id: str, definitions: list[dict]) -> dict:
+    url = f"/api/infra/environments/{environment_id}"
+    saved = await cloud.client.put(f"{url}/definitions", json={"definitions": definitions})
+    assert saved.status_code == 200 and not saved.json()["problems"], saved.text
+    made = await cloud.client.post(f"{url}/plans")
+    assert made.status_code == 201, made.text
+    plan = await ran(cloud, made.json()["id"], "ready")
+    started = await cloud.client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    assert started.status_code == 200, started.text
+    cloud.offset += timedelta(hours=1)  # past the wait before a delete
+    return await ran(cloud, plan["id"], "applied")
+
+
+def definition(key: str, type_: str, core: dict, links: list | None = None) -> dict:
+    return {"key": key, "type": type_, "provider": "aws", "account_id": "aws1", "region": REGION,
+            "core": core, "links": links or []}  # fmt: skip
+
+
+async def test_plan_apply_delete_and_the_final_snapshot_cleanup(cloud):
+    tofu = os.environ.get("OMNIKRUX_TOFU") or shutil.which("tofu")
+    if not tofu:
+        pytest.skip("OpenTofu isn't installed")
+    cloud.app.state.runs.tofu = tofu
+    await cloud.synced()
+    made = await cloud.client.post(
+        "/api/infra/environments",
+        json={"service": "shop", "name": "try", "account_id": "aws1", "region": REGION},
+    )
+    assert made.status_code == 201, made.text
+    environment = made.json()["id"]
+    subnets = [{"name": n, "cidr": f"10.20.{i}.0/24"} for i, n in enumerate(("a", "b"))]
+    network = definition("net", "network", {"cidr": "10.20.0.0/16", "subnets": subnets})
+    database = definition(
+        "orders-db",
+        "database",
+        {"engine": "postgres", "version": "16", "size": "db.t4g.micro", "storage_gb": 20},
+        [{"to": "net", "kind": "network"}],
+    )
+    disk = definition("data", "disk", {"size_gb": 8, "disk_type": "gp3"})
+
+    await plan_and_apply(cloud, environment, [network, database, disk])
+    assert {"rds:db", "ec2:volume", "ec2:vpc"} <= await synced_types(cloud)
+    await plan_and_apply(cloud, environment, [network])
+
+    kept = (await read(cloud, f"/environments/{environment}"))["snapshots"]
+    assert len(kept) == 2, kept
+    assert aws(cloud, "rds", "describe_db_snapshots", SnapshotType="manual")["DBSnapshots"]
+    own = {"OwnerIds": ["self"]}
+    assert aws(cloud, "ec2", "describe_snapshots", **own)["Snapshots"]
+
+    await snapshots.tick(cloud.app.state)  # finds and tags them
+    cloud.offset += timedelta(days=8)
+    await snapshots.tick(cloud.app.state)
+    assert not aws(cloud, "rds", "describe_db_snapshots", SnapshotType="manual")["DBSnapshots"]
+    assert not aws(cloud, "ec2", "describe_snapshots", **own)["Snapshots"]
+    left = (await read(cloud, f"/environments/{environment}"))["snapshots"]
+    assert {row["status"] for row in left} == {"removed"}, left

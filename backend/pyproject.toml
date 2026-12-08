@@ -31,6 +31,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
     "radicale>=3.9.2",
+    "moto[server]>=5.2.6",
 ]
 
 [build-system]
@@ -53,6 +54,7 @@ markers = [
     "kind: needs a running kind cluster",
     "cloud_live: opt-in, read-only checks against the user's own cloud accounts",
     "mailpit: needs Mailpit on 127.0.0.1:1025 and :8025; skipped when absent",
+    "moto: runs a local fake AWS; skipped when moto is missing, the OpenTofu part when tofu is",
     "helm: needs the pinned Helm and chart archives in .tools/ (scripts/dev-monitoring-tools.sh); skipped when absent",
     "compose: needs Docker for docker compose config; skipped when absent",
 ]

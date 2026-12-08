@@ -26,6 +26,7 @@ def slug(text: str, limit: int = 63, sep: str = "-") -> str:
 
 class Doc:
     def __init__(self, environment: dict) -> None:
+        self.endpoints = environment.get("endpoints")  # a CloudEndpoints, for a local fake
         self.service = environment.get("service") or "service"
         self.env = environment.get("name") or "env"
         self.defs = {d.get("key"): d for d in environment.get("definitions") or []}

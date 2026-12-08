@@ -1,7 +1,9 @@
 """AWS: neutral definitions as hashicorp/aws resources."""
 
 import json
+from dataclasses import fields
 
+from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra.codegen.base import Broken, One, ident, is_cidr, span
 from omnikrux.infra.codegen.hcl import Ref
 
@@ -10,6 +12,46 @@ SOURCE, VERSION = "hashicorp/aws", "6.73.0"
 
 def provider(region: str, scope) -> dict:
     return {"region": "us-east-1" if region in ("", "global") else region}
+
+
+# The provider's name of every service the code below touches, and the endpoint that overrides it.
+_SERVICES = {"acm": "aws_acm", "ec2": "aws_ec2", "eks": "aws_eks", "elbv2": "aws_elbv2",
+             "iam": "aws_iam", "rds": "aws_rds", "route53": "aws_route53", "s3": "aws_s3",
+             "s3control": "aws_s3", "sts": "aws_sts"}  # fmt: skip
+
+
+def _faked(endpoints: CloudEndpoints) -> bool:
+    """Whether OMNIKRUX_CLOUD_ENDPOINTS points AWS at a fake. Half a fake is refused: the other
+    half would send the keys to the real AWS."""
+    changed = {
+        f.name
+        for f in fields(endpoints)
+        if f.name.startswith("aws_") and getattr(endpoints, f.name) != f.default
+    }
+    missing = sorted(set(_SERVICES.values()) - changed)
+    if changed and missing:
+        raise ValueError(f"OMNIKRUX_CLOUD_ENDPOINTS must also set {', '.join(missing)}.")
+    return bool(changed)
+
+
+def local(endpoints: CloudEndpoints, region: str) -> dict:
+    """Extra `provider "aws"` arguments against a local fake AWS; none without an override."""
+    if not _faked(endpoints):
+        return {}
+    return {
+        "skip_credentials_validation": True,
+        "skip_requesting_account_id": True,
+        "skip_metadata_api_check": "true",
+        "s3_use_path_style": True,
+        "endpoints": [{name: endpoints.url(of, region) for name, of in _SERVICES.items()}],
+    }
+
+
+def local_env(endpoints: CloudEndpoints) -> dict[str, str]:
+    """The catch-all for a run: a service or a saved plan with no endpoint of its own stays local."""
+    if not _faked(endpoints):
+        return {}
+    return {"AWS_ENDPOINT_URL": endpoints.url("aws_sts", "us-east-1")}
 
 
 def _subnet_refs(o: One, network: dict | None, public: bool | None = None) -> list[Ref]:

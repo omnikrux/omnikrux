@@ -36,6 +36,8 @@ def _provider(doc: Doc, providers: dict, d: dict) -> str:
     region = d["region"]
     scope = _scope(doc, d) if d["provider"] in ("azure", "gcp") else None
     settings = module.provider(region, scope)
+    if module is aws and doc.endpoints is not None:
+        settings |= aws.local(doc.endpoints, settings["region"])
     where = settings.get("region") or ("global" if d["provider"] == "gcp" else region)
     alias = ident(f"{where}_{d['account_id'][:8]}")
     if scope is not None and not isinstance(scope, Ref):
