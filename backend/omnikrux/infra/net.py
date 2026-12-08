@@ -353,7 +353,8 @@ def check(froms: list[End], tos: list[End], proto: str, port: int) -> Answer:
     if verdicts == {DENY} and not caveats:
         block = next(h for h in hops if h.verdict == DENY)
         open_after = _only_route(hops, what, "anywhere" if froms[0].kind == "internet" else a_name)
-        return Answer("blocked", f"{a_name} can't reach {b_name} on {what}. {block.text}.",
+        sentence = f"{a_name} can't reach {b_name} on {what}. {block.text.rstrip('.')}."
+        return Answer("blocked", sentence[0].upper() + sentence[1:],
                       open_after, hops)  # fmt: skip
     if verdicts == {ALLOW} and not caveats:
         return Answer("reachable", f"{a_name} can reach {b_name} on {what}.", [], hops)

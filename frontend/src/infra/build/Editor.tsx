@@ -185,7 +185,7 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
       </section>
       {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
-      {!planId && lost && <p className={shared.alert} data-tone="warn"><span>The cloud login of this environment is not available, so its blocks cannot be planned. <a href="#/settings/accounts">Add the login in Settings</a></span></p>}
+      {!planId && lost && <p className={shared.alert} data-tone="warn"><span>The cloud login of this environment is not available, so its blocks cannot be planned. <a href="#/settings/kubernetes">Add the login in Settings</a></span></p>}
       {!planId && !lost && [...reasons].filter(([, keys]) => keys.size > 1).map(([message, keys]) => <p key={message} className={shared.alert} data-tone="warn">{keys.size} blocks need attention: {message}</p>)}
       {drift.isError && <p className={shared.alert} data-tone="warn"><span>Drift could not be checked. {failure(drift.error)}</span></p>}
 
