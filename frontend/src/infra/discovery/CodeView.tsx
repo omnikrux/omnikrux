@@ -122,7 +122,10 @@ export default function CodeView(view: ViewProps) {
   const running = run.data?.status === "running";
   const questions = useQuestions(running);
   const start = useStartCode();
-  const open = questions.data ?? [];
+  // Picking a home for something nothing was written for waits behind what holds the code back.
+  const open = [...(questions.data ?? [])].sort((a, b) => Number(a.kind === "two_states") - Number(b.kind === "two_states"));
+  // The server sends one per resource with no clear home, which can be thousands.
+  const [limit, setLimit] = useState(20);
   const pending = useWritable(split.data?.states ?? []);
   const accepted = split.data?.states.some(s => s.accepted);
   // Cancel, an answer or a finished run removes the control that had the focus.
@@ -172,7 +175,8 @@ export default function CodeView(view: ViewProps) {
             <section className={styles.questions} aria-labelledby="infra-questions">
               <h3 id="infra-questions">Questions for you ({num(open.length)})</h3>
               <p className={base.hint}>Each one holds back only its own resource, not the rest of its state. If its state is being written now, your answer is used right after.</p>
-              {open.map(q => <QuestionCard key={q.id} q={q} state={split.data?.states.find(s => s.id === q.state_id)?.name ?? BUCKETS[q.state_id as Bucket] ?? q.state_id} onOpen={view.onOpen} />)}
+              {open.slice(0, limit).map(q => <QuestionCard key={q.id} q={q} state={split.data?.states.find(s => s.id === q.state_id)?.name ?? BUCKETS[q.state_id as Bucket] ?? q.state_id} onOpen={view.onOpen} />)}
+              {open.length > limit && <button type="button" className={base.btn} onClick={() => setLimit(n => n + 20)}>Show more ({num(open.length - limit)} left)</button>}
             </section>
           )}
         </div>

@@ -152,3 +152,14 @@ it("adopts one resource into an accepted state of its account and opens the run"
   await press("Adopt");
   await waitFor(() => expect(sent).toEqual([{ path: "codify/adopt", body: { resource_id: "r9", state_id: "s1" } }]));
 });
+
+it("puts what holds the code back before the homes to pick, 20 at a time", async () => {
+  const home = (i: number) => ({ ...question, id: `h${i}`, kind: "two_states", label: "State", name: `loose-${i}` });
+  api({ latest: run({ status: "done" }), questions: [...Array.from({ length: 25 }, (_, i) => home(i)), question] });
+  show();
+  const cards = await screen.findAllByRole("form");
+  expect(cards).toHaveLength(20);
+  expect(cards[0].getAttribute("aria-label")).toBe("password, shop-db");
+  await press("Show more (6 left)");
+  expect(screen.getAllByRole("form")).toHaveLength(26);
+});
