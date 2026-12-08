@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { ago, providerOf, PROVIDERS, type Account, type Overview, type Provider } from "./api";
+import { ago, daysLeft, providerOf, PROVIDERS, shortDay, type Account, type Attention as Row, type Overview, type Provider } from "./api";
 import styles from "./Infra.module.css";
 
 export function Mark({ provider }: { provider: Provider }) {
@@ -7,7 +7,7 @@ export function Mark({ provider }: { provider: Provider }) {
   return <span className={styles.pv} data-p={provider} title={p.label} aria-label={p.label}>{p.mark}</span>;
 }
 
-const Lock = () => <svg className={styles.lock} viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" /></svg>;
+export const Lock = () => <svg className={styles.lock} viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" /></svg>;
 /** A search value, quoted when it holds a space or a quote. */
 const val = (v: string) => (/[\s"'\\]/.test(v) ? `"${v.replace(/["\\]/g, "\\$&")}"` : v);
 const envLabel = (e: string) => (e === "none" ? "no env tag" : e);
@@ -16,30 +16,34 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 export function Grid({ o, syncing, onSearch, onCanvas }: { o: Overview; syncing: boolean; onSearch(q: string): void; onCanvas(service: string, env: string): void }) {
   const { environments, protected: locked, services } = o.grid;
   const empty = services.length === 0 && o.not_grouped.resources === 0;
+  const marks = new Set(o.accounts.map(a => a.provider)).size > 1;
+  const split = new Set(services.flatMap(s => Object.values(s.cells).flatMap(c => c.regions.map(r => r[0])))).size > 1;
   return (
     <section className={`${styles.island} ${styles.tile} ${styles.svc}`} aria-labelledby="infra-grid">
       <h2 id="infra-grid">Services and environments <small>{plural(o.totals.services, "service")}, {plural(o.totals.environments, "environment")}, suggested from tags</small></h2>
       {empty ? <p className={styles.hint}>{syncing ? "This fills in as each account finishes syncing." : "No resources found yet."}</p> : (
         <div className={styles.scrollX}>
-          <div className={styles.mx} style={{ gridTemplateColumns: `minmax(130px, 150px) repeat(${environments.length}, minmax(130px, 1fr))` }}>
-            <span />
-            {environments.map(e => <span key={e} className={styles.hd}>{locked.includes(e) ? `${e}, protected` : envLabel(e)}</span>)}
+          <div className={styles.mx} style={{ gridTemplateColumns: `minmax(108px, 140px) repeat(${environments.length}, minmax(100px, 1fr))` }}>
+            <span className={styles.sn} />
+            {environments.map(e => <span key={e} className={styles.hd}>{envLabel(e)}{locked.includes(e) && <><Lock /><span className={styles.sr}>, protected</span></>}</span>)}
             {services.map(s => (
               <Fragment key={s.name}>
-                <div className={styles.sn}><b>{s.name}</b>{s.team && <small>team {s.team}</small>}</div>
+                <div className={styles.sn}><b>{s.name}</b>{s.team && <small title="team tag">{s.team}</small>}</div>
                 {environments.map(e => {
                   const c = s.cells[e];
                   if (!c) return <div key={e} className={`${styles.envc} ${styles.no}`} aria-hidden="true" />;
+                  const regions = split ? c.regions.slice(0, 3).map(([r, n]) => `${r} ${n}`) : [];
+                  if (split && c.regions.length > 3) regions.push(`${c.regions.length - 3} more regions`);
                   return (
                     <div key={e} className={styles.envw}>
                     <button type="button" className={styles.envc} onClick={() => onSearch(`service:${val(s.name)} env:${val(e)}`)}
-                      aria-label={`${s.name}, ${envLabel(e)}${locked.includes(e) ? ", protected" : ""}: ${plural(c.resources, "resource")}${c.current ? "" : ", not current"}`}>
+                      aria-label={`${s.name}, ${envLabel(e)}${locked.includes(e) ? ", protected" : ""}: ${[plural(c.resources, "resource"), ...regions].join(", ")}${c.current ? "" : ", not current"}`}>
                       <span className={styles.a}>
                         <i className={styles.dot} data-tone={c.current ? "ok" : "warn"} />
-                        {c.providers.map(p => <Mark key={p} provider={p} />)}
-                        {locked.includes(e) && <Lock />}
+                        {marks && c.providers.map(p => <Mark key={p} provider={p} />)}
+                        <small>{plural(c.resources, "resource")}{c.current ? "" : ", not current"}</small>
                       </span>
-                      <small>{plural(c.resources, "resource")}{c.current ? "" : ", not current"}</small>
+                      {regions.map(r => <span key={r} className={styles.region}>{r}</span>)}
                     </button>
                       <button type="button" className={styles.cvOpen} aria-label={`Canvas for ${s.name}, ${envLabel(e)}`} onClick={() => onCanvas(s.name, e)}>Canvas</button>
                     </div>
@@ -101,25 +105,50 @@ export function Clouds({ o, now, refreshing, onRefresh }: { o: Overview; now: Da
   );
 }
 
-const LOOK: Record<string, [string, "bad" | "warn" | "info"]> = {
-  public_buckets: ["Public", "bad"], stopped_vms: ["Waste", "warn"], no_owner: ["Owner", "warn"],
-  certs_expiring: ["Expiry", "info"], accounts_failing: ["Sync", "bad"], search_off: ["Setup", "info"],
+const LOOK: Record<string, [label: string, tone: "bad" | "warn" | "info", next: string]> = {
+  public_buckets: ["Public", "bad", "Check it should be open"], certs_expiring: ["Expiry", "warn", "Renew it"],
+  accounts_failing: ["Sync", "bad", "Check its login"], waste: ["Waste", "warn", "Delete what nobody uses"],
+  no_owner: ["Owner", "info", "Add an owner tag"],
 };
+const buildLink = (id: string) => `#/infra/build/${encodeURIComponent(id)}`;
 
-export function NeedsLook({ o, onLook }: { o: Overview; onLook(code: string): void }) {
+/** The final snapshots that go first, named, with their day. They are removed by themselves. */
+function Removals({ snapshots }: { snapshots: NonNullable<Row["snapshots"]> }) {
+  const day = shortDay(snapshots[0].remove_after);
+  const names = snapshots.filter(s => shortDay(s.remove_after) === day).map(s => s.name);
+  const later = snapshots.length - Math.min(names.length, 3);
+  return <a href={buildLink(snapshots[0].environment_id)}>{names.slice(0, 3).join(", ")} removed on {day}{later > 0 ? `, ${later} more after` : ""}</a>;
+}
+
+/** What needs a look, above the grid, riskiest first. Nothing to say means no box. */
+export function Attention({ o, now, onLook, onOpen }: { o: Overview; now: Date; onLook(code: string): void; onOpen(id: string): void }) {
+  if (!o.needs_look.length) return null;
   return (
-    <section className={`${styles.island} ${styles.tile}`} aria-labelledby="infra-look">
-      <h2 id="infra-look">Needs a look <small>{o.needs_look.length ? plural(o.needs_look.length, "thing") : ""}</small></h2>
-      {o.needs_look.length === 0 && <p className={styles.hint}>Nothing stands out in what OmniKrux has synced.</p>}
-      {o.needs_look.map(n => {
-        const [label, tone] = LOOK[n.code] ?? ["Check", "info"];
-        return (
-          <div key={n.code} className={styles.nl}>
-            <span className={styles.badge} data-tone={tone}>{label}</span><span>{n.text}</span>
-            <button type="button" className={styles.link} aria-label={`Show: ${n.text}`} onClick={() => onLook(n.code)}>Show</button>
-          </div>
-        );
-      })}
+    <section className={`${styles.island} ${styles.attention}`} aria-label="Needs a look">
+      <ul className={styles.plain}>
+        {o.needs_look.slice(0, 5).map(n => {
+          let [label, tone, next] = LOOK[n.code] ?? ["Check", "info", ""];
+          const left = n.expires ? daysLeft(n.expires, now) : null;
+          if (left?.tone === "bad") tone = "bad";
+          if (n.code === "accounts_failing") next = o.accounts.find(a => a.name === n.worst)?.error?.fix ?? next;
+          const snapshots = n.snapshots ?? [];
+          return (
+            <li key={n.code} className={styles.nl} data-tone={tone}>
+              <span className={styles.badge} data-tone={tone}>{label}</span>
+              <span>{n.text}</span>
+              <span className={styles.worst}>
+                {n.resource_id ? <button type="button" className={styles.link} onClick={() => onOpen(n.resource_id!)}>{n.worst}</button> : n.code !== "waste" && <b>{n.worst}</b>}
+                {left && <span data-tone={left.tone}>{left.text}</span>}
+                {snapshots.length > 0 && <Removals snapshots={snapshots} />}
+              </span>
+              <span className={styles.next}>{next}</span>
+              {n.code === "waste" && n.resources === 0
+                ? <a className={styles.link} href={buildLink(snapshots[0].environment_id)}>Open</a>
+                : <button type="button" className={styles.link} aria-label={`Show: ${n.text}`} onClick={() => onLook(n.code)}>Show</button>}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

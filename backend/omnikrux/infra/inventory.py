@@ -253,7 +253,7 @@ async def map_(
                 "service": s,
                 "env": e,
                 "region": region,
-                "protected": e in rules.PROTECTED,
+                "protected": rules.protected(e or ""),
                 "tiles": tiles,
             }
             for (s, e, region), tiles in sorted(

@@ -564,13 +564,24 @@ async def canvas(ctx: Ctx, network: Stored) -> Canvas:
         raise Unsupported("The canvas draws a VPC.")
     vpc = await _vpc(ctx, keys, region, rid)
     f = [{"Name": "vpc-id", "Values": [rid]}]
+    notes: dict[str, str] = {}  # by what is missing, so a refusal is said once
+
+    async def optional(what: str, read, empty=()):
+        """A part of the drawing the rest does without: its refusal is a note."""
+        try:
+            return await read
+        except CloudError as exc:
+            notes.setdefault(what, f"{what} not shown: {exc.message}")
+            return empty
+
     reservations, lbs, dbs, peerings = await asyncio.gather(
         _pages(ctx, keys, "ec2", "describe_instances", region, "Reservations", Filters=f),
-        _pages(ctx, keys, "elbv2", "describe_load_balancers", region, "LoadBalancers", "Marker",
-               "NextMarker"),
-        _pages(ctx, keys, "rds", "describe_db_instances", region, "DBInstances", "Marker"),
-        _pages(ctx, keys, "ec2", "describe_vpc_peering_connections", region,
-               "VpcPeeringConnections"),
+        optional("Load balancers", _pages(ctx, keys, "elbv2", "describe_load_balancers", region,
+                                          "LoadBalancers", "Marker", "NextMarker")),
+        optional("Databases", _pages(ctx, keys, "rds", "describe_db_instances", region,
+                                     "DBInstances", "Marker")),
+        optional("Peerings", _pages(ctx, keys, "ec2", "describe_vpc_peering_connections", region,
+                                    "VpcPeeringConnections")),
     )  # fmt: skip
     me = vpc.arn("vpc", rid)
     blocks = [Block(me, network.name if network.type == "ec2:vpc" else rid, "network")]
@@ -601,11 +612,13 @@ async def canvas(ctx: Ctx, network: Stored) -> Canvas:
         blocks.append(Block(b["LoadBalancerArn"], b["LoadBalancerName"], "lb", me))
         for g in b.get("SecurityGroups") or []:
             members.setdefault(g, []).append(b["LoadBalancerArn"])
-        groups = await _pages(ctx, keys, "elbv2", "describe_target_groups", region, "TargetGroups",
-                              "Marker", "NextMarker", LoadBalancerArn=b["LoadBalancerArn"])  # fmt: skip
+        groups = await optional("Target groups", _pages(
+            ctx, keys, "elbv2", "describe_target_groups", region, "TargetGroups", "Marker",
+            "NextMarker", LoadBalancerArn=b["LoadBalancerArn"]))  # fmt: skip
         for tg in groups:
-            health = await _r(ctx, keys, "elbv2", "describe_target_health", region,
-                              TargetGroupArn=tg["TargetGroupArn"])  # fmt: skip
+            health = await optional("Load balancer targets", _r(
+                ctx, keys, "elbv2", "describe_target_health", region,
+                TargetGroupArn=tg["TargetGroupArn"]), {})  # fmt: skip
             for h in health.get("TargetHealthDescriptions") or []:
                 target = by_instance.get(pick(h, "Target.Id") or "")
                 if target:
@@ -634,4 +647,4 @@ async def canvas(ctx: Ctx, network: Stored) -> Canvas:
                     lines += [Line(a, b, "rule", label) for b in members.get(gid, []) if a != b]
     # shortcut: DNS lines (Route 53 records naming a load balancer) are not drawn yet; add them
     # when a private zone read is added to the canvas
-    return Canvas(blocks, lines)
+    return Canvas(blocks, lines, list(notes.values()))

@@ -114,7 +114,9 @@ async def test_admin_ports_rank_first_on_the_overview(infra):
     await infra.synced()
     needs = (await infra.client.get("/api/infra/overview")).json()["needs_look"]
     assert needs[0] == {"code": "open_admin_ports", "count": 1, "tone": "bad",
-                        "text": "1 resource is open to the internet on admin ports"}  # fmt: skip
+                        "text": "1 resource is open to the internet on admin ports",
+                        "worst": "launch-wizard-3",
+                        "resource_id": rules.resource_id(ACCT, "sg-wiz")}  # fmt: skip
     found = (await infra.client.get("/api/infra/search?look=open_admin_ports")).json()
     assert [r["name"] for g in found["groups"] for r in g["resources"]] == ["launch-wizard-3"]
 

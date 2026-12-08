@@ -261,3 +261,22 @@ async def test_canvas_draws_the_vpc_with_routes_targets_and_rules():
              ((x.a, x.b, x.kind, x.label) for x in got.lines)}  # fmt: skip
     assert ("1", "i-web", "target") in lines and ("1", "i-web", "rule") in lines
     assert ("sn-a", "igw-1", "route") in lines
+
+
+async def test_canvas_draws_the_rest_when_an_optional_read_is_refused():
+    vpc = f"arn:aws:ec2:eu-west-1:{ACCT}:vpc/vpc-1"
+    answers = {**world(), ("elbv2", "describe_target_groups"): DENIED,
+               ("rds", "describe_db_instances"): DENIED}  # fmt: skip
+    got = await aws_debug.canvas(
+        make_ctx(CREDS, aws=answers, scope=ACCT), stored(vpc, "ec2:vpc", "main")
+    )
+    assert {"network", "subnet", "vm", "lb"} <= {b.kind for b in got.blocks}
+    assert sorted(got.notes) == [
+        "Databases not shown: Grant rds:DescribeDBInstances to this AWS login.",
+        "Target groups not shown: Grant elasticloadbalancing:DescribeTargetGroups to this AWS login.",
+    ]
+    answers = {**world(), ("ec2", "describe_instances"): DENIED}
+    with pytest.raises(CloudError):
+        await aws_debug.canvas(
+            make_ctx(CREDS, aws=answers, scope=ACCT), stored(vpc, "ec2:vpc", "main")
+        )
