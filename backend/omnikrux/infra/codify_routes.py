@@ -68,33 +68,47 @@ async def _accepted(session, state_ids) -> list[SplitState]:
     return states
 
 
+def _fits(why: str | None) -> list[str]:
+    """The states the split found for a resource, likelier first ("Fits a and b; ...")."""
+    # shortcut: read back from the why text, store the candidates if labels ever hold " and "
+    if not (why or "").startswith("Fits "):
+        return []
+    return why.removeprefix("Fits ").split(";")[0].split(" and ")
+
+
 async def _two_states(request: Request, session, account_ids: set[str]) -> None:
-    """A question for each resource with no clear home, among the accepted states it could join."""
-    homes: dict[str, list[SplitState]] = {}
-    for s in await session.scalars(
-        select(SplitState)
-        .where(SplitState.account_id.in_(account_ids), SplitState.environment_id.is_not(None))
+    """A question for each resource the split found two or more states for, among those of
+    them that are accepted. No clear home without candidates is resolved in Split review."""
+    labels: dict[tuple[str, str], list[str]] = {}  # (account, label) to accepted state ids
+    for s, e in await session.execute(
+        select(SplitState, Environment)
+        .join(Environment, Environment.id == SplitState.environment_id)
+        .where(SplitState.account_id.in_(account_ids))
         .order_by(SplitState.name)
     ):
-        homes.setdefault(s.account_id, []).append(s)
-    asked = set(await session.scalars(
-        select(Question.resource_id).where(Question.kind == "two_states", Question.answer.is_(None))
-    ))  # fmt: skip
+        for name in {"-".join(x for x in (s.service, s.environment) if x), f"{e.service}-{e.name}"}:
+            labels.setdefault((s.account_id, name), []).append(s.id)
+    open_ = {q.resource_id: q for q in await session.scalars(
+        select(Question).where(Question.kind == "two_states", Question.answer.is_(None))
+    )}  # fmt: skip
     for member in await session.scalars(
-        select(SplitMember).where(
-            SplitMember.state_id == "no_clear_home", SplitMember.account_id.in_(account_ids)
-        )
+        select(SplitMember).where(SplitMember.account_id.in_(account_ids))
     ):
-        states = homes.get(member.account_id) or []
-        if member.resource_id in asked or not states:
-            continue
-        named = [s.id for s in states if s.name in member.why]
-        choices = [s.id for s in states] + ["leave_out"]
-        session.add(Question(
-            id=uuid.uuid4().hex, state_id="no_clear_home", resource_id=member.resource_id,
-            kind="two_states", path=None, label="State", message=TWO_STATES, choices=choices,
-            suggested=(named or choices)[0], created_at=request.app.state.clock(),
-        ))  # fmt: skip
+        candidates = [] if member.state_id != "no_clear_home" else [
+            i for name in _fits(member.why) for i in labels.get((member.account_id, name), [])
+        ]  # fmt: skip
+        choices = [*dict.fromkeys(candidates), "leave_out"]
+        asked = open_.get(member.resource_id)
+        if asked is not None and asked.choices != choices:  # out of date: asked again below
+            await session.delete(asked)
+            asked = None
+        if asked is None and candidates:
+            session.add(Question(
+                id=uuid.uuid4().hex, state_id="no_clear_home", resource_id=member.resource_id,
+                kind="two_states", path=None, label="State",
+                message=f"{TWO_STATES} {member.why}.", choices=choices,
+                suggested=choices[0], created_at=request.app.state.clock(),
+            ))  # fmt: skip
 
 
 @router.post("/codify", status_code=202)

@@ -124,7 +124,7 @@ export default function CodeView(view: ViewProps) {
   const start = useStartCode();
   // Picking a home for something nothing was written for waits behind what holds the code back.
   const open = [...(questions.data ?? [])].sort((a, b) => Number(a.kind === "two_states") - Number(b.kind === "two_states"));
-  // The server sends one per resource with no clear home, which can be thousands.
+  // Paged: a big account can still hold many questions at once.
   const [limit, setLimit] = useState(20);
   const pending = useWritable(split.data?.states ?? []);
   const accepted = split.data?.states.some(s => s.accepted);
