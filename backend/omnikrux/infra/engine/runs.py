@@ -184,6 +184,9 @@ class Runs:
         if "aws" in accounts.values():
             try:
                 run.env |= aws.local_env(self.state.endpoints)
+                if aws.stale(self.state.endpoints, plan.code):
+                    message = "The AWS endpoints changed since this plan was made. Plan again."
+                    raise TofuFailed(message, code="invalid")
             except ValueError as exc:
                 raise TofuFailed(str(exc), code="invalid") from None
         run.env |= self.extra_env

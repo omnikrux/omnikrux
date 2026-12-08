@@ -107,13 +107,13 @@ class Infra:
     readers: dict[str, FakeReader]
     base: str
 
-    async def synced(self, account_id: str | None = None) -> None:
+    async def synced(self, account_id: str | None = None, seconds: float = 5) -> None:
         answer = await self.client.post("/api/infra/refresh", json={"account_id": account_id})
         assert answer.status_code == 202, answer.text
-        await self.settle()
+        await self.settle(seconds)
 
-    async def settle(self) -> None:
-        for _ in range(500):
+    async def settle(self, seconds: float = 5) -> None:
+        for _ in range(int(seconds * 100)):
             if not self.app.state.syncer.running:
                 return
             await asyncio.sleep(0.01)

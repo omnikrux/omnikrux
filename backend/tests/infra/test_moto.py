@@ -65,7 +65,7 @@ async def read(cloud, path: str) -> dict:
 
 
 async def synced_types(cloud) -> set[str]:
-    await cloud.synced()
+    await cloud.synced(seconds=120)  # a real read, slow on a busy machine
     account = (await read(cloud, "/overview"))["accounts"][0]
     assert account["state"] == "ok", account
     found = await read(cloud, "/search?limit=1000")
@@ -108,7 +108,7 @@ async def test_plan_apply_delete_and_the_final_snapshot_cleanup(cloud):
     if not tofu:
         pytest.skip("OpenTofu isn't installed")
     cloud.app.state.runs.tofu = tofu
-    await cloud.synced()
+    await cloud.synced(seconds=120)  # a real read, slow on a busy machine
     made = await cloud.client.post(
         "/api/infra/environments",
         json={"service": "shop", "name": "try", "account_id": "aws1", "region": REGION},

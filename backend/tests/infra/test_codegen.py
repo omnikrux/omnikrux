@@ -298,3 +298,12 @@ def test_a_half_set_aws_override_is_refused_so_nothing_reaches_the_real_cloud():
         codegen.render(environment | {"endpoints": half})
     with pytest.raises(ValueError, match="aws_rds"):
         codegen.aws.local_env(half)
+
+
+def test_a_plan_saved_before_the_override_changed_is_refused():
+    environment = {"definitions": [make("aws", "data", "disk", {"size_gb": 1, "disk_type": "gp3"})]}
+    off, on = CloudEndpoints(), _fake_aws()
+    plain = codegen.render(environment)
+    local = codegen.render(environment | {"endpoints": on})
+    assert codegen.aws.stale(on, plain) and codegen.aws.stale(off, local)
+    assert not codegen.aws.stale(on, local) and not codegen.aws.stale(off, plain)

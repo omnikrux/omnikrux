@@ -1,6 +1,7 @@
 """AWS: neutral definitions as hashicorp/aws resources."""
 
 import json
+import re
 from dataclasses import fields
 
 from omnikrux.cloud.endpoints import CloudEndpoints
@@ -52,6 +53,12 @@ def local_env(endpoints: CloudEndpoints) -> dict[str, str]:
     if not _faked(endpoints):
         return {}
     return {"AWS_ENDPOINT_URL": endpoints.url("aws_sts", "us-east-1")}
+
+
+def stale(endpoints: CloudEndpoints, code: dict[str, str]) -> bool:
+    """A saved plan carries the provider it was made with: refuse it once the override changed."""
+    planned = any(re.search(r"(?m)^\s*s3_use_path_style\s*=", text) for text in code.values())
+    return planned != _faked(endpoints)
 
 
 def _subnet_refs(o: One, network: dict | None, public: bool | None = None) -> list[Ref]:
