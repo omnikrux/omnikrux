@@ -70,13 +70,26 @@ async def test_paging_follows_next_token():
 
 
 async def test_resource_explorer_off_notice_and_bucket_fallback():
+    glue = "arn:aws:glue:eu-west-1:123456789012:job/etl"
     ctx = make_ctx(CREDS, aws=reads({
         ("resource-explorer-2", "list_resources"): CloudError("off", status=404),
         ("s3", "list_buckets"): {"Buckets": [{"Name": "logs"}]},
+        ("resourcegroupstaggingapi", "get_resources"): {"ResourceTagMappingList": [
+            {"ResourceARN": glue, "Tags": [{"Key": "team", "Value": "data"}]}]},
     }))  # fmt: skip
+    last = {}
+    ctx.step = lambda service, region, status, count: last.__setitem__(
+        (service, region), (status, count)
+    )
     got = await aws.collect(ctx)
     assert [n.code for n in got.notices] == ["search_off"]
+    assert "only when they carry tags" in got.notices[0].message
     assert [r.native_id for r in got.resources if r.kind == "bucket"] == ["arn:aws:s3:::logs"]
+    # the scan says what coverage says, and adds up to what was found, tag-only finds included
+    assert last[("resource-explorer-2", "global")] == ("not_enabled", None)
+    assert last[("tagging", "eu-west-1")] == ("done", 1)
+    assert glue in {r.native_id for r in got.resources}
+    assert sum(count or 0 for _, count in last.values()) == len(got.resources)
 
 
 class _AllDenied(dict):

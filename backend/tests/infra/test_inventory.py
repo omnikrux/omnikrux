@@ -185,9 +185,16 @@ async def test_a_failed_read_keeps_what_it_saw_before(infra):
     reader.resources = [*ESTATE, table]
     await infra.synced()
     reader.resources, reader.unread = ESTATE, {("dynamodb", "eu-west-1")}
+    infra.app.state.clock = lambda: NOW + timedelta(hours=1)
     await infra.synced()
     kept = (await infra.client.get("/api/infra/inventory/dynamodb:table")).json()
     assert [r["name"] for r in kept["rows"]] == ["orders"]
+    # kept rows carry the time they were last read, so the screens warn
+    assert kept["read_at"] == NOW.isoformat()
+    fresh = (await infra.client.get("/api/infra/inventory/ec2:instance")).json()
+    assert fresh["read_at"] == (NOW + timedelta(hours=1)).isoformat()
+    for path in ("inventory", "map"):
+        assert (await infra.client.get(f"/api/infra/{path}")).json()["read_at"] == NOW.isoformat()
     changes = (await infra.client.get("/api/infra/overview")).json()["changes"]
     assert "orders" not in str(changes)
     reader.unread = set()

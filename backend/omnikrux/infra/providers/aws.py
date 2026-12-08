@@ -46,7 +46,8 @@ KIND = {
 }
 _RE_OFF = Notice(
     "search_off",
-    "Resource Explorer is off in this account, so OmniKrux lists the core types only.",
+    "Resource Explorer is off in this account, so OmniKrux reads the common types directly and "
+    "finds other types only when they carry tags.",
     "https://console.aws.amazon.com/resource-explorer/home",
 )
 _DENIED = (401, 403)
@@ -468,7 +469,8 @@ async def _lbs(s: _Step) -> None:
               state=pick(b, "State.Code"), created=b.get("CreatedTime"), tags=tags.get(arn),
               props=b | {"Listeners": ls},
               cells={"scheme": b.get("Scheme"), "dns": b.get("DNSName"),
-                     "listeners": ", ".join(f"{x.get('Protocol')}:{x.get('Port')}" for x in ls),
+                     "listeners": ", ".join(f"{x.get('Protocol')}:{x.get('Port')}" for x in ls)
+                     or "none",
                      "targets": f"{health_of.count('healthy')} of {len(health_of)} healthy"
                      if health_of else "none"})  # fmt: skip
 
@@ -828,6 +830,7 @@ async def collect(ctx: Ctx) -> Collected:
         if search["status"] != "read":
             if search["status"] == "failed":  # an index that does not exist answers 404 or 400
                 search["status"], search["message"] = "not_enabled", None
+                ctx.step("resource-explorer-2", "global", "not_enabled", None)
             notices.append(_RE_OFF)
             ctx.phase("Reading tags")
             ctx.step("s3", "global", "waiting", None)
@@ -839,7 +842,12 @@ async def collect(ctx: Ctx) -> Collected:
                     group.create_task(scan.run("tagging", region, [_tagging], enabled[region]))
     except* CloudError as failed:
         raise failed.exceptions[0] from None
+    before = len(scan.found)
     found = _finish(scan)
+    for c in scan.coverage:  # what only the search or the tags found counts on that step
+        if c["service"] in ("resource-explorer-2", "tagging") and c["status"] == "read":
+            c["count"] = sum(c["region"] in ("global", f.region) for f in found[before:])
+            ctx.step(c["service"], c["region"], "done", c["count"])
     reads = [c for c in scan.coverage if c["service"] not in ("resource-explorer-2", "tagging")]
     if scan.refused and not any(c["status"] == "read" for c in reads):
         raise scan.refused

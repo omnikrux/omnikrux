@@ -29,7 +29,12 @@ def _where(ids: set[str], region: str | None):
     return where & (Resource.region == region) if region else where
 
 
-def _read_at(v: View, ids: set[str]) -> str | None:
+async def _read_at(session: Session, v: View, ids: set[str], where) -> str | None:
+    """When the oldest row in view was read. Rows kept from a failed or refused read keep that
+    older time, so the screens warn instead of showing them as current."""
+    oldest = await session.scalar(select(func.min(Resource.last_seen)).where(where))
+    if oldest is not None:
+        return iso(utc(oldest))
     times = [utc(v.rows[i].updated_at) for i in ids if i in v.rows and v.rows[i].updated_at]
     return iso(max(times)) if times else None
 
@@ -62,7 +67,7 @@ async def inventory(
             "typed": type_ in catalog.COLUMNS,
         })  # fmt: skip
     return {
-        "read_at": _read_at(v, ids),
+        "read_at": await _read_at(session, v, ids, where),
         "scanning": any(i in v.syncer.running for i in ids),
         "totals": {
             "resources": sum(c for _, c, _ in by_type),
@@ -137,7 +142,7 @@ async def inventory_type(
         "type": type_,
         "label": catalog.label(type_),
         "category": catalog.category(type_),
-        "read_at": _read_at(v, ids),
+        "read_at": await _read_at(session, v, ids, where),
         "columns": [{"key": k, "label": label} for k, label in columns],
         "rows": [
             {
@@ -229,9 +234,8 @@ async def map_(
 ) -> dict:
     v = await view(request, session)
     ids = _accounts(v, account)
-    rows = await session.scalars(
-        select(Resource).where(Resource.account_id.in_(ids)).order_by(Resource.name, Resource.id)
-    )
+    where = Resource.account_id.in_(ids)
+    rows = await session.scalars(select(Resource).where(where).order_by(Resource.name, Resource.id))
     fog: dict[str, list] = {"cloud_made": [], "elsewhere": [], "no_service": []}
     territories: dict[tuple, list] = {}
     regions: set[str] = set()
@@ -243,11 +247,11 @@ async def map_(
         elif r.service is None:
             fog["no_service"].append(tile)
         else:
-            where = r.region or GLOBAL
-            regions.add(where)
-            territories.setdefault((r.service, r.environment, where), []).append(tile)
+            place = r.region or GLOBAL
+            regions.add(place)
+            territories.setdefault((r.service, r.environment, place), []).append(tile)
     return {
-        "read_at": _read_at(v, ids),
+        "read_at": await _read_at(session, v, ids, where),
         "regions": sorted(regions, key=lambda x: (x == GLOBAL, x)),
         "territories": [
             {
