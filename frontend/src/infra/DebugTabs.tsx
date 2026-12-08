@@ -7,19 +7,20 @@ export const TABS = [["overview", "Overview"], ["changes", "What changed"], ["he
 export type TabId = (typeof TABS)[number][0];
 
 /** ARIA tabs: arrows, Home and End move between them. The panel is rendered by the caller. */
-export function TabRow({ tab, onTab }: { tab: TabId; onTab(t: TabId): void }) {
+export function TabRow<T extends string = TabId>({ tab, onTab, tabs }: { tab: T; onTab(t: T): void; tabs?: readonly (readonly [T, string])[] }) {
+  const list = tabs ?? (TABS as unknown as readonly (readonly [T, string])[]);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent) => {
-    const i = TABS.findIndex(t => t[0] === tab);
-    const to = e.key === "ArrowRight" ? (i + 1) % TABS.length : e.key === "ArrowLeft" ? (i + TABS.length - 1) % TABS.length : e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : -1;
+    const i = list.findIndex(t => t[0] === tab);
+    const to = e.key === "ArrowRight" ? (i + 1) % list.length : e.key === "ArrowLeft" ? (i + list.length - 1) % list.length : e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : -1;
     if (to < 0) return;
     e.preventDefault();
-    onTab(TABS[to][0]);
+    onTab(list[to][0]);
     refs.current[to]?.focus();
   };
   return (
     <div role="tablist" aria-label="Resource" className={styles.tabs} onKeyDown={onKey}>
-      {TABS.map(([id, label], i) => (
+      {list.map(([id, label], i) => (
         <button key={id} ref={el => { refs.current[i] = el; }} type="button" role="tab" id={`infra-tab-${id}`} aria-selected={tab === id} aria-controls={`infra-tp-${id}`}
           tabIndex={tab === id ? 0 : -1} className={styles.tab} onClick={() => onTab(id)}>{label}</button>
       ))}

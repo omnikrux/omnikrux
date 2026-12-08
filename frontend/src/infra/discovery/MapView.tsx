@@ -1,0 +1,112 @@
+import { useState } from "react";
+import { useMap, type Territory, type Tile } from "./api";
+import type { ViewProps } from "./InventoryView";
+import Inspector from "./Inspector";
+import { Failed, num, plural, ReadAt, regionLabel, Skeleton } from "./parts";
+import base from "../Infra.module.css";
+import styles from "./Discovery.module.css";
+
+/** More tiles than this in one territory fold by type. */
+export const FOLD = 40;
+
+const tileLabel = (t: Tile) => [t.name, t.type, t.state, ...t.looks.map(l => l.text)].filter(Boolean).join(", ");
+const tone = (tiles: Tile[]) => (tiles.some(t => t.looks.some(l => l.tone === "bad")) ? "bad" : tiles.some(t => t.looks.length) ? "warn" : undefined);
+
+function Tiles({ tiles, openId, onOpen }: { tiles: Tile[]; openId: string | null; onOpen(id: string): void }) {
+  return (
+    <div className={styles.tiles}>
+      {tiles.map(t => (
+        <button key={t.id} type="button" className={styles.mtile} data-own={t.ownership.status} data-tone={tone([t])} data-off={t.state === "stopped" || undefined}
+          aria-pressed={t.id === openId} aria-label={tileLabel(t)} title={tileLabel(t)} onClick={() => onOpen(t.id)} />
+      ))}
+    </div>
+  );
+}
+
+function Folded({ tiles, openId, onOpen }: { tiles: Tile[]; openId: string | null; onOpen(id: string): void }) {
+  const [open, setOpen] = useState<string[]>([]);
+  if (tiles.length <= FOLD) return <Tiles tiles={tiles} openId={openId} onOpen={onOpen} />;
+  const types = new Map<string, Tile[]>();
+  for (const t of tiles) types.set(t.type, [...(types.get(t.type) ?? []), t]);
+  return (
+    <div className={styles.folds}>
+      {[...types].sort((a, b) => b[1].length - a[1].length).map(([type, mine]) => {
+        const shown = open.includes(type);
+        return (
+          <div key={type}>
+            <button type="button" className={styles.foldType} data-tone={tone(mine)} aria-expanded={shown} onClick={() => setOpen(o => (shown ? o.filter(x => x !== type) : [...o, type]))}>
+              {type} <b>{num(mine.length)}</b>
+            </button>
+            {shown && <Tiles tiles={mine} openId={openId} onOpen={onOpen} />}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Land({ t, openId, onOpen }: { t: Territory; openId: string | null; onOpen(id: string): void }) {
+  const name = `${t.service}${t.env && t.env !== "none" ? ` ${t.env}` : ""}`;
+  return (
+    <section className={styles.terr} data-protected={t.protected || undefined} aria-label={`${name}${t.protected ? ", protected" : ""}`}>
+      <h3><b>{name}</b> <span>{num(t.tiles.length)}{t.protected ? ", protected" : ""}</span></h3>
+      <Folded tiles={t.tiles} openId={openId} onOpen={onOpen} />
+    </section>
+  );
+}
+
+const FOG = [["cloud_made", "Made by the cloud"], ["elsewhere", "Owned elsewhere"], ["no_service", "In no service"]] as const;
+
+export default function MapView(p: ViewProps) {
+  const [account, setAccount] = useState("");
+  const q = useMap(account);
+  const m = q.data;
+  const regions = m ? [...new Set([...m.regions, ...m.territories.map(t => t.region)])] : [];
+  const empty = m && m.territories.length === 0 && FOG.every(([k]) => m.fog[k].length === 0);
+  return (
+    <>
+      <div className={styles.tools}>
+        <select className={styles.select} aria-label="Account" value={account} onChange={e => setAccount(e.target.value)}>
+          <option value="">All accounts</option>
+          {p.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </select>
+        {m && <ReadAt at={m.read_at} now={p.now} />}
+        <p className={styles.legend}>
+          <span><i className={styles.mtile} />Can be coded</span><span><i className={styles.mtile} data-own="cloud_made" />Made by the cloud</span>
+          <span><i className={styles.mtile} data-own="elsewhere" />Owned elsewhere</span><span><i className={styles.mtile} data-own="omnikrux" />In OmniKrux</span>
+          <span><i className={styles.mtile} data-tone="bad" />Needs a look</span><span><i className={styles.mtile} data-off="true" />Stopped</span>
+        </p>
+      </div>
+      {q.isPending && <Skeleton what="the map" lines={10} />}
+      {q.isError && <Failed error={q.error} kept={!!m} retry={() => void q.refetch()} />}
+      {empty && <section className={`${base.island} ${base.empty}`}><h2>{m.read_at ? "Nothing found in this account" : "Not read yet"}</h2><p>Coverage shows what was read, and what was refused.</p><a className={base.btn} href="#/infra/coverage">Open coverage</a></section>}
+      {m && !empty && (
+        <div className={styles.work} data-inspect={p.openId ? true : undefined} data-map>
+          <div className={styles.main}>
+            <div className={styles.map}>
+              {regions.map(region => {
+                const mine = m.territories.filter(t => t.region === region);
+                if (!mine.length) return null;
+                return (
+                  <section key={region ?? "global"} className={`${base.island} ${styles.col}`} aria-label={`Region ${regionLabel(region)}`}>
+                    <h2>{regionLabel(region)} <span>{plural(mine.reduce((n, t) => n + t.tiles.length, 0), "resource")}</span></h2>
+                    {mine.map(t => <Land key={`${t.service} ${t.env}`} t={t} openId={p.openId} onOpen={p.onOpen} />)}
+                  </section>
+                );
+              })}
+            </div>
+            <div className={styles.fogs}>
+              {FOG.filter(([k]) => m.fog[k].length > 0).map(([k, title]) => (
+                <section key={k} className={styles.fog} aria-label={title}>
+                  <h3><b>{title}</b> <span>{num(m.fog[k].length)}</span></h3>
+                  <Folded tiles={m.fog[k]} openId={p.openId} onOpen={p.onOpen} />
+                </section>
+              ))}
+            </div>
+          </div>
+          {p.openId && <Inspector key={p.openId} id={p.openId} now={p.now} onOpen={p.onOpen} onClose={p.onClose} onCheckPath={p.onCheckPath} onCanvas={p.onCanvas} />}
+        </div>
+      )}
+    </>
+  );
+}

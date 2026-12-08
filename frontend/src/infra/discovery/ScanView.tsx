@@ -1,0 +1,92 @@
+import { useState } from "react";
+import { ago, type Account } from "../api";
+import { useScan, type Scan, type StepStatus } from "./api";
+import { Failed, num, regionLabel, Skeleton } from "./parts";
+import base from "../Infra.module.css";
+import styles from "./Discovery.module.css";
+
+export const STEP: Record<StepStatus, string> = { waiting: "Waiting", reading: "Reading", done: "Done", denied: "Denied", not_enabled: "Not enabled", failed: "Failed" };
+const FINISHED: StepStatus[] = ["done", "denied", "not_enabled", "failed"];
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+function Live({ scan, now }: { scan: Scan; now: Date }) {
+  const { steps } = scan;
+  const finished = steps.filter(s => FINISHED.includes(s.status)).length;
+  const found = steps.reduce((n, s) => n + (s.count ?? 0), 0);
+  const refused = steps.filter(s => s.status === "denied" || s.status === "failed").length;
+  const regions = [...new Set(steps.map(s => s.region))];
+  const elapsed = scan.started_at ? Math.max(0, Math.round(((scan.finished_at ? new Date(scan.finished_at) : now).getTime() - new Date(scan.started_at).getTime()) / 1000)) : null;
+  const percent = steps.length ? Math.round((finished / steps.length) * 100) : 0;
+  return (
+    <>
+      <div className={styles.prog} role="progressbar" aria-label="Scan progress" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><b style={{ width: `${percent}%` }} /></div>
+      <dl className={styles.nums}>
+        <div><dt>resources found{scan.running ? " so far" : ""}</dt><dd>{num(found)}</dd></div>
+        <div><dt>reads finished</dt><dd>{num(finished)} of {num(steps.length)}</dd></div>
+        <div><dt>denied or failed</dt><dd>{num(refused)}</dd></div>
+        {elapsed !== null && <div><dt>{scan.running ? "elapsed" : "it took"}</dt><dd>{clock(elapsed)}</dd></div>}
+      </dl>
+      <div className={styles.regions}>
+        {regions.map(region => {
+          const mine = steps.filter(s => s.region === region);
+          const state = mine.every(s => s.status === "not_enabled") ? "off" : mine.some(s => s.status === "reading") ? "reading" : mine.every(s => FINISHED.includes(s.status)) ? "done" : "waiting";
+          return (
+            <section key={region ?? "global"} className={`${base.island} ${styles.region}`} data-state={state} aria-label={`Region ${regionLabel(region)}`}>
+              <h2>{regionLabel(region)} <em>{state === "off" ? "not enabled" : num(mine.reduce((n, s) => n + (s.count ?? 0), 0))}</em></h2>
+              {state !== "off" && (
+                <ul className={base.plain}>
+                  {mine.map(s => (
+                    <li key={s.service} data-status={s.status}>
+                      <span>{s.service}</span>
+                      <span>{s.status === "done" ? num(s.count ?? 0) : STEP[s.status]}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function AccountScan({ account, now }: { account: Account; now: Date }) {
+  const q = useScan(account.id);
+  const scan = q.data;
+  const first = !account.updated_at;
+  return (
+    <section aria-label={`Scan of ${account.name}`}>
+      <div className={styles.head}>
+        <h2>{scan?.running && first ? `First scan of ${account.name}` : `Scan of ${account.name}`}</h2>
+        {scan?.running && <span className={base.spin} aria-hidden="true" />}
+        {scan && !scan.running && <span className={base.hint} role="status">{scan.finished_at ? `Finished ${ago(scan.finished_at, now)}` : "No scan has run yet"}</span>}
+      </div>
+      {scan?.running && <p className={base.hint}>Reads only: nothing is created, changed or turned on in the account. You can leave this page, the scan goes on.</p>}
+      {account.state === "failed" && account.error && <p className={base.alert} data-tone="bad" role="alert"><span>{account.error.message}{account.updated_at ? ` The inventory still shows what was read ${ago(account.updated_at, now)}.` : ""}</span></p>}
+      {q.isPending && <Skeleton what="the scan" />}
+      {q.isError && <Failed error={q.error} kept={!!scan} retry={() => void q.refetch()} />}
+      {scan && scan.steps.length > 0 && <Live scan={scan} now={now} />}
+    </section>
+  );
+}
+
+/** One account at a time: the first one still being scanned for the first time, until the user picks another. */
+export default function ScanView({ accounts, now }: { accounts: Account[]; now: Date }) {
+  const [chosen, setChosen] = useState<string | null>(null);
+  const account = accounts.find(a => a.id === chosen) ?? accounts.find(a => a.state === "syncing" && !a.updated_at) ?? accounts.find(a => a.state === "syncing") ?? accounts[0];
+  if (!account) return <p className={base.hint}>No account to scan yet.</p>;
+  return (
+    <div className={styles.page}>
+      <div className={styles.tools}>
+        {accounts.length > 1 && (
+          <select className={styles.select} aria-label="Account" value={account.id} onChange={e => setChosen(e.target.value)}>
+            {accounts.map(a => <option key={a.id} value={a.id}>{a.name}{a.state === "syncing" ? ", scan running" : ""}</option>)}
+          </select>
+        )}
+        <a className={`${base.btn} ${base.push}`} href="#/infra/inventory">Open the inventory</a>
+      </div>
+      <AccountScan key={account.id} account={account} now={now} />
+    </div>
+  );
+}

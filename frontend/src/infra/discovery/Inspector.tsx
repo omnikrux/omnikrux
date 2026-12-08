@@ -1,0 +1,104 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CopyButton } from "../../features/inspector/CopyButton";
+import { ago, providerOf, type Resource } from "../api";
+import { AccessTab, ChangesTab, TabRow } from "../DebugTabs";
+import { useInspected, type Column, type Row } from "./api";
+import { Failed, Looks, Own, regionLabel, Skeleton } from "./parts";
+import Properties from "./Properties";
+import { cellText } from "./cells";
+import base from "../Infra.module.css";
+import styles from "./Discovery.module.css";
+
+const TABS = [["details", "Details"], ["network", "Networking and security"], ["tags", "Tags"], ["changes", "Changes"], ["related", "Related"], ["ownership", "Ownership"]] as const;
+type Tab = (typeof TABS)[number][0];
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "Not given by the cloud");
+
+/** Docked beside a table or the map. `row` is the table row it was opened from, which carries the typed columns. */
+export default function Inspector({ id, now, row, columns, onOpen, onClose, onCheckPath, onCanvas }: {
+  id: string; now: Date; row?: Row; columns?: Column[]; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void;
+}) {
+  const [tab, setTab] = useState<Tab>("details");
+  const root = useRef<HTMLElement>(null);
+  const q = useInspected(id);
+  useEffect(() => { root.current?.focus(); }, []);
+  const r = q.data?.resource;
+  const own = r?.ownership ?? row?.ownership;
+  const looks = r?.looks ?? row?.looks ?? [];
+  const related = q.data?.related ?? [];
+  // The parent is known from the ownership even when no related list came.
+  const parent = own?.parent_id && !related.some(x => x.id === own.parent_id) ? own.parent_id : null;
+  const link = (to: string, text: ReactNode) => <button type="button" className={`${base.link} ${styles.inlineLink}`} onClick={() => onOpen(to)}>{text}</button>;
+
+  return (
+    <aside ref={root} className={styles.insp} aria-label={r ? `Resource ${r.name}` : "Resource"} tabIndex={-1}
+      onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+      <div className={styles.inspTop}>
+        <div className={styles.inspTitle}>
+          <h2>{r?.name ?? row?.name ?? "Resource"}</h2>
+          <button type="button" className={`${base.btn} ${base.btnGhost} ${base.btnSm}`} onClick={onClose}>Close</button>
+        </div>
+        {r && (
+          <>
+            <div className={styles.ids}><span className="mono">{r.native_id}</span><CopyButton text={r.native_id} className={styles.copy} /></div>
+            <p className={base.hint}>{r.type}, {regionLabel(r.region)}, {r.account}{r.state ? `, ${r.state}` : ""}</p>
+            {!r.current && <p className={base.alert} data-tone="warn">{r.account} is not current, so this may be out of date.</p>}
+            <div className={styles.badges}>
+              {own && <Own status={own.status} />}
+              <Looks looks={looks} />
+              {["vm", "database", "lb"].includes(r.kind ?? "") && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCheckPath(r)}>Check a path</button>}
+              {r.kind === "network" && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCanvas(r)}>Canvas</button>}
+            </div>
+          </>
+        )}
+      </div>
+      <TabRow tabs={TABS} tab={tab} onTab={setTab} />
+      <div className={styles.inspBody} role="tabpanel" id={`infra-tp-${tab}`} aria-labelledby={`infra-tab-${tab}`}>
+        {q.isPending && <Skeleton what="the resource" />}
+        {q.isError && <Failed error={q.error} kept={!!r} retry={() => void q.refetch()} />}
+        {r && tab === "details" && (
+          <>
+            <dl className={base.dl}>
+              {row && columns?.filter(c => c.key in row.cells).map(c => <div key={c.key}><dt>{c.label}</dt><dd>{cellText(row.cells[c.key])}</dd></div>)}
+              <div><dt>Cloud</dt><dd>{providerOf(r.provider).label}</dd></div>
+              <div><dt>Service</dt><dd>{r.service ?? "Not in a service"}</dd></div>
+              <div><dt>Environment</dt><dd>{r.environment ?? "None"}</dd></div>
+              {r.ips.length > 0 && <div><dt>IP addresses</dt><dd className="mono">{r.ips.join(", ")}</dd></div>}
+              <div><dt>Created</dt><dd>{when(r.created_at)}</dd></div>
+              <div><dt>Last seen</dt><dd>{when(r.last_seen)}</dd></div>
+            </dl>
+            <section className={base.sect}>
+              <h3>All properties</h3>
+              {q.data?.properties == null ? <p className={base.hint}>Not read yet. The next scan fills this in.</p> : (
+                <>
+                  <p className={base.hint}>Read {ago(q.data.properties_read_at ?? null, now)}. Secret values are removed before they are stored.</p>
+                  <Properties document={q.data.properties} />
+                </>
+              )}
+            </section>
+          </>
+        )}
+        {r && tab === "network" && <AccessTab id={id} now={now} onOpen={onOpen} />}
+        {r && tab === "tags" && (Object.keys(r.tags).length === 0 ? <p className={base.hint}>No tags.</p>
+          : <ul className={base.tags}>{Object.entries(r.tags).map(([k, v]) => <li key={k}><b>{k}</b><span>{v}</span></li>)}</ul>)}
+        {r && tab === "changes" && <ChangesTab id={id} now={now} />}
+        {r && tab === "related" && (
+          <>
+            {!parent && related.length === 0 && <p className={base.hint}>OmniKrux found nothing linked to this resource.</p>}
+            <ul className={base.plain}>
+              {parent && <li className={styles.rel}><span>Parent</span>{link(parent, parent)}</li>}
+              {related.map(x => <li key={x.id} className={styles.rel}><span>{x.relation === "parent" ? "Parent" : "Child"}</span>{link(x.id, x.name)}<small className={base.hint}>{x.type}</small></li>)}
+            </ul>
+          </>
+        )}
+        {r && tab === "ownership" && (!own ? <p className={base.hint}>Not decided yet. The next scan decides it.</p> : (
+          <>
+            <p><Own status={own.status} /></p>
+            {own.reason && <p>{own.reason}</p>}
+            {own.parent_id && <p>Part of {link(own.parent_id, related.find(x => x.id === own.parent_id)?.name ?? own.parent_id)}</p>}
+            {own.environment_id && <p><a href={`#/infra/build/${encodeURIComponent(own.environment_id)}`}>Open its environment</a></p>}
+          </>
+        ))}
+      </div>
+    </aside>
+  );
+}
