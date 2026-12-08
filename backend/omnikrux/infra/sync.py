@@ -179,7 +179,7 @@ class Syncer:
                     "service": rules.tag(found.tags, rules.SERVICE_TAGS),
                     "environment": rules.tag(found.tags, rules.ENV_TAGS),
                     "team": rules.tag(found.tags, rules.TEAM_TAGS),
-                    "looks": rules.looks(found.kind, found.state, found.tags, facts, now),
+                    "looks": rules.looks(found.kind, found.state, found.tags, facts, now, found.type),
                     "search_text": rules.search_text(
                         [found.name, found.native_id, found.type, found.kind, found.region,
                          found.scope, found.state, provider, account["name"]],

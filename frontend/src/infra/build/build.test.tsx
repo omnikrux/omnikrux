@@ -21,7 +21,7 @@ const plan = (over: Partial<Plan> = {}): Plan => ({
 const overview = {
   accounts: [{ id: "a1", provider: "aws", name: "AWS 1234", state: "ok", phase: null, updated_at: iso(), tried_at: iso(), current: true, resources: 2, scopes: 1, error: null, notices: [], problems: [] }],
   has_logins: true, totals: { resources: 2, services: 2, environments: 1, by_provider: { aws: 2 } },
-  grid: { environments: ["prod", "none"], protected: [], services: [{ name: "shop", team: null, cells: { prod: { resources: 2, providers: ["aws"], current: true }, none: { resources: 1, providers: ["aws"], current: true } } }] },
+  grid: { environments: ["prod", "none"], protected: [], services: [{ name: "shop", team: null, cells: { prod: { resources: 2, providers: ["aws"], regions: [["eu-west-1", 1]], current: true }, none: { resources: 1, providers: ["aws"], regions: [["eu-west-1", 1]], current: true } } }] },
   not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [],
 };
 
@@ -98,6 +98,12 @@ describe("environments", () => {
 });
 
 describe("editor", () => {
+  it("says once why several blocks need attention", async () => {
+    env = environment({ problems: [{ key: "orders-net", field: "region", message: "This region is off." }, { key: "orders-db", field: "region", message: "This region is off." }] });
+    open("#/infra/build/e1");
+    expect(await screen.findByText("2 blocks need attention: This region is off.")).toBeTruthy();
+  });
+
   it("adds from the palette, saves the whole list and shows the code", async () => {
     open("#/infra/build/e1");
     fireEvent.click(await screen.findByRole("button", { name: "VM" }));

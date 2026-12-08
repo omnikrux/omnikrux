@@ -352,7 +352,7 @@ async def canvas(
 
     async def shape(c: Canvas) -> dict:
         blocks, lines, grouped = _grouped(c.blocks, c.lines)
-        notes = list(c.notes)
+        notes = list(dict.fromkeys(c.notes))  # one refused read, said once for all networks
         if grouped:
             notes.insert(0, f"This view has {len(c.blocks)} parts, more than {MAX_BLOCKS}, so "
                             "OmniKrux groups resources by subnet.")  # fmt: skip

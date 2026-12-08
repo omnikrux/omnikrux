@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import rules, search
-from omnikrux.infra.models import Account, Change, Detail, Resource, utc
+from omnikrux.infra.models import Account, Change, Detail, Resource, Snapshot, utc
 from omnikrux.infra.providers.base import Stored
 from omnikrux.infra.sync import failure
 from omnikrux.web_security import is_cross_origin
@@ -107,6 +107,7 @@ class View:
             "scope": r.scope, "region": r.region, "state": r.state, "service": r.service,
             "environment": r.environment, "tags": r.tags, "ips": r.ips,
             "current": r.account_id in self.current,
+            "expires": r.facts.get("expires") if r.kind == "certificate" else None,
         }  # fmt: skip
 
 
@@ -120,6 +121,63 @@ async def view(request: Request, session: AsyncSession, *, fresh: bool = False) 
     return View(listed, rows, state)
 
 
+async def _attention(session: AsyncSession, v: View, mine) -> list[dict]:
+    """What needs a look, riskiest first: exposure, expiry, failing syncs, waste, hygiene. Each
+    row counts its things and names the worst one."""
+
+    async def found(code: str) -> list:
+        """(id, name, environment) of the resources with this look, worst first."""
+        # facts only where used: most of a big estate can lack an owner tag
+        extra = [Resource.facts] if code == "certs_expiring" else []
+        rows = await session.execute(
+            select(Resource.id, Resource.name, Resource.environment, *extra)
+            .where(mine, search.look_condition(code, set(), set()))
+        )  # fmt: skip
+        return sorted(rows, key=lambda r: (not rules.protected(r.environment or ""), r.name))
+
+    def row(code: str, count: int, worst: str | None, rid: str | None = None, **more) -> dict:
+        text = rules.look_text(code, count)
+        return {
+            "code": code,
+            "count": count,
+            "text": text,
+            "worst": worst,
+            "resource_id": rid,
+        } | more
+
+    out = []
+    if buckets := await found("public_buckets"):
+        out.append(row("public_buckets", len(buckets), buckets[0].name, buckets[0].id))
+    if certs := await found("certs_expiring"):
+        soonest = min(certs, key=lambda r: utc(datetime.fromisoformat(r.facts["expires"])))
+        out.append(row("certs_expiring", len(certs), soonest.name, soonest.id,
+                       expires=soonest.facts["expires"]))  # fmt: skip
+    if v.failing:
+        names = sorted(v.names.get(a, "") for a in v.failing)
+        out.append(row("accounts_failing", len(v.failing), names[0]))
+    vms, disks = await found("stopped_vms"), await found("unattached_disks")
+    snapshots = list(await session.scalars(
+        select(Snapshot)
+        .where(Snapshot.account_id.in_(v.ids), Snapshot.status.in_(("waiting", "removing")))
+        .order_by(Snapshot.remove_after)
+    ))  # fmt: skip
+    if count := len(vms) + len(disks) + len(snapshots):
+        parts = [rules.look_text(code, len(rows))
+                 for code, rows in (("stopped_vms", vms), ("unattached_disks", disks)) if rows]  # fmt: skip
+        if snapshots:
+            one = len(snapshots) == 1
+            parts.append(f"{len(snapshots)} final snapshot{'' if one else 's'} waiting for removal")
+        first = (vms + disks)[:1]
+        waste = row("waste", count, first[0].name if first else snapshots[0].name,
+                    first[0].id if first else None, resources=len(vms) + len(disks),
+                    snapshots=[{"name": s.name or s.source, "remove_after": iso(s.remove_after),
+                                "environment_id": s.environment_id} for s in snapshots])  # fmt: skip
+        out.append(waste | {"text": ", ".join(parts)})
+    if unowned := await found("no_owner"):
+        out.append(row("no_owner", len(unowned), unowned[0].name, unowned[0].id))
+    return out
+
+
 @router.get("/overview")
 async def overview(request: Request, session: Session) -> dict:
     v = await view(request, session)
@@ -131,23 +189,24 @@ async def overview(request: Request, session: Session) -> dict:
     cells = (
         await session.execute(
             select(Resource.service, Resource.environment, Resource.provider, Resource.account_id,
-                   Resource.team, func.count())
+                   Resource.team, Resource.region, func.count())
             .where(mine, Resource.service.is_not(None))
             .group_by(Resource.service, Resource.environment, Resource.provider,
-                      Resource.account_id, Resource.team)
+                      Resource.account_id, Resource.team, Resource.region)
         )
     ).all()  # fmt: skip
     services: dict[str, dict] = {}
     teams: dict[str, Counter] = defaultdict(Counter)
     environments: set[str] = set()
-    for service, env, provider, account_id, team, count in cells:
+    for service, env, provider, account_id, team, region, count in cells:
         env = env or NO_ENV
         environments.add(env)
         cell = services.setdefault(service, {}).setdefault(
-            env, {"resources": 0, "providers": set(), "current": True}
+            env, {"resources": 0, "providers": set(), "regions": Counter(), "current": True}
         )
         cell["resources"] += count
         cell["providers"].add(provider)
+        cell["regions"][region or "global"] += count
         cell["current"] = cell["current"] and account_id in v.current
         teams[service][team] += count
     grid_services = []
@@ -157,7 +216,8 @@ async def overview(request: Request, session: Session) -> dict:
         grid_services.append({
             "name": name,
             "team": team if team and most * 2 > total else None,
-            "cells": {env: {**c, "providers": sorted(c["providers"])}
+            "cells": {env: {**c, "providers": sorted(c["providers"]),
+                            "regions": c["regions"].most_common()}
                       for env, c in services[name].items()},
         })  # fmt: skip
     loose = (
@@ -166,13 +226,7 @@ async def overview(request: Request, session: Session) -> dict:
             .where(mine, Resource.service.is_(None))
         )
     ).one()  # fmt: skip
-    needs = []
-    for code in ("public_buckets", "stopped_vms", "no_owner", "certs_expiring"):
-        count = await session.scalar(
-            select(func.count()).where(mine, search.look_condition(code, set(), set()))
-        )
-        needs.append((code, count or 0))
-    needs += [("accounts_failing", len(v.failing)), ("search_off", len(v.search_off))]
+    needs = await _attention(session, v, mine)
     changes = await session.scalars(
         select(Change).where(Change.account_id.in_(v.ids)).order_by(Change.id.desc()).limit(20)
     )
@@ -187,15 +241,11 @@ async def overview(request: Request, session: Session) -> dict:
         },
         "grid": {
             "environments": rules.env_order(environments),
-            "protected": [e for e in environments if e in rules.PROTECTED],
+            "protected": [e for e in environments if rules.protected(e)],
             "services": grid_services,
         },
         "not_grouped": {"resources": loose[0], "providers": loose[1]},
-        "needs_look": [
-            {"code": code, "count": count, "text": rules.look_text(code, count)}
-            for code, count in needs
-            if count
-        ],
+        "needs_look": needs,
         "changes": [
             {
                 "at": iso(c.at),
@@ -300,7 +350,7 @@ async def live_detail(resource_id: str, request: Request, session: Session) -> d
     session.add(saved)
     if found.facts:
         row.facts = {**row.facts, **found.facts}
-        row.looks = rules.looks(row.kind, row.state, row.tags, row.facts, now)
+        row.looks = rules.looks(row.kind, row.state, row.tags, row.facts, now, row.type)
     await session.commit()
     return detail_out(saved)
 

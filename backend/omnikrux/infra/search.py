@@ -76,6 +76,10 @@ def look_condition(code: str, failing: set[str], search_off: set[str]) -> Column
         return Resource.account_id.in_(failing)
     if code == "search_off":
         return Resource.account_id.in_(search_off)
+    if code == "waste":
+        return or_(
+            *(look_condition(c, failing, search_off) for c in ("stopped_vms", "unattached_disks"))
+        )
     return _contains(Resource.looks, f" {code} ")
 
 

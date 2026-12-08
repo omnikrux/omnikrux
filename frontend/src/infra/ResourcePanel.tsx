@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
-import { ago, providerOf, useDetail, useResource, type Detail, type Resource } from "./api";
+import { ago, daysLeft, providerOf, useDetail, useResource, type Detail, type Resource } from "./api";
 import { AccessTab, ChangesTab, HealthTab, TabRow, type TabId } from "./DebugTabs";
 import styles from "./Infra.module.css";
 
@@ -59,6 +59,7 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
           <>
             {!r.current && <p className={styles.alert} data-tone="warn">{r.account} is not current, so this may be out of date.</p>}
             <dl className={styles.dl}>
+              {r.expires && <div><dt>Expires</dt><dd><span className={styles.badge} data-tone={daysLeft(r.expires, now).tone}>{daysLeft(r.expires, now).text}</span> {new Date(r.expires).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</dd></div>}
               <div><dt>Type</dt><dd>{r.type}{r.kind ? ` (${r.kind})` : ""}</dd></div>
               <div><dt>Cloud</dt><dd>{providerOf(r.provider).label}</dd></div>
               <div><dt>Account</dt><dd>{r.account}</dd></div>
@@ -86,7 +87,7 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
                 {detail && detail.fetched_at ? `Showing what was read ${ago(detail.fetched_at, now)}.` : "Nothing was read before."}
               </p>
             )}
-            {detail && rich && <DetailBody d={detail} />}
+            {detail && rich && <DetailBody d={r?.expires ? { ...detail, fields: detail.fields.filter(f => f.label !== "Expires") } : detail} />}
             {detail && rich && detail.fetched_at && !live.data?.error && !live.isFetching && <p className={styles.hint}>Updated {ago(detail.fetched_at, now)}</p>}
             {detail && rich === false && !live.isFetching && <p className={styles.hint}>OmniKrux shows the common fields and tags for this type.</p>}
           </>

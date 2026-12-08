@@ -3,14 +3,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, type Overview } from "../api";
-import { Mark } from "../Landing";
+import { Lock, Mark } from "../Landing";
 import { adopt, adoptPreview, createEnvironment, useEnvironments, type AdoptRow, type EnvStatus, type Environment } from "./api";
 import { ORACLE_LATER } from "./model";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
 const STATUS: Record<EnvStatus, [string, string]> = {
-  in_sync: ["In sync", "ok"], drift: ["Drift", "warn"], plan_waiting: ["Plan waiting", "info"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"], changed: ["Not applied", "info"],
+  in_sync: ["In sync", "ok"], drift: ["Drift", "warn"], plan_waiting: ["Plan waiting", "info"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"], changed: ["Edited since apply", "info"],
 };
 const snapshotCount = (e: Environment) => e.snapshots.filter(s => s.status !== "removed").length;
 
@@ -18,6 +18,17 @@ export function StatusBadge({ status }: { status: EnvStatus }) {
   const [text, tone] = STATUS[status] ?? [status, "info"];
   return <span className={shared.badge} data-tone={tone}>{text}</span>;
 }
+/** The card's one line: what happened last and when. */
+function statusLine(e: Environment, now: Date): [string, string] {
+  const when = e.last_apply_at && ago(e.last_apply_at, now);
+  const since = when ? `applied ${when}` : "never applied";
+  const lines: Record<EnvStatus, string> = {
+    in_sync: `In sync, ${since}`, changed: `Edited since the apply ${when}`, drift: `Drifted since the apply ${when}`,
+    plan_waiting: `Plan waiting, ${since}`, applying: "Applying now", failed: `Last run failed, ${since}`, new: "Never applied",
+  };
+  return [lines[e.status] ?? e.status, STATUS[e.status]?.[1] ?? "info"];
+}
+const protectedMark = <span role="img" aria-label="Protected"><Lock /></span>;
 const open = (id: string) => { location.hash = `#/infra/build/${encodeURIComponent(id)}`; };
 
 function Panel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
@@ -54,7 +65,7 @@ function NewEnvironment({ o, services, onClose }: { o: Overview; services: strin
         <label className={styles.fl}><span>Name</span><input className={shared.field} required placeholder="dev, staging, prod" value={v.name} onChange={set("name")} /></label>
         <label className={styles.fl}><span>Account</span><select className={shared.field} required value={v.account_id} onChange={set("account_id")}>{o.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
         <label className={styles.fl}><span>Region</span><input className={shared.field} required placeholder="eu-west-1" value={v.region} onChange={set("region")} /></label>
-        <p className={shared.hint}>An environment named prod or production starts protected. Nothing is created in the cloud until you apply a plan.</p>
+        <p className={shared.hint}>prod, production and names starting with prod- or production- start protected. Nothing is created in the cloud until you apply a plan.</p>
         {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
         <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || !v.account_id}>Create environment</button>
       </form>
@@ -129,15 +140,14 @@ export default function Environments({ o }: { o: Overview }) {
               <div className={styles.cards}>
                 {managed.filter(e => e.service === service).map(e => (
                   <a key={e.id} className={styles.card} href={`#/infra/build/${encodeURIComponent(e.id)}`}>
-                    <b>{e.name}{e.protected && <svg className={shared.lock} viewBox="0 0 24 24" role="img" aria-label="Protected"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>}</b>
-                    <StatusBadge status={e.status} />
-                    <small>{e.last_apply_at ? `Applied ${ago(e.last_apply_at, now)}` : "Never applied"}</small>
+                    <b>{e.name}{e.protected && protectedMark}</b>
+                    <small data-tone={statusLine(e, now)[1]}>{statusLine(e, now)[0]}</small>
                     {snapshotCount(e) > 0 && <small>{snapshotCount(e)} final {snapshotCount(e) === 1 ? "snapshot" : "snapshots"}</small>}
                   </a>
                 ))}
                 {suggested.filter(s => s.service === service).map(s => (
                   <div key={s.environment} className={`${styles.card} ${styles.suggested}`}>
-                    <b>{s.environment || "No environment tag"}</b>
+                    <b>{s.environment || "No environment tag"}{o.grid.protected.includes(s.environment) && protectedMark}</b>
                     <small>Suggested, {s.resources} {s.resources === 1 ? "resource" : "resources"}, not managed</small>
                     <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`Adopt ${service} ${s.environment}`.trim()} onClick={() => setAdopting(s)}>Adopt</button>
                   </div>
