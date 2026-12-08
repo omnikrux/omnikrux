@@ -1,0 +1,460 @@
+"""Write the code from what the cloud has (spec 5.4): OpenTofu writes every argument it read for
+an import block (`plan -generate-config-out`); this cuts that down to what a reader needs and
+puts back only what the plan says differs. Pure functions over OpenTofu's own canonical text:
+values are kept as OpenTofu wrote them, never rewritten, so a value can't turn into code.
+
+The fix rules per type (what to keep, what never to write) come from recorded provider output:
+`tests/infra/codify/` holds the recording the tests check them against."""
+
+import copy
+import json
+import re
+from dataclasses import dataclass, field
+
+from omnikrux.infra import catalog
+from omnikrux.infra.codegen import aws
+from omnikrux.infra.codegen.hcl import block, quote
+
+
+def _last(native: str) -> str:
+    return re.split(r"[:/]", native.removesuffix(":*"))[-1]
+
+
+def _arn(native: str) -> str:
+    return native
+
+
+# Our type to the provider's type and how its import id comes from the scan's id (an ARN).
+# A type missing here is "Needs you": OmniKrux can't write code for it yet.
+TYPES = {
+    "ec2:vpc": ("aws_vpc", _last), "ec2:subnet": ("aws_subnet", _last),
+    "ec2:security-group": ("aws_security_group", _last),
+    "ec2:internet-gateway": ("aws_internet_gateway", _last),
+    "ec2:route-table": ("aws_route_table", _last), "ec2:natgateway": ("aws_nat_gateway", _last),
+    "ec2:elastic-ip": ("aws_eip", _last), "ec2:vpc-endpoint": ("aws_vpc_endpoint", _last),
+    "ec2:transit-gateway": ("aws_ec2_transit_gateway", _last),
+    "ec2:transit-gateway-attachment": ("aws_ec2_transit_gateway_vpc_attachment", _last),
+    "ec2:instance": ("aws_instance", _last), "ec2:volume": ("aws_ebs_volume", _last),
+    "ec2:launch-template": ("aws_launch_template", _last),
+    "rds:db": ("aws_db_instance", _last), "rds:cluster": ("aws_rds_cluster", _last),
+    "s3:bucket": ("aws_s3_bucket", _last), "iam:role": ("aws_iam_role", _last),
+    "iam:user": ("aws_iam_user", _last), "iam:policy": ("aws_iam_policy", _arn),
+    "lambda:function": ("aws_lambda_function", _last),
+    "dynamodb:table": ("aws_dynamodb_table", _last), "sns:topic": ("aws_sns_topic", _arn),
+    "logs:log-group": ("aws_cloudwatch_log_group", _last), "kms:key": ("aws_kms_key", _last),
+    "secretsmanager:secret": ("aws_secretsmanager_secret", _arn),
+    "ecr:repository": ("aws_ecr_repository", _last),
+    "cloudwatch:alarm": ("aws_cloudwatch_metric_alarm", _last),
+    "eks:cluster": ("aws_eks_cluster", _last), "ecs:cluster": ("aws_ecs_cluster", _last),
+    "elasticache:cluster": ("aws_elasticache_cluster", _last),
+    "elasticloadbalancing:loadbalancer": ("aws_lb", _arn),
+    "route53:hostedzone": ("aws_route53_zone", _last),
+    "acm:certificate": ("aws_acm_certificate", _arn),
+    "elasticfilesystem:file-system": ("aws_efs_file_system", _last),
+    "backup:backup-vault": ("aws_backup_vault", _last),
+    "apigateway:restapis": ("aws_api_gateway_rest_api", _last),
+    "apigateway:apis": ("aws_apigatewayv2_api", _last),
+    "cloudfront:distribution": ("aws_cloudfront_distribution", _last),
+}  # fmt: skip
+
+# Arguments a reader wants to see even where the provider would fill them in by itself.
+KEEP = {
+    "name", "bucket", "identifier", "function_name", "cidr_block", "availability_zone",
+    "vpc_id", "subnet_id", "subnet_ids", "instance_type", "ami", "engine", "engine_version",
+    "instance_class", "allocated_storage", "size", "type", "role", "runtime", "handler",
+    "ingress", "egress", "vpc_security_group_ids", "tags", "assume_role_policy", "policy",
+    "key_name", "db_subnet_group_name", "username", "description", "path",
+}  # fmt: skip
+# Never written, also when a plan differs on them: OpenTofu writes both sides of a pair that
+# conflict, or a value the provider then refuses (recorded with hashicorp/aws 6.73.0).
+DROP = {
+    "aws_instance": {"security_groups", "primary_network_interface", "placement_group_id"},
+    "aws_subnet": {"availability_zone_id"},
+    "aws_db_instance": {"identifier_prefix", "domain_fqdn"},
+}
+# Arguments that live only in OpenTofu's state, never in the cloud: an import reads them as
+# unset, so the first plan updates them, and the provider changes nothing in the cloud for that.
+STATE_ONLY = {
+    "aws_db_instance": {"apply_immediately", "delete_automated_backups", "skip_final_snapshot",
+                        "final_snapshot_identifier"},
+    "aws_rds_cluster": {"apply_immediately", "skip_final_snapshot", "final_snapshot_identifier"},
+    "aws_lambda_function": {"publish"},
+}  # fmt: skip
+# Values the cloud never gives back: each is a guided question (spec 9.5).
+NEVER = {"aws_db_instance": "password", "aws_rds_cluster": "master_password"}
+# The other side of a value the cloud never gives back: managed by the cloud, nothing to ask.
+MANAGED = {"aws_db_instance": "manage_master_user_password",
+           "aws_rds_cluster": "manage_master_user_password"}  # fmt: skip
+# How another state finds one of these: a `data` lookup and the argument it looks up by.
+LOOKUPS = {
+    "aws_vpc": ("id", "id"), "aws_subnet": ("id", "id"), "aws_security_group": ("id", "id"),
+    "aws_iam_role": ("name", "arn"), "aws_s3_bucket": ("bucket", "arn"),
+    "aws_kms_key": ("key_id", "arn"), "aws_lambda_function": ("function_name", "arn"),
+}  # fmt: skip
+SECRET_NAME = re.compile(r"(?i)(pass(word|wd)?|secret|token|api_?key|private_?key|credential)")
+_ID = re.compile(r"[a-z]+(-[a-z]+)?-[0-9a-f]{8,}")  # vpc-0a1b..., subnet-..., sg-..., i-...
+_EMPTY = re.compile(r'(null|""|0|false|\[\]|\{\})(\s+#.*)?')
+_HEAD = re.compile(r'resource "([\w-]+)" "([\w-]+)" \{')
+_ATTR = re.compile(r"( *)([\w-]+)\s*=\s*(.*)")
+_BLOCK = re.compile(r"( *)([\w-]+) \{")
+_HEREDOC = re.compile(r"<<-?([A-Za-z_]+)$")
+_PAIR = re.compile(r'(\s*)("?[\w.-]+"?)(\s*=\s*)"((?:[^"\\]|\\.)*)"(,?)')
+
+
+def differs(change: dict) -> set[str]:
+    """The arguments a plan changes, by their top-level name."""
+    before, after = change.get("before") or {}, change.get("after") or {}
+    unknown = change.get("after_unknown") or {}
+    return {
+        name
+        for name in before.keys() | after.keys()
+        if before.get(name) != after.get(name) and unknown.get(name) is not True
+    }
+
+
+def tf_type(type_: str) -> str | None:
+    return TYPES[type_][0] if type_ in TYPES else None
+
+
+def import_id(type_: str, native: str) -> str:
+    return TYPES[type_][1](native)
+
+
+def file_of(type_: str) -> str:
+    """One file per category: `networking.tf`, `security_and_identity.tf`."""
+    return re.sub(r"[^a-z]+", "_", catalog.category(type_).lower()) + ".tf"
+
+
+def name_of(text: str, used: set[str]) -> str:
+    """A block name from a resource's name: never `__`, which `key_of` reads as a suffix."""
+    base = re.sub(r"_+", "_", re.sub(r"[^a-z0-9]", "_", text.lower())).strip("_")[:50] or "r"
+    base = base if base[0].isalpha() else f"r_{base}"
+    name, number = base, 2
+    while name in used:
+        name, number = f"{base}_{number}", number + 1
+    used.add(name)
+    return name
+
+
+@dataclass
+class Item:
+    """One argument as OpenTofu wrote it (all its lines), or a nested block and its items."""
+
+    name: str
+    lines: list[str]
+    items: "list[Item] | None" = None
+
+    def text(self) -> list[str]:
+        if self.items is None:
+            return self.lines
+        head = self.lines[0]
+        pad = head[: len(head) - len(head.lstrip())]
+        return [head, *(line for item in self.items for line in item.text()), f"{pad}}}"]
+
+    def empty(self) -> bool:
+        return self.items is None and len(self.lines) == 1 and bool(_EMPTY.fullmatch(self.value))
+
+    @property
+    def value(self) -> str:
+        return _ATTR.fullmatch(self.lines[0]).group(3)
+
+
+def parse(text: str) -> dict[str, list[Item]]:
+    """`plan -generate-config-out` text to address and items. Its layout is OpenTofu's own:
+    two spaces a level, a value that goes on closes at its own indent."""
+    lines, out, i = text.splitlines(), {}, 0
+    while i < len(lines):
+        head = _HEAD.fullmatch(lines[i])
+        if head:
+            out[f"{head.group(1)}.{head.group(2)}"], i = _items(lines, i + 1, 2)
+        i += 1
+    return out
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _items(lines: list[str], i: int, indent: int) -> tuple[list[Item], int]:
+    items = []
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            i += 1
+            continue
+        if _indent(line) < indent:
+            return items, i  # the block's closing brace
+        nested = _BLOCK.fullmatch(line)
+        if nested:
+            inner, i = _items(lines, i + 1, indent + 2)
+            items.append(Item(nested.group(2), [line], inner))
+            i += 1
+            continue
+        attr = _ATTR.fullmatch(line)
+        if attr is None:
+            name = line.split("=")[0].strip()[:40]  # never the value: it can be a secret
+            raise ValueError(f"OpenTofu wrote a line OmniKrux can't read: {name}")
+        start, i = i, i + 1
+        heredoc = _HEREDOC.search(attr.group(3))
+        if heredoc:
+            while i < len(lines) and lines[i].strip() != heredoc.group(1):
+                i += 1
+            i += 1
+        else:
+            while (
+                i < len(lines)
+                and lines[i].strip()
+                and (
+                    _indent(lines[i]) > indent
+                    or _indent(lines[i]) == indent
+                    and lines[i].lstrip()[0] in "]})"
+                )
+            ):
+                i += 1
+        items.append(Item(attr.group(2), lines[start:i]))
+    return items, i
+
+
+def schema_of(shown: dict, types: set[str]) -> dict[str, dict]:
+    """`tofu providers schema -json` cut to the flags this reads, for `types`."""
+    found = {}
+    for provider in (shown.get("provider_schemas") or {}).values():
+        for name, entry in (provider.get("resource_schemas") or {}).items():
+            if name in types:
+                found[name] = _flags(entry.get("block") or {})
+    return found
+
+
+def _flags(schema: dict) -> dict:
+    return {
+        "attributes": {
+            name: {k: True for k in ("required", "optional", "computed") if a.get(k)}
+            for name, a in (schema.get("attributes") or {}).items()
+        },
+        "block_types": {
+            name: {"min_items": b.get("min_items", 0), "block": _flags(b.get("block") or {})}
+            for name, b in (schema.get("block_types") or {}).items()
+        },
+    }
+
+
+def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item]:
+    """The least code: what the provider needs and a reader wants. A plan says what else."""
+    attrs, blocks = schema.get("attributes", {}), schema.get("block_types", {})
+    out = []
+    for item in items:
+        if item.name in DROP.get(type_, ()):
+            continue
+        if item.items is not None:
+            if blocks.get(item.name, {}).get("min_items"):
+                out.append(full(type_, item, blocks[item.name]["block"]))
+        elif attrs.get(item.name, {}).get("required"):
+            out.append(item)
+        elif item.name == "region":
+            if item.value != quote(region):
+                out.append(item)  # 6.x: a resource outside the provider's region says where
+        elif item.name in KEEP and not item.empty():
+            out.append(item)
+    return copy.deepcopy(out)
+
+
+def full(type_: str, item: Item, schema: dict) -> Item:
+    """An argument to put back as OpenTofu read it; a nested block without its empty values."""
+    if item.items is None:
+        return item
+    attrs, blocks = schema.get("attributes", {}), schema.get("block_types", {})
+    inner = []
+    for one in item.items:
+        if one.name in DROP.get(type_, ()):
+            continue
+        if one.items is not None:
+            inner.append(full(type_, one, blocks.get(one.name, {}).get("block", {})))
+        elif not one.empty() or attrs.get(one.name, {}).get("required"):
+            inner.append(one)
+    return Item(item.name, item.lines, inner)
+
+
+@dataclass
+class Found:
+    """A secret in generated code: where it is and how to name its variable. Never stored."""
+
+    path: str  # what `ignore_changes` names: `environment[0].variables["DB_PASSWORD"]`
+    label: str  # what the question shows: `environment.variables.DB_PASSWORD`
+    value: str
+    line: tuple[Item, int] | None  # the line it sits on; None when it can't be moved out
+
+
+def secrets(items: list[Item]) -> list[Found]:
+    """Values named like a secret, and every other line that holds one of their values."""
+    spots: list[tuple[str, str, Item, int, str, str]] = []  # path, label, item, line, key, value
+
+    def walk(items: list[Item], path: str, label: str) -> None:
+        for item in items:
+            here = f"{path}.{item.name}" if path else item.name
+            shown = f"{label}.{item.name}" if label else item.name
+            if item.items is not None:
+                walk(item.items, f"{here}[0]", shown)
+                continue
+            if not item.lines:  # a secret line already taken out
+                continue
+            heredoc = bool(_HEREDOC.search(item.value))  # its lines are text, not arguments
+            for index, line in enumerate(item.lines):
+                pair = None if heredoc else _PAIR.fullmatch(line)
+                if index == 0 and pair:
+                    spots.append((here, shown, item, 0, item.name, pair.group(4)))
+                elif pair and index > 0:
+                    key = pair.group(2).strip('"')
+                    spots.append((f'{here}["{key}"]', f"{shown}.{key}", item, index, key,
+                                  pair.group(4)))  # fmt: skip
+                else:
+                    spots.append((here, shown, item, index, "", line))
+
+    walk(items, "", "")
+    values = {
+        value for _, _, _, _, key, value in spots if key and value and SECRET_NAME.search(key)
+    }
+    found = []
+    for path, label, item, index, key, value in spots:
+        held = [v for v in values if v in value]
+        if not held:
+            continue
+        moveable = bool(key) and (index > 0 or len(item.lines) == 1)
+        found.append(Found(path, label, held[0] if not key else value,
+                           (item, index) if moveable else None))  # fmt: skip
+    return found
+
+
+def unquote(text: str) -> str:
+    """A quoted value as OpenTofu wrote it, back to the plain string."""
+    return json.loads(f'"{text}"').replace("$${", "${").replace("%%{", "%{")
+
+
+def to_variable(found: Found, variable: str) -> None:
+    """The secret's line names a variable instead of holding the value."""
+    item, index = found.line
+    pair = _PAIR.fullmatch(item.lines[index])
+    item.lines[index] = (
+        f"{pair.group(1)}{pair.group(2)}{pair.group(3)}var.{variable}{pair.group(5)}"
+    )
+
+
+def drop_line(found: Found) -> None:
+    item, index = found.line
+    if index == 0:
+        item.lines.clear()
+    else:
+        del item.lines[index]
+
+
+def references(items: list[Item], refs: dict[str, str]) -> list[Item]:
+    """Each id or ARN of another resource becomes the expression that names it."""
+    if not refs:
+        return items
+    pattern = re.compile("|".join(re.escape(quote(k)) for k in sorted(refs, key=len, reverse=True)))
+    expressions = {quote(k): v for k, v in refs.items()}
+
+    def swap(item: Item) -> Item:
+        lines = [pattern.sub(lambda m: expressions[m.group(0)], line) for line in item.lines]
+        inner = [swap(i) for i in item.items] if item.items is not None else None
+        return Item(item.name, lines, inner)
+
+    return [swap(item) for item in items]
+
+
+def referable(tf: str, address: str, import_id: str, native: str) -> dict[str, str]:
+    """The literals another resource may hold for this one, and what to write instead."""
+    out = {}
+    if _ID.fullmatch(import_id):
+        out[import_id] = f"{address}.id"
+    if native.startswith("arn:") and tf in ARNS:
+        out[native.removesuffix(":*")] = f"{address}.arn"
+    return out
+
+
+ARNS = {"aws_iam_role", "aws_iam_policy", "aws_iam_user", "aws_lambda_function", "aws_s3_bucket",
+        "aws_kms_key", "aws_sns_topic", "aws_secretsmanager_secret", "aws_db_instance",
+        "aws_rds_cluster", "aws_dynamodb_table", "aws_ecr_repository", "aws_lb",
+        "aws_acm_certificate", "aws_eks_cluster", "aws_cloudwatch_log_group"}  # fmt: skip
+
+
+def lookup(tf: str, name: str, import_id: str, native: str) -> tuple[str, dict[str, str]] | None:
+    """A resource of another state: its `data` block and the literals it stands for."""
+    if tf not in LOOKUPS:
+        return None
+    argument, attribute = LOOKUPS[tf]
+    text = block(f'data "{tf}" "{name}"', {argument: import_id})
+    found = {import_id: f"data.{tf}.{name}.id"} if _ID.fullmatch(import_id) else {}
+    if attribute == "arn" and native.startswith("arn:"):
+        found[native] = f"data.{tf}.{name}.arn"
+    return text, found
+
+
+@dataclass(eq=False)  # a dict key by identity: one piece per resource
+class Piece:
+    """One resource on its way into code."""
+
+    resource_id: str
+    type: str  # ours
+    tf: str
+    name: str
+    import_id: str
+    region: str
+    generated: list[Item] = field(default_factory=list)
+    items: list[Item] = field(default_factory=list)
+    ignore: list[str] = field(default_factory=list)  # `ignore_changes`, each an exception
+    reasons: list[str] = field(default_factory=list)
+    extra: list[str] = field(default_factory=list)  # whole lines added by a fix rule
+
+    @property
+    def address(self) -> str:
+        return f"{self.tf}.{self.name}"
+
+    def text(self) -> str:
+        lines = [line for item in self.items for line in item.text()] + self.extra
+        if self.ignore:
+            lines += ["  lifecycle {", f"    ignore_changes = [{', '.join(self.ignore)}]", "  }"]
+        return "\n".join([f'resource "{self.tf}" "{self.name}" {{', *lines, "}"]) + "\n"
+
+    def put_back(self, names: set[str], schema: dict) -> set[str]:
+        """Adds what OpenTofu read for `names`; answers the names it could not."""
+        have = {item.name for item in self.items}
+        missed = set()
+        for name in sorted(names - have):
+            item = next((i for i in self.generated if i.name == name), None)
+            if item is None or name in DROP.get(self.tf, ()):
+                missed.add(name)
+                continue
+            block_schema = schema.get("block_types", {}).get(name, {}).get("block", {})
+            self.items.append(copy.deepcopy(full(self.tf, item, block_schema)))
+        return missed
+
+
+def fix(piece: Piece) -> None:
+    """Fix rules that are more than keep or drop."""
+    if piece.tf == "aws_lambda_function":
+        values = {item.name: item for item in piece.generated}
+        package = values.get("package_type")
+        if package is None or package.value == quote("Zip"):
+            # the cloud never gives out the code package: name a file, keep what runs now
+            piece.extra.append(f"  filename = {quote('function.zip')}")
+            piece.ignore.append("filename")
+            piece.reasons.append(
+                "The function's code package stays as it is in the cloud: AWS doesn't give it out."
+            )
+
+
+def providers(region: str, endpoints) -> str:
+    """`main.tf`'s head: the provider, pinned, in the state's region."""
+    settings = aws.provider(region, None)
+    if endpoints is not None:
+        settings |= aws.local(endpoints, settings["region"])
+    required = {"required_providers": [{"aws": {"source": aws.SOURCE, "version": aws.VERSION}}]}
+    return block("terraform", required) + "\n" + block('provider "aws"', settings)
+
+
+def import_block(piece: Piece, region: str) -> str:
+    """`id@region` is how 6.x imports a resource outside the provider's region."""
+    wanted = piece.import_id
+    if piece.region and piece.region not in (region, "global"):
+        wanted += f"@{piece.region}"
+    return f"import {{\n  to = {piece.address}\n  id = {quote(wanted)}\n}}\n"

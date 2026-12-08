@@ -19,6 +19,7 @@ from omnikrux.infra import catalog, rules, search, split
 from omnikrux.infra.environments import begin, finish, name_field
 from omnikrux.infra.models import (
     Account,
+    CodifyRun,
     Environment,
     Group,
     Plan,
@@ -387,7 +388,8 @@ async def members(
     return [
         {"resource_id": m.resource_id, "name": name, "type": type_,
          "category": catalog.category(type_), "why": m.why,
-         "sure": "sure" if m.sure else "less_sure", "status": m.status}
+         "sure": "sure" if m.sure else "less_sure", "status": m.status,
+         "exception_reason": m.exception_reason}
         for m, name, type_ in rows
     ]  # fmt: skip
 
@@ -519,7 +521,7 @@ async def split_state(state_id: str, body: SplitBy, request: Request, session: S
             groups[split.part(type_)].append(resource_id)
         if len(groups) < 2:
             raise fail(
-                409, "one_type", "Everything here is of one sort: there is nothing to split."
+                409, "one_type", "Everything here is of one category: there is nothing to split."
             )
         for part, ids in sorted(groups.items()):
             new = SplitState(
@@ -678,6 +680,8 @@ async def code_counts(session, v: View) -> dict:
         .join(Environment, Environment.id == Plan.environment_id)
         .where(Plan.status.in_(("ready", "applied")))
     )
+    written = await session.scalar(select(func.max(CodifyRun.planned_at)))
+    planned = max(filter(None, (utc(planned), utc(written))), default=None)
     return out | {"total": sum(out.values()), "planned_at": iso(planned)}
 
 

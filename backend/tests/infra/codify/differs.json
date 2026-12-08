@@ -1,0 +1,1 @@
+{"aws_db_instance.db_acme_orders": ["apply_immediately", "skip_final_snapshot"], "aws_lambda_function.f_acme_payments_webhook": ["environment", "publish"], "aws_subnet.subnet_4ac9": ["map_public_ip_on_launch"], "aws_subnet.subnet_82de": ["map_public_ip_on_launch"]}

@@ -176,6 +176,10 @@ class Runs:
 
     async def _env(self, run: Run, plan: Plan, environment: Environment) -> None:
         accounts = accounts_of(plan.definitions, environment.applied)
+        if environment.code and not accounts:
+            # shortcut: code written from the cloud is AWS only (L11), read the provider from
+            # the code once Write the code reaches another cloud
+            accounts = dict.fromkeys(environment.account_ids, "aws")
         run.env |= await cloud_env(self.state.hub_cloud, accounts, run.folder)
         for name, account_id in scope_variables(plan.code).items():
             value = run.env.get(SCOPE_ENV.get(accounts.get(account_id, ""), ""))
