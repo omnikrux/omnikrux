@@ -106,7 +106,9 @@ def _eks(e: Estate, net: dict, role: str, template: str) -> None:
     eks, asg = e.client("eks"), e.client("autoscaling")
     for name, version, nodes in (("platform-prod", "1.31", 3), ("platform-staging", "1.29", 2)):
         eks.create_cluster(name=name, version=version, roleArn=role,
-                           resourcesVpcConfig={"subnetIds": net["subnets"]},
+                           resourcesVpcConfig={"subnetIds": net["subnets"],
+                                               "endpointPublicAccess": True,
+                                               "endpointPrivateAccess": False},
                            tags={"service": "platform", "env": name.split("-")[1]})  # fmt: skip
         eks.create_nodegroup(clusterName=name, nodegroupName="workers", nodeRole=role,
                              subnets=net["subnets"], instanceTypes=["t3.large"],
@@ -167,6 +169,7 @@ def _core(e: Estate) -> dict:
     rds.create_db_instance(DBInstanceIdentifier="acme-orders", Engine="postgres",
                            DBInstanceClass="db.t4g.micro", AllocatedStorage=20,
                            MasterUsername="app", MasterUserPassword=SECRET,
+                           PubliclyAccessible=False,
                            Tags=[{"Key": "service", "Value": "orders"},
                                  {"Key": "env", "Value": "prod"}])  # fmt: skip
     rds.create_db_cluster(DBClusterIdentifier="acme-reports", Engine="aurora-postgresql",
@@ -174,7 +177,13 @@ def _core(e: Estate) -> dict:
     e.mark("rds:db")
     e.mark("rds:cluster")
     lb = e.client("elbv2")
-    lb.create_load_balancer(Name="acme-web", Subnets=subnets[:2], SecurityGroups=[web])
+    # moto leaves out what AWS fills in by default (scheme, public access): the seeder says it
+    made = lb.create_load_balancer(
+        Name="acme-web", Subnets=subnets[:2], SecurityGroups=[web], Scheme="internet-facing"
+    )["LoadBalancers"][0]
+    lb.create_listener(LoadBalancerArn=made["LoadBalancerArn"], Protocol="HTTP", Port=80,
+                       DefaultActions=[{"Type": "fixed-response", "FixedResponseConfig": {
+                           "StatusCode": "200"}}])  # fmt: skip
     e.mark("elasticloadbalancing:loadbalancer")
     e.client("acm").request_certificate(DomainName="shop.acme.example")
     e.mark("acm:certificate")

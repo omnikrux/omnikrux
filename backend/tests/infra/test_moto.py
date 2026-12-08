@@ -206,6 +206,21 @@ async def test_a_seeded_estate_is_read_whole(tmp_path, moto_urls, refusing):
         assert {"service": "ec2", "region": REGION, "status": "done"} in [
             {k: s[k] for k in ("service", "region", "status")} for s in steps
         ]
+        assert sum(s["count"] or 0 for s in steps) == inventory["totals"]["resources"]
+        search = [s["status"] for s in steps if s["service"] == "resource-explorer-2"]
+        assert search == ["not_enabled"]  # as coverage says
+
+        # what AWS fills in by default reaches the cells
+        cells = {t: (await rows(cloud, t))[0]["cells"] for t in (
+            "eks:cluster", "elasticloadbalancing:loadbalancer", "rds:db")}  # fmt: skip
+        assert cells["eks:cluster"]["endpoint"] == "public"
+        lb = cells["elasticloadbalancing:loadbalancer"]
+        assert (lb["scheme"], lb["listeners"]) == ("internet-facing", "HTTP:80")
+        assert cells["rds:db"]["public"] is False
+        # moto has no CloudTrail LookupEvents: the Changes tab says so instead of failing
+        db = (await rows(cloud, "rds:db"))[0]
+        changes = await cloud.client.get(f"/api/infra/resources/{db['id']}/changes")
+        assert changes.status_code == 200 and changes.json()["error"]["code"] == "cloud_error"
 
         # what AWS made, with its parent
         nodes = [r for r in await rows(cloud, "ec2:instance")
@@ -250,6 +265,8 @@ async def test_a_seeded_estate_is_read_whole(tmp_path, moto_urls, refusing):
         assert coverage["next_scan_at"]
         kms = [s for s in coverage["services"] if s["service"] == "kms"]
         assert kms[0]["status"] == "denied" and kms[0]["action"] == "kms:ListKeys", kms
+        search = [s for s in coverage["services"] if s["service"] == "resource-explorer-2"]
+        assert search[0]["status"] == "not_enabled"
 
 
 @pytest.mark.skipif(not os.environ.get("OMNIKRUX_ESTATE_5000"),
