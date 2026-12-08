@@ -21,17 +21,18 @@ def subs(*items):
 async def test_resource_graph_maps_kinds_states_facts_and_pages():
     first = {"data": [
         {"id": VM, "name": "web", "type": "Microsoft.Compute/virtualMachines", "location": "westeurope",
-         "subscriptionId": "s1", "tags": {"env": "prod"}, "power": "PowerState/deallocated",
-         "provisioning": "Succeeded", "created": "2026-01-01T00:00:00Z"},
+         "subscriptionId": "s1", "tags": {"env": "prod"}, "properties": {
+             "extended": {"instanceView": {"powerState": {"code": "PowerState/deallocated"}}},
+             "provisioningState": "Succeeded", "timeCreated": "2026-01-01T00:00:00Z"}},
         {"id": VM + "-d1", "name": "d1", "type": "Microsoft.Compute/disks", "subscriptionId": "s1",
-         "managedBy": VM.upper(), "provisioning": "Succeeded"}], "$skipToken": "next"}  # fmt: skip
+         "managedBy": VM.upper(), "properties": {"provisioningState": "Succeeded"}}], "$skipToken": "next"}  # fmt: skip
     second = {"data": [
         {"id": "/s/st", "name": "st", "type": "Microsoft.Storage/storageAccounts", "subscriptionId": "s1",
-         "blobPublic": "true", "provisioning": "Succeeded"},
+         "properties": {"allowBlobPublicAccess": True}},
         {"id": "/s/c", "name": "c", "type": "Microsoft.Web/certificates", "subscriptionId": "s1",
-         "expires": "2027-01-01T00:00:00Z"},
+         "properties": {"expirationDate": "2027-01-01T00:00:00Z"}},
         {"id": "/s/x", "name": "x", "type": "Microsoft.Foo/bars", "subscriptionId": "s1"}]}  # fmt: skip
-    http = FakeHttp({SUBS: subs(("s1", "Enabled")), GRAPH: [first, second]})
+    http = FakeHttp({SUBS: subs(("s1", "Enabled")), GRAPH: [first, second, {"data": []}]})
     got = await azure.collect(make_ctx(CREDS, http))
     by = {r.name: r for r in got.resources}
     assert (
@@ -54,7 +55,7 @@ async def test_disabled_subscription_is_a_problem_and_graph_403_raises():
     http = FakeHttp({SUBS: subs(("s1", "Enabled"), ("s2", "Disabled")), GRAPH: {"data": []}})
     got = await azure.collect(make_ctx(CREDS, http))
     assert got.problems == ["Subscription Sub s2: it is Disabled."] and got.scopes == 2
-    assert http.calls[-1][3]["subscriptions"] == ["s1"]
+    assert {tuple(c[3]["subscriptions"]) for c in http.calls if c[1] == GRAPH} == {("s1",)}
     http = FakeHttp({SUBS: subs(("s1", "Enabled")), GRAPH: CloudError("denied", status=403)})
     with pytest.raises(CloudError):
         await azure.collect(make_ctx(CREDS, http))

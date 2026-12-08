@@ -140,7 +140,8 @@ class Syncer:
             if exc.code == "unknown_account":
                 await self.forget_unlisted(None, gone={account["id"]})
                 return
-            await self._failed(account["id"], failure(exc, account["provider"]))
+            coverage = getattr(exc, "coverage", None)  # a reader that can say what was refused
+            await self._failed(account["id"], failure(exc, account["provider"]), coverage, now)
             return
         except TimeoutError:
             await self._failed(account["id"], failure(None, account["provider"]))
@@ -163,11 +164,19 @@ class Syncer:
             row.provider, row.name, row.tried_at = account["provider"], account["name"], now
             await session.commit()
 
-    async def _failed(self, account_id: str, error: dict) -> None:
+    async def _failed(
+        self, account_id: str, error: dict, coverage: list | None = None, now=None
+    ) -> None:
         async with self.state.sessionmaker() as session:
             row = await session.get(Account, account_id)
             if row is not None:
                 row.error = error
+                if coverage:
+                    await session.execute(delete(Coverage).where(Coverage.account_id == account_id))
+                    await session.execute(
+                        insert(Coverage),
+                        [c | {"account_id": account_id, "read_at": now} for c in coverage],
+                    )
                 await session.commit()
 
     async def _store(self, account: dict, collected: Collected, now: datetime) -> None:
@@ -235,7 +244,8 @@ class Syncer:
                 elif before.state != found.state:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
             kept = [r.id for r in old.values() if r.native_id not in seen
-                    and (r.type.split(":")[0], r.region) in collected.unread]  # fmt: skip
+                    and ((r.type.split(":")[0], r.region) in collected.unread
+                         or r.scope in collected.unread_scopes)]  # fmt: skip
             for r in old.values():  # a read that failed this time keeps what it saw before
                 if r.id in kept:
                     seen.add(r.native_id)

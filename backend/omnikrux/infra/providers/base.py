@@ -69,6 +69,7 @@ class Collected:
     regions: list[dict] = field(default_factory=list)  # {region, enabled}
     # (type prefix, region or None) a read failed or was refused for: its old rows are kept
     unread: set[tuple[str, str | None]] = field(default_factory=set)
+    unread_scopes: set[str] = field(default_factory=set)  # the same, for a whole subscription
 
 
 @dataclass
