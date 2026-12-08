@@ -72,7 +72,7 @@ async def inventory(
             },
         },
         "categories": [
-            {"name": name, "types": sorted(types, key=lambda t: t["label"].lower())}
+            {"name": name, "types": sorted(types, key=lambda t: (-t["count"], t["label"].lower()))}
             for name, types in categories.items()
             if types
         ],
@@ -231,22 +231,20 @@ async def map_(
     rows = await session.scalars(
         select(Resource).where(Resource.account_id.in_(ids)).order_by(Resource.name, Resource.id)
     )
-    fog = {"cloud_made": 0, "elsewhere": 0, "no_service": 0}
+    fog: dict[str, list] = {"cloud_made": [], "elsewhere": [], "no_service": []}
     territories: dict[tuple, list] = {}
     regions: set[str] = set()
     for r in rows:
+        tile = {"id": r.id, "name": r.name, "type": r.type, "kind": r.kind, "state": r.state,
+                "ownership": r.ownership, "looks": r.looks.split()}  # fmt: skip
         if r.ownership in ("cloud_made", "elsewhere"):
-            fog[r.ownership] += 1
-            continue
-        if r.service is None:
-            fog["no_service"] += 1
-            continue
-        where = r.region or GLOBAL
-        regions.add(where)
-        territories.setdefault((r.service, r.environment, where), []).append({
-            "id": r.id, "name": r.name, "type": r.type, "kind": r.kind, "state": r.state,
-            "ownership": r.ownership, "looks": r.looks.split(),
-        })  # fmt: skip
+            fog[r.ownership].append(tile)
+        elif r.service is None:
+            fog["no_service"].append(tile)
+        else:
+            where = r.region or GLOBAL
+            regions.add(where)
+            territories.setdefault((r.service, r.environment, where), []).append(tile)
     return {
         "read_at": _read_at(v, ids),
         "regions": sorted(regions, key=lambda x: (x == GLOBAL, x)),

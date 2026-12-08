@@ -56,8 +56,7 @@ _ANYWHERE = ("0.0.0.0/0", "::/0")
 _STEPS = 8  # services read at once
 _EACH = 8  # describe calls at once inside one service
 _PREFIX = {"stepfunctions": "states", "elbv2": "elasticloadbalancing", "efs": "elasticfilesystem",
-           "resourcegroupstaggingapi": "tag", "tagging": "tag",
-           "resource-explorer-2": "resource-explorer-2"}  # fmt: skip
+           "resourcegroupstaggingapi": "tag"}  # fmt: skip
 _ACTION_NAMES = {("s3", "list_buckets"): "ListAllMyBuckets",
                  ("s3", "get_bucket_encryption"): "GetEncryptionConfiguration"}  # fmt: skip
 
@@ -538,7 +537,7 @@ async def _eks(s: _Step) -> None:
 async def _lambdas(s: _Step) -> None:
     for f in await s.list("list_functions", "Functions", "Marker", out="NextMarker"):
         s.add(f["FunctionArn"], f["FunctionName"], "lambda:function", state=f.get("State"),
-              created=f.get("LastModified"), props=f)  # fmt: skip
+              props=f)  # fmt: skip
 
 
 async def _ecs(s: _Step) -> None:
@@ -738,31 +737,11 @@ async def _cloudfront(s: _Step) -> None:
 
 
 async def _buckets(s: _Step) -> None:
-    listed = (await s.call("list_buckets")).get("Buckets") or []
-
-    async def one(b):
-        name = b["Name"]
-        loc = (await s.soft("get_bucket_location", Bucket=name)).get("LocationConstraint")
-        versioning = (await s.soft("get_bucket_versioning", Bucket=name)).get("Status")
-        enc = await s.soft("get_bucket_encryption", Bucket=name)
-        rules = pick(enc, "ServerSideEncryptionConfiguration.Rules") or []
-        block = (await s.soft("get_public_access_block", Bucket=name)).get(
-            "PublicAccessBlockConfiguration"
-        ) or {}
-        status = (await s.soft("get_bucket_policy_status", Bucket=name)).get("PolicyStatus") or {}
-        # shortcut: bucket ACLs are not read, so a bucket public by ACL only shows as unknown
-        public = bool(status["IsPublic"]) if "IsPublic" in status else (
-            False if block and all(block.values()) else None
-        )  # fmt: skip
-        algo = [pick(r, "ApplyServerSideEncryptionByDefault.SSEAlgorithm") for r in rules]
-        return b, {"region": "eu-west-1" if loc == "EU" else loc or "us-east-1",
-                   "public": public, "versioning": versioning or "Off",
-                   "encryption": ", ".join(a for a in algo if a) or "None"}  # fmt: skip
-
-    for b, cells in await s.each(listed, one):
+    # S3 requests are billed: one listing per scan, and only when Resource Explorer is off.
+    # A bucket's settings (public, versioning, encryption) are read when its detail is opened.
+    for b in (await s.call("list_buckets")).get("Buckets") or []:
         s.add(f"arn:aws:s3:::{b['Name']}", b["Name"], "s3:bucket", created=b.get("CreationDate"),
-              props=b | {"Location": cells["region"]}, cells=cells,
-              facts={} if cells["public"] is None else {"public": cells["public"]})  # fmt: skip
+              props=b, cells={"region": b.get("BucketRegion")})  # fmt: skip
 
 
 REGIONAL = {
@@ -774,7 +753,7 @@ REGIONAL = {
     "kms": [_kms], "secretsmanager": [_secrets], "cloudwatch": [_alarms], "logs": [_log_groups],
     "efs": [_efs], "backup": [_backup],
 }  # fmt: skip
-GLOBAL = {"iam": [_iam], "route53": [_zones], "cloudfront": [_cloudfront], "s3": [_buckets]}
+GLOBAL = {"iam": [_iam], "route53": [_zones], "cloudfront": [_cloudfront]}
 
 
 def type_of(arn: str) -> str:
@@ -851,9 +830,11 @@ async def collect(ctx: Ctx) -> Collected:
                 search["status"], search["message"] = "not_enabled", None
             notices.append(_RE_OFF)
             ctx.phase("Reading tags")
+            ctx.step("s3", "global", "waiting", None)
             for region in wanted:
                 ctx.step("tagging", region, "waiting" if enabled[region] else "not_enabled", None)
             async with asyncio.TaskGroup() as group:
+                group.create_task(scan.run("s3", "global", [_buckets], True))
                 for region in wanted:
                     group.create_task(scan.run("tagging", region, [_tagging], enabled[region]))
     except* CloudError as failed:
@@ -869,8 +850,12 @@ async def collect(ctx: Ctx) -> Collected:
             problems.append(f"Region {region}: grant read access (ReadOnlyAccess) in {region}.")
     if not problems and any(c["status"] == "denied" for c in reads):
         problems.append("AWS refused some reads: grant ReadOnlyAccess. Coverage names each action.")
+    # shortcut: a failed tag read is not kept, so types only tags find drop out until the next
+    # scan; keep them per region too if that shows up in use
+    unread = {(_PREFIX.get(c["service"], c["service"]), None if c["region"] == "global" else c["region"])
+              for c in reads if c["status"] in ("denied", "failed")}  # fmt: skip
     return Collected(found, 1, notices, problems, scan.coverage,
-                     [{"region": r, "enabled": enabled[r]} for r in wanted])  # fmt: skip
+                     [{"region": r, "enabled": enabled[r]} for r in wanted], unread)  # fmt: skip
 
 
 def _finish(scan: _Scan) -> list[Found]:

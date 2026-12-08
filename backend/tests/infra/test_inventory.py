@@ -28,7 +28,8 @@ ESTATE = [
     aws("fn-pay", "lambda:function", "pay", tags={"aws:cloudformation:stack-name": "pay"},
         ownership="elsewhere", reason="Managed by CloudFormation stack pay.",
         props={"FunctionName": "pay", "Environment": {"Variables": {"DB_URL": SECRET,
-               "LOG": f"postgres://app:{SECRET}@db/x"}}, "UserData": SECRET}),
+               "LOG": f"postgres://app:{SECRET}@db/x"}}, "UserData": SECRET, "Origins": {"Items": [{"CustomHeaders": {"Items": [
+               {"HeaderName": "X-Origin-Key", "HeaderValue": SECRET}]}}]}}),
     aws("sg-wiz", "ec2:security-group", "launch-wizard-3", kind="firewall",
         facts={"open_ports": [22, 3389]}, cells={"open_to_internet": "22, 3389"}),
     aws("arn:glue:job/etl", "glue:job", "etl"),
@@ -87,6 +88,8 @@ async def test_a_secret_never_reaches_the_db_or_the_api(infra, tmp_path):
     props = body["properties"]
     assert props["Environment"]["Variables"] == {"DB_URL": "(hidden)", "LOG": "(hidden)"}
     assert props["UserData"] == "(hidden)" and body["properties_read_at"]
+    header = props["Origins"]["Items"][0]["CustomHeaders"]["Items"][0]
+    assert header == {"HeaderName": "X-Origin-Key", "HeaderValue": "(hidden)"}
     assert body["resource"]["ownership"]["status"] == "elsewhere"
     for path in ("inventory", "inventory/lambda:function", "map", f"resources/{fn}"):
         assert SECRET not in (await infra.client.get(f"/api/infra/{path}")).text
@@ -152,8 +155,30 @@ async def test_coverage_scan_progress_and_map(infra):
     kept = (await infra.client.get("/api/infra/scan")).json()
     assert [s["status"] for s in kept["steps"]] == ["done", "denied"]
     world = (await infra.client.get("/api/infra/map")).json()
-    assert world["fog"] == {"cloud_made": 1, "elsewhere": 1, "no_service": 2}
+    assert {k: [t["name"] for t in v] for k, v in world["fog"].items()} == {
+        "cloud_made": ["vol-root"], "elsewhere": ["pay"], "no_service": ["etl", "launch-wizard-3"]}  # fmt: skip
+    assert set(world["fog"]["cloud_made"][0]) == set(
+        shop_tile := world["territories"][0]["tiles"][0]
+    )
+    assert shop_tile["name"] == "web"
     assert world["regions"] == ["eu-west-1"]
     shop = world["territories"][0]
     assert (shop["service"], shop["env"], shop["protected"]) == ("shop", "prod", True)
     assert [t["name"] for t in shop["tiles"]] == ["web"]
+
+
+async def test_a_failed_read_keeps_what_it_saw_before(infra):
+    reader = infra.readers["azure"]
+    table = aws("arn:dynamodb:table/orders", "dynamodb:table", "orders")
+    reader.resources = [*ESTATE, table]
+    await infra.synced()
+    reader.resources, reader.unread = ESTATE, {("dynamodb", "eu-west-1")}
+    await infra.synced()
+    kept = (await infra.client.get("/api/infra/inventory/dynamodb:table")).json()
+    assert [r["name"] for r in kept["rows"]] == ["orders"]
+    changes = (await infra.client.get("/api/infra/overview")).json()["changes"]
+    assert "orders" not in str(changes)
+    reader.unread = set()
+    await infra.synced()
+    assert (await infra.client.get("/api/infra/inventory/dynamodb:table")).json()["total"] == 0
+    assert "orders" in str((await infra.client.get("/api/infra/overview")).json()["changes"])

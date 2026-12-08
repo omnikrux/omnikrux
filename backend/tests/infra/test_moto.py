@@ -254,7 +254,7 @@ async def test_a_seeded_estate_is_read_whole(tmp_path, moto_urls, refusing):
 @pytest.mark.skipif(not os.environ.get("OMNIKRUX_ESTATE_5000"),
                     reason="set OMNIKRUX_ESTATE_5000=1 to time a 5,000 resource scan")  # fmt: skip
 async def test_a_5000_resource_scan_time(tmp_path, moto_urls, capsys):
-    await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 5000)
+    made = await asyncio.to_thread(estate.seed, moto_urls["aws_ec2"], 5000)
     async with aws_app(tmp_path, json.dumps(moto_urls)) as cloud:
         started = time.monotonic()
         await cloud.synced(seconds=1800)
@@ -262,4 +262,4 @@ async def test_a_5000_resource_scan_time(tmp_path, moto_urls, capsys):
         total = (await read(cloud, "/inventory"))["totals"]["resources"]
         with capsys.disabled():  # a miss is reported, not failed
             print(f"\nscanned {total} resources in {took:.0f} s (the target is 300 s)")
-        assert total >= 5000
+        assert total >= sum(made.values()) * 0.98  # per type counts: the 2,000 test

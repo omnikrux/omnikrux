@@ -58,7 +58,7 @@ def _network(e: Estate) -> dict:
     vpc = e.ec2.create_vpc(CidrBlock="10.0.0.0/16", TagSpecifications=ec2_tags(
         "vpc", {"Name": "acme-main", "service": "platform", "env": "prod"}))["Vpc"]["VpcId"]  # fmt: skip
     subnets = [
-        e.ec2.create_subnet(VpcId=vpc, CidrBlock=f"10.0.{n}.0/24", AvailabilityZone=f"{e.region}{z}",
+        e.ec2.create_subnet(VpcId=vpc, CidrBlock=f"10.0.{n * 16}.0/20", AvailabilityZone=f"{e.region}{z}",
                             TagSpecifications=ec2_tags("subnet", {"Name": f"acme-main-{z}"})
                             )["Subnet"]["SubnetId"]
         for n, z in enumerate("abc")

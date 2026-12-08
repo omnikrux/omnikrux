@@ -5,6 +5,7 @@ how to fix it. What appeared, disappeared or changed state between two syncs is 
 import asyncio
 import json
 import logging
+import re
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
@@ -184,7 +185,7 @@ class Syncer:
             }
             rows, changes, seen, docs = [], [], set(), []
             by_id = {f.native_id: f for f in collected.resources}
-            ours = await _managed(session, self.state.box)
+            ours = await _managed(session, self.state.box, account_id)
             for found in collected.resources:
                 if found.native_id in seen:
                     continue
@@ -233,6 +234,12 @@ class Syncer:
                     changes.append(_change(now, "appeared", rows[-1], None, found.state))
                 elif before.state != found.state:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
+            kept = [r.id for r in old.values() if r.native_id not in seen
+                    and (r.type.split(":")[0], r.region) in collected.unread]  # fmt: skip
+            for r in old.values():  # a read that failed this time keeps what it saw before
+                if r.id in kept:
+                    seen.add(r.native_id)
+                    rows.append({c.key: getattr(r, c.key) for c in Resource.__table__.columns})
             if not first:
                 for gone in old.values():
                     if gone.native_id not in seen:
@@ -245,8 +252,12 @@ class Syncer:
                 await session.execute(delete(Detail).where(Detail.resource_id.in_(gone_ids)))
             if rows:
                 await session.execute(insert(Resource), rows)
-            for table in (Properties, Coverage):
-                await session.execute(delete(table).where(table.account_id == account_id))
+            await session.execute(delete(Coverage).where(Coverage.account_id == account_id))
+            await session.execute(
+                delete(Properties).where(
+                    Properties.account_id == account_id, Properties.resource_id.notin_(kept)
+                )
+            )
             for start in range(0, len(docs), 500):
                 await session.execute(insert(Properties), docs[start : start + 500])
             if collected.coverage:
@@ -281,6 +292,7 @@ class Syncer:
             await session.commit()
 
 
+_SHORT_ID = re.compile(r"[a-z]+-[0-9a-f]{8,17}")
 _CODABLE = "Made by hand or by a tool OmniKrux can't see: it can be written as code."
 _INHERIT = rules.SERVICE_TAGS + rules.ENV_TAGS + rules.OWNER_TAGS + rules.TEAM_TAGS
 
@@ -297,13 +309,15 @@ def _inherited(found: Found, by_id: dict[str, Found]) -> dict:
     return tags
 
 
-async def _managed(session, box) -> dict[str, str]:
+async def _managed(session, box, account_id: str) -> dict[str, str]:
     """Each id an OmniKrux environment keeps (our resource ids, and the lower-case cloud ids and
     ARNs in its state) to the environment's id."""
     from omnikrux.infra.environments import managed_ids  # environments imports this module's app
 
     ours: dict[str, str] = {}
     for env in await session.scalars(select(Environment)):
+        if account_id not in (env.account_ids or []):
+            continue
         for definition in env.definitions or []:
             if definition.get("adopted_from"):
                 ours[definition["adopted_from"]] = env.id
@@ -317,7 +331,9 @@ async def _managed(session, box) -> dict[str, str]:
         for ids in managed_ids(state).values():
             for cloud_id in ids:
                 ours[cloud_id] = env.id
-                ours[cloud_id.rsplit("/", 1)[-1]] = env.id
+                short = cloud_id.rsplit("/", 1)[-1]
+                if _SHORT_ID.fullmatch(short):  # i-0abc..., vol-...: unique on their own
+                    ours[short] = env.id
     return ours
 
 

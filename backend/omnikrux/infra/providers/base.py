@@ -67,6 +67,8 @@ class Collected:
     # {service, region, status, count, action, message}; status read, denied, not_enabled, failed
     coverage: list[dict] = field(default_factory=list)
     regions: list[dict] = field(default_factory=list)  # {region, enabled}
+    # (type prefix, region or None) a read failed or was refused for: its old rows are kept
+    unread: set[tuple[str, str | None]] = field(default_factory=set)
 
 
 @dataclass
@@ -304,7 +306,7 @@ def scrub(raw: Any) -> Any:
 
 
 _VARIABLES = {"environment", "environmentvariables", "variables"}  # names stay, values go
-_SCRIPTS = {"userdata", "user-data"}
+_SCRIPTS = {"userdata", "user-data", "headervalue"}  # CloudFront origin headers carry keys
 _CONNECTION = re.compile(r"(?i)(://[^/\s:@]+:)[^@\s/]+@|((?:password|pwd)\s*=\s*)[^;\s]+")
 HIDDEN = "(hidden)"
 
