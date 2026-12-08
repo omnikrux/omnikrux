@@ -175,6 +175,8 @@ class Environment(Base):
     state: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # encrypted
     lock_file: Mapped[str | None] = mapped_column(Text, nullable=True)  # provider checksums
     adopted_from: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {service, environment}
+    # file name to text, written from the cloud by Write the code; Build plans it, not definitions
+    code: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     last_apply_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
 
@@ -290,5 +292,43 @@ class SplitMember(Base):
     status: Mapped[str] = mapped_column(
         String, default="not_yet"
     )  # or in_code, exceptions, needs_you
+    exception_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    address: Mapped[str | None] = mapped_column(String, nullable=True)  # its block, once in code
 
     __table_args__ = (Index("ix_infra_state_members_state", "state_id"),)
+
+
+class CodifyRun(Base):
+    """One Write the code run: each state's step, kept so a restart picks it up again."""
+
+    __tablename__ = "infra_codify_runs"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    status: Mapped[str] = mapped_column(String)  # running, done, failed or cancelled
+    actor: Mapped[str] = mapped_column(String)
+    cancel: Mapped[bool] = mapped_column(Boolean, default=False)
+    # [{state_id, environment_id, name, step, changes_left, message}]
+    states: Mapped[list] = mapped_column(JSON, default=list)
+    planned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Question(Base):
+    """A guided question about one resource; its open questions keep it out of the code. Never
+    holds a secret value: a returned secret is read again from the cloud once answered."""
+
+    __tablename__ = "infra_questions"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    state_id: Mapped[str] = mapped_column(String)
+    resource_id: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)  # never_returned returned_secret two_states failed
+    path: Mapped[str | None] = mapped_column(String, nullable=True)  # the argument it is about
+    label: Mapped[str] = mapped_column(String)
+    message: Mapped[str] = mapped_column(Text)
+    choices: Mapped[list] = mapped_column(JSON, default=list)  # [{id, label}]
+    suggested: Mapped[str] = mapped_column(String)
+    answer: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {choice, secret_id, reason}
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    __table_args__ = (Index("ix_infra_questions_resource", "resource_id"),)

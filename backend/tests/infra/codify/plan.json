@@ -1,0 +1,238 @@
+{
+ "resource_changes": [
+  {
+   "address": "aws_db_instance.db_acme_orders",
+   "mode": "managed",
+   "type": "aws_db_instance",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "acme-orders"
+    }
+   }
+  },
+  {
+   "address": "aws_ebs_volume.vol_3506",
+   "mode": "managed",
+   "type": "aws_ebs_volume",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "vol-83be5d0801ea93506"
+    }
+   }
+  },
+  {
+   "address": "aws_ebs_volume.vol_7037",
+   "mode": "managed",
+   "type": "aws_ebs_volume",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "vol-056810fbbc5d17037"
+    }
+   }
+  },
+  {
+   "address": "aws_iam_role.r_AWSServiceRoleForAutoScaling",
+   "mode": "managed",
+   "type": "aws_iam_role",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "AWSServiceRoleForAutoScaling"
+    }
+   }
+  },
+  {
+   "address": "aws_iam_role.r_acme_app",
+   "mode": "managed",
+   "type": "aws_iam_role",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "acme-app"
+    }
+   }
+  },
+  {
+   "address": "aws_instance.i_1892",
+   "mode": "managed",
+   "type": "aws_instance",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "i-4a0ef4ac40e931892"
+    }
+   }
+  },
+  {
+   "address": "aws_instance.i_f54e",
+   "mode": "managed",
+   "type": "aws_instance",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "i-2e36499291150f54e"
+    }
+   }
+  },
+  {
+   "address": "aws_lambda_function.f_acme_payments_webhook",
+   "mode": "managed",
+   "type": "aws_lambda_function",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "acme-payments-webhook"
+    }
+   }
+  },
+  {
+   "address": "aws_s3_bucket.b_acme_terraform_state",
+   "mode": "managed",
+   "type": "aws_s3_bucket",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "acme-terraform-state"
+    }
+   }
+  },
+  {
+   "address": "aws_security_group.sg_4c92",
+   "mode": "managed",
+   "type": "aws_security_group",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "sg-40bd2770806ee4c92"
+    }
+   }
+  },
+  {
+   "address": "aws_security_group.sg_6738",
+   "mode": "managed",
+   "type": "aws_security_group",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "sg-932b05b1502816738"
+    }
+   }
+  },
+  {
+   "address": "aws_security_group.sg_8b73",
+   "mode": "managed",
+   "type": "aws_security_group",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "sg-1c088526e3ebb8b73"
+    }
+   }
+  },
+  {
+   "address": "aws_security_group.sg_c76a",
+   "mode": "managed",
+   "type": "aws_security_group",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "sg-5acfc26a472a4c76a"
+    }
+   }
+  },
+  {
+   "address": "aws_subnet.subnet_4ac9",
+   "mode": "managed",
+   "type": "aws_subnet",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "subnet-e15bf72c485344ac9"
+    }
+   }
+  },
+  {
+   "address": "aws_subnet.subnet_82de",
+   "mode": "managed",
+   "type": "aws_subnet",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "subnet-527ee4037f2e082de"
+    }
+   }
+  },
+  {
+   "address": "aws_subnet.subnet_c95e",
+   "mode": "managed",
+   "type": "aws_subnet",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "subnet-67408f79b969ac95e"
+    }
+   }
+  },
+  {
+   "address": "aws_vpc.vpc_37c2",
+   "mode": "managed",
+   "type": "aws_vpc",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "vpc-6a8195675ea0737c2"
+    }
+   }
+  },
+  {
+   "address": "aws_vpc.vpc_fa48",
+   "mode": "managed",
+   "type": "aws_vpc",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "importing": {
+     "id": "vpc-e808d803bd8b5fa48"
+    }
+   }
+  }
+ ]
+}

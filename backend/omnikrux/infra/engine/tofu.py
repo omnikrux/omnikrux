@@ -58,6 +58,8 @@ class Run:
     env: dict[str, str] = field(init=False)
     process: asyncio.subprocess.Process | None = field(default=None, init=False)
     state_due: bool = field(default=False, init=False)
+    # every error the last command reported: {message, address, file, line}
+    errors: list[dict] = field(default_factory=list, init=False)
 
     def __enter__(self) -> Self:
         self.folder = Path(tempfile.mkdtemp(prefix="omnikrux-run-"))
@@ -91,11 +93,19 @@ class Run:
         lock = self.read(LOCK)
         self.lock_file = lock.decode() if lock else self.lock_file
 
-    async def plan(self) -> tuple[dict, bytes]:
+    async def plan(self, *more: str) -> tuple[dict, bytes]:
         """The plan as `tofu show -json` reads it, and the saved plan file."""
-        await self._run(["plan", "-json", "-input=false", f"-out={PLANFILE}"], PLAN_SECONDS)
+        await self._run(["plan", "-json", "-input=false", f"-out={PLANFILE}", *more], PLAN_SECONDS)
         shown = await self._capture(["show", "-json", PLANFILE])
         return json.loads(shown), self.read(PLANFILE) or b""
+
+    async def fmt(self) -> None:
+        """Lines the files up the way OpenTofu writes them."""
+        await self._run(["fmt", "-no-color"], SHOW_SECONDS, plain=True)
+
+    async def schema(self) -> dict:
+        """The providers' schemas, as `tofu providers schema -json` gives them."""
+        return json.loads(await self._capture(["providers", "schema", "-json"]))
 
     async def apply(self, planfile: bytes) -> None:
         self.write(PLANFILE, planfile)
@@ -136,6 +146,7 @@ class Run:
         return out
 
     async def _run(self, args: list[str], seconds: float, *, plain: bool = False) -> None:
+        self.errors = []
         try:
             self.process = await asyncio.create_subprocess_exec(
                 self.tofu, *args, cwd=self.folder, env=self.env,
@@ -200,6 +211,11 @@ class Run:
                 str(diagnostic.get(part) or "").strip() for part in ("summary", "detail")
             )
             address = str(diagnostic.get("address") or "")
+            start = (diagnostic.get("range") or {}).get("start") or {}
+            self.errors.append({
+                "message": _plain(words), "address": address or None,
+                "file": (diagnostic.get("range") or {}).get("filename"), "line": start.get("line"),
+            })  # fmt: skip
             return TofuFailed(_plain(words), key_of(address) if address else None)
         return None
 
