@@ -1,0 +1,425 @@
+"""Write the code end to end through the API, with OpenTofu scripted from the recording in
+`tests/infra/codify/` (hashicorp/aws 6.73.0 against the fake estate): what a resource reads as is
+what the provider wrote for it there; plans change nothing unless a test says so."""
+
+import asyncio
+import json
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from omnikrux.infra import rules
+from omnikrux.infra.engine.tofu import TofuFailed
+from omnikrux.infra.models import CodifyRun, Environment, SplitMember
+from omnikrux.infra.providers.base import Found
+from tests.infra.estate import SECRET
+
+HERE = Path(__file__).parent / "codify"
+TEXT = (HERE / "generated.tf").read_text()
+RECORDED = {
+    f"{tf}.{name}": body
+    for tf, name, body in re.findall(r'(?ms)^resource "(\w+)" "(\w+)" \{\n(.*?)^\}\n', TEXT)
+}
+SCHEMA = json.loads((HERE / "schema.json").read_text())
+ACCOUNT = "111122223333"
+VPC = "vpc-6a8195675ea0737c2"  # the recording's default VPC, which its subnets name
+PAY = {"service": "payments", "env": "prod"}
+
+
+def ec2(kind: str, rid: str, tags=None, uses=()) -> Found:
+    return Found(f"arn:aws:ec2:us-east-1:{ACCOUNT}:{kind}/{rid}", rid, f"ec2:{kind}", "other",
+                 ACCOUNT, "us-east-1", None, tags or {}, props={"uses": list(uses)})  # fmt: skip
+
+
+def estate() -> list[Found]:
+    return [
+        ec2("vpc", VPC),
+        ec2("subnet", "subnet-0000000000000082de", uses=[VPC]),
+        Found(
+            f"arn:aws:rds:us-east-1:{ACCOUNT}:db:acme-orders",
+            "acme-orders",
+            "rds:db",
+            "db",
+            ACCOUNT,
+            "us-east-1",
+            None,
+            PAY,
+        ),
+        Found(
+            f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:acme-payments-webhook",
+            "acme-payments-webhook",
+            "lambda:function",
+            "fn",
+            ACCOUNT,
+            "us-east-1",
+            None,
+            PAY,
+        ),
+        ec2("key-pair", "key-0aaaaaaaaaaaaaaaa", PAY),  # no code for this type yet
+    ]
+
+
+CLOUD = {  # import id to what the provider reads for it
+    VPC: "aws_vpc.vpc_37c2",
+    "subnet-0000000000000082de": "aws_subnet.subnet_82de",
+    "acme-orders": "aws_db_instance.db_acme_orders",
+    "acme-payments-webhook": "aws_lambda_function.f_acme_payments_webhook",
+}
+
+
+class FakeTofu:
+    """Stands in for `Run`. `until[tf]` are arguments a plan changes until the code holds them;
+    `extra` entries join every plan; `refuse` fails the first command."""
+
+    def __init__(self) -> None:
+        self.until: dict[str, set[str]] = {}
+        self.extra: list[dict] = []
+        self.refuse: str | None = None
+        self.fail_apply: str | None = None
+        self.applied: list[str] = []
+        self.envs: list[dict] = []
+        self.gate: asyncio.Event | None = None
+
+    def __call__(self, **kw) -> "FakeRun":
+        return FakeRun(self, kw["files"], kw.get("lock_file"), kw.get("state"))
+
+
+class FakeRun:
+    def __init__(self, fake: FakeTofu, files: dict, lock_file: str | None, state) -> None:
+        self.fake, self.files, self.lock_file = fake, files, lock_file or "# lock"
+        self.state = state
+        self.on_state = None
+        self.errors: list[dict] = []
+
+    def __enter__(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="omnikrux-test-"))
+        self.env: dict[str, str] = {}
+        for name, text in self.files.items():
+            self.write(name, text.encode())
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def write(self, name: str, data: bytes) -> None:
+        (self.folder / name).write_bytes(data)
+
+    def read(self, name: str) -> bytes | None:
+        path = self.folder / name
+        return path.read_bytes() if path.exists() else None
+
+    async def init(self) -> None:
+        if self.fake.refuse:
+            raise TofuFailed(self.fake.refuse)
+        if self.fake.gate is not None:
+            await self.fake.gate.wait()
+
+    async def schema(self) -> dict:
+        return SCHEMA
+
+    async def fmt(self) -> None:
+        pass
+
+    def _text(self) -> str:
+        return "\n".join(p.read_text() for p in sorted(self.folder.glob("*.tf")))
+
+    async def plan(self, *more: str) -> tuple[dict, bytes]:
+        self.errors = []
+        self.fake.envs.append(dict(self.env))
+        imports = dict(re.findall(r'to = (\S+)\n  id = "([^"]+)"', self._text()))
+        if more:  # -generate-config-out: what the provider read, under the names asked for
+            out = []
+            for address, wanted in imports.items():
+                recorded = CLOUD.get(wanted)
+                if recorded is None:
+                    self.errors.append({"message": "Cannot import non-existent remote object",
+                                        "address": address, "file": None, "line": None})  # fmt: skip
+                    continue
+                out.append(f'resource "{address.replace(".", chr(34) + " " + chr(34))}" {{\n'
+                           f"{RECORDED[recorded]}}}\n")  # fmt: skip
+            self.write("generated.tf", "\n".join(out).encode())
+            raise TofuFailed("Conflicting configuration arguments")
+        changes = []
+        for tf, name, body in re.findall(
+            r'(?ms)^resource "(\w+)" "(\w+)" \{\n(.*?)^\}', self._text()
+        ):
+            names = {n for n in self.fake.until.get(tf, ()) if not re.search(rf"(?m)^  {n} ", body)}
+            change = {"actions": ["update"] if names else ["no-op"],
+                      "before": dict.fromkeys(names, "a"), "after": dict.fromkeys(names, "b")}  # fmt: skip
+            if f"{tf}.{name}" in imports:
+                change["importing"] = {"id": imports[f"{tf}.{name}"]}
+            changes.append({"address": f"{tf}.{name}", "type": tf, "mode": "managed",
+                            "change": change})  # fmt: skip
+        return {"resource_changes": changes + self.fake.extra}, b"planfile"
+
+    async def apply(self, planfile: bytes) -> None:
+        self.fake.applied.append(self._text())
+        self.state = b'{"version": 4}'  # what OpenTofu imported, even when it then fails
+        if self.fake.fail_apply:  # quoting the values it was given, as provider errors can
+            given = [v for k, v in self.env.items() if k.startswith("TF_VAR_")]
+            raise TofuFailed(" ".join([self.fake.fail_apply, *given]))
+
+
+@pytest.fixture
+def fake(infra) -> FakeTofu:
+    tofu = FakeTofu()
+    infra.app.state.codify.make_run = tofu
+    infra.hub.accounts = [{"id": "aws1", "provider": "aws", "name": "Acme", "scope": "1"}]
+    infra.hub.lend["aws1"] = {"access_key_id": "AK", "secret_access_key": "SK"}
+    return tofu
+
+
+async def call(infra, method, path, body=None, status=200):
+    answer = await infra.client.request(method, f"/api/infra{path}", json=body)
+    assert answer.status_code == status, answer.text
+    return answer.json()
+
+
+async def accepted(infra) -> dict[str, dict]:
+    infra.readers["aws"].resources = estate()
+    await infra.synced()
+    await call(infra, "POST", "/split", status=202)
+    await asyncio.wait_for(infra.app.state.splitter.task, 20)
+    split = await call(infra, "POST", "/split/accept", {"all": True})
+    return {s["name"]: s for s in split["states"]}
+
+
+async def written(infra) -> None:
+    """Until no run is going, the ones answers start included."""
+    for _ in range(2000):
+        if not infra.app.state.codify.tasks:
+            await asyncio.sleep(0.02)
+            if not infra.app.state.codify.tasks:
+                return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the run never ended")
+
+
+async def codify(infra, states) -> dict:
+    run = await call(infra, "POST", "/codify", {"state_ids": [s["id"] for s in states]}, 202)
+    await written(infra)
+    return await call(infra, "GET", f"/codify/{run['id']}")
+
+
+async def status(infra) -> dict[str, dict]:
+    """Each resource's answer, by its name."""
+    out = {}
+    for found in estate():
+        rid = rules.resource_id("aws1", found.native_id)
+        out[found.name] = (await call(infra, "GET", f"/resources/{rid}"))["resource"]
+    return out
+
+
+async def code_of(infra) -> str:
+    async with infra.app.state.sessionmaker() as session:
+        rows = await session.scalars(select(Environment))
+        return "\n".join(t for e in rows for t in (e.code or {}).values())
+
+
+async def files_of(infra) -> set[str]:
+    async with infra.app.state.sessionmaker() as session:
+        return {n for e in await session.scalars(select(Environment)) for n in e.code or {}}
+
+
+def stored(tmp_path) -> bytes:
+    return b"".join(p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
+
+
+async def test_write_the_code_imports_and_asks_about_secrets(infra, fake, tmp_path):
+    fake.until["aws_vpc"] = {"instance_tenancy"}  # least code leaves it out: put back
+    fake.until["aws_lambda_function"] = {"environment"}  # without it the plan drops them
+    states = await accepted(infra)
+    run = await codify(infra, states.values())
+    assert run["status"] == "done", run
+    steps = {s["name"]: s for s in run["states"]}
+    assert steps["foundation-network"]["step"] == "done", steps
+    assert steps["payments-prod"]["step"] == "needs_you", steps
+
+    code = await code_of(infra)
+    assert re.search(r'resource "aws_subnet" "\w+" \{[^}]*vpc_id\s*=\s*aws_vpc\.\w+\.id', code)
+    assert "instance_tenancy" in code  # put back after the first plan changed it
+    assert {"main.tf", "networking.tf"} <= await files_of(infra)
+    assert fake.applied and all("import {" in text for text in fake.applied)
+    assert fake.envs[0]["AWS_ACCESS_KEY_ID"] == "AK"  # the read login lent by the hub
+    applies = [r for r in infra.hub.audit if r["action"] == "infra_apply"]
+    assert applies and all(r["outcome"] == "succeeded" for r in applies)
+
+    questions = await call(infra, "GET", "/questions")
+    kinds = sorted((q["kind"], q["label"]) for q in questions)
+    assert ("never_returned", "password") in kinds
+    assert [k for k, _ in kinds].count("returned_secret") == 2
+    assert ("failed", "Type") in kinds
+    secret = next(q for q in questions if q["kind"] == "returned_secret")
+    keep, use = secret["choices"][:2]
+    assert keep == {"id": "keep", "label": "Keep the cloud's value as an OmniKrux secret",
+                    "needs": None}  # fmt: skip
+    assert use["needs"] == "secret" and secret["secrets"] == []  # none made yet
+
+    # the seeded secret is nowhere: not in the code, the database or any answer
+    overview = await call(infra, "GET", "/overview")
+    members = await call(infra, "GET", f"/split/states/{states['payments-prod']['id']}/members")
+    answers = json.dumps([run, questions, overview, members, await status(infra)])
+    assert SECRET not in code and SECRET not in answers
+    assert SECRET.encode() not in stored(tmp_path)
+    assert overview["code"]["needs_you"] == 3 and overview["code"]["in_code"] == 2
+
+
+async def test_answers_write_the_state_again(infra, fake, tmp_path):
+    fake.until["aws_lambda_function"] = {"environment"}
+    states = await accepted(infra)
+    await codify(infra, states.values())
+    questions = {(q["kind"], q["label"]): q for q in await call(infra, "GET", "/questions")}
+    by_label = {label: q for (kind, label), q in questions.items() if kind == "returned_secret"}
+    password = by_label[next(lb for lb in by_label if "db_password" in lb.lower())]
+    url = by_label[next(lb for lb in by_label if "db_url" in lb.lower())]
+
+    refused = await call(infra, "POST", f"/questions/{url['id']}", {"choice": "ignore"}, 422)
+    assert refused["detail"]["code"] == "invalid"
+    await call(infra, "POST", f"/questions/{url['id']}",
+               {"choice": "ignore", "reason": "Rotated by the app team"})  # fmt: skip
+    await call(infra, "POST", f"/questions/{password['id']}", {"choice": "keep"})
+    never = questions[("never_returned", "password")]
+    await call(infra, "POST", f"/questions/{never['id']}", {"choice": "generate"})
+    key = questions[("failed", "Type")]
+    await call(infra, "POST", f"/questions/{key['id']}", {"choice": "leave_out"})
+    await written(infra)
+
+    assert await call(infra, "GET", "/questions") == []
+    code = await code_of(infra)
+    assert SECRET not in code and SECRET.encode() not in stored(tmp_path)
+    assert re.search(r"DB_PASSWORD\s*=\s*var\.\w+", code)
+    assert not re.search(r"DB_URL\s*=", code) and 'environment[0].variables["DB_URL"]' in code
+    assert re.search(r"password\s*=\s*var\.\w+", code)
+    looked = await status(infra)
+    assert looked["acme-payments-webhook"]["status"] == "exceptions"
+    assert "Rotated by the app team" in looked["acme-payments-webhook"]["exception_reason"]
+    assert looked["acme-orders"]["status"] == "exceptions"
+    # the kept value went in as a TF_VAR, never into a file
+    assert any(SECRET in v for env in fake.envs for v in env.values())
+    overview = await call(infra, "GET", "/overview")
+    assert overview["code"]["needs_you"] == 0 and overview["code"]["planned_at"]
+
+
+async def test_a_change_that_stays_is_needs_you_and_a_real_change_refuses(infra, fake):
+    fake.until["aws_subnet"] = {"not_an_argument"}  # put back can't settle it
+    states = await accepted(infra)
+    network = states["foundation-network"]
+    run = await codify(infra, [network])
+    assert run["states"][0]["step"] == "needs_you"
+    [question] = await call(infra, "GET", f"/questions?state_id={network['id']}")
+    assert question["kind"] == "failed" and "not_an_argument" in question["message"]
+    assert "aws_subnet" not in fake.applied[-1] and "aws_vpc" in fake.applied[-1]
+
+    fake.until.clear()
+    fake.extra = [{"address": "aws_vpc.old", "type": "aws_vpc", "mode": "managed",
+                   "change": {"actions": ["delete"], "before": {}, "after": None}}]  # fmt: skip
+    applied = len(fake.applied)
+    answered = await call(infra, "POST", f"/questions/{question['id']}", {"choice": "retry"})
+    await written(infra)
+    [again] = (await call(infra, "GET", f"/codify/{answered['run']['id']}"))["states"]
+    assert again["step"] == "failed"
+    assert again["message"] == "The plan would delete aws_vpc.old, so nothing was imported."
+    assert len(fake.applied) == applied
+
+
+async def test_refused_read_cancel_busy_and_resume(infra, fake):
+    states = await accepted(infra)
+    fake.refuse = "AccessDenied: not authorized to perform ec2:DescribeVpcs"
+    run = await codify(infra, [states["foundation-network"]])
+    assert run["states"][0]["step"] == "needs_you" and "DescribeVpcs" in run["states"][0]["message"]
+
+    fake.refuse, fake.gate = None, asyncio.Event()
+    started = await call(
+        infra, "POST", "/codify", {"state_ids": [states["payments-prod"]["id"]]}, 202
+    )
+    busy = await call(infra, "POST", "/codify", {"state_ids": [states["payments-prod"]["id"]]}, 409)
+    assert busy["detail"]["code"] == "run_going"
+    await call(infra, "POST", f"/codify/{started['id']}/cancel")
+    fake.gate.set()
+    await written(infra)
+    done = await call(infra, "GET", f"/codify/{started['id']}")
+    assert done["status"] == "cancelled" and done["states"][0]["step"] == "cancelled"
+
+    # a restart starts the states a run left unfinished
+    async with infra.app.state.sessionmaker() as session:
+        row = await session.get(CodifyRun, run["id"])
+        row.status = "running"
+        row.states = [row.states[0] | {"step": "planning"}]
+        await session.commit()
+    await infra.app.state.codify.recover()
+    await written(infra)
+    assert (await call(infra, "GET", f"/codify/{run['id']}"))["states"][0]["step"] == "done"
+
+
+async def test_codify_refuses_states_not_accepted_and_build_stops_offering_them(infra, fake):
+    infra.readers["aws"].resources = estate()
+    await infra.synced()
+    await call(infra, "POST", "/split", status=202)
+    await asyncio.wait_for(infra.app.state.splitter.task, 20)
+    split = await call(infra, "GET", "/split")
+    refused = await call(infra, "POST", "/codify", {"state_ids": [split["states"][0]["id"]]}, 409)
+    assert refused["detail"]["code"] == "not_accepted"
+
+    suggested = (await call(infra, "GET", "/environments"))["suggested"]
+    assert {"payments", "prod"} <= {v for g in suggested for v in (g["service"], g["environment"])}
+    pay = next(s for s in split["states"] if s["name"] == "payments-prod")
+    network = next(s for s in split["states"] if s["name"] == "foundation-network")
+    # merged into the network state, the group keeps no state of its own and stays suggested
+    await call(infra, "POST", "/split/merge", {"state_ids": [network["id"], pay["id"]],
+                                               "name": "everything"})  # fmt: skip
+    await call(infra, "POST", "/split/accept", {"all": True})
+    assert (await call(infra, "GET", "/environments"))["suggested"] == []
+    adopt = {"service": "payments", "environment": "prod"}
+    refused = await call(infra, "POST", "/environments/adopt", adopt, 409)
+    assert refused["detail"]["code"] == "in_state"
+
+
+async def test_a_failed_import_saves_no_state_and_no_secret(infra, fake):
+    fake.until["aws_lambda_function"] = {"environment"}
+    fake.fail_apply = "importing: connection reset"
+    states = await accepted(infra)
+    network = states["foundation-network"]
+    run = await codify(infra, [network])
+    assert run["states"][0]["step"] == "failed"
+    async with infra.app.state.sessionmaker() as session:
+        environment = await session.get(Environment, network["environment_id"])
+        assert environment.state is None and environment.code is None  # Build deletes nothing
+
+    fake.fail_apply = "importing: unexpected value"
+    await codify(infra, [states["payments-prod"]])
+    for q in await call(infra, "GET", "/questions"):  # answered so the import runs and fails
+        ids = [c["id"] for c in q["choices"]]
+        choice = next(c for c in ("keep", "generate", "leave_out") if c in ids)
+        await call(infra, "POST", f"/questions/{q['id']}", {"choice": choice})
+    await written(infra)
+    async with infra.app.state.sessionmaker() as session:
+        runs = [r.states for r in await session.scalars(select(CodifyRun))]
+    messages = [one["message"] or "" for states_ in runs for one in states_]
+    assert any("(secret)" in m for m in messages), messages
+    assert SECRET not in json.dumps(messages) and SECRET not in json.dumps(infra.hub.audit)
+
+
+async def test_a_resource_with_no_clear_home_asks_which_state(infra, fake):
+    states = await accepted(infra)
+    pay, network = states["payments-prod"], states["foundation-network"]
+    key = rules.resource_id("aws1", estate()[-1].native_id)
+    async with infra.app.state.sessionmaker() as session:
+        member = await session.get(SplitMember, key)
+        member.state_id, member.why = "no_clear_home", "Fits payments-prod and another"
+        await session.commit()
+    await codify(infra, [network])
+    [question] = await call(infra, "GET", "/questions?state_id=no_clear_home")
+    assert question["kind"] == "two_states" and question["suggested"] == pay["id"]
+    assert {c["id"]: c["label"] for c in question["choices"]} == {
+        network["id"]: "foundation-network", pay["id"]: "payments-prod",
+        "leave_out": question["choices"][-1]["label"],
+    }  # fmt: skip
+    answered = await call(infra, "POST", f"/questions/{question['id']}", {"choice": pay["id"]})
+    assert answered["run"]["states"][0]["state_id"] == pay["id"]
+    await written(infra)
+    async with infra.app.state.sessionmaker() as session:
+        assert (await session.get(SplitMember, key)).state_id == pay["id"]

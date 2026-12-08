@@ -15,7 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import rules, search
-from omnikrux.infra.models import Account, Change, Detail, Properties, Resource, Snapshot, utc
+from omnikrux.infra.models import (
+    Account,
+    Change,
+    Detail,
+    Properties,
+    Resource,
+    Snapshot,
+    SplitMember,
+    utc,
+)
 from omnikrux.infra.providers.base import Stored
 from omnikrux.infra.sync import failure
 from omnikrux.web_security import is_cross_origin
@@ -321,6 +330,7 @@ async def resource(resource_id: str, request: Request, session: Session) -> dict
     v = await view(request, session)
     row = await _resource(session, v, resource_id)
     props = await session.get(Properties, resource_id)
+    member = await session.get(SplitMember, resource_id)
     near = select(Resource).where(Resource.account_id == row.account_id)
     parent = await session.get(Resource, row.parent_id) if row.parent_id else None
     children = await session.scalars(
@@ -335,6 +345,8 @@ async def resource(resource_id: str, request: Request, session: Session) -> dict
             "first_seen": iso(row.first_seen), "last_seen": iso(row.last_seen),
             "ownership": ownership(row), "cells": row.cells,
             "looks": rules.look_list(row.looks), "related": related,
+            "status": member.status if member else None,
+            "exception_reason": member.exception_reason if member else None,
         },
         "detail": detail_out(await session.get(Detail, resource_id)),
         "properties": props.doc if props else None,
@@ -397,8 +409,14 @@ async def refresh(body: RefreshIn, request: Request) -> dict:
     return {"started": started, "running": running}
 
 
-from omnikrux.infra import environments, inventory, split_routes  # they build on the helpers above
+from omnikrux.infra import (  # they build on the helpers above
+    codify_routes,
+    environments,
+    inventory,
+    split_routes,
+)
 
 router.include_router(environments.router)
 router.include_router(inventory.router)
 router.include_router(split_routes.router)
+router.include_router(codify_routes.router)

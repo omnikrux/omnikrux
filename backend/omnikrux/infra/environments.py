@@ -28,6 +28,7 @@ from omnikrux.infra.models import (
     Resource,
     Secret,
     Snapshot,
+    SplitMember,
     SplitState,
 )
 from omnikrux.infra.routes import Session, fail, iso
@@ -392,7 +393,8 @@ async def make_plan(
                     imports[definition["key"]] = row.native_id
         try:
             source = render_input(environment, imports, request.app.state.endpoints)
-            code = codegen(request).render(source)
+            # code written from the cloud (Write the code) is the source; definitions are empty
+            code = environment.code or codegen(request).render(source)
         except ValueError as exc:  # a definition the translator can't write yet
             raise fail(422, "invalid", str(exc)) from None
         runs.claim(environment.id)
@@ -432,6 +434,19 @@ async def make_plan(
     return plan
 
 
+async def in_states(session) -> set[tuple[str, str]]:
+    """Groups (service, environment) with a resource in an accepted state: that state's code
+    takes them in, so Build no longer offers to adopt them."""
+    rows = await session.execute(
+        select(Resource.service, func.coalesce(Resource.environment, ""))
+        .join(SplitMember, SplitMember.resource_id == Resource.id)
+        .join(SplitState, SplitState.id == SplitMember.state_id)
+        .where(SplitState.environment_id.is_not(None))
+        .distinct()
+    )
+    return set(rows.all())
+
+
 @router.get("/environments")
 async def list_environments(request: Request, session: Session) -> dict:
     rows = await session.scalars(
@@ -440,11 +455,13 @@ async def list_environments(request: Request, session: Session) -> dict:
     groups = await session.scalars(
         select(Group).where(Group.status == "suggested").order_by(Group.service, Group.environment)
     )
+    taken = await in_states(session)
     return {
         "environments": [await environment_out(request, session, row) for row in rows],
         "suggested": [
             {"service": g.service, "environment": g.environment, "resources": g.resources}
             for g in groups
+            if (g.service, g.environment) not in taken
         ],
     }
 
@@ -566,6 +583,9 @@ async def put_definitions(
 ) -> dict:
     """Saves the draft whatever its problems; nothing reaches a cloud until a plan is applied."""
     environment = await environment_or_404(session, environment_id)
+    if environment.code:
+        raise fail(409, "in_code", "This environment's code was written from the cloud, so it "
+                   "has no definitions to change here.")  # fmt: skip
     definitions = [d.model_dump() for d in body.definitions]
     changed = definitions != environment.definitions
     environment.definitions = definitions
@@ -700,6 +720,9 @@ async def adopt(body: Adopt, request: Request, response: Response, session: Sess
     group = await session.get(Group, (body.service, body.environment))
     if group is None or group.status != "suggested":
         raise fail(404, "not_found", "This group isn't waiting to be adopted.")
+    if (body.service, body.environment) in await in_states(session):
+        raise fail(409, "in_state", "Some of these resources are in an accepted state now. "
+                   "Write the code for that state instead.")  # fmt: skip
     name = body.environment or "default"
     await name_free(session, body.service, name)
     rows = await session.scalars(
