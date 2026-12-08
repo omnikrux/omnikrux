@@ -5,13 +5,16 @@ import { AccessTab, ChangesTab, TabRow } from "../DebugTabs";
 import { useInspected, type Column, type Row } from "./api";
 import { Failed, Looks, Own, regionLabel, Skeleton } from "./parts";
 import Properties from "./Properties";
-import { cellText } from "./cells";
+import { cellText, valueOf } from "./cells";
 import base from "../Infra.module.css";
 import styles from "./Discovery.module.css";
 
 const TABS = [["details", "Details"], ["network", "Networking and security"], ["tags", "Tags"], ["changes", "Changes"], ["related", "Related"], ["ownership", "Ownership"]] as const;
 type Tab = (typeof TABS)[number][0];
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "Not given by the cloud");
+
+// Columns the header, the Tags tab or the lines below already show.
+const ABOVE = ["name", "native_id", "region", "account", "tags", "created", "state"];
 
 /** Docked beside a table or the map. `row` is the table row it was opened from, which carries the typed columns. */
 export default function Inspector({ id, now, row, columns, tileLooks, onOpen, onClose, onCheckPath, onCanvas }: {
@@ -24,7 +27,7 @@ export default function Inspector({ id, now, row, columns, tileLooks, onOpen, on
   const r = q.data?.resource;
   const own = r?.ownership ?? row?.ownership;
   const looks = r?.looks ?? row?.looks ?? tileLooks ?? [];
-  const related = q.data?.related ?? [];
+  const related = r?.related ?? [];
   // The parent is known from the ownership even when no related list came.
   const parent = own?.parent_id && !related.some(x => x.id === own.parent_id) ? own.parent_id : null;
   const link = (to: string, text: ReactNode) => <button type="button" className={`${base.link} ${styles.inlineLink}`} onClick={() => onOpen(to)}>{text}</button>;
@@ -58,7 +61,7 @@ export default function Inspector({ id, now, row, columns, tileLooks, onOpen, on
         {r && tab === "details" && (
           <>
             <dl className={base.dl}>
-              {row && columns?.filter(c => c.key in row.cells).map(c => <div key={c.key}><dt>{c.label}</dt><dd>{cellText(row.cells[c.key])}</dd></div>)}
+              {row && columns?.filter(c => !ABOVE.includes(c.key) && cellText(row.cells[c.key]) !== "").map(c => <div key={c.key}><dt>{c.label}</dt><dd>{cellText(valueOf(r.type, c.key, row.cells[c.key]))}</dd></div>)}
               <div><dt>Cloud</dt><dd>{providerOf(r.provider).label}</dd></div>
               <div><dt>Service</dt><dd>{r.service ?? "Not in a service"}</dd></div>
               <div><dt>Environment</dt><dd>{r.environment ?? "None"}</dd></div>

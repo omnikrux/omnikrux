@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import type { Account, Resource } from "../api";
 import { useCoverage, useInventory, useTypeRows, type Inventory, type OwnStatus, type Row } from "./api";
-import { cellText, GENERIC, valueOf } from "./cells";
+import { cellText, valueOf } from "./cells";
 import Inspector from "./Inspector";
 import { Failed, num, Own, plural, ReadAt, regionLabel, Skeleton, typeHash } from "./parts";
 import base from "../Infra.module.css";
@@ -74,15 +74,14 @@ function Home({ inv, filter }: { inv: Inventory; filter: string }) {
   );
 }
 
-function TypeTable({ type, account, region, q, scanning, now, accounts, openId, onOpen, onSelect }: {
-  type: string; account: string; region: string; q: string; scanning: boolean; now: Date; accounts: Account[]; openId: string | null; onOpen(id: string): void; onSelect(row: Row | null, columns: { key: string; label: string }[]): void;
+function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, onSelect }: {
+  type: string; account: string; region: string; q: string; scanning: boolean; now: Date; openId: string | null; onOpen(id: string): void; onSelect(row: Row | null, columns: { key: string; label: string }[]): void;
 }) {
   const data = useTypeRows(type, account, region, q, scanning);
   const pages = data.data?.pages;
   const first = pages?.[0];
   const rows = useMemo(() => pages?.flatMap(p => p.rows) ?? [], [pages]);
-  const names = useMemo(() => new Map(accounts.map(a => [a.id, a.name])), [accounts]);
-  const columns = (first?.columns.length ? first.columns : GENERIC).filter(c => c.key !== "name");
+  const columns = (first?.columns ?? []).filter(c => c.key !== "name");
   const openRow = rows.find(r => r.id === openId) ?? null;
   useEffect(() => { onSelect(openRow, columns); }, [openRow, first]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -117,9 +116,9 @@ function TypeTable({ type, account, region, q, scanning, now, accounts, openId, 
                     {r.looks.map(l => <small key={l.code} data-tone={l.tone}>{l.text}</small>)}
                   </th>
                   {columns.map(c => {
-                    const v = valueOf(r, c.key, names);
+                    const v = valueOf(type, c.key, r.cells[c.key]);
                     const text = c.key === "tags" && Array.isArray(v) && v.length > TAGS_SHOWN ? `${v.slice(0, TAGS_SHOWN).join(", ")} +${v.length - TAGS_SHOWN}` : cellText(v);
-                    return <td key={c.key} className={text === "none" ? styles.none : undefined} title={cellText(v)}>{text}</td>;
+                    return <td key={c.key} title={cellText(v)}>{text}</td>;
                   })}
                   <td><Own status={r.ownership.status} /></td>
                 </tr>
@@ -172,7 +171,7 @@ export default function InventoryView({ type, ...p }: ViewProps & { type: string
       {inv && inv.totals.resources > 0 && (
         <div className={styles.work} data-inspect={p.openId ? true : undefined}>
           <TypeList inv={inv} type={type} filter={type ? "" : text} />
-          {type ? <TypeTable key={type} type={type} account={account} region={region} q={q} scanning={inv.scanning} now={p.now} accounts={p.accounts} openId={p.openId} onOpen={p.onOpen} onSelect={(row, columns) => setSelected({ row, columns })} />
+          {type ? <TypeTable key={type} type={type} account={account} region={region} q={q} scanning={inv.scanning} now={p.now} openId={p.openId} onOpen={p.onOpen} onSelect={(row, columns) => setSelected({ row, columns })} />
             : <Home inv={inv} filter={text} />}
           {p.openId && <Inspector key={p.openId} id={p.openId} now={p.now} row={selected.row?.id === p.openId ? selected.row : undefined} columns={selected.columns} onOpen={p.onOpen} onClose={p.onClose} onCheckPath={p.onCheckPath} onCanvas={p.onCanvas} />}
         </div>

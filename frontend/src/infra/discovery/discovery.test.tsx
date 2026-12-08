@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
+import { cellText, valueOf } from "./cells";
 import { FOLD } from "./MapView";
 
 const iso = (min = 1) => new Date(Date.now() - min * 60_000).toISOString();
@@ -17,13 +18,13 @@ const inventory = {
 };
 const row = (id: string, name: string) => ({
   id, name, native_id: `i-${id}`, region: "eu-west-1", account_id: "a1", state: "running", tags: { env: "prod" }, created_at: null, ownership: own,
-  looks: [{ code: "admin_ports", text: "SSH open to the internet", tone: "bad" }], cells: { size: "t3.small", public: true },
+  looks: [{ code: "admin_ports", text: "SSH open to the internet", tone: "bad" }], cells: { size: "t3.small", public: null, region: "eu-west-1" },
 });
 const table = { type: "ec2:instance", label: "Virtual machines", category: "Compute", read_at: iso(), columns: [{ key: "size", label: "Size" }, { key: "public", label: "Public" }, { key: "region", label: "Region" }], rows: [row("r1", "web-1"), row("r2", "web-2")], total: 2, next: null };
 const resource = {
-  resource: { ...row("r1", "web-1"), kind: "vm", type: "ec2:instance", provider: "aws", account: "AWS 1234", scope: "1234", service: null, environment: null, ips: [], current: true, first_seen: iso(), last_seen: iso() },
+  resource: { ...row("r1", "web-1"), kind: "vm", type: "ec2:instance", provider: "aws", account: "AWS 1234", scope: "1234", service: null, environment: null, ips: [], current: true, first_seen: iso(), last_seen: iso(),
+    related: [{ id: "r9", name: "web-asg", type: "autoscaling:group", relation: "parent" }] },
   properties: { Runtime: "python3.12", Environment: { Variables: { DB_PASSWORD: "[removed]" } } }, properties_read_at: iso(5),
-  related: [{ id: "r9", name: "web-asg", type: "autoscaling:group", relation: "parent" }],
 };
 const tile = (i: number) => ({ id: `t${i}`, name: `queue-${i}`, type: "sqs:queue", kind: null, state: null, ownership: { ...own, status: "codable" }, looks: [] });
 const map = { read_at: iso(), regions: ["eu-west-1"], territories: [{ service: "orders", env: "prod", region: "eu-west-1", protected: true, tiles: Array.from({ length: FOLD + 1 }, (_, i) => tile(i)) }], fog: { cloud_made: [], elsewhere: [], no_service: [] } };
@@ -81,6 +82,14 @@ describe("Cloud discovery", () => {
     fireEvent.keyDown(panel, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     expect(location.hash).toBe("#/infra/inventory/ec2%3Ainstance");
+  });
+
+  it("leaves an unread cell blank and says global only where that is true", () => {
+    expect(cellText(null)).toBe("");
+    expect(cellText(false)).toBe("No");
+    expect(valueOf("iam:role", "region", null)).toBe("global");
+    expect(valueOf("s3:bucket", "region", null)).toBeNull();
+    expect(valueOf("ec2:instance", "age", 1)).toBe("1 day");
   });
 
   it("shows the exact missing action and the next scan in coverage", async () => {

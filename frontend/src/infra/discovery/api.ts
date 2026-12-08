@@ -21,10 +21,11 @@ export interface Row {
 export interface Column { key: string; label: string }
 export interface TypeRows { type: string; label: string; category: string; read_at: string | null; columns: Column[]; rows: Row[]; total: number; next: string | null }
 
-export type ScannedResource = ResourceOut["resource"] & { ownership?: Ownership; looks?: Look[] };
+export type ScannedResource = ResourceOut["resource"] & {
+  ownership?: Ownership; looks?: Look[]; related?: { id: string; name: string; type: string; relation: "parent" | "child" }[];
+};
 export interface Inspected {
   resource: ScannedResource; properties?: unknown; properties_read_at?: string | null;
-  related?: { id: string; name: string; type: string; relation: "parent" | "child" }[];
 }
 
 export type StepStatus = "waiting" | "reading" | "done" | "denied" | "not_enabled" | "failed";
