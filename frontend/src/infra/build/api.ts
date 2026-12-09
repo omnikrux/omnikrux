@@ -22,7 +22,7 @@ export interface Environment {
   drift?: DriftCheck | null; // the last automatic drift check, null until one ran
 }
 export interface DriftCheck {
-  status: "drifted" | "in_sync" | "failed"; checked_at: string; history_id: string; message: string | null; failures: number;
+  status: "drifted" | "in_sync" | "failed"; checked_at: string; history_id: string; actor?: string; message: string | null; failures: number;
   found_at?: string; counts?: { added: number; changed: number; removed: number };
 }
 export interface HistoryRow {
