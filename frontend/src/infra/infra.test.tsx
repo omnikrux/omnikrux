@@ -21,10 +21,12 @@ const found = { total: 2, groups: [{ service: "orders", resources: [res("r1", "w
 
 let ov: object;
 let detail: () => object;
+let envs: object[];
 function serve() {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
     if (url === "/api/infra/overview") return answer(ov);
+    if (url === "/api/infra/environments") return answer({ environments: envs, suggested: [] });
     if (url.startsWith("/api/infra/search")) return answer(found);
     if (url === "/api/infra/resources/r1") return answer({ resource: { ...res("r1", "web-1"), native_id: "i-1", created_at: null, first_seen: iso(), last_seen: iso() }, detail: { fields: [{ label: "Size", value: "t3.small" }], sections: [], fetched_at: iso(30), error: null, rich: true } });
     if (url === "/api/infra/resources/r1/detail") return answer(detail());
@@ -33,7 +35,7 @@ function serve() {
 }
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><InfraApp /></QueryClientProvider>);
 
-beforeEach(() => { ov = overview(); detail = () => ({ fields: [], sections: [], fetched_at: null, error: null, rich: false }); serve(); location.hash = "#/infra"; });
+beforeEach(() => { envs = []; ov = overview(); detail = () => ({ fields: [], sections: [], fetched_at: null, error: null, rich: false }); serve(); location.hash = "#/infra"; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Cloud", () => {
@@ -43,6 +45,16 @@ describe("Cloud", () => {
     const link = await screen.findByRole("link", { name: /Add a cloud login/ });
     expect(link.getAttribute("href")).toBe("#/settings/kubernetes");
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("still reaches the environments in Build when no cloud login is left", async () => {
+    ov = overview({ has_logins: false, accounts: [] });
+    envs = [{ id: "e1", name: "shop", status: "ready", definitions: [], account_ids: ["a1"], secrets: [], snapshots: [] }];
+    show();
+    fireEvent.click(await screen.findByRole("link", { name: "See your environments in Build" }));
+    location.hash = "#/infra/build";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    expect(await screen.findByText(/login removed/)).toBeTruthy();
   });
 
   it("searches with the keyboard: / focuses, arrows move, Enter opens, Escape clears", async () => {

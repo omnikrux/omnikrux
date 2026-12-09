@@ -81,7 +81,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, onReset, onOpen,
         </div>
         <p className={base.hint}>
           {state ? `${plural(state.count, "resource")}, ${state.kind}, ${regionsOf(state)}`
-            : `${plural(count, "resource")}. ${bucket === "left_out" ? "Scanned and searched, but not written as code." : targets ? "Nothing says where these belong. Move each to a state, leave it out, or leave it here." : "Every state is accepted, so these can only be left out or stay here."}`}
+            : `${plural(count, "resource")}. ${bucket === "left_out" ? "Scanned and searched, but not written as code. Open a resource to put it back into a state." : targets ? "Nothing says where these belong. Move each to a state, leave it out, or leave it here." : "Every state is accepted, so these can only be left out or stay here."}`}
         </p>
         {state && (
           <div className={shared.badges}>
@@ -154,7 +154,8 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, onReset, onOpen,
 function Review({ split, view }: { split: Split; view: ViewProps }) {
   const client = useQueryClient();
   const code = useOverview().data?.code;
-  const [panel, setPanel] = useState<string | null>(null);
+  // "See them" on Write the code lands on the Leave out list.
+  const [panel, setPanel] = useState<string | null>(() => (location.hash === "#/infra/split/left_out" ? "left_out" : null));
   const [from, setFrom] = useState({ state: "", resource: "" });
   const [picked, setPicked] = useState<string[]>([]);
   const [merging, setMerging] = useState(false);

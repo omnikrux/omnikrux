@@ -7,12 +7,15 @@ import type { SplitState } from "./split";
 export type Step = "waiting" | "writing" | "polishing" | "planning" | "importing" | "done" | "needs_you" | "failed" | "cancelled";
 export interface Run {
   id: string; status: "running" | "done" | "cancelled"; cancel: boolean; created_at: string; finished_at: string | null;
-  states: { state_id: string; name: string; step: Step; changes_left: number | null; message: string | null }[];
+  states: {
+    state_id: string; name: string; step: Step; changes_left: number | null; message: string | null;
+    environment_id?: string | null; in_code?: number; exceptions?: number; needs_you?: number; gone?: number;
+  }[];
 }
 export interface Choice { id: string; label: string; needs: "secret" | "reason" | null }
 export interface Question {
   id: string; state_id: string; resource_id: string; name: string | null; type: string | null; kind: string;
-  label: string; message: string; choices: Choice[]; suggested: string | null; secrets: { id: string; name: string }[];
+  region?: string | null; cluster?: string | null; label: string; message: string; choices: Choice[]; suggested: string | null; secrets: { id: string; name: string }[];
 }
 export interface Answer { choice: string; secret_id?: string; reason?: string }
 

@@ -6,7 +6,7 @@ import styles from "./Split.module.css";
 // The statuses and their words are the brief's; every one of them is shown, so they add up to the total.
 const STATUSES = [
   ["in_code", CODE_LABEL.in_code], ["exceptions", CODE_LABEL.exceptions], ["needs_you", CODE_LABEL.needs_you],
-  ["cloud_made", "Made by the cloud"], ["elsewhere", "Owned elsewhere"], ["not_yet", CODE_LABEL.not_yet],
+  ["cloud_made", "Made by the cloud"], ["elsewhere", "Owned elsewhere"], ["not_yet", CODE_LABEL.not_yet], ["left_out", "Left out"],
 ] as const;
 
 /** The home's account of how much of what was found is in code, and why the rest is not. */
@@ -20,10 +20,10 @@ export default function CodeBar({ code, now }: { code: CodeCounts; now: Date }) 
         <a className={`${base.btn} ${base.push}`} href="#/infra/split">Split into states{code.not_yet > 0 && <span className={base.hint}>{num(code.not_yet)} can be coded</span>}</a>
       </div>
       <div className={styles.track} aria-hidden="true">
-        {STATUSES.map(([k]) => code[k] > 0 && <i key={k} data-s={k} style={{ flexGrow: code[k] }} />)}
+        {STATUSES.map(([k]) => (code[k] ?? 0) > 0 && <i key={k} data-s={k} style={{ flexGrow: code[k] }} />)}
       </div>
       <ul className={styles.keys}>
-        {STATUSES.map(([k, label]) => <li key={k}><i data-s={k} aria-hidden="true" />{k === "needs_you" && code[k] > 0 ? <a href="#/infra/code">{label}</a> : label} <b>{num(code[k])}</b></li>)}
+        {STATUSES.map(([k, label]) => <li key={k}><i data-s={k} aria-hidden="true" />{k === "needs_you" && code.needs_you > 0 ? <a href="#/infra/code">{label}</a> : label} <b>{num(code[k] ?? 0)}</b></li>)}
       </ul>
     </section>
   );

@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
 import { ago, daysLeft, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
+import { useEnvironments } from "./build/api";
 import Build, { buildHash } from "./build/Build";
 import Canvas from "./Canvas";
 import CodeBar from "./discovery/CodeBar";
@@ -21,12 +22,15 @@ const resourceHash = (hash: string) => { const m = /^#\/infra\/resource\/([^/?]+
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 function EmptyState() {
+  // Removing the last login must not hide what is still managed: code, plans and billed snapshots.
+  const held = useEnvironments().data?.environments.length;
   return (
     <section className={`${styles.island} ${styles.empty}`} aria-label="Cloud">
       <h1>Cloud</h1>
       <p>See, search and debug everything you run in AWS, Azure, Google Cloud and Oracle in one place.</p>
       <p className={styles.hint}>OmniKrux reads your clouds with the logins you add in Settings. Nothing in a cloud changes until you apply a plan.</p>
       <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/kubernetes">Add a cloud login in Settings</a>
+      {!!held && <p><a href="#/infra/build">See your environments in Build</a></p>}
     </section>
   );
 }
@@ -113,9 +117,9 @@ export default function InfraApp() {
   };
 
   const o = overview.data;
-  if (o && !o.has_logins) return <div className={styles.app}><EmptyState /></div>;
-
   const building = buildHash(hash);
+  if (o && !o.has_logins && !building) return <div className={styles.app}><EmptyState /></div>;
+
   const view = viewOf(hash);
   const here = building ? "build" : view ? (view.name === "scan" ? "inventory" : view.name) : "";
   const views = (
