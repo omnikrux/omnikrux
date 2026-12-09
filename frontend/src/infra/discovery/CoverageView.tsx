@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CopyButton } from "../../features/inspector/CopyButton";
+import { ago } from "../api";
 import { useCoverage, type CoverageAccount } from "./api";
 import { Failed, num, plural, ReadAt, regionLabel, Skeleton } from "./parts";
 import base from "../Infra.module.css";
@@ -23,11 +24,13 @@ function One({ a, now }: { a: CoverageAccount; now: Date }) {
     <section className={styles.account} aria-label={`Coverage of ${a.name}`}>
       <div className={styles.head}>
         <h2>{a.name}</h2>
-        <ReadAt at={a.read_at} now={now} />
+        {a.tried_at && a.services.length > 0 && count("read") === 0
+          ? <span className={base.hint} role="status">Tried {ago(a.tried_at, now)}, nothing was read</span>
+          : <ReadAt at={a.read_at} now={now} />}
         <span className={base.hint}>{nextText(a.next_scan_at, now)}</span>
       </div>
       <p className={styles.totals}>
-        <b>{num(count("read"))}</b> reads worked, <b>{num(count("denied"))}</b> denied, <b>{num(count("failed"))}</b> failed
+        <b>{num(count("read"))}</b> reads worked, <b>{num(count("denied"))}</b> denied, <b>{num(count("failed"))}</b> failed, <b>{num(count("not_enabled"))}</b> not enabled
         <button type="button" className="okx-chip" aria-pressed={only} onClick={() => setOnly(o => !o)}>Only what was not read</button>
       </p>
       {off.length > 0 && <p className={base.hint}>{plural(off.length, "region")} not enabled in this account, so not read: {off.map(r => r.region).join(", ")}.</p>}
@@ -45,6 +48,7 @@ function One({ a, now }: { a: CoverageAccount; now: Date }) {
                   <td className={styles.missing}>
                     {s.action && <><span>Allow </span><code>{s.action}</code> <CopyButton text={s.action} className={styles.copy} /></>}
                     {s.message && <span className={base.hint}> {s.message}</span>}
+                    {s.service === "resource-explorer-2" && s.status === "not_enabled" && <> <a href="https://console.aws.amazon.com/resource-explorer/home" target="_blank" rel="noreferrer">Open Resource Explorer</a></>}
                   </td>
                 </tr>
               ))}

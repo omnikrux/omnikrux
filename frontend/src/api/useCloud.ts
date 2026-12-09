@@ -11,7 +11,9 @@ const CLOUD_QUERY_KEYS = [ACCOUNTS_QUERY_KEY, LOGINS_QUERY_KEY, CLOUD_DISCOVERED
 const REFRESH_MS = 30_000;
 
 export function useCloudAccounts(enabled = true) {
-  return useQuery({ queryKey: ACCOUNTS_QUERY_KEY, queryFn: () => getJson<CloudAccount[]>("/api/cloud/accounts"), refetchInterval: REFRESH_MS, enabled });
+  return useQuery({ queryKey: ACCOUNTS_QUERY_KEY, queryFn: () => getJson<CloudAccount[]>("/api/cloud/accounts"), enabled,
+    // A new account is checked in the background: look again soon, not in 30 s.
+    refetchInterval: q => (q.state.data?.some(account => account.check?.state === "never") ? 2_000 : REFRESH_MS) });
 }
 
 export function useCliLogins() {
@@ -27,7 +29,8 @@ export function useSettingsInfo() {
 }
 
 function invalidateCloud(client: QueryClient) {
-  for (const queryKey of CLOUD_QUERY_KEYS) void client.invalidateQueries({ queryKey });
+  // ["infra"] too: the Cloud app must not go on showing an account that is gone, or miss a new one.
+  for (const queryKey of [...CLOUD_QUERY_KEYS, ["infra"]]) void client.invalidateQueries({ queryKey });
 }
 
 export async function connectAccount(client: QueryClient, body: AccountIn): Promise<CloudAccount> {

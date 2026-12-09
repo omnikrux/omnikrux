@@ -28,19 +28,27 @@ export function TabRow<T extends string = TabId>({ tab, onTab, tabs }: { tab: T;
   );
 }
 
+/** For a drawer or dialog: closing it puts the focus back where it was opened from. */
+export function useReturnFocus() {
+  const [back] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => () => { setTimeout(() => { if (document.activeElement === document.body && back?.isConnected) back.focus(); }, 0); }, [back]);
+}
+
+const Retry = ({ onRetry }: { onRetry?(): void }) => (onRetry ? <button type="button" className={styles.btn} onClick={onRetry}>Try again</button> : null);
+
 /** The note, the error and the age of a live read. An error with a kept answer shows both, the kept one with its age. */
-export function Meta({ d, now }: { d: Live; now: Date }) {
+export function Meta({ d, now, onRetry }: { d: Live; now: Date; onRetry?(): void }) {
   return (
     <>
       {d.note && <p className={styles.hint}>{d.note}</p>}
-      {d.error && <p className={styles.alert} data-tone="warn" role="alert"><span>{d.error.message}</span></p>}
+      {d.error && <p className={styles.alert} data-tone="warn" role="alert"><span>{d.error.message}</span><Retry onRetry={onRetry} /></p>}
       {d.fetched_at && <p className={styles.hint}>Updated {ago(d.fetched_at, now)}</p>}
     </>
   );
 }
 
 const Loading = ({ what }: { what: string }) => <p className={styles.hint} role="status"><span className={styles.spin} aria-hidden="true" /> {what}</p>;
-const Failed = ({ err }: { err: unknown }) => <p className={styles.alert} data-tone="bad" role="alert"><span>{failure(err)}</span></p>;
+const Failed = ({ err, onRetry }: { err: unknown; onRetry(): void }) => <p className={styles.alert} data-tone="bad" role="alert"><span>{failure(err)}</span><Retry onRetry={onRetry} /></p>;
 
 export function OpenLink({ id, label, onOpen }: { id: string | null; label: string; onOpen(id: string): void }) {
   return id ? <button type="button" className={`${styles.link} ${styles.inline}`} aria-label={`Open ${label}`} onClick={() => onOpen(id)}>Open</button> : null;
@@ -59,8 +67,8 @@ export function ChangesTab({ id, now }: { id: string; now: Date }) {
   return (
     <>
       {q.isPending && <Loading what="Reading the change history from the cloud…" />}
-      {q.isError && <Failed err={q.error} />}
-      {last && <Meta d={last} now={now} />}
+      {q.isError && <Failed err={q.error} onRetry={() => void q.refetch()} />}
+      {last && <Meta d={last} now={now} onRetry={() => void q.refetch()} />}
       {first && rows.length === 0 && !last?.error && <p className={styles.hint}>{first.window ? `No changes recorded in the last ${first.window}` : "No changes recorded"}</p>}
       <ul className={styles.plain}>
         {rows.map((r, i) => (
@@ -103,10 +111,10 @@ export function HealthTab({ id, now }: { id: string; now: Date }) {
   return (
     <>
       {q.isPending && <Loading what="Reading the health from the cloud…" />}
-      {q.isError && <Failed err={q.error} />}
+      {q.isError && <Failed err={q.error} onRetry={() => void q.refetch()} />}
       {d && (
         <>
-          <Meta d={d} now={now} />
+          <Meta d={d} now={now} onRetry={() => void q.refetch()} />
           {d.state && <p>State <span className={styles.badge} data-tone="info">{d.state}</span></p>}
           <ul className={styles.plain}>
             {d.checks.map((c, i) => (
@@ -119,12 +127,11 @@ export function HealthTab({ id, now }: { id: string; now: Date }) {
           {!d.error && !d.note && d.checks.length === 0 && !d.state && <p className={styles.hint}>The cloud gave no status checks for this resource.</p>}
         </>
       )}
-      <p className={styles.hint}>Metrics come from Monitoring, later</p>
     </>
   );
 }
 
-const TONE: Record<string, string> = { allow: "Can reach", deny: "Blocked", unsure: "Not sure", info: "Note" };
+const TONE: Record<string, string> = { allow: "Allows", deny: "Denies", unsure: "Not sure", info: "Note" };
 const SHOWN = 50;
 
 function Grants({ grants, onOpen }: { grants: Grant[]; onOpen(id: string): void }) {
@@ -150,11 +157,11 @@ export function AccessTab({ id, now, onOpen }: { id: string; now: Date; onOpen(i
   return (
     <>
       {q.isPending && <Loading what="Reading who has access from the cloud…" />}
-      {q.isError && <Failed err={q.error} />}
+      {q.isError && <Failed err={q.error} onRetry={() => void q.refetch()} />}
       {reach && (
         <section className={styles.sect} aria-labelledby="infra-reach">
-          <h3 id="infra-reach">Can reach it</h3>
-          <Meta d={reach} now={now} />
+          <h3 id="infra-reach">Who can reach it</h3>
+          <Meta d={reach} now={now} onRetry={() => void q.refetch()} />
           <ul className={styles.plain}>
             {reach.lines.map((l, i) => (
               <li key={i} className={styles.check}>
@@ -168,7 +175,7 @@ export function AccessTab({ id, now, onOpen }: { id: string; now: Date; onOpen(i
       {act && (
         <section className={styles.sect} aria-labelledby="infra-act">
           <h3 id="infra-act">Can act on it</h3>
-          <Meta d={act} now={now} />
+          <Meta d={act} now={now} onRetry={() => void q.refetch()} />
           {act.notes.map((n, i) => <p key={i} className={styles.hint}>{n}</p>)}
           <Grants grants={all ? act.grants : act.grants.slice(0, SHOWN)} onOpen={onOpen} />
           {act.grants.length > SHOWN && !all && <button type="button" className={styles.btn} onClick={() => setAll(true)}>Show all {act.total.toLocaleString()}</button>}

@@ -16,8 +16,9 @@ export interface Environment {
   problems?: Saved["problems"]; // sent when one environment is read
   snapshots: Snapshot[];
   from_cloud?: boolean; // its code was written from the cloud, so there are no definitions to edit
-  resource_count?: number; needs_you?: number; removable?: boolean; gone?: number;
+  resource_count?: number; needs_you?: number; removable?: boolean;
   code?: Record<string, string>; resources?: CodeResource[]; // sent when one environment is read
+  gone?: number; // resources of it that are no longer in the cloud
 }
 export interface CodeResource { id: string; name: string; type: string; address: string | null; status: string; exception_reason: string | null }
 export type SnapshotStatus = "waiting" | "removing" | "removed" | "kept" | "failed" | "left";

@@ -4,7 +4,7 @@ import type { CodeStatus } from "./discovery/parts";
 
 export type Provider = "aws" | "azure" | "gcp" | "oci";
 export const PROVIDERS: { id: Provider; label: string; mark: string }[] = [
-  { id: "aws", label: "AWS", mark: "AW" }, { id: "azure", label: "Azure", mark: "AZ" },
+  { id: "aws", label: "AWS", mark: "AWS" }, { id: "azure", label: "Azure", mark: "AZ" },
   { id: "gcp", label: "Google Cloud", mark: "GC" }, { id: "oci", label: "Oracle", mark: "OC" },
 ];
 export const providerOf = (id: string) => PROVIDERS.find(p => p.id === id) ?? { id, label: id, mark: id.slice(0, 2).toUpperCase() };
@@ -24,6 +24,8 @@ export interface Attention {
 /** How much of what was found is in code. The six statuses add up to `total`. */
 export interface CodeCounts {
   in_code: number; exceptions: number; needs_you: number; cloud_made: number; elsewhere: number; not_yet: number; left_out?: number; total: number; planned_at: string | null;
+  /** Not statuses: how many states of the split still wait for the user. */
+  states_to_review?: number; states_to_write?: number;
 }
 export interface Overview {
   accounts: Account[]; has_logins: boolean; code?: CodeCounts;
@@ -31,19 +33,25 @@ export interface Overview {
   grid: { environments: string[]; protected: string[]; services: { name: string; team: string | null; cells: Record<string, Cell> }[] };
   not_grouped: { resources: number; providers: number };
   needs_look: Attention[];
+  /** Resources gone in the newest sync that lost any. */
+  disappeared?: number;
   changes: { at: string; change: "appeared" | "disappeared" | "state"; resource_id: string | null; name: string; kind: string | null; provider: Provider; account: string; before: string | null; after: string | null }[];
 }
 export interface Resource {
-  id: string; name: string; kind: string | null; type: string; provider: Provider; account_id: string; account: string; scope: string;
+  id: string; native_id: string; name: string; kind: string | null; type: string; provider: Provider; account_id: string; account: string; scope: string;
   region: string | null; state: string | null; service: string | null; environment: string | null; tags: Record<string, string>; ips: string[]; current: boolean;
   expires?: string | null;
+  /** Why it is in the list that was asked for. */
+  reason?: string;
 }
 export interface SearchOut { total: number; groups: { service: string | null; resources: Resource[] }[]; stale_accounts: { id: string; name: string }[] }
 export interface Detail {
   fields: { label: string; value: string }[]; sections: { title: string; columns: string[]; rows: string[][] }[];
   fetched_at: string | null; error: { code: string; message: string } | null; rich: boolean;
 }
-export interface ResourceOut { resource: Resource & { native_id: string; created_at: string | null; first_seen: string; last_seen: string; status?: CodeStatus | null; exception_reason?: string | null }; detail: Detail | null }
+export interface ResourceOut { resource: Resource & { created_at: string | null; first_seen: string; last_seen: string; status?: CodeStatus | null; exception_reason?: string | null; related?: Related[] }; detail: Detail | null }
+export interface Related { id: string; name: string; type: string; relation: "parent" | "child" | "uses" | "used_by" }
+export const RELATION: Record<Related["relation"], string> = { parent: "Parent", child: "Part of it", uses: "Uses", used_by: "Used by" };
 
 const BASE = "/api/infra";
 const enc = encodeURIComponent;
@@ -53,10 +61,13 @@ const getSearch = (q: string, look: string | null) => getJson<SearchOut>(`${BASE
 /** `null` refreshes every account. */
 export const refresh = (account_id: string | null) => postJson<{ started: string[]; running: string[] }>(`${BASE}/refresh`, { account_id });
 
-/** Every 5 s while an account syncs, else every minute. */
+/** Every 5 s while an account syncs or waits for its first scan, else every minute. */
 export const useOverview = () => useQuery({
   queryKey: ["infra", "overview"], queryFn: () => getJson<Overview>(`${BASE}/overview`),
-  refetchInterval: q => (q.state.data?.accounts.some(a => a.state === "syncing") ? 5_000 : 60_000),
+  refetchInterval: q => {
+    const a = q.state.data?.accounts;
+    return a && (!a.length || a.some(x => x.state === "syncing" || x.state === "never")) ? 5_000 : 60_000;
+  },
 });
 export const useSearch = (q: string, look: string | null, enabled: boolean) =>
   useQuery({ queryKey: ["infra", "search", q, look], queryFn: () => getSearch(q, look), enabled, staleTime: 10_000 });
@@ -79,7 +90,8 @@ export interface PathOut extends Live {
   verdict: "reachable" | "blocked" | "unsure" | null; sentence: string; reasons: string[]; hops: Hop[]; a: PathEnd; b: PathEnd; protocol: string; port: number;
 }
 export interface PathBody { a: string; b: string; port: number; protocol: "tcp" | "udp" }
-export type BlockKind = "network" | "subnet" | "vm" | "database" | "lb" | "gateway" | "peer" | "other";
+/** Loose blocks of a service canvas carry their own kind, so any word may come. */
+export type BlockKind = "network" | "subnet" | "vm" | "database" | "lb" | "gateway" | "peer" | "other" | (string & {});
 export type LineKind = "rule" | "route" | "peering" | "target" | "dns";
 export interface CanvasOut extends Live {
   title: string; grouped: boolean; notes: string[];

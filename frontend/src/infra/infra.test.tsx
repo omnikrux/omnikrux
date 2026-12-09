@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "./InfraApp";
 
@@ -14,7 +14,7 @@ const overview = (over: object = {}) => ({
   not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [], ...over,
 });
 const res = (id: string, name: string) => ({
-  id, name, kind: "vm", type: "ec2:instance", provider: "aws", account_id: "a1", account: "AWS 1234", scope: "1234", region: "eu-west-1",
+  id, name, native_id: `i-${id}`, kind: "vm", type: "ec2:instance", provider: "aws", account_id: "a1", account: "AWS 1234", scope: "1234", region: "eu-west-1",
   state: "running", service: "orders", environment: "prod", tags: { env: "prod" }, ips: [], current: true,
 });
 const found = { total: 2, groups: [{ service: "orders", resources: [res("r1", "web-1"), res("r2", "web-2")] }], stale_accounts: [] };
@@ -42,7 +42,7 @@ describe("Cloud", () => {
   it("explains itself and links to Settings when the hub has no cloud login", async () => {
     ov = overview({ has_logins: false, accounts: [] });
     show();
-    const link = await screen.findByRole("link", { name: /Add a cloud login/ });
+    const link = await screen.findByRole("link", { name: /Add a cloud account/ });
     expect(link.getAttribute("href")).toBe("#/settings/kubernetes");
     expect(screen.queryByRole("combobox")).toBeNull();
   });
@@ -55,6 +55,15 @@ describe("Cloud", () => {
     location.hash = "#/infra/build";
     fireEvent(window, new HashChangeEvent("hashchange"));
     expect(await screen.findByText(/login removed/)).toBeTruthy();
+  });
+
+  it("says in Build that an account could not be scanned", async () => {
+    ov = overview({ accounts: [account({ state: "failed", updated_at: iso(90), error: { code: "auth", message: "Sign in again." } })] });
+    location.hash = "#/infra/build";
+    show();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("could not be scanned");
+    expect(within(alert).getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("searches with the keyboard: / focuses, arrows move, Enter opens, Escape clears", async () => {

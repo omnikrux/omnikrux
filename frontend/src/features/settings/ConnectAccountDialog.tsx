@@ -88,6 +88,18 @@ function AccountFields({ provider, source, login }: { provider: CloudProvider; s
   }
 }
 
+// The server's own patterns (cloud/types.py), checked here so a typo does not cost the typed secret.
+const REGION = { aws: /^[a-z]{2}(-[a-z]+)+-\d+$/, oci: /^[a-z]{2}-[a-z]+-\d+$/ };
+
+function inputProblem(body: AccountIn): string | null {
+  if (body.source === "workload" || (body.provider !== "aws" && body.provider !== "oci")) return null;
+  const { provider } = body;
+  const bad = body.regions?.find(region => !REGION[provider].test(region));
+  if (bad) return `${bad} is not an ${body.provider === "aws" ? "AWS" : "Oracle"} region name. Use names like ${body.provider === "aws" ? "us-east-1" : "us-ashburn-1"}.`;
+  if (body.provider === "aws" && body.source === "entered" && (!body.access_key_id || !body.secret_access_key.trim())) return "Enter the access key ID and the secret access key.";
+  return null;
+}
+
 const SECRET_LABEL = { azure: "Client secret", aws: "Secret access key", gcp: "Service account key JSON", oci: "Private key (PEM)" };
 const KEY_FILES = { gcp: ".json,application/json", oci: ".pem,.key" };
 // A service-account JSON or a PEM key is a few KB; anything far larger isn't a key.
@@ -178,6 +190,8 @@ export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; 
     event.preventDefault();
     if (busy) return;
     const body = accountInput(provider, source, new FormData(event.currentTarget), secret, passphrase);
+    const problem = inputProblem(body);
+    if (problem) return setError(problem);
     clearSecrets();
     setBusy(true);
     setError(null);

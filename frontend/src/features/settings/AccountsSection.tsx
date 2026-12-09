@@ -38,8 +38,9 @@ function AccountCard({ account, now, onRemove }: { account: CloudAccount; now: D
       <div className={s.identity}><ProviderBadge provider={account.kube_provider} /><strong>{account.name}</strong></div>
       <p>{account.principal}</p>
       <p>{source}</p>
+      {account.regions?.length ? <p className={s.muted}>Regions: {account.regions.join(", ")}</p> : null}
       <p>{check.checked_at ? <time dateTime={check.checked_at} title={new Date(check.checked_at).toLocaleString()}>Checked {formatAgo(check.checked_at, now)}</time> : "Never checked"}</p>
-      <p>{counts.found} clusters · {counts.added} in OmniKrux</p>
+      <p>{counts.found} clusters{check.state === "error" && counts.found > 0 && " at the last check that worked"} · {counts.added} in OmniKrux</p>
       {error && <p className={s.warning} role="alert">{error}</p>}
       {check.message && <p className={s.warning}>{check.message}</p>}
       {check.problems.map((problem, index) => <p className={s.warning} key={`${index}:${problem}`}>{problem}</p>)}
@@ -66,12 +67,13 @@ export function AccountsSection() {
       <h2 id="cloud-accounts-heading" ref={heading} tabIndex={-1}>Cloud accounts</h2>
       <button type="button" disabled={logins.isPending} onClick={() => setConnecting(true)}>Connect an account</button>
     </div>
+    {!!accounts.data?.length && <p className={s.muted}>The Kubernetes app finds each account's clusters, and the Cloud app reads its resources so you can search, debug and write them as code.</p>}
     {logins.isPending && <p className={s.muted}>Checking for CLI logins…</p>}
     {logins.isError && <p className={s.warning} role="alert">{failure(logins.error)} <button type="button" onClick={() => void logins.refetch()}>Retry CLI logins</button></p>}
     <LoginsSection logins={logins.data ?? []} />
     {accounts.isPending && <p className={s.muted}>Loading cloud accounts…</p>}
     {accounts.isError && <p className={s.warning} role="alert">{failure(accounts.error)} <button type="button" onClick={() => void accounts.refetch()}>Retry accounts</button></p>}
-    {accounts.data?.length === 0 && <p className={s.muted}>No cloud accounts yet. Connect one to find its clusters.</p>}
+    {accounts.data?.length === 0 && <p className={s.muted}>No cloud accounts yet. Connect one: the Kubernetes app finds its clusters, and the Cloud app reads its resources so you can search, debug and write them as code.</p>}
     {!!accounts.data?.length && <ul className={s.items} aria-label="Connected accounts">
       {accounts.data.map(account => <AccountCard key={account.id} account={account} now={now} onRemove={() => setRemoving(account)} />)}
     </ul>}
@@ -79,7 +81,8 @@ export function AccountsSection() {
     {target && <SettingsRemovalDialog provider={target.kube_provider}
       title={`Remove the ${CLOUD_PROVIDERS[target.provider].account} ${target.name}?`}
       onRemove={() => removeAccount(client, target.id)} onClose={() => setRemoving(null)} focusAfterRemoval={heading}>
-      <p>Its {target.counts.added} {target.counts.added === 1 ? "cluster leaves" : "clusters leave"} OmniKrux too. Nothing changes in {CLOUD_PROVIDERS[target.provider].cloud}.</p>
+      {target.counts.added > 0 && <p>Its {target.counts.added} {target.counts.added === 1 ? "cluster leaves" : "clusters leave"} OmniKrux too.</p>}
+      <p>The Cloud app forgets this account's resources and change history. Environments in Build, their code and final snapshots stay, but cannot be planned or removed until you add this account again. Nothing changes in {CLOUD_PROVIDERS[target.provider].cloud}.</p>
     </SettingsRemovalDialog>}
   </section>;
 }

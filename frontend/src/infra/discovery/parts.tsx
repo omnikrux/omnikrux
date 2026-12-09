@@ -1,5 +1,6 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
-import { ago } from "../api";
+import { ago, refresh, type Account } from "../api";
 import { OWN_LABEL, type Look, type OwnStatus } from "./api";
 import base from "../Infra.module.css";
 import styles from "./Discovery.module.css";
@@ -27,6 +28,21 @@ export const ReadAt = ({ at, now, scanning }: { at: string | null; now: Date; sc
 export const Skeleton = ({ what, lines = 6 }: { what: string; lines?: number }) => (
   <div className={styles.skel} role="status" aria-label={`Loading ${what}`}>{Array.from({ length: lines }, (_, i) => <i key={i} />)}</div>
 );
+
+export function useRescan() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: (account: string) => refresh(account), onSettled: () => client.invalidateQueries({ queryKey: ["infra"] }) });
+}
+
+export function ScanFailed({ a, now }: { a: Account; now: Date }) {
+  const job = useRescan();
+  return (
+    <p className={base.alert} data-tone="warn" role="alert">
+      <span><b>{a.name} could not be scanned.</b> {a.error!.message} {a.updated_at ? `What you see of it was read ${ago(a.updated_at, now)}.` : "Nothing was read from it yet."}{job.isError && ` ${failure(job.error)}`}</span>
+      <button type="button" className={base.btn} disabled={job.isPending} onClick={() => job.mutate(a.id)}>Try again</button>
+    </p>
+  );
+}
 
 /** A failed read says why; an earlier answer, when kept, stays on screen under it. */
 export const Failed = ({ error, kept, retry }: { error: unknown; kept: boolean; retry(): void }) => (
