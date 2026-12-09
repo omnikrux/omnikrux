@@ -70,7 +70,7 @@ export const useEnvironment = (id: string) => useQuery({
 /** For resources an environment holds that the last scan no longer found. */
 export const goneText = (n: number) => `${n} ${n === 1 ? "resource no longer exists" : "resources no longer exist"}`;
 /** The regions the last scan read for each account. */
-export const useAccountRegions = () => useQuery({ queryKey: ["infra", "accounts"], queryFn: () => getJson<{ accounts: { id: string; regions: string[] }[] }>(`${BASE}/accounts`) });
+export const useAccountRegions = () => useQuery({ queryKey: ["infra", "coverage"], queryFn: () => getJson<{ accounts: { id: string; regions: { region: string; enabled: boolean }[] }[] }>(`${BASE}/coverage`) });
 export const useDrift = (id: string, enabled: boolean) => useQuery({
   queryKey: ["infra", "drift", id], queryFn: () => getJson<{ items: Drift[]; checked_at: string | null }>(`${env(id)}/drift`), enabled, gcTime: 0, refetchInterval: 60_000,
 });

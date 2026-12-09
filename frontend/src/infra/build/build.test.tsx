@@ -390,7 +390,7 @@ describe("what the screens say", () => {
 
   it("offers the account's regions and marks an environment whose login is removed", async () => {
     env = environment({ account_ids: ["gone"] });
-    routes["GET /api/infra/accounts"] = () => [200, { accounts: [{ id: "a1", regions: ["eu-west-1", "global"] }] }];
+    routes["GET /api/infra/coverage"] = () => [200, { accounts: [{ id: "a1", regions: [{ region: "eu-west-1", enabled: true }, { region: "global", enabled: true }] }] }];
     open("#/infra/build");
     expect((await screen.findByRole("link", { name: /prod/ })).textContent).toContain("login removed");
     fireEvent.click(screen.getByRole("button", { name: "New environment" }));

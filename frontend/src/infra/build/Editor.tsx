@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, type Account } from "../api";
-import { chooseDrift, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
+import { chooseDrift, goneText, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
 import BuildCanvas, { DRAG_TYPE } from "./BuildCanvas";
 import Form from "./Form";
 import PlanView from "./PlanView";
@@ -44,6 +44,7 @@ function Written({ env }: { env: Environment }) {
     <>
       <section className={`${shared.island} ${styles.written}`} aria-label="Resources in code">
         <p>This environment's code was written from the cloud. You can read it and check it here. Editing it comes later.</p>
+        {!!env.gone && <p role="status">Out of date: {goneText(env.gone)}. Check against the cloud to plan again.</p>}
         {!!env.needs_you && <p><a href="#/infra/code">{plural(env.needs_you, "resource")} {env.needs_you === 1 ? "needs" : "need"} you</a></p>}
         <div className={styles.writtenTable}>
           <table className={shared.table}>

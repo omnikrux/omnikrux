@@ -215,3 +215,12 @@ it("says how many resources are left out and opens that list", async () => {
   expect((await screen.findByRole("link", { name: "See them" })).getAttribute("href")).toBe("#/infra/split/left_out");
   expect(screen.getByText(/3 resources are left out\./)).toBeTruthy();
 });
+
+it("drops the run's old count of questions for the one of now", async () => {
+  const states = [{ state_id: "s1", name: "shop", step: "needs_you", changes_left: null, message: "2 resources need you.", in_code: 3, needs_you: 1 }];
+  api({ latest: run({ status: "done", states }) });
+  show();
+  const region = await screen.findByRole("region", { name: "Run" });
+  expect(region.textContent).toContain("3 in code, 1 needs you");
+  expect(region.textContent).not.toContain("2 resources need you");
+});

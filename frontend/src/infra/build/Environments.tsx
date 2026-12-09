@@ -59,7 +59,7 @@ function NewEnvironment({ o, services, onClose }: { o: Overview; services: strin
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV(x => ({ ...x, [k]: e.target.value, ...(k === "account_id" && { region: "" }) }));
-  const read = useAccountRegions().data?.accounts.find(a => a.id === v.account_id)?.regions.filter(r => r !== "global") ?? [];
+  const read = useAccountRegions().data?.accounts.find(a => a.id === v.account_id)?.regions.filter(r => r.enabled && r.region !== "global").map(r => r.region) ?? [];
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
