@@ -43,7 +43,9 @@ td .whys { margin: 0; }
 .who { flex: 1 1 180px; min-width: 0; display: grid; justify-items: start; }
 .who button { margin-left: 0; text-align: left; overflow-wrap: anywhere; }
 .who small { color: var(--okx-text-faint); overflow-wrap: anywhere; }
-.moveTo { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.moveTo { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+.moveTo button { white-space: nowrap; }
+.moveTo input { min-width: 0; max-width: 150px; }
 .list:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 .moveTo select { max-width: 150px; height: 28px; }
 .running { padding: 18px 22px; display: grid; gap: 8px; }

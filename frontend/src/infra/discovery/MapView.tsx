@@ -94,7 +94,7 @@ export default function MapView({ group, focus, ...p }: ViewProps & { group?: st
     const el = document.querySelector<HTMLElement>(`[data-res="${CSS.escape(focus)}"]`);
     el?.scrollIntoView?.({ block: "center" });
     el?.focus();
-    if (el) p.onOpen(focus);
+    if (el && p.openId !== focus) p.onOpen(focus); // opening the open one would close it
   }, [m, focus, p]);
   const empty = m && m.territories.length === 0 && FOG.every(([k]) => m.fog[k].length === 0);
   return (

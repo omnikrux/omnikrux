@@ -93,7 +93,8 @@ async def test_typed_rows_children_inherit_and_page(infra):
     rest = (await infra.client.get(desc + "&cursor=2")).json()
     names = [r["name"] for r in first["rows"] + rest["rows"]]
     assert names[:2] == ["q-4", "q-3"] and names == sorted(names, reverse=True)
-    for sort in ("created", "state", "ownership"):  # known keys sort, and paging stays whole
+    # known keys sort, and paging stays whole
+    for sort in ("created", "state", "ownership", "owner"):
         got = (await infra.client.get(f"/api/infra/inventory/sqs:queue?sort={sort}&limit=5")).json()
         assert got["total"] == 5
     assert (await infra.client.get("/api/infra/inventory/sqs:queue?sort=tags")).status_code == 422

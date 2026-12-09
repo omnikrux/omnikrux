@@ -1,12 +1,15 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { failure } from "../../api/http";
-import { answerMany, changeAnswer, useAnswered, useChange, type Answer, type Answered, type Question } from "./codify";
+import { answerMany, changeAnswer, storedSecretName, useAnswered, useChange, type Answer, type Answered, type Question } from "./codify";
 import { num, plural } from "./parts";
 import base from "../Infra.module.css";
 import shared from "./Discovery.module.css";
 import styles from "./Split.module.css";
 
 const NEW = "__new";
+const NAME_OK = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/;
+const NAME_HINT = "Lower case letters, digits and single _, starting with a letter, up to 40 characters.";
+const VALUE_HINT = "The value needs at least 6 characters.";
 export interface Fields { choice: string; secret: string; reason: string; name: string; value: string }
 export const initial = (q: Question, said?: Answered["answer"]): Fields => ({
   choice: said?.choice ?? q.suggested ?? "", secret: said?.secret_id ?? "", reason: said?.reason ?? "", name: "", value: "",
@@ -18,7 +21,7 @@ export function toAnswer(q: Question, f: Fields): Answer | null {
   if (!f.choice) return null;
   if (needs === "reason") return f.reason.trim() ? { choice: f.choice, reason: f.reason.trim() } : null;
   if (needs !== "secret") return { choice: f.choice };
-  if (f.secret === NEW) return /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(f.name) && f.name.length <= 40 && f.value.length >= 6 ? { choice: f.choice, new_secret: { name: f.name, value: f.value } } : null;
+  if (f.secret === NEW) return NAME_OK.test(f.name) && f.name.length <= 40 && f.value.length >= 6 ? { choice: f.choice, new_secret: { name: f.name, value: f.value } } : null;
   return f.secret ? { choice: f.choice, secret_id: f.secret } : null;
 }
 
@@ -37,16 +40,23 @@ export function AnswerFields({ q, id, value, set }: { q: Question; id: string; v
           </label>
           {value.choice === c.id && c.needs === "secret" && (
             <>
-              <select className={shared.select} aria-label="Secret to read from" value={value.secret} onChange={e => up({ secret: e.target.value })}>
-                <option value="">Pick a secret…</option>
-                {q.secrets.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                <option value={NEW}>Add a new secret…</option>
-              </select>
+              <span role="radiogroup" aria-label="Where the secret comes from" className={styles.newSecret}>
+                <label><input type="radio" name={`s-${id}`} disabled={!q.secrets.length} checked={value.secret !== NEW} onChange={() => up({ secret: "" })} /><span>Use an OmniKrux secret</span></label>
+                <label><input type="radio" name={`s-${id}`} checked={value.secret === NEW} onChange={() => up({ secret: NEW })} /><span>Add a new secret</span></label>
+              </span>
+              {value.secret !== NEW && (
+                <select className={shared.select} aria-label="Secret to read from" value={value.secret} onChange={e => up({ secret: e.target.value })}>
+                  <option value="">Pick a secret…</option>
+                  {q.secrets.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              )}
+              {value.secret !== NEW && !q.secrets.length && <small className={base.hint}>No secret is saved yet. Add a new one.</small>}
               {value.secret === NEW && (
                 <span className={styles.newSecret}>
-                  <input className={shared.find} aria-label="Secret name" placeholder="Name, for example db_password" maxLength={40} autoComplete="off" spellCheck={false} value={value.name} onChange={e => up({ name: e.target.value })} />
-                  <input className={shared.find} type="password" aria-label="Secret value" placeholder="Value" autoComplete="new-password" value={value.value} onChange={e => up({ value: e.target.value })} />
-                  <small>Saved encrypted in OmniKrux and never shown again. Name: lower case letters, digits and single _. Value: at least 6 characters.</small>
+                  <input className={shared.find} aria-label="Secret name" aria-invalid={value.name !== "" && !NAME_OK.test(value.name)} aria-describedby={`${id}-sn`} placeholder="Name, for example db_password" maxLength={40} autoComplete="off" spellCheck={false} value={value.name} onChange={e => up({ name: e.target.value })} />
+                  <input className={shared.find} type="password" aria-label="Secret value" aria-invalid={value.value !== "" && value.value.length < 6} aria-describedby={`${id}-sv`} placeholder="Value" autoComplete="new-password" value={value.value} onChange={e => up({ value: e.target.value })} />
+                  <small id={`${id}-sn`} role={value.name !== "" && !NAME_OK.test(value.name) ? "alert" : undefined}>{value.name !== "" && !NAME_OK.test(value.name) ? NAME_HINT : "Saved encrypted in OmniKrux and never shown again. It is listed with the state it belongs to."}</small>
+                  <small id={`${id}-sv`} role={value.value !== "" && value.value.length < 6 ? "alert" : undefined}>{value.value !== "" && value.value.length < 6 ? VALUE_HINT : ""}</small>
                 </span>
               )}
             </>
@@ -71,7 +81,8 @@ export function GroupCard({ qs, states, onOpen, onAnswered }: { qs: Question[]; 
   const job = useChange(async (a: Answer) => {
     const done = await answerMany(ticked.map(q => q.id), a);
     const why = [...new Set(done.failed.map(x => x.message).filter(Boolean))].join(" ");
-    onAnswered(`Answered ${num(done.answered.length)} of ${num(ticked.length)}.${done.failed.length ? ` ${plural(done.failed.length, "question")} stay open: ${why}` : ""}`);
+    const stored = a.new_secret && done.answered[0] ? await storedSecretName(done.answered[0]) : null;
+    onAnswered(`Answered ${num(done.answered.length)} of ${num(ticked.length)}.${stored ? ` Secret saved as ${stored}.` : ""}${done.failed.length ? ` ${plural(done.failed.length, "question")} stay open: ${why}` : ""}`);
   });
   const send = (e: FormEvent) => { e.preventDefault(); if (answer && ticked.length) job.mutate(answer); };
   return (
@@ -103,10 +114,17 @@ export function GroupCard({ qs, states, onOpen, onAnswered }: { qs: Question[]; 
 function ChangeForm({ a, onDone }: { a: Answered; onDone(said: string): void }) {
   const [f, setF] = useState(() => initial(a, a.answer));
   const answer = toAnswer(a, f);
-  const job = useChange(async (x: Answer) => { await changeAnswer(a.id, x); onDone(`Changed: ${a.name ?? a.resource_id}. It is written again with the new answer.`); });
+  const job = useChange(async (x: Answer) => {
+    await changeAnswer(a.id, x);
+    const stored = x.new_secret ? await storedSecretName(a.id) : null;
+    onDone(`Changed: ${a.name ?? a.resource_id}.${stored ? ` Secret saved as ${stored}.` : ""} It is written again with the new answer.`);
+  });
+  const form = useRef<HTMLFormElement>(null);
+  // Change removes the button that had the focus: the form's current choice takes it.
+  useEffect(() => { form.current?.querySelector<HTMLElement>("input:checked, input")?.focus(); }, []);
   const send = (e: FormEvent) => { e.preventDefault(); if (answer) job.mutate(answer); };
   return (
-    <form className={styles.changeForm} onSubmit={send} aria-label={`Change the answer for ${a.name ?? a.resource_id}`}>
+    <form ref={form} className={styles.changeForm} onSubmit={send} aria-label={`Change the answer for ${a.name ?? a.resource_id}`}>
       <fieldset disabled={job.isPending}>
         <legend className={base.sr}>New answer</legend>
         <AnswerFields q={a} id={`c-${a.id}`} value={f} set={setF} />
@@ -127,11 +145,11 @@ export function AnsweredList({ states, running, onOpen, onAnswered }: { states: 
   if (!items.length) return null;
   return (
     <section className={styles.questions} aria-label="Answered questions">
-      {Object.entries(by).map(([stateId, list]) => {
-        const stale = !running && list.some(a => a.write_again);
+      {Object.entries(by).sort(([x], [y]) => (states[x] ?? x).localeCompare(states[y] ?? y)).map(([stateId, list]) => {
+        const stale = list.some(a => a.write_again);
         return (
           <details key={stateId} className={`${base.island} ${styles.answered}`}>
-            <summary>Answered ({num(list.length)}) in {states[stateId] ?? stateId}{stale && <span className={base.badge} data-tone="warn">Write again to use the new answer</span>}</summary>
+            <summary>Answered ({num(list.length)}) in {states[stateId] ?? stateId}{stale && (running ? <span className={base.badge} data-tone="ok">Writing again with the new answer</span> : <span className={base.badge} data-tone="warn">Write again to use the new answer</span>)}</summary>
             <ul>
               {list.map(a => (
                 <li key={a.id}>

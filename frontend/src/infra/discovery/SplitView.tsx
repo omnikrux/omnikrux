@@ -39,7 +39,7 @@ function MoveTo({ states, from, what, busy, onMove }: { states: SplitState[]; fr
         <>
           <input className={shared.find} aria-label={`Name of the new state for ${what}`} aria-invalid={fresh !== "" && !ok} value={fresh} maxLength={90} placeholder="new-state-name"
             onChange={e => setFresh(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && ok && !busy) { e.preventDefault(); onMove("new", fresh); setTo(""); setFresh(""); } }} />
-          {fresh !== "" && !ok && <small className={base.hint} role="status">{NAME.test(fresh) ? "A state has this name." : "Lowercase letters, digits and single hyphens."}</small>}
+          {fresh !== "" && !ok && <small className={base.hint} role="status">{!free ? "A state has this name." : "Lowercase letters, digits and single hyphens."}</small>}
         </>
       )}
       {to && <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy || (to === "new" && !ok)} onClick={() => { onMove(to, to === "new" ? fresh : undefined); setTo(""); setFresh(""); }}>{to === "new" ? "Make and move" : "Move"}</button>}
@@ -95,7 +95,12 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
 
   return (
     <aside ref={root} tabIndex={-1} className={shared.insp} aria-label={`${bucket ? "Bucket" : "State"} ${title}`}
-      onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+      onKeyDown={e => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        // An armed "Press again" is cancelled first; only a second Escape closes the panel.
+        if (undoing || splitting) { setUndoing(false); setSplitting(false); } else onClose();
+      }}>
       <div className={shared.inspTop}>
         <div className={shared.inspTitle}>
           <h2>{title}</h2>
@@ -105,6 +110,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
           {state ? `${plural(state.count, "resource")}, ${state.kind}, ${regionsOf(state)}`
             : `${plural(count, "resource")}. ${bucket === "left_out" ? "Scanned and searched, but not written as code." : targets ? "Nothing says where these belong. Move each to a state, leave it out, or leave it here." : "Every state is accepted. To add one of these to a state, open it and use Adopt into a state, or leave it out."}`}
         </p>
+        {locked && !state?.accepted && <p className={base.hint}>Out of date: Accept, Rename, Split and Move are off until you propose again, above.</p>}
         {state && (
           <div className={shared.badges}>
             <Sure sure={state.sure} />
@@ -118,7 +124,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
             )}
             {!fixed && !renaming && (
               <>
-                <button type="button" className={`${base.btn} ${base.btnSm} ${base.btnPrimary}`} disabled={busy} onClick={() => act(() => accept({ state_ids: [id] }))}>Accept this state</button>
+                <button type="button" className={`${base.btn} ${base.btnSm} ${base.btnPrimary}`} disabled={busy} onClick={() => act(() => accept({ state_ids: [id] }), () => say(`${title} is accepted.`))}>Accept this state</button>
                 <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy} onClick={() => setRenaming(true)}>Rename</button>
                 <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy} onBlur={() => setSplitting(false)}
                   onClick={() => { if (!splitting) return setSplitting(true); setSplitting(false); act(() => splitByType(id), () => say(`Split ${title} by type. The new states start with ${title}-.`)); }}>

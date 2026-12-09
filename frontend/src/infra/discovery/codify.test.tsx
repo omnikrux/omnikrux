@@ -233,7 +233,7 @@ it("answers many identical questions at once, with a typed secret that is sent o
   const group = within(await screen.findByRole("form", { name: "12 resources ask: password" }));
   fireEvent.click(group.getByRole("checkbox", { name: /db-3/ }));
   fireEvent.click(group.getByLabelText("Read it from a secret"));
-  fireEvent.change(group.getByLabelText("Secret to read from"), { target: { value: "__new" } });
+  fireEvent.click(group.getByLabelText("Add a new secret"));
   expect((group.getByRole("button", { name: "Answer 11" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(group.getByLabelText("Secret name"), { target: { value: "db_pass" } });
   const value = group.getByLabelText("Secret value") as HTMLInputElement;

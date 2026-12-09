@@ -221,6 +221,20 @@ it("shows a refusal inside the open state, keeps the focus there and drops it on
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
+it("cancels an armed Press again with Escape before closing the state, and says when it is accepted", async () => {
+  const sent = api(ready());
+  show();
+  await press("shop");
+  const panel = await screen.findByRole("complementary", { name: "State shop" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Split by type" }));
+  fireEvent.keyDown(within(panel).getByRole("button", { name: "Press again to split by type" }), { key: "Escape" });
+  expect(within(panel).getByRole("button", { name: "Split by type" })).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "State shop" })).toBeTruthy();
+  fireEvent.click(within(panel).getByRole("button", { name: "Accept this state" }));
+  await waitFor(() => expect(sent[0].path).toBe("split/accept"));
+  expect(await screen.findByText("shop is accepted.")).toBeTruthy();
+});
+
 it("takes only a plain state name and clears the search before closing on Escape", async () => {
   api(ready({ states: [state("s1", "Shop DR!")] }));
   show();

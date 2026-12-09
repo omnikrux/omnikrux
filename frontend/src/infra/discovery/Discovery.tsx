@@ -11,12 +11,12 @@ import ScanView from "./ScanView";
 import SplitView from "./SplitView";
 import base from "../Infra.module.css";
 
-export type SortKey = "name" | "state" | "created" | "ownership";
+export type SortKey = "name" | "state" | "created" | "ownership" | "owner";
 export type View =
   | { name: "inventory"; type: string | null; sort?: SortKey; dir?: "desc" }
   | { name: "map"; group?: string; focus?: string }
   | { name: "coverage" | "scan" | "split" | "code" };
-const SORTS: readonly string[] = ["name", "state", "created", "ownership"];
+const SORTS: readonly string[] = ["name", "state", "created", "ownership", "owner"];
 
 /** The inventory's own address, keeping the sort in it. */
 export const inventoryHash = (type: string | null, sort?: SortKey, dir?: "desc") =>
@@ -54,7 +54,8 @@ export default function Discovery({ view, now, accounts, onCheckPath, onCanvas }
   const [openId, setOpenId] = useState<string | null>(null);
   const [from, setFrom] = useState<{ id: string; el: HTMLElement | null } | null>(null);
   const place = view.name === "inventory" ? `inventory ${view.type}` : view.name;
-  useEffect(() => setOpenId(null), [place]);
+  // "Show on map" keeps the resource it points at open; any other move closes the panel.
+  useEffect(() => setOpenId(id => (view.name === "map" && view.focus === id ? id : null)), [place]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = (id: string) => { if (!openId) setFrom({ id, el: document.activeElement as HTMLElement | null }); setOpenId(id); };
   // The row or tile of what was opened; a click can leave the focus on the page itself, and a refresh can replace the element.
   const close = () => {

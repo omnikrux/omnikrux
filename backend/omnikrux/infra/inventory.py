@@ -116,7 +116,7 @@ def _cell(key: str, r: Resource, v: View, now: datetime):
 def _order(sort: str, direction: str) -> list:
     """The chosen column, rows with no value last either way; name and id keep every page stable."""
     column = {"name": Resource.name, "state": Resource.state, "created": Resource.created_at,
-              "ownership": Resource.ownership}[sort]  # fmt: skip
+              "ownership": Resource.ownership, "owner": func.lower(Resource.cells["owner"].as_string())}[sort]  # fmt: skip
     chosen = column.desc() if direction == "desc" else column.asc()
     return [column.is_(None), chosen, Resource.name, Resource.id]
 
@@ -131,7 +131,7 @@ async def inventory_type(
     q: Annotated[str, Query(max_length=500)] = "",
     cursor: Annotated[str | None, Query(max_length=20)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    sort: Annotated[Literal["name", "state", "created", "ownership"], Query()] = "name",
+    sort: Annotated[Literal["name", "state", "created", "ownership", "owner"], Query()] = "name",
     dir: Annotated[Literal["asc", "desc"], Query()] = "asc",
 ) -> dict:
     v = await view(request, session)
