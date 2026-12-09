@@ -114,6 +114,8 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["infra_codify", "Started writing cloud code"],
   ["infra_codify_cancel", "Cancelled writing cloud code"],
   ["infra_codify_answer", "Answered a cloud code question"],
+  ["infra_codify_change", "Changed an answer to a cloud code question"],
+  ["infra_secret_add", "Added a cloud secret by hand"],
   ["infra_import", "Imported into state, nothing changed in the cloud"],
 ];
 

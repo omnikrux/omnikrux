@@ -156,7 +156,7 @@ it("adopts one resource into an accepted state of its account and opens the run"
 });
 
 it("puts what holds the code back before the homes to pick, 20 at a time", async () => {
-  const home = (i: number) => ({ ...question, id: `h${i}`, kind: "two_states", label: "State", name: `loose-${i}` });
+  const home = (i: number) => ({ ...question, id: `h${i}`, kind: "two_states", label: "State", name: `loose-${i}`, choices: [{ id: `s${i}`, label: `Home ${i}`, needs: null }] });
   api({ latest: run({ status: "done" }), questions: [...Array.from({ length: 25 }, (_, i) => home(i)), question] });
   show();
   const cards = await screen.findAllByRole("form");
@@ -197,11 +197,11 @@ it("counts the questions at the top, names a home question and the secret answer
   expect(screen.getByRole("heading", { name: "Which state does system belong to?" })).toBeTruthy();
   const text = screen.getByRole("form").textContent;
   expect(text).toContain("node group of cluster shop-eks, eu-west-1");
-  expect(text).toContain("Keep the cloud's value as an OmniKrux secret");
+  expect(text).toContain("Read it from a secret");
 });
 
 it("says what was saved and moves to the next question", async () => {
-  api({ latest: run({ status: "done" }), questions: [question, { ...question, id: "q2", label: "token", name: "shop-api" }] });
+  api({ latest: run({ status: "done" }), questions: [question, { ...question, id: "q2", kind: "failed", label: "token", name: "shop-api" }] });
   show();
   const first = within(await screen.findByRole("form", { name: "password, shop-db" }));
   fireEvent.click(first.getByRole("button", { name: "Answer and plan again" }));
@@ -223,4 +223,46 @@ it("drops the run's old count of questions for the one of now", async () => {
   const region = await screen.findByRole("region", { name: "Run" });
   expect(region.textContent).toContain("3 in code, 1 needs you");
   expect(region.textContent).not.toContain("2 resources need you");
+});
+
+const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...question, id: `m${i}`, resource_id: `r${i}`, name: `db-${i}`, kind: "never_returned", suggested: null }));
+
+it("answers many identical questions at once, with a typed secret that is sent once and cleared", async () => {
+  const sent = api({ latest: run({ status: "done" }), questions: many(12) });
+  show();
+  const group = within(await screen.findByRole("form", { name: "12 resources ask: password" }));
+  fireEvent.click(group.getByRole("checkbox", { name: /db-3/ }));
+  fireEvent.click(group.getByLabelText("Read it from a secret"));
+  fireEvent.change(group.getByLabelText("Secret to read from"), { target: { value: "__new" } });
+  expect((group.getByRole("button", { name: "Answer 11" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(group.getByLabelText("Secret name"), { target: { value: "db_pass" } });
+  const value = group.getByLabelText("Secret value") as HTMLInputElement;
+  expect(value.type).toBe("password");
+  fireEvent.change(value, { target: { value: "s3cret-value" } });
+  fireEvent.click(group.getByRole("button", { name: "Answer 11" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  const body = sent[0].body as { question_ids: string[]; answer: unknown };
+  expect(sent[0].path).toBe("questions-many");
+  expect(body.question_ids).toHaveLength(11);
+  expect(body.question_ids).not.toContain("m3");
+  expect(body.answer).toEqual({ choice: "secret", new_secret: { name: "db_pass", value: "s3cret-value" } });
+  expect(document.body.textContent).not.toContain("s3cret-value");
+});
+
+it("lists the answered questions folded, shows a secret by name and changes an answer", async () => {
+  const done = { ...many(1)[0], answer: { choice: "secret", label: "Read it from a secret", secret_id: "k1", secret_name: "shop / db", reason: null }, answered_at: "2026-12-08T09:30:00Z", changeable: true, write_again: false };
+  const sent = api({ latest: run({ status: "done" }) });
+  const base = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (String(url).includes("questions-answered") ? answer([done]) : base(url, init))));
+  show();
+  const summary = await screen.findByText(/Answered \(1\) in shop/);
+  expect(summary.closest("details")?.open).toBe(false);
+  expect(summary.closest("details")?.textContent).toContain("secret shop / db");
+  await press("Change the answer for db-0");
+  const form = within(await screen.findByRole("form", { name: "Change the answer for db-0" }));
+  expect((form.getByLabelText("Read it from a secret") as HTMLInputElement).checked).toBe(true);
+  expect((form.getByLabelText("Secret to read from") as HTMLSelectElement).value).toBe("k1");
+  fireEvent.click(form.getByLabelText("Make a new one at the next change"));
+  fireEvent.click(form.getByRole("button", { name: "Save the new answer" }));
+  await waitFor(() => expect(sent).toEqual([{ path: "questions/m0/change", body: { choice: "generate" } }]));
 });

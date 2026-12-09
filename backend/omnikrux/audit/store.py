@@ -137,6 +137,8 @@ Action = Literal[
     "infra_codify",
     "infra_codify_cancel",
     "infra_codify_answer",
+    "infra_codify_change",
+    "infra_secret_add",
     "infra_import",
     "infra_snapshot_remove",
     "infra_snapshot_keep",
