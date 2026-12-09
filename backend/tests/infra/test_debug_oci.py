@@ -149,7 +149,8 @@ async def test_audit_events_are_filtered_newest_first_scrubbed_with_a_cursor(mon
     http.routes[f"{AUDIT}&page=p3"] = ([], None)
     again = await oci_debug.history(make_ctx(CREDS, http), stored(WEB, "Instance"), got.next)
     assert again.events == [] and again.next is None
-    assert re.search(r"startTime=2026-09-0\d.*&page=p3$", http.urls[-1])
+    start = re.search(r"startTime=[^&]+", http.urls[0])[0]  # the cursor keeps the first window
+    assert start in http.urls[-1] and http.urls[-1].endswith("&page=p3")
 
 
 async def test_audit_refusal_names_the_grant():
