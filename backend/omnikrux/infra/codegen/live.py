@@ -323,20 +323,23 @@ def _same(field: str, wanted, found) -> bool:
 
 def drift(definition: dict, live: dict) -> list[dict]:
     """`live` is `from_live` of the resource as it is now. Only values both sides have are
-    compared."""
+    compared: an empty one (a default left to the cloud, or a value it did not give) is none.
+    Each `field` is the definition's path, so Keep writes the value where it was read."""
     found = []
-    for part, prefix in (("core", ""), ("extras", "extras.")):
+    for part in ("core", "extras"):
         wanted, now = definition.get(part) or {}, live.get(part) or {}
         hidden = (live.get("extras") or {}).get("_rules")
         if part == "core" and hidden is not None:
             now = {**now, "rules": hidden}
         for field, value in wanted.items():
-            if field.startswith("_") or field not in now or _same(field, value, now[field]):
+            if field.startswith("_") or now.get(field) in (None, "") or value in (None, ""):
+                continue
+            if _same(field, value, now[field]):
                 continue
             found.append(
                 {
                     "key": definition["key"],
-                    "field": prefix + field,
+                    "field": f"{part}.{field}",
                     "definition": value,
                     "live": now[field],
                 }

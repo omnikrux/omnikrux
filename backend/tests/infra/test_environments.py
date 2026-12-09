@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
+from omnikrux.infra import codegen
 from omnikrux.infra.engine.runs import _forget_destroyed, scope_variables, sensitive_variables
 from omnikrux.infra.environments import live_definition, managed_ids
 from omnikrux.infra.models import (
@@ -495,6 +496,44 @@ async def adopted(build, tags) -> dict:
     assert plan["status"] == "applied", plan
     url = f"/api/infra/environments/{answer.json()['environment']['id']}"
     return (await build.client.get(url)).json()
+
+
+async def test_keep_writes_core_fields_in_place_so_the_next_save_passes(build):
+    """The real drift names core fields `core.<name>`: Keep must not write them at the top."""
+    tags = {"service": "shop", "env": "keep"}
+    open_rule = {"direction": "in", "protocol": "tcp", "ports": "443", "peer": "0.0.0.0/0",
+                 "action": "allow"}  # fmt: skip
+    build.readers["azure"].resources = [
+        found("/subs/sub/vms/web-1", tags=tags,
+              facts={"core": {"rules": [open_rule], "size_gb": 20, "disk_type": ""}})
+    ]  # fmt: skip
+    await build.synced()
+    body = {"service": "shop", "environment": "keep"}
+    answer = await build.client.post("/api/infra/environments/adopt", json=body)
+    assert answer.status_code == 201, answer.text
+    plan = await ended(build.client, answer.json()["plan"]["id"])
+    if plan["status"] == "ready":  # the import shows fields, so it waits for a person
+        await applied(build.client, plan)
+    env = answer.json()["environment"]
+    assert env["definitions"][0]["core"]["size_gb"] == 20
+    build.app.state.codegen.drift = codegen.drift
+    ssh = open_rule | {"ports": "22"}
+    build.app.state.clock = lambda: NOW + timedelta(minutes=5)
+    build.readers["azure"].resources = [
+        found("/subs/sub/vms/web-1", tags=tags,
+              facts={"core": {"rules": [open_rule, ssh], "size_gb": 40, "disk_type": "gp3"}})
+    ]  # fmt: skip
+    await build.synced()
+    url = f"/api/infra/environments/{env['id']}"
+    items = (await build.client.get(f"{url}/drift")).json()["items"]
+    assert sorted(i["field"] for i in items) == ["core.rules", "core.size_gb"]  # empty type: none
+    kept = await build.client.post(f"{url}/drift/web-1", json={"choice": "keep"})
+    assert kept.status_code == 200, kept.text
+    block = kept.json()["environment"]["definitions"][0]
+    assert block["core"]["rules"] == [open_rule, ssh] and block["core"]["size_gb"] == 40
+    assert "rules" not in block and "size_gb" not in block
+    saved = await build.client.put(f"{url}/definitions", json={"definitions": [block]})
+    assert saved.status_code == 200, saved.text
 
 
 async def test_stop_managing_forgets_an_adopted_environment_and_keeps_the_cloud(build):
