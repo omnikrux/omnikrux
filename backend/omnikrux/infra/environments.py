@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
+from omnikrux.cloud.http import CloudError
 from omnikrux.infra import catalog, history, rules
 from omnikrux.infra.engine.creds import NOT_YET
 from omnikrux.infra.engine.runs import ONE_ACCOUNT, WAIT, Busy
@@ -35,7 +36,7 @@ from omnikrux.infra.models import (
     utc,
 )
 from omnikrux.infra.routes import Session, fail, iso, read_detail, save_detail, view
-from omnikrux.infra.snapshots import KEPT, OPEN, removes_day
+from omnikrux.infra.snapshots import KEPT, OPEN, ctx_for, removes_day, still_there
 from omnikrux.infra.sync import CODABLE
 
 KEY = r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
@@ -883,6 +884,14 @@ async def keep_snapshot(snapshot_id: str, request: Request, session: Session) ->
         await session.refresh(row)
         if row.status not in ("waiting", "failed", "left") or row.delete_sent:
             raise fail(409, "snapshot_gone", "This snapshot is already being removed.")
+        ctx = ctx_for(request.app.state, row.account_id, row.provider)
+        try:
+            there = await still_there(ctx, row, request.app.state.clock())
+        except CloudError:
+            there = True  # keeping is safe: OmniKrux then never removes it
+        if not there:
+            await session.commit()
+            raise fail(409, "snapshot_gone", "This snapshot is no longer in the cloud.")
         environment = await session.get(Environment, row.environment_id)
         record = await begin(request, "infra_snapshot_keep", "snapshot", row.name or row.source,
                              {"type": row.type, "cloud": row.provider, "snapshot": row.native_id,
