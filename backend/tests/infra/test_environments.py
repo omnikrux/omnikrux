@@ -433,6 +433,11 @@ async def test_adopt_imports_and_ends_in_sync_then_drift(build):
         "environment": "dev",
     }
     assert actions(build.hub)[-2:] == [("infra_adopt", "succeeded"), ("infra_apply", "succeeded")]
+    rows = (await client.get(f"/api/infra/environments/{env['id']}/history")).json()["items"]
+    assert [(r["kind"], r["imported"], r["changed"]) for r in rows] == [
+        ("apply", 1, 0),
+        ("plan", 1, 0),
+    ]
     listed = (await client.get("/api/infra/environments")).json()
     assert listed["suggested"] == []
 

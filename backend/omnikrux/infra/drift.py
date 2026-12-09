@@ -253,6 +253,8 @@ def history_out(row: History) -> dict:
         "added": row.added,
         "changed": row.changed,
         "removed": row.removed,
+        # bare imports: one that also changes fields is counted in "changed" already
+        "imported": sum(c["action"] == "import" and not c.get("fields") for c in row.changes or []),
         "message": row.message,
     }
 
