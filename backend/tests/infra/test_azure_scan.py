@@ -327,3 +327,10 @@ def test_secret_shaped_properties_are_hidden_and_plain_ones_kept():
         "outputs": "(hidden)",
         "enabled": True,
     }
+
+
+def test_one_day_of_backups_reads_as_one_day():
+    low = "microsoft.dbforpostgresql/flexibleservers"
+    props = {"backup": {"backupRetentionDays": 1}}
+    _, cells, _ = azure._typed({}, low, props, {}, {})
+    assert cells["backups"] == "1 day"
