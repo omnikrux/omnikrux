@@ -225,7 +225,7 @@ export default function CodeView(view: ViewProps) {
           )}
           {run.data && <Progress run={run.data} now={view.now} asking={open.length} asks={id => open.some(q => q.state_id === id)} onJump={jump} onCancel={() => setCancelled(true)} />}
           {leftOut > 0 && <p className={base.hint}>{plural(leftOut, "resource")} {leftOut === 1 ? "is" : "are"} left out. <a href="#/infra/split/left_out">See them</a></p>}
-          {saved && <p className={base.hint} role="status" tabIndex={-1} data-saved>{saved}</p>}
+          <p className={saved ? base.hint : base.sr} role="status" tabIndex={-1} data-saved>{saved}</p>
           {questions.isError && <Failed error={questions.error} kept={open.length > 0} retry={() => void questions.refetch()} />}
           {open.length > 0 && (
             <section className={styles.questions} aria-labelledby="infra-questions">

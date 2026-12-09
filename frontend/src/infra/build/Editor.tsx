@@ -201,7 +201,7 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
         <StatusBadge status={env.status} />
         {driftCount > 0 && !planId && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => setDriftOpen(o => !o)}>Drift {driftCount}</button>}
         <label className={styles.protect}>
-          <input type="checkbox" checked={env.protected} disabled={acting} onChange={e => act(async () => onEnv(await patchEnvironment(env.id, { protected: e.target.checked })))} />
+          <input type="checkbox" checked={env.protected} disabled={acting} onChange={e => act(async () => onEnv({ ...env, ...(await patchEnvironment(env.id, { protected: e.target.checked })) }))} />
           Protected
         </label>
         <span className={shared.push} />
@@ -268,7 +268,7 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
     if (reload) void q.refetch().then(() => setRevision(r => r + 1));
   };
   if (q.isPending) return <p className={shared.hint} role="status">Loading the environment…</p>;
-  if (q.isError) return <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><a href="#/infra/build">All environments</a></p>;
+  if (q.isError && !q.data) return <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><a href="#/infra/build">All environments</a></p>;
   const env = q.data;
   const onRun = () => {
     void client.invalidateQueries({ queryKey: ["infra", "environment", id] });

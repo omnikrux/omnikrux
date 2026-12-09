@@ -51,7 +51,7 @@ function Panel({ title, onClose, children }: { title: string; onClose(): void; c
 }
 
 /** The server refuses anything else for a new service or environment name. */
-const KEY = "[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?";
+const KEY = String.raw`[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?`;
 const KEY_HINT = "Lowercase letters, numbers and hyphens.";
 
 function NewEnvironment({ o, services, onClose }: { o: Overview; services: string[]; onClose(): void }) {
