@@ -271,6 +271,7 @@ class Canvas:
 _SECRET_WORDS = (
     "secret",
     "password",
+    "passwd",
     "token",
     "credential",
     "privatekey",

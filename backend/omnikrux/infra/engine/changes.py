@@ -4,6 +4,7 @@ saying which are sensitive, so every value passes through `_redact` first."""
 
 import re
 
+from omnikrux.infra.codegen.check import SECRET
 from omnikrux.infra.engine.tofu import key_of
 
 SENSITIVE = "(sensitive value)"
@@ -11,7 +12,6 @@ UNKNOWN = "(known after apply)"
 DESTRUCTIVE = ("delete", "replace")
 # what the translator accepts as an extras argument (its validate refuses the rest)
 ARGUMENT = re.compile(r"[a-z_][a-z0-9_]*")
-SECRET = re.compile(r"(^|_)(password|secret|private_key)(_wo)?$")
 
 
 def changes(shown: dict, types: dict[str, str], removes: str | None = None) -> list[dict]:
@@ -80,7 +80,10 @@ def kept_values(shown: dict) -> dict[str, dict]:
         for name, value in before.items():
             if value == after.get(name) or _marked(unknown.get(name)) or _marked(hidden.get(name)):
                 continue
-            secret = SECRET.search(name) and not isinstance(value, bool)
+            inside = value.items() if isinstance(value, dict) else []  # a map of variables
+            secret = any(
+                SECRET.search(k) and not isinstance(v, bool) for k, v in [(name, value), *inside]
+            )
             if ARGUMENT.fullmatch(name) and not secret and _plain(value):
                 out.setdefault(key, {})[name] = value
     return out

@@ -10,7 +10,10 @@ PROVIDERS = ("aws", "azure", "gcp", "oci")
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _META = {"provider", "count", "for_each", "depends_on", "lifecycle", "provisioner", "connection",
          "dynamic"}  # fmt: skip
-_SECRET = re.compile(r"(^|_)(password|secret|private_key)(_wo)?$")
+# an argument or variable name whose value is a secret, also what a Build plan hides
+SECRET = re.compile(
+    r"(?i)(^|_)(password|passwd|secret|private_?key|token|api_?key|credentials?)(_wo)?$"
+)
 _PORTS = re.compile(r"(\d{1,5})(-(\d{1,5}))?")
 _DOMAIN = re.compile(r"(\*\.)?([A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?\.)+[A-Za-z0-9-]+\.?")
 
@@ -225,7 +228,7 @@ def _arguments(data: dict, field: str, problems: list) -> None:
         where = f"{field}.{name}"
         if not isinstance(name, str) or not _NAME.fullmatch(name) or name in _META:
             problems.append((where, "This is not a provider argument OmniKrux can write."))
-        elif _SECRET.search(name) and not isinstance(value, bool):  # yes/no flags are not secrets
+        elif SECRET.search(name) and not isinstance(value, bool):  # yes/no flags are not secrets
             problems.append((where, "Passwords and keys are never written into the code."))
         elif isinstance(value, list):
             for item in value:

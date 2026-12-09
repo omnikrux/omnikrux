@@ -173,6 +173,7 @@ def test_scrub_drops_more_secret_keys_and_script_values():
         "apiKey": "a",
         "Signature": "b",
         "connection_string": "c",
+        "DB_PASSWD": "d",
         "ok": 1,
         "metadata": {
             "items": [

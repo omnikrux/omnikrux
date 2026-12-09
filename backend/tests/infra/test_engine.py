@@ -96,6 +96,23 @@ def test_a_secret_by_name_is_hidden_even_without_a_mask():
                       "output.size": "s", "output.disable_password": True}  # fmt: skip
 
 
+def test_a_secret_name_is_hidden_whatever_its_case():
+    secrets = ("DB_PASSWORD", "API_TOKEN", "Client_Secret", "passwd", "APIKEY", "PRIVATE_KEY",
+               "credentials")  # fmt: skip
+    plain = ("password_length", "kms_key_id", "secret_arn", "token_validity")
+    variables = {name: f"value-of-{name}" for name in (*secrets, *plain)}
+    shown = {"resource_changes": [change("aws_lambda_function.fn", ["update"],
+             before={"environment": [{"variables": [variables]}], "enable_password": True},
+             after={"environment": [{"variables": [dict.fromkeys(variables, "new")]}],
+                    "enable_password": False})]}  # fmt: skip
+    fields = {f["name"]: (f["before"], f["after"]) for f in changes(shown, {})[0]["fields"]}
+    for name in secrets:
+        assert fields[f"environment[0].variables[0].{name}"] == (SENSITIVE, SENSITIVE)
+    for name in plain:
+        assert fields[f"environment[0].variables[0].{name}"] == (f"value-of-{name}", "new")
+    assert fields["enable_password"] == (True, False)
+
+
 def test_an_import_that_must_replace_is_a_replace():
     shown = {"resource_changes": [change("aws_instance.web", ["delete", "create"],
              before={"ami": "a"}, after={"ami": "b"}, importing={"id": "i-1"})]}  # fmt: skip
@@ -250,7 +267,8 @@ def test_an_import_plan_names_the_values_keep_can_write():
         change("azurerm_linux_virtual_machine.web", ["update"], importing={"id": "x"},
                before={"size": "B2s", "tags": {"a": "1"}, "pw": "secret", "disk": [{"id": "d"}],
                        "zone": "1", "ip": "1.2.3.4", "same": 1, "admin_password": "p",
-                       "disable_password": True, "Bad": 1, "ports": []},
+                       "disable_password": True, "Bad": 1, "ports": [],
+                       "app_settings": {"DB_PASSWORD": "p"}},
                after={"size": "B1s", "tags": {}, "pw": "other", "disk": [], "zone": None,
                       "same": 1, "admin_password": "q", "disable_password": False, "Bad": 2,
                       "ports": [80]},
