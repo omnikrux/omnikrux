@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from omnikrux.infra.engine.runs import scope_variables, sensitive_variables
+from omnikrux.infra.engine.runs import _forget_destroyed, scope_variables, sensitive_variables
 from omnikrux.infra.environments import live_definition, managed_ids
 from omnikrux.infra.models import (
     Account,
@@ -729,3 +729,20 @@ async def test_adopt_reads_unopened_resources_and_fills_the_definition(infra):
         row = await session.scalar(select(Resource).where(Resource.name == "data"))
         definition = await live_definition(request, session, row)
     assert definition["core"] == {"size_gb": 32, "disk_type": "Premium_LRS"}
+
+
+async def test_a_destroy_forgets_its_arn_only(build):
+    """An EKS cluster's id is its bare name: other ARNs ending in that name stay."""
+    gone = "arn:aws:eks:eu-west-1:1:cluster/prod"
+    kept = ("arn:aws:iam::1:role/prod", "arn:aws:eks:us-east-1:1:cluster/prod")
+    held = {"resources": [{"mode": "managed", "type": "aws_eks_cluster", "name": "prod",
+                           "instances": [{"attributes": {"id": "prod", "arn": gone}}]}]}  # fmt: skip
+    async with build.app.state.sessionmaker() as session:
+        for native in (gone, *kept):
+            session.add(Resource(id=native, account_id="aws1", provider="aws", native_id=native,
+                                 name="prod", type="eks:cluster", scope="1", first_seen=NOW,
+                                 last_seen=NOW))  # fmt: skip
+        environment = SimpleNamespace(state=None, last_apply_at=NOW)
+        owners = {"prod": ("aws1", "aws")}
+        await _forget_destroyed(session, json.dumps(held).encode(), environment, owners, None)
+        assert sorted(await session.scalars(select(Resource.id))) == sorted(kept)

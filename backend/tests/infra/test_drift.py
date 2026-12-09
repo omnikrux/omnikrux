@@ -192,6 +192,11 @@ async def test_a_round_that_cannot_read_the_cloud_tells_once_for_all_its_environ
     assert len(hub.notices) == 1, hub.notices  # not one per environment
     title = hub.notices[0]["title"]
     assert title.startswith("2 environments could not be checked for drift: ") and len(title) > 50
+    hub.notices.clear()
+    await drift.tell_warned(
+        state, [("a", "a/dev", "Can't reach Azure."), ("b", "b/dev", "Sign in.")]
+    )
+    assert hub.notices[0]["title"] == "2 environments could not be checked for drift."
     got = (await client.get(f"/api/infra/environments/{first['id']}")).json()
     assert got["drift"]["warned"] is True
 

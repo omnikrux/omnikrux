@@ -568,11 +568,11 @@ async def _renamed(session, account_id: str, names: dict[str, str]) -> None:
     names = {old: new for old, new in names.items() if old != new}
     if not names:
         return
-    said = re.compile(r"(?<![\w-])(" + "|".join(map(re.escape, names)) + r")(?![\w-])")
+    said = re.compile(r"(?<![\w=-])(" + "|".join(map(re.escape, names)) + r")(?![\w-])")
     for member in await session.scalars(
         select(SplitMember).where(SplitMember.account_id == account_id)
     ):
-        if said.search(member.why or ""):
+        if said.search(member.why or "") and not member.why.startswith("Part of network "):
             member.why = said.sub(lambda m: names[m.group(1)], member.why)
 
 

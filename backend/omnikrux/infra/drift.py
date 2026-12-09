@@ -87,7 +87,8 @@ async def tell_warned(state, warned: list[tuple[str, str, str | None]]) -> None:
     each (id, name, message); the ones the hub did not take are told next time."""
     if not warned:
         return
-    reason = next((m for _, _, m in warned if m), None)
+    reasons = {m for *_, m in warned if m}
+    reason = reasons.pop() if len(reasons) == 1 else None  # one reason only when all share it
     why = f": {reason.rstrip('.')}." if reason else "."
     if len(warned) == 1:
         environment_id, name, _ = warned[0]

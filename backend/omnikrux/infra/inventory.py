@@ -50,7 +50,7 @@ async def inventory(
     ids = _accounts(v, account)
     where = _where(ids, region)
     problems = func.sum(case((Resource.looks != " ", 1), else_=0))
-    bad = func.sum(case((Resource.looks.like("% open_admin_ports %"), 1), else_=0))  # tone "bad"
+    bad = func.sum(case(*((Resource.looks.like(f"% {c} %"), 1) for c in rules.BAD), else_=0))
     by_type = (
         await session.execute(
             select(Resource.type, func.count(), problems, bad).where(where).group_by(Resource.type)

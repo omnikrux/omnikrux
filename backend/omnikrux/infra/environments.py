@@ -691,7 +691,7 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
         ):
             if question.answer.get("secret_id") not in own:
                 continue
-            if state.environment_id == environment.id:
+            if state.environment_id in (environment.id, None):  # a proposal's answer is asked again
                 answers.append(question)
             else:
                 other = state.environment_id and await session.get(
@@ -708,12 +708,12 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
                              label(environment), {"stop_managing": True} if stop else {})  # fmt: skip
         for question in answers:  # its secrets go with it: asked again when written again
             await session.delete(question)
-        if stop:  # the cloud keeps them, as resources of no environment
-            await session.execute(
-                update(Resource)
-                .where(Resource.environment_id == environment.id)
-                .values(environment_id=None, ownership="codable", ownership_reason=CODABLE)
-            )
+        # the cloud keeps what is left, as resources of no environment
+        await session.execute(
+            update(Resource)
+            .where(Resource.environment_id == environment.id)
+            .values(environment_id=None, ownership="codable", ownership_reason=CODABLE)
+        )
         for table in (Plan, Secret, History):
             await session.execute(delete(table).where(table.environment_id == environment.id))
         members = of_state(environment.id, SplitMember.resource_id)

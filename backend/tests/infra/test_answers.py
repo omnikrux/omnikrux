@@ -156,10 +156,16 @@ async def test_a_secret_another_environment_uses_holds_back_removal(infra, fake)
         "code": "secret_used",
         "message": f"{name} uses a secret of this environment. Change their answers first.",
     }
-    async with infra.app.state.sessionmaker() as session:
-        await session.delete(await session.get(Question, "borrowed"))
+    async with infra.app.state.sessionmaker() as session:  # its environment went: a proposal again
+        await session.execute(
+            update(SplitState).where(SplitState.id == other.id).values(environment_id=None)
+        )
         await session.commit()
     assert (await infra.client.delete(f"/api/infra{url}")).status_code == 204
+    async with (
+        infra.app.state.sessionmaker() as session
+    ):  # asked again, never left pointing nowhere
+        assert await session.get(Question, "borrowed") is None
 
 
 async def test_an_answer_whose_secret_is_gone_is_asked_again(infra, fake):  # noqa: F811

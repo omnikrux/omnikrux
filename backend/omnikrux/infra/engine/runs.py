@@ -333,7 +333,11 @@ class Runs:
                 environment.applied = plan.definitions
                 environment.last_apply_at = self.state.clock()
                 environment.drift = None  # what was checked is gone: the next check says
-                await _forget_destroyed(session, held, environment, owners, self.state.box)
+                try:  # bookkeeping: the next scan does it too, so it never fails the apply
+                    async with session.begin_nested():
+                        await _forget_destroyed(session, held, environment, owners, self.state.box)
+                except Exception:
+                    log.exception("Forgetting what plan %s destroyed failed", plan_id)
                 await session.execute(
                     delete(Secret).where(
                         Secret.environment_id == environment.id,
@@ -423,13 +427,14 @@ async def _forget_destroyed(session, held: bytes | None, environment, owners, bo
     for key, ids in managed_ids(json.loads(held)).items():
         if key not in owners:
             continue
-        for native in ids - after.get(key, set()):
+        gone = ids - after.get(key, set())
+        exact = any(i.startswith("arn:") for i in gone)  # a bare name ends many other ARNs
+        for native in gone:
+            match = func.lower(Resource.native_id) == native
+            if not exact:
+                match |= func.lower(Resource.native_id).endswith("/" + native, autoescape=True)
             gone_rows += await session.scalars(
-                select(Resource.id).where(
-                    Resource.account_id == owners[key][0],
-                    (func.lower(Resource.native_id) == native)
-                    | func.lower(Resource.native_id).endswith("/" + native, autoescape=True),
-                )
+                select(Resource.id).where(Resource.account_id == owners[key][0], match)
             )
     if gone_rows:
         for table in (Resource, Detail, Properties):

@@ -402,3 +402,11 @@ async def test_move_to_a_new_state_and_undo_accept(infra):
     back = await post(infra, f"/split/states/{extra['id']}/undo")
     assert not any(s["accepted"] for s in back["states"])
     assert (await get(infra, "/api/infra/environments"))["environments"] == []
+
+
+async def test_a_rename_never_rewrites_a_tag(infra):
+    await scanned(infra)
+    shop = (await proposed(infra))["shop-prod"]
+    await patch(infra, shop["id"], "shop")
+    await patch(infra, shop["id"], "web")  # "shop" is also the tag's value
+    assert "Tag service=shop, env=prod" in [m["why"] for m in await members(infra, shop["id"])]

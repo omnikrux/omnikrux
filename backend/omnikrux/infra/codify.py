@@ -253,7 +253,7 @@ class Codify:
         if one is None:
             one = {"state_id": state.id, "name": state.name, "kind": state.kind}
             entries.append(one)
-        if one.get("step") != "writing":  # one being written now says so until it ends
+        if one.get("step") in (None, *ENDED):  # one in a step now says so until it ends
             one.update(environment_id=state.environment_id, step="waiting", changes_left=None,
                        message=None)  # fmt: skip
         return run_id
