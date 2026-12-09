@@ -92,8 +92,12 @@ describe("environments", () => {
       : [200, { environment: env, plan: current }];
     open("#/infra/build");
     fireEvent.click(await screen.findByRole("button", { name: "Adopt shop prod" }));
-    expect((await screen.findByRole("checkbox", { name: /fn-1/ }) as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByRole("checkbox", { name: /web-1/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(await screen.findByText("1 of 3 will be adopted.")).toBeTruthy();
+    expect(screen.getByText(/1 cannot be edited by Build yet/)).toBeTruthy();
+    // Only what is a choice has a box.
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.getByRole("checkbox", { name: /tf-1/ })).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Left out" })).getByText("fn-1")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Adopt 1 resource" }));
     await waitFor(() => expect(location.hash).toBe("#/infra/build/e1"));
     expect(sent("POST", "/api/infra/environments/adopt")[1].body).toEqual({ service: "shop", environment: "prod", include: ["r1"] });
@@ -198,7 +202,10 @@ describe("history and drift check", () => {
     expect(outcome(row())).toEqual(["Drifted: 1 to change", "warn"]);
     expect(outcome(row({ changed: 0 }))).toEqual(["No drift", "ok"]);
     expect(outcome(row({ result: "failed" }))).toEqual(["Could not check", "bad"]);
-    expect(outcome(row({ kind: "apply", added: 2 }))).toEqual(["Applied: 2 to add, 1 to change", "ok"]);
+    expect(outcome(row({ kind: "apply", added: 2 }))).toEqual(["Applied: 2 added, 1 changed", "ok"]);
+    expect(outcome(row({ kind: "apply", changed: 0, removed: 1 }))).toEqual(["Applied: 1 destroyed", "ok"]);
+    expect(outcome(row({ kind: "apply", changed: 0, imported: 3 }))).toEqual(["Applied: 3 imported", "ok"]);
+    expect(countsText({ added: 0, changed: 0, removed: 2, imported: 1 })).toBe("1 to import, 2 to destroy");
     expect(outcome(row({ kind: "plan", result: "cancelled" }))).toEqual(["Cancelled", "info"]);
     expect(countsText({ added: 0, changed: 0, removed: 0 })).toBe("Nothing to change");
   });
@@ -209,14 +216,14 @@ describe("history and drift check", () => {
   it("shows a found drift and opens the check with its hidden output", async () => {
     env = environment({ status: "drift", drift: { status: "drifted", checked_at: iso(5), found_at: iso(5), history_id: "h1", message: null, failures: 0, counts: { added: 0, changed: 1, removed: 0 } } });
     routes["GET /api/infra/environments/e1/history"] = () => [200, { items: [row(), row({ id: "h0", kind: "apply", actor: "local", changed: 0, added: 2 })] }];
-    routes["GET /api/infra/history/h1"] = () => [200, { ...row(), changes: [{ key: "logs", action: "update", fields: [{ name: "versioning" }], note: null }], output: ["~ versioning = ***"] }];
+    routes["GET /api/infra/history/h1"] = () => [200, { ...row(), changes: [{ key: "logs", action: "update", fields: [{ name: "versioning", before: "Enabled", after: "Suspended" }], note: null }], output: ["~ versioning = ***"] }];
     open("#/infra/build/e1");
     expect(await screen.findByText(/The automatic check found the cloud no longer matches the code/)).toBeTruthy();
     const history = screen.getByRole("region", { name: "History" });
     expect(within(history).getAllByRole("button").map(b => b.textContent)).toEqual([expect.stringContaining("Drift check"), expect.stringContaining("You")]);
     fireEvent.click(screen.getByRole("button", { name: "Open the check" }));
     expect(await within(history).findByText("~ versioning = ***")).toBeTruthy();
-    expect(within(history).getByText("versioning")).toBeTruthy();
+    expect(within(history).getByText("versioning: Enabled to Suspended")).toBeTruthy();
     expect(within(history).getAllByRole("button")[0].getAttribute("aria-expanded")).toBe("true");
   });
   it("says it was your check when you ran it", async () => {
@@ -233,7 +240,8 @@ describe("history and drift check", () => {
     env = environment({ protected: false, removable: true });
     open("#/infra/build/e1");
     fireEvent.click(await screen.findByRole("button", { name: "Remove environment" }));
-    expect(screen.getByRole("button", { name: /Its history goes with it/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Press again to remove" })).toBeTruthy();
+    expect(screen.getByText("Its history goes with it.")).toBeTruthy();
   });
 });
 
@@ -420,7 +428,8 @@ describe("an environment written from the cloud", () => {
     env = written();
     open("#/infra/build/e1");
     fireEvent.click(await screen.findByRole("button", { name: "Remove environment" }));
-    expect(screen.getByRole("button", { name: /Every resource stays in the cloud\. Press again/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Press again to remove" })).toBeTruthy();
+    expect(screen.getByText(/Every resource stays in the cloud\./)).toBeTruthy();
   });
 
   it("says it is out of date when resources are gone, on the card and on the plan", async () => {
@@ -472,7 +481,7 @@ describe("what the screens say", () => {
     routes["POST /api/infra/plans/p1/apply"] = () => { current = { ...current, status: "applied" }; return [200, current]; };
     open("#/infra/build/e1");
     expect(await screen.findByRole("group", { name: /orders-db.*to be destroyed/ })).toBeTruthy();
-    expect(screen.getByText("More values")).toBeTruthy();
+    expect(screen.getByText("size: db.t3.micro to nothing").closest("details")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Apply 1 change" }));
     const applied = await screen.findByText("Applied.");
     await waitFor(() => expect(document.activeElement).toBe(applied.closest("p")));
@@ -487,5 +496,213 @@ describe("what the screens say", () => {
     expect(await screen.findByRole("option", { name: "eu-west-1" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "global" })).toBeNull();
     expect(screen.getByText("Lowercase letters, numbers and hyphens.")).toBeTruthy();
+  });
+});
+
+describe("the review fixes of the build screens", () => {
+  const row = (over: Partial<HistoryRow> = {}): HistoryRow => ({
+    id: "h1", kind: "drift", actor: "local", started_at: iso(6), finished_at: iso(5), result: "done", added: 0, changed: 1, removed: 0, message: null, ...over,
+  });
+  const check = (over: Partial<NonNullable<Environment["drift"]>> = {}) => ({ status: "in_sync" as const, actor: "local", checked_at: iso(2), history_id: "h1", message: null, failures: 0, ...over });
+
+  it("folds tag copies under More values, whatever resource they belong to", async () => {
+    env = environment({ plan_id: "p1", status: "plan_waiting" });
+    current = plan({ changes: [{ key: "orders-db", action: "update", note: null, fields: [{ name: "aws_db_instance.orders.tags_all.Name", before: "a", after: "b" }, { name: "size", before: "s", after: "m" }] }] });
+    open("#/infra/build/e1");
+    expect((await screen.findByText("aws_db_instance.orders.tags_all.Name: a to b")).closest("details")).toBeTruthy();
+    expect(screen.getByText("size: s to m").closest("details")).toBeNull();
+  });
+  it("shows what an update takes away without opening anything", async () => {
+    env = environment({ plan_id: "p1", status: "plan_waiting" });
+    current = plan({ changes: [{ key: "orders-db", action: "update", note: null, fields: [{ name: "ingress.cidr", before: "10.9.0.0/16", after: null }] }] });
+    open("#/infra/build/e1");
+    expect((await screen.findByText("ingress.cidr: 10.9.0.0/16 to nothing")).closest("details")).toBeNull();
+  });
+  it("names the type of a block that is already gone from the definitions", async () => {
+    env = environment({ plan_id: "p1", status: "plan_waiting" });
+    current = plan({ changes: [{ key: "old-logs", action: "delete", type: "aws_s3_bucket", fields: [], note: null }] });
+    open("#/infra/build/e1");
+    expect((await screen.findByText("old-logs", { selector: "b" })).parentElement!.textContent).toContain("Bucket");
+  });
+  it("shows values in a history line, with short names and the noise folded", async () => {
+    routes["GET /api/infra/environments/e1/history"] = () => [200, { items: [row()] }];
+    routes["GET /api/infra/history/h1"] = () => [200, { ...row(), output: [], changes: [{ key: "logs", action: "update", note: null, fields: [{ name: "aws_s3_bucket.logs.tags.Name", before: "a", after: "b" }, { name: "tags_all.Name", before: "a", after: "b" }] }] }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: /Drift check/ }));
+    expect((await screen.findByText("tags.Name: a to b")).closest("details")).toBeNull();
+    expect(screen.getByText("tags_all.Name: a to b").closest("details")).toBeTruthy();
+  });
+  it("says a plan is being made and lets it be cancelled", async () => {
+    env = environment({ status: "planning", plan_id: "p1" });
+    current = plan({ status: "planning", changes: [] });
+    routes["POST /api/infra/plans/p1/cancel"] = () => { current = { ...current, status: "cancelled" }; return [200, current]; };
+    open("#/infra/build/e1");
+    expect(await screen.findByText("Planning")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel the plan" }));
+    await waitFor(() => expect(sent("POST", "/api/infra/plans/p1/cancel")).toHaveLength(1));
+    expect(await screen.findByText("No output: it ended before OpenTofu ran.")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("P"));
+  });
+  it("labels a delete that is waiting, on the card and the page", async () => {
+    env = environment({ status: "waiting_delete", plan_id: "p1" });
+    current = plan({ status: "waiting", apply_at: iso(-10) });
+    open("#/infra/build");
+    expect(await screen.findByRole("link", { name: /Delete pending, open to cancel/ })).toBeTruthy();
+    cleanup();
+    open("#/infra/build/e1");
+    expect(await screen.findByRole("group", { name: "Waiting to delete" })).toBeTruthy();
+  });
+  it("shows only the tag that differs", async () => {
+    env = environment({ status: "drift" });
+    routes["GET /api/infra/environments/e1/drift"] = () => [200, { checked_at: iso(), items: [{ key: "orders-net", field: "extras.tags", definition: { Name: "auth", team: "a" }, live: { Name: "auth-renamed", team: "a" } }] }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));
+    const group = screen.getByRole("group", { name: "Drift of orders-net" });
+    expect(within(group).getAllByRole("row")).toHaveLength(2);
+    expect(within(group).getAllByRole("cell").map(c => c.textContent)).toEqual(["tags Name", "auth", "auth-renamed"]);
+  });
+  it("shows only the firewall rule that differs, in words", async () => {
+    env = environment({ status: "drift" });
+    const ssh = { direction: "in", protocol: "tcp", ports: "22", peer: "0.0.0.0/0", action: "allow" };
+    routes["GET /api/infra/environments/e1/drift"] = () => [200, { checked_at: iso(), items: [{ key: "orders-fw", field: "rules", definition: [ssh], live: [ssh, { ...ssh, ports: "443" }] }] }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));
+    const group = screen.getByRole("group", { name: "Drift of orders-fw" });
+    expect(within(group).getAllByRole("cell").map(c => c.textContent)).toEqual(["rules", "nothing", "in tcp 443 0.0.0.0/0 allow"]);
+  });
+  it("marks a block that is missing in the cloud and offers only to put it back", async () => {
+    env = environment({ status: "drift" });
+    routes["GET /api/infra/environments/e1/drift"] = () => [200, { checked_at: iso(), items: [{ key: "orders-net", field: "core.cidr", definition: "10.0.0.0/16", live: null, missing: true }] }];
+    open("#/infra/build/e1");
+    expect(await screen.findByRole("button", { name: /orders-net.*Missing in the cloud/ })).toBeTruthy();
+    expect(screen.getByText("Drifted")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Drift 1" }));
+    expect(screen.getByRole("button", { name: "Put it back" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Keep live change" })).toBeNull();
+  });
+  it("drops the drift banner once the live change is kept", async () => {
+    env = environment({ status: "drift", drift: check({ status: "drifted", found_at: iso(2), counts: { added: 0, changed: 1, removed: 0 } }) });
+    let items = [{ key: "orders-net", field: "core.cidr", definition: "10.0.0.0/16", live: "10.1.0.0/16" }];
+    routes["GET /api/infra/environments/e1/drift"] = () => [200, { checked_at: iso(), items }];
+    routes["POST /api/infra/environments/e1/drift/orders-net"] = () => { items = []; env = environment({ drift: null }); return [200, { environment: env }]; };
+    routes["POST /api/infra/environments/e1/drift"] = routes["POST /api/infra/environments/e1/drift/orders-net"];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));
+    expect(screen.getByText(/found the cloud no longer matches/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep live change" }));
+    await waitFor(() => expect(screen.queryByText(/found the cloud no longer matches/)).toBeNull());
+    expect(screen.getByText("In sync")).toBeTruthy();
+  });
+  it("says whose check matched, and not at all when a newer scan disagrees", async () => {
+    env = environment({ drift: check() });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/Your check .*: the cloud matches the code/)).toBeTruthy();
+    cleanup();
+    routes["GET /api/infra/environments/e1/drift"] = () => [200, { checked_at: iso(), items: [{ key: "orders-net", field: "core.cidr", definition: "a", live: "b" }] }];
+    open("#/infra/build/e1");
+    expect(await screen.findByRole("button", { name: "Drift 1" })).toBeTruthy();
+    expect(screen.queryByText(/the cloud matches the code/)).toBeNull();
+  });
+  it("does not call it in sync when the cloud could not be read", async () => {
+    env = environment({ drift: check({ status: "failed", message: "No answer." }) });
+    open("#/infra/build");
+    expect(await screen.findByRole("link", { name: /prod.*Applied .*Could not check/s })).toBeTruthy();
+    expect(screen.queryByText(/In sync/)).toBeNull();
+    cleanup();
+    open("#/infra/build/e1");
+    expect(await screen.findByText("Applied")).toBeTruthy();
+    expect(screen.queryByText("In sync")).toBeNull();
+  });
+  it("offers to stop managing an adopted environment and disarms on Escape", async () => {
+    env = environment({ protected: false, stop_managing: true });
+    routes["DELETE /api/infra/environments/e1"] = () => [200, {}];
+    open("#/infra/build/e1");
+    const button = await screen.findByRole("button", { name: "Stop managing" });
+    fireEvent.click(button);
+    expect(screen.getByText(/Every cloud resource stays untouched\./)).toBeTruthy();
+    fireEvent.keyDown(button, { key: "Escape" });
+    expect(screen.queryByText(/stays untouched/)).toBeNull();
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Press again to stop managing" }));
+    await waitFor(() => expect(sent("DELETE", "/api/infra/environments/e1")).toHaveLength(1));
+  });
+  it("gives examples and a value list for the free text boxes", async () => {
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: /^orders-db,/ }));
+    const size = screen.getByRole("combobox", { name: "Size" }) as HTMLInputElement;
+    expect(size.placeholder).toBe("db.t3.micro");
+    expect(document.getElementById(size.getAttribute("list")!)!.querySelectorAll("option").length).toBeGreaterThan(1);
+    expect(screen.getByText("The instance class.")).toBeTruthy();
+  });
+  it("sends you to add a login instead of offering a new environment", async () => {
+    routes["GET /api/infra/overview"] = () => [200, { ...overview, accounts: [] }];
+    open("#/infra/build");
+    expect((await screen.findByRole("link", { name: "Add a cloud account in Settings" })).getAttribute("href")).toBe("#/settings/kubernetes");
+    expect(screen.queryByRole("button", { name: "New environment" })).toBeNull();
+    expect(screen.getByRole("link", { name: /prod/ })).toBeTruthy();
+  });
+  it("copies the code file on show", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Copy this file" }));
+    expect(writeText).toHaveBeenCalledWith('resource "x" {}\n# 2');
+  });
+  it("keeps the focus in the diagram after Delete", async () => {
+    open("#/infra/build/e1");
+    const block = await screen.findByRole("button", { name: /^orders-db,/ });
+    block.focus();
+    fireEvent.keyDown(block, { key: "Delete" });
+    await waitFor(() => expect(screen.getByRole("region", { name: "Diagram" }).contains(document.activeElement)).toBe(true));
+  });
+  it("moves the focus to the plan and back to the button that opened it", async () => {
+    env = environment({ plan_id: "p1" });
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Last plan" }));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Plan for orders / prod"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Back to/ }));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Last plan"));
+  });
+  it("keeps Tab inside a side panel and closes it with Escape from anywhere", async () => {
+    open("#/infra/build");
+    fireEvent.click(await screen.findByRole("button", { name: "New environment" }));
+    const panel = screen.getByRole("dialog", { name: "New environment" });
+    screen.getByRole("button", { name: "Create environment" }).focus();
+    fireEvent.keyDown(document.activeElement!, { key: "Tab" });
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.textContent).toBe("Close");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("scrolls the opened check to the top once it is there", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    env = environment({ status: "drift", drift: check({ status: "drifted", found_at: iso(2), counts: { added: 0, changed: 1, removed: 0 } }) });
+    routes["GET /api/infra/environments/e1/history"] = () => [200, { items: [row()] }];
+    routes["GET /api/infra/history/h1"] = () => [200, { ...row(), changes: [], output: [] }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the check" }));
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "start" }));
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+  it("names the blocks and fields that need attention, and selects one", async () => {
+    env = environment({ problems: [{ key: "orders-net", field: "core.cidr", message: "This is needed." }, { key: "orders-db", field: "core.size", message: "This is needed." }] });
+    routes["PUT /api/infra/environments/e1/definitions"] = () => [200, { code: {}, problems: env.problems }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "orders-db: Size" }));
+    expect((screen.getByRole("combobox", { name: "Size" }) as HTMLInputElement).value).toBe("db.t3.micro");
+  });
+  it("draws line labels over the blocks", async () => {
+    env = environment({ definitions: [def("net", "network"), def("web", "vm", {}, [{ to: "net", kind: "network" }]), def("data", "disk", {}, [{ to: "web", kind: "attach" }])] });
+    open("#/infra/build/e1");
+    const svg = await screen.findByRole("group", { name: "Diagram of the environment" });
+    const all = [...svg.querySelectorAll("*")];
+    const lastBlock = Math.max(...[...svg.querySelectorAll("[data-key]")].map(n => all.indexOf(n)));
+    expect(all.indexOf(svg.querySelector("text[text-anchor]")!)).toBeGreaterThan(lastBlock);
+  });
+  it("says singular types in the written table", async () => {
+    env = environment({ from_cloud: true, definitions: [], resources: [{ id: "r1", name: "logs", type: "S3 buckets", address: "aws_s3_bucket.logs", status: "in_code" } as never] });
+    open("#/infra/build/e1");
+    expect(await screen.findByRole("cell", { name: "S3 bucket" })).toBeTruthy();
   });
 });

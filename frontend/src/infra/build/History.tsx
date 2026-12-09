@@ -1,8 +1,10 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 import { countsText, getHistoryItem, useHistory, type HistoryRow } from "./api";
+import { Fields } from "./Fields";
 
 const KIND: Record<HistoryRow["kind"], string> = { plan: "Plan", apply: "Apply", drift: "Drift check" };
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -12,15 +14,20 @@ export const historyItemId = (id: string) => `history-${id}`;
 export function outcome(r: HistoryRow): [string, "ok" | "warn" | "bad" | "info"] {
   if (r.result === "failed") return [r.kind === "drift" ? "Could not check" : "Failed", "bad"];
   if (r.result === "cancelled") return ["Cancelled", "info"];
-  const counts = countsText(r);
-  if (r.kind === "drift") return r.added + r.changed + r.removed ? [`Drifted: ${counts.toLowerCase()}`, "warn"] : ["No drift", "ok"];
-  if (r.kind === "apply") return [`Applied: ${counts.toLowerCase()}`, "ok"];
-  return [counts, "info"];
+  if (r.kind === "drift") return r.added + r.changed + r.removed ? [`Drifted: ${countsText(r).toLowerCase()}`, "warn"] : ["No drift", "ok"];
+  if (r.kind === "apply") return [`Applied: ${countsText(r, true).toLowerCase()}`, "ok"];
+  return [countsText(r), "info"];
 }
 
-function Opened({ row }: { row: HistoryRow }) {
+function Opened({ row, jump, onJumped }: { row: HistoryRow; jump: boolean; onJumped(): void }) {
   const id = row.id;
   const q = useQuery({ queryKey: ["infra", "history", id], queryFn: () => getHistoryItem(id), staleTime: Infinity });
+  // Opened from the banner: only once the table is there can the line be scrolled to the top.
+  useEffect(() => {
+    if (!jump || q.isPending) return;
+    document.getElementById(historyItemId(id))?.scrollIntoView?.({ block: "start" });
+    onJumped();
+  }, [jump, q.isPending]); // eslint-disable-line react-hooks/exhaustive-deps
   if (q.isPending) return <p className={shared.hint} role="status">Loading the output…</p>;
   if (q.isError) return <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => void q.refetch()}>Try again</button></p>;
   const item = q.data;
@@ -31,7 +38,7 @@ function Opened({ row }: { row: HistoryRow }) {
       {item.changes.length > 0 && (
         <table className={shared.table}>
           <thead><tr><th scope="col">Resource</th><th scope="col">Change</th><th scope="col">Fields</th></tr></thead>
-          <tbody>{item.changes.map(c => <tr key={c.key}><td>{c.key}</td><td>{c.action}</td><td>{c.fields.map(f => f.name).join(", ") || c.note || ""}</td></tr>)}</tbody>
+          <tbody>{item.changes.map(c => <tr key={c.key}><td>{c.key}</td><td>{c.action}</td><td>{c.fields.length ? <Fields fields={c.fields} short destroyed={c.action === "delete"} /> : c.note ?? ""}</td></tr>)}</tbody>
         </table>
       )}
       {item.output.length > 0
@@ -42,7 +49,7 @@ function Opened({ row }: { row: HistoryRow }) {
 }
 
 /** Every plan, apply and drift check of the environment, newest first; one line opens at a time. */
-export default function History({ envId, open, onOpen }: { envId: string; open: string | null; onOpen(id: string | null): void }) {
+export default function History({ envId, open, onOpen, jump, onJumped }: { envId: string; open: string | null; onOpen(id: string | null): void; jump: string | null; onJumped(): void }) {
   const q = useHistory(envId);
   const rows = q.data?.items ?? [];
   return (
@@ -64,7 +71,7 @@ export default function History({ envId, open, onOpen }: { envId: string; open: 
                     <span className={styles.historyWho}>{r.actor === "local" ? "You" : r.actor}</span>
                     <time dateTime={r.finished_at}>{when(r.finished_at)}</time>
                   </button>
-                  {isOpen && <div id={`${historyItemId(r.id)}-body`} className={styles.historyBody}><Opened row={r} /></div>}
+                  {isOpen && <div id={`${historyItemId(r.id)}-body`} className={styles.historyBody}><Opened row={r} jump={jump === r.id} onJumped={onJumped} /></div>}
                 </li>
               );
             })}

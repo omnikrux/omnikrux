@@ -11,12 +11,13 @@ import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
 const STATUS: Record<EnvStatus, [string, string]> = {
-  in_sync: ["In sync", "ok"], drift: ["Drift", "warn"], plan_waiting: ["Plan waiting", "info"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"], changed: ["Edited since apply", "info"], in_code: ["In code", "ok"],
+  in_sync: ["In sync", "ok"], drift: ["Drifted", "warn"], plan_waiting: ["Plan waiting", "info"], planning: ["Planning", "info"], waiting_delete: ["Delete pending", "warn"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"], changed: ["Edited since apply", "info"], in_code: ["In code", "ok"],
 };
 const snapshotCount = (e: Environment) => e.snapshots.filter(s => s.status !== "removed").length;
 
-export function StatusBadge({ status }: { status: EnvStatus }) {
-  const [text, tone] = STATUS[status] ?? [status, "info"];
+export function StatusBadge({ status, unchecked }: { status: EnvStatus; unchecked?: boolean }) {
+  // Nothing is "in sync" when the last check could not read the cloud.
+  const [text, tone] = unchecked && status === "in_sync" ? ["Applied", "info"] : STATUS[status] ?? [status, "info"];
   return <span className={shared.badge} data-tone={tone}>{text}</span>;
 }
 /** The card's one line: what happened last and when. */
@@ -27,10 +28,11 @@ function statusLine(e: Environment, now: Date): [string, string] {
   const since = when ? `applied ${when}` : "never applied";
   const lines: Record<EnvStatus, string> = {
     in_sync: `In sync, ${since}`, changed: `Edited since the apply ${when}`, drift: `Drifted since the apply ${when}`,
-    plan_waiting: `Plan waiting, ${since}`, applying: "Applying now", failed: `Last run failed, ${since}`, new: "Never applied",
+    plan_waiting: `Plan waiting, ${since}`, planning: `Planning now, ${since}`, waiting_delete: "Delete pending, open to cancel", applying: "Applying now", failed: `Last run failed, ${since}`, new: "Never applied",
     in_code: `In code, ${plural(e.resource_count ?? 0, "resource")}${e.needs_you ? `, ${e.needs_you} ${e.needs_you === 1 ? "needs" : "need"} you` : ""}`,
   };
   if (e.status === "drift" && e.drift?.status === "drifted" && e.drift.found_at) lines.drift = `Drifted, found ${ago(e.drift.found_at, now)}`;
+  if (e.status === "in_sync" && e.drift?.status === "failed") return [`Applied ${when}`, "info"];
   return [lines[e.status] ?? e.status, STATUS[e.status]?.[1] ?? "info"];
 }
 const protectedMark = <span role="img" aria-label="Protected"><Lock /></span>;
@@ -38,13 +40,24 @@ const open = (id: string) => { location.hash = `#/infra/build/${encodeURICompone
 
 function Panel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     ref.current?.focus();
-    return () => back?.focus?.();
+    const keys = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.stopPropagation(); close.current(); return; }
+      if (e.key !== "Tab" || !ref.current) return;
+      const stops = [...ref.current.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea")].filter(el => !el.matches(":disabled"));
+      const at = stops.indexOf(document.activeElement as HTMLElement);
+      const next = e.shiftKey ? (at <= 0 ? stops.length - 1 : null) : at === -1 || at === stops.length - 1 ? 0 : null;
+      if (next !== null) { e.preventDefault(); stops[next]?.focus(); }
+    };
+    document.addEventListener("keydown", keys);
+    return () => { document.removeEventListener("keydown", keys); back?.focus?.(); };
   }, []);
   return (
-    <aside ref={ref} className={shared.panel} role="dialog" aria-label={title} tabIndex={-1} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+    <aside ref={ref} className={shared.panel} role="dialog" aria-label={title} tabIndex={-1}>
       <div className={shared.panelHead}><h2>{title}</h2><button type="button" className={`${shared.btn} ${shared.btnGhost}`} onClick={onClose}>Close</button></div>
       <div className={shared.panelBody}>{children}</div>
     </aside>
@@ -95,6 +108,9 @@ function Adopt({ service, environment, onClose }: { service: string; environment
     adoptPreview(service, environment).then(r => { setRows(r.resources); setChosen(r.resources.filter(x => x.include).map(x => x.id)); }, err => setError(failure(err)));
   }, [service, environment]);
   const oracle = rows?.some(r => r.provider === "oci" && chosen.includes(r.id)) ?? false;
+  const optional = rows?.filter(r => r.pickable && !r.include) ?? [];
+  const leftOut = rows?.filter(r => !r.pickable && !r.include) ?? [];
+  const what = (r: AdoptRow) => <><Mark provider={r.provider} /><span><b>{r.name}</b><small>{r.type}</small>{r.reason && <small className={styles.warn}>{r.reason}</small>}</span></>;
   // The server always takes what it can manage; only what another tool seems to own is a choice.
   const go = () => {
     setBusy(true);
@@ -103,24 +119,34 @@ function Adopt({ service, environment, onClose }: { service: string; environment
   };
   return (
     <Panel title={environment ? `Adopt ${service} / ${environment}` : `Adopt ${service}`} onClose={onClose}>
-      <p>OmniKrux writes definitions for the ticked resources and plans their import. Nothing in the cloud changes. If the plan finds no difference, the adoption finishes by itself; otherwise you review it first.</p>
+      <p>OmniKrux writes definitions for what is adopted and plans its import. Nothing in the cloud changes. If the plan finds no difference, the adoption finishes by itself; otherwise you review it first.</p>
       {!rows && !error && <p className={shared.hint} role="status"><span className={shared.spin} aria-hidden="true" /> Looking at the resources…</p>}
-      {rows && (
-        <ul className={shared.plain}>
-          {rows.map(r => (
-            <li key={r.id}>
-              <label className={styles.adoptRow}>
-                <input type="checkbox" disabled={!r.pickable || r.include || busy} checked={chosen.includes(r.id)} onChange={e => setChosen(c => (e.target.checked ? [...c, r.id] : c.filter(x => x !== r.id)))} />
-                <Mark provider={r.provider} />
-                <span><b>{r.name}</b><small>{r.type}</small>{r.reason && <small className={styles.warn}>{r.reason}</small>}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
+      {rows && <p><b>{chosen.length} of {rows.length} will be adopted.</b>{leftOut.length > 0 && ` ${leftOut.length} cannot be edited by Build yet.`}</p>}
+      {rows && <ul className={shared.plain}>{rows.filter(r => r.include).map(r => <li key={r.id} className={styles.adoptRow}>{what(r)}</li>)}</ul>}
+      {optional.length > 0 && (
+        <>
+          <h3 className={styles.adoptHead}>Your choice</h3>
+          <ul className={shared.plain}>
+            {optional.map(r => (
+              <li key={r.id}>
+                <label className={styles.adoptRow}>
+                  <input type="checkbox" disabled={busy} checked={chosen.includes(r.id)} onChange={e => setChosen(c => (e.target.checked ? [...c, r.id] : c.filter(x => x !== r.id)))} />
+                  {what(r)}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {leftOut.length > 0 && (
+        <>
+          <h3 className={styles.adoptHead}>Left out</h3>
+          <ul className={shared.plain} aria-label="Left out">{leftOut.map(r => <li key={r.id} className={styles.adoptRow}>{what(r)}</li>)}</ul>
+        </>
       )}
       {rows && <p><a href="#/infra/split">Open Split</a></p>}
       {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
-      {oracle && <p className={shared.hint}>{ORACLE_LATER} Adopting needs a plan, so a group with Oracle resources ticked cannot be adopted yet.</p>}
+      {oracle && <p className={shared.hint}>{ORACLE_LATER} Adopting needs a plan, so a group with Oracle resources in it cannot be adopted yet.</p>}
       {rows && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || oracle || chosen.length === 0} onClick={go}>{busy ? "Writing the definitions…" : `Adopt ${chosen.length} ${chosen.length === 1 ? "resource" : "resources"}`}</button>}
     </Panel>
   );
@@ -145,9 +171,10 @@ export default function Environments({ o }: { o: Overview }) {
         <>
           <div className={styles.listHead}>
             <p>Create and change resources through plans. Every change is written as code and applied only after you confirm.</p>
-            <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={o.accounts.length === 0} onClick={() => setCreating(true)}>New environment</button>
+            {o.accounts.length > 0 && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} onClick={() => setCreating(true)}>New environment</button>}
           </div>
-          {services.length === 0 && <p className={shared.hint}>No environments yet. Make a new one, or tag resources with a service and an environment so they can be adopted.</p>}
+          {o.accounts.length === 0 && <p className={shared.alert}><span>A new environment needs a cloud login. <a href="#/settings/kubernetes">Add a cloud account in Settings</a></span></p>}
+          {services.length === 0 && o.accounts.length > 0 && <p className={shared.hint}>No environments yet. Make a new one, or tag resources with a service and an environment so they can be adopted.</p>}
           {services.map(service => (
             <section key={service} className={`${shared.island} ${shared.tile}`} aria-label={service}>
               <h2>{service}</h2>
