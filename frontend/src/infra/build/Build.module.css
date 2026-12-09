@@ -124,3 +124,23 @@ p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
 .planNote { margin: 0; padding: 8px 18px 0; }
 /* Disables every control of the form at once, without drawing a box around it. */
 .locked { display: contents; }
+
+/* L15a: history of plans, applies and drift checks, under the final snapshots. */
+.history { flex: none; max-height: 280px; overflow: auto; padding: 10px 14px; }
+.historyList { list-style: none; margin: 0; padding: 0; }
+.historyList > li { border-top: 1px solid var(--okx-border); }
+.historyLine { display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(0, 120px) 110px; gap: 12px; align-items: baseline; width: 100%; padding: 6px 4px; border: 0; border-radius: 8px; background: none; color: var(--okx-text); font: 12.5px var(--okx-font-ui); text-align: left; cursor: pointer; }
+.historyLine:hover, .historyLine[aria-expanded="true"] { background: var(--okx-hover); }
+.historyLine:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: -2px; }
+.historyLine [data-tone="warn"] { color: var(--okx-warning); font-weight: 600; }
+.historyLine [data-tone="bad"] { color: var(--okx-danger); font-weight: 600; }
+.historyLine time, .historyWho { color: var(--okx-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.historyLine time { text-align: right; }
+.historyBody { padding: 4px 4px 10px; }
+.historyMessage { margin: 4px 0 8px; }
+.historyOutput { max-height: 220px; margin-top: 8px; border: 1px solid var(--okx-border); border-radius: 8px; }
+@container (max-width: 1000px) {
+  .history { max-height: none; }
+  .historyLine { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .historyWho { display: none; }
+}

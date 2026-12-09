@@ -30,6 +30,7 @@ function statusLine(e: Environment, now: Date): [string, string] {
     plan_waiting: `Plan waiting, ${since}`, applying: "Applying now", failed: `Last run failed, ${since}`, new: "Never applied",
     in_code: `In code, ${plural(e.resource_count ?? 0, "resource")}${e.needs_you ? `, ${e.needs_you} ${e.needs_you === 1 ? "needs" : "need"} you` : ""}`,
   };
+  if (e.status === "drift" && e.drift?.status === "drifted" && e.drift.found_at) lines.drift = `Drifted, found ${ago(e.drift.found_at, now)}`;
   return [lines[e.status] ?? e.status, STATUS[e.status]?.[1] ?? "info"];
 }
 const protectedMark = <span role="img" aria-label="Protected"><Lock /></span>;
@@ -156,6 +157,7 @@ export default function Environments({ o }: { o: Overview }) {
                     <b>{e.name}{e.protected && protectedMark}</b>
                     <small data-tone={statusLine(e, now)[1]}>{statusLine(e, now)[0]}</small>
                     {e.account_ids.length > 0 && !o.accounts.some(a => e.account_ids.includes(a.id)) && <small data-tone="warn">login removed</small>}
+                    {e.drift?.status === "failed" && <small data-tone="warn">Could not check {ago(e.drift.checked_at, now)}</small>}
                     {snapshotCount(e) > 0 && <small>{snapshotCount(e)} final {snapshotCount(e) === 1 ? "snapshot" : "snapshots"}</small>}
                   </a>
                 ))}

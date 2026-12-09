@@ -19,7 +19,7 @@ import { AppSettingsEntry } from "../shell/AppEntry";
 import s from "./SettingsView.module.css";
 
 type Section = "pinned-kinds" | "this-browser" | "address" | "mail-accounts" | "channels";
-const TITLES: Record<SettingsTab, string> = { general: "General", accounts: "Accounts", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar" };
+const TITLES: Record<SettingsTab, string> = { general: "General", accounts: "Accounts", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud" };
 /** The tab that holds a section (General unless listed). Mail and calendar accounts have their own tab. */
 export const tabOf = (section?: Section): SettingsTab => section === "pinned-kinds" ? "kubernetes" : section === "mail-accounts" ? "accounts" : "general";
 const LEAVE = "Leave without saving? What you typed in the open form will be lost.";

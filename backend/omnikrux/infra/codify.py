@@ -21,6 +21,7 @@ from omnikrux.infra.codegen import imported as m
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.runs import Busy, new_secret
 from omnikrux.infra.engine.tofu import Run, TofuFailed
+from omnikrux.infra.history import SHORTEST_SECRET, redact
 from omnikrux.infra.models import (
     CodifyRun,
     Environment,
@@ -35,7 +36,6 @@ from omnikrux.infra.split_routes import gone_by_environment
 LIMIT = 2  # states written at once; each runs its own OpenTofu and provider
 PLANS = 6  # plans per state: one to read, three to put back, one without what failed, spare
 ENDED = ("done", "needs_you", "failed", "cancelled")
-SHORTEST_SECRET = 6  # shorter values match too much code to look for
 STOPPED = "Writing the code was cancelled. What was done is kept."
 NOT_STARTED = "Not started."
 UNCHANGED = "Already written, not planned again. Use Check against the cloud in Build."
@@ -81,14 +81,6 @@ def gate(shown: dict) -> str | None:
 def leaked(files: dict[str, str], values: set[str]) -> bool:
     text = "\n".join(files.values())
     return any(len(v) >= SHORTEST_SECRET and v in text for v in values)
-
-
-def redact(text: str, values: set[str]) -> str:
-    """Provider words can quote the value they refused: never one of the secrets seen."""
-    for value in sorted(values, key=len, reverse=True):
-        if len(value) >= SHORTEST_SECRET:
-            text = text.replace(value, "(secret)")
-    return text
 
 
 def _need_you(count: int) -> str:
@@ -679,6 +671,7 @@ class Codify:
         async with self.state.splitter.lock, self.state.sessionmaker() as session:
             environment = await session.get(Environment, environment_id)
             environment.code = files
+            environment.drift = None  # checked against the code before: the next check says
             environment.lock_file = run.lock_file
             if run.state:
                 environment.state = self.state.box.encrypt(run.state)

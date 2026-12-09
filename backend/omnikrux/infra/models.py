@@ -178,6 +178,9 @@ class Environment(Base):
     # file name to text, written from the cloud by Write the code; Build plans it, not definitions
     code: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     last_apply_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # the last automatic drift check: {status, checked_at, found_at, counts, history_id,
+    # message, failures, noticed}; None until checked, and again after an apply
+    drift: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
 
     __table_args__ = (UniqueConstraint("service", "name", name="uq_infra_environments_name"),)
@@ -205,6 +208,7 @@ class Plan(Base):
     # what each delete leaves as a final snapshot, read at plan time (`snapshots.finals`)
     finals: Mapped[list] = mapped_column(JSON, default=list)
     apply_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    actor: Mapped[str | None] = mapped_column(String, nullable=True)  # who planned, then applied
     created_at: Mapped[datetime] = mapped_column(DateTime)
 
     __table_args__ = (Index("ix_infra_plans_environment", "environment_id", "created_at"),)
@@ -332,3 +336,35 @@ class Question(Base):
     answered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     __table_args__ = (Index("ix_infra_questions_resource", "resource_id"),)
+
+
+class Setting(Base):
+    """Cloud's own settings (row 1): how often drift is checked (0 is off) and when it last was."""
+
+    __tablename__ = "infra_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    drift_hours: Mapped[int] = mapped_column(Integer, default=6)
+    drift_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class History(Base):
+    """One plan, apply or drift check of an environment; the last 100 per environment are kept.
+    Its changes are redacted like the plan's, its output has the environment's secrets hidden."""
+
+    __tablename__ = "infra_history"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    environment_id: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)  # plan, apply or drift
+    plan_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    actor: Mapped[str] = mapped_column(String)  # "Automatic" for a drift check
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    finished_at: Mapped[datetime] = mapped_column(DateTime)
+    result: Mapped[str] = mapped_column(String)  # done, failed or cancelled
+    added: Mapped[int] = mapped_column(Integer, default=0)
+    changed: Mapped[int] = mapped_column(Integer, default=0)
+    removed: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    changes: Mapped[list] = mapped_column(JSON, default=list)
+    output: Mapped[list] = mapped_column(JSON, default=list)
+
+    __table_args__ = (Index("ix_infra_history_environment", "environment_id", "finished_at"),)

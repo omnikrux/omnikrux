@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { failure } from "../../api/http";
+import { failure, getJson } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, type Account } from "../api";
-import { chooseDrift, goneText, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
+import { chooseDrift, countsText, goneText, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, useHistory, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
 import BuildCanvas, { DRAG_TYPE } from "./BuildCanvas";
 import Form from "./Form";
 import PlanView from "./PlanView";
 import FinalSnapshots from "./Snapshots";
+import History, { historyItemId } from "./History";
 import { blank, changedLines, connect, nextKey, ORACLE_LATER, remove, rename, show, TYPES, typeOf } from "./model";
 import { StatusBadge } from "./Environments";
 import { plural } from "../discovery/parts";
@@ -87,7 +88,7 @@ function DriftList({ drift, busy, oracle, onChoose }: { drift: Drift[]; busy: bo
   );
 }
 
-function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Environment; first: boolean; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void }) {
+function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }: { env: Environment; first: boolean; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void> }) {
   const client = useQueryClient();
   const [defs, setDefs] = useState(env.definitions);
   const [selected, setSelected] = useState<string | null>(null);
@@ -191,6 +192,8 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
   const oracle = account?.provider === "oci" || defs.some(d => d.provider === "oci");
   const drifted = drift.data?.items ?? [];
   const driftCount = new Set(drifted.map(d => d.key)).size;
+  const check = env.drift;
+  const openCheck = check && <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => void onOpenCheck(check.history_id)}>Open the check</button>;
 
   return (
     <>
@@ -209,7 +212,7 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
         {env.removable && !applying && !planId && (
           <button type="button" className={`${shared.btn} ${shared.btnGhost}`} disabled={acting} onBlur={() => setRemoving(false)}
             onClick={() => (removing ? act(async () => { await removeEnvironment(env.id); location.hash = "#/infra/build"; }) : setRemoving(true))}>
-            {!removing ? "Remove environment" : env.from_cloud ? "Removing forgets the code in OmniKrux. Every resource stays in the cloud. Press again to remove." : "Press again to remove"}
+            {!removing ? "Remove environment" : env.from_cloud ? "Removing forgets the code and its history in OmniKrux. Every resource stays in the cloud. Press again to remove." : "Its history goes with it. Press again to remove."}
           </button>
         )}
         {!planId && oracle && <span className={shared.hint}>{ORACLE_LATER} You can design and read the code here.</span>}
@@ -225,6 +228,13 @@ function Workspace({ env, first, account, siblings, onEnv, onRun }: { env: Envir
       {!planId && from && !env.from_cloud && defs.length === 0 && (
         <p className={shared.alert}><span>{plural(from.count, "resource")} came from Split into this environment. They exist in the cloud already, so do not add them again here. <a href="#/infra/code">Write their code</a></span></p>
       )}
+      {!planId && check?.status === "drifted" && check.counts && check.found_at && (
+        <p className={shared.alert} data-tone="warn"><span><b>Drifted.</b> The automatic check found the cloud no longer matches the code {ago(check.found_at, now)}: {countsText(check.counts).toLowerCase()}. {env.from_cloud ? "Check against the cloud" : "Review plan"} shows how to put it back.</span>{openCheck}</p>
+      )}
+      {!planId && check?.status === "failed" && (
+        <p className={shared.alert} data-tone="warn"><span><b>Could not check</b> against the cloud {ago(check.checked_at, now)}. {check.message}</span>{openCheck}</p>
+      )}
+      {!planId && check?.status === "in_sync" && <p className={shared.hint}>Checked automatically {ago(check.checked_at, now)}: the cloud matches the code.</p>}
       {!planId && drift.data?.checked_at && <p className={shared.hint}>Checked against the last scan, {ago(drift.data.checked_at, now)}.{defs.some(d => d.type === "bucket") ? " Bucket access, versioning and encryption are only checked by Review plan." : ""}</p>}
       {drift.isError && <p className={shared.alert} data-tone="warn"><span>Drift could not be checked. {failure(drift.error)}</span></p>}
 
@@ -261,6 +271,18 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
   const q = useEnvironment(id);
   const client = useQueryClient();
   const [revision, setRevision] = useState(0);
+  const [openHistory, setOpenHistory] = useState<string | null>(null);
+  const newest = useHistory(id).data?.items[0]?.id;
+  const seen = useRef<string | undefined>(undefined);
+  // A check or run that ended while the page is open: take its drift line, leave the definitions being edited alone.
+  useEffect(() => {
+    if (!newest || seen.current === newest) return;
+    const first = seen.current === undefined;
+    seen.current = newest;
+    if (first) return;
+    void getJson<Environment>(`/api/infra/environments/${encodeURIComponent(id)}`)
+      .then(fresh => client.setQueryData<Environment>(["infra", "environment", id], old => old && { ...old, drift: fresh.drift }), () => undefined);
+  }, [newest, id, client]);
   const set = (e: Environment) => client.setQueryData(["infra", "environment", id], e);
   const onEnv = (e: Environment, reload?: boolean) => {
     set(e);
@@ -271,6 +293,15 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
   if (q.isPending) return <p className={shared.hint} role="status">Loading the environment…</p>;
   if (q.isError && !q.data) return <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><a href="#/infra/build">All environments</a></p>;
   const env = q.data;
+  const openCheck = async (historyId: string) => {
+    await client.refetchQueries({ queryKey: ["infra", "environment", id, "history"], exact: true }); // the check may be newer than the list
+    setOpenHistory(historyId);
+    requestAnimationFrame(() => {
+      const item = document.getElementById(historyItemId(historyId));
+      item?.scrollIntoView?.({ block: "nearest" });
+      item?.querySelector("button")?.focus();
+    });
+  };
   const onRun = () => {
     void client.invalidateQueries({ queryKey: ["infra", "environment", id] });
     void client.invalidateQueries({ queryKey: ["infra", "environments"] });
@@ -279,8 +310,9 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
   const snapshots = environments.find(e => e.id === id)?.snapshots ?? env.snapshots ?? [];
   return (
     <>
-      <Workspace key={revision} first={revision === 0} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} />
+      <Workspace key={revision} first={revision === 0} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} onOpenCheck={openCheck} />
       <FinalSnapshots envId={id} rows={snapshots} />
+      <History envId={id} open={openHistory} onOpen={setOpenHistory} />
     </>
   );
 }
