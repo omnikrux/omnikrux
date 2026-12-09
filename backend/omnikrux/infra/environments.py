@@ -15,7 +15,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
-from omnikrux.infra import catalog, rules
+from omnikrux.infra import catalog, history, rules
 from omnikrux.infra.engine.creds import NOT_YET
 from omnikrux.infra.engine.runs import ONE_ACCOUNT, WAIT, Busy
 from omnikrux.infra.engine.tofu import key_of
@@ -24,6 +24,7 @@ from omnikrux.infra.models import (
     Detail,
     Environment,
     Group,
+    History,
     Plan,
     Question,
     Resource,
@@ -251,6 +252,7 @@ async def environment_out(
         "status": status,
         "plan_id": plan_id,  # the newest plan that still matters, so a page can resume it
         "from_cloud": bool(environment.code),
+        "drift": environment.drift,  # the last automatic check, None until one ran
         "resource_count": counts.get("in_code", 0) + counts.get("exceptions", 0),
         "needs_you": counts.get("needs_you", 0),
         "gone": gone,
@@ -320,7 +322,7 @@ async def status_of(
     if latest == "failed":
         return "failed", plan_id
     plan_id = plan_id if unchanged else None
-    if gone:
+    if gone or (environment.drift or {}).get("status") == "drifted":
         return "drift", plan_id
     if environment.last_apply_at is None:
         return ("in_code" if environment.code else "new"), plan_id
@@ -484,6 +486,7 @@ async def make_plan(
             changes=[],
             output=[],
             adopt=adopt,
+            actor=actor_of(request),
             audit_id=record,
             created_at=request.app.state.clock(),
         )
@@ -645,7 +648,7 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
                        "or remove the environment after that.")  # fmt: skip
         record = await begin(request, "infra_environment_remove", "environment",
                              label(environment), {})  # fmt: skip
-        for table in (Plan, Secret):
+        for table in (Plan, Secret, History):
             await session.execute(delete(table).where(table.environment_id == environment.id))
         members = of_state(environment.id, SplitMember.resource_id)
         await session.execute(
@@ -743,6 +746,7 @@ async def apply_plan(plan_id: str, body: Confirm, request: Request, session: Ses
         counts: dict[str, int] = {}
         for change in plan.changes:
             counts[change["action"]] = counts.get(change["action"], 0) + 1
+        plan.actor = actor_of(request)
         plan.audit_id = await begin(request, "infra_apply", "environment", label(environment),
                                     {"plan": plan.id, "changes": counts})  # fmt: skip
         if plan.destructive:
@@ -782,7 +786,15 @@ async def cancel_plan(plan_id: str, request: Request, session: Session) -> dict:
         await session.refresh(plan)
     else:
         open_record, plan.audit_id = plan.audit_id, None
+        waited = plan.status == "waiting"
         plan.status, plan.planfile, plan.apply_at = "cancelled", None, None
+        if waited:  # an apply cancelled in its wait; a ready plan was only a plan
+            await history.record(
+                request.app.state, session, environment_id=environment.id, kind="apply",
+                actor=actor_of(request), started=plan.created_at, result="cancelled",
+                changes=plan.changes, output=[], message="Cancelled before it started.",
+                plan_id=plan.id,
+            )  # fmt: skip
         await session.commit()
         if open_record is not None:
             await request.app.state.audit.finish(

@@ -1,0 +1,235 @@
+"""The automatic drift check: every few hours (a Cloud setting) each environment whose code was
+applied or written gets a plan of that code, only to read. Something to add, change or remove
+means the cloud drifted: one bell notice per drift, none again until it is back in sync. A cloud
+that can't be read is not drift; three failures in a row get a notice. A run in the environment
+always wins: a check never starts while one goes, and starting one stops the check."""
+
+import asyncio
+import logging
+from contextlib import suppress
+from datetime import timedelta
+from typing import Literal
+from urllib.parse import quote
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+
+from omnikrux.infra import history
+from omnikrux.infra.engine.tofu import TofuFailed
+from omnikrux.infra.environments import environment_or_404, label
+from omnikrux.infra.models import Environment, History, Plan, Setting, utc
+from omnikrux.infra.routes import Session, fail, iso
+
+TICK_SECONDS = 60.0
+DEFAULT_HOURS = 6
+WARN_AFTER = 3
+FAILED = "The check could not run. Its output says why."
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+
+class DriftSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hours: Literal[0, 1, 6, 12, 24]  # 0 is Off
+
+
+async def setting_of(session) -> Setting:
+    row = await session.get(Setting, 1)
+    if row is None:
+        row = Setting(id=1, drift_hours=DEFAULT_HOURS)
+        session.add(row)
+        await session.flush()
+    return row
+
+
+async def loop(state) -> None:
+    while True:
+        try:
+            await tick(state)
+        except Exception:
+            log.exception("The drift check failed; trying again later")
+        with suppress(TimeoutError):
+            await asyncio.wait_for(state.drift_wake.wait(), TICK_SECONDS)
+        state.drift_wake.clear()
+
+
+async def tick(state) -> None:
+    """A round when one is due, or asked for with Check now."""
+    asked, state.drift_asked = state.drift_asked, False
+    now = state.clock()
+    async with state.sessionmaker() as session:
+        setting = await setting_of(session)
+        hours, last = setting.drift_hours, setting.drift_checked_at
+        if not asked and (not hours or (last and now < utc(last) + timedelta(hours=hours))):
+            await session.commit()
+            return
+        setting.drift_checked_at = now
+        await session.commit()
+        ids = [
+            e.id for e in await session.scalars(select(Environment)) if e.code or e.last_apply_at
+        ]
+    # shortcut: one check at a time across all accounts (so one per account), make it one per
+    # account in parallel once a round takes too long
+    for environment_id in ids:
+        await check_soon(state, environment_id)
+
+
+async def check_soon(state, environment_id: str) -> None:
+    """Checks unless a run goes there; claiming the environment for a run cancels the check."""
+    runs = state.runs
+    if environment_id in runs.busy or environment_id in runs.checks:
+        return
+    task = asyncio.create_task(check(state, environment_id))
+    runs.checks[environment_id] = task  # before any await, so claim always sees it
+    try:
+        await asyncio.wait({task})
+    finally:
+        if runs.checks.get(environment_id) is task:
+            del runs.checks[environment_id]
+        task.cancel()
+    if not task.cancelled() and task.exception() is not None:
+        log.error("The drift check of %s failed", environment_id, exc_info=task.exception())
+
+
+async def check(state, environment_id: str) -> None:
+    started, lines = state.clock(), []
+    async with state.sessionmaker() as session:
+        environment = await session.get(Environment, environment_id)
+        if environment is None:
+            return
+        code = environment.code or await session.scalar(
+            select(Plan.code)
+            .where(Plan.environment_id == environment_id, Plan.status == "applied")
+            .order_by(Plan.created_at.desc())
+            .limit(1)
+        )
+        if not code:
+            return
+        try:
+            listed, result, message = await state.runs.check(session, environment, code, lines), "done", None  # fmt: skip
+        except TofuFailed as exc:
+            listed, result, message = [], "failed", exc.message
+        except Exception:
+            log.exception("Checking %s for drift failed", environment_id)
+            listed, result, message = [], "failed", FAILED
+        row = await history.record(
+            state, session, environment_id=environment_id, kind="drift", actor=history.AUTOMATIC,
+            started=started, result=result, changes=listed, output=lines, message=message,
+        )  # fmt: skip
+        drift, notice = advance(environment.drift, row, iso(state.clock()))
+        environment.drift = drift
+        await session.commit()
+        if notice is None:
+            return
+        name = label(environment)
+        if notice == "noticed":
+            title = f"{name} drifted from its code: {said(drift['counts'])}."
+        else:
+            title = f"{name} could not be checked for drift {WARN_AFTER} times in a row."
+        link = f"/#/infra/build/{quote(environment_id, safe='')}"
+        if await state.hub_cloud.notify(title, link):
+            environment.drift = drift | {notice: True}
+            await session.commit()
+
+
+def advance(old: dict | None, row: History, now: str) -> tuple[dict, str | None]:
+    """The environment's drift after this check, and the notice it needs ("noticed" for a new
+    drift, "warned" for failures in a row), if any."""
+    old = old or {}
+    if row.result != "done":
+        failures = old.get("failures", 0) + 1
+        new = old | {"status": "failed", "checked_at": now, "message": row.message,
+                     "failures": failures, "history_id": row.id}  # fmt: skip
+        return new, "warned" if failures >= WARN_AFTER and not old.get("warned") else None
+    base = {"checked_at": now, "history_id": row.id, "message": None, "failures": 0,
+            "warned": False}  # fmt: skip
+    if not row.changes:
+        return {"status": "in_sync", **base}, None  # the drift is over: the next one is new
+    counts = {"added": row.added, "changed": row.changed, "removed": row.removed}
+    noticed = old.get("noticed", False)
+    new = {"status": "drifted", **base, "found_at": old.get("found_at") or now,
+           "counts": counts, "noticed": noticed}  # fmt: skip
+    return new, None if noticed else "noticed"
+
+
+def said(counts: dict) -> str:
+    words = [f"{counts[k]} to {verb}" for k, verb in
+             (("added", "add"), ("changed", "change"), ("removed", "remove")) if counts[k]]  # fmt: skip
+    return ", ".join(words) or "a change in place"
+
+
+async def settings_out(request: Request, session) -> dict:
+    setting = await setting_of(session)
+    hours, last = setting.drift_hours, setting.drift_checked_at
+    state = request.app.state
+    if not hours:
+        due = None
+    else:
+        due = max(utc(last) + timedelta(hours=hours), state.clock()) if last else state.clock()
+    return {
+        "hours": hours,
+        "checked_at": iso(last),
+        "next_at": iso(due),
+        "checking": bool(state.runs.checks) or state.drift_asked,
+    }
+
+
+@router.get("/drift/settings")
+async def get_settings(request: Request, session: Session) -> dict:
+    out = await settings_out(request, session)
+    await session.commit()
+    return out
+
+
+@router.put("/drift/settings")
+async def put_settings(body: DriftSettings, request: Request, session: Session) -> dict:
+    setting = await setting_of(session)
+    setting.drift_hours = body.hours
+    await session.commit()
+    request.app.state.drift_wake.set()  # a shorter interval may be due already
+    return await settings_out(request, session)
+
+
+@router.post("/drift/check", status_code=202)
+async def check_now(request: Request, session: Session) -> dict:
+    """Checks every environment soon, whatever the interval; it only reads."""
+    state = request.app.state
+    state.drift_asked = True
+    state.drift_wake.set()
+    return await settings_out(request, session)
+
+
+def history_out(row: History) -> dict:
+    return {
+        "id": row.id,
+        "kind": row.kind,
+        "actor": row.actor,
+        "started_at": iso(row.started_at),
+        "finished_at": iso(row.finished_at),
+        "result": row.result,
+        "added": row.added,
+        "changed": row.changed,
+        "removed": row.removed,
+        "message": row.message,
+    }
+
+
+@router.get("/environments/{environment_id}/history")
+async def list_history(environment_id: str, session: Session) -> dict:
+    await environment_or_404(session, environment_id)
+    rows = await session.scalars(
+        select(History)
+        .where(History.environment_id == environment_id)
+        .order_by(History.finished_at.desc(), History.started_at.desc())
+    )
+    return {"items": [history_out(row) for row in rows]}
+
+
+@router.get("/history/{history_id}")
+async def get_history(history_id: str, session: Session) -> dict:
+    row = await session.get(History, history_id)
+    if row is None:
+        raise fail(404, "not_found", "This line is no longer in the history.")
+    return history_out(row) | {"changes": row.changes, "output": row.output}
