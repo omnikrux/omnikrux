@@ -17,7 +17,12 @@ export interface Question {
   id: string; state_id: string; resource_id: string; name: string | null; type: string | null; kind: string;
   region?: string | null; cluster?: string | null; label: string; message: string; choices: Choice[]; suggested: string | null; secrets: { id: string; name: string }[];
 }
-export interface Answer { choice: string; secret_id?: string; reason?: string }
+export interface Answer { choice: string; secret_id?: string; reason?: string; new_secret?: { name: string; value: string } }
+export interface Answered extends Question {
+  answer: { choice: string; label: string; secret_id: string | null; secret_name: string | null; reason: string | null };
+  answered_at: string; changeable: boolean; write_again: boolean;
+}
+export interface ManyResult { answered: string[]; failed: { id: string; code: string | null; message: string | null }[] }
 
 const BASE = "/api/infra";
 const enc = encodeURIComponent;
@@ -71,3 +76,6 @@ export function useRunEnd() {
 }
 export const cancelRun = (id: string) => postJson<unknown>(`${BASE}/codify/${enc(id)}/cancel`);
 export const answerQuestion = (id: string, answer: Answer) => postJson<unknown>(`${BASE}/questions/${enc(id)}`, answer);
+export const answerMany = (question_ids: string[], answer: Answer) => postJson<ManyResult>(`${BASE}/questions-many`, { question_ids, answer });
+export const changeAnswer = (id: string, answer: Answer) => postJson<unknown>(`${BASE}/questions/${enc(id)}/change`, answer);
+export const useAnswered = () => useQuery({ queryKey: ["infra", "questions", "answered"], queryFn: () => getJson<Answered[]>(`${BASE}/questions-answered`) });
