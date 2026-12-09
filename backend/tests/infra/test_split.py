@@ -3,7 +3,7 @@
 import asyncio
 
 from omnikrux.infra import split
-from omnikrux.infra.models import Resource
+from omnikrux.infra.models import Resource, SplitState
 from omnikrux.infra.providers.base import Found
 
 ACCOUNT = "arn:aws:ec2:eu-west-1:111122223333"
@@ -255,3 +255,82 @@ async def test_a_failed_proposal_over_changed_resources_is_out_of_date(infra, mo
     assert (await get(infra))["status"] == "out_of_date"
     refused = await post(infra, "/split/accept", {"state_ids": [shop["id"]]}, status=409)
     assert refused["detail"]["code"] == "out_of_date"
+
+
+async def patch(infra, state_id, name, status=200):
+    answer = await infra.client.patch(f"/api/infra/split/states/{state_id}", json={"name": name})
+    assert answer.status_code == status, answer.text
+    return answer.json()
+
+
+async def test_proposing_again_keeps_renames_merges_splits_and_moves(infra):
+    await scanned(infra)
+    states = await proposed(infra)
+    shop, pay, network = states["shop-prod"], states["pay-prod"], states["foundation-network"]
+    [lost] = await members(infra, "no_clear_home")
+    await patch(infra, shop["id"], "web-prod")
+    await post(infra, "/split/move", {"resource_ids": [lost["resource_id"]], "to": pay["id"]})
+    subnet = next(m for m in await members(infra, network["id"]) if m["type"] == "ec2:subnet")
+    assert subnet["native_id"].endswith(SUBNET) and subnet["region"] == "eu-west-1"
+    await post(
+        infra, "/split/move", {"resource_ids": [subnet["resource_id"]], "to": "no_clear_home"}
+    )
+
+    await scanned(infra, [*estate(), aws("volume", "vol-0ffffffffffffffff", uses=[SUBNET])])
+    again = await proposed(infra)
+    assert again["web-prod"]["id"] == shop["id"] and again["web-prod"]["count"] == 2
+    assert "edited by you" in again["web-prod"]["reasons"]
+    assert again["pay-prod"]["id"] == pay["id"] and again["pay-prod"]["count"] == 2
+    assert "shop-prod" not in again
+    assert subnet["resource_id"] in [
+        m["resource_id"] for m in await members(infra, "no_clear_home")
+    ]
+
+    parts = await post(infra, f"/split/states/{shop['id']}/split", {"by": "type"})
+    ids = sorted(s["id"] for s in parts["states"] if s["name"].startswith("web-prod-"))
+    again = await proposed(infra)
+    assert ids == sorted(s["id"] for n, s in again.items() if n.startswith("web-prod-"))
+    await post(infra, "/split/merge", {"state_ids": ids, "name": "all-web"})
+    assert (await proposed(infra))["all-web"]["count"] == 2
+
+
+async def test_names_are_plain_and_unique_whatever_the_case(infra):
+    await scanned(infra)
+    states = await proposed(infra)
+    shop = states["shop-prod"]
+    for bad in ("../../etc", "Payments DR!", "no_clear_home", "PAY-PROD", "a" * 91):
+        await patch(infra, shop["id"], bad, status=422)
+    async with infra.app.state.sessionmaker() as session:  # a name from a capitalised tag
+        (await session.get(SplitState, states["pay-prod"]["id"])).name = "Web-Prod"
+        await session.commit()
+    assert (await patch(infra, shop["id"], "web-prod", 409))["detail"]["code"] == "name_taken"
+
+
+async def test_an_accepted_state_stays_says_what_is_gone_and_new_ones_get_a_clear_name(infra):
+    await scanned(infra)
+    states = await proposed(infra)
+    await post(infra, "/split/accept", {"state_ids": [states["shop-prod"]["id"]]})
+    code = (await get(infra, "/api/infra/overview"))["code"]
+    assert (code["states_to_review"], code["states_to_write"], code["left_out"]) == (2, 1, 0)
+
+    kept = [f for f in estate() if (f.tags or {}) != SHOP and not f.name.startswith("vol-")]
+    await scanned(infra, [*kept, aws("instance", "i-0000000000000ccc3", SHOP, uses=[SUBNET])])
+    again = await proposed(infra)
+    old = again["shop-prod"]
+    assert (old["count"], old["gone"], old["accepted"]) == (0, 2, True)
+    assert any("more of shop-prod" in r for r in again["shop-prod-2"]["reasons"])
+
+    await infra.app.state.syncer.forget_unlisted(set())  # login removed: accepted states stay
+    infra.hub.accounts = [{"id": "aws1", "provider": "aws", "name": "Acme", "scope": "1"}]
+    got = await get(infra)
+    assert [(s["name"], s["gone"]) for s in got["states"]] == [("shop-prod", 0)]
+
+
+def test_an_accepted_foundation_is_not_a_second_home():
+    items = [
+        item("cluster", "eks:cluster", "platform"),
+        item("role", "iam:role"),
+        item("nodes", "eks:nodegroup"),
+    ]
+    got = split.propose(items, {"nodes": {"cluster", "role"}}, {"role": ("env", "f1")}, {}, {"f1"})
+    assert got["nodes"].home == ("service", "platform", None, "eu-west-1")

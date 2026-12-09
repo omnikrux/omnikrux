@@ -328,7 +328,7 @@ export default function SplitView(view: ViewProps) {
         <p className={base.alert} data-tone="bad" role="alert"><span><b>The split could not be made.</b> {split.error?.message}</span>{again("Propose again")}</p>
       )}
       {split?.status === "out_of_date" && (
-        <p className={base.alert} data-tone="warn" role="status"><span><b>Out of date, propose again.</b> What can go into a state has changed since this was proposed, so it cannot be changed or accepted. Accepted states stay.</span>{again("Propose again")}</p>
+        <p className={base.alert} data-tone="warn" role="status"><span><b>Out of date, propose again.</b> What can go into a state has changed since this was proposed, so it cannot be changed or accepted. Accepted states and your own changes stay.</span>{again("Propose again")}</p>
       )}
       {ready && <Review key={split.made_at} split={split} view={view} />}
     </>

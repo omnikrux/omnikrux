@@ -411,9 +411,7 @@ async def health(ctx: Ctx, found: Stored) -> Health:
         if not checks:
             checks.append(Check("Backends", "unknown", "No backend service OmniKrux can read"))
         return Health(None, checks)
-    raise Unsupported(
-        "Google Cloud has no status checks for this kind of resource; its state is above."
-    )
+    raise Unsupported("Google Cloud has no status checks for this kind of resource.")
 
 
 # ---------------------------------------------------------------- access

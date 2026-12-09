@@ -395,9 +395,10 @@ async def _images(s: _Step) -> None:
               t.get("LaunchTemplateName") or t["LaunchTemplateId"], "ec2:launch-template",
               tags=_tags(t.get("Tags")), created=t.get("CreateTime"), props=t)  # fmt: skip
     for n in await s.list("describe_snapshots", "Snapshots", OwnerIds=["self"]):
-        s.add(s.arn("snapshot", n["SnapshotId"], account=False), n["SnapshotId"], "ec2:snapshot",
-              state=n.get("State"), tags=_tags(n.get("Tags")), created=n.get("StartTime"),
-              props=n)  # fmt: skip
+        found = s.add(s.arn("snapshot", n["SnapshotId"], account=False), n["SnapshotId"],
+                      "ec2:snapshot", state=n.get("State"), tags=_tags(n.get("Tags")),
+                      created=n.get("StartTime"), props=n)  # fmt: skip
+        _made(found, "A snapshot is a point in time backup, so it is not written as code.")
     for i in (await s.call("describe_images", Owners=["self"])).get("Images") or []:
         s.add(s.arn("image", i["ImageId"], account=False), i.get("Name") or i["ImageId"],
               "ec2:image", state=i.get("State"), tags=_tags(i.get("Tags")),
@@ -741,9 +742,10 @@ async def _cloudfront(s: _Step) -> None:
 async def _buckets(s: _Step) -> None:
     # S3 requests are billed: one listing per scan, and only when Resource Explorer is off.
     # A bucket's settings (public, versioning, encryption) are read when its detail is opened.
-    for b in (await s.call("list_buckets")).get("Buckets") or []:
+    # AWS names each bucket's region only when the listing is paged
+    for b in await s.list("list_buckets", "Buckets", "ContinuationToken", MaxBuckets=1000):
         s.add(f"arn:aws:s3:::{b['Name']}", b["Name"], "s3:bucket", created=b.get("CreationDate"),
-              props=b, cells={"region": b.get("BucketRegion")})  # fmt: skip
+              props=b).region = b.get("BucketRegion")  # fmt: skip
 
 
 REGIONAL = {
@@ -828,8 +830,9 @@ async def collect(ctx: Ctx) -> Collected:
                 group.create_task(scan.run(service, region, reads, on))
         search = next(c for c in scan.coverage if c["service"] == "resource-explorer-2")
         if search["status"] != "read":
-            if search["status"] == "failed":  # an index that does not exist answers 404 or 400
-                search["status"], search["message"] = "not_enabled", None
+            # an index that does not exist answers 404 or 400; in an outage it just failed
+            if search["status"] == "failed" and any(c["status"] == "read" for c in scan.coverage):
+                search["status"], search["message"] = "not_enabled", _RE_OFF.message
                 ctx.step("resource-explorer-2", "global", "not_enabled", None)
             notices.append(_RE_OFF)
             ctx.phase("Reading tags")
@@ -851,6 +854,11 @@ async def collect(ctx: Ctx) -> Collected:
     reads = [c for c in scan.coverage if c["service"] not in ("resource-explorer-2", "tagging")]
     if scan.refused and not any(c["status"] == "read" for c in reads):
         raise scan.refused
+    failed = [c for c in reads if c["status"] == "failed"]
+    if failed and not any(c["status"] == "read" for c in reads):  # an outage is not a sync
+        error = CloudError(f"Nothing could be read from AWS. {failed[0]['message']}")
+        error.coverage = scan.coverage
+        raise error
     problems = []
     for region in wanted:
         mine = [c for c in reads if c["region"] == region and c["status"] != "not_enabled"]
@@ -1080,7 +1088,7 @@ async def _bucket(ctx, keys, region, name, label):
     where = "eu-west-1" if loc == "EU" else loc or "us-east-1"
     block = (await tolerant("get_public_access_block")).get("PublicAccessBlockConfiguration") or {}
     status = (await tolerant("get_bucket_policy_status")).get("PolicyStatus") or {}
-    facts = {}
+    facts = {"public": None}  # read, and still unknown unless one of these says
     if "IsPublic" in status:
         facts["public"] = bool(status["IsPublic"])
     elif block and all(block.values()):

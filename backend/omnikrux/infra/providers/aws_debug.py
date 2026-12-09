@@ -45,6 +45,8 @@ _trail_slot: dict[str, float] = {}
 NLB_CLIENT = ("This network load balancer has no security group and passes the client's address "
               "on, so its targets see the client, not the load balancer.")  # fmt: skip
 NO_PATH = "A path check covers EC2 instances, RDS databases and load balancers."
+_ACTIONS = {"lookup_events": "read the change history",
+            "list_entities_for_policy": "read who uses this policy"}  # fmt: skip
 
 
 def _grant_for(service: str, op: str) -> str:
@@ -55,7 +57,7 @@ def _grant_for(service: str, op: str) -> str:
 async def _r(ctx: Ctx, keys, service: str, op: str, region: str, **params) -> dict:
     """One read; a refusal becomes the exact permission to grant."""
     try:
-        return await _call(ctx, keys, service, op, region, op.replace("_", " "), **params)
+        return await _call(ctx, keys, service, op, region, _ACTIONS.get(op, "read this"), **params)
     except CloudError as exc:
         if exc.status == 403 or exc.code in DENIED_CODES:
             raise CloudError(_grant_for(service, op), status=403, code="no_permission") from None
@@ -404,7 +406,7 @@ async def health(ctx: Ctx, found: Stored) -> Health:
             checks.append(Check(f"Targets in {g.get('TargetGroupName')}", tone,
                                 words if states else "No targets"))  # fmt: skip
         return Health(code, checks)
-    raise Unsupported("AWS has no status checks for this kind of resource; its state is above.")
+    raise Unsupported("AWS has no status checks for this kind of resource.")
 
 
 # ---------------------------------------------------------------- access

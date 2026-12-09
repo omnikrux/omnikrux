@@ -10,11 +10,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import distinct, func, select
+from sqlalchemy import String, cast, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra import rules, search
+from omnikrux.infra import rules, search, split
 from omnikrux.infra.models import (
     Account,
     Change,
@@ -114,6 +114,7 @@ class View:
             "id": r.id, "name": r.name, "kind": r.kind, "type": r.type, "provider": r.provider,
             "account_id": r.account_id, "account": self.names.get(r.account_id, ""),
             "scope": r.scope, "region": r.region, "state": r.state, "service": r.service,
+            "native_id": r.native_id,
             "environment": r.environment, "tags": r.tags, "ips": r.ips,
             "current": r.account_id in self.current,
             "expires": r.facts.get("expires") if r.kind == "certificate" else None,
@@ -192,7 +193,9 @@ async def _attention(session: AsyncSession, v: View, mine) -> list[dict]:
 
 @router.get("/overview")
 async def overview(request: Request, session: Session) -> dict:
-    v = await view(request, session)
+    v = await view(request, session, fresh=True)  # a removed account is gone at once
+    if request.app.state.sync_loop:  # a new account's first scan doesn't wait for the loop
+        request.app.state.syncer.refresh([a for a in v.listed if a["id"] not in v.rows])
     mine = Resource.account_id.in_(v.ids)
     by_provider = dict(
         (await session.execute(select(Resource.provider, func.count()).where(mine)
@@ -242,6 +245,12 @@ async def overview(request: Request, session: Session) -> dict:
     changes = await session.scalars(
         select(Change).where(Change.account_id.in_(v.ids)).order_by(Change.id.desc()).limit(20)
     )
+    latest = select(func.max(Change.at)).where(Change.account_id.in_(v.ids)).scalar_subquery()
+    disappeared = await session.scalar(
+        select(func.count()).where(
+            Change.account_id.in_(v.ids), Change.at == latest, Change.change == "disappeared"
+        )
+    )
     return {
         "accounts": [v.account(a) for a in v.listed],
         "has_logins": bool(v.listed),
@@ -259,6 +268,7 @@ async def overview(request: Request, session: Session) -> dict:
         "not_grouped": {"resources": loose[0], "providers": loose[1]},
         "needs_look": needs,
         "code": await split_routes.code_counts(session, v),
+        "disappeared": disappeared,
         "changes": [
             {
                 "at": iso(c.at),
@@ -299,7 +309,19 @@ async def find(
     for r in rows:
         if not groups or groups[-1]["service"] != r.service:
             groups.append({"service": r.service, "resources": []})
-        groups[-1]["resources"].append(v.resource(r))
+        found = v.resource(r)
+        if look == "open_admin_ports":
+            ports = ", ".join(map(str, r.facts.get("open_ports", [])))
+            found["reason"] = f"Open to the internet: port {ports}"
+        groups[-1]["resources"].append(found)
+    if look == "certs_expiring":  # soonest first, inside each group and between the groups
+
+        def expiry(found: dict) -> datetime:
+            return utc(datetime.fromisoformat(found["expires"]))
+
+        for group in groups:
+            group["resources"].sort(key=expiry)
+        groups.sort(key=lambda group: expiry(group["resources"][0]))
     stale = [{"id": i, "name": v.names[i]} for i in sorted(v.ids - v.current)]
     return {"total": total, "groups": groups, "stale_accounts": stale}
 
@@ -325,6 +347,30 @@ async def _resource(session: AsyncSession, v: View, resource_id: str) -> Resourc
     return row
 
 
+async def _linked(session: AsyncSession, row: Resource, props: Properties | None) -> tuple:
+    """The ids this resource's properties name, and the ids of those whose properties name it."""
+    items = [
+        split.Item(i, native, "", "", None, None, None)
+        for i, native in await session.execute(
+            select(Resource.id, Resource.native_id).where(Resource.account_id == row.account_id)
+        )
+    ]
+    short = row.native_id.rsplit("/", 1)[-1]
+    short = short if split._CLOUD_ID.fullmatch(short) else row.native_id
+    docs = dict(
+        (await session.execute(
+            select(Properties.resource_id, Properties.doc)
+            .where(Properties.account_id == row.account_id, Properties.resource_id != row.id,
+                   cast(Properties.doc, String).contains(short, autoescape=True))
+            .limit(200)
+        )).all()
+    )  # fmt: skip
+    if props:
+        docs[row.id] = props.doc
+    links = split.links(items, docs)
+    return links.get(row.id, set()), {i for i, named in links.items() if row.id in named} - {row.id}
+
+
 @router.get("/resources/{resource_id}")
 async def resource(resource_id: str, request: Request, session: Session) -> dict:
     v = await view(request, session)
@@ -336,12 +382,20 @@ async def resource(resource_id: str, request: Request, session: Session) -> dict
     children = await session.scalars(
         near.where(Resource.parent_id == row.id).order_by(Resource.name).limit(200)
     )
+    family = [("parent", parent)] if parent else []
+    family += [("child", child) for child in children]
+    uses, used_by = await _linked(session, row, props)
+    seen = {r.id for _, r in family}
+    for relation, ids in (("uses", uses), ("used_by", used_by)):
+        linked = await session.scalars(
+            near.where(Resource.id.in_(ids - seen)).order_by(Resource.name).limit(200)
+        )
+        family += [(relation, r) for r in linked]
     related = [{"id": r.id, "name": r.name, "type": r.type, "relation": relation}
-               for relation, rs in (("parent", [parent] if parent else []), ("child", children))
-               for r in rs]  # fmt: skip
+               for relation, r in family]  # fmt: skip
     return {
         "resource": v.resource(row) | {
-            "native_id": row.native_id, "created_at": iso(row.created_at),
+            "created_at": iso(row.created_at),
             "first_seen": iso(row.first_seen), "last_seen": iso(row.last_seen),
             "ownership": ownership(row), "cells": row.cells,
             "looks": rules.look_list(row.looks), "related": related,
@@ -354,38 +408,51 @@ async def resource(resource_id: str, request: Request, session: Session) -> dict
     }  # fmt: skip
 
 
-@router.get("/resources/{resource_id}/detail")
-async def live_detail(resource_id: str, request: Request, session: Session) -> dict:
-    state = request.app.state
-    v = await view(request, session)
-    row = await _resource(session, v, resource_id)
-    account = next(a for a in v.listed if a["id"] == row.account_id)
+async def read_detail(state, account: dict, row: Resource) -> tuple:
+    """One resource read live: (what the cloud said, None) or (None, the error in words). No
+    database use, so several can run at once."""
     stored = Stored(row.native_id, row.name, row.type, row.kind, row.scope, row.region)
     try:
         reader = state.readers[row.provider]
-        found = await asyncio.wait_for(
+        return await asyncio.wait_for(
             reader.detail(state.syncer.ctx(account), stored), DETAIL_SECONDS
-        )
+        ), None
     except CloudError as exc:
-        error = {"code": failure(exc, row.provider)["code"], "message": exc.message}
-        return detail_out(await session.get(Detail, resource_id), error)
+        return None, {"code": failure(exc, row.provider)["code"], "message": exc.message}
     except TimeoutError:
-        error = {"code": "timeout", "message": "The cloud didn't answer within 30 s."}
-        return detail_out(await session.get(Detail, resource_id), error)
+        return None, {"code": "timeout", "message": "The cloud didn't answer within 30 s."}
     except Exception as exc:  # noqa: BLE001 (said in words; logged by type, never the reply)
         log.error("Reading the detail of a %s resource failed: %s", row.provider,
                   type(exc).__name__)  # fmt: skip
-        error = {"code": "unreadable", "message": "OmniKrux couldn't read this cloud's answer."}
-        return detail_out(await session.get(Detail, resource_id), error)
+        return None, {"code": "unreadable",
+                      "message": "OmniKrux couldn't read this cloud's answer."}  # fmt: skip
+
+
+async def save_detail(state, session: AsyncSession, row: Resource, found) -> Detail:
+    """Keeps a live read (the caller commits)."""
     now = state.clock()
-    saved = await session.get(Detail, resource_id) or Detail(resource_id=resource_id)
+    saved = await session.get(Detail, row.id) or Detail(resource_id=row.id)
     saved.fields = [{"label": label, "value": value} for label, value in found.fields]
     saved.sections, saved.rich, saved.fetched_at = found.sections, found.rich, now
     session.add(saved)
     if found.facts:
         row.facts = {**row.facts, **found.facts}
         owner = {"owner": row.cells["owner"]} if row.cells.get("owner") else {}  # maybe inherited
-        row.looks = rules.looks(row.kind, row.state, row.tags | owner, row.facts, now, row.type)
+        row.looks = rules.looks(row.kind, row.state, row.tags | owner, row.facts, now, row.type,
+                                made=row.ownership == "cloud_made")  # fmt: skip
+    return saved
+
+
+@router.get("/resources/{resource_id}/detail")
+async def live_detail(resource_id: str, request: Request, session: Session) -> dict:
+    state = request.app.state
+    v = await view(request, session)
+    row = await _resource(session, v, resource_id)
+    account = next(a for a in v.listed if a["id"] == row.account_id)
+    found, error = await read_detail(state, account, row)
+    if error:
+        return detail_out(await session.get(Detail, resource_id), error)
+    saved = await save_detail(state, session, row, found)
     await session.commit()
     return detail_out(saved)
 

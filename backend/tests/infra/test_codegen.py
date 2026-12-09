@@ -10,6 +10,7 @@ import pytest
 
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra import codegen
+from omnikrux.infra.codegen.check import secret_name, validate
 from omnikrux.infra.codegen.hcl import quote
 
 GOLDEN = Path(__file__).parent / "golden"
@@ -307,3 +308,26 @@ def test_a_plan_saved_before_the_override_changed_is_refused():
     local = codegen.render(environment | {"endpoints": on})
     assert codegen.aws.stale(on, plain) and codegen.aws.stale(off, local)
     assert not codegen.aws.stale(on, local) and not codegen.aws.stale(off, plain)
+
+
+@pytest.mark.parametrize("name", ["DbPassword", "db-password", "apiToken", "DB_PASSWORD"])
+def test_a_secret_under_any_spelling_in_a_map_is_refused(name):
+    assert secret_name(name)
+    definition = {"key": "web", "type": "bucket", "provider": "aws", "account_id": "a",
+                  "region": "eu-central-1", "extras": {"metadata": {name: "x"}}}  # fmt: skip
+    assert [p["field"] for p in validate(definition)] == [f"extras.metadata.{name}"]
+
+
+def test_the_usual_cloud_key_names_are_secret():
+    names = ["AWS_SECRET_ACCESS_KEY", "secret_key", "SecretAccessKey", "primary_access_key",
+             "connection_string", "private_key_pem"]  # fmt: skip
+    assert all(map(secret_name, names))
+
+
+def test_names_about_secrets_stay_visible():
+    assert not any(
+        map(
+            secret_name,
+            ["password_length", "kms_key_id", "secret_arn", "SecretArn", "access_key_id"],
+        )
+    )

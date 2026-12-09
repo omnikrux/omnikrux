@@ -37,7 +37,7 @@ GRANT = {
     "gcp": "Grant Viewer on the projects this login should see.",
     "oci": "Allow this user to inspect all-resources in the tenancy.",
 }
-SIGN_IN = "Sign in again in Settings, Accounts."
+SIGN_IN = "Sign in again in Settings, Kubernetes, Cloud accounts."
 
 log = logging.getLogger(__name__)
 
@@ -227,7 +227,8 @@ class Syncer:
                     "service": rules.tag(tags, rules.SERVICE_TAGS),
                     "environment": rules.tag(tags, rules.ENV_TAGS),
                     "team": rules.tag(tags, rules.TEAM_TAGS),
-                    "looks": rules.looks(found.kind, found.state, tags, facts, now, found.type),
+                    "looks": rules.looks(found.kind, found.state, tags, facts, now, found.type,
+                                         made=status == "cloud_made"),
                     "search_text": rules.search_text(
                         [found.name, found.native_id, found.type, found.kind, found.region,
                          found.scope, found.state, provider, account["name"]],
@@ -245,6 +246,8 @@ class Syncer:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
             kept = [r.id for r in old.values() if r.native_id not in seen
                     and ((r.type.split(":")[0], r.region) in collected.unread
+                         # buckets carry a region but are listed by one global read
+                         or (r.type == "s3:bucket" and ("s3", None) in collected.unread)
                          or r.scope in collected.unread_scopes)]  # fmt: skip
             for r in old.values():  # a read that failed this time keeps what it saw before
                 if r.id in kept:

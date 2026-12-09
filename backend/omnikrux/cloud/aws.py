@@ -127,6 +127,15 @@ def _sdk_session() -> Session:
     return _SDK_THREAD.session
 
 
+def _known_region(region: str) -> bool:
+    """Whether the SDK's bundled data (no network) knows an EKS region of this name."""
+    session = _sdk_session()
+    return any(
+        region in session.get_available_regions("eks", partition_name=partition)
+        for partition in session.get_available_partitions()
+    )
+
+
 def _client(service, region, endpoints, action, keys: AwsKeys | None = None):
     endpoint = endpoints.url(f"aws_{service.replace('-', '_')}", _region(region))
     if not same_origin(endpoint, endpoint):
@@ -524,6 +533,7 @@ class AwsAdapter(PartialDiscoveryAdapter):
 
     async def discover(self, account: AccountConfig) -> DiscoveryResult:
         result = DiscoveryResult([], [])
+        regions, errors = [], []
         try:
             async with asyncio.timeout(DISCOVERY_TIMEOUT_SECONDS):
                 login, regions = await self._credentials(account)
@@ -535,9 +545,15 @@ class AwsAdapter(PartialDiscoveryAdapter):
                         try:
                             await self._discover_region(region, keys, result.clusters)
                         except CloudError as error:
-                            result.problems.append(messages.region_problem(region, str(error)))
+                            why = str(error) if _known_region(region) else (
+                                f"{region} may not be a real region. Check the name; to change "
+                                "it, remove this account and add it again."
+                            )  # fmt: skip
+                            errors.append(why)
+                            result.problems.append(messages.region_problem(region, why))
                         except (KeyError, TypeError):
                             error = _unreadable_reply("read EKS cluster details")
+                            errors.append(str(error))
                             result.problems.append(messages.region_problem(region, str(error)))
 
                 await asyncio.gather(*(discover_region(region) for region in regions))
@@ -545,6 +561,8 @@ class AwsAdapter(PartialDiscoveryAdapter):
             result.problems.append(
                 "AWS cluster discovery didn't finish within 60 s. Try again in a minute."
             )
+        if regions and not result.clusters and len(errors) == len(regions):
+            raise CloudError(f"Couldn't check AWS in any region. {errors[0]}")
         return result
 
     async def _names(self, operation, action, field, region, keys, **params):

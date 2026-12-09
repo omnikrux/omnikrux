@@ -402,6 +402,7 @@ async def connect_account(body: AccountIn, request: Request) -> CloudAccountOut:
         await audit.finish(record, "failed", messages.ACCOUNT_SAVE_FAILED)
         raise HTTPException(status_code=503, detail=messages.ACCOUNT_SAVE_FAILED) from None
     await audit.finish(record, "succeeded")
+    cloud.broker.forget_account(created.id)  # an account added again keeps its id, not its caches
     cloud.discovery.schedule(created.id)
     return _account_out(created)
 

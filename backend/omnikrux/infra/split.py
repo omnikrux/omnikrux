@@ -94,8 +94,12 @@ def propose(
     uses: dict[str, set[str]],
     fixed: dict[str, tuple],
     names: dict[str, str] | None = None,
+    foundations: set[str] = frozenset(),
+    yours: set[str] = frozenset(),
 ) -> dict[str, Placed]:
-    """Where each resource goes. `fixed` (already in an environment, or left out) never moves."""
+    """Where each resource goes. `fixed` (already in an environment, or placed by the user) never
+    moves. `foundations` are the ("env", key) homes that are foundations; `yours` the keys of
+    states the user changed and has not accepted, which take new resources like any proposal."""
     names = names or {}
     by_id = {i.id: i for i in items}
     items = sorted(items, key=lambda i: (i.name, i.id))
@@ -108,7 +112,10 @@ def propose(
     def homes(ids) -> list[tuple]:
         """The states (never a foundation or a bucket) these resources sit in."""
         found = {out[i].home for i in ids if i in out}
-        return sorted((h for h in found if h[0] in ("service", "env")), key=repr)
+        return sorted(
+            (h for h in found if h[0] == "service" or (h[0] == "env" and h[1] not in foundations)),
+            key=repr,
+        )
 
     def shared(item: Item, among: list[tuple]) -> Placed:
         who = " and ".join(label(h, names) for h in among[:3])
@@ -146,7 +153,8 @@ def propose(
         vpc = by_id[vpc_id]
         own = out[vpc_id].home if vpc_id in out else None
         if own and own[0] != "service":  # in an environment or left out: its parts follow it
-            decided = Placed(own, f"Part of network {vpc.name}") if own != LEFT_OUT else None
+            bucket = own in (LEFT_OUT, NO_HOME)
+            decided = None if bucket else Placed(own, f"Part of network {vpc.name}")
         else:
             others = [h for h in using if own is None or h[1:3] != own[1:3]]
             if len(using) > 1 or (own and others):
@@ -232,7 +240,7 @@ def propose(
     # 7. an environment takes nothing new on its own: what leads there waits for the user
     for item in items:
         home = out[item.id].home
-        if home[0] == "env" and item.id not in fixed:
+        if home[0] == "env" and home[1] not in yours and item.id not in fixed:
             why = f"Linked to {label(home, names)}, which is already an environment"
             out[item.id] = Placed(NO_HOME, why, sure=False)
 

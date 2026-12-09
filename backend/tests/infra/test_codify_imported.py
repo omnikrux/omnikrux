@@ -9,6 +9,8 @@ from pathlib import Path
 
 from omnikrux.infra.codegen import imported as m
 from omnikrux.infra.codify import gate
+from omnikrux.infra.codify_routes import question_out
+from omnikrux.infra.models import Question, Resource
 from tests.infra.estate import SECRET
 
 HERE = Path(__file__).parent / "codify"
@@ -130,3 +132,18 @@ def test_the_gate_refuses_any_real_change():
     assert "update" in gate(plan(["update"], {"engine_version": "17"}))
     assert "create" in gate(plan(["create"]))
     assert "replace" in gate(plan(["delete", "create"]))
+
+
+def test_least_code_keeps_what_a_load_balancer_and_a_certificate_need():
+    items = [m.Item("subnets", ['  subnets = ["subnet-1"]']),
+             m.Item("domain_name", ['  domain_name = "shop.example.com"'])]  # fmt: skip
+    for tf, name in (("aws_lb", "subnets"), ("aws_acm_certificate", "domain_name")):
+        assert name in [i.name for i in m.least(tf, items, {}, "us-east-1")]
+
+
+def test_a_node_group_question_names_its_cluster_and_region():
+    row = Resource(type="eks:nodegroup", name="system", region="eu-west-1",
+                   native_id="arn:aws:eks:eu-west-1:1:nodegroup/platform/system/ab12")  # fmt: skip
+    q = Question(choices=[], created_at=None)
+    out = question_out(q, row, {}, [])
+    assert (out["cluster"], out["region"]) == ("platform", "eu-west-1")

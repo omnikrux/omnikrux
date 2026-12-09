@@ -432,6 +432,13 @@ async def test_failed_second_page_keeps_seen_clusters_and_does_not_retry(
     assert sum("nextToken" in request.query for request in fake_cloud.requests) == 1
 
 
+async def failed_check(adapter, account) -> str:
+    """Every region failed, so the check itself fails: its one message."""
+    with pytest.raises(CloudError) as failed:
+        await adapter.discover(account)
+    return failed.value.message.removeprefix("Couldn't check AWS in any region. ")
+
+
 async def test_aws_does_not_follow_redirects(aws_adapter, fake_cloud, monkeypatch):
     async with serve_fake_cloud() as other:
 
@@ -439,15 +446,11 @@ async def test_aws_does_not_follow_redirects(aws_adapter, fake_cloud, monkeypatc
             return web.Response(status=307, headers={"Location": f"{other.url}/clusters"})
 
         monkeypatch.setattr(fake_cloud.aws, "handle", redirect)
-        result = await aws_adapter.discover(entered(REGION))
+        problem = await failed_check(aws_adapter, entered(REGION))
 
-    assert result.clusters == []
-    assert result.problems == [
-        (
-            "Couldn't list clusters in eu-west-1: AWS returned a redirect while trying to list "
-            "EKS clusters. Check the cloud endpoint."
-        )
-    ]
+    assert problem == (
+        "AWS returned a redirect while trying to list EKS clusters. Check the cloud endpoint."
+    )
     assert len(fake_cloud.requests) == 1
     assert other.requests == []
 
@@ -511,10 +514,8 @@ async def test_malformed_eks_collection_is_a_region_problem(
         return await handle(request, body, signed_payload)
 
     monkeypatch.setattr(fake_cloud.aws, "handle", malformed)
-    result = await aws_adapter.discover(entered(REGION))
-    assert result.clusters == []
-    (problem,) = result.problems
-    assert problem.startswith("Couldn't list clusters in eu-west-1: AWS sent an unreadable reply")
+    problem = await failed_check(aws_adapter, entered(REGION))
+    assert problem.startswith("AWS sent an unreadable reply")
 
 
 async def test_non_string_aws_error_code_uses_safe_refused_copy(
@@ -526,11 +527,8 @@ async def test_non_string_aws_error_code_uses_safe_refused_copy(
         )
 
     monkeypatch.setattr(fake_cloud.aws, "handle", malformed_error)
-    result = await aws_adapter.discover(entered(REGION))
-    assert result.clusters == []
-    (problem,) = result.problems
-    assert problem == (
-        "Couldn't list clusters in eu-west-1: AWS refused access while trying to list EKS clusters: "
+    assert await failed_check(aws_adapter, entered(REGION)) == (
+        "AWS refused access while trying to list EKS clusters: "
         "the login doesn't have permission. Check the login's permissions, then try again."
     )
 
@@ -559,8 +557,7 @@ async def test_aws_sdk_debug_does_not_log_credentials_or_raw_replies(
         keys, f"arn:aws:iam::{ACCOUNT}:role/ReadOnly", REGION, fake_cloud.endpoints()
     )
     account = AccountConfig("test", "aws", "cli", ACCOUNT, {"profile": "team"}, None)
-    (problem,) = (await aws_adapter.discover(account)).problems
-    assert "AWS refused access" in problem
+    assert "AWS refused access" in await failed_check(aws_adapter, account)
     assert all(
         secret not in caplog.text
         for secret in (
@@ -628,3 +625,9 @@ def test_a_throttling_code_is_a_rate_limit(monkeypatch):
     with pytest.raises(CloudError) as caught:
         aws._call("acm", "list_certificates", "list certificates", "eu-west-1", None, None)
     assert caught.value.status == 429
+
+
+async def test_a_region_the_sdk_does_not_know_may_be_misspelled(aws_adapter, fake_cloud):
+    fake_cloud.aws.region_fail["us-east-9"] = (500, "ServerException", "no")
+    problem = await failed_check(aws_adapter, entered("us-east-9"))
+    assert problem.startswith("us-east-9 may not be a real region.")

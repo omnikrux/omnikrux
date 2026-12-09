@@ -51,7 +51,13 @@ def protected(environment: str) -> bool:
 
 
 def looks(
-    kind: str | None, state: str | None, tags: dict, facts: dict, now: datetime, type_: str = ""
+    kind: str | None,
+    state: str | None,
+    tags: dict,
+    facts: dict,
+    now: datetime,
+    type_: str = "",
+    made: bool = False,
 ) -> str:
     """The needs-a-look codes of one resource, as " code code " for a LIKE match."""
     found = []
@@ -66,7 +72,7 @@ def looks(
         state == "unattached" or (state == "available" and type_ == "ec2:volume")
     ):
         found.append("unattached_disks")
-    if kind is not None and tag(tags, OWNER_TAGS) is None:
+    if not made and kind is not None and tag(tags, OWNER_TAGS) is None:  # nobody owns defaults
         found.append("no_owner")
     expires = facts.get("expires")
     if kind == "certificate" and isinstance(expires, str):

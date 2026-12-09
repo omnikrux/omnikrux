@@ -7,13 +7,26 @@ import json
 import os
 import shutil
 import uuid
+from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
 
 from omnikrux.infra.engine.runs import scope_variables, sensitive_variables
-from omnikrux.infra.models import Environment, Plan, Secret
+from omnikrux.infra.environments import live_definition
+from omnikrux.infra.models import (
+    Account,
+    Environment,
+    Group,
+    Plan,
+    Resource,
+    Secret,
+    SplitMember,
+    SplitState,
+)
+from omnikrux.infra.providers.base import Detail
 from tests.infra.conftest import found
 
 TOFU = shutil.which(os.environ.get("OMNIKRUX_TOFU") or "tofu")
@@ -74,7 +87,7 @@ class StandIn:
     def from_live(self, resource: dict, detail: dict | None) -> dict:
         if resource["kind"] == "bucket":
             raise ValueError("not yet")
-        return {"key": resource["name"], "type": "vm", "provider": resource["provider"],
+        return {"key": resource["name"], "type": "firewall", "provider": resource["provider"],
                 "account_id": resource["account_id"], "region": resource["region"] or "",
                 "core": dict(resource["facts"].get("core") or {}), "extras": {}, "links": []}  # fmt: skip
 
@@ -490,3 +503,137 @@ async def test_the_real_translator_writes_what_the_engine_reads(infra):
     assert sensitive_variables(code) == ["db__password"]
     assert scope_variables(code) == {"scope_az1": "az1"}
     assert "= var.db__password" in code["main.tf"]  # a reference, never a value
+
+
+async def code_env(build) -> tuple[dict, str]:
+    """An environment as Write the code leaves it: code, a state and one resource in it."""
+    build.readers["azure"].resources = [found("/subs/sub/vms/web-1")]
+    await build.synced()
+    env = await new_env(build.client)
+    state = build.app.state
+    async with state.sessionmaker() as session:
+        resource = await session.scalar(select(Resource))
+        (await session.get(Environment, env["id"])).code = {"compute.tf": "# written\n"}
+        session.add(SplitState(id="s1", account_id="az1", name="shop/dev", kind="service",
+                               environment_id=env["id"], created_at=state.clock()))  # fmt: skip
+        session.add(SplitMember(resource_id=resource.id, account_id="az1", state_id="s1",
+                                type=resource.type, why="tags", status="in_code",
+                                address="x.web_1"))  # fmt: skip
+        await session.commit()
+        return env, resource.id
+
+
+async def ready_plan(build, env_id: str, changes: list) -> str:
+    plan = Plan(id=uuid.uuid4().hex, environment_id=env_id, status="ready", definitions=[],
+                code={}, changes=changes, output=[], adopt=False,
+                created_at=build.app.state.clock())  # fmt: skip
+    async with build.app.state.sessionmaker() as session:
+        session.add(plan)
+        await session.commit()
+    return plan.id
+
+
+async def test_code_from_the_cloud_is_shown_goes_out_of_date_and_can_be_forgotten(build):
+    env, resource_id = await code_env(build)
+    url = f"/api/infra/environments/{env['id']}"
+    got = (await build.client.get(url)).json()
+    assert got["status"] == "in_code" and got["from_cloud"] and got["removable"]
+    assert (got["resource_count"], got["needs_you"], got["gone"]) == (1, 0, 0)
+    assert got["code"] == {"compute.tf": "# written\n"}
+    assert [(r["id"], r["address"], r["status"]) for r in got["resources"]] == [
+        (resource_id, "x.web_1", "in_code")
+    ]
+
+    plan_id = await ready_plan(build, env["id"], [{"key": "web-1", "action": "none"}])
+    got = (await build.client.get(url)).json()
+    assert (got["status"], got["plan_id"]) == ("in_code", plan_id)
+
+    build.readers["azure"].resources = []
+    await build.synced()
+    got = (await build.client.get(url)).json()
+    assert (got["status"], got["gone"], got["plan_id"]) == ("drift", 1, plan_id)
+
+    async with build.app.state.sessionmaker() as session:  # it holds resources in its state
+        held = {"resources": [{"mode": "managed", "type": "x", "name": "web_1",
+                               "instances": [{"attributes": {"id": "1"}}]}]}  # fmt: skip
+        (await session.get(Environment, env["id"])).state = build.app.state.box.encrypt(
+            json.dumps(held).encode()
+        )
+        await session.commit()
+    assert (await build.client.delete(url)).status_code == 204
+    async with build.app.state.sessionmaker() as session:
+        member = await session.get(SplitMember, resource_id)
+        assert (member.status, member.address) == ("not_yet", None)
+        assert (await session.get(SplitState, "s1")).environment_id is None
+
+
+async def test_names_regions_and_a_second_plan_during_an_apply_are_refused(build):
+    client = build.client
+    for body in ({"service": "../Bad Svc!", "name": "dev"}, {"service": "shop", "name": "A b"}):
+        answer = await client.post("/api/infra/environments", json=body | {"account_id": "az1"})
+        assert answer.status_code == 422
+    async with build.app.state.sessionmaker() as session:
+        (await session.get(Account, "az1")).regions = [{"region": "westeurope", "enabled": True}]
+        await session.commit()
+    answer = await client.post("/api/infra/environments", json={
+        "service": "shop", "name": "dev", "account_id": "az1", "region": "mars-1"})  # fmt: skip
+    assert answer.json()["detail"]["message"] == "This account has no region mars-1."
+
+    env = await new_env(client)
+    plan_id = await ready_plan(build, env["id"], [])
+    async with build.app.state.sessionmaker() as session:
+        (await session.get(Plan, plan_id)).status = "applying"
+        await session.commit()
+    build.app.state.runs.claim(env["id"])
+    refused = await client.post(f"/api/infra/environments/{env['id']}/plans")
+    assert refused.json()["detail"]["message"].startswith("An apply is running.")
+    build.app.state.runs.release(env["id"])
+
+
+async def test_its_own_resources_are_not_suggested_and_removal_brings_the_group_back(build):
+    client = build.client
+    build.readers["azure"].resources = [
+        found("/subs/sub/vms/web-1", tags={"service": "shop", "env": "dev"})
+    ]
+    await build.synced()
+    env = await new_env(client)
+    assert (await client.get("/api/infra/environments")).json()["suggested"] == []
+    async with build.app.state.sessionmaker() as session:
+        (await session.get(Group, ("shop", "dev"))).status = "adopted"
+        (await session.get(Environment, env["id"])).adopted_from = {
+            "service": "shop",
+            "environment": "dev",
+        }
+        await session.commit()
+    assert (await client.delete(f"/api/infra/environments/{env['id']}")).status_code == 204
+    suggested = (await client.get("/api/infra/environments")).json()["suggested"]
+    assert [(g["service"], g["environment"]) for g in suggested] == [("shop", "dev")]
+
+
+async def test_adopt_reads_unopened_resources_and_fills_the_definition(infra):
+    """The real translator on a detail saved the way the app saves it."""
+    await infra.synced()
+    tags = {"service": "shop", "env": "dev"}
+    path = "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Compute"
+    infra.readers["azure"].resources = [
+        replace(found(f"{path}/disks/data", kind="disk", tags=tags),
+                type="microsoft.compute/disks"),
+        replace(found(f"{path}/virtualMachines/old", tags=tags),
+                type="microsoft.compute/virtualmachines"),
+    ]  # fmt: skip
+    infra.readers["azure"].detail_answer = Detail([("Size (GiB)", "32"), ("SKU", "Premium_LRS")])
+    await infra.synced()
+    body = {"service": "shop", "environment": "dev", "preview": True}
+    look = await infra.client.post("/api/infra/environments/adopt", json=body)
+    assert look.status_code == 200, look.text
+    seen = {r["name"]: (r["include"], r["reason"]) for r in look.json()["resources"]}
+    assert seen["data"] == (True, None)
+    assert seen["old"] == (
+        False,
+        "OmniKrux could not read its size. Use Split and Write the code for this one.",
+    )
+    async with infra.app.state.sessionmaker() as session:
+        request = SimpleNamespace(app=infra.app)
+        row = await session.scalar(select(Resource).where(Resource.name == "data"))
+        definition = await live_definition(request, session, row)
+    assert definition["core"] == {"size_gb": 32, "disk_type": "Premium_LRS"}

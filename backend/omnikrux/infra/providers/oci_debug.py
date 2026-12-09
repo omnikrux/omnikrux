@@ -356,9 +356,7 @@ async def health(ctx: Ctx, found: Stored) -> Health:
             checks.append(Check(f"Backends in {name}", _tone(h.get("status")),
                                 words if total else "No backends"))  # fmt: skip
         return Health((b.get("lifecycleState") or "").lower() or None, checks)
-    raise Unsupported(
-        "Oracle Cloud has no health checks for this kind of resource; its state is above."
-    )
+    raise Unsupported("Oracle Cloud has no health checks for this kind of resource.")
 
 
 # ---------------------------------------------------------------- access

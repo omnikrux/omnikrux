@@ -236,7 +236,12 @@ async def collect(ctx: Ctx) -> Collected:
         if row["status"] == "read":
             per_type = Counter(r["type"].lower() for r in mine)
             coverage += [row | {"service": t, "count": n} for t, n in sorted(per_type.items())]
-    if refused and not answered:  # nothing read: the account failed, say where
+    failed = [c for c in coverage if c["status"] == "failed"]
+    if not answered and (refused or failed):  # nothing read: the account failed, say where
+        if failed:  # unreachable, throttled or out of time; a refusal keeps Azure's own words
+            message = f"Nothing could be read from Azure. {failed[0]['message']}"
+            status, code = (refused.status, refused.code) if refused else (None, None)
+            refused = CloudError(message, status=status, code=code)
         refused.coverage = coverage
         raise refused
     found = _resources(rows)
@@ -580,6 +585,8 @@ def _own(
             f.parent = ids.get(low.rsplit("/databases/", 1)[0])
         if stack:
             f.ownership, f.reason = "elsewhere", f"Managed by Deployment Stack {stack}."
+        elif f.type == "microsoft.compute/snapshots":
+            made(f, "A snapshot is a point in time backup, so it is not written as code.")
         elif above:
             made(f, f"In resource group {group}, which {_tail(above)} manages.", above)
         elif low in os_disks:

@@ -245,7 +245,7 @@ async def test_write_the_code_imports_and_asks_about_secrets(infra, fake, tmp_pa
     assert {"main.tf", "networking.tf"} <= await files_of(infra)
     assert fake.applied and all("import {" in text for text in fake.applied)
     assert fake.envs[0]["AWS_ACCESS_KEY_ID"] == "AK"  # the read login lent by the hub
-    applies = [r for r in infra.hub.audit if r["action"] == "infra_apply"]
+    applies = [r for r in infra.hub.audit if r["action"] == "infra_import"]
     assert applies and all(r["outcome"] == "succeeded" for r in applies)
 
     questions = await call(infra, "GET", "/questions")
@@ -418,18 +418,19 @@ async def test_only_a_resource_the_split_found_two_states_for_asks_which(infra, 
     states = await accepted(infra)
     pay, network = states["payments-prod"], states["foundation-network"]
     likely = "Fits payments-prod and foundation-network; most links go to payments-prod"
-    two, alone, linked, unknown = await homeless(infra, {
-        -1: likely,
+    two, alone, linked, unknown, unwritable = await homeless(infra, {
+        3: likely,
         1: "No tag, and nothing links it to a service",
         2: "Linked to payments-prod, which is already an environment",
-        3: "Fits shop-prod and shop-dev",  # neither is accepted
+        0: "Fits shop-prod and shop-dev",  # neither is accepted
+        -1: likely,  # OmniKrux can't write this type: its home doesn't matter
     })  # fmt: skip
     await codify(infra, [network])
     [question] = await call(infra, "GET", "/questions?state_id=no_clear_home")
     assert question["resource_id"] == two and question["kind"] == "two_states"
     assert (
         question["suggested"] == pay["id"]
-        and "most links go to payments-prod" in (question["message"])
+        and "links to payments-prod and foundation-network." in question["message"]
     )
     assert [(c["id"], c["label"]) for c in question["choices"]] == [
         (pay["id"], "payments-prod"), (network["id"], "foundation-network"),
@@ -442,14 +443,14 @@ async def test_only_a_resource_the_split_found_two_states_for_asks_which(infra, 
     await written(infra)
     async with infra.app.state.sessionmaker() as session:
         assert (await session.get(SplitMember, two)).state_id == pay["id"]
-        for key in (alone, linked, unknown):  # resolved or left out in Split review
+        for key in (alone, linked, unknown, unwritable):  # resolved or left out in Split review
             assert (await session.get(SplitMember, key)).state_id == "no_clear_home"
 
 
 async def test_needs_you_counts_the_resources_open_questions_hold_back(infra, fake):
     states = await accepted(infra)
     network = states["foundation-network"]
-    [two] = await homeless(infra, {-1: "Fits payments-prod and foundation-network"})
+    [two] = await homeless(infra, {3: "Fits payments-prod and foundation-network"})
     await codify(infra, [network])
 
     async def agree() -> int:
@@ -464,3 +465,87 @@ async def test_needs_you_counts_the_resources_open_questions_hold_back(infra, fa
     assert split
     assert two not in {q["resource_id"] for q in await call(infra, "GET", "/questions")}
     await agree()
+
+
+async def test_a_run_holds_the_answers_given_while_it_goes(infra, fake):
+    states = await accepted(infra)
+    await codify(infra, states.values())
+    asked = await call(infra, "GET", "/questions")
+    never = next(q for q in asked if q["kind"] == "never_returned")
+    async with infra.app.state.sessionmaker() as session:
+        for member in await session.scalars(select(SplitMember)):
+            if member.state_id == states["foundation-network"]["id"]:
+                member.status = "not_yet"  # so the network has something to write
+        await session.commit()
+        before = len((await session.scalars(select(CodifyRun))).all())
+
+    fake.gate = asyncio.Event()
+    network = {"state_ids": [states["foundation-network"]["id"]]}
+    going = await call(infra, "POST", "/codify", network, 202)
+    payments = {"state_ids": [states["payments-prod"]["id"]]}
+    await call(infra, "POST", "/codify", payments, 409)  # never a second run
+    answered = await call(infra, "POST", f"/questions/{never['id']}", {"choice": "generate"})
+    assert answered["run"] is None
+    shown = (await call(infra, "GET", "/codify"))["run"]
+    assert shown["id"] == going["id"] and len(shown["states"]) == 2  # the whole picture
+    fake.gate.set()
+    await written(infra)
+    done = await call(infra, "GET", f"/codify/{going['id']}")
+    assert [s["name"] for s in done["states"]] == ["foundation-network", "payments-prod"]
+    async with infra.app.state.sessionmaker() as session:
+        assert len((await session.scalars(select(CodifyRun))).all()) == before + 1
+
+    shown = (await call(infra, "GET", "/codify"))["run"]
+    pay = next(s for s in shown["states"] if s["name"] == "payments-prod")
+    assert pay["exceptions"] == 2 and pay["gone"] == 0 and pay["needs_you"] >= 1
+    actions = {r["action"] for r in infra.hub.audit}
+    assert {"infra_codify", "infra_codify_answer", "infra_import"} <= actions
+
+
+async def test_cancel_drops_the_queue_and_says_what_never_started(infra, fake):
+    states = await accepted(infra)
+    await codify(infra, states.values())
+    never = next(q for q in await call(infra, "GET", "/questions") if q["kind"] == "never_returned")
+    async with infra.app.state.sessionmaker() as session:
+        for member in await session.scalars(select(SplitMember)):
+            if member.state_id == states["foundation-network"]["id"]:
+                member.status = "not_yet"
+        await session.commit()
+    fake.gate = asyncio.Event()
+    applied = len(fake.applied)
+    both = [states["foundation-network"]["id"], states["payments-prod"]["id"]]
+    going = await call(infra, "POST", "/codify", {"state_ids": both}, 202)
+    await asyncio.sleep(0.05)
+    await call(infra, "POST", f"/codify/{going['id']}/cancel")
+    fake.gate.set()
+    await written(infra)
+    done = await call(infra, "GET", f"/codify/{going['id']}")
+    steps = {s["name"]: (s["step"], s["message"]) for s in done["states"]}
+    assert steps["payments-prod"] == ("cancelled", "Not started.")
+    assert steps["foundation-network"][0] == "cancelled" and len(fake.applied) == applied
+
+    fake.gate = asyncio.Event()
+    going = await call(infra, "POST", "/codify", {"state_ids": both[:1]}, 202)
+    await call(infra, "POST", f"/questions/{never['id']}", {"choice": "generate"})
+    assert infra.app.state.codify.again
+    await call(infra, "POST", f"/codify/{going['id']}/cancel")
+    assert not infra.app.state.codify.again
+    fake.gate.set()
+    await written(infra)
+    assert len((await call(infra, "GET", f"/codify/{going['id']}"))["states"]) == 1
+
+
+async def test_writing_again_plans_nothing_and_says_so_also_when_resources_are_gone(infra, fake):
+    states = await accepted(infra)
+    network = states["foundation-network"]
+    await codify(infra, [network])
+    [again] = (await codify(infra, [network]))["states"]
+    assert again["changes_left"] is None and again["message"].startswith("Already written")
+
+    infra.readers["aws"].resources = estate()[2:]  # the VPC and its subnet are deleted
+    await infra.synced()
+    [gone] = (await codify(infra, [network]))["states"]
+    assert gone["changes_left"] is None
+    assert gone["message"] == "Out of date: 2 resources no longer exist."
+    [shown] = (await call(infra, "GET", "/codify"))["run"]["states"]
+    assert shown["gone"] == 2
