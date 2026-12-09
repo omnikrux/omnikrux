@@ -133,6 +133,10 @@ export function actionLabel(action: string): string {
  * action with expiring one, and says what it did (its details say so). */
 export function recordActionLabel(r: Pick<AuditRecord, "app" | "action" | "details">): string {
   if (r.app === "monitoring" && r.action === "silence_remove" && r.details?.removed_expired === true) return "Removed an expired silence";
+  if (r.action === "cloud_account_edit") {
+    const fields = ["name", "regions"].filter((f) => r.details && f in r.details);
+    if (fields.length) return `Edited a cloud account (${fields.join(", ")})`;
+  }
   return actionLabel(r.action);
 }
 

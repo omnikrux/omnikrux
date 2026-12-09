@@ -219,6 +219,11 @@ describe("history and drift check", () => {
     expect(within(history).getByText("versioning")).toBeTruthy();
     expect(within(history).getAllByRole("button")[0].getAttribute("aria-expanded")).toBe("true");
   });
+  it("says it was your check when you ran it", async () => {
+    env = environment({ status: "drift", drift: { status: "drifted", actor: "local", checked_at: iso(5), found_at: iso(5), history_id: "h1", message: null, failures: 0, counts: { added: 0, changed: 1, removed: 0 } } });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/Your check found the cloud no longer matches the code/)).toBeTruthy();
+  });
   it("says when the cloud could not be read", async () => {
     env = environment({ drift: { status: "failed", checked_at: iso(5), history_id: "h1", message: "The login was refused.", failures: 1 } });
     open("#/infra/build/e1");

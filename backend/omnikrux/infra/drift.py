@@ -124,6 +124,7 @@ async def check(state, environment_id: str, actor: str = history.AUTOMATIC) -> N
             started=started, result=result, changes=listed, output=lines, message=message,
         )  # fmt: skip
         drift, notice = advance(environment.drift, row, iso(state.clock()))
+        drift["actor"] = actor  # the banner says who ran the check
         # Marked as told before telling: a run cancelling this check mid call then never tells twice.
         environment.drift = drift | {notice: True} if notice else drift
         await session.commit()
@@ -202,6 +203,8 @@ async def put_settings(body: DriftSettings, request: Request, session: Session) 
 async def check_now(request: Request, session: Session) -> dict:
     """Checks every environment soon, whatever the interval; it only reads."""
     state = request.app.state
+    if state.drift_round or state.drift_asked or state.runs.checks:
+        raise fail(409, "check_running", "A check is already running. Wait for it to finish.")
     state.drift_asked = actor_of(request)  # who pressed Check now is who ran the round
     state.drift_wake.set()
     return await settings_out(request, session)
