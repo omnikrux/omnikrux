@@ -15,7 +15,7 @@ async def secret_questions(infra):
     return [q for q in await call(infra, "GET", "/questions") if q["kind"] == "returned_secret"]
 
 
-async def test_many_at_once_reports_each_and_keeps_failures_open(infra, fake):
+async def test_many_at_once_reports_each_and_keeps_failures_open(infra, fake)  # noqa: F811
     fake.until["aws_lambda_function"] = {"environment"}
     await codify(infra, (await accepted(infra)).values())
     ids = [q["id"] for q in await secret_questions(infra)]
@@ -32,7 +32,7 @@ async def test_many_at_once_reports_each_and_keeps_failures_open(infra, fake):
     assert await secret_questions(infra) == []
 
 
-async def test_a_typed_secret_is_stored_used_and_never_shown(infra, fake, tmp_path, caplog):
+async def test_a_typed_secret_is_stored_used_and_never_shown(infra, fake, tmp_path, caplog)  # noqa: F811
     caplog.set_level(logging.DEBUG)
     fake.until["aws_lambda_function"] = {"environment"}
     await codify(infra, (await accepted(infra)).values())
@@ -76,7 +76,7 @@ async def test_a_typed_secret_is_stored_used_and_never_shown(infra, fake, tmp_pa
     assert any(TYPED in v for env in fake.envs for v in env.values())  # lent to OpenTofu only
 
 
-async def test_change_an_answer_writes_the_resource_again(infra, fake):
+async def test_change_an_answer_writes_the_resource_again(infra, fake)  # noqa: F811
     fake.until["aws_lambda_function"] = {"environment"}
     await codify(infra, (await accepted(infra)).values())
     [first, *_] = await secret_questions(infra)
