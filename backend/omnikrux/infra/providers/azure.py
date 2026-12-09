@@ -411,7 +411,7 @@ def _typed(r: dict, low: str, props: dict, index: dict, used: dict) -> tuple[dic
             "storage": pick(props, "storage.storageSizeGB"),
             "endpoint": props.get("fullyQualifiedDomainName"),
             "public": access == "Enabled" if access else None,
-            "backups": f"{days} days" if days else None,
+            "backups": f"{days} day{'' if days == 1 else 's'}" if days else None,
         }
     elif low in ("microsoft.network/loadbalancers", "microsoft.network/applicationgateways"):
         cells = _balancer(low, props, index)

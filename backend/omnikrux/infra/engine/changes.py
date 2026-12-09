@@ -19,6 +19,7 @@ def changes(shown: dict, types: dict[str, str], removes: str | None = None) -> l
     `removes` is the day OmniKrux removes the final snapshots a delete takes ("14 Dec")."""
     found: dict[str, list[tuple[str, str, list[dict]]]] = {}
     was: dict[str, dict] = {}
+    kinds: dict[str, str] = {}  # the main cloud type, for code no definition names
     azure_disks = set()
     for entry in shown.get("resource_changes") or []:
         if entry.get("mode") == "data":
@@ -28,6 +29,8 @@ def changes(shown: dict, types: dict[str, str], removes: str | None = None) -> l
             continue
         change = entry.get("change") or {}
         was.setdefault(key, {}).update(_flat(change.get("before")))
+        if key not in kinds or "__" not in str(entry["address"]).rsplit(".", 1)[-1]:
+            kinds[key] = entry.get("type")
         if entry.get("type") == "azurerm_managed_disk":
             azure_disks.add(key)
         found.setdefault(key, []).append((str(entry["address"]), _action(change), _fields(change)))
@@ -43,6 +46,7 @@ def changes(shown: dict, types: dict[str, str], removes: str | None = None) -> l
         out.append(
             {
                 "key": key,
+                "type": types.get(key) or kinds[key],  # a delete's type comes from the applied
                 "action": action,
                 "fields": fields,
                 "note": _snapshot_note(

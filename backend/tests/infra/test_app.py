@@ -123,6 +123,19 @@ async def test_an_expired_login_says_sign_in_again(infra):
     assert "Settings" in account["error"]["fix"]
 
 
+def test_a_cloud_that_does_not_answer_is_not_an_expired_login():
+    from omnikrux.cloud import messages
+    from omnikrux.cloud.http import CloudError
+    from omnikrux.infra.sync import SIGN_IN, failure
+
+    for said in (messages.unreachable("AWS", "start a short AWS session", "refused"),
+                 messages.timeout("AWS", "start a short AWS session")):  # fmt: skip
+        got = failure(CloudError(said, code="cloud_login"), "aws")
+        assert got["code"] == "unreachable" and got["fix"] == "Check the network, then Refresh."
+        assert not got["message"].endswith("Check the network, then try again.")
+    assert failure(CloudError("The login expired.", status=401), "aws")["fix"] == SIGN_IN
+
+
 async def test_an_old_copy_is_not_current(infra):
     infra.readers["azure"].resources = TAGGED[:1]
     await infra.synced()

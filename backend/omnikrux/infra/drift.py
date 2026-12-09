@@ -73,12 +73,38 @@ async def tick(state) -> None:
         ]
     # shortcut: one check at a time across all accounts (so one per account), make it one per
     # account in parallel once a round takes too long
-    state.drift_round, state.drift_asked = True, False
+    state.drift_round, state.drift_asked, state.drift_warned = True, False, []
     try:
         for environment_id in ids:
             await check_soon(state, environment_id, asked or history.AUTOMATIC)
+        await tell_warned(state, state.drift_warned)
     finally:
         state.drift_round = False
+
+
+async def tell_warned(state, warned: list[tuple[str, str, str | None]]) -> None:
+    """One notice for every environment of a round that could not be checked WARN_AFTER times,
+    each (id, name, message); the ones the hub did not take are told next time."""
+    if not warned:
+        return
+    reasons = {m for *_, m in warned if m}
+    reason = reasons.pop() if len(reasons) == 1 else None  # one reason only when all share it
+    why = f": {reason.rstrip('.')}." if reason else "."
+    if len(warned) == 1:
+        environment_id, name, _ = warned[0]
+        title = f"{name} could not be checked for drift {WARN_AFTER} times in a row{why}"
+        link = f"/#/infra/build/{quote(environment_id, safe='')}"
+    else:
+        title = f"{len(warned)} environments could not be checked for drift{why}"
+        link = "/#/infra/build"
+    if await state.hub_cloud.notify(title, link):
+        return
+    async with state.sessionmaker() as session:
+        for environment_id, _, _ in warned:
+            environment = await session.get(Environment, environment_id)
+            if environment is not None and environment.drift:
+                environment.drift = {**environment.drift, "warned": False}
+        await session.commit()
 
 
 async def check_soon(state, environment_id: str, actor: str = history.AUTOMATIC) -> None:
@@ -134,10 +160,14 @@ async def check(state, environment_id: str, actor: str = history.AUTOMATIC) -> N
         if notice is None:
             return
         name = label(environment)
-        if notice == "noticed":
-            title = f"{name} drifted from its code: {said(drift['counts'])}."
-        else:
-            title = f"{name} could not be checked for drift {WARN_AFTER} times in a row."
+        if notice == "warned":
+            warned = [(environment_id, name, row.message)]  # secrets hidden
+            if state.drift_round:  # told once for the whole round, by `tick`
+                state.drift_warned += warned
+            else:
+                await tell_warned(state, warned)
+            return
+        title = f"{name} drifted from its code: {said(drift['counts'])}."
         link = f"/#/infra/build/{quote(environment_id, safe='')}"
         if not await state.hub_cloud.notify(title, link):
             environment.drift = drift  # the hub did not take it: the next check tries again
@@ -224,6 +254,8 @@ def history_out(row: History) -> dict:
         "added": row.added,
         "changed": row.changed,
         "removed": row.removed,
+        # bare imports: one that also changes fields is counted in "changed" already
+        "imported": sum(c["action"] == "import" and not c.get("fields") for c in row.changes or []),
         "message": row.message,
     }
 

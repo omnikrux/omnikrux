@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, func, insert, select
 
 from omnikrux.cloud.http import CloudError
+from omnikrux.cloud.messages import no_answer
 from omnikrux.infra import rules
 from omnikrux.infra.models import (
     Account,
@@ -50,6 +51,13 @@ def failure(exc: CloudError | None, provider: str) -> dict:
     status, code = exc.status, exc.code
     if code == "hub_down":
         return {"code": code, "message": exc.message, "fix": "Start OmniKrux's hub, then Refresh."}
+    if no_answer(exc.message or ""):  # a network outage, not an expired login
+        message = exc.message.removesuffix(" Check the network, then try again.")
+        return {
+            "code": "unreachable",
+            "message": message,
+            "fix": "Check the network, then Refresh.",
+        }
     if status == 401 or code == "cloud_login":
         return {"code": "expired_login", "message": exc.message, "fix": SIGN_IN}
     if status == 403:
@@ -212,7 +220,7 @@ class Syncer:
                 )
                 status, reason = (
                     ("omnikrux", "Made and kept by an OmniKrux environment.") if env_id
-                    else (found.ownership or "codable", found.reason or _CODABLE)
+                    else (found.ownership or "codable", found.reason or CODABLE)
                 )  # fmt: skip
                 if found.props is not None:
                     docs.append({"resource_id": rid, "account_id": account_id,
@@ -309,7 +317,7 @@ class Syncer:
 
 
 _SHORT_ID = re.compile(r"[a-z]+-[0-9a-f]{8,17}")
-_CODABLE = "Made by hand or by a tool OmniKrux can't see: it can be written as code."
+CODABLE = "Made by hand or by a tool OmniKrux can't see: it can be written as code."
 _INHERIT = rules.SERVICE_TAGS + rules.ENV_TAGS + rules.OWNER_TAGS + rules.TEAM_TAGS
 
 

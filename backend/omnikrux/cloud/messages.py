@@ -149,6 +149,12 @@ def timeout(cloud: str, action: str) -> str:
     return f"{cloud} didn't answer within 20 s while trying to {action}. Try again in a minute."
 
 
+def no_answer(message: str) -> bool:
+    """The message says the cloud could not be reached (unreachable or timeout above), so the
+    login may be fine."""
+    return message.startswith("Can't reach ") or " didn't answer within " in message
+
+
 def region_problem(region: str, message: str) -> str:
     return f"Couldn't list clusters in {region}: {message}"
 

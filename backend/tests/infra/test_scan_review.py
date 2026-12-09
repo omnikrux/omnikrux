@@ -81,8 +81,10 @@ async def test_resource_search_coverage_and_overview_reads(infra):
     expiry = [(NOW + timedelta(days=d)).isoformat() for d in (9, 2)]
     reader = infra.readers["azure"]
     reader.resources = [
-        item("i-1", "ec2:instance", kind="vm", props={"SubnetId": "subnet-0abc"}),
+        item("i-1", "ec2:instance", kind="vm", props={"SubnetId": "subnet-0abc",
+             "BlockDeviceMappings": [{"Ebs": {"VolumeId": "vol-0abc1234"}}]}),
         item("subnet-0abc", "ec2:subnet"),
+        item("vol-0abc1234", "ec2:volume", kind="disk", props={"Attachments": [{"InstanceId": "i-1"}]}),
         item("sg-1", "ec2:security-group", kind="firewall", facts={"open_ports": [22, 3389]}),
         item("late", "acm:certificate", kind="certificate", facts={"expires": expiry[0]},
              tags={"service": "a"}),
@@ -98,7 +100,10 @@ async def test_resource_search_coverage_and_overview_reads(infra):
 
     web = (await get(f"resources/{rules.resource_id('az1', 'i-1')}"))["resource"]
     assert web["native_id"] == "i-1"
-    assert [(r["name"], r["relation"]) for r in web["related"]] == [("subnet-0abc", "uses")]
+    assert [(r["name"], r["relation"]) for r in web["related"]] == [
+        ("subnet-0abc", "uses"),
+        ("vol-0abc1234", "uses"),
+    ]  # each names the other: listed once
     subnet = (await get(f"resources/{rules.resource_id('az1', 'subnet-0abc')}"))["resource"]
     assert [(r["name"], r["relation"]) for r in subnet["related"]] == [("i-1", "used_by")]
     ports = (await get("search?look=open_admin_ports"))["groups"][0]["resources"][0]
@@ -115,7 +120,7 @@ async def test_resource_search_coverage_and_overview_reads(infra):
     reader.resources = reader.resources[:1]
     infra.app.state.clock = lambda: NOW + timedelta(minutes=1)
     await infra.synced()
-    assert (await get("overview"))["disappeared"] == 6
+    assert (await get("overview"))["disappeared"] == 7
 
 
 async def test_the_overview_follows_the_account_list_at_once(infra):

@@ -241,11 +241,22 @@ class Codify:
         """The run going now. There is never a second one: new work joins its queue."""
         return next(iter(self.accepting - self.cancelled), None)
 
-    def queue(self, state_id: str) -> None:
-        """Has the active run write this state once more; one still waiting reads it anyway."""
-        entries = self.progress[self.active]
-        if not any(e["state_id"] == state_id and e["step"] == "waiting" for e in entries):
-            self.again.add(state_id)
+    def queue(self, state: SplitState) -> str:
+        """Has the active run write this state once more, shown as waiting at once (one still
+        waiting reads it anyway). Returns the run's id; `save_progress` it after."""
+        run_id = self.active
+        entries = self.progress[run_id]
+        one = next((e for e in entries if e["state_id"] == state.id), None)
+        if one is not None and one["step"] == "waiting":
+            return run_id
+        self.again.add(state.id)
+        if one is None:
+            one = {"state_id": state.id, "name": state.name, "kind": state.kind}
+            entries.append(one)
+        if one.get("step") in (None, *ENDED):  # one in a step now says so until it ends
+            one.update(environment_id=state.environment_id, step="waiting", changes_left=None,
+                       message=None)  # fmt: skip
+        return run_id
 
     async def begin(self, states: list[SplitState], actor: str) -> CodifyRun:
         """A new run for these accepted states; Busy (and no run) if a run is going already or
@@ -322,8 +333,10 @@ class Codify:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _save_progress(self, run_id: str, **row) -> None:
+    async def save_progress(self, run_id: str, **row) -> None:
         async with self.lock, self.state.sessionmaker() as session:
+            if run_id not in self.progress:  # the run ended meanwhile and saved itself
+                return
             run = await session.get(CodifyRun, run_id)
             run.states = [dict(one) for one in self.progress[run_id]]
             for name, value in row.items():
@@ -336,24 +349,28 @@ class Codify:
         for one in self.progress[run_id]:
             if one["state_id"] == state_id:
                 one.update(fields)
-        await self._save_progress(run_id)
+        await self.save_progress(run_id)
 
     async def _run(self, run_id: str) -> None:
         limit = asyncio.Semaphore(LIMIT)
         states = self.progress[run_id]
+        # the claimed ones, read now: a state queued meanwhile shows waiting but goes via `again`
+        first = [one for one in states if one["step"] not in ENDED]
         try:
             for kind in ("foundation", "service"):
                 await asyncio.gather(*(
-                    self._one(run_id, one, limit) for one in states
+                    self._one(run_id, one, limit) for one in first
                     if (one.get("kind") == "foundation") == (kind == "foundation")
-                    and one["step"] not in ENDED
                 ))  # fmt: skip
             while self.again and run_id not in self.cancelled:
                 await self._once_more(run_id, self.again.pop(), limit)
         finally:  # no await since the queue was seen empty: nothing is added and then lost
             self.accepting.discard(run_id)
+        for one in states:  # queued, then cancelled or no longer accepted
+            if one["step"] == "waiting":
+                one.update(step="cancelled", message=NOT_STARTED)
         status = "cancelled" if run_id in self.cancelled else "done"
-        await self._save_progress(run_id, status=status, finished_at=self.state.clock())
+        await self.save_progress(run_id, status=status, finished_at=self.state.clock())
         self.cancelled.discard(run_id)
         self.progress.pop(run_id, None)
 
@@ -422,18 +439,28 @@ class Codify:
             rows = {r.id: r for r in await session.scalars(
                 select(Resource).where(Resource.id.in_([x.resource_id for x in members]))
             )}  # fmt: skip
-            answers = {
-                (q.resource_id, q.path or q.kind): q.answer
-                for q in await session.scalars(
-                    select(Question).where(
-                        Question.resource_id.in_(list(rows)), Question.answer.is_not(None)
+            answered = (await session.scalars(
+                select(Question).where(
+                    Question.resource_id.in_(list(rows)), Question.answer.is_not(None)
+                )
+            )).all()  # fmt: skip
+            secret_values = {
+                row.id: self.state.box.decrypt(row.value).decode()
+                for row in await session.scalars(
+                    select(Secret).where(
+                        Secret.id.in_([q.answer.get("secret_id") for q in answered])
                     )
                 )
             }
-            secret_values = {
-                row.id: self.state.box.decrypt(row.value).decode()
-                for row in await session.scalars(select(Secret))
-                if any(a.get("secret_id") == row.id for a in answers.values())
+            # an answer whose secret was removed with its environment is asked again
+            dangling = [q for q in answered if q.answer.get("choice") == "secret"
+                        and q.answer.get("secret_id") not in secret_values]  # fmt: skip
+            for question in dangling:
+                await session.delete(question)
+            if dangling:
+                await session.commit()
+            answers = {
+                (q.resource_id, q.path or q.kind): q.answer for q in answered if q not in dangling
             }
             own = {
                 row.variable: self.state.box.decrypt(row.value).decode()

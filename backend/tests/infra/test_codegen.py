@@ -331,3 +331,12 @@ def test_names_about_secrets_stay_visible():
             ["password_length", "kms_key_id", "secret_arn", "SecretArn", "access_key_id"],
         )
     )
+
+
+def test_a_problem_reads_with_the_form_labels():
+    network = make("aws", "app-net", "network", {"cidr": "10.0.0.0/16",
+                   "subnets": [{"name": "a", "cidr": "nope", "zone": "", "public": False}]})  # fmt: skip
+    main = one(network)["main.tf"]
+    assert "# app-net: Subnet 1, Address range: " in main
+    assert "core." not in main and "stop_" not in main
+    assert "var.fix_the_problems_of_app_net" in main  # still no plan gets past it

@@ -33,6 +33,7 @@ KEPT = "Kept, remove it in your cloud console."
 NO_TAG = "Left alone: it no longer carries the OmniKrux tag, so it may not be the one taken."
 OTHER_ID = "Left alone: its id is not the one OmniKrux recorded, so it is another snapshot."
 GONE = "Already gone."
+NOT_IN_CLOUD = "No longer in the cloud."
 NEVER_FOUND = "Left alone: OmniKrux never found it in the cloud, so check your cloud console."
 NO_REGION = "Left alone: its region is not known, so OmniKrux cannot check it."
 BY_GOOGLE = "Removed by Google Cloud."
@@ -247,11 +248,12 @@ async def tick(state) -> None:
             )
         )
         await session.commit()
-        rows = (await session.scalars(select(Snapshot).where(Snapshot.status.in_(OPEN)))).all()
+        looked = (*OPEN, "kept")  # a kept one is still looked at, so a gone one says so
+        rows = (await session.scalars(select(Snapshot).where(Snapshot.status.in_(looked)))).all()
         for row in rows:
             async with state.snapshots_lock:  # Keep waits for the step on this row
                 await session.refresh(row)
-                if row.status not in OPEN:
+                if row.status not in looked:
                     continue
                 try:
                     await _step(state, session, row, now)
@@ -268,10 +270,18 @@ async def _step(state, session, row: Snapshot, now: datetime) -> None:
             row.status, row.removed_at, row.reason = "removed", now, BY_GOOGLE
         return
     ctx = ctx_for(state, row.account_id, row.provider)
+    if row.status == "kept":  # never removed by OmniKrux, whatever the cloud answers
+        try:
+            await still_there(ctx, row, now)
+        except CloudError as exc:
+            log.info("Could not look at kept snapshot %s: %s", row.id, exc)
+        return
     try:
         if not row.tagged:
             await SETTLE[row.type](ctx, row)
         if not due:
+            if row.tagged:
+                await still_there(ctx, row, now)
             return
         if row.native_id is None:  # never found: it may still be in the cloud
             row.status, row.reason = "left", NEVER_FOUND
@@ -285,6 +295,14 @@ async def _step(state, session, row: Snapshot, now: datetime) -> None:
     except AuditUnavailable as exc:
         row.status = "failed"
         row.reason = f"Not removed yet, trying again: {no_audit_message(exc)}"
+
+
+async def still_there(ctx, row: Snapshot, now: datetime) -> bool:
+    """False, and the row says so, when the snapshot is no longer in the cloud."""
+    if row.native_id is None or row.type not in LOOK or await LOOK[row.type](ctx, row):
+        return True
+    row.status, row.removed_at, row.reason = "removed", now, NOT_IN_CLOUD
+    return False
 
 
 async def _remove(state, session, ctx, row: Snapshot, now: datetime) -> None:

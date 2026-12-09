@@ -44,6 +44,17 @@ class Placed:
     home: tuple
     why: str
     sure: bool = True
+    refs: tuple = ()  # the homes the why names, so the final state names can fill `form`
+    form: str = ""
+
+    def said(self, name_of) -> str:
+        return self.form.format(*map(name_of, self.refs)) if self.refs else self.why
+
+
+def _naming(home: tuple, form: str, refs, names: dict[str, str], sure: bool = True) -> Placed:
+    """A why that names states: `form` has one {} per home in `refs`."""
+    refs = tuple(refs)
+    return Placed(home, form.format(*(label(h, names) for h in refs)), sure, refs, form)
 
 
 def family(type_: str) -> str | None:
@@ -118,11 +129,11 @@ def propose(
         )
 
     def shared(item: Item, among: list[tuple]) -> Placed:
-        who = " and ".join(label(h, names) for h in among[:3])
         more = f" and {len(among) - 3} more" if len(among) > 3 else ""
         fam = family(item.type)
         region = item.region if fam == "network" else None
-        return Placed(("foundation", fam, region), f"Shared by {who}{more}")
+        who = " and ".join(["{}"] * len(among[:3]))
+        return _naming(("foundation", fam, region), f"Shared by {who}{more}", among[:3], names)
 
     # 1. tags; global resources without a service tag belong to a foundation
     for item in items:
@@ -163,7 +174,7 @@ def propose(
             elif own:
                 decided = Placed(own, f"Part of network {vpc.name}")
             elif using:
-                decided = Placed(using[0], f"Only {label(using[0], names)} uses this network")
+                decided = _naming(using[0], "Only {} uses this network", using[:1], names)
             else:
                 home = ("foundation", "network", vpc.region)
                 decided = Placed(home, "A network no tagged resource uses", sure=False)
@@ -186,7 +197,7 @@ def propose(
                 later.append(item)
             elif len(found) == 1:
                 verb = "Needs a resource of" if needs else "Used only by"
-                out[item.id] = Placed(found[0], f"{verb} {label(found[0], names)}")
+                out[item.id] = _naming(found[0], verb + " {}", found[:1], names)
             elif family(item.type):
                 out[item.id] = shared(item, found)
             else:
@@ -194,10 +205,11 @@ def propose(
                 linked = uses.get(item.id, ()) if needs else used_by[item.id]
                 weight = Counter(out[i].home for i in linked if i in out)
                 found.sort(key=lambda h: -weight[h])
-                fits = " and ".join(label(h, names) for h in found[:3])
                 most = weight[found[0]] > weight[found[1]]
-                why = f"; most links go to {label(found[0], names)}" if most else ""
-                out[item.id] = Placed(NO_HOME, f"Fits {fits}{why}", sure=False)
+                form = "Fits " + " and ".join(["{}"] * len(found[:3]))
+                form += "; most links go to {}" if most else ""
+                refs = found[:3] + found[:1] if most else found[:3]
+                out[item.id] = _naming(NO_HOME, form, refs, names, sure=False)
         if len(later) == len(waiting):
             break
         waiting = later
@@ -241,8 +253,8 @@ def propose(
     for item in items:
         home = out[item.id].home
         if home[0] == "env" and home[1] not in yours and item.id not in fixed:
-            why = f"Linked to {label(home, names)}, which is already an environment"
-            out[item.id] = Placed(NO_HOME, why, sure=False)
+            why = "Linked to {}, which is already an environment"
+            out[item.id] = _naming(NO_HOME, why, [home], names, sure=False)
 
     # 8. a state prefers one region: global members join their service's biggest one
     sizes = Counter(p.home for p in out.values() if p.home[0] == "service" and p.home[3])

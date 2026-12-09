@@ -95,10 +95,13 @@ LOOK_ONE = {
 }
 
 
+BAD = ("open_admin_ports",)  # looks shown red; the rest are amber
+
+
 def look_list(codes: str) -> list[dict]:
     """One resource's looks as the screens show them."""
     return [{"code": c, "text": LOOK_ONE.get(c, c),
-             "tone": "bad" if c == "open_admin_ports" else "warn"} for c in codes.split()]  # fmt: skip
+             "tone": "bad" if c in BAD else "warn"} for c in codes.split()]  # fmt: skip
 
 
 def look_text(code: str, count: int) -> str:
