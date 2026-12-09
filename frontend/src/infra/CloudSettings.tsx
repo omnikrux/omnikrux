@@ -25,7 +25,7 @@ export function nextText(s: DriftSettings, now: Date): string {
 export function CloudSettings() {
   const client = useQueryClient();
   const now = useNow(30_000);
-  const q = useQuery({ queryKey: KEY, queryFn: () => getJson<DriftSettings>(URL), refetchInterval: d => d.state.data?.checking ? 5_000 : 60_000 });
+  const q = useQuery({ queryKey: KEY, queryFn: () => getJson<DriftSettings>(URL), refetchInterval: d => d.state.data?.checking ? 5_000 : 30_000 });
   const [note, setNote] = useState("");
   async function save(run: () => Promise<DriftSettings>, done: string) {
     setNote("");

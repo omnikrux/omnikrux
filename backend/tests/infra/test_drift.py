@@ -193,7 +193,8 @@ async def test_settings_say_when_and_a_round_checks_what_was_applied(build):
     asked = await client.post("/api/infra/drift/check")
     assert asked.status_code == 202 and asked.json()["checking"] is True
     await drift.tick(state)
-    assert (await history_of(client, env["id"]))[0]["kind"] == "drift"
+    first = (await history_of(client, env["id"]))[0]
+    assert first["kind"] == "drift" and first["actor"] == "local"  # who pressed Check now
 
     got = (await client.put("/api/infra/drift/settings", json={"hours": 12})).json()
     assert got["checked_at"] == "2026-12-07T10:00:00+00:00"

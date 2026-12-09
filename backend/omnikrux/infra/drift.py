@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
+from omnikrux.audit.store import actor_of
 from omnikrux.infra import history
 from omnikrux.infra.engine.tofu import TofuFailed
 from omnikrux.infra.environments import environment_or_404, label
@@ -72,16 +73,20 @@ async def tick(state) -> None:
         ]
     # shortcut: one check at a time across all accounts (so one per account), make it one per
     # account in parallel once a round takes too long
-    for environment_id in ids:
-        await check_soon(state, environment_id)
+    state.drift_round = True
+    try:
+        for environment_id in ids:
+            await check_soon(state, environment_id, asked or history.AUTOMATIC)
+    finally:
+        state.drift_round = False
 
 
-async def check_soon(state, environment_id: str) -> None:
+async def check_soon(state, environment_id: str, actor: str = history.AUTOMATIC) -> None:
     """Checks unless a run goes there; claiming the environment for a run cancels the check."""
     runs = state.runs
     if runs.stopping or environment_id in runs.busy or environment_id in runs.checks:
         return
-    task = asyncio.create_task(check(state, environment_id))
+    task = asyncio.create_task(check(state, environment_id, actor))
     runs.checks[environment_id] = task  # before any await, so claim always sees it
     try:
         await asyncio.wait({task})
@@ -93,7 +98,7 @@ async def check_soon(state, environment_id: str) -> None:
         log.error("The drift check of %s failed", environment_id, exc_info=task.exception())
 
 
-async def check(state, environment_id: str) -> None:
+async def check(state, environment_id: str, actor: str = history.AUTOMATIC) -> None:
     started, lines = state.clock(), []
     async with state.sessionmaker() as session:
         environment = await session.get(Environment, environment_id)
@@ -115,7 +120,7 @@ async def check(state, environment_id: str) -> None:
             log.exception("Checking %s for drift failed", environment_id)
             listed, result, message = [], "failed", FAILED
         row = await history.record(
-            state, session, environment_id=environment_id, kind="drift", actor=history.AUTOMATIC,
+            state, session, environment_id=environment_id, kind="drift", actor=actor,
             started=started, result=result, changes=listed, output=lines, message=message,
         )  # fmt: skip
         drift, notice = advance(environment.drift, row, iso(state.clock()))
@@ -173,7 +178,7 @@ async def settings_out(request: Request, session) -> dict:
         "hours": hours,
         "checked_at": iso(last),
         "next_at": iso(due),
-        "checking": bool(state.runs.checks) or state.drift_asked,
+        "checking": bool(state.runs.checks or state.drift_asked or state.drift_round),
     }
 
 
@@ -197,7 +202,7 @@ async def put_settings(body: DriftSettings, request: Request, session: Session) 
 async def check_now(request: Request, session: Session) -> dict:
     """Checks every environment soon, whatever the interval; it only reads."""
     state = request.app.state
-    state.drift_asked = True
+    state.drift_asked = actor_of(request)  # who pressed Check now is who ran the round
     state.drift_wake.set()
     return await settings_out(request, session)
 
