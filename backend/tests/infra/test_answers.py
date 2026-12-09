@@ -38,7 +38,12 @@ async def test_a_typed_secret_is_stored_used_and_never_shown(infra, fake, tmp_pa
     await codify(infra, (await accepted(infra)).values())
     ids = [q["id"] for q in await secret_questions(infra)]
     new = {"name": "db_pass", "value": TYPED}
-    for bad in ({"name": "Bad Name", "value": TYPED}, {"name": "ok", "value": ""}):
+    for bad in (
+        {"name": "Bad Name", "value": TYPED},
+        {"name": "ok", "value": ""},
+        {"name": "a__b", "value": TYPED},
+        {"name": "ok", "value": "short"},
+    ):
         refused = await call(
             infra,
             "POST",
@@ -94,3 +99,23 @@ async def test_change_an_answer_writes_the_resource_again(infra, fake):  # noqa:
     await call(infra, "POST", f"/questions/{first['id']}/change", {"choice": "nope"}, 422)
     open_ = await call(infra, "POST", f"/questions/{first['id']}", {"choice": "keep"}, 404)
     assert open_["detail"]["code"] == "not_found"
+
+
+def test_dropping_a_block_stops_at_its_own_brace_not_a_heredoc_one():
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    from omnikrux.infra.codify_routes import _drop_written
+
+    text = "\n".join([  # noqa: FLY002
+        'resource "aws_iam_role" "r" {', "  policy = <<EOT", "{", '  "a": 1', "}", "EOT",
+        '  name = "x"', "}", "", 'resource "aws_iam_role" "keep" {', '  name = "k"', "}", "",
+    ])  # fmt: skip
+    env = SimpleNamespace(code={"main.tf": text}, state=None)
+    _drop_written(env, "aws_iam_role.r", None)
+    assert env.code["main.tf"].count("resource ") == 1
+    assert '"keep"' in env.code["main.tf"] and "EOT" not in env.code["main.tf"]
+    with pytest.raises(HTTPException):
+        _drop_written(env, "aws_iam_role.r", None)

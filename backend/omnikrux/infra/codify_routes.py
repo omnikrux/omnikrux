@@ -2,7 +2,6 @@
 questions, and adopt one resource through the same pipeline (`codify.py` does the work)."""
 
 import json
-import re
 import uuid
 from contextlib import suppress
 
@@ -12,7 +11,7 @@ from sqlalchemy import delete, func, select
 
 from omnikrux.audit.store import actor_of
 from omnikrux.infra.codegen import imported
-from omnikrux.infra.codify import CHOICES
+from omnikrux.infra.codify import CHOICES, SHORTEST_SECRET
 from omnikrux.infra.engine.runs import Busy
 from omnikrux.infra.environments import RUN_GOING, begin, finish
 from omnikrux.infra.models import (
@@ -39,8 +38,9 @@ class Start(BaseModel):
 class NewSecret(BaseModel):
     """A secret typed by hand. The value is a SecretStr so no repr or log can print it."""
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")
-    value: SecretStr = Field(min_length=1, max_length=4096)
+    # no double underscore: generated variables are `<block>__<argument>`
+    name: str = Field(pattern=r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$", max_length=40)
+    value: SecretStr = Field(min_length=SHORTEST_SECRET, max_length=4096)
 
 
 class Answer(BaseModel):
@@ -296,8 +296,25 @@ def _drop_written(env: Environment, address: str, box) -> None:
     """Forgets one written resource, its block and its entry in the state, so it is read from the
     cloud again with the new answer. The cloud is never touched."""
     tf_type, name = address.split(".")[:2]
-    block = re.compile(rf'(?ms)^resource "{re.escape(tf_type)}" "{re.escape(name)}" \{{\n.*?^\}}\n')
-    env.code = {file: block.sub("", text) for file, text in (env.code or {}).items()}
+    code = {}
+    found = 0
+    for file, text in (env.code or {}).items():
+        lines, kept, k = text.splitlines(), [], 0
+        while k < len(lines):
+            head = imported._HEAD.fullmatch(lines[k])
+            if head and head.groups() == (tf_type, name):
+                # the parser that reads heredocs, so a "}" inside a value never ends the block
+                _, end = imported._items(lines, k + 1, 2)
+                k, found = end + 1, found + 1
+                continue
+            kept.append(lines[k])
+            k += 1
+        code[file] = "".join(x + "\n" for x in kept)
+    if found != 1:
+        raise fail(
+            409, "not_changeable", "This resource's code could not be found to write it again."
+        )
+    env.code = code
     if env.state:
         state = json.loads(box.decrypt(env.state))
         state["resources"] = [r for r in state.get("resources", []) if not (
@@ -319,14 +336,6 @@ async def _apply_answer(request: Request, session, question_id: str, body: Answe
     if body.choice not in q.choices:
         raise fail(422, "invalid", "Pick one of the answers offered.")
     reason = (body.reason or "").strip() or None
-    secret_id = body.secret_id
-    if body.choice == "secret":
-        if body.new_secret and not secret_id:
-            secret_id = await _hand_secret(request, session, q.state_id, body.new_secret)
-        if not secret_id or await session.get(Secret, secret_id) is None:
-            raise fail(422, "invalid", "Pick an OmniKrux secret.")
-    else:
-        secret_id = None
     if body.choice == "ignore" and not reason:
         raise fail(422, "invalid", "Say why this value stays out of the code.")
     member = await session.get(SplitMember, q.resource_id)
@@ -342,13 +351,21 @@ async def _apply_answer(request: Request, session, question_id: str, body: Answe
         environment.id in request.app.state.runs.busy or request.app.state.codify.active
     ):  # fmt: skip
         raise fail(409, "run_going", RUN_GOING)
+    secret_id = body.secret_id
+    if body.choice == "secret":
+        if body.new_secret and not secret_id:
+            secret_id = await _hand_secret(request, session, q.state_id, body.new_secret)
+        if not secret_id or await session.get(Secret, secret_id) is None:
+            raise fail(422, "invalid", "Pick an OmniKrux secret.")
+    else:
+        secret_id = None
+    if change and member.address and environment is not None:
+        _drop_written(environment, member.address, request.app.state.box)
     record = await begin(request, "infra_codify_change" if change else "infra_codify_answer",
                          "resource", row.name if row else q.resource_id, {"choice": choice})  # fmt: skip
     q.answer = {"choice": body.choice, "secret_id": secret_id, "reason": reason}
     q.answered_at = request.app.state.clock()
     if change:
-        if member.address and environment is not None:
-            _drop_written(environment, member.address, request.app.state.box)
         member.address, member.exception_reason, member.status = None, None, "not_yet"
     if body.choice == "leave_out" or q.kind == "two_states":
         member.state_id = "left_out" if body.choice == "leave_out" else body.choice

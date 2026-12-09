@@ -18,7 +18,7 @@ export function toAnswer(q: Question, f: Fields): Answer | null {
   if (!f.choice) return null;
   if (needs === "reason") return f.reason.trim() ? { choice: f.choice, reason: f.reason.trim() } : null;
   if (needs !== "secret") return { choice: f.choice };
-  if (f.secret === NEW) return /^[a-z][a-z0-9_]{0,39}$/.test(f.name) && f.value ? { choice: f.choice, new_secret: { name: f.name, value: f.value } } : null;
+  if (f.secret === NEW) return /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(f.name) && f.name.length <= 40 && f.value.length >= 6 ? { choice: f.choice, new_secret: { name: f.name, value: f.value } } : null;
   return f.secret ? { choice: f.choice, secret_id: f.secret } : null;
 }
 
@@ -46,7 +46,7 @@ export function AnswerFields({ q, id, value, set }: { q: Question; id: string; v
                 <span className={styles.newSecret}>
                   <input className={shared.find} aria-label="Secret name" placeholder="Name, for example db_password" maxLength={40} autoComplete="off" spellCheck={false} value={value.name} onChange={e => up({ name: e.target.value })} />
                   <input className={shared.find} type="password" aria-label="Secret value" placeholder="Value" autoComplete="new-password" value={value.value} onChange={e => up({ value: e.target.value })} />
-                  <small>Saved encrypted in OmniKrux and never shown again. Name: lower case letters, digits and _.</small>
+                  <small>Saved encrypted in OmniKrux and never shown again. Name: lower case letters, digits and single _. Value: at least 6 characters.</small>
                 </span>
               )}
             </>
@@ -93,10 +93,9 @@ export function GroupCard({ qs, states, onOpen, onAnswered }: { qs: Question[]; 
         <AnswerFields q={qs[0]} id={`g-${qs[0].id}`} value={f} set={setF} />
       </fieldset>
       {job.isError && <Alert error={job.error} />}
-      <button type="submit" className={`${base.btn} ${base.btnPrimary}`} disabled={!answer || !ticked.length || job.isPending} title="Each resource is checked as if answered alone. If a run is going on its state, the answer is refused and the question stays open.">
+      <button type="submit" className={`${base.btn} ${base.btnPrimary}`} disabled={!answer || !ticked.length || job.isPending} title="Each resource is checked as if answered alone. If its state is being written now, the answer is used right after.">
         {job.isPending ? "Saving…" : `Answer ${ticked.length === qs.length ? "all " : ""}${num(ticked.length)}`}
       </button>
-      <small>A resource whose state has a run going stays open with its reason.</small>
     </form>
   );
 }
