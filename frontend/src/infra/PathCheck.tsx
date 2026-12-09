@@ -1,14 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { failure } from "../api/http";
 import { useSearch, usePath, type PathOut, type Resource } from "./api";
-import { Meta, OpenLink } from "./DebugTabs";
+import { Meta, OpenLink, useReturnFocus } from "./DebugTabs";
 import styles from "./Infra.module.css";
 
 export type End = Pick<Resource, "id" | "name" | "kind"> | "internet" | null;
 const A_KINDS = ["vm", "lb"], B_KINDS = ["vm", "database", "lb"];
 const VERDICT = { reachable: "Reachable", blocked: "Blocked", unsure: "Not sure" } as const;
 const HOP = { allow: "Allowed", deny: "Denied", unsure: "Not sure" } as const;
-const SIDE = { from: "From", route: "Route", to: "To" } as const;
+const SIDE = { from: "Leaving A", to: "Entering B" } as const;
+const arrows = (e: KeyboardEvent<HTMLDivElement>) => {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>("input, ul button")];
+  const to = items[items.indexOf(e.target as HTMLElement) + (e.key === "ArrowDown" ? 1 : -1)];
+  if (to) { e.preventDefault(); to.focus(); }
+};
 
 /** The default ends for a resource: a database is the target, a VM or load balancer the source. */
 export const endsFor = (r: Resource): { a: End; b: End } => (r.kind === "database" ? { a: null, b: r } : { a: r, b: null });
@@ -19,18 +25,23 @@ function Picker({ label, value, kinds, internet, onPick }: { label: string; valu
   useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 200); return () => clearTimeout(t); }, [text]);
   const search = useSearch(q, null, value === null && q.length >= 2);
   const hits = (search.data?.groups.flatMap(g => g.resources) ?? []).filter(r => kinds.includes(r.kind ?? "")).slice(0, 8);
+  // The pressed control goes away with its list, so the focus has to be handed on.
+  const picked = useRef(false), changing = useRef(false);
+  const change = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (value && picked.current) change.current?.focus(); picked.current = false; }, [value]);
+  const pick = (e: End) => { picked.current = true; onPick(e); };
   if (value) {
-    return <div className={styles.pick}><span className={styles.hint}>{label}</span><span><b>{value === "internet" ? "The internet" : value.name}</b> <button type="button" className={`${styles.link} ${styles.inline}`} aria-label={`Change ${label}`} onClick={() => onPick(null)}>Change</button></span></div>;
+    return <div className={styles.pick}><span className={styles.hint}>{label}</span><span><b>{value === "internet" ? "The internet" : value.name}</b> <button ref={change} type="button" className={`${styles.link} ${styles.inline}`} aria-label={`Change ${label}`} onClick={() => { changing.current = true; onPick(null); }}>Change</button></span></div>;
   }
   return (
-    <div className={styles.pick}>
+    <div className={styles.pick} onKeyDown={arrows}>
       <label>
         <span className={styles.hint}>{label}</span>
-        <input type="text" className={styles.field} value={text} autoComplete="off" spellCheck={false} placeholder="Search for a VM, database or load balancer" onChange={e => setText(e.target.value)} />
+        <input type="text" autoFocus={changing.current} className={styles.field} value={text} autoComplete="off" spellCheck={false} placeholder="Search for a VM, database or load balancer" onChange={e => setText(e.target.value)} />
       </label>
       <ul className={styles.plain} aria-label={`${label} matches`}>
-        {internet && <li><button type="button" className={styles.opt} onClick={() => onPick("internet")}>The internet</button></li>}
-        {hits.map(r => <li key={r.id}><button type="button" className={styles.opt} onClick={() => onPick(r)}><b>{r.name}</b> <small>{r.type}{r.region ? `, ${r.region}` : ""}, {r.account}</small></button></li>)}
+        {internet && <li><button type="button" className={styles.opt} onClick={() => pick("internet")}>Use the internet</button></li>}
+        {hits.map(r => <li key={r.id}><button type="button" className={styles.opt} onClick={() => pick(r)}><b>{r.name}</b> <small>{r.native_id.split("/").pop()}{r.ips[0] ? `, ${r.ips[0]}` : ""}, {r.type}{r.region ? `, ${r.region}` : ""}, {r.account}</small></button></li>)}
       </ul>
       {q.length >= 2 && search.data && hits.length === 0 && <p className={styles.hint}>No VM, database or load balancer matches.</p>}
       {search.isError && <p className={styles.alert} data-tone="bad" role="alert"><span>{failure(search.error)}</span></p>}
@@ -42,10 +53,13 @@ function Picker({ label, value, kinds, internet, onPick }: { label: string; valu
 export default function PathCheck({ start, now, onClose, onOpen, onResult }: {
   start: { a: End; b: End }; now: Date; onClose(): void; onOpen(id: string): void; onResult(r: PathOut): void;
 }) {
+  useReturnFocus();
   const root = useRef<HTMLElement>(null);
   const [a, setA] = useState<End>(start.a);
   const [b, setB] = useState<End>(start.b);
-  const [port, setPort] = useState("443");
+  const [typed, setPort] = useState<string | null>(null);
+  const database = !!b && b !== "internet" && b.kind === "database";
+  const port = typed ?? (database ? "5432" : "443");
   const [protocol, setProtocol] = useState<"tcp" | "udp">("tcp");
   const run = usePath();
   useEffect(() => { root.current?.focus(); }, []);
@@ -68,6 +82,8 @@ export default function PathCheck({ start, now, onClose, onOpen, onResult }: {
             <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!a || !b || !okPort || run.isPending}>Check path</button>
           </div>
           {!okPort && <p className={styles.hint} role="alert">The port is a number from 1 to 65535.</p>}
+          {(!a || !b) && <p className={styles.hint}>Choose {!a ? "From (A)" : "To (B)"} to check.</p>}
+          {database && <p className={styles.hint}>PostgreSQL uses 5432, MySQL 3306.</p>}
         </form>
         {run.isPending && <p className={styles.hint} role="status"><span className={styles.spin} aria-hidden="true" /> Reading the rules…</p>}
         {run.isError && <p className={styles.alert} data-tone="bad" role="alert"><span>{failure(run.error)}</span></p>}
@@ -81,7 +97,7 @@ export default function PathCheck({ start, now, onClose, onOpen, onResult }: {
                 {d.hops.map((h, i) => (
                   <li key={i} className={styles.check}>
                     <span className={styles.badge} data-tone={h.verdict === "allow" ? "ok" : h.verdict === "deny" ? "bad" : "warn"}>{HOP[h.verdict]}</span>
-                    <span><small className={styles.hint}>{SIDE[h.side]}, {h.name}</small><br />{h.text} <OpenLink id={h.resource_id} label={h.name} onOpen={onOpen} /></span>
+                    <span><small className={styles.hint}>{h.side === "route" ? h.name : `${SIDE[h.side]}: ${h.name}`}</small><br />{h.text} <OpenLink id={h.resource_id} label={h.name} onOpen={onOpen} /></span>
                   </li>
                 ))}
               </ol>

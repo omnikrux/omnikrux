@@ -83,3 +83,5 @@ td .whys { margin: 0; }
 @container (max-width: 1000px) {
   .work[data-panel] { grid-template-columns: minmax(0, 1fr); }
 }
+
+@media (max-width: 900px) { td .whys span { white-space: normal; } }

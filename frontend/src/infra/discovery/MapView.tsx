@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { useInventory, useMap, type Territory, type Tile } from "./api";
 import type { ViewProps } from "./InventoryView";
 import Inspector from "./Inspector";
@@ -13,10 +13,21 @@ const tileLabel = (t: Tile) => [t.name, t.type, t.state, ...t.looks.map(l => l.t
 const tone = (tiles: Tile[]) => (tiles.some(t => t.looks.some(l => l.tone === "bad")) ? "bad" : tiles.some(t => t.looks.length) ? "warn" : undefined);
 
 function Tiles({ tiles, openId, onOpen }: { tiles: Tile[]; openId: string | null; onOpen(id: string): void }) {
+  // One tab stop for the whole group; the arrows move inside it.
+  const [at, setAt] = useState(0);
+  const stop = Math.min(at, tiles.length - 1);
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const all = [...e.currentTarget.querySelectorAll("button")];
+    const i = all.indexOf(e.target as HTMLButtonElement);
+    const to = { ArrowLeft: i - 1, ArrowUp: i - 1, ArrowRight: i + 1, ArrowDown: i + 1, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    all[to]?.focus();
+  };
   return (
-    <div className={styles.tiles}>
-      {tiles.map(t => (
-        <button key={t.id} type="button" className={styles.mtile} data-own={t.ownership.status} data-tone={tone([t])} data-off={t.state === "stopped" || undefined}
+    <div className={styles.tiles} onKeyDown={onKey}>
+      {tiles.map((t, i) => (
+        <button key={t.id} type="button" data-res={t.id} tabIndex={i === stop ? 0 : -1} onFocus={() => setAt(i)} className={styles.mtile} data-own={t.ownership.status} data-tone={tone([t])} data-off={t.state === "stopped" || undefined}
           aria-pressed={t.id === openId} aria-label={tileLabel(t)} title={tileLabel(t)} onClick={() => onOpen(t.id)} />
       ))}
     </div>
@@ -92,10 +103,10 @@ export default function MapView(p: ViewProps) {
             <div className={styles.map}>
               {regions.map(region => {
                 const mine = m.territories.filter(t => t.region === region);
-                if (!mine.length) return null;
                 return (
                   <section key={region ?? "global"} className={`${base.island} ${styles.col}`} aria-label={`Region ${regionLabel(region)}`}>
-                    <h2>{regionLabel(region)} <span>{plural(mine.reduce((n, t) => n + t.tiles.length, 0), "resource")}</span></h2>
+                    <h2>{regionLabel(region)} {mine.length > 0 && <span>{plural(mine.reduce((n, t) => n + t.tiles.length, 0), "resource")}</span>}</h2>
+                    {mine.length === 0 && <p className={base.hint}>No service here: only resources made by the cloud, owned elsewhere or in no service. They are listed below.</p>}
                     {mine.map(t => <Land key={`${t.service} ${t.env}`} labels={labels} t={t} openId={p.openId} onOpen={p.onOpen} />)}
                   </section>
                 );

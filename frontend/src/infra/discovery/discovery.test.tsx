@@ -83,6 +83,8 @@ describe("Cloud discovery", () => {
     fireEvent.keyDown(panel, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     expect(location.hash).toBe("#/infra/inventory/ec2%3Ainstance");
+    // The click left the focus on the page: it still comes back to the row.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "web-1" })));
   });
 
   it("leaves an unread cell blank and says global only where that is true", () => {

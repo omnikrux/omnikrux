@@ -111,7 +111,7 @@ it("sends the suggested answer, and a secret or a reason only when the choice ne
 });
 
 it("shows each member's code status and exception reason", async () => {
-  const row = (id: string, status: string, exception_reason: string | null = null) => ({ resource_id: id, name: id, type: "aws_sqs_queue", category: "integration", why: null, sure: "sure", status, exception_reason });
+  const row = (id: string, status: string, exception_reason: string | null = null) => ({ resource_id: id, name: id, native_id: id, region: null, type: "aws_sqs_queue", category: "integration", why: null, sure: "sure", status, exception_reason });
   api({ members: [row("done", "in_code"), row("gap", "exceptions", "The password is ignored."), row("stuck", "needs_you"), row("left", "not_yet")] });
   show("#/infra/split");
   await press("shop");

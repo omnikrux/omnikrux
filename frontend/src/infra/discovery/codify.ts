@@ -23,7 +23,7 @@ const enc = encodeURIComponent;
 export function useWritable(states: SplitState[]) {
   const environments = useEnvironments().data?.environments ?? [];
   const byHand = new Set(environments.filter(e => e.definitions?.length).map(e => e.id));
-  return states.filter(s => s.accepted && !byHand.has(s.environment_id ?? ""));
+  return states.filter(s => s.accepted && s.count > 0 && !byHand.has(s.environment_id ?? ""));
 }
 
 /** The newest run, so a reload finds it again. */

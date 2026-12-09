@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { failure } from "../../api/http";
 import { CopyButton } from "../../features/inspector/CopyButton";
-import { ago, providerOf, type Resource } from "../api";
+import { ago, providerOf, RELATION, type Resource } from "../api";
 import { AccessTab, ChangesTab, TabRow } from "../DebugTabs";
 import { useColumns, useInspected, type Row } from "./api";
 import { useAdopt, useWritable } from "./codify";
@@ -118,7 +118,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             {!parent && related.length === 0 && <p className={base.hint}>OmniKrux found nothing linked to this resource.</p>}
             <ul className={base.plain}>
               {parent && <li className={styles.rel}><span>Parent</span>{link(parent, parent)}</li>}
-              {related.map(x => <li key={x.id} className={styles.rel}><span>{x.relation === "parent" ? "Parent" : "Child"}</span>{link(x.id, x.name)}<small className={base.hint}>{x.type}</small></li>)}
+              {related.map(x => <li key={x.id} className={styles.rel}><span>{RELATION[x.relation]}</span>{link(x.id, x.name)}<small className={base.hint}>{x.type}</small></li>)}
             </ul>
           </>
         )}

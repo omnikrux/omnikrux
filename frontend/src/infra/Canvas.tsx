@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { failure } from "../api/http";
 import { useCanvas, type CanvasOut, type CanvasTarget, type PathOut } from "./api";
-import { Meta } from "./DebugTabs";
+import { Meta, useReturnFocus } from "./DebugTabs";
 import styles from "./Infra.module.css";
 
 type Block = CanvasOut["blocks"][number];
@@ -27,10 +27,11 @@ export function layout(blocks: Block[]) {
     const leaves = live.filter(b => !hasKids(b));
     let cx = x, tall = 0;
     if (leaves.length) {
-      let cy = y;
-      for (const b of leaves) { place(b, cx, cy); cy += LH + GAP; }
-      cx += LW + GAP;
-      tall = cy - GAP - y;
+      // Wrapped into columns: one tall column would be fitted down to unreadable names.
+      const per = Math.max(8, Math.ceil(Math.sqrt(leaves.length * 2)));
+      leaves.forEach((b, i) => place(b, x + Math.floor(i / per) * (LW + GAP), y + (i % per) * (LH + GAP)));
+      cx += Math.ceil(leaves.length / per) * (LW + GAP);
+      tall = Math.min(per, leaves.length) * (LH + GAP) - GAP;
     }
     for (const b of live.filter(hasKids)) {
       if (placed.has(b.id)) continue;
@@ -108,6 +109,7 @@ function BlockG({ b, box, container, state, onKey, onClick }: { b: Block; box: B
 export default function Canvas({ target, title, now, path, onOpen, onClose }: {
   target: CanvasTarget; title: string; now: Date; path: PathOut | null; onOpen(id: string): void; onClose(): void;
 }) {
+  useReturnFocus();
   const q = useCanvas(target);
   const d = q.data;
   const root = useRef<HTMLElement>(null);
@@ -190,7 +192,7 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
         {d && d.blocks.length === 0 && !d.error && <p className={styles.hint}>Nothing to draw here yet.</p>}
         {d && d.blocks.length > 0 && (
           <p className={styles.legend}>
-            <span><i className={styles.swatch} />Rule, route or target</span><span><i className={`${styles.swatch} ${styles.swDash}`} />Peering or DNS</span>
+            {d.lines.length > 0 && <><span><i className={styles.swatch} />Rule, route or target</span><span><i className={`${styles.swatch} ${styles.swDash}`} />Peering or DNS</span></>}
             {drawn && <span><i className={styles.swatch} data-tone={drawn.tone === "bad" ? "ok" : drawn.tone} />Path checked{drawn.tone === "bad" ? <><i className={styles.swatch} data-tone="bad" />Where it is blocked</> : ""}</span>}
             <span className={styles.hint}>Drag to move, ctrl and wheel to zoom, Tab to a block and Enter to open it</span>
           </p>

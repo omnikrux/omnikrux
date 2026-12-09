@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { ago, type Account, type Resource } from "../api";
+import type { Account, Resource } from "../api";
 import { useCoverage } from "./api";
 import { useRunEnd } from "./codify";
 import CodeView from "./CodeView";
 import CoverageView from "./CoverageView";
 import InventoryView from "./InventoryView";
 import MapView from "./MapView";
-import { plural } from "./parts";
+import { plural, ScanFailed } from "./parts";
 import ScanView from "./ScanView";
 import SplitView from "./SplitView";
 import base from "../Infra.module.css";
@@ -34,17 +34,19 @@ export default function Discovery({ view, now, accounts, onCheckPath, onCanvas }
 }) {
   useRunEnd();
   const [openId, setOpenId] = useState<string | null>(null);
-  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [from, setFrom] = useState<{ id: string; el: HTMLElement | null } | null>(null);
   const place = view.name === "inventory" ? `inventory ${view.type}` : view.name;
   useEffect(() => setOpenId(null), [place]);
-  const open = (id: string) => { if (!openId) setOpener(document.activeElement as HTMLElement | null); setOpenId(id); };
-  const close = () => { setOpenId(null); setTimeout(() => opener?.isConnected && opener.focus(), 0); };
+  const open = (id: string) => { if (!openId) setFrom({ id, el: document.activeElement as HTMLElement | null }); setOpenId(id); };
+  // The row or tile of what was opened; a click can leave the focus on the page itself, and a refresh can replace the element.
+  const close = () => {
+    setOpenId(null);
+    setTimeout(() => (document.querySelector<HTMLElement>(`[data-res="${from?.id}"]`) ?? (from?.el?.isConnected ? from.el : null))?.focus(), 0);
+  };
   const inspect = { now, accounts, openId, onOpen: open, onClose: close, onCheckPath, onCanvas };
   return (
     <>
-      {view.name !== "scan" && accounts.filter(a => a.state === "failed" && a.error).map(a => (
-        <p key={a.id} className={base.alert} data-tone="warn" role="alert"><span><b>{a.name} could not be scanned.</b> {a.error!.message} {a.updated_at ? `What you see of it was read ${ago(a.updated_at, now)}.` : "Nothing was read from it yet."}</span></p>
-      ))}
+      {view.name !== "scan" && accounts.filter(a => a.state === "failed" && a.error).map(a => <ScanFailed key={a.id} a={a} now={now} />)}
       {(view.name === "inventory" || view.name === "map" || view.name === "split" || view.name === "code") && <Unread />}
       {view.name === "inventory" && <InventoryView type={view.type} {...inspect} />}
       {view.name === "map" && <MapView {...inspect} />}

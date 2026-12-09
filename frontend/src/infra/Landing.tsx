@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import { ago, daysLeft, providerOf, PROVIDERS, shortDay, type Account, type Attention as Row, type Overview, type Provider } from "./api";
+import { useEnvironments } from "./build/api";
 import styles from "./Infra.module.css";
 
 export function Mark({ provider }: { provider: Provider }) {
@@ -155,10 +156,22 @@ export function Attention({ o, now, onLook, onOpen }: { o: Overview; now: Date; 
 
 const changeText = (c: Overview["changes"][number]) => (c.change === "state" ? `${c.before ?? "unknown"} to ${c.after ?? "unknown"}` : c.change);
 
+/** A whole sync's worth of losses is said once, with what it leaves out of date. */
+function Gone({ count, at, now }: { count: number; at: string; now: Date }) {
+  const stale = useEnvironments().data?.environments.filter(e => e.gone).length ?? 0;
+  return (
+    <p className={styles.alert} data-tone="warn">
+      <span>{count >= 500 ? "500 or more" : count.toLocaleString()} resources disappeared in the sync {ago(at, now)}.</span>
+      {stale > 0 && <a href="#/infra/build">{plural(stale, "environment")} {stale === 1 ? "is" : "are"} out of date</a>}
+    </p>
+  );
+}
+
 export function Changes({ o, now, onOpen }: { o: Overview; now: Date; onOpen(id: string): void }) {
   return (
     <section className={`${styles.island} ${styles.tile}`} aria-labelledby="infra-changes">
       <h2 id="infra-changes">Recent changes <small>Seen between syncs</small></h2>
+      {(o.disappeared ?? 0) >= 10 && o.changes[0] && <Gone count={o.disappeared!} at={o.changes[0].at} now={now} />}
       {o.changes.length === 0 && <p className={styles.hint}>No changes seen between syncs yet.</p>}
       <ul className={styles.plain}>
         {o.changes.map((c, i) => (
