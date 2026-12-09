@@ -13,7 +13,7 @@ const REFRESH_MS = 30_000;
 export function useCloudAccounts(enabled = true) {
   return useQuery({ queryKey: ACCOUNTS_QUERY_KEY, queryFn: () => getJson<CloudAccount[]>("/api/cloud/accounts"), enabled,
     // A new account is checked in the background: look again soon, not in 30 s.
-    refetchInterval: q => (q.state.data?.some(account => account.check.state === "never") ? 2_000 : REFRESH_MS) });
+    refetchInterval: q => (q.state.data?.some(account => account.check?.state === "never") ? 2_000 : REFRESH_MS) });
 }
 
 export function useCliLogins() {
