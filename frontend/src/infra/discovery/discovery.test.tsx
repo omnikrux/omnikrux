@@ -231,6 +231,14 @@ describe("Cloud discovery", () => {
     expect(screen.getByText("queue-0, sqs:queue")).toBeTruthy();
   });
 
+  it("counts a type's problems and its warnings apart", async () => {
+    inv = { ...inventory, categories: [{ name: "Compute", types: [{ type: "ec2:instance", label: "Virtual machines", count: 24, problems: 24, bad: 1, warn: 23, typed: true }] }] };
+    show("#/infra/inventory");
+    const nav = await screen.findByRole("navigation", { name: "Resource types found" });
+    expect(nav.querySelector('[data-tone="bad"]')?.getAttribute("aria-label")).toBe("1 problem");
+    expect(nav.querySelector('[data-tone="warn"]')?.getAttribute("aria-label")).toBe("23 warnings");
+  });
+
   it("marks a type with only warnings as a warning, not a failure", async () => {
     inv = { ...inventory, categories: [{ name: "Compute", types: [{ type: "ec2:instance", label: "Virtual machines", count: 2, problems: 1, bad: 0, warn: 1, typed: true }] }] };
     show("#/infra/inventory");

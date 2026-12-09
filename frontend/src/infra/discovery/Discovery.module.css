@@ -32,7 +32,8 @@
 .cat { break-inside: avoid; margin-bottom: 10px; padding: 12px 0 8px; }
 .cat h2 { display: flex; justify-content: space-between; padding: 0 16px 8px; font-size: 14px; }
 .cat h2 em { font-style: normal; font-variant-numeric: tabular-nums; }
-.cat a { display: grid; grid-template-columns: minmax(0, 1fr) 60px 48px 34px; gap: 10px; align-items: center; padding: 5px 16px; color: var(--okx-text); text-decoration: none; }
+.cat a { display: grid; grid-template-columns: minmax(0, 1fr) 60px 48px 68px; gap: 10px; align-items: center; padding: 5px 16px; color: var(--okx-text); text-decoration: none; }
+.cat a > span:last-child { white-space: nowrap; }
 .cat a:hover { background: var(--okx-hover); }
 .bar, .prog { height: 6px; border-radius: 3px; background: var(--okx-surface-3); overflow: hidden; }
 .bar i, .prog b { display: block; height: 100%; background: var(--eks); border-radius: 3px; }

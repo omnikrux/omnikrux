@@ -12,10 +12,17 @@ const TAGS_SHOWN = 2;
 
 export interface ViewProps { now: Date; accounts: Account[]; openId: string | null; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void }
 
-/** Red only when something is really wrong; a missing tag is a warning. */
+/** Real problems in red and warnings (a missing tag) in amber, each counted on its own. */
 function Problems({ t }: { t: Inventory["categories"][number]["types"][number] }) {
-  const bad = t.bad ?? t.problems - (t.warn ?? 0);
-  return <span className={base.badge} data-tone={bad > 0 ? "bad" : "warn"} aria-label={plural(t.problems, "problem")}>{num(t.problems)}</span>;
+  const warn = t.warn ?? 0;
+  const bad = t.bad ?? t.problems - warn;
+  return (
+    <span>
+      {bad > 0 && <span className={base.badge} data-tone="bad" aria-label={plural(bad, "problem")}>{num(bad)}</span>}
+      {" "}
+      {warn > 0 && <span className={base.badge} data-tone="warn" aria-label={plural(warn, "warning")}>{num(warn)}</span>}
+    </span>
+  );
 }
 
 /** The types that match the filter, the most numerous first. */
