@@ -3,9 +3,11 @@
 import json
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from omnikrux.infra.models import Secret
+from omnikrux.infra.environments import label
+from omnikrux.infra.models import Environment, Question, Secret, SplitMember, SplitState
+from tests.infra.conftest import NOW
 from tests.infra.test_codify import accepted, call, code_of, codify, fake, stored, written  # noqa: F401
 
 TYPED = "hand-typed-VALUE-8c1f"
@@ -119,3 +121,58 @@ def test_dropping_a_block_stops_at_its_own_brace_not_a_heredoc_one():
     assert '"keep"' in env.code["main.tf"] and "EOT" not in env.code["main.tf"]
     with pytest.raises(HTTPException):
         _drop_written(env, "aws_iam_role.r", None)
+
+
+async def typed_secret(infra) -> tuple[Secret, dict]:
+    """The lambdas answered with one typed secret; that secret and the states by name."""
+    states = await accepted(infra)
+    await codify(infra, states.values())
+    ids = [q["id"] for q in await secret_questions(infra)]
+    new = {"name": "db_pass", "value": TYPED}
+    body = {"question_ids": ids, "answer": {"choice": "secret", "new_secret": new}}
+    await call(infra, "POST", "/questions-many", body)
+    await written(infra)
+    async with infra.app.state.sessionmaker() as session:
+        typed = select(Secret).where(Secret.variable.endswith("manual_db_pass"))
+        return (await session.scalars(typed)).one(), states
+
+
+async def test_a_secret_another_environment_uses_holds_back_removal(infra, fake):  # noqa: F811
+    fake.until["aws_lambda_function"] = {"environment"}
+    secret, _ = await typed_secret(infra)
+    async with infra.app.state.sessionmaker() as session:
+        other = (await session.scalars(select(SplitState).where(
+            SplitState.environment_id.is_not(None),
+            SplitState.environment_id != secret.environment_id,
+        ))).first()  # fmt: skip
+        name = label(await session.get(Environment, other.environment_id))
+        session.add(Question(id="borrowed", state_id=other.id, resource_id="r", kind="returned_secret",
+                             label="password", message="", choices=[], suggested="secret", created_at=NOW,
+                             answer={"choice": "secret", "secret_id": secret.id}))  # fmt: skip
+        await session.commit()
+    url = f"/environments/{secret.environment_id}"
+    refused = await call(infra, "DELETE", url, status=409)
+    assert refused["detail"] == {
+        "code": "secret_used",
+        "message": f"{name} uses a secret of this environment. Change their answers first.",
+    }
+    async with infra.app.state.sessionmaker() as session:
+        await session.delete(await session.get(Question, "borrowed"))
+        await session.commit()
+    assert (await infra.client.delete(f"/api/infra{url}")).status_code == 204
+
+
+async def test_an_answer_whose_secret_is_gone_is_asked_again(infra, fake):  # noqa: F811
+    fake.until["aws_lambda_function"] = {"environment"}
+    secret, states = await typed_secret(infra)
+    async with infra.app.state.sessionmaker() as session:
+        await session.delete(await session.get(Secret, secret.id))
+        await session.execute(  # written again, as after its environment was removed
+            update(SplitMember)
+            .where(SplitMember.state_id == states["payments-prod"]["id"])
+            .values(status="not_yet")
+        )
+        await session.commit()
+    run = await codify(infra, [states["payments-prod"]])
+    assert "failed" not in json.dumps(run), run
+    assert len(await secret_questions(infra)) == 2  # asked again, nothing raised

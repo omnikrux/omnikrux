@@ -27,7 +27,7 @@ from omnikrux.infra.models import (
     SplitState,
 )
 from omnikrux.infra.providers.base import Detail
-from tests.infra.conftest import found
+from tests.infra.conftest import NOW, found
 
 TOFU = shutil.which(os.environ.get("OMNIKRUX_TOFU") or "tofu")
 pytestmark = pytest.mark.skipif(TOFU is None, reason="OpenTofu is not installed")
@@ -442,16 +442,73 @@ async def test_adopt_imports_and_ends_in_sync_then_drift(build):
     await build.synced()
     env = (await client.get(f"/api/infra/environments/{env['id']}")).json()
     assert env["status"] == "drift"
-    drift = (await client.get(f"/api/infra/environments/{env['id']}/drift")).json()
+    url = f"/api/infra/environments/{env['id']}"
+    drift = (await client.get(f"{url}/drift")).json()
     assert drift["items"] == [
         {"key": "web-1", "field": "core.size", "definition": None, "live": "big"}
     ]
-    kept = await client.post(
-        f"/api/infra/environments/{env['id']}/drift/web-1", json={"choice": "keep"}
-    )
+    back = await client.post(f"{url}/drift/web-1", json={"choice": "revert"})
+    build.app.state.clock = lambda: NOW + timedelta(minutes=5)
+    await applied(
+        client, await ended(client, back.json()["plan"]["id"])
+    )  # Put it back: the copy read before says nothing
+    assert (await client.get(f"{url}/drift")).json()["items"] == []
+    assert (await client.get(url)).json()["status"] == "in_sync"
+
+    build.app.state.clock = lambda: NOW + timedelta(minutes=10)
+    await build.synced()  # the cloud still says big
+    async with build.app.state.sessionmaker() as session:  # as a check found it
+        (await session.get(Environment, env["id"])).drift = {"status": "drifted", "noticed": True}
+        await session.commit()
+    assert (await client.get(url)).json()["status"] == "drift"
+    kept = await client.post(f"{url}/drift/web-1", json={"choice": "keep"})
     assert kept.status_code == 200 and kept.json()["plan"] is None
     assert kept.json()["environment"]["definitions"][0]["core"] == {"size": "big"}
     assert kept.json()["environment"]["status"] == "in_sync"
+    assert kept.json()["environment"]["drift"]["status"] == "in_sync"
+    rows = (await client.get(f"{url}/history")).json()["items"]
+    assert (rows[0]["kind"], rows[0]["message"]) == ("drift", "Kept the live value of web-1.")
+
+    build.app.state.clock = lambda: NOW + timedelta(minutes=15)
+    build.readers["azure"].resources = []  # deleted in the cloud
+    await build.synced()
+    assert (await client.get(f"{url}/drift")).json()["items"] == [
+        {"key": "web-1", "field": None, "definition": None, "live": None, "missing": True}
+    ]
+    assert (await client.get(url)).json()["status"] == "drift"
+    refused = await client.post(f"{url}/drift/web-1", json={"choice": "keep"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "missing"
+
+
+async def adopted(build, tags) -> dict:
+    build.readers["azure"].resources = [found("/subs/sub/vms/web-1", tags=tags)]
+    await build.synced()
+    body = {"service": tags["service"], "environment": tags["env"]}
+    answer = await build.client.post("/api/infra/environments/adopt", json=body)
+    assert answer.status_code == 201, answer.text
+    plan = await ended(build.client, answer.json()["plan"]["id"], ("applied", "failed"))
+    assert plan["status"] == "applied", plan
+    url = f"/api/infra/environments/{answer.json()['environment']['id']}"
+    return (await build.client.get(url)).json()
+
+
+async def test_stop_managing_forgets_an_adopted_environment_and_keeps_the_cloud(build):
+    env = await adopted(build, {"service": "shop", "env": "dev"})
+    assert env["stop_managing"] is True and env["removable"] is True
+    async with build.app.state.sessionmaker() as session:
+        plans = len(list(await session.scalars(select(Plan))))
+    audits = len(build.hub.audit)
+    gone = await build.client.delete(f"/api/infra/environments/{env['id']}")
+    assert gone.status_code == 204, gone.text
+    assert actions(build.hub)[audits:] == [("infra_environment_remove", "succeeded")]  # no apply
+    assert "stop_managing" in json.dumps(build.hub.audit[audits])
+    async with build.app.state.sessionmaker() as session:  # no destroy ran: its plans are forgotten
+        assert plans and not list(await session.scalars(select(Plan)))
+        resource = await session.scalar(select(Resource))
+        assert resource is not None and resource.environment_id is None
+        assert resource.ownership == "codable"
+        assert await session.get(Environment, env["id"]) is None
+    assert build.readers["azure"].resources  # the cloud is as it was
 
 
 async def test_a_restart_fails_what_ran_and_waits_again_for_what_waited(build):
