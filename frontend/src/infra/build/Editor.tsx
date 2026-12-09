@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { failure } from "../../api/http";
+import { failure, getJson } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, type Account } from "../api";
-import { chooseDrift, countsText, goneText, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
+import { chooseDrift, countsText, goneText, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, useHistory, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
 import BuildCanvas, { DRAG_TYPE } from "./BuildCanvas";
 import Form from "./Form";
 import PlanView from "./PlanView";
@@ -88,7 +88,7 @@ function DriftList({ drift, busy, oracle, onChoose }: { drift: Drift[]; busy: bo
   );
 }
 
-function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }: { env: Environment; first: boolean; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): void }) {
+function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }: { env: Environment; first: boolean; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void> }) {
   const client = useQueryClient();
   const [defs, setDefs] = useState(env.definitions);
   const [selected, setSelected] = useState<string | null>(null);
@@ -193,7 +193,7 @@ function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }:
   const drifted = drift.data?.items ?? [];
   const driftCount = new Set(drifted.map(d => d.key)).size;
   const check = env.drift;
-  const openCheck = check && <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => onOpenCheck(check.history_id)}>Open the check</button>;
+  const openCheck = check && <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => void onOpenCheck(check.history_id)}>Open the check</button>;
 
   return (
     <>
@@ -272,6 +272,17 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
   const client = useQueryClient();
   const [revision, setRevision] = useState(0);
   const [openHistory, setOpenHistory] = useState<string | null>(null);
+  const newest = useHistory(id).data?.items[0]?.id;
+  const seen = useRef<string | undefined>(undefined);
+  // A check or run that ended while the page is open: take its drift line, leave the definitions being edited alone.
+  useEffect(() => {
+    if (!newest || seen.current === newest) return;
+    const first = seen.current === undefined;
+    seen.current = newest;
+    if (first) return;
+    void getJson<Environment>(`/api/infra/environments/${encodeURIComponent(id)}`)
+      .then(fresh => client.setQueryData<Environment>(["infra", "environment", id], old => old && { ...old, drift: fresh.drift }), () => undefined);
+  }, [newest, id, client]);
   const set = (e: Environment) => client.setQueryData(["infra", "environment", id], e);
   const onEnv = (e: Environment, reload?: boolean) => {
     set(e);
@@ -282,7 +293,8 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
   if (q.isPending) return <p className={shared.hint} role="status">Loading the environment…</p>;
   if (q.isError && !q.data) return <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><a href="#/infra/build">All environments</a></p>;
   const env = q.data;
-  const openCheck = (historyId: string) => {
+  const openCheck = async (historyId: string) => {
+    await client.refetchQueries({ queryKey: ["infra", "environment", id, "history"], exact: true }); // the check may be newer than the list
     setOpenHistory(historyId);
     requestAnimationFrame(() => {
       const item = document.getElementById(historyItemId(historyId));

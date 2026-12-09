@@ -21,6 +21,7 @@ _SCHEMA = [
     drift_checked_at DATETIME,
     PRIMARY KEY (id)
 )""",
+    "INSERT INTO infra_settings (id, drift_hours) VALUES (1, 6)",
     """CREATE TABLE infra_history (
     id VARCHAR NOT NULL,
     environment_id VARCHAR NOT NULL,

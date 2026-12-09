@@ -28,7 +28,8 @@ def counts(listed: list[dict]) -> tuple[int, int, int]:
     actions = Counter(c["action"] for c in listed)
     return (
         actions["create"] + actions["replace"],
-        actions["update"],
+        # an import that would also change fields counts as a change; a bare import does not
+        actions["update"] + sum(1 for c in listed if c["action"] == "import" and c.get("fields")),
         actions["delete"] + actions["replace"],
     )
 

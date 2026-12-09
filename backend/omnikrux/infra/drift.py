@@ -79,7 +79,7 @@ async def tick(state) -> None:
 async def check_soon(state, environment_id: str) -> None:
     """Checks unless a run goes there; claiming the environment for a run cancels the check."""
     runs = state.runs
-    if environment_id in runs.busy or environment_id in runs.checks:
+    if runs.stopping or environment_id in runs.busy or environment_id in runs.checks:
         return
     task = asyncio.create_task(check(state, environment_id))
     runs.checks[environment_id] = task  # before any await, so claim always sees it
@@ -119,7 +119,8 @@ async def check(state, environment_id: str) -> None:
             started=started, result=result, changes=listed, output=lines, message=message,
         )  # fmt: skip
         drift, notice = advance(environment.drift, row, iso(state.clock()))
-        environment.drift = drift
+        # Marked as told before telling: a run cancelling this check mid call then never tells twice.
+        environment.drift = drift | {notice: True} if notice else drift
         await session.commit()
         if notice is None:
             return
@@ -129,8 +130,8 @@ async def check(state, environment_id: str) -> None:
         else:
             title = f"{name} could not be checked for drift {WARN_AFTER} times in a row."
         link = f"/#/infra/build/{quote(environment_id, safe='')}"
-        if await state.hub_cloud.notify(title, link):
-            environment.drift = drift | {notice: True}
+        if not await state.hub_cloud.notify(title, link):
+            environment.drift = drift  # the hub did not take it: the next check tries again
             await session.commit()
 
 
@@ -145,7 +146,7 @@ def advance(old: dict | None, row: History, now: str) -> tuple[dict, str | None]
         return new, "warned" if failures >= WARN_AFTER and not old.get("warned") else None
     base = {"checked_at": now, "history_id": row.id, "message": None, "failures": 0,
             "warned": False}  # fmt: skip
-    if not row.changes:
+    if not (row.added or row.changed or row.removed):
         return {"status": "in_sync", **base}, None  # the drift is over: the next one is new
     counts = {"added": row.added, "changed": row.changed, "removed": row.removed}
     noticed = old.get("noticed", False)

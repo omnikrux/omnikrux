@@ -2,6 +2,8 @@
 runs of `terraform_data` (see test_environments). Drift is made by changing the saved state
 behind OmniKrux's back, the way a cloud change looks to a plan."""
 
+# ruff: noqa: F811 (imported fixtures)
+
 import asyncio
 import json
 from datetime import timedelta
@@ -198,3 +200,13 @@ async def test_settings_say_when_and_a_round_checks_what_was_applied(build):
     assert got["next_at"] == "2026-12-07T22:00:00+00:00" and got["checking"] is False
     await drift.tick(state)  # not due yet
     assert len(await history_of(client, env["id"])) == 3
+
+
+def test_a_bare_import_is_not_drift():
+    listed = [
+        {"action": "import", "fields": []},
+        {"action": "import", "fields": [{"name": "tags"}]},
+    ]
+    assert history.counts(listed) == (0, 1, 0)
+    row = History(id="h", result="done", added=0, changed=0, removed=0, changes=listed[:1])
+    assert drift.advance(None, row, "now")[0]["status"] == "in_sync"
