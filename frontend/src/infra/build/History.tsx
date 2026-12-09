@@ -38,7 +38,7 @@ function Opened({ row, jump, onJumped }: { row: HistoryRow; jump: boolean; onJum
       {item.changes.length > 0 && (
         <table className={shared.table}>
           <thead><tr><th scope="col">Resource</th><th scope="col">Change</th><th scope="col">Fields</th></tr></thead>
-          <tbody>{item.changes.map(c => <tr key={c.key}><td>{c.key}</td><td>{c.action}</td><td>{c.fields.length ? <Fields fields={c.fields} short /> : c.note ?? ""}</td></tr>)}</tbody>
+          <tbody>{item.changes.map(c => <tr key={c.key}><td>{c.key}</td><td>{c.action}</td><td>{c.fields.length ? <Fields fields={c.fields} short destroyed={c.action === "delete"} /> : c.note ?? ""}</td></tr>)}</tbody>
         </table>
       )}
       {item.output.length > 0

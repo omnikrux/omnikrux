@@ -463,8 +463,7 @@ describe("what the screens say", () => {
     routes["POST /api/infra/plans/p1/apply"] = () => { current = { ...current, status: "applied" }; return [200, current]; };
     open("#/infra/build/e1");
     expect(await screen.findByRole("group", { name: /orders-db.*to be destroyed/ })).toBeTruthy();
-    // What is taken away is said without opening anything.
-    expect(screen.getByText("size: db.t3.micro to nothing").closest("details")).toBeNull();
+    expect(screen.getByText("size: db.t3.micro to nothing").closest("details")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Apply 1 change" }));
     const applied = await screen.findByText("Applied.");
     await waitFor(() => expect(document.activeElement).toBe(applied.closest("p")));
@@ -494,6 +493,12 @@ describe("the review fixes of the build screens", () => {
     open("#/infra/build/e1");
     expect((await screen.findByText("aws_db_instance.orders.tags_all.Name: a to b")).closest("details")).toBeTruthy();
     expect(screen.getByText("size: s to m").closest("details")).toBeNull();
+  });
+  it("shows what an update takes away without opening anything", async () => {
+    env = environment({ plan_id: "p1", status: "plan_waiting" });
+    current = plan({ changes: [{ key: "orders-db", action: "update", note: null, fields: [{ name: "ingress.cidr", before: "10.9.0.0/16", after: null }] }] });
+    open("#/infra/build/e1");
+    expect((await screen.findByText("ingress.cidr: 10.9.0.0/16 to nothing")).closest("details")).toBeNull();
   });
   it("names the type of a block that is already gone from the definitions", async () => {
     env = environment({ plan_id: "p1", status: "plan_waiting" });
@@ -531,7 +536,7 @@ describe("the review fixes of the build screens", () => {
   });
   it("shows only the tag that differs", async () => {
     env = environment({ status: "drift" });
-    routes["GET /api/infra/environments/e1/drift"] = () => [200, { checked_at: iso(), items: [{ key: "orders-net", field: "extra.tags", definition: { Name: "auth", team: "a" }, live: { Name: "auth-renamed", team: "a" } }] }];
+    routes["GET /api/infra/environments/e1/drift"] = () => [200, { checked_at: iso(), items: [{ key: "orders-net", field: "extras.tags", definition: { Name: "auth", team: "a" }, live: { Name: "auth-renamed", team: "a" } }] }];
     open("#/infra/build/e1");
     fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));
     const group = screen.getByRole("group", { name: "Drift of orders-net" });

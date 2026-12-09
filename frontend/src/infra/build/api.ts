@@ -77,8 +77,8 @@ export const useEnvironments = () => useQuery({
 /** Never served from an old cache: the editor starts from these definitions and saves them back. */
 export const useEnvironment = (id: string) => useQuery({
   queryKey: ["infra", "environment", id], queryFn: () => getJson<Environment>(env(id)), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false,
-  // Nothing can be edited during an apply, so reading again is safe and unlocks the screen when it ends.
-  refetchInterval: q => (q.state.data?.status === "applying" ? 5_000 : false),
+  // The editor keeps its own definitions, so reading again only brings the status up to date.
+  refetchInterval: q => (["applying", "planning", "waiting_delete"].includes(q.state.data?.status ?? "") ? 5_000 : false),
 });
 /** Newest first; refreshed with the environment, so a finished run or check shows up. */
 export const useHistory = (id: string) => useQuery({

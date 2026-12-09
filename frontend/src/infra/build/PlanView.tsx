@@ -130,7 +130,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
               <span>
                 <b>{c.key}</b> {typeName(c)} <span className={shared.sr}>{c.action}</span>
                 {c.action === "delete" || c.action === "replace" ? <small className={styles.bad}>{c.action === "delete" ? "It will be destroyed." : "It will be destroyed and made again."}</small> : null}
-                <Fields fields={c.fields} />
+                <Fields fields={c.fields} destroyed={c.action === "delete"} />
                 {c.note && <small>{c.note}</small>}
                 {adopting && c.fields.length > 0 && plan?.status === "ready" && (
                   <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={sending} onClick={() => keepLive(c.key)}>Keep the live value</button>

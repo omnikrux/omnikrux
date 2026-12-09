@@ -61,7 +61,7 @@ const RESOURCE_TYPES: [RegExp, DefType][] = [
 ];
 export const typeLabel = (type: string | undefined) => (type ? labelOf(RESOURCE_TYPES.find(([re]) => re.test(type))?.[1] ?? type) : "");
 /** The scan's group names are plural; a row of one resource is not. */
-export const singular = (label: string) => label.replace(/ies$/, "y").replace(/s$/, "");
+export const singular = (label: string) => label.replace(/sses$/, "ss").replace(/ies$/, "y").replace(/s$/, "");
 
 export const blank = (fields: Field[]) => Object.fromEntries(fields.map(f => [f.name, structuredClone(f.start)]));
 

@@ -47,7 +47,7 @@ type Values = Record<string, unknown>;
 const isMap = (v: unknown): v is Values => !!v && typeof v === "object" && !Array.isArray(v);
 /** One row per value that differs: a whole tag map as JSON hides the one tag that changed. */
 function driftRows(d: Drift): [string, unknown, unknown][] {
-  const name = d.field.replace(/^(core|extra)\./, "");
+  const name = d.field.replace(/^(core|extras)\./, "");
   const a = d.definition, b = d.live;
   if (!(isMap(a) && (isMap(b) || b === null)) && !(isMap(b) && a === null)) return [[name, a, b]];
   const was: Values = a ?? {}, is: Values = (b ?? {}) as Values;

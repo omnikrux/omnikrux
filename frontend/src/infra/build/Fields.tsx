@@ -10,13 +10,15 @@ const shortName = (name: string) => name.replace(/^(aws|azurerm|google|oci)_[a-z
 const text = (f: Field) => (f.before === null ? show(f.after) : f.after === null ? `${show(f.before)} to nothing` : `${show(f.before)} to ${show(f.after)}`);
 
 /** The values a change sets or takes away, with the noise folded under "More values". */
-export function Fields({ fields, short }: { fields: Field[]; short?: boolean }) {
+export function Fields({ fields, short, destroyed }: { fields: Field[]; short?: boolean; destroyed?: boolean }) {
   const line = (f: Field) => <small key={f.name}>{short ? shortName(f.name) : f.name}: {text(f)}</small>;
   const listed = fields.filter(set);
-  const more = listed.filter(quiet);
+  // A destroyed resource loses every attribute: the row says so, and the list of them is not news.
+  const fold = (f: Field) => destroyed || quiet(f);
+  const more = listed.filter(fold);
   return (
     <>
-      {listed.filter(f => !quiet(f)).map(line)}
+      {listed.filter(f => !fold(f)).map(line)}
       {more.length > 0 && <details><summary>More values</summary>{more.map(line)}</details>}
     </>
   );
