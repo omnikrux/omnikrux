@@ -97,7 +97,8 @@ export default function InfraApp() {
   const open = (id: string) => {
     // A click on a result leaves the focus on the page itself, which is no place to come back to.
     const el = document.activeElement as HTMLElement | null;
-    opener.current = el?.matches('button, a, input, [role="button"]') ? el : input.current;
+    // Only the first open: a link inside the panel is gone with the panel.
+    if (!openId) opener.current = el?.matches('button, a, input, [role="button"]') ? el : input.current;
     setOpenId(id); if (!viewOf(location.hash)) history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`);
   };
   const close = () => {

@@ -118,7 +118,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             {!parent && related.length === 0 && <p className={base.hint}>OmniKrux found nothing linked to this resource.</p>}
             <ul className={base.plain}>
               {parent && <li className={styles.rel}><span>Parent</span>{link(parent, parent)}</li>}
-              {related.map(x => <li key={x.id} className={styles.rel}><span>{RELATION[x.relation]}</span>{link(x.id, x.name)}<small className={base.hint}>{x.type}</small></li>)}
+              {related.map(x => <li key={`${x.relation}:${x.id}`} className={styles.rel}><span>{RELATION[x.relation]}</span>{link(x.id, x.name)}<small className={base.hint}>{x.type}</small></li>)}
             </ul>
           </>
         )}

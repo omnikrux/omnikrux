@@ -168,10 +168,11 @@ function Gone({ count, at, now }: { count: number; at: string; now: Date }) {
 }
 
 export function Changes({ o, now, onOpen }: { o: Overview; now: Date; onOpen(id: string): void }) {
+  const lost = o.changes.find(c => c.change === "disappeared");
   return (
     <section className={`${styles.island} ${styles.tile}`} aria-labelledby="infra-changes">
       <h2 id="infra-changes">Recent changes <small>Seen between syncs</small></h2>
-      {(o.disappeared ?? 0) >= 10 && o.changes[0] && <Gone count={o.disappeared!} at={o.changes[0].at} now={now} />}
+      {(o.disappeared ?? 0) >= 10 && lost && <Gone count={o.disappeared!} at={lost.at} now={now} />}
       {o.changes.length === 0 && <p className={styles.hint}>No changes seen between syncs yet.</p>}
       <ul className={styles.plain}>
         {o.changes.map((c, i) => (

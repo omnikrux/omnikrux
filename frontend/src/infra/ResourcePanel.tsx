@@ -83,7 +83,7 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
                 <h3>Related</h3>
                 <ul className={styles.plain}>
                   {r.related.map(x => (
-                    <li key={x.id} className={disc.rel}>
+                    <li key={`${x.relation}:${x.id}`} className={disc.rel}>
                       <span>{RELATION[x.relation]}</span>
                       <button type="button" className={`${styles.link} ${disc.inlineLink}`} onClick={() => onOpen(x.id)}>{x.name}</button>
                       <small className={styles.hint}>{x.type}</small>

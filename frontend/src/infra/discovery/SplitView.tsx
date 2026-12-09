@@ -178,6 +178,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
     mutationFn: (run: () => Promise<unknown>) => run(),
     onSettled: () => Promise.all(["split", "overview", "environments"].map(k => client.invalidateQueries({ queryKey: ["infra", k] }))),
   });
+  const forget = () => { if (job.isError) job.reset(); };
   const act: Act = (run, done) => { setSaid(""); job.mutate(run, { onSuccess: done }); };
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { if ((job.isSuccess || job.isError) && document.activeElement === document.body) list.current?.focus(); }, [job.isSuccess, job.isError, merging]);
@@ -253,7 +254,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
           </div>
           <div className={`${base.island} ${styles.act}`}>
             {merging && chosen.length > 1 ? (
-              <NameForm start={chosen[0].name} label="Name of the merged state" submit={`Merge ${chosen.length} states`} busy={busy} onType={job.reset} onCancel={() => { setMerging(false); job.reset(); }}
+              <NameForm start={chosen[0].name} label="Name of the merged state" submit={`Merge ${chosen.length} states`} busy={busy} onType={forget} onCancel={() => { setMerging(false); job.reset(); }}
                 onName={name => act(() => merge(chosen.map(s => s.id), name), () => { setMerging(false); setPicked([]); })} />
             ) : (
               <>
@@ -263,7 +264,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
                   {chosen.length > 0 && <button type="button" className={base.btn} disabled={busy} onClick={() => act(() => accept({ state_ids: chosen.map(s => s.id) }), () => setPicked([]))}>Accept {chosen.length} selected</button>}
                   {open.length > 0 && (
                     <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={busy} onBlur={() => setAll(a => (a === "going" ? a : ""))}
-                      onClick={() => { if (all !== "sure") return setAll("sure"); setSaid(""); setAll("going"); job.mutate(() => accept({ all: true }), { onSettled: () => setAll("") }); }}>
+                      onClick={() => { if (all !== "sure") return setAll("sure"); setSaid(""); setAll("going"); job.mutate(() => accept({ all: true }).finally(() => setAll(""))); }}>
                       {all === "going" ? "Accepting…" : all === "sure" ? `Press again to accept ${plural(open.length, "state")}` : "Accept all"}
                     </button>
                   )}
@@ -288,7 +289,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
         {/* Hidden, not removed, while a resource is open: the search, ticks and focus come back. */}
         {shown && (
           <div style={{ display: view.openId ? "none" : "contents" }}>
-            <Panel key={shown} id={shown} split={{ ...split, states }} locked={locked} busy={busy} hidden={!!view.openId} refusal={!view.openId && refusal} act={act} say={setSaid} onReset={job.reset} onClose={closeState}
+            <Panel key={shown} id={shown} split={{ ...split, states }} locked={locked} busy={busy} hidden={!!view.openId} refusal={!view.openId && refusal} act={act} say={setSaid} onReset={forget} onClose={closeState}
               onOpen={(resource, movable) => { setFrom({ state: shown, resource, movable }); view.onOpen(resource); }} />
           </div>
         )}
