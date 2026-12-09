@@ -127,7 +127,7 @@ export function EditAccountDialog({ account, onClose }: { account: CloudAccount;
     </form>
     {account.source === "entered" && <section aria-label="Keys">
       <h3 className={dialog.title}>Keys</h3>
-      {!keys ? <button type="button" className={dialog.btn} onClick={() => setKeys(true)}>Replace keys…</button>
+      {!keys ? <button type="button" className={dialog.btn} autoFocus={saved === "Keys replaced."} onClick={() => { setSaved(""); setKeys(true); }}>Replace keys…</button>
         : <ReplaceKeys account={account} onDone={() => { setKeys(false); setSaved("Keys replaced."); }} />}
     </section>}
   </DialogShell>, document.body);

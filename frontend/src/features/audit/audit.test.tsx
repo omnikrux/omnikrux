@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AuditRecord, Cluster } from "../../api/types";
 import { AuditView } from "./AuditView";
-import { recordActionLabel, whatOf } from "./labels";
+import { ACTION_GROUPS, outcomeOf, recordActionLabel, whatOf } from "./labels";
 import { fakeColumnLayout } from "../../test/layout";
 import { defaultWorkspace, workspaceReducer } from "../shell/workspace";
 
@@ -80,6 +80,35 @@ function auditWidths(byRow: Record<string, number>, column = 80) {
 }
 
 describe("audit view", () => {
+  it("shows a Cloud record as Cloud, says what the apply planned and links to Build", async () => {
+    const cloud = record(1, { app: "infra", action: "infra_apply", kind: "environment", name: "shop/dev", cluster_id: null as never,
+      cluster_name: null as never, provider: null as never, namespace: null, message: null, details: { plan: "p1", changes: { create: 1, update: 2 } } });
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/clusters") return json(CLUSTERS);
+      if (url === "/api/audit/clusters") return json([]);
+      if (url === "/api/infra/environments") return json({ environments: [{ id: "e1", service: "shop", name: "dev" }] });
+      return json({ records: [cloud], next_before: null });
+    }));
+    render(<QueryClientProvider client={new QueryClient()}><AuditFixture View={AuditView} /></QueryClientProvider>);
+    const name = await screen.findByText("shop/dev");
+    const row = name.closest("[role=row]") as HTMLElement;
+    expect(within(row).getByLabelText("Cloud")).toBeTruthy();
+    expect(within(row).getByText("Environment")).toBeTruthy();
+    expect(row.textContent).not.toContain("K8S");
+    fireEvent.click(row);
+    expect(await screen.findByText("The plan: 1 to add, 2 to change.")).toBeTruthy();
+    expect((await screen.findByRole("link", { name: "Open shop/dev in Build" })).getAttribute("href")).toBe("#/infra/build/e1");
+    const groups = Array.from(screen.getByRole("combobox", { name: "Action" }).querySelectorAll("optgroup"), g => g.label);
+    expect(groups).toEqual(["Kubernetes", "Cloud accounts", "Monitoring", "Email", "Calendar", "Console", "Cloud"]);
+    expect(ACTION_GROUPS.at(-1)!.actions.every(([a]) => a.startsWith("infra_"))).toBe(true);
+  });
+
+  it("reads an apply cancelled in its wait as Cancelled, not as done work", () => {
+    expect(outcomeOf("ended", "Cancelled before it started.")).toEqual({ label: "Cancelled", cls: "done" });
+    expect(outcomeOf("ended", null)).toEqual({ label: "Ended", cls: "ok" });
+    expect(whatOf({ app: "infra", action: "infra_codify", kind: "codify", name: "Write the code", details: null }).kind).toBe("Code");
+  });
+
   it("resizes and resets all seven columns without moving row focus or toggling details", async () => {
     serve(() => ({ records: [record(2, { outcome: "failed", details: { replicas: 3 } }), record(1)], next_before: null }));
     show();

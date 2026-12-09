@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PathOut } from "./api";
 import Canvas from "./Canvas";
@@ -127,6 +128,21 @@ describe("path check", () => {
     // The answer belongs to the question: a changed port clears it.
     fireEvent.change(within(dlg).getByLabelText("Port"), { target: { value: "5433" } });
     await waitFor(() => expect(within(dlg).queryByText("Blocked")).toBeNull());
+  });
+  it("gives the focus back to Check a path on Escape, and a second Escape closes the resource panel", async () => {
+    const user = userEvent.setup();
+    wrap(<InfraApp />);
+    const panel = await screen.findByRole("dialog", { name: "Resource web-1" });
+    const opener = await within(panel).findByRole("button", { name: "Check a path" });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    const dlg = screen.getByRole("dialog", { name: "Check a path" });
+    await user.type(within(dlg).getByRole("textbox"), "db");
+    await user.click(await within(dlg).findByRole("button", { name: /db-1/ }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
 

@@ -122,6 +122,10 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .panel { position: fixed; top: 10px; right: 10px; bottom: 10px; width: min(480px, calc(100vw - 20px)); z-index: 41; display: flex; flex-direction: column; background: var(--okx-surface-1); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-xl); box-shadow: var(--okx-shadow-lg); overflow: hidden; }
 .panel:focus { outline: none; }
 .panelHead { display: flex; align-items: center; gap: 10px; padding: 16px 18px 6px; }
+/* A resource has up to four buttons: the name keeps a row of its own. */
+.panelWrap { flex-wrap: wrap; }
+.panelWrap.panelHead h2 { flex-basis: 100%; }
+.panelWrap > :last-child { margin-left: auto; }
 .panelHead h2 { margin: 0; font-size: 18px; font-weight: 650; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .panelBody { padding: 8px 18px 20px; overflow: auto; flex: 1; }
 .dl { margin: 0; display: grid; gap: 6px; }

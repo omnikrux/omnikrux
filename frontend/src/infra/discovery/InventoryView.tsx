@@ -12,6 +12,12 @@ const TAGS_SHOWN = 2;
 
 export interface ViewProps { now: Date; accounts: Account[]; openId: string | null; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void }
 
+/** Red only when something is really wrong; a missing tag is a warning. */
+function Problems({ t }: { t: Inventory["categories"][number]["types"][number] }) {
+  const bad = t.bad ?? t.problems - (t.warn ?? 0);
+  return <span className={base.badge} data-tone={bad > 0 ? "bad" : "warn"} aria-label={plural(t.problems, "problem")}>{num(t.problems)}</span>;
+}
+
 /** The types that match the filter, the most numerous first. */
 function matching(types: Inventory["categories"][number]["types"], filter: string) {
   const needle = filter.trim().toLowerCase();
@@ -31,7 +37,7 @@ function TypeList({ inv, type, filter }: { inv: Inventory; type: string | null; 
             {types.map(t => (
               <a key={t.type} href={typeHash(t.type)} aria-current={t.type === type ? "page" : undefined}>
                 <span>{t.label}</span>
-                {t.problems > 0 && <span className={base.badge} data-tone="bad" aria-label={plural(t.problems, "problem")}>{num(t.problems)}</span>}
+                {t.problems > 0 && <Problems t={t} />}
                 <span className={styles.count}>{num(t.count)}</span>
               </a>
             ))}
@@ -64,7 +70,7 @@ function Home({ inv, filter }: { inv: Inventory; filter: string }) {
                   <span>{t.label}</span>
                   <span className={styles.bar} aria-hidden="true"><i style={{ width: `${(t.count / most) * 100}%` }} /></span>
                   <span className={styles.count}>{num(t.count)}</span>
-                  {t.problems > 0 ? <span className={base.badge} data-tone="bad" aria-label={plural(t.problems, "problem")}>{num(t.problems)}</span> : <span />}
+                  {t.problems > 0 ? <Problems t={t} /> : <span />}
                 </a>
               ))}
             </section>
@@ -119,7 +125,7 @@ function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, on
       </div>
       {data.isError && <Failed error={data.error} kept={!!first} retry={() => void data.refetch()} />}
       {data.isPending && <Skeleton what="the table" />}
-      {first && rows.length === 0 && <p className={base.hint}>{q ? "Nothing matches. Try a name, an id or a tag value." : "None of this type was found here."}</p>}
+      {first && rows.length === 0 && <p className={base.hint}>{q ? "Nothing matches. Try a name, an id or a tag value." : region ? "None of this type was found in this region. Global resources are hidden by the region filter." : "None of this type was found here."}</p>}
       {rows.length > 0 && (
         <div className={`${base.island} ${styles.wrapTable}`}>
           <table className={styles.tbl}>

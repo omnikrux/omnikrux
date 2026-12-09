@@ -11,7 +11,7 @@ import { MAX_COLUMN_WIDTH, useColumnWidths } from "../tables/columnWidths";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import { Status } from "../territories/Status";
 import { formatAgo } from "../territories/model";
-import { ACTION_LABELS, changeOf, diffKind, messageOf, outcomeOf, recordActionLabel, whatOf } from "./labels";
+import { ACTION_GROUPS, changeOf, diffKind, messageOf, outcomeOf, recordActionLabel, whatOf } from "./labels";
 import { auditQueryKey, useAudit, type AuditFilters } from "./useAudit";
 import pc from "../territories/provider.module.css";
 import s from "./AuditView.module.css";
@@ -86,10 +86,11 @@ const AuditRow = memo(function AuditRow({
   onToggle: (id: number) => void;
 }) {
   const what = whatOf(record);
-  const outcome = outcomeOf(record.outcome);
+  const outcome = outcomeOf(record.outcome, record.message);
   const message = messageOf(record);
   const provider = knownProvider(record.provider);
-  const monitoring = record.app === "monitoring";
+  // Apps with no cluster show their own name in Where.
+  const app = record.app === "monitoring" ? "Monitoring" : record.app === "infra" ? "Cloud" : null;
   return (
     <div
       role="row"
@@ -97,7 +98,7 @@ const AuditRow = memo(function AuditRow({
       aria-expanded={expanded}
       tabIndex={focusable ? 0 : -1}
       data-id={record.id}
-      className={`${s.row} ${monitoring ? s.monitoring : pc[provider]}`}
+      className={`${s.row} ${app ? s.monitoring : pc[provider]}`}
       onClick={() => onToggle(record.id)}
     >
       <span role="gridcell" className={s.when} title={formatAgo(record.started_at, now)}>
@@ -106,10 +107,8 @@ const AuditRow = memo(function AuditRow({
       <span role="gridcell" className={`${s.cell} ${s.who}`}>{record.actor}</span>
       <span role="gridcell" className={`${s.cell} ${s.action}`}>{recordActionLabel(record)}</span>
       <span role="gridcell" className={`${s.cell} ${s.where}`}>
-        {monitoring ? (
-          <>
-            <span className={s.badge} aria-label="Monitoring">Monitoring</span>
-          </>
+        {app ? (
+          <span className={s.badge} aria-label={app}>{app}</span>
         ) : (
           <>
             <ProviderBadge provider={provider} />
@@ -129,13 +128,20 @@ const AuditRow = memo(function AuditRow({
   );
 });
 
+/** The environment a Cloud record names, if it still exists (records carry its id or "service/name"). */
+function BuildLink({ record }: { record: AuditRecord }) {
+  const list = useQuery({ queryKey: ["audit", "environments"], queryFn: () => getJson<{ environments: { id: string; service: string; name: string }[] }>("/api/infra/environments") });
+  const env = list.data?.environments.find(e => e.id === record.name || e.id === record.details?.environment || `${e.service}/${e.name}` === record.name);
+  return env ? <p><a href={`#/infra/build/${encodeURIComponent(env.id)}`}>{`Open ${env.service}/${env.name} in Build`}</a></p> : null;
+}
+
 function Detail({ record }: { record: AuditRecord }) {
   const lines = useMemo(() => (record.diff ? record.diff.split("\n") : []), [record.diff]);
   const shown = lines.length > MAX_DIFF_LINES ? lines.slice(0, MAX_DIFF_LINES) : lines;
   const details = record.details && Object.keys(record.details).length > 0 ? JSON.stringify(record.details, null, 2) : null;
   const message = messageOf(record);
   return (
-    <div className={`${s.detail} ${record.app === "monitoring" ? s.monitoring : pc[knownProvider(record.provider)]}`}>
+    <div className={`${s.detail} ${record.app === "monitoring" || record.app === "infra" ? s.monitoring : pc[knownProvider(record.provider)]}`}>
       <p className={s.when2}>
         Started {localTime(record.started_at, FULL)}
         {record.finished_at ? `, finished ${localTime(record.finished_at, FULL)}` : ", not finished"}
@@ -153,11 +159,12 @@ function Detail({ record }: { record: AuditRecord }) {
         </div>
       ) : (
         <p className={s.none}>
-          {record.app === "monitoring"
+          {record.app === "monitoring" || record.app === "infra"
             ? (changeOf(record) ?? "Nothing stored to compare. The details below say what changed.")
             : "This record has no diff: it did not change a stored object."}
         </p>
       )}
+      {record.app === "infra" && record.kind === "environment" && <BuildLink record={record} />}
       {details && <pre className={s.json} aria-label="Details">{details}</pre>}
     </div>
   );
@@ -383,8 +390,10 @@ export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFil
             <span className={s.lbl}>Action</span>
             <select value={filters.action} onChange={(e) => setFilters({ ...filters, action: e.target.value })}>
               <option value="">All actions</option>
-              {ACTION_LABELS.map(([action, label]) => (
-                <option key={action} value={action}>{label}</option>
+              {ACTION_GROUPS.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.actions.map(([action, label]) => <option key={action} value={action}>{label}</option>)}
+                </optgroup>
               ))}
             </select>
           </label>

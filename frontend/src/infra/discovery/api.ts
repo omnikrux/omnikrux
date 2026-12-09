@@ -8,7 +8,7 @@ export interface Ownership { status: OwnStatus; reason: string | null; parent_id
 export interface Look { code: string; text: string; tone: "bad" | "warn" }
 export const OWN_LABEL: Record<OwnStatus, string> = { codable: "Can be coded", cloud_made: "Made by the cloud", elsewhere: "Owned elsewhere", omnikrux: "In OmniKrux" };
 
-export interface InventoryType { type: string; label: string; count: number; problems: number; typed: boolean }
+export interface InventoryType { type: string; label: string; count: number; problems: number; bad?: number; warn?: number; typed: boolean }
 export interface Inventory {
   read_at: string | null; scanning: boolean;
   totals: { resources: number; types: number; ownership: Record<OwnStatus, number> };

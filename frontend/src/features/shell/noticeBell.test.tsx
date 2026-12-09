@@ -37,6 +37,17 @@ it("counts unread in the badge and lists newest first with app, title and link",
   expect(items[1].textContent).toContain("Task 1");
 });
 
+it("names the Cloud app, never its internal id", async () => {
+  list = [notice(1, { app: "infra" })];
+  fakeHub({ "GET /notices": () => ({ notices: list }) });
+  stubBrowser("default");
+  render(<NoticeBell />);
+  await screen.findByRole("button", { name: "Notices, 1 unread" });
+  await open();
+  expect(screen.getByRole("listitem").textContent).toContain("Cloud, just now");
+  expect(screen.getByRole("listitem").textContent).not.toContain("infra");
+});
+
 it("a new notice after a poll shows on top, and Mark all read clears the badge", async () => {
   list = [notice(1)];
   const f = fakeHub({ "GET /notices": () => ({ notices: list }), "POST /notices/read-all": { status: 204 } });

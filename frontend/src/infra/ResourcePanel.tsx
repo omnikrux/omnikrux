@@ -10,10 +10,14 @@ import disc from "./discovery/Discovery.module.css";
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "unknown");
 
-function DetailBody({ d }: { d: Detail }) {
+// A cloud reader may send a time as it got it; show it like the other dates.
+const ISO = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/;
+const value = (v: string) => (ISO.test(v) && !Number.isNaN(Date.parse(v)) ? new Date(v).toLocaleString() : v);
+
+export function DetailBody({ d }: { d: Detail }) {
   return (
     <>
-      {d.fields.length > 0 && <dl className={styles.dl}>{d.fields.map((f, i) => <div key={i}><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>}
+      {d.fields.length > 0 && <dl className={styles.dl}>{d.fields.map((f, i) => <div key={i}><dt>{f.label}</dt><dd>{value(f.value)}</dd></div>)}</dl>}
       {d.sections.map((s, i) => (
         <section key={i} className={styles.sect}>
           <h3>{s.title}</h3>
@@ -46,7 +50,7 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
   return (
     <aside ref={root} className={styles.panel} role="dialog" aria-label={r ? `Resource ${r.name}` : "Resource"} tabIndex={-1}
       onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
-      <div className={styles.panelHead}>
+      <div className={`${styles.panelHead} ${styles.panelWrap}`}>
         <h2>{r?.name ?? "Resource"}</h2>
         {r && ["vm", "database", "lb"].includes(r.kind ?? "") && <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={() => onCheckPath(r)}>Check a path</button>}
         {r?.kind === "network" && <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={() => onCanvas(r)}>Canvas</button>}

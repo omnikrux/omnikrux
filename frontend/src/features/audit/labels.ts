@@ -121,6 +121,17 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
 
 const BY_ACTION = new Map(ACTION_LABELS);
 
+/** The Action filter's groups: each runs from its first action to the next group's, in the order above. */
+const GROUP_STARTS: Record<string, string> = {
+  scale: "Kubernetes", cloud_account_add: "Cloud accounts", source_add: "Monitoring", mail_send: "Email",
+  calendar_event_add: "Calendar", account_connect: "Console", infra_environment_add: "Cloud",
+};
+export const ACTION_GROUPS = ACTION_LABELS.reduce<{ label: string; actions: (typeof ACTION_LABELS)[number][] }[]>((groups, entry) => {
+  if (Object.hasOwn(GROUP_STARTS, entry[0])) groups.push({ label: GROUP_STARTS[entry[0]], actions: [] });
+  groups.at(-1)!.actions.push(entry);
+  return groups;
+}, []);
+
 /** Sentence-case words for an action; one this console doesn't know reads as its own name. */
 export function actionLabel(action: string): string {
   const known = BY_ACTION.get(action);
@@ -170,11 +181,19 @@ export function whatOf(r: Pick<AuditRecord, "app" | "action" | "kind" | "name" |
     const word = own(r.kind) ?? own(kindWord(r.kind));
     if (word !== undefined) return { kind: word, name: r.name ?? "" };
   }
-  return { kind: kindWord(r.kind), name: r.name ?? "" };
+  const word = kindWord(r.kind);
+  if (r.app === "infra") return { kind: word === "codify" ? "Code" : word.charAt(0).toUpperCase() + word.slice(1), name: r.name ?? "" };
+  return { kind: word, name: r.name ?? "" };
 }
 
 /** The sentence Monitoring wrote for a record that has no diff, or null when it wrote none. */
 export function changeOf(r: Pick<AuditRecord, "app" | "details">): string | null {
+  if (r.app === "infra") {
+    const counts = (r.details?.changes ?? {}) as Record<string, number>;
+    const said = Object.entries({ create: "to add", update: "to change", replace: "to replace", delete: "to destroy", import: "to import" })
+      .flatMap(([action, words]) => (counts[action] ? [`${counts[action]} ${words}`] : []));
+    return said.length ? `The plan: ${said.join(", ")}.` : null;
+  }
   if (r.app !== "monitoring") return null;
   const { change, handed_to: handedTo } = r.details ?? {};
   if (typeof change === "string" && change !== "") return change;
@@ -186,7 +205,9 @@ export function changeOf(r: Pick<AuditRecord, "app" | "details">): string | null
  * How it ended. `ended` (a shell or port-forward that was closed) reads as done, like a success;
  * `started` and `unknown` are the open ring: nothing says it worked.
  */
-export function outcomeOf(outcome: string): { label: string; cls: StatusClass } {
+export function outcomeOf(outcome: string, message?: string | null): { label: string; cls: StatusClass } {
+  // An apply cancelled in its wait ends without having run.
+  if (outcome === "ended" && message === "Cancelled before it started.") return { label: "Cancelled", cls: "done" };
   switch (outcome) {
     case "succeeded":
       return { label: "Succeeded", cls: "ok" };

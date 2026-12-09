@@ -4,7 +4,7 @@ import type { CodeStatus } from "./parts";
 
 export interface SplitState {
   id: string; name: string; kind: "service" | "foundation"; regions: (string | null)[]; count: number; sure: "sure" | "less_sure";
-  reasons: string[]; accepted: boolean; gone?: number; environment_id: string | null; account_id?: string; account?: string;
+  reasons: string[]; accepted: boolean; gone?: number; environment_id: string | null; account_id?: string; account?: string; environment_name?: string;
 }
 export interface Split {
   status: "none" | "running" | "ready" | "out_of_date" | "failed"; scan_read_at: string | null; made_at: string | null;

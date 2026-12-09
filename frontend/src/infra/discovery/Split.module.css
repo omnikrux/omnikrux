@@ -20,7 +20,8 @@
 
 .work { flex: 1; min-height: 360px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 10px; }
 .work[data-panel] { grid-template-columns: minmax(0, 1fr) minmax(360px, 460px); }
-.list { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+/* Positioned, so the screen-reader-only texts inside scroll with the list instead of stretching the page. */
+.list { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .states { flex: 1; min-height: 0; }
 .group th { padding-top: 14px !important; max-width: none !important; font-family: var(--okx-font-brand); font-size: 13px; }
 .group th span { font: 400 12px var(--okx-font-ui); color: var(--okx-text-faint); margin-left: 6px; }
@@ -92,7 +93,10 @@ td .whys { margin: 0; }
 .picks { list-style: none; margin: 0; padding: 0; width: min(440px, 100%); max-height: 260px; overflow: auto; text-align: left; }
 .picks label { display: flex; align-items: center; gap: 8px; padding: 4px 2px; }
 .picks span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 900px) { td .whys span { white-space: normal; } }
+@media (max-width: 900px) {
+  td .whys span { white-space: normal; }
+  .states th, .states td { white-space: normal; padding-inline: 6px; }
+}
 .newSecret { display: grid; gap: 6px; margin: 6px 0 0 24px; width: min(360px, calc(100% - 24px)); }
 .newSecret small { margin-left: 0; }
 .picks li { display: flex; align-items: center; gap: 8px; }

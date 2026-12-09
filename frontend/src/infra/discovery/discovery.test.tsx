@@ -32,6 +32,8 @@ const coverage = { accounts: [{ id: "a1", name: "AWS 1234", read_at: iso(), next
   services: [{ service: "sqs", region: "eu-west-1", status: "read", count: 4, action: null, message: null }, { service: "kms", region: "eu-west-1", status: "denied", count: null, action: "kms:ListKeys", message: null }] }] };
 const scan = { running: true, started_at: iso(2), finished_at: null, steps: [{ service: "sqs", region: "eu-west-1", status: "done", count: 4 }, { service: "kms", region: "eu-west-1", status: "reading", count: null }] };
 
+const stamp = "2026-01-02T03:04:05+00:00";
+const detail = { fields: [{ label: "Launched", value: stamp }], sections: [], fetched_at: iso(), error: null, rich: true };
 let accounts: object[];
 let inv: object;
 let resourceFor = "r1";
@@ -44,7 +46,7 @@ beforeEach(() => {
     const path = url.split("?")[0].replace("/api/infra/", "");
     const all: Record<string, unknown> = {
       overview: { accounts, has_logins: true, totals: { resources: 3, services: 0, environments: 0, by_provider: {} }, grid: { environments: [], protected: [], services: [] }, not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [] },
-      [`resources/${resourceFor}`]: resource, inventory: inv, "inventory/ec2%3Ainstance": table, "inventory/rds%3Ainstance": { ...table, columns: [{ key: "age", label: "Age" }] }, "inventory/sqs%3Aqueue": { ...table, columns: [{ key: "retention", label: "Retention" }], rows: [] }, coverage, scan, map,
+      [`resources/${resourceFor}`]: resource, [`resources/${resourceFor}/detail`]: detail, inventory: inv, "inventory/ec2%3Ainstance": table, "inventory/rds%3Ainstance": { ...table, columns: [{ key: "age", label: "Age" }] }, "inventory/sqs%3Aqueue": { ...table, columns: [{ key: "retention", label: "Retention" }], rows: [] }, coverage, scan, map,
     };
     return path in all ? answer(all[path]) : answer({ code: "not_found", message: "Not found." }, 404);
   }));
@@ -202,5 +204,45 @@ describe("Cloud discovery", () => {
     expect(console.getAttribute("target")).toBe("_blank");
     expect(console.getAttribute("rel")).toBe("noopener noreferrer");
     expect(within(panel).getByRole("link", { name: "Show on map" }).getAttribute("href")).toBe("#/infra/map?focus=r1");
+  });
+
+  it("reads the live detail on opening, shows it with local dates and reads the table again", async () => {
+    show("#/infra/inventory/ec2%3Ainstance");
+    fireEvent.click(await screen.findByRole("button", { name: "web-1" }));
+    const panel = await screen.findByRole("complementary", { name: "Resource web-1" });
+    expect(await within(panel).findByText(new Date(stamp).toLocaleString())).toBeTruthy();
+    expect(within(panel).getByRole("heading", { name: /^Read from the cloud/ })).toBeTruthy();
+    expect(asked).toContain("/api/infra/resources/r1/detail");
+    await waitFor(() => expect(asked.filter(u => u.startsWith("/api/infra/inventory/ec2%3Ainstance")).length).toBeGreaterThan(1));
+  });
+
+  it("closes the panel with Escape pressed on the map", async () => {
+    show("#/infra/map?focus=t0");
+    resourceFor = "t0";
+    const tile = await screen.findByRole("button", { name: "queue-0, sqs:queue" });
+    await screen.findByRole("complementary");
+    fireEvent.keyDown(tile, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+  });
+
+  it("writes the tile names out inside a single group", async () => {
+    show("#/infra/map?group=orders%20prod");
+    fireEvent.click(await screen.findByRole("button", { name: /sqs:queue/ }));
+    expect(screen.getByText("queue-0, sqs:queue")).toBeTruthy();
+  });
+
+  it("marks a type with only warnings as a warning, not a failure", async () => {
+    inv = { ...inventory, categories: [{ name: "Compute", types: [{ type: "ec2:instance", label: "Virtual machines", count: 2, problems: 1, bad: 0, warn: 1, typed: true }] }] };
+    show("#/infra/inventory");
+    const nav = await screen.findByRole("navigation", { name: "Resource types found" });
+    expect(nav.querySelector('[data-tone="warn"]')).toBeTruthy();
+    expect(nav.querySelector('[data-tone="bad"]')).toBeNull();
+  });
+
+  it("says global resources are hidden when a region empties a type", async () => {
+    show("#/infra/inventory/sqs%3Aqueue");
+    await screen.findByRole("option", { name: /Ireland|eu-west-1/ });
+    fireEvent.change(screen.getByRole("combobox", { name: "Region" }), { target: { value: "eu-west-1" } });
+    expect(await screen.findByText(/Global resources are hidden by the region filter/)).toBeTruthy();
   });
 });

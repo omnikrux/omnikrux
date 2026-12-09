@@ -117,6 +117,9 @@ it("renames, splits by type and moves only when Move is pressed", async () => {
   await press("Split by type");
   await press("Press again to split by type");
   await waitFor(() => expect(sent[1]).toEqual({ method: "POST", path: "split/states/s1/split", body: { by: "type" } }));
+  // The state is gone, so its panel goes before anything asks for its members again.
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "State shop" })).toBeNull());
+  await press("shop");
 
   const select = await screen.findByRole("combobox", { name: "Move queue-1 to" });
   await waitFor(() => expect((select as HTMLButtonElement).disabled).toBe(false));
@@ -260,4 +263,61 @@ it("says where a resource went, and what an accepted state has lost", async () =
   fireEvent.change(await screen.findByRole("combobox", { name: "Move queue-1 to" }), { target: { value: "left_out" } });
   await press("Move");
   expect(await screen.findByText("Moved 1 resource to Leave out.")).toBeTruthy();
+});
+
+it("closes the panel on split by type without asking for the removed state's members", async () => {
+  api(ready());
+  show();
+  await press("shop");
+  await screen.findByRole("button", { name: "queue-1" });
+  const asked = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u).includes("states/s1/members")).length;
+  const before = asked();
+  await press("Split by type");
+  await press("Press again to split by type");
+  await screen.findByText(/^Split shop by type\./);
+  expect(asked()).toBe(before);
+});
+
+it("says what a merge and a bulk accept did", async () => {
+  api(ready());
+  show();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select shop" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select billing" }));
+  await press("Merge 2 states");
+  fireEvent.change(screen.getByRole("textbox", { name: "Name of the merged state" }), { target: { value: "store" } });
+  await press("Merge 2 states");
+  expect(await screen.findByText("Merged 2 states into store.")).toBeTruthy();
+  await press("Accept all");
+  await press("Press again to accept 3 states");
+  expect(await screen.findByText("3 states are accepted.")).toBeTruthy();
+});
+
+it("shows a refused merge next to its name field", async () => {
+  api(ready(), { fail: "The name network is already used." });
+  show();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select shop" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select billing" }));
+  await press("Merge 2 states");
+  fireEvent.change(screen.getByRole("textbox", { name: "Name of the merged state" }), { target: { value: "network" } });
+  await press("Merge 2 states");
+  const alert = await screen.findByRole("alert");
+  expect(alert.parentElement!.contains(screen.getByRole("textbox", { name: "Name of the merged state" }))).toBe(true);
+});
+
+it("shows where a state goes in Build, the adopt advice, and one resource in the singular", async () => {
+  api(ready({ states: [state("s1", "ci-dev-2", { reasons: ["more of ci-dev (accepted)"], environment_name: "ci/dev-2" })] }));
+  show();
+  await press("ci-dev-2");
+  const panel = screen.getByRole("complementary", { name: "State ci-dev-2" });
+  expect(panel.textContent).toContain("Becomes ci/dev-2 in Build");
+  expect(panel.textContent).toContain("These look like more of ci-dev, which is accepted");
+  await press("No clear home");
+  expect(screen.getByRole("complementary", { name: "Bucket No clear home" }).textContent).toContain("Nothing says where it belongs.");
+});
+
+it("says why an accepted state cannot be undone while out of date", async () => {
+  api(ready({ status: "out_of_date", states: [state("s1", "shop", { accepted: true, environment_id: "e1" })] }));
+  show();
+  await press("shop");
+  expect(screen.getByRole("complementary", { name: "State shop" }).textContent).toContain("Propose again before undoing the accept.");
 });

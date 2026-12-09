@@ -12,7 +12,8 @@ const NAME_HINT = "Lower case letters, digits and single _, starting with a lett
 const VALUE_HINT = "The value needs at least 6 characters.";
 export interface Fields { choice: string; secret: string; reason: string; name: string; value: string }
 export const initial = (q: Question, said?: Answered["answer"]): Fields => ({
-  choice: said?.choice ?? q.suggested ?? "", secret: said?.secret_id ?? "", reason: said?.reason ?? "", name: "", value: "",
+  // A removed secret is not carried over: Save stays off until another is picked.
+  choice: said?.choice ?? q.suggested ?? "", secret: q.secrets.find(s => s.id === said?.secret_id)?.id ?? "", reason: said?.reason ?? "", name: "", value: "",
 });
 
 /** The answer the fields hold, or null while something is missing. The value goes nowhere else. */
@@ -111,7 +112,7 @@ export function GroupCard({ qs, states, onOpen, onAnswered }: { qs: Question[]; 
   );
 }
 
-function ChangeForm({ a, onDone }: { a: Answered; onDone(said: string): void }) {
+function ChangeForm({ a, onDone, onCancel }: { a: Answered; onDone(said: string): void; onCancel(): void }) {
   const [f, setF] = useState(() => initial(a, a.answer));
   const answer = toAnswer(a, f);
   const job = useChange(async (x: Answer) => {
@@ -121,16 +122,17 @@ function ChangeForm({ a, onDone }: { a: Answered; onDone(said: string): void }) 
   });
   const form = useRef<HTMLFormElement>(null);
   // Change removes the button that had the focus: the form's current choice takes it.
-  useEffect(() => { form.current?.querySelector<HTMLElement>("input:checked, input")?.focus(); }, []);
+  useEffect(() => { form.current?.querySelector<HTMLElement>("input")?.focus(); }, []);
   const send = (e: FormEvent) => { e.preventDefault(); if (answer) job.mutate(answer); };
   return (
-    <form ref={form} className={styles.changeForm} onSubmit={send} aria-label={`Change the answer for ${a.name ?? a.resource_id}`}>
+    <form ref={form} className={styles.changeForm} onSubmit={send} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }} aria-label={`Change the answer for ${a.name ?? a.resource_id}`}>
       <fieldset disabled={job.isPending}>
         <legend className={base.sr}>New answer</legend>
         <AnswerFields q={a} id={`c-${a.id}`} value={f} set={setF} />
       </fieldset>
       {job.isError && <Alert error={job.error} />}
       <button type="submit" className={`${base.btn} ${base.btnSm} ${base.btnPrimary}`} disabled={!answer || job.isPending}>{job.isPending ? "Saving…" : "Save the new answer"}</button>
+      <button type="button" className={`${base.btn} ${base.btnSm} ${base.btnGhost}`} onClick={onCancel}>Cancel</button>
     </form>
   );
 }
@@ -140,6 +142,8 @@ export function AnsweredList({ states, running, onOpen, onAnswered }: { states: 
   const answered = useAnswered();
   const [editing, setEditing] = useState<string | null>(null);
   const items = answered.data ?? [];
+  // Cancel brings the "Change" button back; the focus goes to it.
+  const cancel = (id: string) => { setEditing(null); setTimeout(() => document.querySelector<HTMLElement>(`[data-change="${id}"]`)?.focus(), 0); };
   const by: Record<string, Answered[]> = {};
   for (const a of items) (by[a.state_id] ??= []).push(a);
   if (!items.length) return null;
@@ -156,12 +160,12 @@ export function AnsweredList({ states, running, onOpen, onAnswered }: { states: 
                   <span>
                     <button type="button" className={`${base.link} ${shared.inlineLink}`} onClick={() => onOpen(a.resource_id)}>{a.name ?? a.resource_id}</button>
                     {`, ${a.label}: `}<strong>{a.answer.label}</strong>
-                    {a.answer.secret_name && `, secret ${a.answer.secret_name}`}{a.answer.reason && `, ${a.answer.reason}`}
+                    {a.answer.secret_id && !a.secrets.some(s => s.id === a.answer.secret_id) ? ", secret removed" : a.answer.secret_name && `, secret ${a.answer.secret_name}`}{a.answer.reason && `, ${a.answer.reason}`}
                   </span>
                   {a.changeable && editing !== a.id && (
-                    <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={running} title={running ? "A run is going. Change an answer when it ends." : undefined} aria-label={`Change the answer for ${a.name ?? a.resource_id}`} onClick={() => setEditing(a.id)}>Change</button>
+                    <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={running} title={running ? "A run is going. Change an answer when it ends." : undefined} aria-label={`Change the answer for ${a.name ?? a.resource_id}`} data-change={a.id} onClick={() => setEditing(a.id)}>Change</button>
                   )}
-                  {editing === a.id && <ChangeForm a={a} onDone={said => { setEditing(null); onAnswered(said); }} />}
+                  {editing === a.id && <ChangeForm a={a} onCancel={() => cancel(a.id)} onDone={said => { setEditing(null); onAnswered(said); }} />}
                 </li>
               ))}
             </ul>
