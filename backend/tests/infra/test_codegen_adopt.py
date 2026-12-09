@@ -139,7 +139,7 @@ def test_drift_lists_the_exact_fields():
     definition = aws_vm()
     assert codegen.drift(definition, aws_vm()) == []
     assert codegen.drift(definition, aws_vm("t3.large")) == [
-        {"key": "web", "field": "size", "definition": "t3.small", "live": "t3.large"}
+        {"key": "web", "field": "core.size", "definition": "t3.small", "live": "t3.large"}
     ]
     changed = aws_vm()
     changed["extras"]["tags"] = {"owner": "dev"}
@@ -150,6 +150,9 @@ def test_drift_ignores_what_is_not_a_change():
     wanted = {"key": "db", "core": {"version": "16", "public": False}, "extras": {}}
     now = {"core": {"version": "16.4"}, "extras": {}}
     assert codegen.drift(wanted, now) == []
+    disk = {"key": "data", "core": {"size_gb": 20, "disk_type": ""}, "extras": {}}
+    assert codegen.drift(disk, {"core": {"size_gb": 20, "disk_type": "gp3"}}) == []
+    assert codegen.drift(disk | {"core": {"disk_type": "gp3"}}, {"core": {"disk_type": None}}) == []
 
 
 def test_only_what_is_not_in_state_yet_is_imported():
@@ -204,7 +207,7 @@ def test_azure_rules_are_watched_but_not_taken_over():
     )
     assert "rules" not in now["core"]
     wanted = {"key": "fw", "core": {"rules": []}, "extras": {}}
-    assert [d["field"] for d in codegen.drift(wanted, now)] == ["rules"]
+    assert [d["field"] for d in codegen.drift(wanted, now)] == ["core.rules"]
 
 
 def test_drift_sees_a_new_open_rule_next_to_a_named_one():
