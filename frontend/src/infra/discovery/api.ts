@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
 import type { ResourceOut } from "../api";
 import type { CodeStatus } from "./parts";
@@ -58,7 +58,8 @@ export const useTypeRows = (type: string, account: string, region: string, q: st
   queryKey: ["infra", "type", type, account, region, q, sort, dir], initialPageParam: "",
   queryFn: ({ pageParam }) => getJson<TypeRows>(`${BASE}/inventory/${encodeURIComponent(type)}${query({ account, region, q, cursor: pageParam, limit: PAGE, sort, dir })}`),
   getNextPageParam: p => p.next ?? undefined,
-  placeholderData: keepPreviousData, // the table and its focused header stay mounted while a new sort loads
+  // The table and its focused header stay mounted while a new sort loads; rows of another search or filter are never kept.
+  placeholderData: (prev, prevQuery) => (prevQuery && prevQuery.queryKey.slice(0, 6).join("") === ["infra", "type", type, account, region, q].join("") ? prev : undefined),
   refetchInterval: scanning ? 5_000 : 60_000,
 });
 /** A type's column names, for an Inspector opened without its table. */

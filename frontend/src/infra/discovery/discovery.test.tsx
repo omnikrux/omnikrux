@@ -44,7 +44,7 @@ beforeEach(() => {
     const path = url.split("?")[0].replace("/api/infra/", "");
     const all: Record<string, unknown> = {
       overview: { accounts, has_logins: true, totals: { resources: 3, services: 0, environments: 0, by_provider: {} }, grid: { environments: [], protected: [], services: [] }, not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [] },
-      [`resources/${resourceFor}`]: resource, inventory: inv, "inventory/ec2%3Ainstance": table, "inventory/sqs%3Aqueue": { ...table, columns: [{ key: "retention", label: "Retention" }], rows: [] }, coverage, scan, map,
+      [`resources/${resourceFor}`]: resource, inventory: inv, "inventory/ec2%3Ainstance": table, "inventory/rds%3Ainstance": { ...table, columns: [{ key: "age", label: "Age" }] }, "inventory/sqs%3Aqueue": { ...table, columns: [{ key: "retention", label: "Retention" }], rows: [] }, coverage, scan, map,
     };
     return path in all ? answer(all[path]) : answer({ code: "not_found", message: "Not found." }, 404);
   }));
@@ -175,6 +175,15 @@ describe("Cloud discovery", () => {
     await waitFor(() => expect(screen.getByRole("columnheader", { name: /^Name/ }).getAttribute("aria-sort")).toBe("descending"));
     expect(document.activeElement?.textContent).toContain("Name");
     expect(document.activeElement?.tagName).toBe("BUTTON");
+  });
+
+  it("sorts Age the opposite way to the created date", async () => {
+    show("#/infra/inventory/rds%3Ainstance");
+    const header = within(await screen.findByRole("columnheader", { name: /^Age/ })).getByRole("button");
+    fireEvent.click(header);
+    await waitFor(() => expect(location.hash).toContain("sort=created"));
+    expect(location.hash).toContain("dir=desc");
+    await waitFor(() => expect(screen.getByRole("columnheader", { name: /^Age/ }).getAttribute("aria-sort")).toBe("ascending"));
   });
 
   it("drills into a group with a breadcrumb and goes back", async () => {
