@@ -1,16 +1,17 @@
 """Write the code: start a run for accepted states, follow and cancel it, answer the guided
 questions, and adopt one resource through the same pipeline (`codify.py` does the work)."""
 
+import json
 import uuid
 from contextlib import suppress
 
-from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import delete, func, select
 
 from omnikrux.audit.store import actor_of
 from omnikrux.infra.codegen import imported
-from omnikrux.infra.codify import CHOICES
+from omnikrux.infra.codify import CHOICES, SHORTEST_SECRET
 from omnikrux.infra.engine.runs import Busy
 from omnikrux.infra.environments import RUN_GOING, begin, finish
 from omnikrux.infra.models import (
@@ -34,10 +35,24 @@ class Start(BaseModel):
     state_ids: list[str] = Field(min_length=1, max_length=1000)
 
 
+class NewSecret(BaseModel):
+    """A secret typed by hand. The value is a SecretStr so no repr or log can print it."""
+
+    # no double underscore: generated variables are `<block>__<argument>`
+    name: str = Field(pattern=r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$", max_length=40)
+    value: SecretStr = Field(min_length=SHORTEST_SECRET, max_length=4096)
+
+
 class Answer(BaseModel):
     choice: str = Field(max_length=100)
     secret_id: str | None = Field(default=None, max_length=100)
     reason: str | None = Field(default=None, max_length=500)
+    new_secret: NewSecret | None = None
+
+
+class AnswerMany(BaseModel):
+    question_ids: list[str] = Field(min_length=1, max_length=1000)
+    answer: Answer
 
 
 class AdoptOne(BaseModel):
@@ -253,58 +268,224 @@ async def questions(
     return [question_out(q, row, labels, secrets) for q, row in rows]
 
 
+async def _hand_secret(request: Request, session, state_id: str, new: NewSecret) -> str:
+    """Stores a typed secret like the generated ones: encrypted, in the question's environment,
+    under `manual_<name>` so it can never take the place of a variable the code uses. Audited
+    by its name only."""
+    state = await session.get(SplitState, state_id)
+    if state is None or state.environment_id is None:
+        raise fail(422, "invalid", "Accept this state before adding a secret to it.")
+    variable = f"manual_{new.name}"
+    if await session.scalar(select(Secret.id).where(
+        Secret.environment_id == state.environment_id, Secret.variable == variable
+    )):  # fmt: skip
+        raise fail(409, "secret_exists", "A secret with this name exists. Pick it from the list.")
+    row = Secret(
+        id=uuid.uuid4().hex, environment_id=state.environment_id, variable=variable,
+        value=request.app.state.box.encrypt(new.value.get_secret_value().encode()),
+        created_at=request.app.state.clock(),
+    )  # fmt: skip
+    record = await begin(request, "infra_secret_add", "secret", variable, {})
+    session.add(row)
+    await session.flush()
+    await finish(request, record, True)
+    return row.id
+
+
+def _drop_written(env: Environment, address: str, box) -> None:
+    """Forgets one written resource, its block and its entry in the state, so it is read from the
+    cloud again with the new answer. The cloud is never touched."""
+    tf_type, name = address.split(".")[:2]
+    code = {}
+    found = 0
+    for file, text in (env.code or {}).items():
+        lines, kept, k = text.splitlines(), [], 0
+        while k < len(lines):
+            head = imported._HEAD.fullmatch(lines[k])
+            if head and head.groups() == (tf_type, name):
+                # the parser that reads heredocs, so a "}" inside a value never ends the block
+                _, end = imported._items(lines, k + 1, 2)
+                k, found = end + 1, found + 1
+                continue
+            kept.append(lines[k])
+            k += 1
+        code[file] = "".join(x + "\n" for x in kept)
+    if found != 1:
+        raise fail(
+            409, "not_changeable", "This resource's code could not be found to write it again."
+        )
+    env.code = code
+    if env.state:
+        state = json.loads(box.decrypt(env.state))
+        state["resources"] = [r for r in state.get("resources", []) if not (
+            r.get("mode") == "managed" and r.get("type") == tf_type and r.get("name") == name
+        )]  # fmt: skip
+        state["serial"] = state.get("serial", 0) + 1
+        env.state = box.encrypt(json.dumps(state).encode())
+
+
+async def _apply_answer(request: Request, session, question_id: str, body: Answer, change=False):
+    """Checks and saves one answer; returns the state to write again, or None. Raises `fail`."""
+    q = await session.get(Question, question_id)
+    if q is None or (q.answer is None) == change:
+        raise fail(404, "not_found", "This question was answered or is gone." if not change
+                   else "This question isn't answered.")  # fmt: skip
+    if change and q.kind not in ("never_returned", "returned_secret"):
+        raise fail(409, "not_changeable", "This answer moved or left out a resource. "
+                   "Put it back from the split instead.")  # fmt: skip
+    if body.choice not in q.choices:
+        raise fail(422, "invalid", "Pick one of the answers offered.")
+    reason = (body.reason or "").strip() or None
+    if body.choice == "ignore" and not reason:
+        raise fail(422, "invalid", "Say why this value stays out of the code.")
+    member = await session.get(SplitMember, q.resource_id)
+    if member is None:
+        raise fail(404, "not_found", "This resource is no longer in the split.")
+    state = await session.get(SplitState, member.state_id)
+    row = await session.get(Resource, q.resource_id)
+    choice = body.choice
+    if q.kind == "two_states" and choice != "leave_out":
+        choice = (await _labels(session, [q]))[choice]
+    environment = await session.get(Environment, state.environment_id) if state else None
+    if change and environment is not None and (
+        environment.id in request.app.state.runs.busy or request.app.state.codify.active
+    ):  # fmt: skip
+        raise fail(409, "run_going", RUN_GOING)
+    secret_id = body.secret_id
+    if body.choice == "secret":
+        if body.new_secret and not secret_id:
+            secret_id = await _hand_secret(request, session, q.state_id, body.new_secret)
+        if not secret_id or await session.get(Secret, secret_id) is None:
+            raise fail(422, "invalid", "Pick an OmniKrux secret.")
+    else:
+        secret_id = None
+    if change and member.address and environment is not None:
+        _drop_written(environment, member.address, request.app.state.box)
+    record = await begin(request, "infra_codify_change" if change else "infra_codify_answer",
+                         "resource", row.name if row else q.resource_id, {"choice": choice})  # fmt: skip
+    q.answer = {"choice": body.choice, "secret_id": secret_id, "reason": reason}
+    q.answered_at = request.app.state.clock()
+    if change:
+        member.address, member.exception_reason, member.status = None, None, "not_yet"
+    if body.choice == "leave_out" or q.kind == "two_states":
+        member.state_id = "left_out" if body.choice == "leave_out" else body.choice
+        member.status, member.why, member.sure = "not_yet", MOVED, True
+        await session.execute(delete(Question).where(
+            Question.resource_id == q.resource_id, Question.answer.is_(None)
+        ))  # fmt: skip
+        state = await session.get(SplitState, member.state_id)
+    await session.flush()
+    still = await session.scalar(select(Question.id).where(
+        Question.resource_id == q.resource_id, Question.answer.is_(None)
+    ).limit(1))  # fmt: skip
+    if still is None and member.status == "needs_you":
+        member.status = "not_yet"
+    await session.commit()
+    await finish(request, record, True)
+    if state is not None and state.environment_id and member.status == "not_yet":
+        return state
+    return None
+
+
+async def _write_again(request: Request, session, states: list[SplitState]) -> dict | None:
+    codify = request.app.state.codify
+    if codify.active:
+        for state in states:
+            codify.queue(state.id)
+        return None
+    with suppress(Busy):  # a run in Build holds it: Write the code does it later
+        return run_out(await codify.begin(states, actor_of(request)))
+    return None
+
+
 @router.post("/questions/{question_id}")
 async def answer(question_id: str, body: Answer, request: Request, session: Session) -> dict:
     """Saves the answer and writes that state's code again with it."""
-    codify = request.app.state.codify
     async with request.app.state.splitter.lock:
-        q = await session.get(Question, question_id)
-        if q is None or q.answer is not None:
-            raise fail(404, "not_found", "This question was answered or is gone.")
-        if body.choice not in q.choices:
-            raise fail(422, "invalid", "Pick one of the answers offered.")
-        reason = (body.reason or "").strip() or None
-        if body.choice == "secret" and (
-            not body.secret_id or await session.get(Secret, body.secret_id) is None
-        ):
-            raise fail(422, "invalid", "Pick an OmniKrux secret.")
-        if body.choice == "ignore" and not reason:
-            raise fail(422, "invalid", "Say why this value stays out of the code.")
-        member = await session.get(SplitMember, q.resource_id)
-        if member is None:
-            raise fail(404, "not_found", "This resource is no longer in the split.")
-        state = await session.get(SplitState, member.state_id)
-        row = await session.get(Resource, q.resource_id)
-        choice = body.choice
-        if q.kind == "two_states" and choice != "leave_out":
-            choice = (await _labels(session, [q]))[choice]
-        record = await begin(request, "infra_codify_answer", "resource",
-                             row.name if row else q.resource_id, {"choice": choice})  # fmt: skip
-        q.answer = {"choice": body.choice, "secret_id": body.secret_id, "reason": reason}
-        q.answered_at = request.app.state.clock()
-        if body.choice == "leave_out" or q.kind == "two_states":
-            member.state_id = "left_out" if body.choice == "leave_out" else body.choice
-            member.status, member.why, member.sure = "not_yet", MOVED, True
-            await session.execute(delete(Question).where(
-                Question.resource_id == q.resource_id, Question.answer.is_(None)
-            ))  # fmt: skip
-            state = await session.get(SplitState, member.state_id)
-        await session.flush()
-        still = await session.scalar(select(Question.id).where(
-            Question.resource_id == q.resource_id, Question.answer.is_(None)
-        ).limit(1))  # fmt: skip
-        if still is None and member.status == "needs_you":
-            member.status = "not_yet"
-        await session.commit()
-        await finish(request, record, True)
-        run = None
-        if state is not None and state.environment_id and member.status == "not_yet":
-            if codify.active:
-                codify.queue(state.id)
-            else:
-                with suppress(Busy):  # a run in Build holds it: Write the code does it later
-                    run = run_out(await codify.begin([state], actor_of(request)))
+        state = await _apply_answer(request, session, question_id, body)
+        run = await _write_again(request, session, [state]) if state else None
     return {"answered": question_id, "run": run}
+
+
+@router.post("/questions/{question_id}/change")
+async def change(question_id: str, body: Answer, request: Request, session: Session) -> dict:
+    """Replaces an answer. The resource is written again, so the new answer is used."""
+    async with request.app.state.splitter.lock:
+        state = await _apply_answer(request, session, question_id, body, change=True)
+        run = await _write_again(request, session, [state]) if state else None
+    return {"answered": question_id, "run": run}
+
+
+@router.post("/questions-many")
+async def answer_many(body: AnswerMany, request: Request, session: Session) -> dict:
+    """One answer for many questions. Each goes through the same checks as a single answer;
+    the ones that fail stay open with their reason."""
+    done, failed, states = [], [], set()
+    async with request.app.state.splitter.lock:
+        one = body.answer
+        if one.new_secret and one.choice == "secret" and not one.secret_id:
+            first = await session.get(Question, body.question_ids[0])
+            if first is None:
+                raise fail(404, "not_found", "This question was answered or is gone.")
+            made = await _hand_secret(request, session, first.state_id, one.new_secret)
+            one = one.model_copy(update={"secret_id": made, "new_secret": None})
+            await session.commit()
+        for question_id in dict.fromkeys(body.question_ids):
+            try:
+                state = await _apply_answer(request, session, question_id, one)
+            except HTTPException as exc:
+                await session.rollback()
+                detail = exc.detail if isinstance(exc.detail, dict) else {}
+                failed.append({"id": question_id, "code": detail.get("code"),
+                               "message": detail.get("message")})  # fmt: skip
+                continue
+            done.append(question_id)
+            if state:
+                states.add(state.id)
+        fresh = [await session.get(SplitState, i, populate_existing=True) for i in states]
+        run = await _write_again(request, session, fresh) if fresh else None
+    return {"answered": done, "failed": failed, "run": run}
+
+
+@router.get("/questions-answered")
+async def answered(
+    session: Session, state_id: str | None = Query(default=None, max_length=100)
+) -> list[dict]:
+    """Answered questions, newest first. A secret shows its name, never its value."""
+    query = (
+        select(Question, Resource, SplitMember)
+        .outerjoin(Resource, Resource.id == Question.resource_id)
+        .outerjoin(SplitMember, SplitMember.resource_id == Question.resource_id)
+        .where(Question.answer.is_not(None))
+        .order_by(Question.answered_at.desc(), Question.id)
+    )
+    if state_id:
+        query = query.where(Question.state_id == state_id)
+    rows = (await session.execute(query)).all()
+    labels = await _labels(session, [q for q, *_ in rows])
+    names = {
+        i: f"{service}/{name} {variable}"
+        for i, service, name, variable in await session.execute(
+            select(Secret.id, Environment.service, Environment.name, Secret.variable).join(
+                Environment, Environment.id == Secret.environment_id
+            )
+        )
+    }
+    out = []
+    for q, row, member in rows:
+        a = q.answer
+        out.append(question_out(q, row, labels, []) | {
+            "answer": {"choice": a["choice"], "label": labels.get(a["choice"], a["choice"]),
+                       "secret_id": a.get("secret_id"),
+                       "secret_name": names.get(a.get("secret_id") or ""),
+                       "reason": a.get("reason")},
+            "answered_at": iso(q.answered_at),
+            "changeable": q.kind in ("never_returned", "returned_secret"),
+            "write_again": bool(member and member.status == "not_yet"),
+            "secrets": [{"id": i, "name": n} for i, n in names.items()]
+            if "secret" in q.choices else [],
+        })  # fmt: skip
+    return out
 
 
 @router.post("/codify/adopt", status_code=202)

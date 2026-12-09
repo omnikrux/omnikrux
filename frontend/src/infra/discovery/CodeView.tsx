@@ -6,7 +6,8 @@ import { goneText } from "../build/api";
 import Inspector from "./Inspector";
 import type { ViewProps } from "./InventoryView";
 import { Failed, num, plural, Skeleton } from "./parts";
-import { BUCKETS, useSplit, type Bucket } from "./split";
+import { AnswerFields, AnsweredList, GroupCard, groupKey, initial, toAnswer } from "./Answers";
+import { BUCKETS, useSplit } from "./split";
 import base from "../Infra.module.css";
 import shared from "./Discovery.module.css";
 import styles from "./Split.module.css";
@@ -81,17 +82,14 @@ function Progress({ run, now, asking, asks, onJump, onCancel }: { run: Run; now:
 
 /** The answers come from the server, so a new kind of question needs no new screen. */
 function QuestionCard({ q, state, onOpen, onAnswered }: { q: Question; state: string; onOpen(id: string): void; onAnswered(said: string): void }) {
-  const [choice, setChoice] = useState(q.suggested ?? "");
-  const [secret, setSecret] = useState("");
-  const [reason, setReason] = useState("");
+  const [f, setF] = useState(() => initial(q));
   const name = q.name ?? q.resource_id;
-  const needs = q.choices.find(c => c.id === choice)?.needs;
-  const ready = !!choice && (needs !== "secret" || !!secret) && (needs !== "reason" || !!reason.trim());
+  const answer = toAnswer(q, f);
   // Told here and not after the refetch: by then this card is gone.
   const job = useChange(async (a: Answer) => { await answerQuestion(q.id, a); onAnswered(`Saved: ${name}, ${q.choices.find(c => c.id === a.choice)?.label ?? a.choice}.`); });
   const send = (e: FormEvent) => {
     e.preventDefault();
-    if (ready) job.mutate({ choice, ...(needs === "secret" && { secret_id: secret }), ...(needs === "reason" && { reason: reason.trim() }) });
+    if (answer) job.mutate(answer);
   };
   return (
     <form className={`${base.island} ${styles.question}`} onSubmit={send} aria-label={`${q.label}, ${name}`} data-q={q.id}>
@@ -102,30 +100,10 @@ function QuestionCard({ q, state, onOpen, onAnswered }: { q: Question; state: st
       <p>{q.message}</p>
       <fieldset disabled={job.isPending}>
         <legend className={base.sr}>Your answer</legend>
-        {q.choices.map(c => {
-          const none = c.needs === "secret" && q.secrets.length === 0;
-          return (
-            <div key={c.id}>
-              <label>
-                <input type="radio" name={`q-${q.id}`} checked={choice === c.id} disabled={none} onChange={() => setChoice(c.id)} />
-                <span>{c.label}{q.suggested === c.id && <span className={base.badge} data-tone="ok">Suggested</span>}</span>
-              </label>
-              {none && <small>No secret is saved yet. OmniKrux saves one when you answer another question with "Make a new one in OmniKrux, used from the next change on" or "Keep the cloud's value as an OmniKrux secret".</small>}
-              {choice === c.id && c.needs === "secret" && !none && (
-                <select className={shared.select} aria-label="Secret to read from" value={secret} onChange={e => setSecret(e.target.value)}>
-                  <option value="">Pick a secret…</option>
-                  {q.secrets.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              )}
-              {choice === c.id && c.needs === "reason" && (
-                <textarea className={shared.find} aria-label="Reason" placeholder="Why is this safe to ignore? Saved with the code, so never write the value itself." maxLength={500} value={reason} onChange={e => setReason(e.target.value)} />
-              )}
-            </div>
-          );
-        })}
+        <AnswerFields q={q} id={q.id} value={f} set={setF} />
       </fieldset>
       {job.isError && <Alert error={job.error} />}
-      <button type="submit" className={`${base.btn} ${base.btnPrimary}`} disabled={!ready || job.isPending}>{job.isPending ? "Saving…" : "Answer and plan again"}</button>
+      <button type="submit" className={`${base.btn} ${base.btnPrimary}`} disabled={!answer || job.isPending}>{job.isPending ? "Saving…" : "Answer and plan again"}</button>
     </form>
   );
 }
@@ -140,6 +118,11 @@ export default function CodeView(view: ViewProps) {
   const open = [...(questions.data ?? [])].sort((a, b) => Number(a.kind === "two_states") - Number(b.kind === "two_states"));
   // Paged: a big account can still hold many questions at once.
   const [limit, setLimit] = useState(20);
+  // Two or more with the same kind and choices are one card.
+  const groups = new Map<string, Question[]>();
+  for (const q of open) groups.set(groupKey(q), [...(groups.get(groupKey(q)) ?? []), q]);
+  const cards = [...groups.values()].sort((x, y) => open.indexOf(x[0]) - open.indexOf(y[0]));
+  const names: Record<string, string> = { ...BUCKETS, ...Object.fromEntries((split.data?.states ?? []).map(s => [s.id, s.name])) };
   const pending = useWritable(split.data?.states ?? []);
   const accepted = split.data?.states.some(s => s.accepted);
   const unaccepted = split.data?.states.filter(s => !s.accepted).length ?? 0;
@@ -227,13 +210,16 @@ export default function CodeView(view: ViewProps) {
           {run.data && <Progress run={run.data} now={view.now} asking={open.length} asks={id => open.some(q => q.state_id === id)} onJump={jump} onCancel={() => setCancelled(true)} />}
           {leftOut > 0 && <p className={base.hint}>{plural(leftOut, "resource")} {leftOut === 1 ? "is" : "are"} left out. <a href="#/infra/split/left_out">See them</a></p>}
           <p className={saved ? base.hint : base.sr} role="status" tabIndex={-1} data-saved>{saved}</p>
+          {run.data !== undefined && <AnsweredList states={names} running={running} onOpen={view.onOpen} onAnswered={said => { setSaved(said); setWant("saved"); }} />}
           {questions.isError && <Failed error={questions.error} kept={open.length > 0} retry={() => void questions.refetch()} />}
           {open.length > 0 && (
             <section className={styles.questions} aria-labelledby="infra-questions">
               <h3 id="infra-questions" tabIndex={-1}>Questions for you ({num(open.length)})</h3>
               <p className={base.hint}>Each one holds back only its own resource, not the rest of its state. If its state is being written now, your answer is used right after.</p>
-              {open.slice(0, limit).map(q => <QuestionCard key={q.id} q={q} state={split.data?.states.find(s => s.id === q.state_id)?.name ?? BUCKETS[q.state_id as Bucket] ?? q.state_id} onOpen={view.onOpen} onAnswered={said => answered(q.id, said)} />)}
-              {open.length > limit && <button type="button" className={base.btn} onClick={() => setLimit(n => n + 20)}>Show more ({num(open.length - limit)} left)</button>}
+              {cards.slice(0, limit).map(c => c.length > 1
+                ? <GroupCard key={c[0].id} qs={c} states={names} onOpen={view.onOpen} onAnswered={said => answered(c[0].id, said)} />
+                : <QuestionCard key={c[0].id} q={c[0]} state={names[c[0].state_id] ?? c[0].state_id} onOpen={view.onOpen} onAnswered={said => answered(c[0].id, said)} />)}
+              {cards.length > limit && <button type="button" className={base.btn} onClick={() => setLimit(n => n + 20)}>Show more ({num(cards.length - limit)} left)</button>}
             </section>
           )}
         </div>
