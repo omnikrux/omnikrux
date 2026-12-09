@@ -15,7 +15,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
-from omnikrux.infra import rules
+from omnikrux.infra import catalog, rules
 from omnikrux.infra.engine.creds import NOT_YET
 from omnikrux.infra.engine.runs import ONE_ACCOUNT, WAIT, Busy
 from omnikrux.infra.engine.tofu import key_of
@@ -25,13 +25,14 @@ from omnikrux.infra.models import (
     Environment,
     Group,
     Plan,
+    Question,
     Resource,
     Secret,
     Snapshot,
     SplitMember,
     SplitState,
 )
-from omnikrux.infra.routes import Session, fail, iso
+from omnikrux.infra.routes import Session, fail, iso, read_detail, save_detail, view
 from omnikrux.infra.snapshots import KEPT, OPEN, removes_day
 
 KEY = r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
@@ -46,7 +47,18 @@ OTHER_TOOL = (
     "Another tool (Terraform, CloudFormation, Pulumi) seems to manage it. Tick it to bring it in."
 )
 RUN_GOING = "A change is running or waiting in this environment. Wait for it or cancel it."
+APPLY_GOING = "An apply is running. It cannot be cancelled. Plan again when it ends."
 ENDED = ("applied", "failed", "cancelled")
+# core values an adopted resource's code can't be written without; some clouds have none to read
+NEEDED = {
+    "vm": ("size", "image"),
+    "disk": ("size_gb",),
+    "network": ("cidr",),
+    "database": ("engine", "version", "size", "storage_gb"),
+}
+NOT_NEEDED = {("gcp", "network", "cidr"), ("gcp", "database", "storage_gb"),
+              ("azure", "database", "storage_gb")}  # fmt: skip
+WORDS = {"size_gb": "size", "storage_gb": "storage size", "cidr": "address range"}
 
 router = APIRouter()
 
@@ -82,8 +94,8 @@ def name_field(**more):
 
 
 class NewEnvironment(BaseModel):
-    service: str = name_field()
-    name: str = name_field()
+    service: str = Field(pattern=KEY, max_length=63)
+    name: str = Field(pattern=KEY, max_length=63)
     account_id: str = Field(min_length=1, max_length=200)
     region: str | None = Field(default=None, max_length=100)
 
@@ -195,11 +207,40 @@ def render_input(environment: Environment, imports: dict[str, str], endpoints) -
     return environment_dict(environment) | own
 
 
-async def environment_out(request: Request, session, environment: Environment) -> dict:
+def of_state(environment_id: str, *columns):
+    """A query over the members of the split state this environment was made from."""
+    return (
+        select(*columns)
+        .select_from(SplitMember)
+        .join(SplitState, SplitState.id == SplitMember.state_id)
+        .where(SplitState.environment_id == environment_id)
+    )
+
+
+async def gone_counts(session) -> dict[str, int]:
+    # imported here: split_routes builds on this module
+    from omnikrux.infra.split_routes import gone_by_environment
+
+    return await gone_by_environment(session)
+
+
+async def environment_out(
+    request: Request, session, environment: Environment, gone: dict[str, int] | None = None
+) -> dict:
     secrets = await session.scalars(
         select(Secret).where(Secret.environment_id == environment.id).order_by(Secret.variable)
     )
-    status, plan_id = await status_of(request, session, environment)
+    gone = (await gone_counts(session) if gone is None else gone).get(environment.id, 0)
+    status, plan_id = await status_of(request, session, environment, gone)
+    counts = dict(
+        (
+            await session.execute(
+                of_state(environment.id, SplitMember.status, func.count()).group_by(
+                    SplitMember.status
+                )
+            )
+        ).all()
+    )
     snapshots = await session.scalars(
         select(Snapshot)
         .where(Snapshot.environment_id == environment.id)
@@ -209,6 +250,12 @@ async def environment_out(request: Request, session, environment: Environment) -
         "snapshots": [snapshot_out(row) for row in snapshots],
         "status": status,
         "plan_id": plan_id,  # the newest plan that still matters, so a page can resume it
+        "from_cloud": bool(environment.code),
+        "resource_count": counts.get("in_code", 0) + counts.get("exceptions", 0),
+        "needs_you": counts.get("needs_you", 0),
+        "gone": gone,
+        # code from the cloud is only forgotten; definitions must destroy what they made first
+        "removable": bool(environment.code) or not managed_ids(state_of(request, environment)),
         "secrets": [
             {"id": row.id, "key": row.variable.split("__")[0].replace("_", "-"),
              "name": row.variable.split("__", 1)[-1]}
@@ -249,31 +296,40 @@ def plan_out(plan: Plan, environment: Environment) -> dict:
     }
 
 
-async def status_of(request: Request, session, environment: Environment) -> tuple[str, str | None]:
-    """The environment's status and the id of the plan behind it, if one still matters."""
+async def status_of(
+    request: Request, session, environment: Environment, gone: int = 0
+) -> tuple[str, str | None]:
+    """The environment's status and the id of the plan behind it, if one still matters. `gone`
+    counts its resources no longer in the cloud."""
     newest = (
         await session.execute(
-            select(Plan.id, Plan.status)
+            select(Plan.id, Plan.status, Plan.changes, Plan.destructive)
             .where(Plan.environment_id == environment.id, Plan.status != "cancelled")
             .order_by(Plan.created_at.desc())
             .limit(1)
         )
     ).first()
-    plan_id, latest = newest or (None, None)
+    plan_id, latest, changes, destructive = newest or (None, None, [], False)
+    unchanged = (
+        latest == "ready" and not destructive and all(c["action"] == "none" for c in changes)
+    )
     if latest == "applying":
         return "applying", plan_id
-    if latest in ("planning", "ready", "waiting"):
+    if latest in ("planning", "ready", "waiting") and not unchanged:
         return "plan_waiting", plan_id
     if latest == "failed":
         return "failed", plan_id
+    plan_id = plan_id if unchanged else None
+    if gone:
+        return "drift", plan_id
     if environment.last_apply_at is None:
-        return "new", None
+        return ("in_code" if environment.code else "new"), plan_id
     if await drift_items(request, session, environment):
-        return "drift", None
+        return "drift", plan_id
     saved, done = (
         {d["key"]: d for d in x or []} for x in (environment.definitions, environment.applied)
     )
-    return ("in_sync" if saved == done else "changed"), None
+    return ("in_sync" if saved == done else "changed"), plan_id
 
 
 async def live_rows(request: Request, session, environment: Environment) -> dict[str, Resource]:
@@ -300,11 +356,19 @@ async def live_rows(request: Request, session, environment: Environment) -> dict
     return found
 
 
-async def live_definition(request: Request, session, row: Resource) -> dict:
+async def live_definition(request: Request, session, row: Resource, since=None) -> dict:
+    """`since`: a detail read before this moment says nothing about the resource now."""
     detail = await session.get(Detail, row.id)
+    if detail is not None and since is not None and detail.fetched_at < since:
+        detail = None
     return codegen(request).from_live(
         {column.key: getattr(row, column.key) for column in Resource.__table__.columns},
-        {"fields": detail.fields, "sections": detail.sections} if detail else None,
+        {
+            "fields": [(f["label"], f["value"]) for f in detail.fields],
+            "sections": detail.sections,
+        }
+        if detail
+        else None,
     )
 
 
@@ -314,7 +378,7 @@ async def drift_items(request: Request, session, environment: Environment) -> li
     items = []
     for key, row in (await live_rows(request, session, environment)).items():
         try:
-            live = await live_definition(request, session, row)
+            live = await live_definition(request, session, row, environment.last_apply_at)
         except ValueError:
             continue
         items += codegen(request).drift(applied[key], live)
@@ -456,20 +520,28 @@ async def list_environments(request: Request, session: Session) -> dict:
         select(Group).where(Group.status == "suggested").order_by(Group.service, Group.environment)
     )
     taken = await in_states(session)
+    rows = list(rows)
+    named = {(row.service, row.name) for row in rows}  # its own resources, tagged by its code
+    gone = await gone_counts(session)
     return {
-        "environments": [await environment_out(request, session, row) for row in rows],
+        "environments": [await environment_out(request, session, row, gone) for row in rows],
         "suggested": [
             {"service": g.service, "environment": g.environment, "resources": g.resources}
             for g in groups
             if (g.service, g.environment) not in taken
+            and (g.service, g.environment or "default") not in named
         ],
     }
 
 
 @router.post("/environments", status_code=201)
 async def add_environment(body: NewEnvironment, request: Request, session: Session) -> dict:
-    if await session.get(Account, body.account_id) is None:
+    account = await session.get(Account, body.account_id)
+    if account is None:
         raise fail(404, "not_found", "This cloud account is gone.")
+    regions = {r["region"] for r in account.regions or []}
+    if body.region and regions and body.region not in regions:
+        raise fail(422, "invalid", f"This account has no region {body.region}.")
     await name_free(session, body.service, body.name)
     record = await begin(request, "infra_environment_add", "environment",
                          f"{body.service}/{body.name}", {})  # fmt: skip
@@ -507,7 +579,24 @@ async def name_free(session, service: str, name: str) -> None:
 async def get_environment(environment_id: str, request: Request, session: Session) -> dict:
     environment = await environment_or_404(session, environment_id)
     _, problems = await draft_of(request, session, environment)
-    return await environment_out(request, session, environment) | {"problems": problems}
+    out = await environment_out(request, session, environment) | {"problems": problems}
+    if not environment.code:
+        return out
+    members = await session.execute(
+        of_state(environment.id, SplitMember, Resource)
+        .join(Resource, Resource.id == SplitMember.resource_id)
+        .where(SplitMember.status.in_(("in_code", "exceptions", "needs_you")))
+        .order_by(Resource.name, Resource.id)
+    )
+    return out | {
+        "code": environment.code,  # Write the code refuses code that holds a secret
+        "resources": [
+            {"id": row.id, "name": row.name, "type": catalog.label(row.type),
+             "address": member.address, "status": member.status,
+             "exception_reason": member.exception_reason}
+            for member, row in members
+        ],
+    }  # fmt: skip
 
 
 @router.patch("/environments/{environment_id}")
@@ -540,7 +629,7 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
     except Busy:
         raise fail(409, "run_going", RUN_GOING) from None
     try:
-        if managed_ids(state_of(request, environment)):
+        if not environment.code and managed_ids(state_of(request, environment)):
             raise fail(409, "has_resources",
                        "It still holds resources. Remove its definitions and apply first.")  # fmt: skip
         due = await session.scalar(
@@ -558,6 +647,15 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
                              label(environment), {})  # fmt: skip
         for table in (Plan, Secret):
             await session.execute(delete(table).where(table.environment_id == environment.id))
+        members = of_state(environment.id, SplitMember.resource_id)
+        await session.execute(
+            delete(Question).where(Question.resource_id.in_(members), Question.answer.is_(None))
+        )
+        await session.execute(
+            update(SplitMember)
+            .where(SplitMember.resource_id.in_(members))
+            .values(status="not_yet", address=None, exception_reason=None)
+        )
         await session.execute(  # its split state is a proposal again
             update(SplitState)
             .where(SplitState.environment_id == environment.id)
@@ -566,9 +664,9 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
         if environment.adopted_from:
             group = environment.adopted_from
             await session.execute(
-                delete(Group).where(
-                    Group.service == group["service"], Group.environment == group["environment"]
-                )
+                update(Group)
+                .where(Group.service == group["service"], Group.environment == group["environment"])
+                .values(status="suggested")
             )
         await session.delete(environment)
         await session.commit()
@@ -606,7 +704,10 @@ async def plan_environment(environment_id: str, request: Request, session: Sessi
     try:
         plan = await make_plan(request, session, environment)
     except Busy:
-        raise fail(409, "run_going", RUN_GOING) from None
+        applying = await session.scalar(
+            select(Plan.id).where(Plan.environment_id == environment.id, Plan.status == "applying")
+        )
+        raise fail(409, "run_going", APPLY_GOING if applying else RUN_GOING) from None
     return plan_out(plan, environment)
 
 
@@ -733,6 +834,8 @@ async def adopt(body: Adopt, request: Request, response: Response, session: Sess
         )
         .order_by(Resource.name, Resource.id)
     )
+    rows = list(rows)
+    await read_missing(request, session, rows, body)
     looked = []  # (row, definition or None, reason or None)
     for row in rows:
         try:
@@ -741,10 +844,20 @@ async def adopt(body: Adopt, request: Request, response: Response, session: Sess
             looked.append((row, None, str(exc) or "OmniKrux can't manage this type yet."))
             continue
         problems = codegen(request).validate(definition)
-        if problems:
-            looked.append(
-                (row, None, f"OmniKrux could not read it whole: {problems[0]['message']}")
+        missing = [
+            name
+            for name in NEEDED.get(definition["type"], ())
+            if definition["core"].get(name) in (None, "")
+            and (definition["provider"], definition["type"], name) not in NOT_NEEDED
+        ]
+        if missing:
+            what = WORDS.get(missing[0], missing[0])
+            reason = (
+                f"OmniKrux could not read its {what}. Use Split and Write the code for this one."
             )
+            looked.append((row, None, reason))
+        elif problems:
+            looked.append((row, None, problems[0]["message"]))
         elif other_iac(row.tags):
             looked.append((row, definition, OTHER_TOOL))
         else:
@@ -753,7 +866,8 @@ async def adopt(body: Adopt, request: Request, response: Response, session: Sess
         response.status_code = 200
         return {
             "resources": [
-                {"id": row.id, "name": row.name, "type": row.type, "provider": row.provider,
+                {"id": row.id, "name": row.name, "type": catalog.label(row.type),
+                 "provider": row.provider,
                  "include": definition is not None and reason is None,
                  "reason": reason, "pickable": definition is not None}
                 for row, definition, reason in looked
@@ -796,6 +910,35 @@ async def adopt(body: Adopt, request: Request, response: Response, session: Sess
         "plan": plan_out(plan, environment),
         "skipped": skipped,
     }
+
+
+async def read_missing(request: Request, session, rows: list[Resource], body: Adopt) -> None:
+    """Reads, live, the rows nobody has opened yet: a definition comes from their detail."""
+    listed = {a["id"]: a for a in (await view(request, session)).listed}
+    wanted = []
+    for row in rows:
+        if row.account_id not in listed or await session.get(Detail, row.id) is not None:
+            continue
+        try:  # a type Build can't edit is not worth a read
+            codegen(request).from_live(
+                {c.key: getattr(row, c.key) for c in Resource.__table__.columns}, None
+            )
+        except ValueError:
+            continue
+        # S3 reads are billed: only for a bucket being adopted now, never to preview
+        adopting = not body.preview and (not other_iac(row.tags) or row.id in body.include)
+        if row.type != "s3:bucket" or adopting:
+            wanted.append(row)
+    limit = asyncio.Semaphore(8)
+
+    async def read(row: Resource):
+        async with limit:
+            return await read_detail(request.app.state, listed[row.account_id], row)
+
+    for row, (found, _) in zip(wanted, await asyncio.gather(*map(read, wanted)), strict=True):
+        if found is not None:  # one the cloud wouldn't give says so as a missing value
+            await save_detail(request.app.state, session, row, found)
+    await session.commit()
 
 
 def other_iac(tags: dict) -> bool:

@@ -64,6 +64,7 @@ KEEP = {
     "instance_class", "allocated_storage", "size", "type", "role", "runtime", "handler",
     "ingress", "egress", "vpc_security_group_ids", "tags", "assume_role_policy", "policy",
     "key_name", "db_subnet_group_name", "username", "description", "path",
+    "subnets", "domain_name",  # a load balancer and a certificate are not valid without them
 }  # fmt: skip
 # Never written, also when a plan differs on them: OpenTofu writes both sides of a pair that
 # conflict, or a value the provider then refuses (recorded with hashicorp/aws 6.73.0).

@@ -4,6 +4,7 @@
 import re
 
 from omnikrux.infra.codegen.base import slug
+from omnikrux.infra.codegen.imported import tf_type
 
 
 class Unsupported(ValueError):
@@ -258,7 +259,8 @@ def from_live(resource: dict, detail: dict | None) -> dict:
     table = TYPES.get(provider, {})
     type_ = table.get(native_type.lower() if provider == "azure" else native_type)
     if type_ is None:
-        raise Unsupported(f"OmniKrux cannot manage {native_type} yet.")
+        more = " Split and Write the code can take it." if tf_type(native_type) else ""
+        raise Unsupported(f"Build cannot edit this type yet.{more}")
     fields = dict((detail or {}).get("fields") or [])
     rules = _rules((detail or {}).get("sections") or [])
     core, extras = _READERS[provider](type_, resource, fields, rules, bool(fields))

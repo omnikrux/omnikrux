@@ -45,6 +45,8 @@ def test_other_apps_never_get_cloud_credentials(hub, login, app):
 def test_cloud_lists_logins_without_secrets_and_borrows(hub, login):
     account, lent = login
     listed = hub.internal("GET", "/internal/cloud/accounts", app="infra").json()
+    (one,) = listed
+    assert one.pop("added_at")
     assert listed == [{"id": account.id, "provider": "aws", "name": "Test", "scope": account.scope}]
     answer = hub.internal("POST", f"/internal/cloud/accounts/{account.id}/credentials", app="infra")
     assert answer.status_code == 200

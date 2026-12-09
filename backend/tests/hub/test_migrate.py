@@ -182,3 +182,22 @@ async def test_a_new_image_on_an_old_volume_says_to_migrate(volumes):
             await init_db(engine, (HUB_CHAIN,))
     finally:
         await engine.dispose()
+
+
+def test_remembering_account_ids_keeps_the_accounts_already_there(tmp_path):
+    path = tmp_path / "hub.db"
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.begin() as connection:
+        upgrade_chain(connection, HUB_CHAIN, "h0003")
+    engine.dispose()
+    db = sqlite3.connect(path)
+    db.execute(
+        "INSERT INTO cloud_accounts (id, provider, source, scope, name, principal, settings,"
+        " created_at, updated_at) VALUES ('a1', 'aws', 'cli', 's', 'n', 'p', '{}', ?, ?)",
+        (NOW, NOW),
+    )
+    db.commit()
+    db.close()
+    upgrade(path, HUB_CHAIN)
+    assert rows(path, "SELECT id FROM cloud_accounts") == [("a1",)]
+    assert rows(path, "SELECT * FROM cloud_account_ids") == []

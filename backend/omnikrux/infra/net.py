@@ -354,8 +354,9 @@ def check(froms: list[End], tos: list[End], proto: str, port: int) -> Answer:
         block = next(h for h in hops if h.verdict == DENY)
         open_after = _only_route(hops, what, "anywhere" if froms[0].kind == "internet" else a_name)
         sentence = f"{a_name} can't reach {b_name} on {what}. {block.text.rstrip('.')}."
-        return Answer("blocked", sentence[0].upper() + sentence[1:],
-                      open_after, hops)  # fmt: skip
+        if froms[0].kind == "internet":  # "the internet" starts it; a resource's name stays
+            sentence = sentence[0].upper() + sentence[1:]
+        return Answer("blocked", sentence, open_after, hops)
     if verdicts == {ALLOW} and not caveats:
         return Answer("reachable", f"{a_name} can reach {b_name} on {what}.", [], hops)
     if len(verdicts) > 1:
@@ -377,7 +378,11 @@ def reach(end: End) -> list[dict]:
                             "internet reaches it where the rules below allow.",
                     "tone": "info", "native_id": None})  # fmt: skip
     elif end.internet_why:
-        out.append({"text": end.internet_why, "tone": "info", "native_id": None})
+        text = end.internet_why
+        if end.internet == DENY:
+            text = (f"Not reachable from the internet: {text} The rules below apply to traffic "
+                    "that can get to it.")  # fmt: skip
+        out.append({"text": text, "tone": "info", "native_id": None})
     for layer in end.ingress:
         rules = sorted(layer.ingress, key=lambda r: r.priority) if layer.first else layer.ingress
         for rule in rules:

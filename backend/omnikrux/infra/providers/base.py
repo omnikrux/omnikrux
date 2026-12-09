@@ -249,7 +249,7 @@ class Access:
 class Block:
     id: str  # native id; matches the local copy where the resource is listed there
     name: str
-    kind: str  # network, subnet, vm, database, lb, gateway, peer, other
+    kind: str  # network, subnet, vm, database, lb, gateway, peer, other, or a loose type name
     parent: str | None = None  # the block it sits in
 
 

@@ -208,7 +208,9 @@ async def test_access_reach_and_act(infra, debug):
         notes=["Inline policies aren't read."],
     )
     got = (await infra.client.get(f"/api/infra/resources/{rid('/vm/web')}/access")).json()
-    assert got["reach"]["lines"][0] == {"text": "No public address.", "tone": "info",
+    verdict = ("Not reachable from the internet: No public address. The rules below apply to "
+               "traffic that can get to it.")  # fmt: skip
+    assert got["reach"]["lines"][0] == {"text": verdict, "tone": "info",
                                         "native_id": None, "resource_id": None}  # fmt: skip
     assert any(line["resource_id"] == rid("/sg/web") for line in got["reach"]["lines"])
     act = got["act"]
@@ -256,5 +258,6 @@ async def test_canvas_of_an_environment_draws_its_networks_and_the_rest(infra, d
     names = {b["name"]: b["parent"] for b in body["blocks"]}
     assert names == {"vnet": None, "web": "/net/vnet", "Not in a drawn network": None,
                      "logs": "loose"}  # fmt: skip
+    assert {b["name"]: b["kind"] for b in body["blocks"]}["logs"] == "bucket"
     gone = await infra.client.get("/api/infra/canvas", params={"service": "nope", "env": "prod"})
     assert gone.status_code == 404
