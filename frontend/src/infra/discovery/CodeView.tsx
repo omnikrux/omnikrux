@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { failure } from "../../api/http";
 import { ago } from "../api";
-import { answerQuestion, cancelRun, useChange, useQuestions, useRun, useStartCode, useWritable, type Answer, type Question, type Run, type Step } from "./codify";
+import { answerQuestion, cancelRun, storedSecretName, useChange, useQuestions, useRun, useStartCode, useWritable, type Answer, type Question, type Run, type Step } from "./codify";
 import { goneText } from "../build/api";
 import Inspector from "./Inspector";
 import type { ViewProps } from "./InventoryView";
@@ -86,7 +86,10 @@ function QuestionCard({ q, state, onOpen, onAnswered }: { q: Question; state: st
   const name = q.name ?? q.resource_id;
   const answer = toAnswer(q, f);
   // Told here and not after the refetch: by then this card is gone.
-  const job = useChange(async (a: Answer) => { await answerQuestion(q.id, a); onAnswered(`Saved: ${name}, ${q.choices.find(c => c.id === a.choice)?.label ?? a.choice}.`); });
+  const job = useChange(async (a: Answer) => { await answerQuestion(q.id, a);
+    const stored = a.new_secret ? await storedSecretName(q.id) : null;
+    onAnswered(`Saved: ${name}, ${q.choices.find(c => c.id === a.choice)?.label ?? a.choice}.${stored ? ` Secret saved as ${stored}.` : ""}`);
+  });
   const send = (e: FormEvent) => {
     e.preventDefault();
     if (answer) job.mutate(answer);
