@@ -31,11 +31,11 @@ async def made(client, size="s") -> dict:
     return env
 
 
-async def tamper(state, env_id: str) -> None:
+async def tamper(state, env_id: str, size: str = "m") -> None:
     async with state.sessionmaker() as session:
         env = await session.get(Environment, env_id)
         doc = json.loads(state.box.decrypt(env.state))
-        doc["resources"][0]["instances"][0]["attributes"]["input"]["value"]["size"] = "m"
+        doc["resources"][0]["instances"][0]["attributes"]["input"]["value"]["size"] = size
         env.state = state.box.encrypt(json.dumps(doc).encode())
         await session.commit()
 
@@ -132,6 +132,28 @@ async def test_drift_is_found_noticed_once_and_cleared_by_an_apply(build):
     await tamper(state, env["id"])
     await drift.check_soon(state, env["id"])
     assert len(hub.notices) == 2, "back in sync in between: a new drift is a new notice"
+
+
+async def test_a_plan_with_nothing_to_change_settles_drift_and_episodes_notify_once(build):
+    client, state, hub = build.client, build.app.state, build.hub
+    env = await made(client)
+    await tamper(state, env["id"])
+    for _ in range(3):
+        await drift.check_soon(state, env["id"])
+    assert len(hub.notices) == 1, "the first drifted check tells, the next ones do not"
+    await define(client, env["id"], [vm("web", size="m")])  # an edit, planned: not the checked code
+    await planned(client, env["id"])
+    got = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert got["drift"]["status"] == "drifted", "a plan of edited code leaves the drift alone"
+    await define(client, env["id"], [vm("web", size="s")])
+    await tamper(state, env["id"], "s")  # the cloud is back as the code says
+    plan = await planned(client, env["id"])
+    assert plan["changes"] == [] or all(c["action"] == "none" for c in plan["changes"])
+    got = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert got["drift"]["status"] == "in_sync" and got["status"] == "in_sync"
+    await tamper(state, env["id"])
+    await drift.check_soon(state, env["id"])
+    assert len(hub.notices) == 2
 
 
 async def test_a_cloud_that_cannot_be_read_is_not_drift_until_three_in_a_row(build):

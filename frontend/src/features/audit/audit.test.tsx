@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AuditRecord, Cluster } from "../../api/types";
 import { AuditView } from "./AuditView";
-import { whatOf } from "./labels";
+import { recordActionLabel, whatOf } from "./labels";
 import { fakeColumnLayout } from "../../test/layout";
 import { defaultWorkspace, workspaceReducer } from "../shell/workspace";
 
@@ -638,5 +638,13 @@ describe("monitoring entries", () => {
     const labels = Array.from(select.options).map((o) => o.textContent);
     for (const l of ["Added a source", "Changed a source", "Removed a source", "Added a project", "Changed a project",
       "Removed a project", "Added a group", "Changed a group", "Removed a group"]) expect(labels).toContain(l);
+  });
+});
+
+describe("cloud account edit label", () => {
+  it("names the fields that changed, never values", () => {
+    const label = recordActionLabel({ app: "kubernetes", action: "cloud_account_edit", details: { name: "New", regions: ["eu-west-1"] } });
+    expect(label).toBe("Edited a cloud account (name, regions)");
+    expect(recordActionLabel({ app: "kubernetes", action: "cloud_account_edit", details: { regions: ["x"] } })).toBe("Edited a cloud account (regions)");
   });
 });

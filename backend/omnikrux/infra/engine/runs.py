@@ -243,12 +243,24 @@ class Runs:
                 plan.status, plan.error = "failed", {"code": "run_failed", "message": message}
             plan.output = self.lines.get(plan_id, [])
             record, plan.audit_id = plan.audit_id, None
-            await history.record(
+            row = await history.record(
                 self.state, session, environment_id=plan.environment_id, kind="plan",
                 actor=plan.actor or actor, started=plan.created_at,
                 result=history.RESULTS[plan.status], changes=plan.changes, output=plan.output,
                 message=message if outcome == "failed" else None, plan_id=plan.id,
             )  # fmt: skip
+            if (
+                (environment.drift or {}).get("status") == "drifted"
+                and row.result == "done"
+                and not (row.added or row.changed or row.removed)
+                and plan.definitions == (environment.applied or [])  # the checked code, not an edit
+            ):
+                from omnikrux.infra.drift import advance  # drift imports the environments
+
+                # a plan of the checked code that finds nothing to change settles the drift like a check would
+                environment.drift, _ = advance(
+                    environment.drift, row, self.state.clock().isoformat()
+                )
             await session.commit()
             await self._finish_audit(record, outcome, message)
             if plan.status == "ready" and plan.adopt and _clean(plan.changes):
