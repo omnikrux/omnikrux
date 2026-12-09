@@ -58,7 +58,7 @@ async def loop(state) -> None:
 
 async def tick(state) -> None:
     """A round when one is due, or asked for with Check now."""
-    asked, state.drift_asked = state.drift_asked, False
+    asked = state.drift_asked  # cleared with the round flag set, below
     now = state.clock()
     async with state.sessionmaker() as session:
         setting = await setting_of(session)
@@ -73,7 +73,7 @@ async def tick(state) -> None:
         ]
     # shortcut: one check at a time across all accounts (so one per account), make it one per
     # account in parallel once a round takes too long
-    state.drift_round = True
+    state.drift_round, state.drift_asked = True, False
     try:
         for environment_id in ids:
             await check_soon(state, environment_id, asked or history.AUTOMATIC)
