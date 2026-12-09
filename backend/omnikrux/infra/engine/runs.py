@@ -5,13 +5,14 @@ only in the run folder. Every run finishes the audit record the route began ("no
 change"); a restart fails what was running and waits again for what was waiting."""
 
 import asyncio
+import json
 import logging
 import re
 import secrets
 import uuid
 from datetime import timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
 from omnikrux.infra import history, snapshots
@@ -19,7 +20,7 @@ from omnikrux.infra.codegen import aws
 from omnikrux.infra.engine.changes import changes, destructive, kept_values
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.tofu import Run, TofuFailed
-from omnikrux.infra.models import Environment, Plan, Secret, utc
+from omnikrux.infra.models import Detail, Environment, Plan, Properties, Resource, Secret, utc
 
 WAIT = timedelta(minutes=10)
 GOING = ("planning", "waiting", "applying")
@@ -249,18 +250,25 @@ class Runs:
                 result=history.RESULTS[plan.status], changes=plan.changes, output=plan.output,
                 message=message if outcome == "failed" else None, plan_id=plan.id,
             )  # fmt: skip
-            if (
-                (environment.drift or {}).get("status") == "drifted"
-                and row.result == "done"
-                and not (row.added or row.changed or row.removed)
-                and plan.definitions == (environment.applied or [])  # the checked code, not an edit
+            found = row.added or row.changed or row.removed
+            if row.result == "done" and (
+                # a plan of the checked code that finds nothing to change settles the drift like a check would
+                (
+                    (environment.drift or {}).get("status") == "drifted"
+                    and not found
+                    and plan.definitions == (environment.applied or [])  # not an edit
+                )
+                # code written from the cloud has nothing to apply: a change found is drift, seen
+                # by the user who asked, so no bell
+                or (environment.code and plan.code == environment.code and found)
             ):
                 from omnikrux.infra.drift import advance  # drift imports the environments
 
-                # a plan of the checked code that finds nothing to change settles the drift like a check would
                 environment.drift, _ = advance(
                     environment.drift, row, self.state.clock().isoformat()
                 )
+                if found:
+                    environment.drift["noticed"] = True
             await session.commit()
             await self._finish_audit(record, outcome, message)
             if plan.status == "ready" and plan.adopt and _clean(plan.changes):
@@ -302,6 +310,8 @@ class Runs:
                 ]  # a deleted one lives where applied
             }
 
+            held = self.state.box.decrypt(environment.state) if environment.state else None
+
             async def keep(state: bytes) -> None:
                 environment.state = self.state.box.encrypt(state)
                 await session.commit()
@@ -323,6 +333,7 @@ class Runs:
                 environment.applied = plan.definitions
                 environment.last_apply_at = self.state.clock()
                 environment.drift = None  # what was checked is gone: the next check says
+                await _forget_destroyed(session, held, environment, owners, self.state.box)
                 await session.execute(
                     delete(Secret).where(
                         Secret.environment_id == environment.id,
@@ -397,6 +408,34 @@ class Runs:
     async def _finish_audit(self, record: int | None, outcome: str, message: str | None) -> None:
         if record is not None:
             await self.state.audit.finish(record, outcome, message)
+
+
+async def _forget_destroyed(session, held: bytes | None, environment, owners, box) -> None:
+    """What the apply destroyed leaves the inventory now, not at the next scan, so Build never
+    offers to adopt it."""
+    from omnikrux.infra.environments import managed_ids  # environments imports the runs
+    from omnikrux.infra.sync import _regroup
+
+    if held is None:
+        return
+    after = managed_ids(json.loads(box.decrypt(environment.state))) if environment.state else {}
+    gone_rows = []
+    for key, ids in managed_ids(json.loads(held)).items():
+        if key not in owners:
+            continue
+        for native in ids - after.get(key, set()):
+            gone_rows += await session.scalars(
+                select(Resource.id).where(
+                    Resource.account_id == owners[key][0],
+                    (func.lower(Resource.native_id) == native)
+                    | func.lower(Resource.native_id).endswith("/" + native, autoescape=True),
+                )
+            )
+    if gone_rows:
+        for table in (Resource, Detail, Properties):
+            column = table.id if table is Resource else table.resource_id
+            await session.execute(delete(table).where(column.in_(gone_rows)))
+        await _regroup(session, environment.last_apply_at)
 
 
 def _error(exc: TofuFailed) -> dict:

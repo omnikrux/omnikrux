@@ -39,6 +39,7 @@ IN_PLAY = ("codable", "omnikrux")  # made by the cloud and owned elsewhere are n
 WRITTEN = ("in_code", "exceptions")
 EDITED = "edited by you"  # the reason that keeps a state through the next proposal
 MOVED = "Moved by you"
+_FOLLOW = re.compile(r"\d+ follow links")
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/split")
@@ -170,7 +171,8 @@ async def _states_of_account(session, state, account: dict, taken: set, several:
         if home[0] in ("service", "foundation"):
             regions[home[:-1]] += 1
 
-    new_states, new_members = [], []
+    new_states, new_members, placing = [], [], []
+    final: dict[tuple, str] = {}  # each new state's home to its name, for the whys
     now = state.clock()
     owned = {r.id for r in rows if r.ownership == "omnikrux"}
     types = {r.id: r.type for r in rows}
@@ -199,11 +201,8 @@ async def _states_of_account(session, state, account: dict, taken: set, several:
                     row.service, row.environment = home[1], home[2]
                     reasons = [f"tag service={home[1]}"]
                     reasons += [f"tag env={home[2]}"] if home[2] else []
-                    linked = sum(not placed[i].why.startswith("Tag ") for i in ids)
-                    reasons += [f"{linked} follow links"] if linked else []
-                    reasons += [
-                        f"more of {s.name}, which is accepted (may replace resources of {s.name}):"
-                        " adopt these from the resource panel to add them there"
+                    reasons += [  # the advice is the state panel's
+                        f"more of {s.name} (accepted)"
                         for s in kept.values()
                         if s.environment_id and (s.service, s.environment) == (home[1], home[2])
                     ]
@@ -216,18 +215,26 @@ async def _states_of_account(session, state, account: dict, taken: set, several:
                 row.name = _free_name(row, base[:90], account["name"], several, taken)
             taken.add(row.name.lower())
             new_states.append(row)
+            final[home] = row.name
             state_id = row.id
-        for rid in ids:
-            if home == split.LEFT_OUT or rid in known:
-                continue  # kept rows stay as they are
-            p = placed[rid]
-            built = home[0] == "env" and home[1] not in yours
-            why = "Already in this environment" if built else p.why
-            new_members.append({
-                "resource_id": rid, "account_id": account["id"], "state_id": state_id,
-                "why": why, "sure": p.sure, "type": types[rid],
-                "status": "in_code" if rid in owned else "not_yet",
-            })  # fmt: skip
+        placing += [(rid, state_id, home) for rid in ids]
+
+    def name_of(home: tuple) -> str:
+        # a global member moved to its service's biggest region names the state it joined
+        same = (n for h, n in final.items() if h[0] == "service" and h[:3] == home[:3])
+        return final.get(home) or next(same, None) or split.label(home, labels)
+
+    for rid, state_id, home in placing:
+        if home == split.LEFT_OUT or rid in known:
+            continue  # kept rows stay as they are
+        p = placed[rid]
+        built = home[0] == "env" and home[1] not in yours
+        why = "Already in this environment" if built else p.said(name_of)
+        new_members.append({
+            "resource_id": rid, "account_id": account["id"], "state_id": state_id,
+            "why": why, "sure": p.sure, "type": types[rid],
+            "status": "in_code" if rid in owned else "not_yet",
+        })  # fmt: skip
 
     return list(kept), new_states, new_members, replaced
 
@@ -354,6 +361,12 @@ async def _summary(request: Request, session) -> dict:
             .group_by(SplitMember.state_id, Resource.region, SplitMember.sure)
         )
     ).all()
+    linked = Counter(dict((await session.execute(
+        select(SplitMember.state_id, func.count())
+        .where(SplitMember.account_id.in_(ids), ~SplitMember.why.startswith("Tag "),
+               SplitMember.why != MOVED)
+        .group_by(SplitMember.state_id)
+    )).all()))  # fmt: skip
     count, unsure, regions = Counter(), Counter(), defaultdict(set)
     for state_id, region, sure, n in members:
         count[state_id] += n
@@ -368,10 +381,18 @@ async def _summary(request: Request, session) -> dict:
         if not count[s.id] and s.environment_id is None:
             continue
         over = [f"over {split.CAP}: split by type"] if count[s.id] > split.CAP else []
+        # counted from today's members, never stored: moves and splits change it (older
+        # proposals stored one)
+        reasons = [r for r in s.reasons if not _FOLLOW.fullmatch(r)]
+        if s.kind == "service" and s.environment_id is None and linked[s.id]:
+            tags = sum(r.startswith("tag ") for r in reasons)
+            reasons[tags:tags] = [f"{linked[s.id]} follow links"]
+        service, environment = environment_name(s)
         out.append({
             "id": s.id, "name": s.name, "kind": s.kind, "regions": sorted(regions[s.id]),
             "count": count[s.id], "sure": "less_sure" if unsure[s.id] * 5 > count[s.id] else "sure",
-            "reasons": s.reasons + over, "accepted": s.environment_id is not None,
+            "reasons": reasons + over, "accepted": s.environment_id is not None,
+            "environment_name": f"{service}/{environment}",
             "environment_id": s.environment_id, "account_id": s.account_id,
             "account": v.names.get(s.account_id, ""), "gone": gone.get(s.id, 0),
         })  # fmt: skip
@@ -542,6 +563,19 @@ async def _name_free(session, state: SplitState, but: set[str]) -> None:
         raise fail(409, "name_taken", f"The name {state.name} is already used.")
 
 
+async def _renamed(session, account_id: str, names: dict[str, str]) -> None:
+    """The members' whys name states by name: they follow a rename or merge."""
+    names = {old: new for old, new in names.items() if old != new}
+    if not names:
+        return
+    said = re.compile(r"(?<![\w-])(" + "|".join(map(re.escape, names)) + r")(?![\w-])")
+    for member in await session.scalars(
+        select(SplitMember).where(SplitMember.account_id == account_id)
+    ):
+        if said.search(member.why or ""):
+            member.why = said.sub(lambda m: names[m.group(1)], member.why)
+
+
 def _edited(state: SplitState) -> None:
     state.reasons = list(dict.fromkeys([*state.reasons, EDITED]))
 
@@ -550,6 +584,7 @@ def _edited(state: SplitState) -> None:
 async def rename(state_id: str, body: Rename, request: Request, session: Session) -> dict:
     async with _editing(request, session):
         found = await _open_state(session, state_id)
+        await _renamed(session, found.account_id, {found.name: body.name})
         found.name = body.name
         _edited(found)
         with session.no_autoflush:
@@ -568,6 +603,7 @@ async def merge(body: Merge, request: Request, session: Session) -> dict:
         if len({s.account_id for s in states}) > 1:
             raise fail(422, "other_account", "A state holds one account's resources only.")
         keep, rest = states[0], states[1:]
+        await _renamed(session, keep.account_id, {s.name: body.name for s in states})
         keep.name = body.name
         if any(s.kind == "service" for s in states):
             keep.kind = "service"

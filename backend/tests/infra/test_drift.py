@@ -167,7 +167,7 @@ async def test_a_cloud_that_cannot_be_read_is_not_drift_until_three_in_a_row(bui
         assert got["status"] == "in_sync" and got["drift"]["status"] == "failed"
         assert got["drift"]["failures"] == count and got["drift"]["message"]
         assert len(hub.notices) == (1 if count >= 3 else 0)
-    assert "3 times in a row" in hub.notices[0]["title"]
+    assert "3 times in a row: " in hub.notices[0]["title"]  # and why
     rows = await history_of(client, env["id"])
     assert rows[0]["result"] == "failed" and rows[0]["message"]
 
@@ -176,6 +176,24 @@ async def test_a_cloud_that_cannot_be_read_is_not_drift_until_three_in_a_row(bui
     await drift.check_soon(state, env["id"])
     got = (await client.get(f"/api/infra/environments/{env['id']}")).json()
     assert got["drift"]["status"] == "in_sync" and got["drift"]["failures"] == 0
+
+
+async def test_a_round_that_cannot_read_the_cloud_tells_once_for_all_its_environments(build):
+    client, state, hub = build.client, build.app.state, build.hub
+    first = await made(client)
+    env = await new_env(client, "prod")
+    await define(client, env["id"], [vm("api")])
+    await applied(client, await planned(client, env["id"]))
+    hub.refused.add("az1")
+    for _ in range(3):
+        state.hub_cloud.drop("az1")
+        state.drift_asked = "local"
+        await drift.tick(state)
+    assert len(hub.notices) == 1, hub.notices  # not one per environment
+    title = hub.notices[0]["title"]
+    assert title.startswith("2 environments could not be checked for drift: ") and len(title) > 50
+    got = (await client.get(f"/api/infra/environments/{first['id']}")).json()
+    assert got["drift"]["warned"] is True
 
 
 async def test_a_run_wins_over_a_check(build):
