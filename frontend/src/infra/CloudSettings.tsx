@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, postJson, putJson } from "../api/http";
 import { useNow } from "../hooks/useNow";
 import { ago } from "./api";
+import { useEnvironments } from "./build/api";
 import shared from "./Infra.module.css";
 
 export interface DriftSettings { hours: 0 | 1 | 6 | 12 | 24; checked_at: string | null; next_at: string | null; checking: boolean }
@@ -32,6 +33,7 @@ export function CloudSettings() {
     try { client.setQueryData(KEY, await run()); setNote(done); } catch (e) { setNote(failure(e)); }
   }
   const s = q.data;
+  const none = useEnvironments().data?.environments.length === 0;
   return <section aria-labelledby="cloud-drift" style={{ maxWidth: "70ch", lineHeight: 1.5 }}>
     <h2 id="cloud-drift" style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600 }}>Drift check</h2>
     <p>OmniKrux compares every environment written or applied in Build with the cloud, by planning only. It never applies anything. When the cloud no longer matches the code, the environment shows Drifted and the bell tells you once.</p>
@@ -43,9 +45,10 @@ export function CloudSettings() {
         onChange={e => void save(() => putJson<DriftSettings>(URL, { hours: Number(e.target.value) }), "Saved")}>
         {EVERY.map(o => <option key={o.hours} value={o.hours}>{o.label}</option>)}
       </select>
-      <p>{s.checked_at ? `Last check ${ago(s.checked_at, now)}.` : "Not checked yet."} {nextText(s, now)}</p>
-      <button type="button" className={shared.btn} disabled={s.checking} onClick={() => void save(() => postJson<DriftSettings>("/api/infra/drift/check"), "Checking every environment now. Build shows the results.")}>Check now</button>
+      <p>{none ? "No environments to check yet. Make one in Build." : `${s.checked_at ? `Last check ${ago(s.checked_at, now)}.` : "Not checked yet."} ${nextText(s, now)}`}</p>
+      {/* aria-disabled keeps the focus on the button while a check runs. */}
+      <button type="button" className={shared.btn} aria-disabled={s.checking || none} onClick={() => { if (!s.checking && !none) void save(() => postJson<DriftSettings>("/api/infra/drift/check"), ""); }}>Check now</button>
     </>}
-    <p role="status">{note}</p>
+    <p role="status">{s?.checking ? "Checking every environment now. Build shows the results." : note}</p>
   </section>;
 }

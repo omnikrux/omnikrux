@@ -266,3 +266,65 @@ it("lists the answered questions folded, shows a secret by name and changes an a
   fireEvent.click(form.getByRole("button", { name: "Save the new answer" }));
   await waitFor(() => expect(sent).toEqual([{ path: "questions/m0/change", body: { choice: "generate" } }]));
 });
+
+const resourceR9 = { resource: { id: "r9", name: "queue", native_id: "q-1", type: "aws_sqs_queue", kind: null, account_id: "a1", account: "dev", provider: "aws", region: "eu-west-1", current: true, tags: {}, ips: [], related: [], looks: [], cells: {}, status: "not_yet", ownership: { status: "codable", reason: null, parent_id: null } } };
+const answered = (secret_id: string) => ({ ...many(1)[0], answer: { choice: "secret", label: "Read it from a secret", secret_id, secret_name: "shop / db", reason: null }, answered_at: "2026-12-08T09:30:00Z", changeable: true, write_again: false });
+function withAnswered(list: unknown[]) {
+  const sent = api({ latest: run({ status: "done" }) });
+  const base = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (String(url).includes("questions-answered") ? answer(list) : base(url, init))));
+  return sent;
+}
+
+it("still lists the states to write after a cancelled run, and leaves out the unticked one", async () => {
+  const sent = api({ latest: run({ status: "cancelled", finished_at: "2026-12-08T09:10:00Z" }) });
+  show();
+  fireEvent.click(await screen.findByRole("checkbox", { name: /billing/ }));
+  expect(screen.getByRole("checkbox", { name: /shop/ })).toBeTruthy();
+  await press("Write the code for 1 state");
+  await waitFor(() => expect(sent).toEqual([{ path: "codify", body: { state_ids: ["s1"] } }]));
+});
+
+it.each([["done", "queue added to shop."], ["failed", "queue is not in code yet: writing shop did not finish."]])("says what Adopt did once the run for that state ends (%s)", async (step, said) => {
+  api({ resource: resourceR9, states: split([state("s1", "shop", { account_id: "a1" })]), latest: run({ status: "done", states: [{ state_id: "s1", name: "shop", step, changes_left: 0, message: null }] }), questions: [{ ...question, resource_id: "r9" }] });
+  show();
+  await press("shop-db");
+  fireEvent.change(await screen.findByRole("combobox", { name: "State to adopt it into" }), { target: { value: "s1" } });
+  await press("Adopt");
+  expect(await screen.findByText(said)).toBeTruthy();
+});
+
+it("drops a removed secret from an answer and says so", async () => {
+  withAnswered([answered("gone")]);
+  show();
+  expect((await screen.findByText(/Answered \(1\) in shop/)).closest("details")?.textContent).toContain("secret removed");
+  await press("Change the answer for db-0");
+  const form = within(await screen.findByRole("form", { name: "Change the answer for db-0" }));
+  expect((form.getByLabelText("Secret to read from") as HTMLSelectElement).value).toBe("");
+  expect((form.getByRole("button", { name: "Save the new answer" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("focuses the form to change an answer and gives the focus back on Cancel or Escape", async () => {
+  withAnswered([answered("k1")]);
+  show();
+  const name = "Change the answer for db-0";
+  for (const leave of ["cancel", "escape"]) {
+    await press(name);
+    const form = await screen.findByRole("form", { name });
+    expect(form.contains(document.activeElement)).toBe(true);
+    if (leave === "cancel") fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    else fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name })));
+  }
+});
+
+it("gives the focus back to the resource name when its panel closes", async () => {
+  api({ resource: resourceR9, latest: run({ status: "done" }), questions: [{ ...question, resource_id: "r9" }] });
+  show();
+  const opener = await screen.findByRole("button", { name: "shop-db" });
+  opener.focus();
+  fireEvent.click(opener);
+  fireEvent.keyDown(await screen.findByRole("complementary"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "shop-db" })));
+});

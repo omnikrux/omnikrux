@@ -63,6 +63,9 @@ function LoginChoice({ label, name, login, defaultValue }: {
   </label> : <TextField label={label} name={name} defaultValue={defaultValue} />;
 }
 
+const AwsRegions = ({ required }: { required: boolean }) =>
+  <TextField label="Regions" name="regions" required={required}><small>Comma-separated, e.g. us-east-1, us-west-2</small></TextField>;
+
 export function AccountFields({ provider, source, login, keysOnly }: { provider: CloudProvider; source: Source; login?: CliLogin; keysOnly?: boolean }) {
   const cli = source === "cli";
   switch (provider) {
@@ -75,7 +78,7 @@ export function AccountFields({ provider, source, login, keysOnly }: { provider:
       : <TextField label="Project ID" name="project_id" />;
     case "aws": return <>
       {cli ? <LoginChoice label="Profile" name="profile" login={login} /> : <TextField label="Access key ID" name="access_key_id" />}
-      {!keysOnly && <TextField label="Regions" name="regions" required={!cli}><small>Comma-separated, e.g. us-east-1, us-west-2</small></TextField>}
+      {!keysOnly && cli && <AwsRegions required={false} />}
     </>;
     case "oci": return <>
       {cli ? <LoginChoice label="Profile" name="profile" login={login} defaultValue="DEFAULT" /> : <>
@@ -95,6 +98,7 @@ export function inputProblem(body: AccountIn): string | null {
   if (body.source === "workload" || (body.provider !== "aws" && body.provider !== "oci")) return null;
   const { provider } = body;
   const bad = body.regions?.find(region => !REGION[provider].test(region));
+  if (body.source === "entered" && !body.regions?.length) return `Add at least one region, e.g. ${provider === "aws" ? "us-east-1" : "us-ashburn-1"}.`;
   if (bad) return `${bad} is not an ${body.provider === "aws" ? "AWS" : "Oracle"} region name. Use names like ${body.provider === "aws" ? "us-east-1" : "us-ashburn-1"}.`;
   if (body.provider === "aws" && body.source === "entered" && (!body.access_key_id || !body.secret_access_key.trim())) return "Enter the access key ID and the secret access key.";
   return null;
@@ -248,6 +252,7 @@ export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; 
               {SECRET_LABEL[provider]}
               <input type="password" value={secret} onChange={event => { setSource("entered"); setSecret(event.currentTarget.value); }} required autoComplete="off" />
             </label>}
+          {provider === "aws" && <AwsRegions required />}
           {provider === "oci" && <label className={s.field}>
             Passphrase (optional)
             <input type="password" value={passphrase} onChange={event => { setSource("entered"); setPassphrase(event.currentTarget.value); }} autoComplete="off" />

@@ -15,6 +15,7 @@ import styles from "./Split.module.css";
 /** `done` runs only when the server took the change, so a refusal keeps what was typed or ticked. */
 type Act = (job: () => Promise<unknown>, done?: () => void) => void;
 const regionsOf = (s: SplitState) => s.regions.map(regionLabel).join(", ");
+const accepted = (n: number) => `${plural(n, "state")} ${n === 1 ? "is" : "are"} accepted.`;
 const goneText = (n: number, of = "") => (n === 1 ? `1 resource${of} no longer exists` : `${num(n)} resources${of} no longer exist`);
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const Sure = ({ sure }: { sure: SplitState["sure"] }) => <span className={styles.sure} data-sure={sure}>{sure === "sure" ? "Sure" : "Less sure"}</span>;
@@ -61,8 +62,8 @@ function NameForm({ start, label, submit, busy, onName, onType, onCancel }: { st
 }
 
 /** The right panel: one state or one bucket, why it holds what it holds, and its resources. */
-function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, onOpen, onClose }: {
-  id: string; split: Split; locked: boolean; busy: boolean; hidden: boolean; refusal: ReactNode; act: Act; say(done: string): void; onReset(): void; onOpen(resource: string, movable: boolean): void; onClose(): void;
+function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, onOpen, onClose, onGone }: {
+  id: string; split: Split; locked: boolean; busy: boolean; hidden: boolean; refusal: ReactNode; act: Act; say(done: string): void; onReset(): void; onOpen(resource: string, movable: boolean): void; onClose(): void; onGone(): void;
 }) {
   const state = split.states.find(s => s.id === id);
   const bucket = id in BUCKETS ? (id as Bucket) : null;
@@ -92,6 +93,8 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
   const send = (ids: string[], to: string, fresh?: string) => act(() => move({ resource_ids: ids }, to, fresh), () => { say(`Moved ${plural(ids.length, "resource")} to ${nameOf(to, fresh)}.`); setPicked(p => p.filter(x => !ids.includes(x))); });
   const targets = split.states.some(s => !s.accepted);
   const title = state?.name ?? (bucket ? BUCKETS[bucket] : "");
+  // The row's chip is short; the advice it stands for is said here.
+  const more = state?.reasons.map(r => /^more of (.+) \(accepted\)$/.exec(r)?.[1]).find(Boolean);
 
   return (
     <aside ref={root} tabIndex={-1} className={shared.insp} aria-label={`${bucket ? "Bucket" : "State"} ${title}`}
@@ -108,9 +111,11 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
         </div>
         <p className={base.hint}>
           {state ? `${plural(state.count, "resource")}, ${state.kind}, ${regionsOf(state)}`
-            : `${plural(count, "resource")}. ${bucket === "left_out" ? "Scanned and searched, but not written as code." : targets ? "Nothing says where these belong. Move each to a state, leave it out, or leave it here." : "Every state is accepted. To add one of these to a state, open it and use Adopt into a state, or leave it out."}`}
+            : `${plural(count, "resource")}. ${bucket === "left_out" ? "Scanned and searched, but not written as code." : targets ? (count === 1 ? "Nothing says where it belongs. Move it to a state, leave it out, or leave it here." : "Nothing says where these belong. Move each to a state, leave it out, or leave it here.") : "Every state is accepted. To add one of these to a state, open it and use Adopt into a state, or leave it out."}`}
         </p>
         {locked && !state?.accepted && <p className={base.hint}>Out of date: Accept, Rename, Split and Move are off until you propose again, above.</p>}
+        {state?.environment_name && !state.accepted && <p className={base.hint}>Becomes {state.environment_name} in Build</p>}
+        {more && <p>These look like more of {more}, which is accepted, and they may replace some of its resources. To add one there, open it and use Adopt into a state.</p>}
         {state && (
           <div className={shared.badges}>
             <Sure sure={state.sure} />
@@ -127,7 +132,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
                 <button type="button" className={`${base.btn} ${base.btnSm} ${base.btnPrimary}`} disabled={busy} onClick={() => act(() => accept({ state_ids: [id] }), () => say(`${title} is accepted.`))}>Accept this state</button>
                 <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy} onClick={() => setRenaming(true)}>Rename</button>
                 <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy} onBlur={() => setSplitting(false)}
-                  onClick={() => { if (!splitting) return setSplitting(true); setSplitting(false); act(() => splitByType(id), () => say(`Split ${title} by type. The new states start with ${title}-.`)); }}>
+                  onClick={() => { if (!splitting) return setSplitting(true); setSplitting(false); act(() => splitByType(id).then(onGone), () => say(`Split ${title} by type. The new states start with ${title}-.`)); }}>
                   {splitting ? "Press again to split by type" : "Split by type"}
                 </button>
               </>
@@ -135,7 +140,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
           </div>
         )}
         {state && renaming && <NameForm start={state.name} label="New name" submit="Save name" busy={busy} onType={onReset} onCancel={() => { setRenaming(false); onReset(); root.current?.focus(); }} onName={name => act(() => rename(id, name), () => setRenaming(false))} />}
-        {state?.accepted && <p className={base.hint}>{env && !undoable ? "Accepted. It cannot be undone here once code was written or something was applied. Remove the environment in Build." : "Accepted. Undo accept puts it back to proposed and removes its environment. Nothing changes in the cloud."}</p>}
+        {state?.accepted && <p className={base.hint}>{locked ? "Accepted. Propose again before undoing the accept." : env && !undoable ? "Accepted. It cannot be undone here once code was written or something was applied. Remove the environment in Build." : "Accepted. Undo accept puts it back to proposed and removes its environment. Nothing changes in the cloud."}</p>}
         {!!state?.accepted && !!state.gone && <p className={base.hint}>{goneText(state.gone, " of this accepted state")}. To put new ones into a state with this name, remove {env ? `${env.service}/${env.name}` : "its environment"} in Build (nothing changes in the cloud), then Propose again.</p>}
         {refusal}
       </div>
@@ -208,7 +213,9 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
     onSettled: () => Promise.all(["split", "overview", "environments"].map(k => client.invalidateQueries({ queryKey: ["infra", k] }))),
   });
   const forget = () => { if (job.isError) job.reset(); };
-  const act: Act = (run, done) => { setSaid(""); job.mutate(run, { onSuccess: done }); };
+  // Only a refused merge shows beside the merge form: other refusals stay where their action was.
+  const merged = useRef(false);
+  const act: Act = (run, done) => { merged.current = false; setSaid(""); job.mutate(run, { onSuccess: done }); };
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { if ((job.isSuccess || job.isError) && document.activeElement === document.body) list.current?.focus(); }, [job.isSuccess, job.isError, merging]);
   // The refusal shows where the action was taken, and goes when that place is left.
@@ -218,6 +225,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
   const states = [...split.states].sort((a, b) => a.name.localeCompare(b.name));
   const open = states.filter(s => !s.accepted);
   const chosen = open.filter(s => picked.includes(s.id));
+  const atMerge = merging && chosen.length > 1 && merged.current;
   const shown = panel && (panel in BUCKETS || states.some(s => s.id === panel)) ? panel : null;
   const total = states.reduce((n, s) => n + s.count, 0);
   const groups = [
@@ -235,7 +243,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
 
   return (
     <>
-      {!shown && !view.openId && refusal}
+      {!shown && !view.openId && !atMerge && refusal}
       {write.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(write.error)}</span></p>}
       <div className={styles.work} data-panel={shown || view.openId ? true : undefined}>
         <div ref={list} tabIndex={-1} className={styles.list}>
@@ -282,18 +290,19 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
             </table>
           </div>
           <div className={`${base.island} ${styles.act}`}>
+            {atMerge && !view.openId && refusal}
             {merging && chosen.length > 1 ? (
               <NameForm start={chosen[0].name} label="Name of the merged state" submit={`Merge ${chosen.length} states`} busy={busy} onType={forget} onCancel={() => { setMerging(false); job.reset(); }}
-                onName={name => act(() => merge(chosen.map(s => s.id), name), () => { setMerging(false); setPicked([]); })} />
+                onName={name => { act(() => merge(chosen.map(s => s.id), name), () => { setMerging(false); setPicked([]); setSaid(`Merged ${chosen.length} states into ${name}.`); }); merged.current = true; }} />
             ) : (
               <>
                 <span><b>{plural(states.length, "state")}, {plural(total, "resource")}.</b> <span className={base.hint}>{!states.length ? "No states are proposed, the rows above say where everything is." : open.length ? `${num(open.length)} to accept. Accepting makes an environment in Build.` : "All accepted."} Nothing changes in the cloud.</span></span>
                 <span className={styles.buttons}>
                   {chosen.length > 1 && <button type="button" className={base.btn} disabled={busy} onClick={() => setMerging(true)}>Merge {chosen.length} states</button>}
-                  {chosen.length > 0 && <button type="button" className={base.btn} disabled={busy} onClick={() => act(() => accept({ state_ids: chosen.map(s => s.id) }), () => setPicked([]))}>Accept {chosen.length} selected</button>}
+                  {chosen.length > 0 && <button type="button" className={base.btn} disabled={busy} onClick={() => act(() => accept({ state_ids: chosen.map(s => s.id) }), () => { setPicked([]); setSaid(accepted(chosen.length)); })}>Accept {chosen.length} selected</button>}
                   {open.length > 0 && (
                     <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={busy} onBlur={() => setAll(a => (a === "going" ? a : ""))}
-                      onClick={() => { if (all !== "sure") return setAll("sure"); setSaid(""); setAll("going"); job.mutate(() => accept({ all: true }).finally(() => setAll(""))); }}>
+                      onClick={() => { if (all !== "sure") return setAll("sure"); setSaid(""); setAll("going"); job.mutate(() => accept({ all: true }).finally(() => setAll("")), { onSuccess: () => setSaid(accepted(open.length)) }); }}>
                       {all === "going" ? "Accepting…" : all === "sure" ? `Press again to accept ${plural(open.length, "state")}` : "Accept all"}
                     </button>
                   )}
@@ -318,7 +327,9 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
         {/* Hidden, not removed, while a resource is open: the search, ticks and focus come back. */}
         {shown && (
           <div style={{ display: view.openId ? "none" : "contents" }}>
-            <Panel key={shown} id={shown} split={{ ...split, states }} locked={locked} busy={busy} hidden={!!view.openId} refusal={!view.openId && refusal} act={act} say={setSaid} onReset={forget} onClose={closeState}
+            <Panel key={shown} id={shown} split={{ ...split, states }} locked={locked} busy={busy} hidden={!!view.openId} refusal={!view.openId && !atMerge && refusal} act={act} say={setSaid} onReset={forget} onClose={closeState}
+              // Before the refetch, which would ask for the removed state's members.
+              onGone={() => { client.removeQueries({ queryKey: ["infra", "split", "members", shown] }); setPanel(null); }}
               onOpen={(resource, movable) => { setFrom({ state: shown, resource, movable }); view.onOpen(resource); }} />
           </div>
         )}

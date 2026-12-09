@@ -251,7 +251,25 @@ describe("cloud settings", () => {
     expect(sent("PUT", "/api/infra/drift/settings")[0].body).toEqual({ hours: 0 });
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
     expect(await screen.findByText("Checking now.", { exact: false })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Check now" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Check now" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Checking every environment now. Build shows the results.")).toBeTruthy();
+  });
+  it("drops the checking line once the round is over", async () => {
+    routes["GET /api/infra/drift/settings"] = () => [200, { ...settings, checking: true }];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><CloudSettings /></QueryClientProvider>);
+    expect(await screen.findByText("Checking every environment now. Build shows the results.")).toBeTruthy();
+    routes["GET /api/infra/drift/settings"] = () => [200, settings];
+    await client.invalidateQueries({ queryKey: ["infra", "drift-settings"] });
+    await waitFor(() => expect(screen.queryByText("Checking every environment now. Build shows the results.")).toBeNull());
+  });
+  it("has nothing to check without environments", async () => {
+    routes["GET /api/infra/drift/settings"] = () => [200, settings];
+    routes["GET /api/infra/environments"] = () => [200, { environments: [], suggested: [] }];
+    show();
+    expect(await screen.findByText("No environments to check yet. Make one in Build.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(sent("POST", "/api/infra/drift/check")).toHaveLength(0);
   });
   it("names the next check in minutes when it is close", () => {
     const now = new Date();

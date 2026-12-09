@@ -61,7 +61,17 @@ function useOpenRun<T>(send: (value: T) => Promise<Run>) {
   });
 }
 export const useStartCode = () => useOpenRun((state_ids: string[]) => postJson<Run>(`${BASE}/codify`, { state_ids }));
-export const useAdopt = (resource_id: string) => useOpenRun((state_id: string) => postJson<Run>(`${BASE}/codify/adopt`, { resource_id, state_id }));
+/** What was just adopted, tied to the run that writes it so it is never shown next to another. */
+export interface Adopted { run: string; resource: string; state_id: string; state: string }
+export const useAdopted = () => useQuery<Adopted | null>({ queryKey: ["infra", "adopted"], queryFn: () => null, enabled: false }).data;
+export function useAdopt(resource_id: string, resource: string) {
+  const client = useQueryClient();
+  return useOpenRun(async (state: { id: string; name: string }) => {
+    const run = await postJson<Run>(`${BASE}/codify/adopt`, { resource_id, state_id: state.id });
+    client.setQueryData(["infra", "adopted"], { run: run.id, resource, state_id: state.id, state: state.name });
+    return run;
+  });
+}
 /** When a run ends, the counts, questions and statuses it changed are read again, whichever view is open. */
 export function useRunEnd() {
   const client = useQueryClient();

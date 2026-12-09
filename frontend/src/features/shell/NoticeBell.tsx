@@ -58,7 +58,7 @@ export function NoticeBell() {
       {!failed && notices.length === 0 && <div className={s.empty}><b>No notices.</b><span className={s.sm}>New alerts, invites and reminders show up here.</span></div>}
       {!failed && notices.length > 0 && <ul className={s.notices}>{notices.map(n => <li key={n.id} className={s.notice} data-unread={n.read ? undefined : ""}>
         <strong>{n.title}</strong>
-        <span className={s.sm}>{n.app}{n.when ? `, ${when(n.when)}` : ""}, {ago(n.created_at)}</span>
+        <span className={s.sm}>{n.app === "infra" ? "Cloud" : n.app}{n.when ? `, ${when(n.when)}` : ""}, {ago(n.created_at)}</span>
         {n.link && <a href={n.link} onClick={() => { void markRead(n.id); setOpen(false); }}>Open</a>}
         {!n.link && !n.read && <button type="button" className={s.btn} onClick={() => { panel.current?.focus(); void markRead(n.id); }}>Mark read</button>}
         <button type="button" className={s.dismiss} aria-label={`Dismiss ${n.title}`} onClick={e => {

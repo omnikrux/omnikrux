@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { failure } from "../../api/http";
 import { ago } from "../api";
-import { answerQuestion, cancelRun, storedSecretName, useChange, useQuestions, useRun, useStartCode, useWritable, type Answer, type Question, type Run, type Step } from "./codify";
+import { answerQuestion, cancelRun, storedSecretName, useAdopted, useChange, useQuestions, useRun, useStartCode, useWritable, type Answer, type Question, type Run, type Step } from "./codify";
 import { goneText } from "../build/api";
 import Inspector from "./Inspector";
 import type { ViewProps } from "./InventoryView";
@@ -132,7 +132,9 @@ export default function CodeView(view: ViewProps) {
   const leftOut = split.data?.left_out ?? 0;
   // Unticked states, so one that becomes writable later starts ticked.
   const [unticked, setUnticked] = useState<string[]>([]);
-  const chosen = run.data ? pending : pending.filter(s => !unticked.includes(s.id));
+  const chosen = pending.filter(s => !unticked.includes(s.id));
+  const adopted = useAdopted();
+  const added = adopted && run.data?.id === adopted.run ? run.data.states.find(s => s.state_id === adopted.state_id)?.step : null;
   // Cancel, an answer or a finished run removes the control that had the focus.
   const list = useRef<HTMLDivElement>(null);
   const cancelling = run.data?.cancel;
@@ -168,6 +170,19 @@ export default function CodeView(view: ViewProps) {
     </button>
   );
 
+  const picks = (
+    <ul className={styles.picks} aria-label="States to write">
+      {pending.map(s => (
+        <li key={s.id}>
+          <label>
+            <input type="checkbox" checked={!unticked.includes(s.id)} onChange={e => setUnticked(u => (e.target.checked ? u.filter(x => x !== s.id) : [...u, s.id]))} />
+            <span>{s.name}</span><small>{plural(s.count, "resource")}</small>
+          </label>
+        </li>
+      ))}
+    </ul>
+  );
+
   return (
     <>
       <div className={shared.head}>
@@ -187,16 +202,7 @@ export default function CodeView(view: ViewProps) {
                 <>
                   <h2>No code written yet</h2>
                   <p>OmniKrux reads each resource of the accepted states, writes the code and plans it until nothing would change. It asks you about what it cannot finish alone. Nothing changes in the cloud.</p>
-                  <ul className={styles.picks} aria-label="States to write">
-                    {pending.map(s => (
-                      <li key={s.id}>
-                        <label>
-                          <input type="checkbox" checked={!unticked.includes(s.id)} onChange={e => setUnticked(u => (e.target.checked ? u.filter(x => x !== s.id) : [...u, s.id]))} />
-                          <span>{s.name}</span><small>{plural(s.count, "resource")}</small>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
+                  {picks}
                   {write}
                   <p className={base.hint}>Two states are written at a time, about half a minute each.</p>
                   {unaccepted > 0 && <p className={base.hint}>{plural(unaccepted, "state")} {unaccepted === 1 ? "is" : "are"} not accepted yet. <a href="#/infra/split">Open Split</a></p>}
@@ -210,6 +216,8 @@ export default function CodeView(view: ViewProps) {
               )}
             </section>
           )}
+          {added !== null && <p className={base.hint} role="status">{added === "failed" || added === "cancelled" ? `${adopted!.resource} is not in code yet: writing ${adopted!.state} did not finish.` : `${adopted!.resource} added to ${adopted!.state}.`}</p>}
+          {run.data && !running && pending.length > 0 && picks}
           {run.data && <Progress run={run.data} now={view.now} asking={open.length} asks={id => open.some(q => q.state_id === id)} onJump={jump} onCancel={() => setCancelled(true)} />}
           {leftOut > 0 && <p className={base.hint}>{plural(leftOut, "resource")} {leftOut === 1 ? "is" : "are"} left out. <a href="#/infra/split/left_out">See them</a></p>}
           <p className={saved ? base.hint : base.sr} role="status" tabIndex={-1} data-saved>{saved}</p>

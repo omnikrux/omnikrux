@@ -1067,4 +1067,24 @@ it("replaces keys with the entered fields, keeps the old ones on a refusal and n
   fireEvent.change(form.getByLabelText(/^Secret access key/i), { target: { value: secret } });
   await user.click(within(form.getByRole("form", { name: "Replace keys" })).getByRole("button", { name: "Replace keys" }));
   expect(await form.findByText("Keys replaced.")).toBeTruthy();
+  // The form is gone: the focus stays in the dialog, so Escape still closes it.
+  expect(document.activeElement).toBe(form.getByRole("button", { name: /Replace keys/ }));
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("asks for a region before sending a blank list, and keeps the key pair together", async () => {
+  const post = vi.fn(() => json(account));
+  serve({ write: post });
+  show();
+  const user = userEvent.setup();
+  const form = await openConnect(user);
+  const secret = await enterAwsCredentials(user, form);
+  fireEvent.change(secret, { target: { value: fixtureSecret("Regions") } });
+  const regions = form.getByRole("textbox", { name: /Regions/i });
+  expect(secret.compareDocumentPosition(regions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.change(regions, { target: { value: " , , " } });
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(await form.findByText("Add at least one region, e.g. us-east-1.")).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
 });

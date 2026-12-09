@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { CopyButton } from "../../features/inspector/CopyButton";
-import { ago, providerOf, RELATION, type Resource } from "../api";
+import { ago, providerOf, RELATION, useDetail, type Resource } from "../api";
 import { consoleUrl } from "../console";
 import { mapHash } from "./Discovery";
 import { AccessTab, ChangesTab, TabRow } from "../DebugTabs";
@@ -9,6 +10,7 @@ import { useColumns, useInspected, type Row } from "./api";
 import { useAdopt, useWritable } from "./codify";
 import { Coded, Failed, Looks, Own, regionLabel, Skeleton } from "./parts";
 import Properties from "./Properties";
+import { DetailBody } from "../ResourcePanel";
 import { useSplit } from "./split";
 import { cellText, valueOf } from "./cells";
 import base from "../Infra.module.css";
@@ -22,10 +24,10 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "No
 const ABOVE = ["name", "native_id", "region", "account", "tags", "created", "state"];
 
 /** One resource into an accepted state of its account; that state's code is then written again. */
-function Adopt({ id, account, onDone }: { id: string; account: string; onDone(): void }) {
+function Adopt({ id, name, account, onDone }: { id: string; name: string; account: string; onDone(): void }) {
   const states = useWritable(useSplit().data?.states ?? []).filter(s => s.account_id === account);
   const [state, setState] = useState("");
-  const job = useAdopt(id);
+  const job = useAdopt(id, name);
   if (!states.length) return null;
   return (
     <div className={styles.badges}>
@@ -33,8 +35,8 @@ function Adopt({ id, account, onDone }: { id: string; account: string; onDone():
         <option value="">Adopt into a state…</option>
         {states.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>
-      <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={!state || job.isPending} onClick={() => job.mutate(state, { onSuccess: onDone })}>Adopt</button>
-      {job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)}</span></p>}
+      <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={!state || job.isPending} onClick={() => job.mutate(states.find(s => s.id === state)!, { onSuccess: onDone })}>Adopt</button>
+      {job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)} {name} is not in code yet.</span></p>}
     </div>
   );
 }
@@ -48,6 +50,15 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
   const q = useInspected(id);
   useEffect(() => { root.current?.focus(); }, []);
   const r = q.data?.resource;
+  // Opening is what reads the live detail; the table cells that wait for it are then read again.
+  const live = useDetail(id, q.isSuccess);
+  const client = useQueryClient();
+  const type = r?.type;
+  useEffect(() => {
+    if (!live.dataUpdatedAt || !type) return;
+    void client.invalidateQueries({ queryKey: ["infra", "type", type] });
+    void client.invalidateQueries({ queryKey: ["infra", "resource", id] });
+  }, [live.dataUpdatedAt, type, id, client]);
   const columns = useColumns(r?.type).data?.columns ?? [];
   // The row's values add what the server works out when asked, such as an age.
   const cells = { ...r?.cells, ...row?.cells };
@@ -70,7 +81,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
         {r && (
           <>
             <div className={styles.ids}><span className="mono">{r.native_id}</span><CopyButton text={r.native_id} className={styles.copy} /></div>
-            <p className={base.hint}>{r.type}, {regionLabel(r.region)}, {r.account}{r.state ? `, ${r.state}` : ""}</p>
+            <p className={base.hint}>{[r.type, r.type === "s3:bucket" && !r.region ? "" : regionLabel(r.region), r.account, r.state].filter(Boolean).join(", ")}</p>
             {!r.current && <p className={base.alert} data-tone="warn">{r.account} is not current, so this may be out of date.</p>}
             <div className={styles.badges}>
               {own && <Own status={own.status} />}
@@ -84,7 +95,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             </div>
           </>
         )}
-        {r?.status === "not_yet" && own?.status === "codable" && <Adopt id={r.id} account={r.account_id} onDone={onClose} />}
+        {r?.status === "not_yet" && own?.status === "codable" && <Adopt id={r.id} name={r.name} account={r.account_id} onDone={onClose} />}
         {r?.exception_reason && <p className={base.alert}><span><b>Exception.</b> {r.exception_reason}</span></p>}
         {extra}
       </div>
@@ -103,6 +114,15 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
               <div><dt>Created</dt><dd>{when(r.created_at)}</dd></div>
               <div><dt>Last seen</dt><dd>{when(r.last_seen)}</dd></div>
             </dl>
+            {live.isFetching && <p className={base.hint} role="status"><span className={base.spin} aria-hidden="true" /> Reading the details from the cloud…</p>}
+            {live.isError && <p className={base.alert} data-tone="warn" role="alert">Could not read the details from the cloud. {failure(live.error)}</p>}
+            {live.data?.error && <p className={base.alert} data-tone="warn" role="alert">Could not read the details from the cloud: {live.data.error.message}</p>}
+            {live.data?.rich && (!live.data.error || live.data.fetched_at) && (
+              <section className={base.sect}>
+                <h3>Read from the cloud{live.data.fetched_at ? ` ${ago(live.data.fetched_at, now)}` : ""}</h3>
+                <DetailBody d={live.data} />
+              </section>
+            )}
             <section className={base.sect}>
               <h3>All properties</h3>
               {q.data?.properties == null ? <p className={base.hint}>Not read yet. The next scan fills this in.</p> : (
