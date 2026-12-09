@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
@@ -19,6 +19,9 @@ function ReplaceKeys({ account, onDone }: { account: CloudAccount; onDone: () =>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { provider } = account;
+  const form = useRef<HTMLFormElement>(null);
+  // The button that opened this section is gone: the first key field takes the focus.
+  useEffect(() => { form.current?.querySelector<HTMLElement>("input")?.focus(); }, []);
   const clear = () => { setSecret(""); setPassphrase(""); setLoaded(null); };
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -43,7 +46,7 @@ function ReplaceKeys({ account, onDone }: { account: CloudAccount; onDone: () =>
     }
   }
 
-  return <form onSubmit={submit} autoComplete="off" aria-label="Replace keys">
+  return <form ref={form} onSubmit={submit} autoComplete="off" aria-label="Replace keys">
     <fieldset disabled={busy} className={s.fields}>
       <AccountFields provider={provider} source="entered" keysOnly />
       {provider === "gcp" || provider === "oci"
@@ -75,6 +78,7 @@ export function EditAccountDialog({ account, onClose }: { account: CloudAccount;
   const [error, setError] = useState<string | null>(null);
   const [keys, setKeys] = useState(false);
   const [saved, setSaved] = useState("");
+  const [shown, setShown] = useState(account.name);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,6 +94,7 @@ export function EditAccountDialog({ account, onClose }: { account: CloudAccount;
     setError(null);
     try {
       await editAccount(client, account.id, hasRegions ? { name, regions } : { name });
+      setShown(name);
       setSaved("Saved.");
     } catch (err) {
       setError(failure(err));
@@ -99,7 +104,7 @@ export function EditAccountDialog({ account, onClose }: { account: CloudAccount;
   }
 
   return createPortal(<DialogShell provider={CLOUD_PROVIDERS[provider].kube} role="dialog" busy={busy} onCancel={onClose} first={first} labelledBy={title} className={s.dialog}>
-    <h2 className={dialog.title} id={title}>Edit {account.name}</h2>
+    <h2 className={dialog.title} id={title}>Edit {shown}</h2>
     <form onSubmit={save} autoComplete="off" aria-label="Edit account" onChange={() => setSaved("")}>
       <fieldset disabled={busy} className={s.fields}>
         <label className={s.field}>

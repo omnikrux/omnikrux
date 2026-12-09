@@ -31,7 +31,9 @@ const enc = encodeURIComponent;
 export function useWritable(states: SplitState[]) {
   const environments = useEnvironments().data?.environments ?? [];
   const byHand = new Set(environments.filter(e => e.definitions?.length).map(e => e.id));
-  return states.filter(s => s.accepted && s.count > 0 && !byHand.has(s.environment_id ?? ""));
+  // Members already in code, or waiting on an answer, are not planned again: a state with nothing else left is not counted.
+  const left = (s: SplitState) => { const e = environments.find(x => x.id === s.environment_id); return s.count - (e?.resource_count ?? 0) - (e?.needs_you ?? 0); };
+  return states.filter(s => s.accepted && s.count > 0 && !byHand.has(s.environment_id ?? "") && left(s) > 0);
 }
 
 /** The newest run, so a reload finds it again. */
@@ -77,5 +79,7 @@ export function useRunEnd() {
 export const cancelRun = (id: string) => postJson<unknown>(`${BASE}/codify/${enc(id)}/cancel`);
 export const answerQuestion = (id: string, answer: Answer) => postJson<unknown>(`${BASE}/questions/${enc(id)}`, answer);
 export const answerMany = (question_ids: string[], answer: Answer) => postJson<ManyResult>(`${BASE}/questions-many`, { question_ids, answer });
+/** The name a hand-typed secret was stored under, from the answered list. */
+export const storedSecretName = (id: string) => getJson<Answered[]>(`${BASE}/questions-answered`).then(l => l.find(a => a.id === id)?.answer.secret_name ?? null).catch(() => null);
 export const changeAnswer = (id: string, answer: Answer) => postJson<unknown>(`${BASE}/questions/${enc(id)}/change`, answer);
 export const useAnswered = () => useQuery({ queryKey: ["infra", "questions", "answered"], queryFn: () => getJson<Answered[]>(`${BASE}/questions-answered`) });

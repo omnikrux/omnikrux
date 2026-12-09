@@ -166,6 +166,17 @@ describe("Cloud discovery", () => {
     expect((await screen.findByRole("columnheader", { name: /^Name/ })).getAttribute("aria-sort")).toBe("descending");
   });
 
+  it("keeps the focus on the header that was sorted", async () => {
+    show("#/infra/inventory/ec2%3Ainstance");
+    const header = within(await screen.findByRole("columnheader", { name: /^Name/ })).getByRole("button");
+    header.focus();
+    fireEvent.click(header);
+    await waitFor(() => expect(location.hash).toContain("dir=desc"));
+    await waitFor(() => expect(screen.getByRole("columnheader", { name: /^Name/ }).getAttribute("aria-sort")).toBe("descending"));
+    expect(document.activeElement?.textContent).toContain("Name");
+    expect(document.activeElement?.tagName).toBe("BUTTON");
+  });
+
   it("drills into a group with a breadcrumb and goes back", async () => {
     show("#/infra/map?group=orders%20prod");
     const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });

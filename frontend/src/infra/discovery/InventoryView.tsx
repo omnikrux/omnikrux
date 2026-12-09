@@ -86,7 +86,7 @@ function SortTh({ type, k, label, sort = "name", dir }: { type: string; k: SortK
     </th>
   );
 }
-const SORTABLE: Record<string, SortKey> = { state: "state", created: "created" };
+const SORTABLE: Record<string, SortKey> = { state: "state", created: "created", age: "created", owner: "owner" };
 
 function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, onSelect, sort, dir }: {
   type: string; account: string; region: string; q: string; scanning: boolean; now: Date; openId: string | null; onOpen(id: string): void; onSelect(row: Row | null): void; sort?: SortKey; dir?: "desc";
