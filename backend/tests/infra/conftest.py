@@ -27,6 +27,7 @@ class FakeHub:
     lend: dict[str, dict] = field(default_factory=dict)  # what /credentials answers per account
     audit: list[dict] = field(default_factory=list)  # each record with its `outcome`
     audit_down: bool = False
+    notices: list[dict] = field(default_factory=list)  # bell notices sent
 
     def app(self) -> FastAPI:
         api, hub = FastAPI(), self
@@ -48,6 +49,11 @@ class FakeHub:
             hub.lent.append(account_id)
             plain = {"kind": "bearer", "token": "t", "expires_at": "2099-01-01T00:00:00+00:00"}
             return hub.lend.get(account_id, plain)
+
+        @api.post("/internal/notify")
+        async def notify(body: dict) -> dict:
+            hub.notices.append(body)
+            return {"sent": True}
 
         @api.post("/internal/audit")
         async def begin(body: dict) -> dict:

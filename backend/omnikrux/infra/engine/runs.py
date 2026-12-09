@@ -14,7 +14,7 @@ from datetime import timedelta
 from sqlalchemy import delete, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
-from omnikrux.infra import snapshots
+from omnikrux.infra import history, snapshots
 from omnikrux.infra.codegen import aws
 from omnikrux.infra.engine.changes import changes, destructive, kept_values
 from omnikrux.infra.engine.creds import cloud_env
@@ -85,13 +85,18 @@ class Runs:
         self.tasks: dict[str, asyncio.Task] = {}
         self.phase: dict[str, str] = {}
         self.lines: dict[str, list[str]] = {}
+        self.checks: dict[str, asyncio.Task] = {}  # environment id to its drift check
         self.stopping = False
         self.init_lock = asyncio.Lock()  # the provider cache takes one writer at a time
 
-    # Claiming happens before any await, so two requests can never both start a run.
+    # Claiming happens before any await, so two requests can never both start a run. A drift
+    # check gives way: it only reads, and is checked again next time.
     def claim(self, environment_id: str) -> None:
         if environment_id in self.busy:
             raise Busy
+        check = self.checks.pop(environment_id, None)
+        if check is not None:
+            check.cancel()
         self.busy.add(environment_id)
 
     def release(self, environment_id: str) -> None:
@@ -129,6 +134,12 @@ class Runs:
             for plan in plans:
                 if plan.status == "waiting":
                     continue
+                await history.record(
+                    self.state, session, environment_id=plan.environment_id,
+                    kind="plan" if plan.status == "planning" else "apply", actor=plan.actor,
+                    started=plan.created_at, result="failed", changes=plan.changes,
+                    output=plan.output, message=STOPPED, plan_id=plan.id,
+                )  # fmt: skip
                 plan.status = "failed"
                 plan.error = {"code": "stopped", "message": STOPPED}
                 plan.planfile = None
@@ -140,7 +151,7 @@ class Runs:
 
     async def close(self) -> None:
         self.stopping = True
-        tasks = list(self.tasks.values())
+        tasks = [*self.tasks.values(), *self.checks.values()]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -232,6 +243,12 @@ class Runs:
                 plan.status, plan.error = "failed", {"code": "run_failed", "message": message}
             plan.output = self.lines.get(plan_id, [])
             record, plan.audit_id = plan.audit_id, None
+            await history.record(
+                self.state, session, environment_id=plan.environment_id, kind="plan",
+                actor=plan.actor or actor, started=plan.created_at,
+                result=history.RESULTS[plan.status], changes=plan.changes, output=plan.output,
+                message=message if outcome == "failed" else None, plan_id=plan.id,
+            )  # fmt: skip
             await session.commit()
             await self._finish_audit(record, outcome, message)
             if plan.status == "ready" and plan.adopt and _clean(plan.changes):
@@ -293,6 +310,7 @@ class Runs:
                 plan.status = "applied"
                 environment.applied = plan.definitions
                 environment.last_apply_at = self.state.clock()
+                environment.drift = None  # what was checked is gone: the next check says
                 await session.execute(
                     delete(Secret).where(
                         Secret.environment_id == environment.id,
@@ -314,8 +332,33 @@ class Runs:
             plan.output = self.lines.get(plan_id, [])
             plan.planfile = None  # applied or not, the state moved on: plan again
             record, plan.audit_id = plan.audit_id, None
+            await history.record(
+                self.state, session, environment_id=plan.environment_id, kind="apply",
+                actor=plan.actor, started=began, result=history.RESULTS[plan.status],
+                changes=plan.changes, output=plan.output, message=message, plan_id=plan.id,
+            )  # fmt: skip
             await session.commit()
             await self._finish_audit(record, outcome, message)
+
+    async def check(
+        self, session, environment: Environment, code: dict, lines: list[str]
+    ) -> list[dict]:
+        """A plan of the code last applied or written, only to read: what the cloud changed
+        since. Its plan file and refreshed state are thrown away with the run folder."""
+        probe = Plan(id=uuid.uuid4().hex, code=code, definitions=environment.applied or [])
+        self.lines[probe.id] = lines
+        try:
+            values = await self._secrets(session, environment.id, code)
+            with self._run(probe, environment) as run:
+                await self._env(run, probe, environment)
+                run.env |= {f"TF_VAR_{name}": value for name, value in values.items()}
+                async with self.init_lock:
+                    await run.init()
+                shown, _ = await run.plan()
+        finally:
+            self.lines.pop(probe.id, None)
+        types = {d["key"]: d["type"] for d in environment.applied or []}
+        return changes(shown, types, snapshots.removes_on(self.state.clock()))
 
     async def _secrets(self, session, environment_id: str, code: dict) -> dict[str, str]:
         """The value of every sensitive variable, made and stored encrypted on first use."""
