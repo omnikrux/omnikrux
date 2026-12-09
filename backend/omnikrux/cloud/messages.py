@@ -20,6 +20,14 @@ DISCOVERY_CHANGED = "The cluster discovery changed. Refresh the list and try add
 ACCOUNT_SAVE_FAILED = "Couldn't save the cloud account in OmniKrux. Try again."
 ACCOUNT_REMOVE_FAILED = "Couldn't remove the cloud account from OmniKrux. Try again."
 CLUSTER_ADD_FAILED = "Couldn't add the cloud cluster to OmniKrux. Check the cluster and try again."
+ACCOUNT_NAME_EMPTY = "Give the account a name."
+NO_REGIONS = "This kind of account has no regions to change."
+BAD_REGIONS = "Those regions aren't valid for this account. Pick at least one from the list."
+KEYS_NOT_ENTERED = "Only keys you entered can be replaced. Use the same provider and kind of login."
+KEYS_OTHER_ACCOUNT = (
+    "These keys belong to a different account. The old keys were kept; "
+    "connect that account separately instead."
+)
 CHECK_FAILED = "Couldn't check the cloud account. Check the login, then try again."
 CHECK_TIMED_OUT = "The cloud account check didn't finish within 60 s. Try again in a minute."
 ACCOUNT_KINDS = {

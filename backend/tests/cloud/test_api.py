@@ -680,3 +680,73 @@ async def test_add_runs_slow_provider_lookups_concurrently_and_keeps_order(cloud
     assert [cluster["name"] for cluster in body["added"]] == names
     assert {row["state"] for row in (await client.get("/api/cloud/discovered")).json()} == {"added"}
     assert 2 <= peak <= 5
+
+
+async def test_edit_account_renames_and_keeps_id_and_audits(cloud_http):
+    client, state, _ = cloud_http
+    created = (await client.post("/api/cloud/accounts", json=ENTERED_AZURE)).json()
+    edited = await client.patch(f"/api/cloud/accounts/{created['id']}", json={"name": " Renamed "})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["id"] == created["id"] and edited.json()["name"] == "Renamed"
+    assert (
+        await client.patch(f"/api/cloud/accounts/{created['id']}", json={"name": " "})
+    ).status_code == 422
+    assert (
+        await client.patch(f"/api/cloud/accounts/{created['id']}", json={"regions": ["us-east-1"]})
+    ).status_code == 422
+    assert (await client.patch("/api/cloud/accounts/nope", json={"name": "x"})).status_code == 404
+    assert "cloud_account_edit" in {row["action"] for row in await _audit_rows(state)}
+
+
+async def test_edit_aws_regions(cloud_http):
+    client, _state, fakes = cloud_http
+    fakes["aws"].verify.return_value = AccountIdentity("123456789012", "Prod", "user")
+    body = {
+        "provider": "aws",
+        "source": "entered",
+        "regions": ["us-east-1"],
+        "access_key_id": "AKIA1",
+        "secret_access_key": "old-secret",
+    }
+    created = (await client.post("/api/cloud/accounts", json=body)).json()
+    ok = await client.patch(
+        f"/api/cloud/accounts/{created['id']}", json={"regions": ["eu-west-1", "eu-west-1"]}
+    )
+    assert ok.json()["regions"] == ["eu-west-1"]
+    assert (
+        await client.patch(f"/api/cloud/accounts/{created['id']}", json={"regions": []})
+    ).status_code == 422
+    assert (
+        await client.patch(f"/api/cloud/accounts/{created['id']}", json={"regions": ["Mars 1"]})
+    ).status_code == 422
+
+
+async def test_replace_keys_checks_first_and_never_echoes(cloud_http, caplog):
+    client, state, fakes = cloud_http
+    caplog.set_level(logging.DEBUG)
+    created = (await client.post("/api/cloud/accounts", json=ENTERED_AZURE)).json()
+    new_secret = "sentinel-new-client-secret"
+    body = ENTERED_AZURE | {"client_secret": new_secret}
+    url = f"/api/cloud/accounts/{created['id']}/keys"
+    fakes["azure"].verify.side_effect = CloudError("Azure refused the new keys.", status=401)
+    bad = await client.put(url, json=body)
+    assert bad.status_code == 422 and new_secret not in bad.text
+    assert (await state.cloud.store.config(created["id"])).secret == {
+        "client_secret": ACCOUNT_SECRET
+    }
+    fakes["azure"].verify.side_effect = None
+    fakes["azure"].verify.return_value = AccountIdentity(
+        "99999999-9999-9999-9999-999999999999", "Other", "u"
+    )
+    assert (await client.put(url, json=body)).status_code == 422
+    fakes["azure"].verify.return_value = AccountIdentity(SUBSCRIPTION, "Test account", "user2")
+    ok = await client.put(url, json=body)
+    assert ok.status_code == 200 and ok.json()["id"] == created["id"] and new_secret not in ok.text
+    assert (await state.cloud.store.config(created["id"])).secret == {"client_secret": new_secret}
+    assert ok.json()["check"]["state"] == "never"  # the old verdict was about the old keys
+    cli = {"provider": "azure", "source": "cli", "subscription_id": SUBSCRIPTION}
+    assert (await client.put(url, json=cli)).status_code == 422
+    audit = await _audit_rows(state)
+    assert "cloud_account_keys" in {row["action"] for row in audit}
+    assert all(new_secret not in str(row.values()) for row in audit)
+    assert new_secret not in caplog.text and ACCOUNT_SECRET not in caplog.text

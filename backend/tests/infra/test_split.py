@@ -3,7 +3,7 @@
 import asyncio
 
 from omnikrux.infra import split
-from omnikrux.infra.models import Resource, SplitState
+from omnikrux.infra.models import Environment, Resource, SplitState
 from omnikrux.infra.providers.base import Found
 
 ACCOUNT = "arn:aws:ec2:eu-west-1:111122223333"
@@ -334,3 +334,39 @@ def test_an_accepted_foundation_is_not_a_second_home():
     ]
     got = split.propose(items, {"nodes": {"cluster", "role"}}, {"role": ("env", "f1")}, {}, {"f1"})
     assert got["nodes"].home == ("service", "platform", None, "eu-west-1")
+
+
+async def test_move_to_a_new_state_and_undo_accept(infra):
+    await scanned(infra)
+    states = await proposed(infra)
+    shop, pay = states["shop-prod"], states["pay-prod"]
+    one = (await members(infra, shop["id"]))[0]["resource_id"]
+    for bad in ("Bad Name", "PAY-PROD", "a" * 91):
+        await post(infra, "/split/move", {"resource_ids": [one], "to": "new", "new_name": bad}, 422)
+    await post(infra, "/split/move", {"resource_ids": [one], "to": "new"}, 422)
+    clash = {"resource_ids": [one], "to": "new", "new_name": "Pay-Prod".lower()}
+    assert (await post(infra, "/split/move", clash, 409))["detail"]["code"] == "name_taken"
+    done = await post(
+        infra, "/split/move", {"resource_ids": [one], "to": "new", "new_name": "extra"}
+    )
+    extra = next(s for s in done["states"] if s["name"] == "extra")
+    assert not extra["accepted"] and extra["id"] not in {shop["id"], pay["id"]}
+    assert [m["resource_id"] for m in await members(infra, extra["id"])] == [one]
+    await post(infra, f"/split/states/{extra['id']}/undo", None, 409)  # not accepted
+    await post(infra, "/split/accept", {"state_ids": [extra["id"]]})
+    env_id = next(s for s in (await get(infra))["states"] if s["id"] == extra["id"])[
+        "environment_id"
+    ]
+    async with infra.app.state.sessionmaker() as session:
+        row = await session.get(Environment, env_id)
+        row.code = {"main.tf": "# written from the cloud"}
+        await session.commit()
+    refused = await post(infra, f"/split/states/{extra['id']}/undo", None, 409)
+    assert refused["detail"]["code"] == "applied"
+    async with infra.app.state.sessionmaker() as session:
+        row = await session.get(Environment, env_id)
+        row.code = None
+        await session.commit()
+    back = await post(infra, f"/split/states/{extra['id']}/undo")
+    assert not any(s["accepted"] for s in back["states"])
+    assert (await get(infra, "/api/infra/environments"))["environments"] == []

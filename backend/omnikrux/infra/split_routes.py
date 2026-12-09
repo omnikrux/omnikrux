@@ -16,7 +16,7 @@ from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from omnikrux.infra import catalog, rules, search, split
-from omnikrux.infra.environments import begin, finish
+from omnikrux.infra.environments import begin, finish, remove_environment
 from omnikrux.infra.models import (
     Account,
     CodifyRun,
@@ -486,6 +486,9 @@ class Move(BaseModel):
     resource_ids: list[str] | None = Field(default=None, max_length=5000)
     group: GroupOf | None = None
     to: str = Field(max_length=100)
+    new_name: str | None = Field(  # with to="new": a proposed state is made for them
+        default=None, min_length=1, max_length=90, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$"
+    )
 
 
 class Accept(BaseModel):
@@ -621,7 +624,12 @@ async def move(body: Move, request: Request, session: Session) -> dict:
     if (body.resource_ids is None) == (body.group is None):
         raise fail(422, "invalid", "Say which resources to move, or which group.")
     async with _editing(request, session) as ids:
-        target = None if body.to in BUCKETS else await _state_or_404(session, body.to)
+        if body.to == "new":
+            if body.new_name is None:
+                raise fail(422, "invalid", "Give the new state a name.")
+            target = None
+        else:
+            target = None if body.to in BUCKETS else await _state_or_404(session, body.to)
         if body.group is not None:
             g = body.group
             where = _member_filter(g.state_id, ids, g.type, g.q)
@@ -648,6 +656,20 @@ async def move(body: Move, request: Request, session: Session) -> dict:
                 )
             if target is not None and member.account_id != target.account_id:
                 raise fail(422, "other_account", "A state holds one account's resources only.")
+        if body.to == "new":
+            if len({m.account_id for m, _ in rows}) > 1:
+                raise fail(422, "other_account", "A state holds one account's resources only.")
+            old = await session.get(SplitState, rows[0][0].state_id)
+            target = SplitState(
+                id=uuid.uuid4().hex, account_id=rows[0][0].account_id, kind="service",
+                name=body.new_name, reasons=[], created_at=request.app.state.clock(),
+                service=old.service if old else None,
+                environment=old.environment if old else None,
+            )  # fmt: skip
+            with session.no_autoflush:
+                await _name_free(session, target, set())
+            session.add(target)
+            body.to = target.id
         for member, _ in rows:
             member.state_id, member.why, member.sure = body.to, MOVED, True
         if target is not None:
@@ -665,6 +687,21 @@ async def move(body: Move, request: Request, session: Session) -> dict:
             )
         )
         await session.commit()
+        return await _summary(request, session)
+
+
+@router.post("/states/{state_id}/undo")
+async def undo_accept(state_id: str, request: Request, session: Session) -> dict:
+    """An accepted state goes back to proposed: Build's Remove environment, which refuses once
+    anything was applied."""
+    async with _editing(request, session):
+        found = await _state_or_404(session, state_id)
+        if found.environment_id is None:
+            raise fail(409, "not_accepted", f"{found.name} is not accepted.")
+        environment = await session.get(Environment, found.environment_id)
+        if environment is not None and (environment.code or environment.last_apply_at):
+            raise fail(409, "applied", f"{found.name} has code or was applied. Remove it in Build.")
+        await remove_environment(found.environment_id, request, session)
         return await _summary(request, session)
 
 
