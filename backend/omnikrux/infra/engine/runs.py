@@ -249,10 +249,15 @@ class Runs:
                 result=history.RESULTS[plan.status], changes=plan.changes, output=plan.output,
                 message=message if outcome == "failed" else None, plan_id=plan.id,
             )  # fmt: skip
-            if (environment.drift or {}).get("status") == "drifted" and row.result == "done":
+            if (
+                (environment.drift or {}).get("status") == "drifted"
+                and row.result == "done"
+                and not (row.added or row.changed or row.removed)
+                and plan.definitions == (environment.applied or [])  # the checked code, not an edit
+            ):
                 from omnikrux.infra.drift import advance  # drift imports the environments
 
-                # a plan that finds nothing to change settles the drift like a check would
+                # a plan of the checked code that finds nothing to change settles the drift like a check would
                 environment.drift, _ = advance(
                     environment.drift, row, self.state.clock().isoformat()
                 )

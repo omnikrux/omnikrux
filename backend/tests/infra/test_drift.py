@@ -141,6 +141,11 @@ async def test_a_plan_with_nothing_to_change_settles_drift_and_episodes_notify_o
     for _ in range(3):
         await drift.check_soon(state, env["id"])
     assert len(hub.notices) == 1, "the first drifted check tells, the next ones do not"
+    await define(client, env["id"], [vm("web", size="m")])  # an edit, planned: not the checked code
+    await planned(client, env["id"])
+    got = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert got["drift"]["status"] == "drifted", "a plan of edited code leaves the drift alone"
+    await define(client, env["id"], [vm("web", size="s")])
     await tamper(state, env["id"], "s")  # the cloud is back as the code says
     plan = await planned(client, env["id"])
     assert plan["changes"] == [] or all(c["action"] == "none" for c in plan["changes"])

@@ -229,7 +229,7 @@ function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }:
         <p className={shared.alert}><span>{plural(from.count, "resource")} came from Split into this environment. They exist in the cloud already, so do not add them again here. <a href="#/infra/code">Write their code</a></span></p>
       )}
       {!planId && check?.status === "drifted" && check.counts && check.found_at && (
-        <p className={shared.alert} data-tone="warn"><span><b>Drifted.</b> {check.actor && check.actor !== "Automatic" ? "Your check" : "The automatic check"} found the cloud no longer matches the code {ago(check.found_at, now)}: {countsText(check.counts).toLowerCase()}. {env.from_cloud ? "Check against the cloud" : "Review plan"} shows how to put it back.</span>{openCheck}</p>
+        <p className={shared.alert} data-tone="warn"><span><b>Drifted.</b> {check.actor === "local" ? "Your check" : check.actor && check.actor !== "Automatic" ? `A check by ${check.actor}` : "The automatic check"} found the cloud no longer matches the code {ago(check.found_at, now)}: {countsText(check.counts).toLowerCase()}. {env.from_cloud ? "Check against the cloud" : "Review plan"} shows how to put it back.</span>{openCheck}</p>
       )}
       {!planId && check?.status === "failed" && (
         <p className={shared.alert} data-tone="warn"><span><b>Could not check</b> against the cloud {ago(check.checked_at, now)}. {check.message}</span>{openCheck}</p>

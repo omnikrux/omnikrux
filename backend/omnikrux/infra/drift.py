@@ -124,7 +124,10 @@ async def check(state, environment_id: str, actor: str = history.AUTOMATIC) -> N
             started=started, result=result, changes=listed, output=lines, message=message,
         )  # fmt: skip
         drift, notice = advance(environment.drift, row, iso(state.clock()))
-        drift["actor"] = actor  # the banner says who ran the check
+        before = environment.drift or {}
+        # the banner says who found the drift: the check that started the episode
+        found_before = drift["status"] == "drifted" and before.get("status") == "drifted"
+        drift["actor"] = before.get("actor", actor) if found_before else actor
         # Marked as told before telling: a run cancelling this check mid call then never tells twice.
         environment.drift = drift | {notice: True} if notice else drift
         await session.commit()
