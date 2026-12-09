@@ -220,9 +220,15 @@ class Run:
         return None
 
 
+_SDK_IDS = re.compile(
+    r"https response error StatusCode: \d+, RequestID: [^,]*,(?: HostID: [^,]*,)? ?"
+)
+
+
 def _plain(text: str) -> str:
     """The cloud's own words, short, on one line."""
     words = " ".join(text.replace("Error:", " ").split())
+    words = _SDK_IDS.sub("", words)  # the full text, ids and all, stays in the output
     return words[:600] + ("..." if len(words) > 600 else "")
 
 

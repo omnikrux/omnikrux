@@ -37,16 +37,20 @@ ESTATE = [
 
 
 async def test_inventory_groups_types_by_category_with_ownership(infra):
-    infra.readers["azure"].resources = ESTATE
+    quiet = aws("sg-quiet", "ec2:security-group", "quiet", kind="firewall")  # only no owner tag
+    infra.readers["azure"].resources = [*ESTATE, quiet]
     await infra.synced()
     body = (await infra.client.get("/api/infra/inventory")).json()
-    assert body["totals"] == {"resources": 5, "types": 5, "ownership": {
-        "codable": 3, "cloud_made": 1, "elsewhere": 1, "omnikrux": 0}}  # fmt: skip
+    assert body["totals"] == {"resources": 6, "types": 5, "ownership": {
+        "codable": 4, "cloud_made": 1, "elsewhere": 1, "omnikrux": 0}}  # fmt: skip
     cats = {c["name"]: c["types"] for c in body["categories"]}
     assert [t["type"] for t in cats["Other"]] == ["glue:job"]  # unknown, never dropped
     assert cats["Other"][0]["label"] == "glue:job"
     assert cats["Compute"][0] | {} == {"type": "ec2:instance", "label": "EC2 instances",
-                                       "count": 1, "problems": 0, "typed": True}  # fmt: skip
+                                       "count": 1, "problems": 0, "bad": 0, "warn": 0,
+                                       "typed": True}  # fmt: skip
+    tones = {t["type"]: (t["bad"], t["warn"]) for c in cats.values() for t in c}
+    assert tones["ec2:security-group"] == (1, 1)  # admin ports are bad, no owner a warning
     assert "Containers" not in cats and body["scanning"] is False and body["read_at"]
     region = (await infra.client.get("/api/infra/inventory?region=us-east-1")).json()
     assert region["totals"]["resources"] == 0 and region["categories"] == []

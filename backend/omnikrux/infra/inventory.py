@@ -50,9 +50,10 @@ async def inventory(
     ids = _accounts(v, account)
     where = _where(ids, region)
     problems = func.sum(case((Resource.looks != " ", 1), else_=0))
+    bad = func.sum(case(*((Resource.looks.like(f"% {c} %"), 1) for c in rules.BAD), else_=0))
     by_type = (
         await session.execute(
-            select(Resource.type, func.count(), problems).where(where).group_by(Resource.type)
+            select(Resource.type, func.count(), problems, bad).where(where).group_by(Resource.type)
         )
     ).all()
     owned = dict(
@@ -61,16 +62,16 @@ async def inventory(
         )).all()
     )  # fmt: skip
     categories: dict[str, list] = {name: [] for name in catalog.CATEGORIES}
-    for type_, count, bad in by_type:
+    for type_, count, problems, bad in by_type:
         categories[catalog.category(type_)].append({
-            "type": type_, "label": catalog.label(type_), "count": count, "problems": bad or 0,
-            "typed": type_ in catalog.COLUMNS,
+            "type": type_, "label": catalog.label(type_), "count": count, "problems": problems or 0,
+            "bad": bad or 0, "warn": (problems or 0) - (bad or 0), "typed": type_ in catalog.COLUMNS,
         })  # fmt: skip
     return {
         "read_at": await _read_at(session, v, ids, where),
         "scanning": any(i in v.syncer.running for i in ids),
         "totals": {
-            "resources": sum(c for _, c, _ in by_type),
+            "resources": sum(c for _, c, *_ in by_type),
             "types": len(by_type),
             "ownership": {
                 s: owned.get(s, 0) for s in ("codable", "cloud_made", "elsewhere", "omnikrux")

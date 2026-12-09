@@ -14,8 +14,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from omnikrux.infra.engine.runs import scope_variables, sensitive_variables
-from omnikrux.infra.environments import live_definition
+from omnikrux.infra.engine.runs import _forget_destroyed, scope_variables, sensitive_variables
+from omnikrux.infra.environments import live_definition, managed_ids
 from omnikrux.infra.models import (
     Account,
     Environment,
@@ -27,7 +27,7 @@ from omnikrux.infra.models import (
     SplitState,
 )
 from omnikrux.infra.providers.base import Detail
-from tests.infra.conftest import found
+from tests.infra.conftest import NOW, found
 
 TOFU = shutil.which(os.environ.get("OMNIKRUX_TOFU") or "tofu")
 pytestmark = pytest.mark.skipif(TOFU is None, reason="OpenTofu is not installed")
@@ -175,7 +175,7 @@ async def test_plan_apply_and_one_run_per_environment(build):
     assert again.status_code == 409 and again.json()["detail"]["code"] == "run_going"
     plan = await ended(client, first.json()["id"])
     assert plan["status"] == "ready", plan
-    assert plan["changes"] == [{"key": "web", "action": "create", "note": None,
+    assert plan["changes"] == [{"key": "web", "type": "vm", "action": "create", "note": None,
                                 "fields": [{"name": "id", "before": None, "after": "(known after apply)"},
                                                {"name": "input.size", "before": None, "after": "s"},
                                            {"name": "output", "before": None, "after": "(known after apply)"}]}]  # fmt: skip
@@ -203,7 +203,9 @@ async def test_plan_apply_and_one_run_per_environment(build):
     env = (await client.get(f"/api/infra/environments/{env['id']}")).json()
     assert env["status"] == "in_sync" and env["last_apply_at"] and env["plan_id"] is None
     again = await planned(client, env["id"])
-    assert again["changes"] == [{"key": "web", "action": "none", "fields": [], "note": None}]
+    assert again["changes"] == [
+        {"key": "web", "type": "vm", "action": "none", "fields": [], "note": None}
+    ]
     assert actions(build.hub) == [("infra_environment_add", "succeeded"), ("infra_plan", "succeeded"),
                                   ("infra_apply", "succeeded"), ("infra_plan", "succeeded")]  # fmt: skip
 
@@ -266,7 +268,7 @@ async def test_a_delete_waits_ten_minutes_and_can_be_cancelled(build):
     busy = await client.post(f"/api/infra/environments/{env['id']}/plans")
     assert busy.status_code == 409 and busy.json()["detail"]["code"] == "run_going"
     env_now = (await client.get(f"/api/infra/environments/{env['id']}")).json()
-    assert env_now["status"] == "plan_waiting"
+    assert env_now["status"] == "waiting_delete"  # a confirmed delete counts down, not a plan
 
     cancelled = await client.post(f"/api/infra/plans/{plan['id']}/cancel")
     assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
@@ -290,6 +292,16 @@ async def test_a_delete_applies_once_the_wait_is_over(build):
     env = await new_env(client)
     await define(client, env["id"], [vm("web", size="s")])
     await applied(client, await planned(client, env["id"]))
+    async with build.app.state.sessionmaker() as session:  # the scan sees what it made
+        held = json.loads(
+            build.app.state.box.decrypt((await session.get(Environment, env["id"])).state)
+        )
+    (made,) = managed_ids(held)["web"]
+    tags = {"service": "shop", "environment": "dev"}
+    build.readers["azure"].resources = [found(f"/subs/sub/x/{made}", tags=tags)]
+    await build.synced()
+    async with build.app.state.sessionmaker() as session:
+        assert await session.scalar(select(Group).where(Group.service == "shop"))
     await define(client, env["id"], [])
     plan = await planned(client, env["id"])
     waits = []
@@ -302,6 +314,9 @@ async def test_a_delete_applies_once_the_wait_is_over(build):
     assert waits == [600.0]
     gone = await client.delete(f"/api/infra/environments/{env['id']}")
     assert gone.status_code == 204, gone.text
+    async with build.app.state.sessionmaker() as session:  # destroyed: not offered to adopt
+        assert await session.scalar(select(Resource)) is None
+    assert (await client.get("/api/infra/environments")).json()["suggested"] == []
 
 
 async def test_a_failed_apply_keeps_state_and_plans_again(build):
@@ -418,6 +433,11 @@ async def test_adopt_imports_and_ends_in_sync_then_drift(build):
         "environment": "dev",
     }
     assert actions(build.hub)[-2:] == [("infra_adopt", "succeeded"), ("infra_apply", "succeeded")]
+    rows = (await client.get(f"/api/infra/environments/{env['id']}/history")).json()["items"]
+    assert [(r["kind"], r["imported"], r["changed"]) for r in rows] == [
+        ("apply", 1, 0),
+        ("plan", 1, 0),
+    ]
     listed = (await client.get("/api/infra/environments")).json()
     assert listed["suggested"] == []
 
@@ -427,16 +447,73 @@ async def test_adopt_imports_and_ends_in_sync_then_drift(build):
     await build.synced()
     env = (await client.get(f"/api/infra/environments/{env['id']}")).json()
     assert env["status"] == "drift"
-    drift = (await client.get(f"/api/infra/environments/{env['id']}/drift")).json()
+    url = f"/api/infra/environments/{env['id']}"
+    drift = (await client.get(f"{url}/drift")).json()
     assert drift["items"] == [
         {"key": "web-1", "field": "core.size", "definition": None, "live": "big"}
     ]
-    kept = await client.post(
-        f"/api/infra/environments/{env['id']}/drift/web-1", json={"choice": "keep"}
-    )
+    back = await client.post(f"{url}/drift/web-1", json={"choice": "revert"})
+    build.app.state.clock = lambda: NOW + timedelta(minutes=5)
+    await applied(
+        client, await ended(client, back.json()["plan"]["id"])
+    )  # Put it back: the copy read before says nothing
+    assert (await client.get(f"{url}/drift")).json()["items"] == []
+    assert (await client.get(url)).json()["status"] == "in_sync"
+
+    build.app.state.clock = lambda: NOW + timedelta(minutes=10)
+    await build.synced()  # the cloud still says big
+    async with build.app.state.sessionmaker() as session:  # as a check found it
+        (await session.get(Environment, env["id"])).drift = {"status": "drifted", "noticed": True}
+        await session.commit()
+    assert (await client.get(url)).json()["status"] == "drift"
+    kept = await client.post(f"{url}/drift/web-1", json={"choice": "keep"})
     assert kept.status_code == 200 and kept.json()["plan"] is None
     assert kept.json()["environment"]["definitions"][0]["core"] == {"size": "big"}
     assert kept.json()["environment"]["status"] == "in_sync"
+    assert kept.json()["environment"]["drift"]["status"] == "in_sync"
+    rows = (await client.get(f"{url}/history")).json()["items"]
+    assert (rows[0]["kind"], rows[0]["message"]) == ("drift", "Kept the live value of web-1.")
+
+    build.app.state.clock = lambda: NOW + timedelta(minutes=15)
+    build.readers["azure"].resources = []  # deleted in the cloud
+    await build.synced()
+    assert (await client.get(f"{url}/drift")).json()["items"] == [
+        {"key": "web-1", "field": None, "definition": None, "live": None, "missing": True}
+    ]
+    assert (await client.get(url)).json()["status"] == "drift"
+    refused = await client.post(f"{url}/drift/web-1", json={"choice": "keep"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "missing"
+
+
+async def adopted(build, tags) -> dict:
+    build.readers["azure"].resources = [found("/subs/sub/vms/web-1", tags=tags)]
+    await build.synced()
+    body = {"service": tags["service"], "environment": tags["env"]}
+    answer = await build.client.post("/api/infra/environments/adopt", json=body)
+    assert answer.status_code == 201, answer.text
+    plan = await ended(build.client, answer.json()["plan"]["id"], ("applied", "failed"))
+    assert plan["status"] == "applied", plan
+    url = f"/api/infra/environments/{answer.json()['environment']['id']}"
+    return (await build.client.get(url)).json()
+
+
+async def test_stop_managing_forgets_an_adopted_environment_and_keeps_the_cloud(build):
+    env = await adopted(build, {"service": "shop", "env": "dev"})
+    assert env["stop_managing"] is True and env["removable"] is True
+    async with build.app.state.sessionmaker() as session:
+        plans = len(list(await session.scalars(select(Plan))))
+    audits = len(build.hub.audit)
+    gone = await build.client.delete(f"/api/infra/environments/{env['id']}")
+    assert gone.status_code == 204, gone.text
+    assert actions(build.hub)[audits:] == [("infra_environment_remove", "succeeded")]  # no apply
+    assert "stop_managing" in json.dumps(build.hub.audit[audits])
+    async with build.app.state.sessionmaker() as session:  # no destroy ran: its plans are forgotten
+        assert plans and not list(await session.scalars(select(Plan)))
+        resource = await session.scalar(select(Resource))
+        assert resource is not None and resource.environment_id is None
+        assert resource.ownership == "codable"
+        assert await session.get(Environment, env["id"]) is None
+    assert build.readers["azure"].resources  # the cloud is as it was
 
 
 async def test_a_restart_fails_what_ran_and_waits_again_for_what_waited(build):
@@ -505,6 +582,9 @@ async def test_the_real_translator_writes_what_the_engine_reads(infra):
     assert "= var.db__password" in code["main.tf"]  # a reference, never a value
 
 
+STANDIN_CODE = 'resource "terraform_data" "web" {\n  input = "a"\n}\n'
+
+
 async def code_env(build) -> tuple[dict, str]:
     """An environment as Write the code leaves it: code, a state and one resource in it."""
     build.readers["azure"].resources = [found("/subs/sub/vms/web-1")]
@@ -565,6 +645,18 @@ async def test_code_from_the_cloud_is_shown_goes_out_of_date_and_can_be_forgotte
         member = await session.get(SplitMember, resource_id)
         assert (member.status, member.address) == ("not_yet", None)
         assert (await session.get(SplitState, "s1")).environment_id is None
+
+
+async def test_a_check_of_code_from_the_cloud_that_finds_a_change_is_drift(build):
+    env, _ = await code_env(build)
+    build.hub.lend["az1"] = {"access_key_id": "AK", "secret_access_key": "SK"}  # code is AWS only
+    async with build.app.state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": STANDIN_CODE}
+        await session.commit()
+    await planned(build.client, env["id"])  # Check against the cloud
+    got = (await build.client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert got["status"] == "drift" and got["drift"]["status"] == "drifted"
+    assert got["drift"]["noticed"] and not build.hub.notices  # the user is looking at it
 
 
 async def test_names_regions_and_a_second_plan_during_an_apply_are_refused(build):
@@ -637,3 +729,20 @@ async def test_adopt_reads_unopened_resources_and_fills_the_definition(infra):
         row = await session.scalar(select(Resource).where(Resource.name == "data"))
         definition = await live_definition(request, session, row)
     assert definition["core"] == {"size_gb": 32, "disk_type": "Premium_LRS"}
+
+
+async def test_a_destroy_forgets_its_arn_only(build):
+    """An EKS cluster's id is its bare name: other ARNs ending in that name stay."""
+    gone = "arn:aws:eks:eu-west-1:1:cluster/prod"
+    kept = ("arn:aws:iam::1:role/prod", "arn:aws:eks:us-east-1:1:cluster/prod")
+    held = {"resources": [{"mode": "managed", "type": "aws_eks_cluster", "name": "prod",
+                           "instances": [{"attributes": {"id": "prod", "arn": gone}}]}]}  # fmt: skip
+    async with build.app.state.sessionmaker() as session:
+        for native in (gone, *kept):
+            session.add(Resource(id=native, account_id="aws1", provider="aws", native_id=native,
+                                 name="prod", type="eks:cluster", scope="1", first_seen=NOW,
+                                 last_seen=NOW))  # fmt: skip
+        environment = SimpleNamespace(state=None, last_apply_at=NOW)
+        owners = {"prod": ("aws1", "aws")}
+        await _forget_destroyed(session, json.dumps(held).encode(), environment, owners, None)
+        assert sorted(await session.scalars(select(Resource.id))) == sorted(kept)

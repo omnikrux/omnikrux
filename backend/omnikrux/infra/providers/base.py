@@ -140,6 +140,8 @@ def text(value: Any) -> str | None:
         return "Yes" if value else "No"
     if isinstance(value, list):
         return ", ".join(str(item) for item in value if item not in (None, ""))
+    if isinstance(value, datetime):  # ISO, so the screens show it like their other dates
+        return value.isoformat()
     return str(value)
 
 

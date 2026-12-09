@@ -11,7 +11,7 @@ import hashlib
 
 from omnikrux.infra.codegen import aws, azure, gcp, oci
 from omnikrux.infra.codegen.base import Broken, Doc, One, ident
-from omnikrux.infra.codegen.check import validate
+from omnikrux.infra.codegen.check import field_label, validate
 from omnikrux.infra.codegen.hcl import Ref, block, quote
 from omnikrux.infra.codegen.live import Unsupported, drift, from_live
 
@@ -72,7 +72,8 @@ def _stop(doc: Doc, key, messages: list[str]) -> None:
     name = ident(str(key))
     said = "".join(f"# {' '.join(str(m).split())}\n" for m in messages)
     doc.main[f"stop {name} {len(doc.main)}"] = (
-        f"{said}locals {{\n  stop_{name}_{len(doc.main)} = var.fix_the_problems_of_{name}\n}}\n"
+        f"{said}# Nothing is planned until this is fixed: the line below stops the plan.\n"
+        f"locals {{\n  fix_{name}_{len(doc.main)} = var.fix_the_problems_of_{name}\n}}\n"
     )
 
 
@@ -86,7 +87,7 @@ def render(environment: dict) -> dict[str, str]:
     accounts: dict[str, str] = {}  # a run has one set of credentials per cloud
     for d in environment.get("definitions") or []:
         key = d.get("key")
-        problems = [f"{key}: {p['field']}: {p['message']}" for p in validate(d)]
+        problems = [f"{key}: {field_label(p['field'])}: {p['message']}" for p in validate(d)]
         if not problems and key in seen:
             problems = [f"{key}: two definitions have this key"]
         seen.add(key)

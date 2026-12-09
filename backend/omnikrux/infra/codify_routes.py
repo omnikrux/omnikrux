@@ -391,7 +391,8 @@ async def _write_again(request: Request, session, states: list[SplitState]) -> d
     codify = request.app.state.codify
     if codify.active:
         for state in states:
-            codify.queue(state.id)
+            running = codify.queue(state)
+        await codify.save_progress(running)
         return None
     with suppress(Busy):  # a run in Build holds it: Write the code does it later
         return run_out(await codify.begin(states, actor_of(request)))
@@ -456,7 +457,9 @@ async def answered(
         select(Question, Resource, SplitMember)
         .outerjoin(Resource, Resource.id == Question.resource_id)
         .outerjoin(SplitMember, SplitMember.resource_id == Question.resource_id)
-        .where(Question.answer.is_not(None))
+        # a state proposed again keeps its answers for the next write, but has none to show
+        .join(SplitState, SplitState.id == Question.state_id)
+        .where(Question.answer.is_not(None), SplitState.environment_id.is_not(None))
         .order_by(Question.answered_at.desc(), Question.id)
     )
     if state_id:
@@ -515,7 +518,8 @@ async def adopt_one(body: AdoptOne, request: Request, session: Session) -> dict:
         ))  # fmt: skip
         await session.commit()
         if running := codify.active:
-            codify.queue(state.id)  # before any await: the run could end during one
+            codify.queue(state)  # before any await: the run could end during one
+            await codify.save_progress(running)
             run = await _run_or_404(session, running)
         else:
             try:

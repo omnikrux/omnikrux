@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
+from omnikrux.cloud.http import CloudError
 from omnikrux.infra import catalog, history, rules
 from omnikrux.infra.engine.creds import NOT_YET
 from omnikrux.infra.engine.runs import ONE_ACCOUNT, WAIT, Busy
@@ -32,9 +33,11 @@ from omnikrux.infra.models import (
     Snapshot,
     SplitMember,
     SplitState,
+    utc,
 )
 from omnikrux.infra.routes import Session, fail, iso, read_detail, save_detail, view
-from omnikrux.infra.snapshots import KEPT, OPEN, removes_day
+from omnikrux.infra.snapshots import KEPT, OPEN, ctx_for, removes_day, still_there
+from omnikrux.infra.sync import CODABLE
 
 KEY = r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
 TYPES = Literal[
@@ -168,6 +171,12 @@ def state_of(request: Request, environment: Environment) -> dict:
     return json.loads(request.app.state.box.decrypt(environment.state))
 
 
+def only_adopted(environment: Environment, ids: dict[str, set[str]]) -> bool:
+    """Its state holds resources, and only ones it adopted: nothing it made itself."""
+    adopted = {d["key"] for d in environment.applied or [] if d.get("adopted_from")}
+    return bool(ids) and set(ids) <= adopted
+
+
 def managed_ids(state: dict) -> dict[str, set[str]]:
     """Definition key to the lower-case ids and ARNs its resources have in the state."""
     found: dict[str, set[str]] = {}
@@ -232,6 +241,8 @@ async def environment_out(
         select(Secret).where(Secret.environment_id == environment.id).order_by(Secret.variable)
     )
     gone = (await gone_counts(session) if gone is None else gone).get(environment.id, 0)
+    ids = managed_ids(state_of(request, environment))
+    stop = not environment.code and only_adopted(environment, ids)
     status, plan_id = await status_of(request, session, environment, gone)
     counts = dict(
         (
@@ -257,7 +268,9 @@ async def environment_out(
         "needs_you": counts.get("needs_you", 0),
         "gone": gone,
         # code from the cloud is only forgotten; definitions must destroy what they made first
-        "removable": bool(environment.code) or not managed_ids(state_of(request, environment)),
+        "removable": bool(environment.code) or not ids or stop,
+        # all it holds was adopted: removing it forgets the state and leaves the cloud as it is
+        "stop_managing": stop,
         "secrets": [
             {"id": row.id, "key": row.variable.split("__")[0].replace("_", "-"),
              "name": row.variable.split("__", 1)[-1]}
@@ -315,14 +328,18 @@ async def status_of(
     unchanged = (
         latest == "ready" and not destructive and all(c["action"] == "none" for c in changes)
     )
-    if latest == "applying":
-        return "applying", plan_id
-    if latest in ("planning", "ready", "waiting") and not unchanged:
-        return "plan_waiting", plan_id
+    drifted = (environment.drift or {}).get("status") == "drifted"
+    if latest in ("applying", "planning"):
+        return latest, plan_id
+    if latest == "waiting":  # an apply confirmed, counting down its delete delay
+        return "waiting_delete", plan_id
+    if latest == "ready" and not unchanged:
+        # a check of code written from the cloud that found changes is drift, not a plan to apply
+        return ("drift" if environment.code and drifted else "plan_waiting"), plan_id
     if latest == "failed":
         return "failed", plan_id
     plan_id = plan_id if unchanged else None
-    if gone or (environment.drift or {}).get("status") == "drifted":
+    if gone or drifted:
         return "drift", plan_id
     if environment.last_apply_at is None:
         return ("in_code" if environment.code else "new"), plan_id
@@ -375,15 +392,30 @@ async def live_definition(request: Request, session, row: Resource, since=None) 
 
 
 async def drift_items(request: Request, session, environment: Environment) -> list[dict]:
-    """Applied definitions against what the last sync saw; a resource not seen is not drift."""
+    """Applied definitions against what the last sync saw. A resource not read since the apply
+    says nothing yet; one a sync after the apply no longer found is `missing`."""
     applied = {d["key"]: d for d in environment.applied or []}
+    since = environment.last_apply_at
+    rows = await live_rows(request, session, environment)
     items = []
-    for key, row in (await live_rows(request, session, environment)).items():
+    for key, row in rows.items():
+        if since and utc(row.last_seen) < utc(since):
+            continue
         try:
-            live = await live_definition(request, session, row, environment.last_apply_at)
+            live = await live_definition(request, session, row, since)
         except ValueError:
             continue
         items += codegen(request).drift(applied[key], live)
+    ids = managed_ids(state_of(request, environment))
+    for key, definition in applied.items():
+        if key in rows or not (ids.get(key) or definition.get("adopted_from")):
+            continue
+        # shortcut: a read that failed keeps the rows it saw, so only a type the reader never
+        # lists could show as missing; every type Build writes is read today
+        account = await session.get(Account, definition["account_id"])
+        if since and account and account.updated_at and utc(account.updated_at) > utc(since):
+            items.append({"key": key, "field": None, "definition": None, "live": None,
+                          "missing": True})  # fmt: skip
     return items
 
 
@@ -632,7 +664,9 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
     except Busy:
         raise fail(409, "run_going", RUN_GOING) from None
     try:
-        if not environment.code and managed_ids(state_of(request, environment)):
+        ids = {} if environment.code else managed_ids(state_of(request, environment))
+        stop = only_adopted(environment, ids)
+        if ids and not stop:
             raise fail(409, "has_resources",
                        "It still holds resources. Remove its definitions and apply first.")  # fmt: skip
         due = await session.scalar(
@@ -646,8 +680,40 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
             raise fail(409, "has_snapshots",
                        f"Its final snapshots are removed on {removes_day(due)}. Keep them, "
                        "or remove the environment after that.")  # fmt: skip
+        own = set(await session.scalars(
+            select(Secret.id).where(Secret.environment_id == environment.id)
+        ))  # fmt: skip
+        users, answers = set(), []  # other environments' answers, and its own
+        for question, state in await session.execute(
+            select(Question, SplitState)
+            .join(SplitState, SplitState.id == Question.state_id)
+            .where(Question.answer.is_not(None))
+        ):
+            if question.answer.get("secret_id") not in own:
+                continue
+            if state.environment_id in (environment.id, None):  # a proposal's answer is asked again
+                answers.append(question)
+            else:
+                other = state.environment_id and await session.get(
+                    Environment, state.environment_id
+                )
+                users.add(label(other) if other else state.name)
+        if users:
+            names = sorted(users)
+            said = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+            verb = "use" if len(names) > 1 else "uses"
+            raise fail(409, "secret_used", f"{said} {verb} a secret of this environment. "
+                       "Change their answers first.")  # fmt: skip
         record = await begin(request, "infra_environment_remove", "environment",
-                             label(environment), {})  # fmt: skip
+                             label(environment), {"stop_managing": True} if stop else {})  # fmt: skip
+        for question in answers:  # its secrets go with it: asked again when written again
+            await session.delete(question)
+        # the cloud keeps what is left, as resources of no environment
+        await session.execute(
+            update(Resource)
+            .where(Resource.environment_id == environment.id)
+            .values(environment_id=None, ownership="codable", ownership_reason=CODABLE)
+        )
         for table in (Plan, Secret, History):
             await session.execute(delete(table).where(table.environment_id == environment.id))
         members = of_state(environment.id, SplitMember.resource_id)
@@ -818,6 +884,14 @@ async def keep_snapshot(snapshot_id: str, request: Request, session: Session) ->
         await session.refresh(row)
         if row.status not in ("waiting", "failed", "left") or row.delete_sent:
             raise fail(409, "snapshot_gone", "This snapshot is already being removed.")
+        ctx = ctx_for(request.app.state, row.account_id, row.provider)
+        try:
+            there = await still_there(ctx, row, request.app.state.clock())
+        except CloudError:
+            there = True  # keeping is safe: OmniKrux then never removes it
+        if not there:
+            await session.commit()
+            raise fail(409, "snapshot_gone", "This snapshot is no longer in the cloud.")
         environment = await session.get(Environment, row.environment_id)
         record = await begin(request, "infra_snapshot_keep", "snapshot", row.name or row.source,
                              {"type": row.type, "cloud": row.provider, "snapshot": row.native_id,
@@ -976,6 +1050,9 @@ async def settle_drift(
     items = [i for i in await drift_items(request, session, environment) if i["key"] == key]
     if not items:
         return await keep_imported(request, session, environment, key, body.choice)
+    if body.choice == "keep" and items[0].get("missing"):
+        raise fail(409, "missing", "It is gone from the cloud, so there is no live value to "
+                   "keep. Put it back, or delete its block and apply.")  # fmt: skip
     if body.choice == "revert":
         try:
             plan = await make_plan(request, session, environment)
@@ -992,6 +1069,18 @@ async def settle_drift(
                 for item in items:
                     put(definition, item["field"], item["live"])
         setattr(environment, listed, values)
+    row = await history.record(
+        request.app.state, session, environment_id=environment.id, kind="drift",
+        actor=actor_of(request), started=request.app.state.clock(), result="done", changes=[],
+        output=[], message=f"Kept the live value of {key}.",
+    )  # fmt: skip
+    if (environment.drift or {}).get("status") == "drifted" and not await drift_items(
+        request, session, environment
+    ):
+        from omnikrux.infra.drift import advance  # drift imports this module
+
+        environment.drift, _ = advance(environment.drift, row, iso(request.app.state.clock()))
+        environment.drift["actor"] = actor_of(request)
     await session.commit()
     await finish(request, record, True)
     return {"environment": await environment_out(request, session, environment), "plan": None}

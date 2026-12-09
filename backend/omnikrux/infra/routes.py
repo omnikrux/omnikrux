@@ -387,10 +387,11 @@ async def resource(resource_id: str, request: Request, session: Session) -> dict
     uses, used_by = await _linked(session, row, props)
     seen = {r.id for _, r in family}
     for relation, ids in (("uses", uses), ("used_by", used_by)):
-        linked = await session.scalars(
+        linked = (await session.scalars(
             near.where(Resource.id.in_(ids - seen)).order_by(Resource.name).limit(200)
-        )
+        )).all()  # fmt: skip
         family += [(relation, r) for r in linked]
+        seen |= {r.id for r in linked}  # one direction only: a volume both ways is "uses"
     related = [{"id": r.id, "name": r.name, "type": r.type, "relation": relation}
                for relation, r in family]  # fmt: skip
     return {
