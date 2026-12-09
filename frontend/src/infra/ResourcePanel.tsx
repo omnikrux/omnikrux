@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
-import { ago, daysLeft, providerOf, useDetail, useResource, type Detail, type Resource } from "./api";
+import { CopyButton } from "../features/inspector/CopyButton";
+import { ago, daysLeft, providerOf, RELATION, useDetail, useResource, type Detail, type Resource } from "./api";
 import { AccessTab, ChangesTab, HealthTab, TabRow, type TabId } from "./DebugTabs";
 import { Coded } from "./discovery/parts";
 import styles from "./Infra.module.css";
+import disc from "./discovery/Discovery.module.css";
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "unknown");
 
@@ -71,11 +73,25 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
               <div><dt>Service</dt><dd>{r.service ? <>{r.service} <small className={styles.hint}>suggested from tags</small></> : "Not in a service"}</dd></div>
               <div><dt>Environment</dt><dd>{r.environment ? <>{r.environment} <small className={styles.hint}>suggested from tags</small></> : "None"}</dd></div>
               {r.ips.length > 0 && <div><dt>IP addresses</dt><dd className="mono">{r.ips.join(", ")}</dd></div>}
-              <div><dt>Native id</dt><dd className={`mono ${styles.wrap}`}>{r.native_id}</dd></div>
+              <div><dt>Native id</dt><dd className={`mono ${styles.wrap}`}>{r.native_id} <CopyButton text={r.native_id} className={disc.copy} /></dd></div>
               <div><dt>Created</dt><dd>{r.created_at ? when(r.created_at) : "Not given by the cloud"}</dd></div>
               <div><dt>First seen</dt><dd>{when(r.first_seen)}</dd></div>
               <div><dt>Last seen</dt><dd>{when(r.last_seen)}</dd></div>
             </dl>
+            {!!r.related?.length && (
+              <section className={styles.sect}>
+                <h3>Related</h3>
+                <ul className={styles.plain}>
+                  {r.related.map(x => (
+                    <li key={`${x.relation}:${x.id}`} className={disc.rel}>
+                      <span>{RELATION[x.relation]}</span>
+                      <button type="button" className={`${styles.link} ${disc.inlineLink}`} onClick={() => onOpen(x.id)}>{x.name}</button>
+                      <small className={styles.hint}>{x.type}</small>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <section className={styles.sect}>
               <h3>Tags</h3>
               {Object.keys(r.tags).length === 0 ? <p className={styles.hint}>No tags.</p>

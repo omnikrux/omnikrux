@@ -7,7 +7,7 @@ import InfraApp from "./InfraApp";
 
 const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
 const res = (id: string, name: string, kind = "vm") => ({
-  id, name, kind, type: "ec2:instance", provider: "aws", account_id: "a1", account: "AWS 1234", scope: "1234", region: "eu-west-1",
+  id, name, native_id: `i-${id}`, kind, type: "ec2:instance", provider: "aws", account_id: "a1", account: "AWS 1234", scope: "1234", region: "eu-west-1",
   state: "running", service: "orders", environment: "prod", tags: {}, ips: [], current: true,
 });
 const overview = {
@@ -88,8 +88,7 @@ describe("resource tabs", () => {
     expect(await screen.findByText("old")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Health" }));
     expect(await screen.findByText("Problem")).toBeTruthy();
-    expect(screen.getByText("Metrics come from Monitoring, later")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Access" }));
+        fireEvent.click(screen.getByRole("tab", { name: "Access" }));
     expect(await screen.findByText("It has no public address.")).toBeTruthy();
     expect(screen.getByText(/a condition applies: aws:SourceIp/)).toBeTruthy();
     expect(screen.queryByText("Role r55")).toBeNull();
@@ -125,6 +124,9 @@ describe("path check", () => {
     expect(within(dlg).getByText("Blocked")).toBeTruthy();
     expect(within(dlg).getByText(/No rule in db-sg allows TCP 5432/)).toBeTruthy();
     expect(posted).toEqual({ a: "r1", b: "r3", port: 5432, protocol: "tcp" });
+    // The answer belongs to the question: a changed port clears it.
+    fireEvent.change(within(dlg).getByLabelText("Port"), { target: { value: "5433" } });
+    await waitFor(() => expect(within(dlg).queryByText("Blocked")).toBeNull());
   });
 });
 

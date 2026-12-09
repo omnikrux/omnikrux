@@ -18,6 +18,7 @@ const LOOK_LABEL: Record<string, string> = {
   certs_expiring: "Certificates ending soon", accounts_failing: "Accounts that did not sync", search_off: "Accounts with their search turned off",
 };
 const resourceHash = (hash: string) => { const m = /^#\/infra\/resource\/([^/?]+)$/.exec(hash); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } };
+const lookOf = (hash: string) => /^#\/infra\/look\/(\w+)$/.exec(hash)?.[1] ?? null;
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 function EmptyState() {
@@ -25,8 +26,8 @@ function EmptyState() {
     <section className={`${styles.island} ${styles.empty}`} aria-label="Cloud">
       <h1>Cloud</h1>
       <p>See, search and debug everything you run in AWS, Azure, Google Cloud and Oracle in one place.</p>
-      <p className={styles.hint}>OmniKrux reads your clouds with the logins you add in Settings. Nothing in a cloud changes until you apply a plan.</p>
-      <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/kubernetes">Add a cloud login in Settings</a>
+      <p className={styles.hint}>OmniKrux reads your clouds with the accounts you add in Settings. Nothing in a cloud changes until you apply a plan.</p>
+      <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/kubernetes">Add a cloud account in Settings</a>
     </section>
   );
 }
@@ -37,7 +38,7 @@ export default function InfraApp() {
   const client = useQueryClient();
   const overview = useOverview();
   const [text, setText] = useState("");
-  const [look, setLook] = useState<string | null>(null);
+  const [look, setLook] = useState<string | null>(() => lookOf(location.hash));
   const [debounced, setDebounced] = useState("");
   const [cur, setCur] = useState(0);
   const [openId, setOpenId] = useState<string | null>(() => resourceHash(location.hash));
@@ -67,7 +68,14 @@ export default function InfraApp() {
       location.hash = "#/infra";
       setTimeout(() => input.current?.focus(), 0);
     };
-    const onHash = () => { setHash(location.hash); setOpenId(resourceHash(location.hash)); };
+    const onHash = () => {
+      setHash(location.hash);
+      setOpenId(resourceHash(location.hash));
+      setPath(null);
+      setCanvas(null);
+      const l = lookOf(location.hash);
+      if (l) { setLook(l); setText(""); setDebounced(""); } else if (location.hash === "#/infra") setLook(null);
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("hashchange", onHash);
     return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("hashchange", onHash); };
@@ -86,15 +94,22 @@ export default function InfraApp() {
     location.hash = "#/infra/scan";
   }, [firstScan]);
 
-  const open = (id: string) => { opener.current = document.activeElement as HTMLElement | null; setOpenId(id); if (!viewOf(location.hash)) history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`); };
+  const open = (id: string) => {
+    // A click on a result leaves the focus on the page itself, which is no place to come back to.
+    const el = document.activeElement as HTMLElement | null;
+    // Only the first open: a link inside the panel is gone with the panel.
+    if (!openId) opener.current = el?.matches('button, a, input, [role="button"]') ? el : input.current;
+    setOpenId(id); if (!viewOf(location.hash)) history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`);
+  };
   const close = () => {
     setOpenId(null);
-    if (!viewOf(location.hash)) history.replaceState(null, "", "#/infra");
+    if (!viewOf(location.hash)) history.replaceState(null, "", look ? `#/infra/look/${look}` : "#/infra");
     const back = opener.current;
     setTimeout(() => (back?.isConnected ? back : input.current)?.focus(), 0);
   };
-  const run = (q: string) => { setLook(null); setText(q); setDebounced(q); input.current?.focus(); };
-  const clear = () => { setText(""); setDebounced(""); setLook(null); };
+  const dropLook = () => { if (lookOf(location.hash)) history.replaceState(null, "", "#/infra"); setLook(null); };
+  const run = (q: string) => { dropLook(); setText(q); setDebounced(q); input.current?.focus(); };
+  const clear = () => { setText(""); setDebounced(""); dropLook(); };
   const toggleCloud = (id: string) => {
     const token = `cloud:${id}`;
     const parts = text.split(/\s+/).filter(Boolean);
@@ -117,7 +132,7 @@ export default function InfraApp() {
 
   const building = buildHash(hash);
   const view = viewOf(hash);
-  const here = building ? "build" : view ? (view.name === "scan" ? "inventory" : view.name) : "";
+  const here = building ? "build" : view ? view.name : "";
   const views = (
     <nav className={styles.views} aria-label="Cloud views">
       {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"]].map(([id, label]) =>
@@ -125,7 +140,8 @@ export default function InfraApp() {
     </nav>
   );
   const checkPath = (r: Resource) => setPath(p => ({ n: (p?.n ?? 0) + 1, ...endsFor(r) }));
-  const showCanvas = (r: Resource) => setCanvas({ target: { resource: r.id }, title: r.name });
+  // The path drawer would lie over the canvas; its last answer is still drawn on it.
+  const showCanvas = (r: Resource) => { setPath(null); setCanvas({ target: { resource: r.id }, title: r.name }); };
   const dialogs = (
     <>
       {canvas && <Canvas key={JSON.stringify(canvas.target)} target={canvas.target} title={canvas.title} now={now} path={lastPath} onOpen={open} onClose={() => setCanvas(null)} />}
@@ -154,7 +170,8 @@ export default function InfraApp() {
   // The oldest successful sync is how fresh the whole picture is.
   const stamps = o?.accounts.map(a => a.updated_at) ?? [];
   const oldest = stamps.length && stamps.every(Boolean) ? stamps.reduce((a, b) => (a! < b! ? a : b)) : null;
-  const headline = !o ? "" : syncing ? "Syncing" : oldest ? `Synced ${ago(oldest, now)}` : "Not synced yet";
+  const unscanned = o?.accounts.some(a => a.state === "never") ?? false;
+  const headline = !o ? "" : syncing ? "Syncing" : oldest ? `Synced ${ago(oldest, now)}` : unscanned ? "First scan starting" : "Not synced yet";
   const chosenClouds = text.split(/\s+/);
   let index = -1;
 
@@ -172,12 +189,12 @@ export default function InfraApp() {
           <input ref={input} type="text" role="combobox" aria-expanded={searching && rows.length > 0} aria-controls="infra-results" aria-autocomplete="list"
             aria-activedescendant={searching && rows[cur] ? `infra-r-${rows[cur].id}` : undefined} autoComplete="off" spellCheck={false}
             placeholder={o ? `Search ${o.totals.resources.toLocaleString()} resources by name, IP, tag, type or account` : "Search"}
-            value={text} onChange={e => { setText(e.target.value); setLook(null); }} onKeyDown={onKey} />
+            value={text} onChange={e => { setText(e.target.value); dropLook(); }} onKeyDown={onKey} />
           <kbd aria-hidden="true">/</kbd>
         </label>
         <div className={styles.chips}>
           <span>Cloud</span>
-          {PROVIDERS.map(p => <button key={p.id} type="button" className="okx-chip" aria-pressed={chosenClouds.includes(`cloud:${p.id}`)} onClick={() => toggleCloud(p.id)}>{p.label}</button>)}
+          {PROVIDERS.filter(p => o?.accounts.some(a => a.provider === p.id) || chosenClouds.includes(`cloud:${p.id}`)).map(p => <button key={p.id} type="button" className="okx-chip" aria-pressed={chosenClouds.includes(`cloud:${p.id}`)} onClick={() => toggleCloud(p.id)}>{p.label}</button>)}
           <span className={styles.sep} />
           <span>Try</span>
           {SUGGEST.map(s => <button key={s} type="button" className={styles.sug} onClick={() => run(s)}>{s}</button>)}
@@ -202,7 +219,7 @@ export default function InfraApp() {
           <div id="infra-results" role="listbox" aria-label="Search results" className={styles.list}>
             {search.data?.groups.map(g => (
               <div key={g.service ?? "none"} role="group" aria-label={g.service ?? "Not in a service"}>
-                <div className={styles.sec}>{g.service ?? "Not in a service"} <small>suggested</small></div>
+                <div className={styles.sec}>{g.service ?? "Not in a service"} {g.service && <small>suggested</small>}</div>
                 {g.resources.map((r: Resource) => {
                   index += 1;
                   const mine = index;
@@ -210,7 +227,7 @@ export default function InfraApp() {
                     <div key={r.id} id={`infra-r-${r.id}`} role="option" aria-selected={mine === cur} className={styles.res} data-on={mine === cur || undefined}
                       onClick={() => { setCur(mine); open(r.id); }}>
                       <Mark provider={r.provider} />
-                      <span><b>{r.name}</b><small>{r.type}{r.region ? `, ${r.region}` : ""}, {r.account}{r.ips.length ? `, ${r.ips[0]}` : ""}</small></span>
+                      <span><b>{r.name}</b><small>{r.type}{r.region ? `, ${r.region}` : ""}, {r.account}{r.ips.length ? `, ${r.ips[0]}` : ""}{r.reason ? `. ${r.reason}` : ""}</small></span>
                       <span className={styles.r}>
                         {r.expires && <span className={styles.badge} data-tone={daysLeft(r.expires, now).tone}>{daysLeft(r.expires, now).text}</span>}
                         {r.environment && <span>{r.environment}</span>}
@@ -227,9 +244,9 @@ export default function InfraApp() {
       ) : o && (
         <>
         {o.code && <CodeBar code={o.code} now={now} />}
-        <Attention o={o} now={now} onOpen={open} onLook={code => { setText(""); setDebounced(""); setLook(code); input.current?.focus(); }} />
+        <Attention o={o} now={now} onOpen={open} onLook={code => { setText(""); setDebounced(""); setLook(code); location.hash = `#/infra/look/${code}`; input.current?.focus(); }} />
         <div className={styles.grid}>
-          <Grid o={o} syncing={syncing} onSearch={run} onCanvas={(service, env) => setCanvas({ target: { service, env }, title: `${service}, ${env === "none" ? "no env tag" : env}` })} />
+          <Grid o={o} syncing={syncing || unscanned} onSearch={run} onCanvas={(service, env) => setCanvas({ target: { service, env }, title: `${service}, ${env === "none" ? "no env tag" : env}` })} />
           <Clouds o={o} now={now} refreshing={refreshing} onRefresh={doRefresh} />
           <Changes o={o} now={now} onOpen={open} />
         </div>

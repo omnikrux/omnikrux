@@ -23,7 +23,7 @@ export interface Column { key: string; label: string }
 export interface TypeRows { type: string; label: string; category: string; read_at: string | null; columns: Column[]; rows: Row[]; total: number; next: string | null }
 
 export type ScannedResource = ResourceOut["resource"] & {
-  ownership?: Ownership; looks?: Look[]; cells?: Record<string, CellValue>; related?: { id: string; name: string; type: string; relation: "parent" | "child" }[];
+  ownership?: Ownership; looks?: Look[]; cells?: Record<string, CellValue>;
 };
 export interface Inspected {
   resource: ScannedResource; properties?: unknown; properties_read_at?: string | null;
@@ -32,7 +32,7 @@ export interface Inspected {
 export type StepStatus = "waiting" | "reading" | "done" | "denied" | "not_enabled" | "failed";
 export interface Scan { running: boolean; started_at: string | null; finished_at: string | null; steps: { service: string; region: string | null; status: StepStatus; count: number | null }[] }
 export interface CoverageAccount {
-  id: string; name: string; read_at: string | null; next_scan_at: string | null; regions: { region: string; enabled: boolean }[];
+  id: string; name: string; read_at: string | null; tried_at?: string | null; next_scan_at: string | null; regions: { region: string; enabled: boolean }[];
   services: { service: string; region: string | null; status: "read" | "denied" | "not_enabled" | "failed"; count: number | null; action: string | null; message: string | null }[];
 }
 export interface Coverage { accounts: CoverageAccount[] }

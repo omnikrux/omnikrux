@@ -15,6 +15,7 @@ export interface Environment {
   status: EnvStatus; last_apply_at: string | null; plan_id: string | null; secrets: { id: string; key: string; name: string }[];
   problems?: Saved["problems"]; // sent when one environment is read
   snapshots: Snapshot[];
+  gone?: number; // resources of it that are no longer in the cloud
 }
 export type SnapshotStatus = "waiting" | "removing" | "removed" | "kept" | "failed" | "left";
 export interface Snapshot {

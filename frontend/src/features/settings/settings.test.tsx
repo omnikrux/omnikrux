@@ -795,7 +795,8 @@ it("remove account confirms with its added cluster count", async () => {
   await user.click(await screen.findByRole("button", { name: /^Remove(?: Engineering)?$/ }));
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText(/Remove the AWS account Engineering\?/i)).toBeTruthy();
-  expect(dialog.getByText(/Its 2 clusters leave OmniKrux too\. Nothing changes in AWS\./)).toBeTruthy();
+  expect(dialog.getByText(/Its 2 clusters leave OmniKrux too\./)).toBeTruthy();
+  expect(dialog.getByText(/forgets this account's resources.*Nothing changes in AWS\./)).toBeTruthy();
 });
 
 it("removing an account replaces a pending initial cluster read and moves focus to Cloud accounts", async () => {
@@ -821,7 +822,7 @@ it("removing an account replaces a pending initial cluster read and moves focus 
 
   await user.click(trigger);
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }));
-  expect(await screen.findByText("No cloud accounts yet. Connect one to find its clusters.")).toBeTruthy();
+  expect(await screen.findByText(/No cloud accounts yet\. Connect one: the Kubernetes app/)).toBeTruthy();
   expect(remove).toHaveBeenCalledTimes(1);
   expect(clusters).toHaveBeenCalledTimes(2);
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Cloud accounts" }));
@@ -1006,4 +1007,20 @@ it.each([
   serve({ auditSize: { records: 1234, bytes: 3 * 1024 ** 2, keep_days } });
   render(<SettingsView kinds={KINDS.kinds} />);
   await waitFor(() => expect(within(document.getElementById("audit-log")!).getByText(copy)).toBeTruthy());
+});
+
+it("names a bad region before sending, and keeps the typed secret", async () => {
+  const post = vi.fn(() => new Response(null, { status: 500 }));
+  serve({ accounts: [account], write: post });
+  show();
+  const user = userEvent.setup();
+  expect(await screen.findByText(`Regions: ${account.regions.join(", ")}`)).toBeTruthy();
+  const form = await openConnect(user);
+  const secret = await enterAwsCredentials(user, form);
+  fireEvent.change(secret, { target: { value: "fixture-secret" } });
+  fireEvent.change(form.getByRole("textbox", { name: /Regions/i }), { target: { value: "US East" } });
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(await form.findByText(/US East is not an AWS region name/)).toBeTruthy();
+  expect(secret.value).toBe("fixture-secret");
+  expect(post).not.toHaveBeenCalled();
 });

@@ -1,5 +1,5 @@
 import { ago, type CodeCounts } from "../api";
-import { CODE_LABEL, num } from "./parts";
+import { CODE_LABEL, num, plural } from "./parts";
 import base from "../Infra.module.css";
 import styles from "./Split.module.css";
 
@@ -12,12 +12,16 @@ const STATUSES = [
 /** The home's account of how much of what was found is in code, and why the rest is not. */
 export default function CodeBar({ code, now }: { code: CodeCounts; now: Date }) {
   if (!code.total) return null;
+  const { states_to_write: write = 0, states_to_review: review = 0 } = code;
+  const [href, label, hint] = write ? ["#/infra/code", "Write the code", `${plural(write, "state")} accepted, ${num(review)} to review`]
+    : review ? ["#/infra/split", "Review the split", `${plural(review, "state")} to review`]
+    : ["#/infra/split", "Split into states", code.not_yet > 0 ? `${num(code.not_yet)} can be coded` : ""];
   return (
     <section className={`${base.island} ${styles.codeBar}`} aria-label="In code">
       <div className={styles.codeHead}>
         <h2>In code <b>{num(code.in_code + code.exceptions)}</b> of {num(code.total)} AWS resources</h2>
         <span className={base.hint}>{code.planned_at ? <>Last plan <time dateTime={code.planned_at} title={new Date(code.planned_at).toLocaleString()}>{ago(code.planned_at, now)}</time></> : "No plan has run yet"}</span>
-        <a className={`${base.btn} ${base.push}`} href="#/infra/split">Split into states{code.not_yet > 0 && <span className={base.hint}>{num(code.not_yet)} can be coded</span>}</a>
+        <a className={`${base.btn} ${base.push}`} href={href}>{label}{hint && <span className={base.hint}>{hint}</span>}</a>
       </div>
       <div className={styles.track} aria-hidden="true">
         {STATUSES.map(([k]) => code[k] > 0 && <i key={k} data-s={k} style={{ flexGrow: code[k] }} />)}

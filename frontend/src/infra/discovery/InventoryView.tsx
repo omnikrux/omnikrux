@@ -98,7 +98,7 @@ function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, on
     <div className={styles.main}>
       <div className={styles.head}>
         <h2>{first?.label ?? type}</h2>
-        {first && <span className={base.hint}>{first.category}, {num(first.total)} {q ? "match" : "found"}</span>}
+        {first && <span className={base.hint}>{first.category}, {num(first.total)} {q ? (first.total === 1 ? "match" : "matches") : "found"}</span>}
         {first && <ReadAt at={first.read_at} now={now} />}
       </div>
       {data.isError && <Failed error={data.error} kept={!!first} retry={() => void data.refetch()} />}
@@ -112,7 +112,8 @@ function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, on
               {rows.map(r => (
                 <tr key={r.id} data-on={r.id === openId || undefined} data-tone={r.looks.some(l => l.tone === "bad") ? "bad" : r.looks.length ? "warn" : undefined} onClick={() => onOpen(r.id)}>
                   <th scope="row">
-                    <button type="button" data-row aria-current={r.id === openId || undefined}>{r.name}</button>
+                    <button type="button" data-row data-res={r.id} aria-current={r.id === openId || undefined}>{r.name}</button>
+                    {r.native_id.split("/").pop() !== r.name && <small className="mono">{r.native_id.split("/").pop()}</small>}
                     {r.looks.map(l => <small key={l.code} data-tone={l.tone}>{l.text}</small>)}
                   </th>
                   {columns.map(c => {

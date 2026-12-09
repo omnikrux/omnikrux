@@ -16,7 +16,7 @@ const ready = (over: object = {}) => ({
   status: "ready", scan_read_at: "2026-12-08T08:00:00Z", made_at: "2026-12-08T08:05:00Z", no_clear_home: 1, left_out: 0,
   states: [state("s1", "shop"), state("s2", "billing", { sure: "less_sure", reasons: ["name prefix", "same network"] }), state("f1", "network", { kind: "foundation" })], ...over,
 });
-const member = (n: number, over: object = {}) => ({ resource_id: `r${n}`, name: `queue-${n}`, type: "aws_sqs_queue", category: "integration", why: "tag app=shop", sure: "sure", ...over });
+const member = (n: number, over: object = {}) => ({ resource_id: `r${n}`, name: `queue-${n}`, native_id: `arn:aws:sqs:eu-west-1:1:q/queue-id-${n}`, region: "eu-west-1", type: "aws_sqs_queue", category: "integration", why: "tag app=shop", sure: "sure", ...over });
 
 interface Sent { method: string; path: string; body: unknown }
 const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
@@ -86,6 +86,7 @@ it("lists the states with why chips and Less sure, and accepts all", async () =>
   expect(billing.textContent).toContain("Less sure");
   expect(screen.getByRole("button", { name: "No clear home" }).closest("tr")!.textContent).toContain("1");
   await press("Accept all");
+  await press("Press again to accept 3 states");
   await waitFor(() => expect(sent).toEqual([{ method: "POST", path: "split/accept", body: { all: true } }]));
 });
 
@@ -95,7 +96,7 @@ it("merges and accepts the selected states", async () => {
   fireEvent.click(await screen.findByRole("checkbox", { name: "Select shop" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Select billing" }));
   await press("Merge 2 states");
-  fireEvent.change(screen.getByRole("textbox", { name: "Name of the merged state" }), { target: { value: " store " } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Name of the merged state" }), { target: { value: "store" } });
   await press("Merge 2 states");
   await waitFor(() => expect(sent[0]).toEqual({ method: "POST", path: "split/merge", body: { state_ids: ["s2", "s1"], name: "store" } }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Select shop" }));
@@ -114,6 +115,7 @@ it("renames, splits by type and moves only when Move is pressed", async () => {
   await waitFor(() => expect(sent[0]).toEqual({ method: "PATCH", path: "split/states/s1", body: { name: "store" } }));
   await waitFor(() => expect((screen.getByRole("button", { name: "Split by type" }) as HTMLButtonElement).disabled).toBe(false));
   await press("Split by type");
+  await press("Press again to split by type");
   await waitFor(() => expect(sent[1]).toEqual({ method: "POST", path: "split/states/s1/split", body: { by: "type" } }));
 
   const select = await screen.findByRole("combobox", { name: "Move queue-1 to" });
@@ -158,6 +160,7 @@ it("shows the refusal of an action", async () => {
   api(ready(), { fail: "That name is taken." });
   show();
   await press("Accept all");
+  await press("Press again to accept 3 states");
   expect((await screen.findByRole("alert")).textContent).toContain("That name is taken.");
 });
 
@@ -211,8 +214,36 @@ it("shows a refusal inside the open state, keeps the focus there and drops it on
   await press("shop");
   const panel = await screen.findByRole("complementary", { name: "State shop" });
   fireEvent.click(within(panel).getByRole("button", { name: "Split by type" }));
+  fireEvent.click(within(panel).getByRole("button", { name: "Press again to split by type" }));
   expect((await within(panel).findByRole("alert")).textContent).toContain("already used");
   await waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
   fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it("takes only a plain state name and clears the search before closing on Escape", async () => {
+  api(ready({ states: [state("s1", "Shop DR!")] }));
+  show();
+  await press("Shop DR!");
+  const panel = await screen.findByRole("complementary", { name: "State Shop DR!" });
+  expect(await within(panel).findByText(/queue-id-1, eu-west-1/)).toBeTruthy();
+  const search = within(panel).getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "queue" } });
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect((search as HTMLInputElement).value).toBe("");
+  fireEvent.click(within(panel).getByRole("button", { name: "Rename" }));
+  const name = within(panel).getByRole("textbox", { name: "New name" }) as HTMLInputElement;
+  expect(name.value).toBe("shop-dr");
+  fireEvent.change(name, { target: { value: "../etc" } });
+  expect((within(panel).getByRole("button", { name: "Save name" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("says where a resource went, and what an accepted state has lost", async () => {
+  api(ready({ states: [state("s1", "shop"), state("s2", "old", { accepted: true, count: 0, gone: 1, environment_id: "env1" })] }));
+  show();
+  expect(await screen.findByText("1 resource no longer exists")).toBeTruthy();
+  await press("shop");
+  fireEvent.change(await screen.findByRole("combobox", { name: "Move queue-1 to" }), { target: { value: "left_out" } });
+  await press("Move");
+  expect(await screen.findByText("Moved 1 resource to Leave out.")).toBeTruthy();
 });
