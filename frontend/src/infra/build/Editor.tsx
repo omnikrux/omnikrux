@@ -49,7 +49,15 @@ const isMap = (v: unknown): v is Values => !!v && typeof v === "object" && !Arra
 function driftRows(d: Drift): [string, unknown, unknown][] {
   const name = d.field.replace(/^(core|extras)\./, "");
   const a = d.definition, b = d.live;
-  if (!(isMap(a) && (isMap(b) || b === null)) && !(isMap(b) && a === null)) return [[name, a, b]];
+  // A list such as firewall rules: only the entries one side has and the other has not, in words.
+  if (Array.isArray(a) && Array.isArray(b) && [...a, ...b].every(isMap)) {
+    const only = (from: Values[], other: Values[]) => {
+      const seen = other.map(v => JSON.stringify(v));
+      return from.filter(v => !seen.includes(JSON.stringify(v))).map(v => Object.values(v).join(" ")).join(", ");
+    };
+    return [[name, only(a, b), only(b, a)]];
+  }
+  if(!(isMap(a) && (isMap(b) || b === null)) && !(isMap(b) && a === null)) return [[name, a, b]];
   const was: Values = a ?? {}, is: Values = (b ?? {}) as Values;
   return Object.keys({ ...was, ...is }).filter(k => JSON.stringify(was[k]) !== JSON.stringify(is[k])).map(k => [`${name} ${k}`, was[k] ?? null, is[k] ?? null]);
 }

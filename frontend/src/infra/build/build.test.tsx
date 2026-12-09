@@ -543,6 +543,15 @@ describe("the review fixes of the build screens", () => {
     expect(within(group).getAllByRole("row")).toHaveLength(2);
     expect(within(group).getAllByRole("cell").map(c => c.textContent)).toEqual(["tags Name", "auth", "auth-renamed"]);
   });
+  it("shows only the firewall rule that differs, in words", async () => {
+    env = environment({ status: "drift" });
+    const ssh = { direction: "in", protocol: "tcp", ports: "22", peer: "0.0.0.0/0", action: "allow" };
+    routes["GET /api/infra/environments/e1/drift"] = () => [200, { checked_at: iso(), items: [{ key: "orders-fw", field: "rules", definition: [ssh], live: [ssh, { ...ssh, ports: "443" }] }] }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));
+    const group = screen.getByRole("group", { name: "Drift of orders-fw" });
+    expect(within(group).getAllByRole("cell").map(c => c.textContent)).toEqual(["rules", "nothing", "in tcp 443 0.0.0.0/0 allow"]);
+  });
   it("marks a block that is missing in the cloud and offers only to put it back", async () => {
     env = environment({ status: "drift" });
     routes["GET /api/infra/environments/e1/drift"] = () => [200, { checked_at: iso(), items: [{ key: "orders-net", field: "core.cidr", definition: "10.0.0.0/16", live: null, missing: true }] }];
