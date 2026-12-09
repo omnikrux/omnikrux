@@ -106,7 +106,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
             )}
           </div>
         )}
-        {state && renaming && <NameForm start={state.name} label="New name" submit="Save name" busy={busy} onType={onReset} onCancel={() => { setRenaming(false); onReset(); }} onName={name => act(() => rename(id, name), () => setRenaming(false))} />}
+        {state && renaming && <NameForm start={state.name} label="New name" submit="Save name" busy={busy} onType={onReset} onCancel={() => { setRenaming(false); onReset(); root.current?.focus(); }} onName={name => act(() => rename(id, name), () => setRenaming(false))} />}
         {state?.accepted && <p className={base.hint}>Accepted. To undo, open it in Build and press Remove environment. That works until something has been applied.</p>}
         {!!state?.accepted && !!state.gone && <p className={base.hint}>{goneText(state.gone, " of this accepted state")}. To put new ones into a state with this name, remove {env ? `${env.service}/${env.name}` : "its environment"} in Build (nothing changes in the cloud), then Propose again.</p>}
         {refusal}
@@ -307,6 +307,9 @@ export default function SplitView(view: ViewProps) {
   const scanned = view.accounts.some(a => a.provider === "aws" && a.updated_at) || !!split?.scan_read_at;
   const again = (label: string) => <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={start.isPending} onClick={() => start.mutate()}>{label}</button>;
   const ready = split?.status === "ready" || split?.status === "out_of_date";
+  // The pressed button goes away while the split runs; the progress takes the focus.
+  const progress = useRef<HTMLElement>(null);
+  useEffect(() => { if (split?.status === "running" && document.activeElement === document.body) progress.current?.focus(); }, [split?.status]);
   const percent = split?.progress?.total ? Math.round((split.progress.done / split.progress.total) * 100) : null;
 
   return (
@@ -341,7 +344,7 @@ export default function SplitView(view: ViewProps) {
         </section>
       )}
       {split?.status === "running" && (
-        <section className={`${base.island} ${styles.running}`} role="status">
+        <section ref={progress} tabIndex={-1} className={`${base.island} ${styles.running}`} role="status">
           <p><span className={base.spin} aria-hidden="true" /> {split.progress?.step ?? "Working out the split"}{split.progress && split.progress.total > 1 ? `, ${num(split.progress.done)} of ${num(split.progress.total)} done` : ""}</p>
           {percent !== null && <div className={shared.prog} role="progressbar" aria-label="Split progress" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><b style={{ width: `${percent}%` }} /></div>}
           <p className={base.hint}>You can leave this page, it goes on.</p>

@@ -124,6 +124,9 @@ describe("path check", () => {
     expect(within(dlg).getByText("Blocked")).toBeTruthy();
     expect(within(dlg).getByText(/No rule in db-sg allows TCP 5432/)).toBeTruthy();
     expect(posted).toEqual({ a: "r1", b: "r3", port: 5432, protocol: "tcp" });
+    // The answer belongs to the question: a changed port clears it.
+    fireEvent.change(within(dlg).getByLabelText("Port"), { target: { value: "5433" } });
+    expect(within(dlg).queryByText("Blocked")).toBeNull();
   });
 });
 

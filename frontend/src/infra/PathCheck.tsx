@@ -67,6 +67,9 @@ export default function PathCheck({ start, now, onClose, onOpen, onResult }: {
   const okPort = Number.isInteger(n) && n >= 1 && n <= 65535;
   const id = (e: End) => (e === "internet" ? "internet" : e!.id);
   const d = run.data;
+  // An answer belongs to the question it was asked for.
+  const { reset } = run;
+  useEffect(() => reset(), [a, b, port, protocol, reset]);
   return (
     <aside ref={root} className={`${styles.panel} ${styles.pathPanel}`} role="dialog" aria-label="Check a path" tabIndex={-1} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <div className={styles.panelHead}><h2>Can A reach B?</h2><button type="button" className={`${styles.btn} ${styles.btnGhost}`} onClick={onClose}>Close</button></div>

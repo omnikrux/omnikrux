@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNow } from "../../hooks/useNow";
 import { failure } from "../../api/http";
 import { ago, type Account } from "../api";
 import { useScan, type Scan, type StepStatus } from "./api";
@@ -10,7 +11,8 @@ export const STEP: Record<StepStatus, string> = { waiting: "Waiting", reading: "
 const FINISHED: StepStatus[] = ["done", "denied", "not_enabled", "failed"];
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
-function Live({ scan, now }: { scan: Scan; now: Date }) {
+function Live({ scan }: { scan: Scan }) {
+  const now = useNow(1000);
   const { steps } = scan;
   const finished = steps.filter(s => FINISHED.includes(s.status)).length;
   const found = steps.reduce((n, s) => n + (s.count ?? 0), 0);
@@ -68,7 +70,7 @@ function AccountScan({ account, now }: { account: Account; now: Date }) {
       {account.state === "failed" && account.error && <p className={base.alert} data-tone="bad" role="alert"><span>{account.error.message}{account.updated_at ? ` The inventory still shows what was read ${ago(account.updated_at, now)}.` : ""}</span></p>}
       {q.isPending && <Skeleton what="the scan" />}
       {q.isError && <Failed error={q.error} kept={!!scan} retry={() => void q.refetch()} />}
-      {scan && scan.steps.length > 0 && <Live scan={scan} now={now} />}
+      {scan && scan.steps.length > 0 && <Live scan={scan} />}
     </section>
   );
 }
@@ -88,7 +90,7 @@ export default function ScanView({ accounts, now }: { accounts: Account[]; now: 
             {accounts.map(a => <option key={a.id} value={a.id}>{a.name}{a.state === "syncing" ? ", scan running" : ""}</option>)}
           </select>
         )}
-        <button type="button" className={base.btn} disabled={account.state === "syncing" || job.isPending} onClick={() => job.mutate(account.id)}>Scan again</button>
+        <button type="button" className={base.btn} aria-disabled={account.state === "syncing" || job.isPending} onClick={() => { if (account.state !== "syncing" && !job.isPending) job.mutate(account.id); }}>Scan again</button>
         <a className={`${base.btn} ${base.push}`} href="#/infra/inventory">Open the inventory</a>
       </div>
       {job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)}</span></p>}
