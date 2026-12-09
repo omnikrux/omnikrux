@@ -54,9 +54,9 @@ export const useInventory = (account: string, region: string) => useQuery({
   refetchInterval: q => (q.state.data?.scanning ? 5_000 : 60_000),
 });
 export const PAGE = 100;
-export const useTypeRows = (type: string, account: string, region: string, q: string, scanning: boolean) => useInfiniteQuery({
-  queryKey: ["infra", "type", type, account, region, q], initialPageParam: "",
-  queryFn: ({ pageParam }) => getJson<TypeRows>(`${BASE}/inventory/${encodeURIComponent(type)}${query({ account, region, q, cursor: pageParam, limit: PAGE })}`),
+export const useTypeRows = (type: string, account: string, region: string, q: string, scanning: boolean, sort?: string, dir?: string) => useInfiniteQuery({
+  queryKey: ["infra", "type", type, account, region, q, sort, dir], initialPageParam: "",
+  queryFn: ({ pageParam }) => getJson<TypeRows>(`${BASE}/inventory/${encodeURIComponent(type)}${query({ account, region, q, cursor: pageParam, limit: PAGE, sort, dir })}`),
   getNextPageParam: p => p.next ?? undefined,
   refetchInterval: scanning ? 5_000 : 60_000,
 });

@@ -45,6 +45,8 @@ Action = Literal[
     "cluster_remove",
     "cloud_account_add",
     "cloud_account_remove",
+    "cloud_account_edit",
+    "cloud_account_keys",
     "source_add",
     "source_change",
     "source_remove",

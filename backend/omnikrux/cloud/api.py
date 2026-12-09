@@ -407,6 +407,120 @@ async def connect_account(body: AccountIn, request: Request) -> CloudAccountOut:
     return _account_out(created)
 
 
+class AccountEditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    regions: list[AwsRegion | OciRegion] | None = None
+
+
+async def _begin_audit(
+    request: Request,
+    action: Literal["cloud_account_edit", "cloud_account_keys"],
+    account: CloudAccount,
+    details: dict | None = None,
+):
+    try:
+        return await request.app.state.audit.begin(
+            AuditEntry(
+                actor_of(request),
+                action,
+                "",
+                None,
+                "cloud-account",
+                account.name,
+                details,
+                provider=KUBE_PROVIDER[account.provider].value,
+            )
+        )
+    except AuditUnavailable as exc:
+        raise HTTPException(status_code=503, detail=no_audit_message(exc)) from None
+
+
+async def _save_edit(
+    request: Request, account: CloudAccount, record, *, keys: bool = False, **changes
+) -> CloudAccountOut:
+    cloud = request.app.state.cloud
+    audit = request.app.state.audit
+    try:
+        saved = await cloud.store.update(account.id, **changes)
+    except KeyError:
+        await audit.finish(record, "failed", messages.UNKNOWN_ACCOUNT)
+        raise HTTPException(status_code=404, detail=messages.UNKNOWN_ACCOUNT) from None
+    except Exception as exc:  # noqa: BLE001 (do not expose database parameters)
+        log.warning("Could not save the cloud account (%s)", type(exc).__name__)
+        await audit.finish(record, "failed", messages.ACCOUNT_SAVE_FAILED)
+        raise HTTPException(status_code=503, detail=messages.ACCOUNT_SAVE_FAILED) from None
+    await audit.finish(record, "succeeded")
+    if keys:  # a rename or a region change leaves live tokens alone
+        cloud.broker.forget_account(account.id)
+    cloud.discovery.schedule(account.id)
+    return _account_out(saved)
+
+
+async def _known_account(request: Request, account_id: str) -> CloudAccount:
+    try:
+        return await request.app.state.cloud.store.get(account_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=messages.UNKNOWN_ACCOUNT) from None
+
+
+@router.patch("/cloud/accounts/{account_id}")
+async def edit_account(account_id: str, body: AccountEditIn, request: Request) -> CloudAccountOut:
+    account = await _known_account(request, account_id)
+    changes: dict = {}
+    if body.name is not None:
+        changes["name"] = body.name.strip()
+        if not changes["name"]:
+            raise HTTPException(status_code=422, detail=messages.ACCOUNT_NAME_EMPTY)
+    if body.regions is not None:
+        if account.provider not in ("aws", "oci"):
+            raise HTTPException(status_code=422, detail=messages.NO_REGIONS)
+        pattern = AWS_REGION if account.provider == "aws" else OCI_REGION
+        if any(not pattern.fullmatch(region) for region in body.regions) or (
+            account.source == "entered" and not body.regions
+        ):
+            raise HTTPException(status_code=422, detail=messages.BAD_REGIONS)
+        changes["regions"] = list(dict.fromkeys(body.regions))
+    if changes.get("name") == account.name:
+        changes.pop("name")
+    if "regions" in changes and changes["regions"] == account.settings.get("regions"):
+        changes.pop("regions")
+    if not changes:
+        return _account_out(account)
+    record = await _begin_audit(request, "cloud_account_edit", account, changes)
+    return await _save_edit(request, account, record, **changes)
+
+
+@router.put("/cloud/accounts/{account_id}/keys")
+async def replace_keys(account_id: str, body: AccountIn, request: Request) -> CloudAccountOut:
+    account = await _known_account(request, account_id)
+    if body.source != "entered" or body.provider != account.provider or account.source != "entered":
+        raise HTTPException(status_code=422, detail=messages.KEYS_NOT_ENTERED)
+    cloud = request.app.state.cloud
+    new = _account_config(body)
+    try:
+        identity = await cloud.adapters[account.provider].verify(new)
+    except CloudError as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from None
+    except Exception as exc:  # noqa: BLE001 (only curated provider diagnostics are public)
+        log.warning("Could not verify the new keys (%s)", type(exc).__name__)
+        raise HTTPException(status_code=422, detail=messages.CHECK_FAILED) from None
+    if identity.scope != account.scope:
+        raise HTTPException(status_code=422, detail=messages.KEYS_OTHER_ACCOUNT)
+    record = await _begin_audit(
+        request, "cloud_account_keys", account, {"principal": identity.principal}
+    )
+    return await _save_edit(
+        request,
+        account,
+        record,
+        keys=True,
+        settings=new.settings,
+        secret=new.secret,
+        principal=identity.principal,
+    )
+
+
 @router.delete("/cloud/accounts/{account_id}", status_code=204)
 async def remove_account(account_id: str, request: Request) -> None:
     state = request.app.state

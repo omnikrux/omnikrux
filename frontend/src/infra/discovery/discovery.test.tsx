@@ -155,4 +155,32 @@ describe("Cloud discovery", () => {
     expect(await screen.findByRole("complementary")).toBeTruthy();
     expect(asked).toContain("/api/infra/resources/t0");
   });
+
+  it("sorts on the server from the header and keeps the choice in the address", async () => {
+    show("#/infra/inventory/ec2%3Ainstance");
+    const name = await screen.findByRole("columnheader", { name: /^Name/ });
+    expect(name.getAttribute("aria-sort")).toBe("ascending");
+    fireEvent.click(within(name).getByRole("button"));
+    expect(location.hash).toBe("#/infra/inventory/ec2%3Ainstance?sort=name&dir=desc");
+    await waitFor(() => expect(asked.some(u => u.includes("sort=name") && u.includes("dir=desc"))).toBe(true));
+    expect((await screen.findByRole("columnheader", { name: /^Name/ })).getAttribute("aria-sort")).toBe("descending");
+  });
+
+  it("drills into a group with a breadcrumb and goes back", async () => {
+    show("#/infra/map?group=orders%20prod");
+    const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getByRole("link", { name: "All" })).toBeTruthy();
+    expect(crumbs.textContent).toContain("orders");
+    expect(within(crumbs).getByRole("link", { name: "All" }).getAttribute("href")).toBe("#/infra/map");
+  });
+
+  it("links a resource to its cloud console in a new tab and to the map", async () => {
+    show("#/infra/inventory/ec2%3Ainstance");
+    fireEvent.click(await screen.findByRole("button", { name: "web-1" }));
+    const panel = await screen.findByRole("complementary", { name: "Resource web-1" });
+    const console = await within(panel).findByRole("link", { name: "Open in the AWS console" });
+    expect(console.getAttribute("target")).toBe("_blank");
+    expect(console.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(within(panel).getByRole("link", { name: "Show on map" }).getAttribute("href")).toBe("#/infra/map?focus=r1");
+  });
 });

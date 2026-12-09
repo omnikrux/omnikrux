@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { failure } from "../../api/http";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import { ago, providerOf, RELATION, type Resource } from "../api";
+import { consoleUrl } from "../console";
+import { mapHash } from "./Discovery";
 import { AccessTab, ChangesTab, TabRow } from "../DebugTabs";
 import { useColumns, useInspected, type Row } from "./api";
 import { useAdopt, useWritable } from "./codify";
@@ -54,6 +56,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
   const related = r?.related ?? [];
   // The parent is known from the ownership even when no related list came.
   const parent = own?.parent_id && !related.some(x => x.id === own.parent_id) ? own.parent_id : null;
+  const cloud = r ? consoleUrl(r) : null;
   const link = (to: string, text: ReactNode) => <button type="button" className={`${base.link} ${styles.inlineLink}`} onClick={() => onOpen(to)}>{text}</button>;
 
   return (
@@ -76,6 +79,8 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
               <Looks looks={looks} />
               {["vm", "database", "lb"].includes(r.kind ?? "") && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCheckPath(r)}>Check a path</button>}
               {r.kind === "network" && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCanvas(r)}>Canvas</button>}
+              <a className={`${base.btn} ${base.btnSm}`} href={mapHash(undefined, r.id)}>Show on map</a>
+              {cloud && <a className={`${base.btn} ${base.btnSm}`} href={cloud.url} target="_blank" rel="noopener noreferrer">{cloud.label}</a>}
             </div>
           </>
         )}

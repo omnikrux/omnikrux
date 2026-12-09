@@ -2,7 +2,7 @@
 coverage per service and region, the live scan progress, and the map. All from the local copy."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import case, func, select
@@ -113,6 +113,14 @@ def _cell(key: str, r: Resource, v: View, now: datetime):
     return r.cells.get(key)
 
 
+def _order(sort: str, direction: str) -> list:
+    """The chosen column, rows with no value last either way; name and id keep every page stable."""
+    column = {"name": Resource.name, "state": Resource.state, "created": Resource.created_at,
+              "ownership": Resource.ownership}[sort]  # fmt: skip
+    chosen = column.desc() if direction == "desc" else column.asc()
+    return [column.is_(None), chosen, Resource.name, Resource.id]
+
+
 @router.get("/inventory/{type_:path}")  # Azure types hold "/"
 async def inventory_type(
     type_: str,
@@ -123,6 +131,8 @@ async def inventory_type(
     q: Annotated[str, Query(max_length=500)] = "",
     cursor: Annotated[str | None, Query(max_length=20)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    sort: Annotated[Literal["name", "state", "created", "ownership"], Query()] = "name",
+    dir: Annotated[Literal["asc", "desc"], Query()] = "asc",
 ) -> dict:
     v = await view(request, session)
     ids = _accounts(v, account)
@@ -134,11 +144,7 @@ async def inventory_type(
     where = _where(ids, region) & (Resource.type == type_) & search.where(q, None, set(), set())
     total = await session.scalar(select(func.count()).where(where)) or 0
     rows = await session.scalars(
-        select(Resource)
-        .where(where)
-        .order_by(Resource.name, Resource.id)
-        .offset(start)
-        .limit(limit)
+        select(Resource).where(where).order_by(*_order(sort, dir)).offset(start).limit(limit)
     )
     columns = catalog.columns(type_)
     now = v.now

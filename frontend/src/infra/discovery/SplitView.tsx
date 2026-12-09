@@ -7,7 +7,7 @@ import { useRun, useStartCode, useWritable } from "./codify";
 import Inspector from "./Inspector";
 import type { ViewProps } from "./InventoryView";
 import { Coded, Failed, num, plural, regionLabel, Skeleton } from "./parts";
-import { accept, BUCKETS, merge, move, propose, rename, splitByType, useMembers, useSplit, type Bucket, type Split, type SplitState } from "./split";
+import { accept, BUCKETS, merge, move, propose, rename, splitByType, undoAccept, useMembers, useSplit, type Bucket, type Split, type SplitState } from "./split";
 import base from "../Infra.module.css";
 import shared from "./Discovery.module.css";
 import styles from "./Split.module.css";
@@ -20,8 +20,12 @@ const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const Sure = ({ sure }: { sure: SplitState["sure"] }) => <span className={styles.sure} data-sure={sure}>{sure === "sure" ? "Sure" : "Less sure"}</span>;
 
 /** A select and a button: choosing with the arrow keys must not move anything by itself. */
-function MoveTo({ states, from, what, busy, onMove }: { states: SplitState[]; from: string; what: string; busy: boolean; onMove(to: string): void }) {
+function MoveTo({ states, from, what, busy, onMove }: { states: SplitState[]; from: string; what: string; busy: boolean; onMove(to: string, newName?: string): void }) {
   const [to, setTo] = useState("");
+  const [fresh, setFresh] = useState("");
+  // A new state is a name, then the move; the server makes it proposed, never accepted.
+  const free = !states.some(s => s.name.toLowerCase() === fresh.toLowerCase());
+  const ok = NAME.test(fresh) && free;
   const account = states.find(s => s.id === from)?.account_id;
   return (
     <span className={styles.moveTo}>
@@ -29,8 +33,16 @@ function MoveTo({ states, from, what, busy, onMove }: { states: SplitState[]; fr
         <option value="">Move to…</option>
         {states.filter(s => s.id !== from && !s.accepted && (!account || s.account_id === account)).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         {(Object.keys(BUCKETS) as Bucket[]).filter(b => b !== from).map(b => <option key={b} value={b}>{BUCKETS[b]}</option>)}
+        <option value="new">New state…</option>
       </select>
-      {to && <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy} onClick={() => { onMove(to); setTo(""); }}>Move</button>}
+      {to === "new" && (
+        <>
+          <input className={shared.find} aria-label={`Name of the new state for ${what}`} aria-invalid={fresh !== "" && !ok} value={fresh} maxLength={90} placeholder="new-state-name"
+            onChange={e => setFresh(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && ok && !busy) { e.preventDefault(); onMove("new", fresh); setTo(""); setFresh(""); } }} />
+          {fresh !== "" && !ok && <small className={base.hint} role="status">{NAME.test(fresh) ? "A state has this name." : "Lowercase letters, digits and single hyphens."}</small>}
+        </>
+      )}
+      {to && <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy || (to === "new" && !ok)} onClick={() => { onMove(to, to === "new" ? fresh : undefined); setTo(""); setFresh(""); }}>{to === "new" ? "Make and move" : "Move"}</button>}
     </span>
   );
 }
@@ -59,7 +71,10 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
   const [q, setQ] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [splitting, setSplitting] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const env = useEnvironments().data?.environments.find(e => e.id === state?.environment_id);
+  // Build's Remove also works for code written from the cloud, but that would forget the code.
+  const undoable = !!env?.removable && !env.from_cloud && !env.last_apply_at;
   const [picked, setPicked] = useState<string[]>([]);
   useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 200); return () => clearTimeout(t); }, [text]);
   useEffect(() => setPicked([]), [q]);
@@ -73,8 +88,8 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
   // What is already in code stays in its environment.
   const movable = fixed ? [] : rows.filter(r => !r.status || r.status === "not_yet").map(r => r.resource_id);
   const chosen = picked.filter(p => movable.includes(p));
-  const nameOf = (to: string) => split.states.find(s => s.id === to)?.name ?? BUCKETS[to as Bucket];
-  const send = (ids: string[], to: string) => act(() => move({ resource_ids: ids }, to), () => { say(`Moved ${plural(ids.length, "resource")} to ${nameOf(to)}.`); setPicked(p => p.filter(x => !ids.includes(x))); });
+  const nameOf = (to: string, fresh?: string) => fresh ?? split.states.find(s => s.id === to)?.name ?? BUCKETS[to as Bucket];
+  const send = (ids: string[], to: string, fresh?: string) => act(() => move({ resource_ids: ids }, to, fresh), () => { say(`Moved ${plural(ids.length, "resource")} to ${nameOf(to, fresh)}.`); setPicked(p => p.filter(x => !ids.includes(x))); });
   const targets = split.states.some(s => !s.accepted);
   const title = state?.name ?? (bucket ? BUCKETS[bucket] : "");
 
@@ -94,6 +109,13 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
           <div className={shared.badges}>
             <Sure sure={state.sure} />
             {state.accepted && state.environment_id && <a className={`${base.btn} ${base.btnSm}`} href={`#/infra/build/${encodeURIComponent(state.environment_id)}`}>Open in Build</a>}
+            {/* The same condition as Remove environment in Build: nothing applied yet. */}
+            {state.accepted && state.environment_id && undoable && !locked && (
+              <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy} onBlur={() => setUndoing(false)}
+                onClick={() => { if (!undoing) return setUndoing(true); setUndoing(false); act(() => undoAccept(id), () => say(`${title} is proposed again. Its environment was removed, nothing changed in the cloud.`)); }}>
+                {undoing ? "Press again to undo accept" : "Undo accept"}
+              </button>
+            )}
             {!fixed && !renaming && (
               <>
                 <button type="button" className={`${base.btn} ${base.btnSm} ${base.btnPrimary}`} disabled={busy} onClick={() => act(() => accept({ state_ids: [id] }))}>Accept this state</button>
@@ -107,7 +129,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
           </div>
         )}
         {state && renaming && <NameForm start={state.name} label="New name" submit="Save name" busy={busy} onType={onReset} onCancel={() => { setRenaming(false); onReset(); root.current?.focus(); }} onName={name => act(() => rename(id, name), () => setRenaming(false))} />}
-        {state?.accepted && <p className={base.hint}>Accepted. To undo, open it in Build and press Remove environment. That works until something has been applied.</p>}
+        {state?.accepted && <p className={base.hint}>{env && !undoable ? "Accepted. It cannot be undone here once code was written or something was applied. Remove the environment in Build." : "Accepted. Undo accept puts it back to proposed and removes its environment. Nothing changes in the cloud."}</p>}
         {!!state?.accepted && !!state.gone && <p className={base.hint}>{goneText(state.gone, " of this accepted state")}. To put new ones into a state with this name, remove {env ? `${env.service}/${env.name}` : "its environment"} in Build (nothing changes in the cloud), then Propose again.</p>}
         {refusal}
       </div>
@@ -131,12 +153,12 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
               <input type="checkbox" checked={chosen.length === movable.length} onChange={e => setPicked(e.target.checked ? movable : [])} />
               {chosen.length ? `${num(chosen.length)} selected` : `Select all ${num(movable.length)} shown`}
             </label>
-            {chosen.length > 0 && <MoveTo states={split.states} from={id} what="the selected" busy={busy} onMove={to => send(chosen, to)} />}
+            {chosen.length > 0 && <MoveTo states={split.states} from={id} what="the selected" busy={busy} onMove={(to, n) => send(chosen, to, n)} />}
             {/* More than is loaded: the server moves the whole group. */}
             {members.hasNextPage && !chosen.length && (
               <span className={styles.moveTo}>
                 {q ? "All matches" : `All ${num(count)}`}
-                <MoveTo states={split.states} from={id} what="the whole group" busy={busy} onMove={to => act(() => move({ group: { state_id: id, q } }, to), () => say(`Moved to ${nameOf(to)}.`))} />
+                <MoveTo states={split.states} from={id} what="the whole group" busy={busy} onMove={(to, n) => act(() => move({ group: { state_id: id, q } }, to, n), () => say(`Moved to ${nameOf(to, n)}.`))} />
               </span>
             )}
           </div>
@@ -154,7 +176,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
               {r.status && (state?.accepted || r.status !== "not_yet") && <Coded status={r.status} />}
               {r.status === "needs_you" && <a className={`${base.btn} ${base.btnSm}`} href="#/infra/code">Answer</a>}
               {r.sure === "less_sure" && <Sure sure={r.sure} />}
-              {movable.includes(r.resource_id) && <MoveTo states={split.states} from={id} what={r.name} busy={busy} onMove={to => send([r.resource_id], to)} />}
+              {movable.includes(r.resource_id) && <MoveTo states={split.states} from={id} what={r.name} busy={busy} onMove={(to, n) => send([r.resource_id], to, n)} />}
             </li>
           ))}
         </ul>
@@ -282,7 +304,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
             extra={view.openId === from.resource && (home || from.state in BUCKETS) && (
               <>
                 <p className={base.hint}>Now in {home?.name ?? BUCKETS[from.state as Bucket]}</p>
-                {!locked && from.movable && !home?.accepted && <MoveTo states={states} from={from.state} what="this resource" busy={busy} onMove={to => act(() => move({ resource_ids: [view.openId!] }, to), () => { setSaid(`Moved 1 resource to ${states.find(s => s.id === to)?.name ?? BUCKETS[to as Bucket]}.`); view.onClose(); })} />}
+                {!locked && from.movable && !home?.accepted && <MoveTo states={states} from={from.state} what="this resource" busy={busy} onMove={(to, n) => act(() => move({ resource_ids: [view.openId!] }, to, n), () => { setSaid(`Moved 1 resource to ${n ?? states.find(s => s.id === to)?.name ?? BUCKETS[to as Bucket]}.`); view.onClose(); })} />}
                 {refusal}
               </>
             )} />

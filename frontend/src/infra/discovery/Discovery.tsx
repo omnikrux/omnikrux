@@ -11,14 +11,32 @@ import ScanView from "./ScanView";
 import SplitView from "./SplitView";
 import base from "../Infra.module.css";
 
-export type View = { name: "inventory"; type: string | null } | { name: "map" | "coverage" | "scan" | "split" | "code" };
+export type SortKey = "name" | "state" | "created" | "ownership";
+export type View =
+  | { name: "inventory"; type: string | null; sort?: SortKey; dir?: "desc" }
+  | { name: "map"; group?: string; focus?: string }
+  | { name: "coverage" | "scan" | "split" | "code" };
+const SORTS: readonly string[] = ["name", "state", "created", "ownership"];
 
-/** `#/infra/inventory`, `#/infra/inventory/<type>`, `#/infra/map`, `#/infra/coverage`, `#/infra/scan`, `#/infra/split`, `#/infra/code`. */
+/** The inventory's own address, keeping the sort in it. */
+export const inventoryHash = (type: string | null, sort?: SortKey, dir?: "desc") =>
+  `#/infra/inventory${type ? `/${encodeURIComponent(type)}` : ""}${sort ? `?sort=${sort}${dir ? "&dir=desc" : ""}` : ""}`;
+export const mapHash = (group?: string, focus?: string) => {
+  const q = new URLSearchParams();
+  if (group) q.set("group", group);
+  if (focus) q.set("focus", focus);
+  return `#/infra/map${q.size ? `?${q}` : ""}`;
+};
+
+/** `#/infra/inventory`, `#/infra/inventory/<type>?sort=name&dir=desc`, `#/infra/map?group=<name>&focus=<id>`, `#/infra/coverage`, `#/infra/scan`, `#/infra/split`, `#/infra/code`. */
 export function viewOf(hash: string): View | null {
-  const m = /^#\/infra\/(inventory|map|coverage|scan|split|code)(?:\/([^?]*))?$/.exec(hash);
+  const m = /^#\/infra\/(inventory|map|coverage|scan|split|code)(?:\/([^?]*))?(?:\?(.*))?$/.exec(hash);
   if (!m) return null;
-  if (m[1] !== "inventory") return { name: m[1] as "map" | "coverage" | "scan" | "split" | "code" };
-  try { return { name: "inventory", type: m[2] ? decodeURIComponent(m[2]) : null }; } catch { return { name: "inventory", type: null }; }
+  const q = new URLSearchParams(m[3]);
+  if (m[1] === "map") return { name: "map", ...(q.get("group") ? { group: q.get("group")! } : {}), ...(q.get("focus") ? { focus: q.get("focus")! } : {}) };
+  if (m[1] !== "inventory") return { name: m[1] as "coverage" | "scan" | "split" | "code" };
+  const sort = SORTS.includes(q.get("sort") ?? "") ? { sort: q.get("sort") as SortKey, ...(q.get("dir") === "desc" ? { dir: "desc" as const } : {}) } : {};
+  try { return { name: "inventory", type: m[2] ? decodeURIComponent(m[2]) : null, ...sort }; } catch { return { name: "inventory", type: null, ...sort }; }
 }
 
 /** Reads that failed keep their older rows, so the lists must not pass for fresh. */
@@ -48,8 +66,8 @@ export default function Discovery({ view, now, accounts, onCheckPath, onCanvas }
     <>
       {view.name !== "scan" && accounts.filter(a => a.state === "failed" && a.error).map(a => <ScanFailed key={a.id} a={a} now={now} />)}
       {(view.name === "inventory" || view.name === "map" || view.name === "split" || view.name === "code") && <Unread />}
-      {view.name === "inventory" && <InventoryView type={view.type} {...inspect} />}
-      {view.name === "map" && <MapView {...inspect} />}
+      {view.name === "inventory" && <InventoryView type={view.type} sort={view.sort} dir={view.dir} {...inspect} />}
+      {view.name === "map" && <MapView group={view.group} focus={view.focus} {...inspect} />}
       {view.name === "coverage" && <CoverageView now={now} />}
       {view.name === "split" && <SplitView {...inspect} />}
       {view.name === "code" && <CodeView {...inspect} />}

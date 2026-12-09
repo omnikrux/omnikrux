@@ -197,6 +197,36 @@ class CloudAccountStore:
             raise KeyError(id)
         return row
 
+    async def update(
+        self,
+        id: str,
+        *,
+        name: str | None = None,
+        settings: dict | None = None,
+        regions: list[str] | None = None,
+        secret: dict | None = None,
+        principal: str | None = None,
+    ) -> CloudAccount:
+        async with self._sessionmaker.begin() as session:
+            row = await self._row(session, id)
+            stored = json.loads(row.settings)
+            if name is not None:
+                row.name = name
+            if settings is not None:  # new keys never touch the regions kept in the row
+                kept = {"regions": stored["regions"]} if "regions" in stored else {}
+                stored = (settings | kept) if kept else settings
+            if regions is not None:
+                stored = stored | {"regions": regions}
+            row.settings = json.dumps(stored)
+            if secret is not None:
+                row.secret_encrypted = self._box.encrypt(json.dumps(secret).encode())
+                row.checked_at = row.check_ok = row.check_message = (
+                    None  # the old verdict is about old keys
+                )
+            if principal is not None:
+                row.principal = principal
+            return _account(row)
+
     async def delete(self, id: str) -> list[str]:
         async with self._sessionmaker.begin() as session:
             removed = (

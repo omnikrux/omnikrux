@@ -1,7 +1,8 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useInventory, useMap, type Territory, type Tile } from "./api";
 import type { ViewProps } from "./InventoryView";
 import Inspector from "./Inspector";
+import { mapHash } from "./Discovery";
 import { Failed, num, plural, ReadAt, regionLabel, Skeleton } from "./parts";
 import base from "../Infra.module.css";
 import styles from "./Discovery.module.css";
@@ -34,8 +35,9 @@ function Tiles({ tiles, openId, onOpen }: { tiles: Tile[]; openId: string | null
   );
 }
 
-function Folded({ tiles, labels, openId, onOpen }: { labels: Map<string, string>; tiles: Tile[]; openId: string | null; onOpen(id: string): void }) {
-  const [open, setOpen] = useState<string[]>([]);
+function Folded({ tiles, labels, openId, onOpen, focus }: { labels: Map<string, string>; tiles: Tile[]; openId: string | null; onOpen(id: string): void; focus?: string }) {
+  // A type folded away opens when the tile to show on the map is in it.
+  const [open, setOpen] = useState<string[]>(() => { const t = tiles.find(x => x.id === focus); return t ? [t.type] : []; });
   if (tiles.length <= FOLD) return <Tiles tiles={tiles} openId={openId} onOpen={onOpen} />;
   const types = new Map<string, Tile[]>();
   for (const t of tiles) {
@@ -60,25 +62,40 @@ function Folded({ tiles, labels, openId, onOpen }: { labels: Map<string, string>
   );
 }
 
-function Land({ t, labels, openId, onOpen }: { labels: Map<string, string>; t: Territory; openId: string | null; onOpen(id: string): void }) {
-  const name = `${t.service}${t.env && t.env !== "none" ? ` ${t.env}` : ""}`;
+const nameOf = (t: Territory) => `${t.service}${t.env && t.env !== "none" ? ` ${t.env}` : ""}`;
+
+function Land({ t, labels, openId, onOpen, focus }: { labels: Map<string, string>; t: Territory; openId: string | null; onOpen(id: string): void; focus?: string }) {
+  const name = nameOf(t);
   return (
     <section className={styles.terr} data-protected={t.protected || undefined} aria-label={`${name}${t.protected ? ", protected" : ""}`}>
-      <h3><b>{name}</b> <span>{num(t.tiles.length)}{t.protected ? ", protected" : ""}</span></h3>
-      <Folded labels={labels} tiles={t.tiles} openId={openId} onOpen={onOpen} />
+      <h3><a href={mapHash(name)} title="Show this group alone"><b>{name}</b></a> <span>{num(t.tiles.length)}{t.protected ? ", protected" : ""}</span></h3>
+      <Folded labels={labels} tiles={t.tiles} openId={openId} onOpen={onOpen} focus={focus} />
     </section>
   );
 }
 
 const FOG = [["cloud_made", "Made by the cloud"], ["elsewhere", "Owned elsewhere"], ["no_service", "In no service"]] as const;
 
-export default function MapView(p: ViewProps) {
+export default function MapView({ group, focus, ...p }: ViewProps & { group?: string; focus?: string }) {
   const [account, setAccount] = useState("");
   const q = useMap(account);
   const inventory = useInventory(account, "").data;
   const labels = new Map(inventory?.categories.flatMap(c => c.types.map(t => [t.type, t.label] as const)));
   const m = q.data;
   const regions = m ? [...new Set([...m.regions, ...m.territories.map(t => t.region)])] : [];
+  const shownTerritories = m ? m.territories.filter(t => !group || nameOf(t) === group) : [];
+  const shownFog = FOG.filter(([k, title]) => m && m.fog[k].length > 0 && (!group || title === group));
+  const missing = !!group && !!m && shownTerritories.length === 0 && shownFog.length === 0;
+  const done = useRef<string | null>(null);
+  // Show on map: bring the tile into view and open it, once per address.
+  useEffect(() => {
+    if (!m || !focus || done.current === focus) return;
+    done.current = focus;
+    const el = document.querySelector<HTMLElement>(`[data-res="${CSS.escape(focus)}"]`);
+    el?.scrollIntoView?.({ block: "center" });
+    el?.focus();
+    if (el) p.onOpen(focus);
+  }, [m, focus, p]);
   const empty = m && m.territories.length === 0 && FOG.every(([k]) => m.fog[k].length === 0);
   return (
     <>
@@ -97,26 +114,32 @@ export default function MapView(p: ViewProps) {
       {q.isPending && <Skeleton what="the map" lines={10} />}
       {q.isError && <Failed error={q.error} kept={!!m} retry={() => void q.refetch()} />}
       {empty && <section className={`${base.island} ${base.empty}`}><h2>{m.read_at ? "Nothing found in this account" : "Not read yet"}</h2><p>Coverage shows what was read, and what was refused.</p><a className={base.btn} href="#/infra/coverage">Open coverage</a></section>}
-      {m && !empty && (
+      {group && (
+        <nav className={styles.crumbs} aria-label="Breadcrumb">
+          <a href={mapHash()}>All</a><span aria-hidden="true"> / </span><span aria-current="page">{group}</span>
+        </nav>
+      )}
+      {missing && <p className={base.hint}>No group named {group} is on the map now.</p>}
+      {m && !empty && !missing && (
         <div className={styles.work} data-inspect={p.openId ? true : undefined} data-map>
           <div className={styles.main}>
             <div className={styles.map}>
-              {regions.map(region => {
-                const mine = m.territories.filter(t => t.region === region);
+              {regions.filter(r => !group || shownTerritories.some(t => t.region === r)).map(region => {
+                const mine = shownTerritories.filter(t => t.region === region);
                 return (
                   <section key={region ?? "global"} className={`${base.island} ${styles.col}`} aria-label={`Region ${regionLabel(region)}`}>
                     <h2>{regionLabel(region)} {mine.length > 0 && <span>{plural(mine.reduce((n, t) => n + t.tiles.length, 0), "resource")}</span>}</h2>
                     {mine.length === 0 && <p className={base.hint}>No service here: only resources made by the cloud, owned elsewhere or in no service. They are listed below.</p>}
-                    {mine.map(t => <Land key={`${t.service} ${t.env}`} labels={labels} t={t} openId={p.openId} onOpen={p.onOpen} />)}
+                    {mine.map(t => <Land key={`${t.service} ${t.env}`} labels={labels} t={t} openId={p.openId} onOpen={p.onOpen} focus={focus} />)}
                   </section>
                 );
               })}
             </div>
             <div className={styles.fogs}>
-              {FOG.filter(([k]) => m.fog[k].length > 0).map(([k, title]) => (
+              {shownFog.map(([k, title]) => (
                 <section key={k} className={styles.fog} aria-label={title}>
-                  <h3><b>{title}</b> <span>{num(m.fog[k].length)}</span></h3>
-                  <Folded labels={labels} tiles={m.fog[k]} openId={p.openId} onOpen={p.onOpen} />
+                  <h3><a href={mapHash(title)} title="Show this group alone"><b>{title}</b></a> <span>{num(m.fog[k].length)}</span></h3>
+                  <Folded labels={labels} tiles={m.fog[k]} openId={p.openId} onOpen={p.onOpen} focus={focus} />
                 </section>
               ))}
             </div>

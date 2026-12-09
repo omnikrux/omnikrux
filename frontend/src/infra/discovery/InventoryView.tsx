@@ -3,6 +3,7 @@ import type { Account, Resource } from "../api";
 import { useCoverage, useInventory, useTypeRows, type Inventory, type OwnStatus, type Row } from "./api";
 import { cellText, valueOf } from "./cells";
 import Inspector from "./Inspector";
+import { inventoryHash, type SortKey } from "./Discovery";
 import { Coded, Failed, num, Own, plural, ReadAt, regionLabel, Skeleton, typeHash } from "./parts";
 import base from "../Infra.module.css";
 import styles from "./Discovery.module.css";
@@ -74,10 +75,23 @@ function Home({ inv, filter }: { inv: Inventory; filter: string }) {
   );
 }
 
-function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, onSelect }: {
-  type: string; account: string; region: string; q: string; scanning: boolean; now: Date; openId: string | null; onOpen(id: string): void; onSelect(row: Row | null): void;
+/** A header that sorts on the server; the choice lives in the address, so Back and a shared link keep it. */
+function SortTh({ type, k, label, sort = "name", dir }: { type: string; k: SortKey; label: string; sort?: SortKey; dir?: "desc" }) {
+  const on = sort === k;
+  return (
+    <th scope="col" aria-sort={on ? (dir ? "descending" : "ascending") : "none"}>
+      <button type="button" onClick={() => { location.hash = inventoryHash(type, k, on && !dir ? "desc" : undefined); }}>
+        {label}<span aria-hidden="true">{on ? (dir ? " ▼" : " ▲") : ""}</span>
+      </button>
+    </th>
+  );
+}
+const SORTABLE: Record<string, SortKey> = { state: "state", created: "created" };
+
+function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, onSelect, sort, dir }: {
+  type: string; account: string; region: string; q: string; scanning: boolean; now: Date; openId: string | null; onOpen(id: string): void; onSelect(row: Row | null): void; sort?: SortKey; dir?: "desc";
 }) {
-  const data = useTypeRows(type, account, region, q, scanning);
+  const data = useTypeRows(type, account, region, q, scanning, sort, dir);
   const pages = data.data?.pages;
   const first = pages?.[0];
   const rows = useMemo(() => pages?.flatMap(p => p.rows) ?? [], [pages]);
@@ -107,7 +121,7 @@ function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, on
       {rows.length > 0 && (
         <div className={`${base.island} ${styles.wrapTable}`}>
           <table className={styles.tbl}>
-            <thead><tr><th scope="col">Name</th>{columns.map(c => <th key={c.key} scope="col">{c.label}</th>)}<th scope="col">Ownership</th></tr></thead>
+            <thead><tr><SortTh type={type} k="name" label="Name" sort={sort} dir={dir} />{columns.map(c => SORTABLE[c.key] ? <SortTh key={c.key} type={type} k={SORTABLE[c.key]} label={c.label} sort={sort} dir={dir} /> : <th key={c.key} scope="col">{c.label}</th>)}<SortTh type={type} k="ownership" label="Ownership" sort={sort} dir={dir} /></tr></thead>
             <tbody onKeyDown={onKey}>
               {rows.map(r => (
                 <tr key={r.id} data-on={r.id === openId || undefined} data-tone={r.looks.some(l => l.tone === "bad") ? "bad" : r.looks.length ? "warn" : undefined} onClick={() => onOpen(r.id)}>
@@ -133,7 +147,7 @@ function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, on
   );
 }
 
-export default function InventoryView({ type, ...p }: ViewProps & { type: string | null }) {
+export default function InventoryView({ type, sort, dir, ...p }: ViewProps & { type: string | null; sort?: SortKey; dir?: "desc" }) {
   const [account, setAccount] = useState("");
   const [region, setRegion] = useState("");
   const [text, setText] = useState("");
@@ -172,7 +186,7 @@ export default function InventoryView({ type, ...p }: ViewProps & { type: string
       {inv && inv.totals.resources > 0 && (
         <div className={styles.work} data-inspect={p.openId ? true : undefined}>
           <TypeList inv={inv} type={type} filter={type ? "" : text} />
-          {type ? <TypeTable key={type} type={type} account={account} region={region} q={q} scanning={inv.scanning} now={p.now} openId={p.openId} onOpen={p.onOpen} onSelect={setSelected} />
+          {type ? <TypeTable key={type} type={type} account={account} region={region} q={q} scanning={inv.scanning} now={p.now} openId={p.openId} onOpen={p.onOpen} onSelect={setSelected} sort={sort} dir={dir} />
             : <Home inv={inv} filter={text} />}
           {p.openId && <Inspector key={p.openId} id={p.openId} now={p.now} row={selected?.id === p.openId ? selected : undefined} onOpen={p.onOpen} onClose={p.onClose} onCheckPath={p.onCheckPath} onCanvas={p.onCanvas} />}
         </div>

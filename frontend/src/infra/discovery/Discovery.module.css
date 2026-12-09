@@ -152,3 +152,8 @@ button.mtile { cursor: pointer; }
   .work, .work[data-inspect] { display: flex; flex-direction: column; overflow: auto; flex: none; }
   .side { max-height: 220px; }
 }
+.crumbs { display: flex; gap: 6px; align-items: baseline; font-size: 13px; color: var(--okx-text-muted); margin: 0 0 10px; }
+.crumbs a { color: var(--okx-accent); }
+.crumbs [aria-current] { color: var(--okx-text); font-weight: 600; }
+.terr h3 a, .fog h3 a { color: inherit; text-decoration: none; }
+.terr h3 a:hover b, .fog h3 a:hover b { text-decoration: underline; }

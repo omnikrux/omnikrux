@@ -88,6 +88,15 @@ async def test_typed_rows_children_inherit_and_page(infra):
     assert last["next"] is None and [r["name"] for r in last["rows"]] == ["q-4"]
     bad = await infra.client.get("/api/infra/inventory/sqs:queue?cursor=x")
     assert bad.status_code == 422
+    desc = "/api/infra/inventory/sqs:queue?sort=name&dir=desc&limit=2"
+    first = (await infra.client.get(desc)).json()
+    rest = (await infra.client.get(desc + "&cursor=2")).json()
+    names = [r["name"] for r in first["rows"] + rest["rows"]]
+    assert names[:2] == ["q-4", "q-3"] and names == sorted(names, reverse=True)
+    for sort in ("created", "state", "ownership"):  # known keys sort, and paging stays whole
+        got = (await infra.client.get(f"/api/infra/inventory/sqs:queue?sort={sort}&limit=5")).json()
+        assert got["total"] == 5
+    assert (await infra.client.get("/api/infra/inventory/sqs:queue?sort=tags")).status_code == 422
 
 
 async def test_a_secret_never_reaches_the_db_or_the_api(infra, tmp_path):

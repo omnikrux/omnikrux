@@ -1024,3 +1024,45 @@ it("names a bad region before sending, and keeps the typed secret", async () => 
   expect(secret.value).toBe("fixture-secret");
   expect(post).not.toHaveBeenCalled();
 });
+
+it("edits an account's name and regions in place, and only entered accounts can replace keys", async () => {
+  const sent: Array<{ path: string; method?: string; body: unknown }> = [];
+  serve({ accounts: [account], write: (path, init) => { sent.push({ path, method: init.method, body: readBody(init) }); return json({ ...account, name: "Platform" }); } });
+  show();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit Engineering" }));
+  const form = within(await screen.findByRole("dialog"));
+  expect(form.queryByRole("button", { name: /Replace keys/ })).toBeNull();
+  await user.clear(form.getByLabelText("Name"));
+  await user.type(form.getByLabelText("Name"), "Platform");
+  await user.clear(form.getByLabelText(/^Regions/));
+  await user.type(form.getByLabelText(/^Regions/), "eu-west-1");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(await form.findByText("Saved.")).toBeTruthy();
+  expect(sent).toEqual([{ path: `/api/cloud/accounts/${account.id}`, method: "PATCH", body: { name: "Platform", regions: ["eu-west-1"] } }]);
+});
+
+it("replaces keys with the entered fields, keeps the old ones on a refusal and never keeps the new secret on screen", async () => {
+  const entered = { ...account, source: "entered", has_secret: true } satisfies CloudAccount;
+  const secret = fixtureSecret("Replace");
+  let answer = new Response(JSON.stringify({ detail: { code: "CHECK_FAILED", message: "AWS refused the new keys." } }), { status: 422, headers: { "Content-Type": "application/json" } });
+  const sent: unknown[] = [];
+  serve({ accounts: [entered], write: (path, init) => { expect(path).toBe(`/api/cloud/accounts/${entered.id}/keys`); expect(init.method).toBe("PUT"); sent.push(readBody(init)); return answer; } });
+  show();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit Engineering" }));
+  const form = within(await screen.findByRole("dialog"));
+  await user.click(form.getByRole("button", { name: /Replace keys/ }));
+  fireEvent.change(form.getByLabelText(/Access key ID/i), { target: { value: "AKIA0123456789ABCDEF" } });
+  fireEvent.change(form.getByLabelText(/^Secret access key/i), { target: { value: secret } });
+  await user.click(within(form.getByRole("form", { name: "Replace keys" })).getByRole("button", { name: "Replace keys" }));
+  expect(await form.findByText(/AWS refused the new keys/)).toBeTruthy();
+  expect(sent).toEqual([{ provider: "aws", source: "entered", regions: entered.regions, access_key_id: "AKIA0123456789ABCDEF", secret_access_key: secret }]);
+  expect((form.getByLabelText(/^Secret access key/i) as HTMLInputElement).value).toBe("");
+  expect(document.body.innerHTML).not.toContain(secret);
+  answer = json(entered);
+  fireEvent.change(form.getByLabelText(/Access key ID/i), { target: { value: "AKIA0123456789ABCDEF" } });
+  fireEvent.change(form.getByLabelText(/^Secret access key/i), { target: { value: secret } });
+  await user.click(within(form.getByRole("form", { name: "Replace keys" })).getByRole("button", { name: "Replace keys" }));
+  expect(await form.findByText("Keys replaced.")).toBeTruthy();
+});
