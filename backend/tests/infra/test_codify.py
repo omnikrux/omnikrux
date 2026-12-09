@@ -488,6 +488,8 @@ async def test_a_run_holds_the_answers_given_while_it_goes(infra, fake):
     assert answered["run"] is None
     shown = (await call(infra, "GET", "/codify"))["run"]
     assert shown["id"] == going["id"] and len(shown["states"]) == 2  # the whole picture
+    queued = next(s for s in shown["states"] if s["name"] == "payments-prod")
+    assert queued["step"] == "waiting"  # not "needs you" until the queue reaches it
     fake.gate.set()
     await written(infra)
     done = await call(infra, "GET", f"/codify/{going['id']}")
@@ -532,7 +534,9 @@ async def test_cancel_drops_the_queue_and_says_what_never_started(infra, fake):
     assert not infra.app.state.codify.again
     fake.gate.set()
     await written(infra)
-    assert len((await call(infra, "GET", f"/codify/{going['id']}"))["states"]) == 1
+    steps = {s["name"]: (s["step"], s["message"])
+             for s in (await call(infra, "GET", f"/codify/{going['id']}"))["states"]}  # fmt: skip
+    assert steps["payments-prod"] == ("cancelled", "Not started.")
 
 
 async def test_writing_again_plans_nothing_and_says_so_also_when_resources_are_gone(infra, fake):

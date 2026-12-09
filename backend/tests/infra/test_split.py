@@ -1,6 +1,8 @@
 """The split into states: where resources go, the review, and accept."""
 
 import asyncio
+import re
+from dataclasses import replace
 
 from omnikrux.infra import split
 from omnikrux.infra.models import Environment, Resource, SplitState
@@ -294,6 +296,36 @@ async def test_proposing_again_keeps_renames_merges_splits_and_moves(infra):
     assert (await proposed(infra))["all-web"]["count"] == 2
 
 
+async def whys(infra, states) -> list[str]:
+    return [m["why"] for s in states for m in await members(infra, s["id"])]
+
+
+async def test_whys_and_counts_name_the_states_as_they_are_now(infra):
+    far = replace(aws("instance", "i-0000000000000fff9", SHOP), region="us-east-1")
+    await scanned(infra, [*estate(), far])
+    states = await proposed(infra)
+    shop = states["shop-prod-eu-west-1"]
+    assert "shop-prod-us-east-1" in states and shop["environment_name"] == "shop/prod-eu-west-1"
+    said = await whys(infra, states[""]["states"])
+    assert "Needs a resource of shop-prod-eu-west-1" in said
+    assert "Shared by pay-prod and shop-prod-eu-west-1" in said
+    assert not [w for w in said if re.search(r"shop-prod(?![\w-])", w)]  # no state has that name
+    assert shop["reasons"][:3] == ["tag service=shop", "tag env=prod", "1 follow links"]
+
+    parts = await post(infra, f"/split/states/{shop['id']}/split", {"by": "type"})
+    pieces = {s["name"]: s for s in parts["states"] if s["name"].startswith("shop-prod-eu-west-1-")}
+    for piece in pieces.values():  # counted from each piece's own members
+        linked = sum(not w.startswith("Tag ") for w in await whys(infra, [piece]))
+        assert ("1 follow links" in piece["reasons"]) == (linked == 1), piece
+    assert sum("1 follow links" in p["reasons"] for p in pieces.values()) == 1
+
+    volume = next(n for n, p in pieces.items() if "follow" in str(p["reasons"]))
+    await patch(infra, pieces[volume]["id"], "disks")
+    renamed = (await get(infra))["states"]
+    assert not [w for w in await whys(infra, renamed) if volume in w]
+    assert next(s for s in renamed if s["name"] == "disks")["environment_name"] == "disks/default"
+
+
 async def test_names_are_plain_and_unique_whatever_the_case(infra):
     await scanned(infra)
     states = await proposed(infra)
@@ -318,7 +350,7 @@ async def test_an_accepted_state_stays_says_what_is_gone_and_new_ones_get_a_clea
     again = await proposed(infra)
     old = again["shop-prod"]
     assert (old["count"], old["gone"], old["accepted"]) == (0, 2, True)
-    assert any("more of shop-prod" in r for r in again["shop-prod-2"]["reasons"])
+    assert "more of shop-prod (accepted)" in again["shop-prod-2"]["reasons"]  # short: a chip
 
     await infra.app.state.syncer.forget_unlisted(set())  # login removed: accepted states stay
     infra.hub.accounts = [{"id": "aws1", "provider": "aws", "name": "Acme", "scope": "1"}]
@@ -370,3 +402,11 @@ async def test_move_to_a_new_state_and_undo_accept(infra):
     back = await post(infra, f"/split/states/{extra['id']}/undo")
     assert not any(s["accepted"] for s in back["states"])
     assert (await get(infra, "/api/infra/environments"))["environments"] == []
+
+
+async def test_a_rename_never_rewrites_a_tag(infra):
+    await scanned(infra)
+    shop = (await proposed(infra))["shop-prod"]
+    await patch(infra, shop["id"], "shop")
+    await patch(infra, shop["id"], "web")  # "shop" is also the tag's value
+    assert "Tag service=shop, env=prod" in [m["why"] for m in await members(infra, shop["id"])]

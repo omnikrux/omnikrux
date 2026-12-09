@@ -285,6 +285,33 @@ def _cloud(provider: str, type_: str, core: dict, problems: list) -> None:
         problems.append(("core.public", "An Oracle database here has no public address."))
 
 
+# the names the Build form gives each field; a list's items are counted from 1
+_LABELS = {
+    "key": "Name", "account_id": "Account", "region": "Region", "links": "Links",
+    "cidr": "Address range", "subnets": "Subnet", "rules": "Rule", "size": "Size",
+    "image": "Image", "disk_gb": "System disk", "public_ip": "Public address", "size_gb": "Size",
+    "disk_type": "Disk type", "engine": "Engine", "version": "Version", "storage_gb": "Storage",
+    "backups_days": "Backups", "public": "Open to the internet", "versioning": "Versioning",
+    "encryption": "Encryption", "scheme": "Scheme", "listeners": "Listener", "port": "Port",
+    "protocol": "Protocol", "certificate_key": "Certificate", "domains": "Domains",
+    "validation": "Proof", "domain": "Domain", "records": "Record", "name": "Name",
+    "type": "Type", "ttl": "TTL", "values": "Values", "node_pools": "Node pool",
+    "min": "Fewest nodes", "max": "Most nodes", "direction": "Direction", "ports": "Ports",
+    "peer": "From or to", "action": "Action", "zone": "Zone",
+}  # fmt: skip
+
+
+def field_label(path: str) -> str:
+    """core.subnets.0.cidr as the form says it: Subnet 1, Address range."""
+    out: list[str] = []
+    for part in str(path).removeprefix("core.").split("."):
+        if part.isdigit() and out:
+            out[-1] += f" {int(part) + 1}"
+        else:
+            out.append(_LABELS.get(part, part))
+    return ", ".join(out)
+
+
 def validate(definition: dict) -> list[dict]:
     problems: list[tuple[str, str]] = []
     key, type_, provider = (definition.get(k) for k in ("key", "type", "provider"))

@@ -32,8 +32,8 @@ def test_key_of_maps_addresses_back_to_definition_keys():
 
 
 def change(address, actions, before=None, after=None, **more):
-    return {"address": address, "mode": "managed", "change": {"actions": actions, "before": before,
-            "after": after, **more}}  # fmt: skip
+    return {"address": address, "mode": "managed", "type": address.split(".")[0],
+            "change": {"actions": actions, "before": before, "after": after, **more}}  # fmt: skip
 
 
 def test_changes_hide_sensitive_values_and_name_the_action():
@@ -79,7 +79,9 @@ def test_changes_hide_sensitive_values_and_name_the_action():
     assert listed["web"]["action"] == "replace"
     assert listed["old"]["action"] == "delete"
     assert listed["old"]["note"].startswith("No final snapshot")
-    assert listed["kept"] == {"key": "kept", "action": "import", "fields": [], "note": None}
+    assert listed["kept"] == {"key": "kept", "type": "terraform_data", "action": "import",
+                              "fields": [], "note": None}  # fmt: skip
+    assert listed["old"]["type"] == "database"  # a deleted block's type comes from the applied
     assert listed["whole"]["fields"] == [{"name": "input", "before": None, "after": SENSITIVE}]
     assert set(listed) == {"orders-db", "web", "old", "kept", "whole"}
     assert destructive(shown)
@@ -322,3 +324,20 @@ NONE = "No final snapshot is taken: the data on this {} is gone once it is delet
 def test_a_delete_says_what_is_kept(resource, kind, before, note):
     shown = {"resource_changes": [change(f"{resource}.x", ["delete"], before=before)]}
     assert changes(shown, {"x": kind})[0]["note"] == note
+
+
+def test_a_cloud_error_drops_the_request_ids_from_the_summary():
+    from omnikrux.infra.engine.tofu import _plain
+
+    said = (
+        "Error: creating S3 Bucket (l18e-shop): operation error S3: CreateBucket, https response "
+        "error StatusCode: 409, RequestID: 1B2C3D4E5F6A7B8C, HostID: "
+        "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9v==, "
+        "BucketAlreadyOwnedByYou: Your previous request to create the named bucket succeeded "
+        "and you already own it."
+    )
+    assert _plain(said) == (
+        "creating S3 Bucket (l18e-shop): operation error S3: CreateBucket, "
+        "BucketAlreadyOwnedByYou: Your previous request to create the named bucket succeeded "
+        "and you already own it."
+    )

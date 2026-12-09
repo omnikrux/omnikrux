@@ -481,3 +481,39 @@ def test_cloud_sql_final_keeps_its_own_days():
         {"id": "orders", "settings": [{"final_backup_config": [{"enabled": True, "retention_days": 30}]}]},
     )  # fmt: skip
     assert snapshots.finals({"resource_changes": [sql]})[0]["days"] == 30
+
+
+async def test_a_snapshot_gone_from_the_cloud_says_so_and_is_never_kept(infra, clouds):
+    aws, _ = clouds
+    await run_plan(infra, {"resource_changes": [DB, DISK]}, aws_defs("orders-db", "data"),
+                   before_apply=lambda: took_aws(aws))  # fmt: skip
+    await tick(infra, NOW)
+    listed = await rows(infra)
+    kept = await infra.client.post(f"/api/infra/snapshots/{listed['data']['id']}/keep")
+    assert kept.status_code == 200
+    del aws.rds[RDS], aws.ebs["snap-1"]  # the cloud was reseeded
+    refused = await infra.client.post(f"/api/infra/snapshots/{listed['orders-db']['id']}/keep")
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["message"] == "This snapshot is no longer in the cloud."
+    assert (await rows(infra))["orders-db"]["reason"] == snapshots.NOT_IN_CLOUD
+    aws.fail["describe_snapshots"] = CloudError("Can't reach AWS.")
+    await tick(infra, LATER)  # a kept one the cloud can't be asked about stays kept
+    assert (await rows(infra))["data"]["status"] == "kept"
+    await tick(infra, LATER)
+    listed = await rows(infra)
+    assert {k: (r["status"], r["reason"]) for k, r in listed.items()} == {
+        "orders-db": ("removed", snapshots.NOT_IN_CLOUD),
+        "data": ("removed", snapshots.NOT_IN_CLOUD),
+    }
+    assert not [a for a in infra.hub.audit if a["action"] == "infra_snapshot_remove"]
+
+
+async def test_a_waiting_snapshot_gone_before_its_day_says_so(infra, clouds):
+    aws, _ = clouds
+    await run_plan(infra, {"resource_changes": [DB]}, aws_defs("orders-db"),
+                   before_apply=lambda: took_aws(aws))  # fmt: skip
+    await tick(infra, NOW)
+    del aws.rds[RDS]
+    await tick(infra, NOW + timedelta(minutes=5))
+    row = (await rows(infra))["orders-db"]
+    assert (row["status"], row["reason"]) == ("removed", snapshots.NOT_IN_CLOUD)

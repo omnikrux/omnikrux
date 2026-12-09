@@ -4,7 +4,7 @@ import pytest
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.providers import aws
-from omnikrux.infra.providers.base import Stored, backoff
+from omnikrux.infra.providers.base import Stored, backoff, fields_from
 from tests.infra.test_providers_fakes import make_ctx
 
 CREDS = {
@@ -245,3 +245,13 @@ async def test_backoff_retries_throttling_then_succeeds():
 
     assert await backoff(ctx, call) == "ok"
     assert ctx.waits == [2.0, 5.0]
+
+
+def test_one_day_of_backups_reads_as_one_day():
+    assert [aws._backups(d) for d in (0, 1, 7)] == ["Off", "1 day", "7 days"]
+
+
+def test_a_launch_time_is_sent_as_iso():
+    launched = datetime(2026, 12, 9, 16, 45, 21, tzinfo=UTC)
+    fields = dict(fields_from({"LaunchTime": launched}, [("Launched", "LaunchTime")]))
+    assert fields == {"Launched": "2026-12-09T16:45:21+00:00"}

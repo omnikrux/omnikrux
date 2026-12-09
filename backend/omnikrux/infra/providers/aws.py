@@ -417,7 +417,7 @@ def _engine(d: dict) -> str:
 
 
 def _backups(days) -> str:
-    return f"{days} days" if days else "Off"
+    return f"{days} day{'' if days == 1 else 's'}" if days else "Off"
 
 
 async def _rds(s: _Step) -> None:
