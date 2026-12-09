@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { failure } from "../../api/http";
 import { ago } from "../api";
 import { answerQuestion, cancelRun, useChange, useQuestions, useRun, useStartCode, useWritable, type Answer, type Question, type Run, type Step } from "./codify";
+import { goneText } from "../build/api";
 import Inspector from "./Inspector";
 import type { ViewProps } from "./InventoryView";
 import { Failed, num, plural, Skeleton } from "./parts";
@@ -29,8 +30,8 @@ function Track({ step, changes }: { step: Step; changes: number | null }) {
   );
 }
 
-function Progress({ run, now }: { run: Run; now: Date }) {
-  const cancel = useChange(() => cancelRun(run.id));
+function Progress({ run, now, asking, asks, onJump, onCancel }: { run: Run; now: Date; asking: number; asks(stateId: string): boolean; onJump(stateId?: string): void; onCancel(): void }) {
+  const cancel = useChange(async () => { await cancelRun(run.id); onCancel(); });
   const running = run.status === "running";
   const done = run.states.filter(s => s.step === "done").length;
   const stuck = run.states.filter(s => s.step === "needs_you").length;
@@ -43,6 +44,7 @@ function Progress({ run, now }: { run: Run; now: Date }) {
       <div className={styles.runHead}>
         <h3 role="status">{running && <span className={base.spin} aria-hidden="true" />} {head}</h3>
         <span>{num(done)} of {plural(run.states.length, "state")} done{stuck ? `, ${num(stuck)} ${stuck === 1 ? "needs" : "need"} you` : ""}{failed ? `, ${num(failed)} failed` : ""}</span>
+        {asking > 0 && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onJump()}>{asking === 1 ? "1 question needs you" : `${num(asking)} questions need you`}</button>}
         <span className={base.hint}>{running ? "Started" : "Ended"} <time dateTime={at} title={new Date(at).toLocaleString()}>{ago(at, now)}</time></span>
         {running && !run.cancel && <button type="button" className={`${base.btn} ${base.push}`} disabled={cancel.isPending} onClick={() => cancel.mutate(undefined)}>Cancel</button>}
       </div>
@@ -53,10 +55,21 @@ function Progress({ run, now }: { run: Run; now: Date }) {
           <thead><tr><th scope="col">State</th><th scope="col">Progress</th><th scope="col">What happened</th></tr></thead>
           <tbody>
             {run.states.map(s => (
-              <tr key={s.state_id} data-tone={s.step === "needs_you" ? "warn" : s.step === "failed" ? "bad" : undefined}>
-                <th scope="row">{s.name}</th>
+              <tr key={s.state_id} data-tone={s.gone || s.step === "needs_you" ? "warn" : s.step === "failed" ? "bad" : undefined}>
+                <th scope="row">{s.environment_id ? <a href={`#/infra/build/${encodeURIComponent(s.environment_id)}`}>{s.name}</a> : s.name}</th>
                 <td><Track step={s.step} changes={s.changes_left} /></td>
-                <td className={shared.missing}>{s.message ?? (s.step === "done" ? "The plan shows 0 changes, apart from listed exceptions." : "")}</td>
+                <td className={shared.missing}>
+                  {/* The stored "N resources need you." is as old as the run; the count under it is now. */}
+                  {s.gone ? `Out of date: ${goneText(s.gone)}.` : s.needs_you !== undefined && /^\d+ resources? needs? you\.$/.test(s.message ?? "") ? "" : s.message ?? (s.step === "done" ? "The plan shows 0 changes, apart from listed exceptions." : "")}
+                  {!!(s.in_code || s.exceptions || s.needs_you) && (
+                    <span className={styles.tally}>
+                      {num(s.in_code ?? 0)} in code{s.exceptions ? `, ${plural(s.exceptions, "exception")}` : ""}
+                      {s.needs_you ? <>, {asks(s.state_id)
+                        ? <button type="button" className={`${base.link} ${shared.inlineLink}`} onClick={() => onJump(s.state_id)}>{num(s.needs_you)} {s.needs_you === 1 ? "needs" : "need"} you</button>
+                        : `${num(s.needs_you)} ${s.needs_you === 1 ? "needs" : "need"} you`}</> : ""}
+                    </span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -67,23 +80,24 @@ function Progress({ run, now }: { run: Run; now: Date }) {
 }
 
 /** The answers come from the server, so a new kind of question needs no new screen. */
-function QuestionCard({ q, state, onOpen }: { q: Question; state: string; onOpen(id: string): void }) {
+function QuestionCard({ q, state, onOpen, onAnswered }: { q: Question; state: string; onOpen(id: string): void; onAnswered(said: string): void }) {
   const [choice, setChoice] = useState(q.suggested ?? "");
   const [secret, setSecret] = useState("");
   const [reason, setReason] = useState("");
   const name = q.name ?? q.resource_id;
   const needs = q.choices.find(c => c.id === choice)?.needs;
   const ready = !!choice && (needs !== "secret" || !!secret) && (needs !== "reason" || !!reason.trim());
-  const job = useChange((a: Answer) => answerQuestion(q.id, a));
+  // Told here and not after the refetch: by then this card is gone.
+  const job = useChange(async (a: Answer) => { await answerQuestion(q.id, a); onAnswered(`Saved: ${name}, ${q.choices.find(c => c.id === a.choice)?.label ?? a.choice}.`); });
   const send = (e: FormEvent) => {
     e.preventDefault();
     if (ready) job.mutate({ choice, ...(needs === "secret" && { secret_id: secret }), ...(needs === "reason" && { reason: reason.trim() }) });
   };
   return (
-    <form className={`${base.island} ${styles.question}`} onSubmit={send} aria-label={`${q.label}, ${name}`}>
-      <h4>{q.label}</h4>
+    <form className={`${base.island} ${styles.question}`} onSubmit={send} aria-label={`${q.label}, ${name}`} data-q={q.id}>
+      <h4 tabIndex={-1}>{q.kind === "two_states" ? `Which state does ${name} belong to?` : q.label}</h4>
       <p className={base.hint}>
-        <button type="button" className={`${base.link} ${shared.inlineLink}`} onClick={() => onOpen(q.resource_id)}>{name}</button>{q.type && `, ${q.type}`}, in {state}
+        <button type="button" className={`${base.link} ${shared.inlineLink}`} onClick={() => onOpen(q.resource_id)}>{name}</button>{q.cluster ? `, node group of cluster ${q.cluster}` : q.type && `, ${q.type}`}{q.region && `, ${q.region}`}, in {state}
       </p>
       <p>{q.message}</p>
       <fieldset disabled={job.isPending}>
@@ -96,7 +110,7 @@ function QuestionCard({ q, state, onOpen }: { q: Question; state: string; onOpen
                 <input type="radio" name={`q-${q.id}`} checked={choice === c.id} disabled={none} onChange={() => setChoice(c.id)} />
                 <span>{c.label}{q.suggested === c.id && <span className={base.badge} data-tone="ok">Suggested</span>}</span>
               </label>
-              {none && <small>There is no saved secret to read from.</small>}
+              {none && <small>No secret is saved yet. OmniKrux saves one when you answer another question with "Make a new one in OmniKrux, used from the next change on" or "Keep the cloud's value as an OmniKrux secret".</small>}
               {choice === c.id && c.needs === "secret" && !none && (
                 <select className={shared.select} aria-label="Secret to read from" value={secret} onChange={e => setSecret(e.target.value)}>
                   <option value="">Pick a secret…</option>
@@ -128,14 +142,43 @@ export default function CodeView(view: ViewProps) {
   const [limit, setLimit] = useState(20);
   const pending = useWritable(split.data?.states ?? []);
   const accepted = split.data?.states.some(s => s.accepted);
+  const unaccepted = split.data?.states.filter(s => !s.accepted).length ?? 0;
+  const leftOut = split.data?.left_out ?? 0;
+  // Unticked states, so one that becomes writable later starts ticked.
+  const [unticked, setUnticked] = useState<string[]>([]);
+  const chosen = run.data ? pending : pending.filter(s => !unticked.includes(s.id));
   // Cancel, an answer or a finished run removes the control that had the focus.
   const list = useRef<HTMLDivElement>(null);
   const cancelling = run.data?.cancel;
   useEffect(() => { if (document.activeElement === document.body) list.current?.focus(); }, [open.length, running, cancelling]);
+  const writeButton = useRef<HTMLButtonElement>(null);
+  const [cancelled, setCancelled] = useState(false);
+  useEffect(() => { if (cancelled && !running && writeButton.current) { writeButton.current.focus(); setCancelled(false); } });
+  const [saved, setSaved] = useState("");
+  // Where the focus goes once it is on screen: a question's id, "all" for the list, "saved" for the last answer.
+  const [want, setWant] = useState<string | null>(null);
+  useEffect(() => {
+    if (!want) return;
+    const el = list.current?.querySelector<HTMLElement>(want === "all" ? "#infra-questions" : want === "saved" ? "[data-saved]" : `[data-q="${want}"] h4`);
+    if (!el) return;
+    el.scrollIntoView?.({ block: "nearest" });
+    el.focus();
+    setWant(null);
+  });
+  const jump = (stateId?: string) => {
+    const at = stateId ? open.findIndex(q => q.state_id === stateId) : -1;
+    if (at >= limit) setLimit(at + 1);
+    setWant(at < 0 ? "all" : open[at].id);
+  };
+  const answered = (id: string, said: string) => {
+    const at = open.findIndex(q => q.id === id);
+    setSaved(said);
+    setWant((open[at + 1] ?? open.find(q => q.id !== id))?.id ?? "saved");
+  };
 
   const write = pending.length > 0 && !running && (
-    <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={start.isPending} onClick={() => start.mutate(pending.map(s => s.id))}>
-      Write the code for {plural(pending.length, "state")}
+    <button ref={writeButton} type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={start.isPending || chosen.length === 0} onClick={() => start.mutate(chosen.map(s => s.id))}>
+      Write the code for {plural(chosen.length, "state")}
     </button>
   );
 
@@ -158,7 +201,19 @@ export default function CodeView(view: ViewProps) {
                 <>
                   <h2>No code written yet</h2>
                   <p>OmniKrux reads each resource of the accepted states, writes the code and plans it until nothing would change. It asks you about what it cannot finish alone. Nothing changes in the cloud.</p>
+                  <ul className={styles.picks} aria-label="States to write">
+                    {pending.map(s => (
+                      <li key={s.id}>
+                        <label>
+                          <input type="checkbox" checked={!unticked.includes(s.id)} onChange={e => setUnticked(u => (e.target.checked ? u.filter(x => x !== s.id) : [...u, s.id]))} />
+                          <span>{s.name}</span><small>{plural(s.count, "resource")}</small>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
                   {write}
+                  <p className={base.hint}>Two states are written at a time, about half a minute each.</p>
+                  {unaccepted > 0 && <p className={base.hint}>{plural(unaccepted, "state")} {unaccepted === 1 ? "is" : "are"} not accepted yet. <a href="#/infra/split">Open Split</a></p>}
                 </>
               ) : (
                 <>
@@ -169,13 +224,15 @@ export default function CodeView(view: ViewProps) {
               )}
             </section>
           )}
-          {run.data && <Progress run={run.data} now={view.now} />}
+          {run.data && <Progress run={run.data} now={view.now} asking={open.length} asks={id => open.some(q => q.state_id === id)} onJump={jump} onCancel={() => setCancelled(true)} />}
+          {leftOut > 0 && <p className={base.hint}>{plural(leftOut, "resource")} {leftOut === 1 ? "is" : "are"} left out. <a href="#/infra/split/left_out">See them</a></p>}
+          <p className={saved ? base.hint : base.sr} role="status" tabIndex={-1} data-saved>{saved}</p>
           {questions.isError && <Failed error={questions.error} kept={open.length > 0} retry={() => void questions.refetch()} />}
           {open.length > 0 && (
             <section className={styles.questions} aria-labelledby="infra-questions">
-              <h3 id="infra-questions">Questions for you ({num(open.length)})</h3>
+              <h3 id="infra-questions" tabIndex={-1}>Questions for you ({num(open.length)})</h3>
               <p className={base.hint}>Each one holds back only its own resource, not the rest of its state. If its state is being written now, your answer is used right after.</p>
-              {open.slice(0, limit).map(q => <QuestionCard key={q.id} q={q} state={split.data?.states.find(s => s.id === q.state_id)?.name ?? BUCKETS[q.state_id as Bucket] ?? q.state_id} onOpen={view.onOpen} />)}
+              {open.slice(0, limit).map(q => <QuestionCard key={q.id} q={q} state={split.data?.states.find(s => s.id === q.state_id)?.name ?? BUCKETS[q.state_id as Bucket] ?? q.state_id} onOpen={view.onOpen} onAnswered={said => answered(q.id, said)} />)}
               {open.length > limit && <button type="button" className={base.btn} onClick={() => setLimit(n => n + 20)}>Show more ({num(open.length - limit)} left)</button>}
             </section>
           )}

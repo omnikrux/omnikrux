@@ -23,7 +23,7 @@ export interface Attention {
 }
 /** How much of what was found is in code. The six statuses add up to `total`. */
 export interface CodeCounts {
-  in_code: number; exceptions: number; needs_you: number; cloud_made: number; elsewhere: number; not_yet: number; total: number; planned_at: string | null;
+  in_code: number; exceptions: number; needs_you: number; cloud_made: number; elsewhere: number; not_yet: number; left_out?: number; total: number; planned_at: string | null;
   /** Not statuses: how many states of the split still wait for the user. */
   states_to_review?: number; states_to_write?: number;
 }

@@ -165,3 +165,62 @@ it("puts what holds the code back before the homes to pick, 20 at a time", async
   await press("Show more (6 left)");
   expect(screen.getAllByRole("form")).toHaveLength(26);
 });
+
+it("lists what will be written and sends only the ticked states", async () => {
+  const sent = api();
+  show();
+  fireEvent.click(await screen.findByRole("checkbox", { name: /billing/ }));
+  expect(screen.getByText(/1 state is not accepted yet\./)).toBeTruthy();
+  await press("Write the code for 1 state");
+  await waitFor(() => expect(sent).toEqual([{ path: "codify", body: { state_ids: ["s1"] } }]));
+});
+
+it("says a finished state is out of date, links it and counts what is in it", async () => {
+  const states = [{ state_id: "s1", name: "shop", step: "done", changes_left: 0, message: null, environment_id: "e-s1", gone: 2, in_code: 12, exceptions: 1, needs_you: 1 }];
+  api({ latest: run({ status: "done", states }), questions: [question] });
+  show();
+  const region = await screen.findByRole("region", { name: "Run" });
+  expect(region.textContent).toContain("Out of date: 2 resources no longer exist.");
+  expect(region.textContent).not.toContain("0 changes");
+  expect(region.textContent).toContain("12 in code, 1 exception, 1 needs you");
+  expect(within(region).getByRole("link", { name: "shop" }).getAttribute("href")).toBe("#/infra/build/e-s1");
+  await press("1 needs you");
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("password"));
+});
+
+it("counts the questions at the top, names a home question and the secret answers", async () => {
+  const home = { ...question, id: "h1", kind: "two_states", label: "State", name: "system", cluster: "shop-eks", region: "eu-west-1", secrets: [] };
+  api({ latest: run({ status: "done" }), questions: [home] });
+  show();
+  await press("1 question needs you");
+  await waitFor(() => expect(document.activeElement?.id).toBe("infra-questions"));
+  expect(screen.getByRole("heading", { name: "Which state does system belong to?" })).toBeTruthy();
+  const text = screen.getByRole("form").textContent;
+  expect(text).toContain("node group of cluster shop-eks, eu-west-1");
+  expect(text).toContain("Keep the cloud's value as an OmniKrux secret");
+});
+
+it("says what was saved and moves to the next question", async () => {
+  api({ latest: run({ status: "done" }), questions: [question, { ...question, id: "q2", label: "token", name: "shop-api" }] });
+  show();
+  const first = within(await screen.findByRole("form", { name: "password, shop-db" }));
+  fireEvent.click(first.getByRole("button", { name: "Answer and plan again" }));
+  expect(await screen.findByText("Saved: shop-db, Make a new one at the next change.")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("token"));
+});
+
+it("says how many resources are left out and opens that list", async () => {
+  api({ latest: run({ status: "done" }), states: { ...split(), left_out: 3 } });
+  show();
+  expect((await screen.findByRole("link", { name: "See them" })).getAttribute("href")).toBe("#/infra/split/left_out");
+  expect(screen.getByText(/3 resources are left out\./)).toBeTruthy();
+});
+
+it("drops the run's old count of questions for the one of now", async () => {
+  const states = [{ state_id: "s1", name: "shop", step: "needs_you", changes_left: null, message: "2 resources need you.", in_code: 3, needs_you: 1 }];
+  api({ latest: run({ status: "done", states }) });
+  show();
+  const region = await screen.findByRole("region", { name: "Run" });
+  expect(region.textContent).toContain("3 in code, 1 needs you");
+  expect(region.textContent).not.toContain("2 resources need you");
+});

@@ -3,10 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
 import { ago, daysLeft, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
+import { useEnvironments } from "./build/api";
 import Build, { buildHash } from "./build/Build";
 import Canvas from "./Canvas";
 import CodeBar from "./discovery/CodeBar";
 import Discovery, { viewOf } from "./discovery/Discovery";
+import { ScanFailed } from "./discovery/parts";
 import PathCheck, { endsFor, type End } from "./PathCheck";
 import { Attention, Changes, Clouds, Grid, Mark } from "./Landing";
 import ResourcePanel from "./ResourcePanel";
@@ -22,12 +24,15 @@ const lookOf = (hash: string) => /^#\/infra\/look\/(\w+)$/.exec(hash)?.[1] ?? nu
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 function EmptyState() {
+  // Removing the last login must not hide what is still managed: code, plans and billed snapshots.
+  const held = useEnvironments().data?.environments.length;
   return (
     <section className={`${styles.island} ${styles.empty}`} aria-label="Cloud">
       <h1>Cloud</h1>
       <p>See, search and debug everything you run in AWS, Azure, Google Cloud and Oracle in one place.</p>
       <p className={styles.hint}>OmniKrux reads your clouds with the accounts you add in Settings. Nothing in a cloud changes until you apply a plan.</p>
       <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/kubernetes">Add a cloud account in Settings</a>
+      {!!held && <p><a href="#/infra/build">See your environments in Build</a></p>}
     </section>
   );
 }
@@ -128,9 +133,9 @@ export default function InfraApp() {
   };
 
   const o = overview.data;
-  if (o && !o.has_logins) return <div className={styles.app}><EmptyState /></div>;
-
   const building = buildHash(hash);
+  if (o && !o.has_logins && !building) return <div className={styles.app}><EmptyState /></div>;
+
   const view = viewOf(hash);
   const here = building ? "build" : view ? view.name : "";
   const views = (
@@ -163,6 +168,7 @@ export default function InfraApp() {
       <header className={styles.top}><h1>Cloud</h1>{views}</header>
       {overview.isError && !o && <p className={styles.alert} data-tone="bad" role="alert"><span><b>Cloud could not be loaded.</b> {failure(overview.error)}</span><button type="button" className={styles.btn} onClick={() => void overview.refetch()}>Try again</button></p>}
       {overview.isPending && <p className={styles.hint} role="status">Loading Cloud…</p>}
+      {o?.accounts.filter(a => a.state === "failed" && a.error).map(a => <ScanFailed key={a.id} a={a} now={now} />)}
       {o && <Build hash={hash} o={o} />}
     </section>
   );

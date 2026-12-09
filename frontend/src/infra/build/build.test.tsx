@@ -279,6 +279,7 @@ describe("final snapshots", () => {
     expect(row("Final backup").queryByRole("button", { name: "Keep" })).toBeNull();
     expect(table.getByText("Removed")).toBeTruthy();
     fireEvent.click(table.getAllByRole("button", { name: "Keep" })[0]);
+    fireEvent.click(table.getByRole("button", { name: /Press again to keep\. It costs money/ }));
     expect(await table.findByText("Kept by you")).toBeTruthy();
     expect(table.getByText("Kept, remove it in your cloud console.")).toBeTruthy();
     expect(sent("POST", "/api/infra/snapshots/s1/keep")).toHaveLength(1);
@@ -288,6 +289,113 @@ describe("final snapshots", () => {
     routes["POST /api/infra/snapshots/s1/keep"] = () => [409, { detail: { code: "snapshot_gone", message: "This snapshot is already being removed." } }];
     open("#/infra/build/e1");
     fireEvent.click(await screen.findByRole("button", { name: "Keep" }));
+    fireEvent.click(screen.getByRole("button", { name: /Press again to keep/ }));
     expect((await screen.findByRole("alert")).textContent).toContain("already being removed");
+  });
+});
+
+describe("an environment written from the cloud", () => {
+  const written = (over: Partial<Environment> = {}) => environment({
+    definitions: [], status: "in_code", last_apply_at: null, from_cloud: true, resource_count: 2, needs_you: 1, removable: true, protected: false,
+    code: { "main.tf": 'resource "aws_s3_bucket" "logs" {}' },
+    resources: [
+      { id: "r1", name: "logs", type: "S3 bucket", address: "aws_s3_bucket.logs", status: "in_code", exception_reason: null },
+      { id: "r2", name: "db", type: "Database", address: "aws_db_instance.db", status: "exceptions", exception_reason: "password" },
+    ], ...over,
+  });
+
+  it("is read only, shows the code and can be checked against the cloud", async () => {
+    env = written();
+    current = plan({ changes: [] });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/code was written from the cloud/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Add a resource" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Generated OpenTofu code" }).textContent).toContain("aws_s3_bucket");
+    expect(screen.getByText("Exception: password")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "1 resource needs you" }).getAttribute("href")).toBe("#/infra/code");
+    fireEvent.click(screen.getByRole("button", { name: "Check against the cloud" }));
+    expect(await screen.findByText(/2 resources checked, no changes\./)).toBeTruthy();
+    expect(screen.getByText(/values the cloud sets by itself/)).toBeTruthy();
+    expect(sent("PUT", "/api/infra/environments/e1/definitions")).toHaveLength(0);
+  });
+
+  it("says why it cannot be checked without its login", async () => {
+    env = written({ account_ids: ["gone"] });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/cannot be checked against the cloud/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Check against the cloud" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says that removing keeps every resource", async () => {
+    env = written();
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Remove environment" }));
+    expect(screen.getByRole("button", { name: /Every resource stays in the cloud\. Press again/ })).toBeTruthy();
+  });
+
+  it("says it is out of date when resources are gone, on the card and on the plan", async () => {
+    env = written({ gone: 2, plan_id: "p1" });
+    current = plan({ changes: [] });
+    open("#/infra/build");
+    expect(await screen.findByRole("link", { name: /2 resources no longer exist/ })).toBeTruthy();
+    cleanup();
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Last plan" }));
+    expect(await screen.findByText(/Out of date: 2 resources of this environment/)).toBeTruthy();
+    expect(screen.queryByText(/Live matches|no changes\./)).toBeNull();
+  });
+});
+
+describe("what the screens say", () => {
+  it("explains an empty environment that came from Split", async () => {
+    env = environment({ definitions: [], status: "new", last_apply_at: null });
+    routes["GET /api/infra/split"] = () => [200, { states: [{ id: "s1", environment_id: "e1", count: 4 }] }];
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/4 resources came from Split/)).toBeTruthy();
+    expect(screen.queryByText("Add a resource to plan.")).toBeNull();
+  });
+
+  it("says why an empty new environment cannot be planned, and offers to remove it", async () => {
+    env = environment({ definitions: [], status: "failed", last_apply_at: null, removable: true });
+    open("#/infra/build/e1");
+    expect(await screen.findByText("Add a resource to plan.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove environment" })).toBeTruthy();
+  });
+
+  it("says what drift was checked against, and what it does not check", async () => {
+    env = environment({ definitions: [def("logs", "bucket")] });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/Checked against the last scan, .*only checked by Review plan\./)).toBeTruthy();
+  });
+
+  it("locks the editor during an apply", async () => {
+    env = environment({ status: "applying" });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/It cannot be cancelled/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "VM" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Review plan" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says a block is to be destroyed until it is, and focuses Applied", async () => {
+    env = environment({ protected: false, plan_id: "p1", status: "plan_waiting" });
+    current = plan({ changes: [{ key: "orders-db", action: "delete", fields: [{ name: "size", before: "db.t3.micro", after: null }], note: null }] });
+    routes["POST /api/infra/plans/p1/apply"] = () => { current = { ...current, status: "applied" }; return [200, current]; };
+    open("#/infra/build/e1");
+    expect(await screen.findByRole("group", { name: /orders-db.*to be destroyed/ })).toBeTruthy();
+    expect(screen.getByText("More values")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 change" }));
+    const applied = await screen.findByText("Applied.");
+    await waitFor(() => expect(document.activeElement).toBe(applied.closest("p")));
+  });
+
+  it("offers the account's regions and marks an environment whose login is removed", async () => {
+    env = environment({ account_ids: ["gone"] });
+    routes["GET /api/infra/coverage"] = () => [200, { accounts: [{ id: "a1", regions: [{ region: "eu-west-1", enabled: true }, { region: "global", enabled: true }] }] }];
+    open("#/infra/build");
+    expect((await screen.findByRole("link", { name: /prod/ })).textContent).toContain("login removed");
+    fireEvent.click(screen.getByRole("button", { name: "New environment" }));
+    expect(await screen.findByRole("option", { name: "eu-west-1" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "global" })).toBeNull();
+    expect(screen.getByText("Lowercase letters, numbers and hyphens.")).toBeTruthy();
   });
 });

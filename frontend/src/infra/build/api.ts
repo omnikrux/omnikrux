@@ -9,14 +9,18 @@ export interface Definition {
   core: Record<string, unknown>; extras: Record<string, unknown>;
   links: { to: string; kind: LinkKind }[]; adopted_from: string | null;
 }
-export type EnvStatus = "in_sync" | "drift" | "plan_waiting" | "applying" | "failed" | "new" | "changed";
+export type EnvStatus = "in_sync" | "drift" | "plan_waiting" | "applying" | "failed" | "new" | "changed" | "in_code";
 export interface Environment {
   id: string; service: string; name: string; protected: boolean; account_ids: string[]; region: string; definitions: Definition[];
   status: EnvStatus; last_apply_at: string | null; plan_id: string | null; secrets: { id: string; key: string; name: string }[];
   problems?: Saved["problems"]; // sent when one environment is read
   snapshots: Snapshot[];
+  from_cloud?: boolean; // its code was written from the cloud, so there are no definitions to edit
+  resource_count?: number; needs_you?: number; removable?: boolean;
+  code?: Record<string, string>; resources?: CodeResource[]; // sent when one environment is read
   gone?: number; // resources of it that are no longer in the cloud
 }
+export interface CodeResource { id: string; name: string; type: string; address: string | null; status: string; exception_reason: string | null }
 export type SnapshotStatus = "waiting" | "removing" | "removed" | "kept" | "failed" | "left";
 export interface Snapshot {
   id: string; name: string | null; source: string; kind: "database" | "disk"; type: string; provider: Provider;
@@ -59,7 +63,15 @@ export const useEnvironments = () => useQuery({
   refetchInterval: q => (q.state.data?.environments.some(e => e.status === "applying") ? 5_000 : 60_000),
 });
 /** Never served from an old cache: the editor starts from these definitions and saves them back. */
-export const useEnvironment = (id: string) => useQuery({ queryKey: ["infra", "environment", id], queryFn: () => getJson<Environment>(env(id)), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false });
+export const useEnvironment = (id: string) => useQuery({
+  queryKey: ["infra", "environment", id], queryFn: () => getJson<Environment>(env(id)), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false,
+  // Nothing can be edited during an apply, so reading again is safe and unlocks the screen when it ends.
+  refetchInterval: q => (q.state.data?.status === "applying" ? 5_000 : false),
+});
+/** For resources an environment holds that the last scan no longer found. */
+export const goneText = (n: number) => `${n} ${n === 1 ? "resource no longer exists" : "resources no longer exist"}`;
+/** The regions the last scan read for each account. */
+export const useAccountRegions = () => useQuery({ queryKey: ["infra", "coverage"], queryFn: () => getJson<{ accounts: { id: string; regions: { region: string; enabled: boolean }[] }[] }>(`${BASE}/coverage`) });
 export const useDrift = (id: string, enabled: boolean) => useQuery({
   queryKey: ["infra", "drift", id], queryFn: () => getJson<{ items: Drift[]; checked_at: string | null }>(`${env(id)}/drift`), enabled, gcTime: 0, refetchInterval: 60_000,
 });

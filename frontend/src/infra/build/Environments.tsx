@@ -4,13 +4,14 @@ import { failure } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, type Overview } from "../api";
 import { Lock, Mark } from "../Landing";
-import { adopt, adoptPreview, createEnvironment, useEnvironments, type AdoptRow, type EnvStatus, type Environment } from "./api";
+import { plural } from "../discovery/parts";
+import { adopt, adoptPreview, createEnvironment, goneText, useAccountRegions, useEnvironments, type AdoptRow, type EnvStatus, type Environment } from "./api";
 import { ORACLE_LATER } from "./model";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
 const STATUS: Record<EnvStatus, [string, string]> = {
-  in_sync: ["In sync", "ok"], drift: ["Drift", "warn"], plan_waiting: ["Plan waiting", "info"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"], changed: ["Edited since apply", "info"],
+  in_sync: ["In sync", "ok"], drift: ["Drift", "warn"], plan_waiting: ["Plan waiting", "info"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"], changed: ["Edited since apply", "info"], in_code: ["In code", "ok"],
 };
 const snapshotCount = (e: Environment) => e.snapshots.filter(s => s.status !== "removed").length;
 
@@ -20,11 +21,14 @@ export function StatusBadge({ status }: { status: EnvStatus }) {
 }
 /** The card's one line: what happened last and when. */
 function statusLine(e: Environment, now: Date): [string, string] {
+  // Said first: whatever the last run said, the code now names things that are not there.
+  if (e.gone) return [goneText(e.gone), "warn"];
   const when = e.last_apply_at && ago(e.last_apply_at, now);
   const since = when ? `applied ${when}` : "never applied";
   const lines: Record<EnvStatus, string> = {
     in_sync: `In sync, ${since}`, changed: `Edited since the apply ${when}`, drift: `Drifted since the apply ${when}`,
     plan_waiting: `Plan waiting, ${since}`, applying: "Applying now", failed: `Last run failed, ${since}`, new: "Never applied",
+    in_code: `In code, ${plural(e.resource_count ?? 0, "resource")}${e.needs_you ? `, ${e.needs_you} ${e.needs_you === 1 ? "needs" : "need"} you` : ""}`,
   };
   return [lines[e.status] ?? e.status, STATUS[e.status]?.[1] ?? "info"];
 }
@@ -46,11 +50,16 @@ function Panel({ title, onClose, children }: { title: string; onClose(): void; c
   );
 }
 
+/** The server refuses anything else for a new service or environment name. */
+const KEY = String.raw`[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?`;
+const KEY_HINT = "Lowercase letters, numbers and hyphens.";
+
 function NewEnvironment({ o, services, onClose }: { o: Overview; services: string[]; onClose(): void }) {
   const [v, setV] = useState({ service: "", name: "", account_id: o.accounts[0]?.id ?? "", region: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV(x => ({ ...x, [k]: e.target.value }));
+  const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV(x => ({ ...x, [k]: e.target.value, ...(k === "account_id" && { region: "" }) }));
+  const read = useAccountRegions().data?.accounts.find(a => a.id === v.account_id)?.regions.filter(r => r.enabled && r.region !== "global").map(r => r.region) ?? [];
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -60,11 +69,14 @@ function NewEnvironment({ o, services, onClose }: { o: Overview; services: strin
   return (
     <Panel title="New environment" onClose={onClose}>
       <form className={shared.pathForm} onSubmit={submit}>
-        <label className={styles.fl}><span>Service</span><input className={shared.field} required list="okx-services" value={v.service} onChange={set("service")} /></label>
+        <label className={styles.fl}><span>Service</span><input className={shared.field} required list="okx-services" pattern={KEY} maxLength={63} title={KEY_HINT} aria-describedby="okx-key-hint" value={v.service} onChange={set("service")} /></label>
         <datalist id="okx-services">{services.map(s => <option key={s} value={s} />)}</datalist>
-        <label className={styles.fl}><span>Name</span><input className={shared.field} required placeholder="dev, staging, prod" value={v.name} onChange={set("name")} /></label>
+        <label className={styles.fl}><span>Name</span><input className={shared.field} required pattern={KEY} maxLength={63} title={KEY_HINT} aria-describedby="okx-key-hint" placeholder="dev, staging, prod" value={v.name} onChange={set("name")} /></label>
+        <p id="okx-key-hint" className={shared.hint}>{KEY_HINT}</p>
         <label className={styles.fl}><span>Account</span><select className={shared.field} required value={v.account_id} onChange={set("account_id")}>{o.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-        <label className={styles.fl}><span>Region</span><input className={shared.field} required placeholder="eu-west-1" value={v.region} onChange={set("region")} /></label>
+        <label className={styles.fl}><span>Region</span>{read.length
+          ? <select className={shared.field} required value={v.region} onChange={set("region")}><option value="">Pick a region…</option>{read.map(r => <option key={r} value={r}>{r}</option>)}</select>
+          : <input className={shared.field} required placeholder="eu-west-1" value={v.region} onChange={set("region")} />}</label>
         <p className={shared.hint}>prod, production and names starting with prod- or production- start protected. Nothing is created in the cloud until you apply a plan.</p>
         {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
         <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || !v.account_id}>Create environment</button>
@@ -105,6 +117,7 @@ function Adopt({ service, environment, onClose }: { service: string; environment
           ))}
         </ul>
       )}
+      {rows && <p><a href="#/infra/split">Open Split</a></p>}
       {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
       {oracle && <p className={shared.hint}>{ORACLE_LATER} Adopting needs a plan, so a group with Oracle resources ticked cannot be adopted yet.</p>}
       {rows && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || oracle || chosen.length === 0} onClick={go}>{busy ? "Writing the definitions…" : `Adopt ${chosen.length} ${chosen.length === 1 ? "resource" : "resources"}`}</button>}
@@ -131,7 +144,7 @@ export default function Environments({ o }: { o: Overview }) {
         <>
           <div className={styles.listHead}>
             <p>Create and change resources through plans. Every change is written as code and applied only after you confirm.</p>
-            <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} onClick={() => setCreating(true)}>New environment</button>
+            <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={o.accounts.length === 0} onClick={() => setCreating(true)}>New environment</button>
           </div>
           {services.length === 0 && <p className={shared.hint}>No environments yet. Make a new one, or tag resources with a service and an environment so they can be adopted.</p>}
           {services.map(service => (
@@ -142,6 +155,7 @@ export default function Environments({ o }: { o: Overview }) {
                   <a key={e.id} className={styles.card} href={`#/infra/build/${encodeURIComponent(e.id)}`}>
                     <b>{e.name}{e.protected && protectedMark}</b>
                     <small data-tone={statusLine(e, now)[1]}>{statusLine(e, now)[0]}</small>
+                    {e.account_ids.length > 0 && !o.accounts.some(a => e.account_ids.includes(a.id)) && <small data-tone="warn">login removed</small>}
                     {snapshotCount(e) > 0 && <small>{snapshotCount(e)} final {snapshotCount(e) === 1 ? "snapshot" : "snapshots"}</small>}
                   </a>
                 ))}

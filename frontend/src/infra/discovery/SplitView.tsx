@@ -167,7 +167,8 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
 function Review({ split, view }: { split: Split; view: ViewProps }) {
   const client = useQueryClient();
   const code = useOverview().data?.code;
-  const [panel, setPanel] = useState<string | null>(null);
+  // "See them" on Write the code lands on the Leave out list.
+  const [panel, setPanel] = useState<string | null>(() => (location.hash === "#/infra/split/left_out" ? "left_out" : null));
   const [from, setFrom] = useState({ state: "", resource: "", movable: false });
   const [said, setSaid] = useState("");
   const [all, setAll] = useState<"" | "sure" | "going">("");
