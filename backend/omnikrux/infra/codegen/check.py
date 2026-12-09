@@ -11,7 +11,8 @@ _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _META = {"provider", "count", "for_each", "depends_on", "lifecycle", "provisioner", "connection",
          "dynamic"}  # fmt: skip
 _SECRET = re.compile(
-    r"(^|_)(password|passwd|secret|private_?key|token|api_?key|credentials?)(_wo)?$"
+    r"(^|_)(password|passwd|secret(_access)?(_key)?|access_?key|private_?key(_pem)?|token"
+    r"|api_?key|credentials?|connection_?string)(_wo)?$"
 )
 _HUMP = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _PORTS = re.compile(r"(\d{1,5})(-(\d{1,5}))?")

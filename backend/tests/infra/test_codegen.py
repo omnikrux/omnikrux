@@ -318,5 +318,16 @@ def test_a_secret_under_any_spelling_in_a_map_is_refused(name):
     assert [p["field"] for p in validate(definition)] == [f"extras.metadata.{name}"]
 
 
+def test_the_usual_cloud_key_names_are_secret():
+    names = ["AWS_SECRET_ACCESS_KEY", "secret_key", "SecretAccessKey", "primary_access_key",
+             "connection_string", "private_key_pem"]  # fmt: skip
+    assert all(map(secret_name, names))
+
+
 def test_names_about_secrets_stay_visible():
-    assert not any(map(secret_name, ["password_length", "kms_key_id", "secret_arn", "SecretArn"]))
+    assert not any(
+        map(
+            secret_name,
+            ["password_length", "kms_key_id", "secret_arn", "SecretArn", "access_key_id"],
+        )
+    )
