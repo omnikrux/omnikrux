@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
 import { CopyButton } from "../features/inspector/CopyButton";
 import { ago, daysLeft, providerOf, RELATION, useDetail, useResource, type Detail, type Resource } from "./api";
+import { consoleUrl } from "./console";
 import { AccessTab, ChangesTab, HealthTab, TabRow, type TabId } from "./DebugTabs";
 import { Coded } from "./discovery/parts";
 import styles from "./Infra.module.css";
@@ -38,6 +39,7 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
   const live = useDetail(id, one.isSuccess);
   useEffect(() => { root.current?.focus(); }, []);
   const r = one.data?.resource;
+  const cloud = r ? consoleUrl(r) : null;
   // The live read answered, or (when it could not even be asked) the cached detail.
   const detail = live.data ?? one.data?.detail ?? null;
   const rich = detail ? detail.rich : null;
@@ -48,6 +50,8 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
         <h2>{r?.name ?? "Resource"}</h2>
         {r && ["vm", "database", "lb"].includes(r.kind ?? "") && <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={() => onCheckPath(r)}>Check a path</button>}
         {r?.kind === "network" && <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={() => onCanvas(r)}>Canvas</button>}
+        {r && <a className={`${styles.btn} ${styles.btnSm}`} href={`#/infra/map?focus=${encodeURIComponent(r.id)}`}>Show on map</a>}
+        {cloud && <a className={`${styles.btn} ${styles.btnSm}`} href={cloud.url} target="_blank" rel="noopener noreferrer">{cloud.label}</a>}
         <button type="button" className={`${styles.btn} ${styles.btnGhost}`} onClick={onClose}>Close</button>
       </div>
       <TabRow tab={tab} onTab={setTab} />

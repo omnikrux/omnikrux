@@ -12,7 +12,7 @@ import s from "./CloudSettings.module.css";
 
 type Source = "cli" | "entered";
 
-function accountInput(provider: CloudProvider, source: Source, form: FormData, secret: string, passphrase: string): AccountIn {
+export function accountInput(provider: CloudProvider, source: Source, form: FormData, secret: string, passphrase: string): AccountIn {
   const field = (name: string) => String(form.get(name) ?? "").trim();
   const parseRegions = () => field("regions").split(",").map(region => region.trim()).filter(Boolean);
   switch (provider) {
@@ -63,7 +63,7 @@ function LoginChoice({ label, name, login, defaultValue }: {
   </label> : <TextField label={label} name={name} defaultValue={defaultValue} />;
 }
 
-function AccountFields({ provider, source, login }: { provider: CloudProvider; source: Source; login?: CliLogin }) {
+export function AccountFields({ provider, source, login, keysOnly }: { provider: CloudProvider; source: Source; login?: CliLogin; keysOnly?: boolean }) {
   const cli = source === "cli";
   switch (provider) {
     case "azure": return cli ? <LoginChoice label="Subscription" name="subscription_id" login={login} /> : <>
@@ -75,7 +75,7 @@ function AccountFields({ provider, source, login }: { provider: CloudProvider; s
       : <TextField label="Project ID" name="project_id" />;
     case "aws": return <>
       {cli ? <LoginChoice label="Profile" name="profile" login={login} /> : <TextField label="Access key ID" name="access_key_id" />}
-      <TextField label="Regions" name="regions" required={!cli}><small>Comma-separated, e.g. us-east-1, us-west-2</small></TextField>
+      {!keysOnly && <TextField label="Regions" name="regions" required={!cli}><small>Comma-separated, e.g. us-east-1, us-west-2</small></TextField>}
     </>;
     case "oci": return <>
       {cli ? <LoginChoice label="Profile" name="profile" login={login} defaultValue="DEFAULT" /> : <>
@@ -83,15 +83,15 @@ function AccountFields({ provider, source, login }: { provider: CloudProvider; s
         <TextField label="User OCID" name="user_ocid" />
         <TextField label="Fingerprint" name="fingerprint" />
       </>}
-      <TextField label="Regions" name="regions" required={!cli}><small>Comma-separated, e.g. us-ashburn-1</small></TextField>
+      {!keysOnly && <TextField label="Regions" name="regions" required={!cli}><small>Comma-separated, e.g. us-ashburn-1</small></TextField>}
     </>;
   }
 }
 
 // The server's own patterns (cloud/types.py), checked here so a typo does not cost the typed secret.
-const REGION = { aws: /^[a-z]{2}(-[a-z]+)+-\d+$/, oci: /^[a-z]{2}-[a-z]+-\d+$/ };
+export const REGION = { aws: /^[a-z]{2}(-[a-z]+)+-\d+$/, oci: /^[a-z]{2}-[a-z]+-\d+$/ };
 
-function inputProblem(body: AccountIn): string | null {
+export function inputProblem(body: AccountIn): string | null {
   if (body.source === "workload" || (body.provider !== "aws" && body.provider !== "oci")) return null;
   const { provider } = body;
   const bad = body.regions?.find(region => !REGION[provider].test(region));
@@ -100,19 +100,19 @@ function inputProblem(body: AccountIn): string | null {
   return null;
 }
 
-const SECRET_LABEL = { azure: "Client secret", aws: "Secret access key", gcp: "Service account key JSON", oci: "Private key (PEM)" };
+export const SECRET_LABEL = { azure: "Client secret", aws: "Secret access key", gcp: "Service account key JSON", oci: "Private key (PEM)" };
 const KEY_FILES = { gcp: ".json,application/json", oci: ".pem,.key" };
 // A service-account JSON or a PEM key is a few KB; anything far larger isn't a key.
 const MAX_KEY_BYTES = 64 * 1024;
 
-type LoadedKey = { name: string; bytes: number };
+export type LoadedKey = { name: string; bytes: number };
 
 /**
  * A private key for Google Cloud or Oracle Cloud: read from a file (never drawn on screen), or
  * pasted into a field that stays masked until "Show key". The text lives only in the dialog's
  * state, which the dialog clears on submit, close and failure.
  */
-function KeyField({ provider, value, loaded, onKey }: {
+export function KeyField({ provider, value, loaded, onKey }: {
   provider: "gcp" | "oci"; value: string; loaded: LoadedKey | null;
   onKey: (value: string, loaded: LoadedKey | null) => void;
 }) {

@@ -1,6 +1,6 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { clusterLifecycle } from "./clusterLifecycle";
-import { deleteEmpty, getJson, postEmpty, postJson } from "./http";
+import { deleteEmpty, getJson, patchJson, postEmpty, postJson, putJson } from "./http";
 import type { AccountIn, CliLogin, CloudAccount, Cluster, Discovered, SettingsInfo } from "./types";
 import { CLUSTERS_QUERY_KEY, evictClusters } from "./useClusters";
 
@@ -35,6 +35,19 @@ function invalidateCloud(client: QueryClient) {
 
 export async function connectAccount(client: QueryClient, body: AccountIn): Promise<CloudAccount> {
   const account = await postJson<CloudAccount>("/api/cloud/accounts", body, { cache: "no-store" });
+  invalidateCloud(client);
+  return account;
+}
+
+export async function editAccount(client: QueryClient, id: string, body: { name: string; regions?: string[] }): Promise<CloudAccount> {
+  const account = await patchJson<CloudAccount>(`/api/cloud/accounts/${encodeURIComponent(id)}`, body);
+  invalidateCloud(client);
+  return account;
+}
+
+/** The server checks the new keys before it keeps them; the old ones are never sent here. */
+export async function replaceKeys(client: QueryClient, id: string, body: AccountIn): Promise<CloudAccount> {
+  const account = await putJson<CloudAccount>(`/api/cloud/accounts/${encodeURIComponent(id)}/keys`, body);
   invalidateCloud(client);
   return account;
 }

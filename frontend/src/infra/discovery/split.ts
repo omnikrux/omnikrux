@@ -35,5 +35,6 @@ export const propose = () => postJson<unknown>(BASE);
 export const rename = (id: string, name: string) => patchJson<unknown>(`${BASE}/states/${enc(id)}`, { name });
 export const merge = (state_ids: string[], name: string) => postJson<unknown>(`${BASE}/merge`, { state_ids, name });
 export const splitByType = (id: string) => postJson<unknown>(`${BASE}/states/${enc(id)}/split`, { by: "type" });
-export const move = (what: { resource_ids: string[] } | { group: Group }, to: string) => postJson<unknown>(`${BASE}/move`, { ...what, to });
+export const move = (what: { resource_ids: string[] } | { group: Group }, to: string, new_name?: string) => postJson<unknown>(`${BASE}/move`, { ...what, to, ...(new_name ? { new_name } : {}) });
+export const undoAccept = (id: string) => postJson<unknown>(`${BASE}/states/${enc(id)}/undo`);
 export const accept = (what: { state_ids: string[] } | { all: true }) => postJson<unknown>(`${BASE}/accept`, what);

@@ -7,13 +7,14 @@ import { useNow } from "../../hooks/useNow";
 import { ProviderBadge } from "../territories/ProviderBadge";
 import { formatAgo } from "../territories/model";
 import { ConnectAccountDialog } from "./ConnectAccountDialog";
+import { EditAccountDialog } from "./EditAccountDialog";
 import { LoginsSection } from "./LoginsSection";
 import { SettingsRemovalDialog } from "./RemoveClusterDialog";
 import { CLOUD_PROVIDERS } from "./cloudProviders";
 import s from "./CloudSettings.module.css";
 import settings from "./SettingsView.module.css";
 
-function AccountCard({ account, now, onRemove }: { account: CloudAccount; now: Date; onRemove: () => void }) {
+function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount; now: Date; onEdit: () => void; onRemove: () => void }) {
   const client = useQueryClient();
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +48,7 @@ function AccountCard({ account, now, onRemove }: { account: CloudAccount; now: D
     </div>
     <div className={s.controls}>
       <button type="button" disabled={checking} aria-label={checking ? undefined : `Check now for ${account.name}`} onClick={() => void checkNow()}>{checking ? "Checking…" : "Check now"}</button>
+      <button type="button" disabled={checking} aria-label={`Edit ${account.name}`} onClick={onEdit}>Edit</button>
       <button type="button" disabled={checking} aria-label={`Remove ${account.name}`} onClick={onRemove}>Remove</button>
     </div>
   </li>;
@@ -59,6 +61,7 @@ export function AccountsSection() {
   const heading = useRef<HTMLHeadingElement>(null);
   const now = useNow(30_000);
   const [connecting, setConnecting] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<CloudAccount | null>(null);
   const target = accounts.data?.find(account => account.id === removing?.id) ?? removing;
 
@@ -75,9 +78,10 @@ export function AccountsSection() {
     {accounts.isError && <p className={s.warning} role="alert">{failure(accounts.error)} <button type="button" onClick={() => void accounts.refetch()}>Retry accounts</button></p>}
     {accounts.data?.length === 0 && <p className={s.muted}>No cloud accounts yet. Connect one: the Kubernetes app finds its clusters, and the Cloud app reads its resources so you can search, debug and write them as code.</p>}
     {!!accounts.data?.length && <ul className={s.items} aria-label="Connected accounts">
-      {accounts.data.map(account => <AccountCard key={account.id} account={account} now={now} onRemove={() => setRemoving(account)} />)}
+      {accounts.data.map(account => <AccountCard key={account.id} account={account} now={now} onEdit={() => setEditing(account.id)} onRemove={() => setRemoving(account)} />)}
     </ul>}
     {connecting && <ConnectAccountDialog logins={logins.data ?? []} onClose={() => setConnecting(false)} />}
+    {accounts.data?.find(a => a.id === editing) && <EditAccountDialog account={accounts.data.find(a => a.id === editing)!} onClose={() => setEditing(null)} />}
     {target && <SettingsRemovalDialog provider={target.kube_provider}
       title={`Remove the ${CLOUD_PROVIDERS[target.provider].account} ${target.name}?`}
       onRemove={() => removeAccount(client, target.id)} onClose={() => setRemoving(null)} focusAfterRemoval={heading}>
