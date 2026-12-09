@@ -89,8 +89,12 @@ def _cell(key: str, r: Resource, v: View, now: datetime):
         return r.name
     if key == "state":
         return r.state
-    if key == "region" and r.type != "s3:bucket":
+    if key == "region":
         return r.region
+    if key == "public" and r.type == "s3:bucket":  # S3 reads are billed: only on open
+        if "public" not in r.facts:
+            return "Not read yet, open the bucket"
+        return {True: "Yes", False: "No"}.get(r.facts["public"], "Not known")
     if key == "native_id":
         return r.native_id
     if key == "account":
@@ -192,6 +196,7 @@ async def coverage(
         out.append({
             "id": i, "name": listed["name"], "read_at": iso(row.updated_at if row else None),
             "next_scan_at": iso(utc(tried) + SYNC_EVERY) if tried else None,
+            "tried_at": iso(tried),
             "regions": row.regions if row else [], "services": services[i],
         })  # fmt: skip
     return {"accounts": out}
@@ -242,13 +247,13 @@ async def map_(
     for r in rows:
         tile = {"id": r.id, "name": r.name, "type": r.type, "kind": r.kind, "state": r.state,
                 "ownership": ownership(r), "looks": rules.look_list(r.looks)}  # fmt: skip
+        place = r.region or GLOBAL
+        regions.add(place)  # a region with only folded resources still gets its column
         if r.ownership in ("cloud_made", "elsewhere"):
             fog[r.ownership].append(tile)
         elif r.service is None:
             fog["no_service"].append(tile)
         else:
-            place = r.region or GLOBAL
-            regions.add(place)
             territories.setdefault((r.service, r.environment, place), []).append(tile)
     return {
         "read_at": await _read_at(session, v, ids, where),

@@ -16,7 +16,7 @@ from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from omnikrux.infra import catalog, rules, search, split
-from omnikrux.infra.environments import begin, finish, name_field
+from omnikrux.infra.environments import begin, finish
 from omnikrux.infra.models import (
     Account,
     CodifyRun,
@@ -36,6 +36,9 @@ from omnikrux.infra.routes import Session, View, fail, iso, view
 PAGE = 100
 BUCKETS = ("no_clear_home", "left_out")
 IN_PLAY = ("codable", "omnikrux")  # made by the cloud and owned elsewhere are never in a state
+WRITTEN = ("in_code", "exceptions")
+EDITED = "edited by you"  # the reason that keeps a state through the next proposal
+MOVED = "Moved by you"
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/split")
@@ -90,11 +93,10 @@ def environment_name(state: SplitState) -> tuple[str, str]:
 # ---------------------------------------------------------------- the proposal
 
 
-async def _states_of_account(session, state, account: dict, taken: set) -> tuple:
-    """Proposes one account's states: (kept state ids, new states, new members). Only reads.
-    Accepted states and what the user left out stay as they are."""
-    # shortcut: renames and moves in states not yet accepted are made again from the signals,
-    # keep them across proposals if people lose review work to this
+async def _states_of_account(session, state, account: dict, taken: set, several: bool) -> tuple:
+    """Proposes one account's states: (kept state ids, new states, new members, replaced ids).
+    Only reads. Accepted states, the states the user changed, and what the user left out or moved
+    to No clear home stay as they are."""
     rows = list(await session.scalars(
         select(Resource).where(Resource.account_id == account["id"],
                                Resource.ownership.in_(IN_PLAY))
@@ -110,22 +112,45 @@ async def _states_of_account(session, state, account: dict, taken: set) -> tuple
     existing = list(await session.scalars(
         select(SplitState).where(SplitState.account_id == account["id"])
     ))  # fmt: skip
-    kept = {s.id: s for s in existing if s.environment_id is not None}
     members = list(await session.scalars(
         select(SplitMember).where(SplitMember.account_id == account["id"])
     ))  # fmt: skip
     environments = {e.id: e for e in await session.scalars(select(Environment))}
-    of_env = {s.environment_id: s for s in kept.values()}
+    here = {r.id: r for r in rows}
+    alive = {m.state_id for m in members if m.resource_id in here}
+    kept = {
+        s.id: s
+        for s in existing
+        if s.environment_id is not None or (EDITED in s.reasons and s.id in alive)
+    }
+    of_env = {s.environment_id or s.id: s for s in kept.values()}
+    yours = {s.id for s in kept.values() if s.environment_id is None}
     fixed: dict[str, tuple] = {}
+    known: set[str] = set()  # the rows that stay as they are
+    replaced: list[str] = []  # the user's rows Build has taken over meanwhile
     for m in members:
+        moved = m.state_id == "no_clear_home" and m.why == MOVED
         if m.state_id == "left_out":
             fixed[m.resource_id] = split.LEFT_OUT
-        elif m.state_id in kept:
-            fixed[m.resource_id] = ("env", kept[m.state_id].environment_id)
+        elif moved or m.state_id in kept:
+            row = here.get(m.resource_id)
+            if (moved or m.state_id in yours) and row and row.environment_id in environments:
+                replaced.append(m.resource_id)
+                continue
+            known.add(m.resource_id)
+            if moved:
+                fixed[m.resource_id] = split.NO_HOME
+            else:
+                s = kept[m.state_id]
+                fixed[m.resource_id] = ("env", s.environment_id or s.id)
     for r in rows:
         if r.id not in fixed and r.environment_id in environments:
             fixed[r.id] = ("env", r.environment_id)
     labels = {i: f"{e.service}-{e.name}" for i, e in environments.items()}
+    labels |= {i: kept[i].name for i in yours}
+    foundations = {e.id for e in environments.values() if e.service == "foundation"} | {
+        s.environment_id or s.id for s in kept.values() if s.kind == "foundation"
+    }
     parents = {r.id: r.parent_id for r in rows}
 
     def decide() -> dict:
@@ -133,11 +158,10 @@ async def _states_of_account(session, state, account: dict, taken: set) -> tuple
         for rid, parent in parents.items():
             if parent in parents:  # a node group needs its cluster
                 uses[rid].add(parent)
-        return split.propose(items, uses, fixed, labels)
+        return split.propose(items, uses, fixed, labels, foundations, yours)
 
     placed = await asyncio.to_thread(decide)  # off the loop: thousands of documents
 
-    known = {m.resource_id for m in members if m.state_id in kept}  # the rows that stay
     homes: dict[tuple, list[str]] = defaultdict(list)
     for rid, p in placed.items():
         homes[p.home].append(rid)
@@ -177,40 +201,54 @@ async def _states_of_account(session, state, account: dict, taken: set) -> tuple
                     reasons += [f"tag env={home[2]}"] if home[2] else []
                     linked = sum(not placed[i].why.startswith("Tag ") for i in ids)
                     reasons += [f"{linked} follow links"] if linked else []
+                    reasons += [
+                        f"more of {s.name}, which is accepted (may replace resources of {s.name}):"
+                        " adopt these from the resource panel to add them there"
+                        for s in kept.values()
+                        if s.environment_id and (s.service, s.environment) == (home[1], home[2])
+                    ]
                 else:
                     shared = any(placed[i].why.startswith("Shared") for i in ids)
                     reasons = ["shared by several states"] if shared else []
                     reasons += [f"{home[1]} resources"]
                     reasons += ["global"] if home[1] != "network" else []
                 row.reasons = reasons + ([f"region {region}"] if region else [])
-                row.name = _free_name(row, base[:90], account["name"], taken)
-            taken.add(row.name)
+                row.name = _free_name(row, base[:90], account["name"], several, taken)
+            taken.add(row.name.lower())
             new_states.append(row)
             state_id = row.id
         for rid in ids:
-            if home == split.LEFT_OUT or (rid in known and home[0] == "env"):
+            if home == split.LEFT_OUT or rid in known:
                 continue  # kept rows stay as they are
             p = placed[rid]
-            why = "Already in this environment" if home[0] == "env" else p.why
+            built = home[0] == "env" and home[1] not in yours
+            why = "Already in this environment" if built else p.why
             new_members.append({
                 "resource_id": rid, "account_id": account["id"], "state_id": state_id,
                 "why": why, "sure": p.sure, "type": types[rid],
                 "status": "in_code" if rid in owned else "not_yet",
             })  # fmt: skip
 
-    return list(kept), new_states, new_members
+    return list(kept), new_states, new_members, replaced
 
 
-async def _write(session, account_id: str, kept: list, new_states: list, new_members: list) -> None:
+async def _write(
+    session, account_id: str, kept: list, new_states: list, new_members: list, replaced: list
+) -> None:
     await session.execute(
         delete(SplitMember).where(
             SplitMember.account_id == account_id,
             SplitMember.state_id.not_in([*kept, "left_out"]),
+            ~((SplitMember.state_id == "no_clear_home") & (SplitMember.why == MOVED)),
         )
     )
+    if replaced:
+        await session.execute(delete(SplitMember).where(SplitMember.resource_id.in_(replaced)))
     await session.execute(
         delete(SplitState).where(
-            SplitState.account_id == account_id, SplitState.environment_id.is_(None)
+            SplitState.account_id == account_id,
+            SplitState.environment_id.is_(None),
+            SplitState.id.not_in(kept),
         )
     )
     session.add_all(new_states)
@@ -218,14 +256,14 @@ async def _write(session, account_id: str, kept: list, new_states: list, new_mem
         await session.execute(insert(SplitMember), new_members)
 
 
-def _free_name(row: SplitState, base: str, account: str, taken: set) -> str:
-    """No two states, and no state and another environment, share a name."""
-    candidates = [base, f"{base}-{_slug(account)}"[:96]]
+def _free_name(row: SplitState, base: str, account: str, several: bool, taken: set) -> str:
+    """No two states, and no state and another environment, share a name (whatever the case)."""
+    candidates = [base, *([f"{base}-{_slug(account)}"[:96]] if several else [])]
     number = 2
     while True:
         for name in candidates:
             row.name = name
-            if name not in taken and "/".join(environment_name(row)) not in taken:
+            if not {name.lower(), "/".join(environment_name(row)).lower()} & taken:
                 return name
         candidates, number = [f"{base}-{number}"], number + 1
 
@@ -240,16 +278,15 @@ async def run(state, v: View) -> None:
             read = [utc(v.rows[i].updated_at) for i in ids if i in v.rows and v.rows[i].updated_at]
             taken: set[str] = set()
             for env in await session.scalars(select(Environment)):
-                taken |= {f"{env.service}/{env.name}"}
-            for s in await session.scalars(
-                select(SplitState).where(SplitState.environment_id.is_not(None))
-            ):
-                taken.add(s.name)
+                taken.add(f"{env.service}/{env.name}".lower())
+            for s in await session.scalars(select(SplitState)):
+                if s.environment_id or EDITED in s.reasons:
+                    taken |= {s.name.lower(), "/".join(environment_name(s)).lower()}
             decided = []
             for number, account in enumerate(accounts):
                 job.progress = {"step": f"Splitting {account['name']}",
                                 "done": number, "total": len(accounts)}  # fmt: skip
-                found = await _states_of_account(session, state, account, taken)
+                found = await _states_of_account(session, state, account, taken, len(accounts) > 1)
                 decided.append((account["id"], found))
             # written only now, so the database's one write lock is held briefly
             await session.commit()
@@ -273,6 +310,27 @@ async def run(state, v: View) -> None:
 
 
 # ---------------------------------------------------------------- reads
+
+
+async def _gone(session, column, *where) -> dict[str, int]:
+    """Members whose resource the last scan no longer found, counted by `column` of their state.
+    An account not scanned yet says nothing about what is gone."""
+    rows = await session.execute(
+        select(column, func.count())
+        .select_from(SplitMember)
+        .join(SplitState, SplitState.id == SplitMember.state_id)
+        .join(Account, Account.id == SplitMember.account_id)
+        .outerjoin(Resource, Resource.id == SplitMember.resource_id)
+        .where(Resource.id.is_(None), Account.updated_at.is_not(None),
+               SplitState.environment_id.is_not(None), *where)
+        .group_by(column)
+    )  # fmt: skip
+    return dict(rows.all())
+
+
+async def gone_by_environment(session) -> dict[str, int]:
+    """Environment id to how many resources its code holds that no longer exist."""
+    return await _gone(session, SplitState.environment_id, SplitMember.status.in_(WRITTEN))
 
 
 async def _summary(request: Request, session) -> dict:
@@ -304,9 +362,10 @@ async def _summary(request: Request, session) -> dict:
     states = await session.scalars(
         select(SplitState).where(SplitState.account_id.in_(ids)).order_by(SplitState.name)
     )
+    gone = await _gone(session, SplitState.id)
     out = []
     for s in states:
-        if not count[s.id]:
+        if not count[s.id] and s.environment_id is None:
             continue
         over = [f"over {split.CAP}: split by type"] if count[s.id] > split.CAP else []
         out.append({
@@ -314,7 +373,7 @@ async def _summary(request: Request, session) -> dict:
             "count": count[s.id], "sure": "less_sure" if unsure[s.id] * 5 > count[s.id] else "sure",
             "reasons": s.reasons + over, "accepted": s.environment_id is not None,
             "environment_id": s.environment_id, "account_id": s.account_id,
-            "account": v.names.get(s.account_id, ""),
+            "account": v.names.get(s.account_id, ""), "gone": gone.get(s.id, 0),
         })  # fmt: skip
     return {
         "status": status,
@@ -379,7 +438,7 @@ async def members(
     if state_id not in BUCKETS:
         await _state_or_404(session, state_id)
     rows = await session.execute(
-        select(SplitMember, Resource.name, Resource.type)
+        select(SplitMember, Resource.name, Resource.type, Resource.native_id, Resource.region)
         .join(Resource, Resource.id == SplitMember.resource_id)
         .where(_member_filter(state_id, ids, type, q))
         .order_by(SplitMember.sure, Resource.type, Resource.name, Resource.id)
@@ -390,21 +449,25 @@ async def members(
         {"resource_id": m.resource_id, "name": name, "type": type_,
          "category": catalog.category(type_), "why": m.why,
          "sure": "sure" if m.sure else "less_sure", "status": m.status,
-         "exception_reason": m.exception_reason}
-        for m, name, type_ in rows
+         "exception_reason": m.exception_reason, "native_id": native_id, "region": region}
+        for m, name, type_, native_id, region in rows
     ]  # fmt: skip
 
 
 # ---------------------------------------------------------------- review
 
 
+def state_name():
+    return Field(min_length=1, max_length=90, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+
 class Rename(BaseModel):
-    name: str = name_field()
+    name: str = state_name()
 
 
 class Merge(BaseModel):
     state_ids: list[str] = Field(min_length=2, max_length=200)
-    name: str = name_field()
+    name: str = state_name()
 
 
 class SplitBy(BaseModel):
@@ -461,14 +524,23 @@ async def _open_state(session, state_id: str) -> SplitState:
 async def _name_free(session, state: SplitState, but: set[str]) -> None:
     """`state.name` must be no other state's, and no environment's."""
     clash = await session.scalar(
-        select(SplitState.id).where(SplitState.name == state.name, SplitState.id.not_in(but))
+        select(SplitState.id).where(
+            func.lower(SplitState.name) == state.name.lower(), SplitState.id.not_in(but)
+        )
     )
     service, name = environment_name(state)
     env = await session.scalar(
-        select(Environment.id).where(Environment.service == service, Environment.name == name)
+        select(Environment.id).where(
+            func.lower(Environment.service) == service.lower(),
+            func.lower(Environment.name) == name.lower(),
+        )
     )
     if clash is not None or env is not None:
         raise fail(409, "name_taken", f"The name {state.name} is already used.")
+
+
+def _edited(state: SplitState) -> None:
+    state.reasons = list(dict.fromkeys([*state.reasons, EDITED]))
 
 
 @router.patch("/states/{state_id}")
@@ -476,6 +548,7 @@ async def rename(state_id: str, body: Rename, request: Request, session: Session
     async with _editing(request, session):
         found = await _open_state(session, state_id)
         found.name = body.name
+        _edited(found)
         with session.no_autoflush:
             await _name_free(session, found, {found.id})
         await session.commit()
@@ -496,6 +569,7 @@ async def merge(body: Merge, request: Request, session: Session) -> dict:
         if any(s.kind == "service" for s in states):
             keep.kind = "service"
         keep.reasons = list(dict.fromkeys(r for s in states for r in s.reasons))
+        _edited(keep)
         with session.no_autoflush:
             await _name_free(session, keep, set(wanted))
         await session.execute(
@@ -531,6 +605,7 @@ async def split_state(state_id: str, body: SplitBy, request: Request, session: S
                 name=f"{found.name[:90]}-{part}", reasons=[*found.reasons, f"{part} only"],
                 created_at=request.app.state.clock(),
             )  # fmt: skip
+            _edited(new)
             await _name_free(session, new, {found.id})
             session.add(new)
             await session.execute(
@@ -574,7 +649,9 @@ async def move(body: Move, request: Request, session: Session) -> dict:
             if target is not None and member.account_id != target.account_id:
                 raise fail(422, "other_account", "A state holds one account's resources only.")
         for member, _ in rows:
-            member.state_id, member.why, member.sure = body.to, "Moved by you", True
+            member.state_id, member.why, member.sure = body.to, MOVED, True
+        if target is not None:
+            _edited(target)
         # the user picked its home: a "which state" question about it is answered
         await session.execute(delete(Question).where(
             Question.resource_id.in_([m.resource_id for m, _ in rows]),
@@ -671,22 +748,26 @@ async def code_counts(session, v: View) -> dict:
         .where(Question.resource_id == Resource.id, Question.answer.is_(None))
         .exists()
     )
+    left = func.coalesce(SplitMember.state_id == "left_out", False)
     rows = await session.execute(
-        select(Resource.ownership, SplitMember.status, asked, func.count())
+        select(Resource.ownership, SplitMember.status, asked, left, func.count())
         .outerjoin(SplitMember, SplitMember.resource_id == Resource.id)
         .where(Resource.account_id.in_(ids))
-        .group_by(Resource.ownership, SplitMember.status, asked)
+        .group_by(Resource.ownership, SplitMember.status, asked, left)
     )
     out = dict.fromkeys(
-        ("in_code", "exceptions", "needs_you", "cloud_made", "elsewhere", "not_yet"), 0
+        ("in_code", "exceptions", "needs_you", "cloud_made", "elsewhere", "left_out", "not_yet"),
+        0,
     )
-    for ownership, status, held, n in rows:
+    for ownership, status, held, left_out, n in rows:
         if held:
             out["needs_you"] += n
         elif ownership in ("cloud_made", "elsewhere"):
             out[ownership] += n
         elif ownership == "omnikrux":
             out["in_code"] += n
+        elif left_out:
+            out["left_out"] += n
         else:
             out[status if status in out and status != "needs_you" else "not_yet"] += n
     planned = await session.scalar(
@@ -696,11 +777,34 @@ async def code_counts(session, v: View) -> dict:
     )
     written = await session.scalar(select(func.max(CodifyRun.planned_at)))
     planned = max(filter(None, (utc(planned), utc(written))), default=None)
-    return out | {"total": sum(out.values()), "planned_at": iso(planned)}
+    states = {}
+    for name, *where in (
+        ("states_to_review", SplitState.environment_id.is_(None)),
+        ("states_to_write", SplitState.environment_id.is_not(None),
+         SplitMember.status == "not_yet"),
+    ):  # fmt: skip
+        states[name] = await session.scalar(
+            select(func.count(SplitMember.state_id.distinct()))
+            .join(SplitState, SplitState.id == SplitMember.state_id)
+            .join(Resource, Resource.id == SplitMember.resource_id)
+            .where(SplitMember.account_id.in_(ids), *where)
+        )
+    return out | states | {"total": sum(out.values()), "planned_at": iso(planned)}
 
 
 async def forget_accounts(session, ids: set[str]) -> None:
-    for table in (SplitMember, SplitState):
-        await session.execute(delete(table).where(table.account_id.in_(ids)))
+    """Accepted states and their members stay: they are environments with code, and rejoin when
+    the same account is added again."""
+    accepted = select(SplitState.id).where(SplitState.environment_id.is_not(None))
+    await session.execute(
+        delete(SplitMember).where(
+            SplitMember.account_id.in_(ids), SplitMember.state_id.not_in(accepted)
+        )
+    )
+    await session.execute(
+        delete(SplitState).where(
+            SplitState.account_id.in_(ids), SplitState.environment_id.is_(None)
+        )
+    )
     if await session.scalar(select(Account.id).limit(1)) is None:
         await session.execute(delete(Split))

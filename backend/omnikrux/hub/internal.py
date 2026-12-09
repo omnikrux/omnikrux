@@ -114,7 +114,13 @@ async def cloud_accounts(request: Request) -> list[dict]:
     """The cloud logins, without any secret."""
     _cloud_app(request)
     return [
-        {"id": a.id, "provider": a.provider, "name": a.name, "scope": a.scope}
+        {
+            "id": a.id,
+            "provider": a.provider,
+            "name": a.name,
+            "scope": a.scope,
+            "added_at": a.created_at.isoformat(),
+        }
         for a in await request.app.state.cloud.store.list()
     ]
 

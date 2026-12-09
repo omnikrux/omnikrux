@@ -49,6 +49,17 @@ class CloudAccountRecord(Base):
     problems: Mapped[str | None] = mapped_column(Text)
 
 
+class CloudAccountId(Base):
+    """The id a removed account had, given back when the same one is connected again: other apps
+    keep what they made under it."""
+
+    __tablename__ = "cloud_account_ids"
+
+    provider: Mapped[CloudProvider] = mapped_column(String, primary_key=True)
+    scope: Mapped[str] = mapped_column(String, primary_key=True)
+    account_id: Mapped[str] = mapped_column(String)
+
+
 class DiscoveredRecord(Base):
     __tablename__ = "cloud_discovered"
     __table_args__ = (
