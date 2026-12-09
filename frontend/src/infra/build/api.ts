@@ -9,13 +9,14 @@ export interface Definition {
   core: Record<string, unknown>; extras: Record<string, unknown>;
   links: { to: string; kind: LinkKind }[]; adopted_from: string | null;
 }
-export type EnvStatus = "in_sync" | "drift" | "plan_waiting" | "applying" | "failed" | "new" | "changed" | "in_code";
+export type EnvStatus = "in_sync" | "drift" | "plan_waiting" | "planning" | "waiting_delete" | "applying" | "failed" | "new" | "changed" | "in_code";
 export interface Environment {
   id: string; service: string; name: string; protected: boolean; account_ids: string[]; region: string; definitions: Definition[];
   status: EnvStatus; last_apply_at: string | null; plan_id: string | null; secrets: { id: string; key: string; name: string }[];
   problems?: Saved["problems"]; // sent when one environment is read
   snapshots: Snapshot[];
   from_cloud?: boolean; // its code was written from the cloud, so there are no definitions to edit
+  stop_managing?: boolean; // every resource was adopted, so removing forgets them and keeps the cloud
   resource_count?: number; needs_you?: number; removable?: boolean;
   code?: Record<string, string>; resources?: CodeResource[]; // sent when one environment is read
   gone?: number; // resources of it that are no longer in the cloud
@@ -27,7 +28,7 @@ export interface DriftCheck {
 }
 export interface HistoryRow {
   id: string; kind: "plan" | "apply" | "drift"; actor: string; started_at: string; finished_at: string;
-  result: "done" | "failed" | "cancelled"; added: number; changed: number; removed: number; message: string | null;
+  result: "done" | "failed" | "cancelled"; added: number; changed: number; removed: number; imported?: number; message: string | null;
 }
 export interface HistoryItem extends HistoryRow { changes: Change[]; output: string[] }
 export interface CodeResource { id: string; name: string; type: string; address: string | null; status: string; exception_reason: string | null }
@@ -37,14 +38,14 @@ export interface Snapshot {
   status: SnapshotStatus; reason: string | null; taken_at: string; remove_after: string; removed_at: string | null;
 }
 export type Action = "create" | "update" | "replace" | "delete" | "import" | "none";
-export interface Change { key: string; action: Action; fields: { name: string; before: unknown; after: unknown }[]; note: string | null }
+export interface Change { key: string; action: Action; type?: string; fields: { name: string; before: unknown; after: unknown }[]; note: string | null }
 export type PlanStatus = "planning" | "ready" | "applying" | "waiting" | "applied" | "failed" | "cancelled";
 export interface Plan {
   id: string; environment_id: string; status: PlanStatus; changes: Change[]; code: Record<string, string>;
   apply_at: string | null; error: { code: string; message: string; key?: string | null } | null; created_at: string; adopt?: boolean;
 }
 export interface Saved { code: Record<string, string>; problems: { key: string | null; field: string | null; message: string }[] }
-export interface Drift { key: string; field: string; definition: unknown; live: unknown }
+export interface Drift { key: string; field: string; definition: unknown; live: unknown; missing?: boolean }
 export interface AdoptRow { id: string; name: string; type: string; provider: Provider; include: boolean; reason: string | null; pickable: boolean }
 
 const BASE = "/api/infra";
@@ -71,7 +72,7 @@ export const reveal = (id: string) => postJson<{ value: string }>(`${BASE}/secre
 export interface Suggested { service: string; environment: string; resources: number }
 export const useEnvironments = () => useQuery({
   queryKey: ["infra", "environments"], queryFn: () => getJson<{ environments: Environment[]; suggested: Suggested[] }>(`${BASE}/environments`),
-  refetchInterval: q => (q.state.data?.environments.some(e => e.status === "applying") ? 5_000 : 60_000),
+  refetchInterval: q => (q.state.data?.environments.some(e => ["applying", "planning", "waiting_delete"].includes(e.status)) ? 5_000 : 60_000),
 });
 /** Never served from an old cache: the editor starts from these definitions and saves them back. */
 export const useEnvironment = (id: string) => useQuery({
@@ -83,9 +84,10 @@ export const useEnvironment = (id: string) => useQuery({
 export const useHistory = (id: string) => useQuery({
   queryKey: ["infra", "environment", id, "history"], queryFn: () => getJson<{ items: HistoryRow[] }>(`${env(id)}/history`), refetchInterval: 60_000,
 });
-/** "1 to add, 2 to change" for a plan or a check; "Nothing to change" when all three are 0. */
-export function countsText(c: { added: number; changed: number; removed: number }): string {
-  const parts = ([["added", "add"], ["changed", "change"], ["removed", "remove"]] as const).filter(([k]) => c[k]).map(([k, verb]) => `${c[k]} to ${verb}`);
+/** "1 to add, 2 to change" for a plan or a check, "1 added, 2 changed" once applied; "Nothing to change" when all are 0. */
+export function countsText(c: { added: number; changed: number; removed: number; imported?: number }, done = false): string {
+  const parts = ([["imported", "to import", "imported"], ["added", "to add", "added"], ["changed", "to change", "changed"], ["removed", "to destroy", "destroyed"]] as const)
+    .filter(([k]) => c[k]).map(([k, to, past]) => `${c[k]} ${done ? past : to}`);
   return parts.join(", ") || "Nothing to change";
 }
 /** For resources an environment holds that the last scan no longer found. */

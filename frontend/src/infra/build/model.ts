@@ -8,6 +8,29 @@ const pick = (name: string, label: string, options: string[]): Field => ({ name,
 const rows = (name: string, label: string, fields: Field[]): Field => ({ name, label, type: "rows", fields, start: [] });
 const list = (name: string, label: string): Field => ({ name, label, type: "list", start: [] });
 
+export interface Example { placeholder: string; values: string[]; hint: string }
+type Cloud = "aws" | "azure" | "gcp" | "oci";
+// What each free text box takes, per cloud. shortcut: a fixed list, update it as the clouds move on.
+const per = (hint: Record<Cloud, string>, values: Record<Cloud, string[]>) => (p: string): Example => {
+  const c = (p in values ? p : "aws") as Cloud;
+  return { placeholder: values[c][0], values: values[c], hint: hint[c] };
+};
+const same = (text: string) => ({ aws: text, azure: text, gcp: text, oci: text });
+const engines = ["16", "17", "15", "8.4"], kube = ["1.33", "1.34", "1.32"];
+const EXAMPLES: Record<string, (provider: string) => Example> = {
+  "vm.size": per({ aws: "The instance type.", azure: "The VM size.", gcp: "The machine type.", oci: "The shape." },
+    { aws: ["t3.micro", "t3.small", "t3.medium", "m6i.large"], azure: ["Standard_B1s", "Standard_B2s", "Standard_D2s_v5"], gcp: ["e2-micro", "e2-small", "e2-medium", "n2-standard-2"], oci: ["VM.Standard.E4.Flex", "VM.Standard.A1.Flex"] }),
+  "vm.image": per({ aws: "An AMI id of this region.", azure: "Written publisher:offer:sku:version.", gcp: "An image family or name.", oci: "The OCID of the image." },
+    { aws: ["ami-0123456789abcdef0"], azure: ["Canonical:ubuntu-24_04-lts:server:latest"], gcp: ["debian-cloud/debian-12", "ubuntu-os-cloud/ubuntu-2404-lts-amd64"], oci: ["ocid1.image.oc1..example"] }),
+  "database.version": per(same("The major version, such as 16 for postgres or 8.4 for mysql."), { aws: engines, azure: engines, gcp: engines, oci: engines }),
+  "database.size": per({ aws: "The instance class.", azure: "The server size with its tier.", gcp: "The machine tier.", oci: "The shape." },
+    { aws: ["db.t3.micro", "db.t3.small", "db.t4g.medium", "db.m6g.large"], azure: ["B_Standard_B1ms", "B_Standard_B2s", "GP_Standard_D2s_v3"], gcp: ["db-f1-micro", "db-g1-small", "db-custom-2-7680"], oci: ["MySQL.VM.Standard.E4.1.8GB", "MySQL.VM.Standard.E4.2.32GB"] }),
+  "kubernetes.version": per(same("The Kubernetes minor version."), { aws: kube, azure: kube, gcp: kube, oci: ["v1.33.1", "v1.34.1", "v1.32.1"] }),
+  "kubernetes.node_pools.size": per(same("The machine each node runs on."),
+    { aws: ["t3.medium", "m6i.large", "m6i.xlarge"], azure: ["Standard_D2s_v5", "Standard_D4s_v5"], gcp: ["e2-medium", "e2-standard-4"], oci: ["VM.Standard.E4.Flex", "VM.Standard.A1.Flex"] }),
+};
+export const exampleOf = (path: string, provider: string) => EXAMPLES[path]?.(provider);
+
 /** The ten types of the first version, in palette order, with the core fields of each. */
 export const TYPES: { id: DefType; label: string; slug: string; fields: Field[] }[] = [
   { id: "network", label: "Network", slug: "net", fields: [text("cidr", "Address range", "10.0.0.0/16"), rows("subnets", "Subnets", [text("name", "Name"), text("cidr", "Address range"), text("zone", "Zone"), bool("public", "Public")])] },
@@ -26,6 +49,19 @@ export const typeOf = (id: string) => TYPES.find(t => t.id === id);
 export const ORACLE_LATER = "Oracle Cloud changes come in a later step.";
 
 export const labelOf = (id: string) => typeOf(id)?.label ?? id;
+/** The field a problem path such as "core.rules[0].port" belongs to. */
+export const topField = (field: string | null) => (field ?? "").replace(/^core./, "").split(/[.[]/)[0];
+
+// A destroyed block is no longer a definition: the plan only has its resource type to go by.
+const RESOURCE_TYPES: [RegExp, DefType][] = [
+  [/s3_bucket|storage_bucket|storage_account|storage_container/, "bucket"], [/db_instance|rds_|sql_|mysql|postgresql/, "database"],
+  [/eks_|kubernetes_cluster|container_cluster|containerengine/, "kubernetes"], [/(_lb|_alb|loadbalancer|load_balancer|forwarding_rule)/, "load_balancer"],
+  [/certificate|acm_/, "certificate"], [/route53|dns/, "dns_zone"], [/security_group|firewall/, "firewall"],
+  [/ebs_volume|_disk|_volume/, "disk"], [/aws_instance|virtual_machine|compute_instance|core_instance/, "vm"], [/vpc|virtual_network|compute_network|core_vcn|subnet/, "network"],
+];
+export const typeLabel = (type: string | undefined) => (type ? labelOf(RESOURCE_TYPES.find(([re]) => re.test(type))?.[1] ?? type) : "");
+/** The scan's group names are plural; a row of one resource is not. */
+export const singular = (label: string) => label.replace(/ies$/, "y").replace(/s$/, "");
 
 export const blank = (fields: Field[]) => Object.fromEntries(fields.map(f => [f.name, structuredClone(f.start)]));
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, getJson } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
@@ -8,8 +8,9 @@ import BuildCanvas, { DRAG_TYPE } from "./BuildCanvas";
 import Form from "./Form";
 import PlanView from "./PlanView";
 import FinalSnapshots from "./Snapshots";
+import { CopyButton } from "../../features/inspector/CopyButton";
 import History, { historyItemId } from "./History";
-import { blank, changedLines, connect, nextKey, ORACLE_LATER, remove, rename, show, TYPES, typeOf } from "./model";
+import { blank, changedLines, connect, nextKey, ORACLE_LATER, remove, rename, show, singular, topField, TYPES, typeOf } from "./model";
 import { StatusBadge } from "./Environments";
 import { plural } from "../discovery/parts";
 import { useSplit } from "../discovery/split";
@@ -29,6 +30,7 @@ function CodeDrawer({ code, before, saving, written }: { code: Record<string, st
         <b>OpenTofu</b>
         {files.map(f => <button key={f} type="button" className={styles.file} aria-pressed={f === file} onClick={() => setChosen(f)}>{f}</button>)}
         <span className={shared.push} role="status">{written ? "" : saving ? "Saving…" : code ? `${changed} ${changed === 1 ? "line" : "lines"} changed since you opened this` : ""}</span>
+        {file && <CopyButton text={text} label="Copy this file" className={`${shared.btn} ${shared.btnSm}`} />}
       </div>
       {file
         ? <pre className={styles.code} tabIndex={0}>{text.split("\n").map((line, i) => <span key={i} data-changed={marks[i] || undefined}>{line || " "}</span>)}</pre>
@@ -38,6 +40,19 @@ function CodeDrawer({ code, before, saving, written }: { code: Record<string, st
 }
 
 const RESOURCE_STATUS: Record<string, string> = { in_code: "In code", needs_you: "Needs you", not_yet: "Not in code yet" };
+/** Who ran a check, as the start of a sentence. */
+const checkedBy = (actor: string | undefined) => (actor === "local" ? "Your check" : actor && actor !== "Automatic" ? `A check by ${actor}` : "The automatic check");
+
+type Values = Record<string, unknown>;
+const isMap = (v: unknown): v is Values => !!v && typeof v === "object" && !Array.isArray(v);
+/** One row per value that differs: a whole tag map as JSON hides the one tag that changed. */
+function driftRows(d: Drift): [string, unknown, unknown][] {
+  const name = d.field.replace(/^(core|extra)\./, "");
+  const a = d.definition, b = d.live;
+  if (!(isMap(a) && (isMap(b) || b === null)) && !(isMap(b) && a === null)) return [[name, a, b]];
+  const was: Values = a ?? {}, is: Values = (b ?? {}) as Values;
+  return Object.keys({ ...was, ...is }).filter(k => JSON.stringify(was[k]) !== JSON.stringify(is[k])).map(k => [`${name} ${k}`, was[k] ?? null, is[k] ?? null]);
+}
 
 /** An environment whose code came from the cloud: what it holds and what was written, read only. */
 function Written({ env }: { env: Environment }) {
@@ -53,7 +68,7 @@ function Written({ env }: { env: Environment }) {
             <tbody>
               {env.resources?.map(r => (
                 <tr key={r.id}>
-                  <td>{r.name}</td><td>{r.type}</td><td><code>{r.address}</code></td>
+                  <td>{r.name}</td><td>{singular(r.type)}</td><td><code>{r.address}</code></td>
                   <td>{r.status === "exceptions" ? `Exception: ${r.exception_reason}` : RESOURCE_STATUS[r.status] ?? r.status}</td>
                 </tr>
               ))}
@@ -70,25 +85,33 @@ function DriftList({ drift, busy, oracle, onChoose }: { drift: Drift[]; busy: bo
   return (
     <>
       <h2>Changed outside OmniKrux</h2>
-      {[...new Set(drift.map(d => d.key))].map(key => (
-        <div key={key} className={styles.drift} role="group" aria-label={`Drift of ${key}`}>
-          <b>{key}</b>
-          <table className={shared.table}>
-            <thead><tr><th>Field</th><th>Written here</th><th>Live</th></tr></thead>
-            <tbody>{drift.filter(d => d.key === key).map(d => <tr key={d.field}><td>{d.field.replace(/^core./, "")}</td><td>{show(d.definition)}</td><td>{show(d.live)}</td></tr>)}</tbody>
-          </table>
-          <div className={styles.buttons}>
-            <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "keep")}>Keep live change</button>
-            {!oracle && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "revert")}>Put it back</button>}
+      {[...new Set(drift.map(d => d.key))].map(key => {
+        const rows = drift.filter(d => d.key === key);
+        const missing = rows.some(d => d.missing);
+        return (
+          <div key={key} className={styles.drift} role="group" aria-label={`Drift of ${key}`}>
+            <b>{key}</b>
+            {missing
+              ? <p className={shared.hint}>Missing in the cloud: the last scan did not find it. Putting it back creates it again.</p>
+              : (
+                <table className={shared.table}>
+                  <thead><tr><th>Field</th><th>Written here</th><th>Live</th></tr></thead>
+                  <tbody>{rows.flatMap(driftRows).map(([field, written, live]) => <tr key={field}><td>{field}</td><td>{show(written)}</td><td>{show(live)}</td></tr>)}</tbody>
+                </table>
+              )}
+            <div className={styles.buttons}>
+              {!missing && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "keep")}>Keep live change</button>}
+              {!oracle && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "revert")}>Put it back</button>}
+            </div>
+            {oracle && <p className={shared.hint}>{ORACLE_LATER} Until then it cannot be put back from here.</p>}
           </div>
-          {oracle && <p className={shared.hint}>{ORACLE_LATER} Until then it cannot be put back from here.</p>}
-        </div>
-      ))}
+        );
+      })}
     </>
   );
 }
 
-function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }: { env: Environment; first: boolean; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void> }) {
+function Workspace({ env, first, returned, account, siblings, onEnv, onRun, onOpenCheck }: { env: Environment; first: boolean; returned: RefObject<boolean>; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void> }) {
   const client = useQueryClient();
   const [defs, setDefs] = useState(env.definitions);
   const [selected, setSelected] = useState<string | null>(null);
@@ -103,7 +126,18 @@ function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }:
   const [acting, setActing] = useState(false);
   const [removing, setRemoving] = useState(false);
   // Arriving on a run that is waiting, applying or ready opens the plan. "Back to canvas" must stay on the canvas.
-  const [planId, setPlanId] = useState<string | null>(() => (first && (env.status === "plan_waiting" || env.status === "applying") ? env.plan_id : null));
+  const [planId, setPlanId] = useState<string | null>(() => (first && ["plan_waiting", "planning", "waiting_delete", "applying"].includes(env.status) ? env.plan_id : null));
+  // A plan the user opened takes the focus; one that was already there when the page loaded does not.
+  const [asked, setAsked] = useState(false);
+  const openPlan = (id: string) => { setAsked(true); setPlanId(id); };
+  const lastPlan = useRef<HTMLButtonElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  // Back from a plan the page is rebuilt, so the button that led there is focused here.
+  useEffect(() => {
+    if (!returned.current) return;
+    returned.current = false;
+    (lastPlan.current ?? reviewButton.current)?.focus();
+  }, [returned]);
   const [opened] = useState(() => env.definitions);
   const baseline = useRef<Record<string, string> | null>(env.status === "new" ? {} : null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -146,6 +180,7 @@ function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }:
   const edit = (next: Definition[]) => {
     // While a plan or a drift choice is being sent, what is on screen must stay what was sent.
     if (acting || applying) return;
+    setNote(null);
     latest.current = next;
     setDefs(next);
     onEnv({ ...env, definitions: next });
@@ -170,29 +205,43 @@ function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }:
     const r = await queue.current as Saved | null | undefined;
     if (unsent.current) throw new Error("The last change is not saved yet, so there is nothing safe to plan.");
     if (r?.problems.length) { const p = r.problems[0]; select(p.key); setDriftOpen(false); throw new Error(p.key ? "Fix the marked fields first." : p.message); }
-    setPlanId((await startPlan(env.id)).id);
+    openPlan((await startPlan(env.id)).id);
   });
   const chooseDriftFor = (key: string, choice: "keep" | "revert") => act(async () => {
     await flush();
     if (unsent.current) throw new Error("The last change is not saved yet. Save it first, then choose.");
     const r = await chooseDrift(env.id, key, choice);
     void client.invalidateQueries({ queryKey: ["infra", "drift", env.id] });
-    if (r.plan) { onEnv(r.environment); setPlanId(r.plan.id); }
+    void client.invalidateQueries({ queryKey: ["infra", "environment", env.id, "history"] });
+    if (r.plan) { onEnv(r.environment); openPlan(r.plan.id); }
     else onEnv(r.environment, true);
   });
-  const back = () => { setPlanId(null); onEnv(env, true); };
+  const back = () => { returned.current = true; setPlanId(null); onEnv(env, true); };
 
   // Until the first save answers, what came with the environment holds for the list as it was opened.
   const problems = saved?.problems ?? (defs === opened ? env.problems ?? [] : []);
   const def = defs.find(d => d.key === selected);
   // A reason that holds for several blocks is said once, above them.
   const lost = !account && (defs.length > 0 || !!env.from_cloud);
-  const reasons = new Map<string, Set<string>>();
-  for (const p of problems) if (p.key) reasons.set(p.message, (reasons.get(p.message) ?? new Set()).add(p.key));
+  const reasons = new Map<string, Map<string, Set<string>>>();
+  for (const p of problems) {
+    if (!p.key) continue;
+    const blocks = reasons.get(p.message) ?? new Map<string, Set<string>>();
+    reasons.set(p.message, blocks);
+    const name = topField(p.field);
+    const label = name === "key" ? "Name" : typeOf(defs.find(d => d.key === p.key)?.type ?? "")?.fields.find(f => f.name === name)?.label;
+    const fields = blocks.get(p.key) ?? new Set<string>();
+    blocks.set(p.key, label ? fields.add(label) : fields);
+  }
   const oracle = account?.provider === "oci" || defs.some(d => d.provider === "oci");
   const drifted = drift.data?.items ?? [];
   const driftCount = new Set(drifted.map(d => d.key)).size;
   const check = env.drift;
+  const missing = [...new Set(drifted.filter(d => d.missing).map(d => d.key))];
+  // A newer scan that disagrees outranks an older check that found nothing.
+  const agreed = check?.status === "in_sync" && driftCount === 0 && !(drift.data?.checked_at && drift.data.checked_at > check.checked_at);
+  const removeHint = env.stop_managing ? "OmniKrux forgets the code, the state and the answers of this environment. Every cloud resource stays untouched."
+    : env.from_cloud ? "OmniKrux forgets the code and its history. Every resource stays in the cloud." : "Its history goes with it.";
   const openCheck = check && <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => void onOpenCheck(check.history_id)}>Open the check</button>;
 
   return (
@@ -202,44 +251,55 @@ function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }:
         <nav className={styles.seg} aria-label={`Environments of ${env.service}`}>
           {siblings.map(s => <a key={s.id} href={`#/infra/build/${encodeURIComponent(s.id)}`} aria-current={s.id === env.id ? "page" : undefined}>{s.name}</a>)}
         </nav>
-        <StatusBadge status={env.status} />
+        <StatusBadge status={env.status} unchecked={check?.status === "failed"} />
         {driftCount > 0 && !planId && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => setDriftOpen(o => !o)}>Drift {driftCount}</button>}
         <label className={styles.protect}>
           <input type="checkbox" checked={env.protected} disabled={acting} onChange={e => act(async () => onEnv({ ...env, ...(await patchEnvironment(env.id, { protected: e.target.checked })) }))} />
           Protected
         </label>
         <span className={shared.push} />
-        {env.removable && !applying && !planId && (
-          <button type="button" className={`${shared.btn} ${shared.btnGhost}`} disabled={acting} onBlur={() => setRemoving(false)}
-            onClick={() => (removing ? act(async () => { await removeEnvironment(env.id); location.hash = "#/infra/build"; }) : setRemoving(true))}>
-            {!removing ? "Remove environment" : env.from_cloud ? "Removing forgets the code and its history in OmniKrux. Every resource stays in the cloud. Press again to remove." : "Its history goes with it. Press again to remove."}
-          </button>
+        {(env.removable || env.stop_managing) && !applying && !planId && (
+          <>
+            {removing && <span id="okx-remove-hint" className={shared.hint} role="status">{removeHint}</span>}
+            <button type="button" className={`${shared.btn} ${removing ? styles.armed : shared.btnGhost}`} disabled={acting} aria-describedby={removing ? "okx-remove-hint" : undefined}
+              onBlur={() => setRemoving(false)} onKeyDown={e => { if (e.key === "Escape") setRemoving(false); }}
+              onClick={() => (removing ? act(async () => { await removeEnvironment(env.id); location.hash = "#/infra/build"; }) : setRemoving(true))}>
+              {removing ? (env.stop_managing ? "Press again to stop managing" : "Press again to remove") : env.stop_managing ? "Stop managing" : "Remove environment"}
+            </button>
+          </>
         )}
         {!planId && oracle && <span className={shared.hint}>{ORACLE_LATER} You can design and read the code here.</span>}
-        {!planId && env.plan_id && <button type="button" className={shared.btn} onClick={() => setPlanId(env.plan_id)}>Last plan</button>}
+        {!planId && env.plan_id && <button ref={lastPlan} type="button" className={shared.btn} onClick={() => openPlan(env.plan_id!)}>Last plan</button>}
         {!planId && !oracle && !env.from_cloud && !from && defs.length === 0 && !env.last_apply_at && account && <span className={shared.hint}>Add a resource to plan.</span>}
-        {!planId && !oracle && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || applying || lost || (!env.from_cloud && defs.length === 0 && !env.last_apply_at)} onClick={review}>{env.from_cloud ? "Check against the cloud" : "Review plan"}</button>}
+        {!planId && !oracle && <button ref={reviewButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || applying || lost || (!env.from_cloud && defs.length === 0 && !env.last_apply_at)} onClick={review}>{env.from_cloud ? "Check against the cloud" : "Review plan"}</button>}
       </section>
       {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
       {!planId && lost && <p className={shared.alert} data-tone="warn"><span>The cloud login of this environment is not available, so {env.from_cloud ? "it cannot be checked against the cloud" : "its blocks cannot be planned"}. <a href="#/settings/kubernetes">Add the login in Settings</a></span></p>}
-      {!planId && !lost && [...reasons].filter(([, keys]) => keys.size > 1).map(([message, keys]) => <p key={message} className={shared.alert} data-tone="warn">{keys.size} blocks need attention: {message}</p>)}
+      {!planId && !lost && [...reasons].filter(([, blocks]) => blocks.size > 1).map(([message, blocks]) => (
+        <div key={message} className={shared.alert} data-tone="warn">
+          <span>{blocks.size} blocks need attention: {message}</span>
+          <div className={styles.buttons}>
+            {[...blocks].map(([key, fields]) => <button key={key} type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => { select(key); setDriftOpen(false); }}>{key}{fields.size > 0 && `: ${[...fields].join(", ")}`}</button>)}
+          </div>
+        </div>
+      ))}
       {!planId && applying && <p className={shared.alert} data-tone="warn" role="status">An apply is running. It cannot be cancelled. Plan again when it ends.</p>}
       {!planId && from && !env.from_cloud && defs.length === 0 && (
         <p className={shared.alert}><span>{plural(from.count, "resource")} came from Split into this environment. They exist in the cloud already, so do not add them again here. <a href="#/infra/code">Write their code</a></span></p>
       )}
       {!planId && check?.status === "drifted" && check.counts && check.found_at && (
-        <p className={shared.alert} data-tone="warn"><span><b>Drifted.</b> {check.actor === "local" ? "Your check" : check.actor && check.actor !== "Automatic" ? `A check by ${check.actor}` : "The automatic check"} found the cloud no longer matches the code {ago(check.found_at, now)}: {countsText(check.counts).toLowerCase()}. {env.from_cloud ? "Check against the cloud" : "Review plan"} shows how to put it back.</span>{openCheck}</p>
+        <p className={shared.alert} data-tone="warn"><span><b>Drifted.</b> {checkedBy(check.actor)} found the cloud no longer matches the code {ago(check.found_at, now)}: {countsText(check.counts).toLowerCase()}. {env.from_cloud ? "Check against the cloud" : "Review plan"} shows how to put it back.</span>{openCheck}</p>
       )}
       {!planId && check?.status === "failed" && (
         <p className={shared.alert} data-tone="warn"><span><b>Could not check</b> against the cloud {ago(check.checked_at, now)}. {check.message}</span>{openCheck}</p>
       )}
-      {!planId && check?.status === "in_sync" && <p className={shared.hint}>Checked automatically {ago(check.checked_at, now)}: the cloud matches the code.</p>}
+      {!planId && check && agreed && <p className={shared.hint}>{check.actor === "local" ? "Your check" : check.actor && check.actor !== "Automatic" ? `Checked by ${check.actor}` : "Checked automatically"} {ago(check.checked_at, now)}: the cloud matches the code.</p>}
       {!planId && drift.data?.checked_at && <p className={shared.hint}>Checked against the last scan, {ago(drift.data.checked_at, now)}.{defs.some(d => d.type === "bucket") ? " Bucket access, versioning and encryption are only checked by Review plan." : ""}</p>}
       {drift.isError && <p className={shared.alert} data-tone="warn"><span>Drift could not be checked. {failure(drift.error)}</span></p>}
 
       {planId
-        ? <PlanView env={{ ...env, definitions: defs }} planId={planId} onBack={back} onPlan={setPlanId} onRun={onRun} onChanged={e => { setDefs(e.definitions); onEnv(e); }} />
+        ? <PlanView env={{ ...env, definitions: defs }} planId={planId} focus={asked} onBack={back} onPlan={openPlan} onRun={onRun} onChanged={e => { setDefs(e.definitions); onEnv(e); }} />
         : env.from_cloud ? <Written env={env} /> : (
           <>
             <div className={styles.mid}>
@@ -250,7 +310,7 @@ function Workspace({ env, first, account, siblings, onEnv, onRun, onOpenCheck }:
               </section>
               <section className={`${shared.island} ${styles.cv}`} aria-label="Diagram">
                 <p className={styles.legend}><span>Drag one block onto another to connect them. Delete removes the selected one.</span></p>
-                <BuildCanvas defs={defs} selected={selected} bad={problems.filter(p => !(lost && p.field === "account_id")).flatMap(p => p.key ?? [])} onSelect={k => { select(k); if (k) setDriftOpen(false); }} onDrop={add}
+                <BuildCanvas defs={defs} selected={selected} missing={missing} bad={problems.filter(p => !(lost && p.field === "account_id")).flatMap(p => p.key ?? [])} onSelect={k => { select(k); if (k) setDriftOpen(false); }} onDrop={add}
                   onConnect={(a, b) => { const next = connect(defs, a, b); if (next) edit(next); else setNote("Those two cannot be connected."); }} onDelete={drop} />
               </section>
               <section className={`${shared.island} ${styles.form}`} aria-label="Settings">
@@ -272,6 +332,8 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
   const client = useQueryClient();
   const [revision, setRevision] = useState(0);
   const [openHistory, setOpenHistory] = useState<string | null>(null);
+  const [jump, setJump] = useState<string | null>(null);
+  const returned = useRef(false);
   const newest = useHistory(id).data?.items[0]?.id;
   const seen = useRef<string | undefined>(undefined);
   // A check or run that ended while the page is open: take its drift line, leave the definitions being edited alone.
@@ -296,11 +358,8 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
   const openCheck = async (historyId: string) => {
     await client.refetchQueries({ queryKey: ["infra", "environment", id, "history"], exact: true }); // the check may be newer than the list
     setOpenHistory(historyId);
-    requestAnimationFrame(() => {
-      const item = document.getElementById(historyItemId(historyId));
-      item?.scrollIntoView?.({ block: "center" });
-      item?.querySelector("button")?.focus({ preventScroll: true });
-    });
+    setJump(historyId); // History scrolls to it once what it holds is there
+    requestAnimationFrame(() => document.getElementById(historyItemId(historyId))?.querySelector("button")?.focus({ preventScroll: true }));
   };
   const onRun = () => {
     void client.invalidateQueries({ queryKey: ["infra", "environment", id] });
@@ -310,9 +369,9 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
   const snapshots = environments.find(e => e.id === id)?.snapshots ?? env.snapshots ?? [];
   return (
     <>
-      <Workspace key={revision} first={revision === 0} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} onOpenCheck={openCheck} />
+      <Workspace key={revision} first={revision === 0} returned={returned} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} onOpenCheck={openCheck} />
       <FinalSnapshots envId={id} rows={snapshots} />
-      <History envId={id} open={openHistory} onOpen={setOpenHistory} />
+      <History envId={id} open={openHistory} onOpen={setOpenHistory} jump={jump} onJumped={() => setJump(null)} />
     </>
   );
 }

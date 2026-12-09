@@ -5,7 +5,8 @@ import { ago } from "../api";
 import { applyPlan, cancelPlan, chooseDrift, getPlan, planOutput, startPlan, type Action, type Environment, type Plan } from "./api";
 import BuildCanvas from "./BuildCanvas";
 import { plural } from "../discovery/parts";
-import { counts, destructive, labelOf, real, show } from "./model";
+import { Fields } from "./Fields";
+import { counts, destructive, labelOf, real, typeLabel } from "./model";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
@@ -53,8 +54,8 @@ function Countdown({ to }: { to: string }) {
   return <b className={styles.count}>{String(Math.floor(s / 60)).padStart(2, "0")}:{String(s % 60).padStart(2, "0")}</b>;
 }
 
-export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged }: {
-  env: Environment; planId: string; onBack(): void; onPlan(id: string): void; onRun(): void; onChanged(e: Environment): void;
+export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, onChanged }: {
+  env: Environment; planId: string; focus: boolean; onBack(): void; onPlan(id: string): void; onRun(): void; onChanged(e: Environment): void;
 }) {
   const now = useNow(30_000);
   const { plan, lines, error, take } = usePlan(planId);
@@ -63,10 +64,13 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
   const [refused, setRefused] = useState<string | null>(null);
   const log = useRef<HTMLPreElement>(null);
   const pressed = useRef(false);
-  const done = useRef<HTMLParagraphElement>(null);
+  const done = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { setTyped(""); setRefused(null); pressed.current = false; }, [planId]);
-  // Apply removes its own button, so the answer takes the focus.
-  useEffect(() => { if (pressed.current && plan?.status === "applied") done.current?.focus(); }, [plan?.status]);
+  // The button that was pressed is gone with the state it was in, so what came of it takes the focus.
+  useEffect(() => { if (pressed.current) done.current?.focus(); }, [plan?.status]);
+  // Opening a plan replaces the button that opened it.
+  useEffect(() => { if (focus) heading.current?.focus(); }, [planId]); // eslint-disable-line react-hooks/exhaustive-deps
   // The environment bar must not keep saying what was true before this run moved on.
   useEffect(() => { if (plan) onRun(); }, [plan?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [lines]);
@@ -77,7 +81,7 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
   const adopting = !!plan?.adopt || changes.some(c => c.action === "import");
   const needsName = env.protected && gone.length > 0;
   const colours = plan && plan.status !== "planning" ? Object.fromEntries(plan.changes.map(c => [c.key, c.action])) : {};
-  const typeName = (key: string) => { const d = env.definitions.find(x => x.key === key); return d ? labelOf(d.type) : ""; };
+  const typeName = (c: Plan["changes"][number]) => { const d = env.definitions.find(x => x.key === c.key); return d ? labelOf(d.type) : typeLabel(c.type); };
   const again = () => act(async () => onPlan((await startPlan(env.id)).id));
   const keepLive = (key: string) => act(async () => {
     const r = await chooseDrift(env.id, key, "keep");
@@ -94,10 +98,6 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
     if (env.gone) return `Out of date: ${env.gone} ${env.gone === 1 ? "resource of this environment is" : "resources of this environment are"} no longer in the cloud. Check against the cloud to plan again.`;
     return code ? `${plural(env.resource_count ?? plan!.changes.length, "resource")} checked, no changes.` : "Nothing to change. Live matches the definitions.";
   };
-  const value = (f: Plan["changes"][number]["fields"][number]) =>
-    <small key={f.name}>{f.name}: {f.before === null ? show(f.after) : f.after === null ? show(f.before) : `${show(f.before)} to ${show(f.after)}`}</small>;
-  const quiet = (f: Plan["changes"][number]["fields"][number]) => f.name === "tags_all" || ["(known after apply)", "nothing"].includes(show(f.after));
-
   return (
     <div className={styles.planMain}>
       <section className={`${shared.island} ${styles.cv}`} aria-label={code ? "Output of the plan" : "Plan on the diagram"}>
@@ -107,13 +107,14 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
         </p>
         {!code && <BuildCanvas defs={env.definitions} plan={colours} applied={plan?.status === "applied"} bad={plan?.error?.key ? [plan.error.key] : []} />}
         {lines.length > 0 && <pre ref={log} className={styles.log} tabIndex={0} aria-label="Live output">{lines.join("\n")}</pre>}
+        {lines.length === 0 && (plan?.status === "failed" || plan?.status === "cancelled") && <p className={`${shared.hint} ${styles.pad}`}>No output: it ended before OpenTofu ran.</p>}
       </section>
       <section className={`${shared.island} ${styles.planSide}`} aria-label={`Plan for ${env.service} / ${env.name}`}>
         <div className={styles.planHead}>
-          <h2>Plan for {env.service} / {env.name}</h2>
+          <h2 ref={heading} tabIndex={-1}>Plan for {env.service} / {env.name}</h2>
           {env.protected && <span className={shared.badge} data-tone="warn">Protected</span>}
         </div>
-        {plan?.status === "applied" && <p ref={done} tabIndex={-1} className={shared.alert}><span><b>Applied.</b></span></p>}
+        {plan?.status === "applied" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1} className={shared.alert}><span><b>Applied.</b></span></p>}
         <p className={styles.planSum} role="status">
           {!plan && !error && "Loading the plan…"}
           {plan?.status === "planning" && <><span className={shared.spin} aria-hidden="true" /> Planning. This can take a minute.</>}
@@ -127,10 +128,9 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
             <li key={c.key} className={styles.change} data-plan={c.action}>
               <span aria-hidden="true">{SIGN[c.action]}</span>
               <span>
-                <b>{c.key}</b> {typeName(c.key)} <span className={shared.sr}>{c.action}</span>
+                <b>{c.key}</b> {typeName(c)} <span className={shared.sr}>{c.action}</span>
                 {c.action === "delete" || c.action === "replace" ? <small className={styles.bad}>{c.action === "delete" ? "It will be destroyed." : "It will be destroyed and made again."}</small> : null}
-                {c.fields.filter(f => (f.before !== null || f.after !== null) && !quiet(f)).map(value)}
-                {c.fields.some(f => (f.before !== null || f.after !== null) && quiet(f)) && <details><summary>More values</summary>{c.fields.filter(f => (f.before !== null || f.after !== null) && quiet(f)).map(value)}</details>}
+                <Fields fields={c.fields} />
                 {c.note && <small>{c.note}</small>}
                 {adopting && c.fields.length > 0 && plan?.status === "ready" && (
                   <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={sending} onClick={() => keepLive(c.key)}>Keep the live value</button>
@@ -164,21 +164,22 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
             </>
           )}
           {plan?.status === "waiting" && (
-            <div role="group" aria-label="Waiting to delete">
+            <div role="group" aria-label="Waiting to delete" tabIndex={-1} ref={done as React.RefObject<HTMLDivElement>}>
               {plan.apply_at && <p>Deletes start in <Countdown to={plan.apply_at} />. Nothing is destroyed before then.</p>}
               <div className={styles.buttons}>
                 <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
-                <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={() => act(async () => take(await cancelPlan(planId)))}>Cancel the delete</button>
+                <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={() => act(async () => { pressed.current = true; take(await cancelPlan(planId)); })}>Cancel the delete</button>
               </div>
             </div>
           )}
-          {plan?.status === "applying" && <p><span className={shared.spin} aria-hidden="true" /> Applying. You can leave this page, it keeps running.</p>}
-          {plan?.status === "cancelled" && <p className={shared.alert} data-tone="warn"><span><b>Cancelled.</b> What was still waiting was not done.</span></p>}
-          {plan?.status === "failed" && <p className={shared.alert} data-tone="bad" role="alert"><span><b>{plan.error?.key ? `${plan.error.key} failed. ` : "It failed. "}</b>{plan.error?.message}</span></p>}
+          {plan?.status === "applying" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1}><span className={shared.spin} aria-hidden="true" /> Applying. You can leave this page, it keeps running.</p>}
+          {plan?.status === "cancelled" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1} className={shared.alert} data-tone="warn"><span><b>Cancelled.</b> What was still waiting was not done.</span></p>}
+          {plan?.status === "failed" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1} className={shared.alert} data-tone="bad" role="alert"><span><b>{plan.error?.key ? `${plan.error.key} failed. ` : "It failed. "}</b>{plan.error?.message}</span></p>}
           {refused && <p className={shared.alert} data-tone="bad" role="alert">{refused}</p>}
           {plan && !["ready", "waiting"].includes(plan.status) && (
             <div className={styles.buttons}>
               <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
+              {plan.status === "planning" && <button type="button" className={shared.btn} disabled={sending} onClick={() => act(async () => { pressed.current = true; take(await cancelPlan(planId)); })}>Cancel the plan</button>}
               {(plan.status === "failed" || plan.status === "cancelled") && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={again}>Plan again</button>}
             </div>
           )}

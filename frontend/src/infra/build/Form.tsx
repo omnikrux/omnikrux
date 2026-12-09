@@ -3,14 +3,15 @@ import { failure } from "../../api/http";
 import { providerOf } from "../api";
 import { Mark } from "../Landing";
 import { reveal, type Definition, type Environment, type Saved } from "./api";
-import { blank, keyProblem, labelOf, LINKS, typeOf, type Field } from "./model";
+import { blank, exampleOf, keyProblem, labelOf, LINKS, topField, typeOf, type Example, type Field } from "./model";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
 type Rec = Record<string, unknown>;
 
-function Input({ f, value, onChange, certificates, invalid }: { f: Field; value: unknown; onChange(v: unknown): void; certificates: string[]; invalid?: string }) {
-  const common = { "aria-invalid": invalid ? true : undefined, "aria-describedby": invalid };
+function Input({ f, value, onChange, certificates, invalid, example }: { f: Field; value: unknown; onChange(v: unknown): void; certificates: string[]; invalid?: string; example?: Example }) {
+  const id = useId();
+  const common = { "aria-invalid": invalid ? true : undefined, "aria-describedby": [example && `${id}-hint`, invalid].filter(Boolean).join(" ") || undefined };
   if (f.type === "bool") return <input type="checkbox" checked={value === true} onChange={e => onChange(e.target.checked)} {...common} />;
   if (f.type === "select") {
     const options = f.options ?? ["", ...certificates];
@@ -27,12 +28,18 @@ function Input({ f, value, onChange, certificates, invalid }: { f: Field; value:
     return <input className={shared.field} key={joined} defaultValue={joined} placeholder="Separate with commas" onBlur={e => { const next = e.target.value.split(",").map(s => s.trim()).filter(Boolean); if (next.join(", ") !== joined) onChange(next); }} {...common} />;
   }
   return (
-    <input className={shared.field} type={f.type === "number" ? "number" : "text"} value={String(value ?? "")} spellCheck={false} {...common}
-      onChange={e => onChange(f.type === "number" && e.target.value !== "" ? Number(e.target.value) : e.target.value)} />
+    <>
+      <input className={shared.field} type={f.type === "number" ? "number" : "text"} value={String(value ?? "")} spellCheck={false} {...common} list={example && `${id}-list`} placeholder={example?.placeholder}
+        onChange={e => onChange(f.type === "number" && e.target.value !== "" ? Number(e.target.value) : e.target.value)} />
+      {example && <>
+        <datalist id={`${id}-list`}>{example.values.map(v => <option key={v} value={v} />)}</datalist>
+        <small id={`${id}-hint`} className={styles.example} aria-hidden="true">{example.hint}</small>
+      </>}
+    </>
   );
 }
 
-function Rows({ f, value, onChange, certificates }: { f: Field; value: unknown; onChange(v: Rec[]): void; certificates: string[] }) {
+function Rows({ f, value, onChange, certificates, path, provider }: { f: Field; value: unknown; onChange(v: Rec[]): void; certificates: string[]; path: string; provider: string }) {
   const rows = Array.isArray(value) ? value as Rec[] : [];
   return (
     <>
@@ -42,7 +49,7 @@ function Rows({ f, value, onChange, certificates }: { f: Field; value: unknown; 
           {f.fields!.map(c => (
             <label key={c.name} className={styles.fl}>
               <span>{c.label}</span>
-              <Input f={c} value={row[c.name]} certificates={certificates} onChange={v => onChange(rows.map((r, j) => (j === i ? { ...r, [c.name]: v } : r)))} />
+              <Input f={c} value={row[c.name]} certificates={certificates} example={exampleOf(`${path}.${c.name}`, provider)} onChange={v => onChange(rows.map((r, j) => (j === i ? { ...r, [c.name]: v } : r)))} />
             </label>
           ))}
           <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} aria-label={`Remove ${f.label} ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}>Remove</button>
@@ -107,7 +114,6 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
   const fields = typeOf(def.type)?.fields ?? [];
   const certificates = defs.filter(d => d.type === "certificate").map(d => d.key);
   const mine = problems.filter(p => p.key === def.key);
-  const top = (field: string | null) => (field ?? "").replace(/^core./, "").split(/[.[]/)[0];
   const known = new Set([...fields.map(f => f.name), "key"]);
   const secrets = env.secrets.filter(s => s.key === def.key);
   const rename = () => {
@@ -121,7 +127,7 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
   return (
     <>
       <h2><Mark provider={def.provider} />{def.key}<span className={`${shared.badge} ${shared.push}`}>{labelOf(def.type)}</span></h2>
-      {mine.filter(p => !known.has(top(p.field))).map((p, i) => <p key={i} className={styles.bad}>{p.message}</p>)}
+      {mine.filter(p => !known.has(topField(p.field))).map((p, i) => <p key={i} className={styles.bad}>{p.message}</p>)}
       <label className={styles.fl}>
         <span>Name</span>
         <input className={shared.field} value={name} spellCheck={false} onChange={e => setName(e.target.value)} onBlur={rename} onKeyDown={e => { if (e.key === "Enter") rename(); }} aria-invalid={nameError ? true : undefined} />
@@ -130,18 +136,18 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
       {mine.filter(p => p.field === "key").map((p, i) => <p key={i} className={styles.bad}>{p.message}</p>)}
       {env.last_apply_at && <p className={shared.hint}>Renaming something already applied destroys it and creates a new one. The plan shows it first.</p>}
       {fields.map(f => {
-        const why = mine.filter(p => top(p.field) === f.name);
+        const why = mine.filter(p => topField(p.field) === f.name);
         const errorId = why.length ? `${id}-${f.name}` : undefined;
         const set = (v: unknown) => onChange({ ...def, core: { ...def.core, [f.name]: v } });
         const was = before && f.type !== "rows" && JSON.stringify(before.core[f.name]) !== JSON.stringify(def.core[f.name]) ? before.core[f.name] : undefined;
         return (
           <div key={f.name}>
             {f.type === "rows"
-              ? <><h3>{f.label}</h3><Rows f={f} value={def.core[f.name]} certificates={certificates} onChange={set} /></>
+              ? <><h3>{f.label}</h3><Rows f={f} value={def.core[f.name]} certificates={certificates} onChange={set} path={`${def.type}.${f.name}`} provider={def.provider} /></>
               : (
                 <label className={styles.fl} data-changed={was !== undefined || undefined}>
                   <span>{f.label}{f.unit ? ` (${f.unit})` : ""}</span>
-                  <Input f={f} value={def.core[f.name]} certificates={certificates} onChange={set} invalid={errorId} />
+                  <Input f={f} value={def.core[f.name]} certificates={certificates} onChange={set} invalid={errorId} example={exampleOf(`${def.type}.${f.name}`, def.provider)} />
                   {was !== undefined && <small>was {Array.isArray(was) ? was.join(", ") : String(was === "" ? "empty" : was)}</small>}
                 </label>
               )}
