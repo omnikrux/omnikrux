@@ -116,3 +116,11 @@ p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
 .finalsNote { display: block; margin-top: 3px; color: var(--okx-text-muted); font-size: 12px; }
 .finals td:last-child { text-align: right; }
 .finals table { min-width: 640px; }
+
+/* An environment written from the cloud: its resources, then the code. */
+.written { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; max-height: 45vh; }
+.written p { margin: 0; }
+.writtenTable { overflow: auto; min-height: 0; overflow-wrap: anywhere; }
+.planNote { margin: 0; padding: 8px 18px 0; }
+/* Disables every control of the form at once, without drawing a box around it. */
+.locked { display: contents; }

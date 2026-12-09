@@ -8,11 +8,12 @@ import styles from "./Build.module.css";
 
 export const DRAG_TYPE = "application/x-okx-type";
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const SAYS: Record<Action, string> = { create: "added", update: "changed", replace: "replaced", delete: "destroyed", import: "imported", none: "unchanged" };
+// [before the apply, after it]: nothing is said to have happened before it did.
+const SAYS: Record<Action, [string, string]> = { create: ["to add", "added"], update: ["to change", "changed"], replace: ["to be replaced", "replaced"], delete: ["to be destroyed", "destroyed"], import: ["to import", "imported"], none: ["unchanged", "unchanged"] };
 
 /** The environment as a diagram. Without `plan` it can be edited; with it, blocks wear the plan's colours. */
-export default function BuildCanvas({ defs, selected, plan, bad, onSelect, onDrop, onConnect, onDelete }: {
-  defs: Definition[]; selected?: string | null; plan?: Record<string, Action>; bad?: string[];
+export default function BuildCanvas({ defs, selected, plan, applied, bad, onSelect, onDrop, onConnect, onDelete }: {
+  defs: Definition[]; selected?: string | null; plan?: Record<string, Action>; applied?: boolean; bad?: string[];
   onSelect?(key: string | null): void; onDrop?(type: DefType, onKey: string | null): void; onConnect?(a: string, b: string): void; onDelete?(key: string): void;
 }) {
   const edit = !plan;
@@ -44,7 +45,7 @@ export default function BuildCanvas({ defs, selected, plan, bad, onSelect, onDro
   const draw = (id: string, container: boolean) => {
     const box = lay.boxes.get(id)!, b = blocks.find(x => x.id === id)!;
     const action = plan?.[id];
-    const words = [b.kind ? labelOf(b.kind) : "", action && action !== "none" ? SAYS[action] : "", bad?.includes(id) ? "needs attention" : ""].filter(Boolean).join(", ");
+    const words = [b.kind ? labelOf(b.kind) : "", action && action !== "none" ? SAYS[action][applied ? 1 : 0] : "", bad?.includes(id) ? "needs attention" : ""].filter(Boolean).join(", ");
     return (
       <g key={id} data-key={id} className={`${shared.blk} ${styles.blk}`} data-container={container || undefined} data-kind={b.kind} data-plan={action}
         data-selected={selected === id || undefined} data-bad={bad?.includes(id) || undefined}

@@ -4,6 +4,7 @@ import { useNow } from "../../hooks/useNow";
 import { ago } from "../api";
 import { applyPlan, cancelPlan, chooseDrift, getPlan, planOutput, startPlan, type Action, type Environment, type Plan } from "./api";
 import BuildCanvas from "./BuildCanvas";
+import { plural } from "../discovery/parts";
 import { counts, destructive, labelOf, real, show } from "./model";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
@@ -61,7 +62,11 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const log = useRef<HTMLPreElement>(null);
-  useEffect(() => { setTyped(""); setRefused(null); }, [planId]);
+  const pressed = useRef(false);
+  const done = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { setTyped(""); setRefused(null); pressed.current = false; }, [planId]);
+  // Apply removes its own button, so the answer takes the focus.
+  useEffect(() => { if (pressed.current && plan?.status === "applied") done.current?.focus(); }, [plan?.status]);
   // The environment bar must not keep saying what was true before this run moved on.
   useEffect(() => { if (plan) onRun(); }, [plan?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [lines]);
@@ -81,14 +86,26 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
     onPlan(r.plan?.id ?? (await startPlan(env.id)).id);
   });
 
+  const code = !!env.from_cloud; // no blocks to draw, only what was written
+  const backLabel = code ? "Back to the environment" : "Back to canvas";
+  const summary = () => {
+    if (changes.length) return `${changes.length} ${changes.length === 1 ? "change" : "changes"}: ${counts(changes)}.`;
+    if (plan!.status === "failed") return "The plan failed.";
+    if (env.gone) return `Out of date: ${env.gone} ${env.gone === 1 ? "resource of this environment is" : "resources of this environment are"} no longer in the cloud. Check against the cloud to plan again.`;
+    return code ? `${plural(env.resource_count ?? plan!.changes.length, "resource")} checked, no changes.` : "Nothing to change. Live matches the definitions.";
+  };
+  const value = (f: Plan["changes"][number]["fields"][number]) =>
+    <small key={f.name}>{f.name}: {f.before === null ? show(f.after) : f.after === null ? show(f.before) : `${show(f.before)} to ${show(f.after)}`}</small>;
+  const quiet = (f: Plan["changes"][number]["fields"][number]) => f.name === "tags_all" || ["(known after apply)", "nothing"].includes(show(f.after));
+
   return (
     <div className={styles.planMain}>
-      <section className={`${shared.island} ${styles.cv}`} aria-label="Plan on the diagram">
+      <section className={`${shared.island} ${styles.cv}`} aria-label={code ? "Output of the plan" : "Plan on the diagram"}>
         <p className={styles.legend}>
-          <span><i data-plan="create" />Added</span><span><i data-plan="update" />Changed</span><span><i data-plan="delete" />Destroyed or replaced</span>
+          {!code && <><span><i data-plan="create" />Added</span><span><i data-plan="update" />Changed</span><span><i data-plan="delete" />Destroy or replace</span></>}
           <span className={shared.push}>{plan?.status === "ready" ? "Reviewing a plan, nothing has changed yet" : ""}</span>
         </p>
-        <BuildCanvas defs={env.definitions} plan={colours} bad={plan?.error?.key ? [plan.error.key] : []} />
+        {!code && <BuildCanvas defs={env.definitions} plan={colours} applied={plan?.status === "applied"} bad={plan?.error?.key ? [plan.error.key] : []} />}
         {lines.length > 0 && <pre ref={log} className={styles.log} tabIndex={0} aria-label="Live output">{lines.join("\n")}</pre>}
       </section>
       <section className={`${shared.island} ${styles.planSide}`} aria-label={`Plan for ${env.service} / ${env.name}`}>
@@ -96,12 +113,14 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
           <h2>Plan for {env.service} / {env.name}</h2>
           {env.protected && <span className={shared.badge} data-tone="warn">Protected</span>}
         </div>
+        {plan?.status === "applied" && <p ref={done} tabIndex={-1} className={shared.alert}><span><b>Applied.</b></span></p>}
         <p className={styles.planSum} role="status">
           {!plan && !error && "Loading the plan…"}
           {plan?.status === "planning" && <><span className={shared.spin} aria-hidden="true" /> Planning. This can take a minute.</>}
-          {plan && plan.status !== "planning" && (changes.length ? `${changes.length} ${changes.length === 1 ? "change" : "changes"}: ${counts(changes)}.` : plan.status === "failed" ? "The plan failed." : "Nothing to change. Live matches the definitions.")}
-          {plan && ` Planned ${ago(plan.created_at, now)}.`}
+          {plan && plan.status !== "planning" && `${summary()} Planned ${ago(plan.created_at, now)}.`}
         </p>
+        {changes.length > 0 && <p className={`${shared.hint} ${styles.planNote}`}>One block can be several cloud resources, so the log may count more.</p>}
+        {code && plan?.status === "ready" && changes.length === 0 && !env.gone && <p className={`${shared.hint} ${styles.planNote}`}>Lines in the log that say drift detected can be values the cloud sets by itself. Nothing needs to change.</p>}
         {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
         <ul className={shared.plain}>
           {changes.map(c => (
@@ -110,7 +129,8 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
               <span>
                 <b>{c.key}</b> {typeName(c.key)} <span className={shared.sr}>{c.action}</span>
                 {c.action === "delete" || c.action === "replace" ? <small className={styles.bad}>{c.action === "delete" ? "It will be destroyed." : "It will be destroyed and made again."}</small> : null}
-                {c.fields.filter(f => f.before !== null || f.after !== null).map(f => <small key={f.name}>{f.name}: {f.before === null ? show(f.after) : f.after === null ? show(f.before) : `${show(f.before)} to ${show(f.after)}`}</small>)}
+                {c.fields.filter(f => (f.before !== null || f.after !== null) && !quiet(f)).map(value)}
+                {c.fields.some(f => (f.before !== null || f.after !== null) && quiet(f)) && <details><summary>More values</summary>{c.fields.filter(f => (f.before !== null || f.after !== null) && quiet(f)).map(value)}</details>}
                 {c.note && <small>{c.note}</small>}
                 {adopting && c.fields.length > 0 && plan?.status === "ready" && (
                   <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={sending} onClick={() => keepLive(c.key)}>Keep the live value</button>
@@ -134,9 +154,9 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
                 </label>
               )}
               <div className={styles.buttons}>
-                <button type="button" className={shared.btn} onClick={onBack}>Back to canvas</button>
+                <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
                 <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending || (needsName && typed !== env.name)}
-                  onClick={() => act(async () => take(await applyPlan(planId, needsName ? typed : undefined)))}>
+                  onClick={() => act(async () => { pressed.current = true; take(await applyPlan(planId, needsName ? typed : undefined)); })}>
                   Apply {changes.length} {changes.length === 1 ? "change" : "changes"}
                 </button>
               </div>
@@ -147,23 +167,27 @@ export default function PlanView({ env, planId, onBack, onPlan, onRun, onChanged
             <div role="group" aria-label="Waiting to delete">
               {plan.apply_at && <p>Deletes start in <Countdown to={plan.apply_at} />. Nothing is destroyed before then.</p>}
               <div className={styles.buttons}>
-                <button type="button" className={shared.btn} onClick={onBack}>Back to canvas</button>
+                <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
                 <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={() => act(async () => take(await cancelPlan(planId)))}>Cancel the delete</button>
               </div>
             </div>
           )}
           {plan?.status === "applying" && <p><span className={shared.spin} aria-hidden="true" /> Applying. You can leave this page, it keeps running.</p>}
-          {plan?.status === "applied" && <p className={shared.alert}><span><b>Applied.</b></span></p>}
           {plan?.status === "cancelled" && <p className={shared.alert} data-tone="warn"><span><b>Cancelled.</b> What was still waiting was not done.</span></p>}
           {plan?.status === "failed" && <p className={shared.alert} data-tone="bad" role="alert"><span><b>{plan.error?.key ? `${plan.error.key} failed. ` : "It failed. "}</b>{plan.error?.message}</span></p>}
           {refused && <p className={shared.alert} data-tone="bad" role="alert">{refused}</p>}
           {plan && !["ready", "waiting"].includes(plan.status) && (
             <div className={styles.buttons}>
-              <button type="button" className={shared.btn} onClick={onBack}>Back to canvas</button>
+              <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
               {(plan.status === "failed" || plan.status === "cancelled") && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={again}>Plan again</button>}
             </div>
           )}
-          {(!plan || (plan.status === "ready" && changes.length === 0)) && <div className={styles.buttons}><button type="button" className={shared.btn} onClick={onBack}>Back to canvas</button></div>}
+          {(!plan || (plan.status === "ready" && changes.length === 0)) && (
+            <div className={styles.buttons}>
+              <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
+              {plan && !!env.gone && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={again}>Check against the cloud</button>}
+            </div>
+          )}
         </div>
       </section>
     </div>
