@@ -3,6 +3,7 @@ memory until 60 s before they expire (OCI's tenancy and regions for a few minute
 hub lends is stored or logged."""
 
 import asyncio
+import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from urllib.parse import quote
@@ -13,6 +14,7 @@ from omnikrux.cloud.http import CloudError
 EARLY = timedelta(seconds=60)
 PLAIN_TTL = timedelta(minutes=5)
 LIST_SECONDS = 30.0
+log = logging.getLogger(__name__)
 HUB_DOWN = "OmniKrux's hub can't be reached, so this cloud account can't be read."
 
 
@@ -61,6 +63,16 @@ class HubCloud:
             {"method": method, "url": url, "body": body.decode()},
         )
         return answer["headers"]
+
+    async def notify(self, title: str, link: str) -> bool:
+        """A bell notice; False when the hub did not take it, so the caller tries next time."""
+        body = {"app": "infra", "title": title[:200], "link": link, "level": "warning"}
+        try:
+            await self._hub.call("POST", "/internal/notify", body)
+        except (HubUnreachable, HubAnswered) as exc:
+            log.warning("Could not send a notice through the hub (%s)", type(exc).__name__)
+            return False
+        return True
 
     def drop(self, account_id: str) -> None:
         """The cloud refused the credentials: ask the hub again next time."""

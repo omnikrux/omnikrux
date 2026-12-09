@@ -2,7 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
-import type { Definition, Environment, Plan, Snapshot } from "./api";
+import { countsText, type Definition, type Environment, type HistoryRow, type Plan, type Snapshot } from "./api";
+import { outcome } from "./History";
+import { CloudSettings, nextText } from "../CloudSettings";
 import { changedLines, connect, remove, rename } from "./model";
 
 const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
@@ -41,6 +43,7 @@ function serve() {
     if (url === "/api/infra/environments" && method === "GET") return answer({ environments: [env], suggested: [{ service: "shop", environment: "prod", resources: 2 }] });
     if (url === "/api/infra/environments/e1") return answer(env);
     if (url === "/api/infra/environments/e1/definitions") return answer({ code: { "main.tf": `resource "x" {}\n# ${body.definitions.length}` }, problems: [] });
+    if (url === "/api/infra/environments/e1/history") return answer({ items: [] });
     if (url === "/api/infra/environments/e1/drift") return answer({ items: [], checked_at: iso() });
     if (url === "/api/infra/environments/e1/plans") return answer(current);
     if (url === "/api/infra/plans/p1") return answer(current);
@@ -184,6 +187,70 @@ describe("editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Put it back" }));
     expect(await screen.findByRole("region", { name: "Plan for orders / prod" })).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/drift/orders-db")[0].body).toEqual({ choice: "revert" });
+  });
+});
+
+describe("history and drift check", () => {
+  const row = (over: Partial<HistoryRow> = {}): HistoryRow => ({
+    id: "h1", kind: "drift", actor: "Automatic", started_at: iso(6), finished_at: iso(5), result: "done", added: 0, changed: 1, removed: 0, message: null, ...over,
+  });
+  it("says what each line did", () => {
+    expect(outcome(row())).toEqual(["Drifted: 1 to change", "warn"]);
+    expect(outcome(row({ changed: 0 }))).toEqual(["No drift", "ok"]);
+    expect(outcome(row({ result: "failed" }))).toEqual(["Could not check", "bad"]);
+    expect(outcome(row({ kind: "apply", added: 2 }))).toEqual(["Applied: 2 to add, 1 to change", "ok"]);
+    expect(outcome(row({ kind: "plan", result: "cancelled" }))).toEqual(["Cancelled", "info"]);
+    expect(countsText({ added: 0, changed: 0, removed: 0 })).toBe("Nothing to change");
+  });
+  it("says when nothing ran yet", async () => {
+    open("#/infra/build/e1");
+    expect(await screen.findByText("Nothing planned or applied yet.")).toBeTruthy();
+  });
+  it("shows a found drift and opens the check with its hidden output", async () => {
+    env = environment({ status: "drift", drift: { status: "drifted", checked_at: iso(5), found_at: iso(5), history_id: "h1", message: null, failures: 0, counts: { added: 0, changed: 1, removed: 0 } } });
+    routes["GET /api/infra/environments/e1/history"] = () => [200, { items: [row(), row({ id: "h0", kind: "apply", actor: "local", changed: 0, added: 2 })] }];
+    routes["GET /api/infra/history/h1"] = () => [200, { ...row(), changes: [{ key: "logs", action: "update", fields: [{ name: "versioning" }], note: null }], output: ["~ versioning = ***"] }];
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/The automatic check found the cloud no longer matches the code/)).toBeTruthy();
+    const history = screen.getByRole("region", { name: "History" });
+    expect(within(history).getAllByRole("button").map(b => b.textContent)).toEqual([expect.stringContaining("Drift check"), expect.stringContaining("You")]);
+    fireEvent.click(screen.getByRole("button", { name: "Open the check" }));
+    expect(await within(history).findByText("~ versioning = ***")).toBeTruthy();
+    expect(within(history).getByText("versioning")).toBeTruthy();
+    expect(within(history).getAllByRole("button")[0].getAttribute("aria-expanded")).toBe("true");
+  });
+  it("says when the cloud could not be read", async () => {
+    env = environment({ drift: { status: "failed", checked_at: iso(5), history_id: "h1", message: "The login was refused.", failures: 1 } });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/The login was refused\./)).toBeTruthy();
+  });
+  it("says the history goes when the environment is removed", async () => {
+    env = environment({ protected: false, removable: true });
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Remove environment" }));
+    expect(screen.getByRole("button", { name: /Its history goes with it/ })).toBeTruthy();
+  });
+});
+
+describe("cloud settings", () => {
+  const settings = { hours: 6, checked_at: iso(30), next_at: new Date(Date.now() + 5.5 * 3_600_000).toISOString(), checking: false };
+  const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CloudSettings /></QueryClientProvider>);
+  it("saves the interval and checks now", async () => {
+    routes["GET /api/infra/drift/settings"] = () => [200, settings];
+    routes["PUT /api/infra/drift/settings"] = body => [200, { ...settings, hours: body.hours, next_at: body.hours ? settings.next_at : null }];
+    routes["POST /api/infra/drift/check"] = () => [202, { ...settings, checking: true }];
+    show();
+    expect(await screen.findByText(/Last check 30 min ago\. Next check in about 6 hours\./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Check"), { target: { value: "0" } });
+    expect(await screen.findByText(/Automatic checks are off\./)).toBeTruthy();
+    expect(sent("PUT", "/api/infra/drift/settings")[0].body).toEqual({ hours: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByText("Checking now.", { exact: false })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Check now" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("names the next check in minutes when it is close", () => {
+    const now = new Date();
+    expect(nextText({ ...settings, hours: 1, next_at: new Date(now.getTime() + 20 * 60_000).toISOString() } as never, now)).toBe("Next check in 20 minutes.");
   });
 });
 

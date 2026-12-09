@@ -19,7 +19,17 @@ export interface Environment {
   resource_count?: number; needs_you?: number; removable?: boolean;
   code?: Record<string, string>; resources?: CodeResource[]; // sent when one environment is read
   gone?: number; // resources of it that are no longer in the cloud
+  drift?: DriftCheck | null; // the last automatic drift check, null until one ran
 }
+export interface DriftCheck {
+  status: "drifted" | "in_sync" | "failed"; checked_at: string; history_id: string; message: string | null; failures: number;
+  found_at?: string; counts?: { added: number; changed: number; removed: number };
+}
+export interface HistoryRow {
+  id: string; kind: "plan" | "apply" | "drift"; actor: string; started_at: string; finished_at: string;
+  result: "done" | "failed" | "cancelled"; added: number; changed: number; removed: number; message: string | null;
+}
+export interface HistoryItem extends HistoryRow { changes: Change[]; output: string[] }
 export interface CodeResource { id: string; name: string; type: string; address: string | null; status: string; exception_reason: string | null }
 export type SnapshotStatus = "waiting" | "removing" | "removed" | "kept" | "failed" | "left";
 export interface Snapshot {
@@ -55,6 +65,7 @@ export const planOutput = (id: string, after: number) => getJson<{ lines: string
 export const adoptPreview = (service: string, environment: string) => postJson<{ resources: AdoptRow[] }>(`${BASE}/environments/adopt`, { service, environment, preview: true });
 export const adopt = (service: string, environment: string, include: string[]) => postJson<{ environment: Environment; plan: Plan }>(`${BASE}/environments/adopt`, { service, environment, include });
 export const chooseDrift = (id: string, key: string, choice: "keep" | "revert") => postJson<{ environment: Environment; plan: Plan | null }>(`${env(id)}/drift/${enc(key)}`, { choice });
+export const getHistoryItem = (id: string) => getJson<HistoryItem>(`${BASE}/history/${enc(id)}`);
 export const reveal = (id: string) => postJson<{ value: string }>(`${BASE}/secrets/${enc(id)}/reveal`);
 
 export interface Suggested { service: string; environment: string; resources: number }
@@ -68,6 +79,15 @@ export const useEnvironment = (id: string) => useQuery({
   // Nothing can be edited during an apply, so reading again is safe and unlocks the screen when it ends.
   refetchInterval: q => (q.state.data?.status === "applying" ? 5_000 : false),
 });
+/** Newest first; refreshed with the environment, so a finished run or check shows up. */
+export const useHistory = (id: string) => useQuery({
+  queryKey: ["infra", "environment", id, "history"], queryFn: () => getJson<{ items: HistoryRow[] }>(`${env(id)}/history`), refetchInterval: 60_000,
+});
+/** "1 to add, 2 to change" for a plan or a check; "Nothing to change" when all three are 0. */
+export function countsText(c: { added: number; changed: number; removed: number }): string {
+  const parts = ([["added", "add"], ["changed", "change"], ["removed", "remove"]] as const).filter(([k]) => c[k]).map(([k, verb]) => `${c[k]} to ${verb}`);
+  return parts.join(", ") || "Nothing to change";
+}
 /** For resources an environment holds that the last scan no longer found. */
 export const goneText = (n: number) => `${n} ${n === 1 ? "resource no longer exists" : "resources no longer exist"}`;
 /** The regions the last scan read for each account. */
