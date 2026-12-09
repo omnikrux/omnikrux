@@ -230,3 +230,16 @@ async def test_vanished_rows_are_pruned_after_30_days_unless_added(cloud_db):
     }
     await store.save_discovery(owner.id, [], NOW + timedelta(days=31))
     assert [row.cluster.resource_id for row in await store.discovered(owner.id)] == ["kept"]
+
+
+async def test_the_same_account_added_again_keeps_its_id(cloud_db):
+    store, _, _ = cloud_db
+    first = await account(store)
+    await store.delete(first.id)
+    other = await store.create("azure", "entered", "other-scope", "Other", "p", {}, None)
+    aws = await account(store, "aws")  # the same scope under another provider is another account
+    again = await account(store)
+    assert again.id == first.id
+    assert first.id not in (other.id, aws.id) and other.id != aws.id
+    await store.delete(again.id)  # and again, as often as it is removed
+    assert (await account(store)).id == first.id

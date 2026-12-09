@@ -442,9 +442,7 @@ _AVAILABLE = {"Available": "ok", "Unavailable": "bad", "Degraded": "bad"}
 async def health(ctx: Ctx, found: Stored) -> Health:
     low, rid = found.type.lower(), found.native_id
     if azure.KIND.get(low) not in ("vm", "database", "lb", "bucket", "kubernetes"):
-        raise Unsupported(
-            "Azure has no health checks for this kind of resource; its state is above."
-        )
+        raise Unsupported("Azure has no health checks for this kind of resource.")
     arm, sub = _arm(ctx), _sub(rid)
     reads = [_call(ctx, f"{arm}{rid}/providers/Microsoft.ResourceHealth/availabilityStatuses/"
                         "current?api-version=2022-10-01", "read its health", sub,

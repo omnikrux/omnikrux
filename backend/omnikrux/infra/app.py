@@ -84,6 +84,7 @@ def create_app(
         state.codify = Codify(state)
         await state.codify.recover()
         state.snapshots_lock = asyncio.Lock()
+        state.sync_loop = sync_loop
         loop = asyncio.create_task(state.syncer.loop()) if sync_loop else None
         cleaner = asyncio.create_task(snapshots.loop(state)) if sync_loop else None
         try:

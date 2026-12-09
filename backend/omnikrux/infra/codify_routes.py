@@ -2,15 +2,17 @@
 questions, and adopt one resource through the same pipeline (`codify.py` does the work)."""
 
 import uuid
+from contextlib import suppress
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from omnikrux.audit.store import actor_of
+from omnikrux.infra.codegen import imported
 from omnikrux.infra.codify import CHOICES
 from omnikrux.infra.engine.runs import Busy
-from omnikrux.infra.environments import RUN_GOING
+from omnikrux.infra.environments import RUN_GOING, begin, finish
 from omnikrux.infra.models import (
     CodifyRun,
     Environment,
@@ -21,6 +23,7 @@ from omnikrux.infra.models import (
     SplitState,
 )
 from omnikrux.infra.routes import Session, fail, iso
+from omnikrux.infra.split_routes import MOVED, gone_by_environment
 
 router = APIRouter()
 TWO_STATES = "This resource fits more than one state. Pick its home."
@@ -86,27 +89,34 @@ async def _two_states(request: Request, session, account_ids: set[str]) -> None:
         .where(SplitState.account_id.in_(account_ids))
         .order_by(SplitState.name)
     ):
-        for name in {"-".join(x for x in (s.service, s.environment) if x), f"{e.service}-{e.name}"}:
+        tagged = "-".join(x for x in (s.service, s.environment) if x)
+        for name in {tagged, f"{e.service}-{e.name}", s.name}:
             labels.setdefault((s.account_id, name), []).append(s.id)
+    names = dict((await session.execute(select(SplitState.id, SplitState.name))).all())
     open_ = {q.resource_id: q for q in await session.scalars(
         select(Question).where(Question.kind == "two_states", Question.answer.is_(None))
     )}  # fmt: skip
     for member in await session.scalars(
         select(SplitMember).where(SplitMember.account_id.in_(account_ids))
     ):
-        candidates = [] if member.state_id != "no_clear_home" else [
-            i for name in _fits(member.why) for i in labels.get((member.account_id, name), [])
-        ]  # fmt: skip
-        choices = [*dict.fromkeys(candidates), "leave_out"]
+        # a type OmniKrux can't write needs no home
+        homeless = member.state_id == "no_clear_home" and imported.tf_type(member.type)
+        candidates = list(dict.fromkeys(
+            i for name in (_fits(member.why) if homeless else [])
+            for i in labels.get((member.account_id, name), [])
+        ))  # fmt: skip
+        choices = [*candidates, "leave_out"]
+        message = f"{TWO_STATES} It has links to {' and '.join(names[i] for i in candidates)}."
         asked = open_.get(member.resource_id)
-        if asked is not None and asked.choices != choices:  # out of date: asked again below
+        stale = asked is not None and (asked.choices, asked.message) != (choices, message)
+        if stale:  # out of date: asked again below
             await session.delete(asked)
             asked = None
         if asked is None and candidates:
             session.add(Question(
                 id=uuid.uuid4().hex, state_id="no_clear_home", resource_id=member.resource_id,
                 kind="two_states", path=None, label="State",
-                message=f"{TWO_STATES} {member.why}.", choices=choices,
+                message=message, choices=choices,
                 suggested=choices[0], created_at=request.app.state.clock(),
             ))  # fmt: skip
 
@@ -115,19 +125,54 @@ async def _two_states(request: Request, session, account_ids: set[str]) -> None:
 async def start(body: Start, request: Request, session: Session) -> dict:
     async with request.app.state.splitter.lock:
         states = await _accepted(session, body.state_ids)
-        await _two_states(request, session, {s.account_id for s in states})
-        await session.commit()
+        record = await begin(request, "infra_codify", "codify", "Write the code",
+                             {"states": len(states)})  # fmt: skip
+        row = None
         try:
+            await _two_states(request, session, {s.account_id for s in states})
+            await session.commit()
             row = await request.app.state.codify.begin(states, actor_of(request))
         except Busy:
             raise fail(409, "run_going", RUN_GOING) from None
+        finally:
+            await finish(request, record, row is not None)
     return run_out(row)
 
 
 @router.get("/codify")
 async def latest(session: Session) -> dict:
-    row = await session.scalar(select(CodifyRun).order_by(CodifyRun.created_at.desc()).limit(1))
-    return {"run": run_out(row) if row else None}
+    """The running run, else the newest, with every accepted state's latest result."""
+    # shortcut: reads every run, keep one result per state if there are ever thousands
+    runs = list(await session.scalars(select(CodifyRun).order_by(CodifyRun.created_at)))
+    if not runs:
+        return {"run": None}
+    head = next((r for r in reversed(runs) if r.status == "running"), runs[-1])
+    accepted = dict((await session.execute(
+        select(SplitState.id, SplitState.environment_id)
+        .where(SplitState.environment_id.is_not(None))
+    )).all())  # fmt: skip
+    results = {}
+    for run in [*runs, head]:  # later wins; the order is that of first appearance
+        for one in run.states:
+            if accepted.get(one["state_id"]) == one["environment_id"]:
+                results[one["state_id"]] = one
+    counts = {
+        (state_id, status): n
+        for state_id, status, n in await session.execute(
+            select(SplitMember.state_id, SplitMember.status, func.count())
+            .join(Resource, Resource.id == SplitMember.resource_id)
+            .group_by(SplitMember.state_id, SplitMember.status)
+        )
+    }
+    gone = await gone_by_environment(session)
+    states = [
+        one
+        | {k: counts.get((state_id, k), 0) for k in ("in_code", "exceptions", "needs_you")}
+        | {"gone": gone.get(one["environment_id"], 0)}
+        for state_id, one in results.items()
+    ]
+    planned = max(filter(None, (r.planned_at for r in runs)), default=None)
+    return {"run": run_out(head) | {"states": states, "planned_at": iso(planned)}}
 
 
 async def _run_or_404(session, run_id: str) -> CodifyRun:
@@ -147,9 +192,11 @@ async def cancel(run_id: str, request: Request, session: Session) -> dict:
     """Stops after the step each state is on; what was done is kept."""
     row = await _run_or_404(session, run_id)
     if row.status == "running":
+        record = await begin(request, "infra_codify_cancel", "codify", "Write the code", {})
         row.cancel = True
         await session.commit()
         request.app.state.codify.cancel(run_id)
+        await finish(request, record, True)
     return run_out(row)
 
 
@@ -165,7 +212,11 @@ NEEDS = {"secret": "secret", "ignore": "reason"}  # what a choice sends along wi
 
 
 def question_out(q: Question, row: Resource | None, labels: dict, secrets: list) -> dict:
+    cluster = None
+    if row and row.type == "eks:nodegroup" and "nodegroup/" in row.native_id:
+        cluster = row.native_id.split("nodegroup/")[1].split("/")[0]
     return {
+        "region": row.region if row else None, "cluster": cluster,
         "id": q.id, "state_id": q.state_id, "resource_id": q.resource_id,
         "name": row.name if row else None, "type": row.type if row else None,
         "kind": q.kind, "path": q.path, "label": q.label, "message": q.message,
@@ -223,11 +274,17 @@ async def answer(question_id: str, body: Answer, request: Request, session: Sess
         if member is None:
             raise fail(404, "not_found", "This resource is no longer in the split.")
         state = await session.get(SplitState, member.state_id)
+        row = await session.get(Resource, q.resource_id)
+        choice = body.choice
+        if q.kind == "two_states" and choice != "leave_out":
+            choice = (await _labels(session, [q]))[choice]
+        record = await begin(request, "infra_codify_answer", "resource",
+                             row.name if row else q.resource_id, {"choice": choice})  # fmt: skip
         q.answer = {"choice": body.choice, "secret_id": body.secret_id, "reason": reason}
         q.answered_at = request.app.state.clock()
         if body.choice == "leave_out" or q.kind == "two_states":
             member.state_id = "left_out" if body.choice == "leave_out" else body.choice
-            member.status, member.why, member.sure = "not_yet", "Moved by you", True
+            member.status, member.why, member.sure = "not_yet", MOVED, True
             await session.execute(delete(Question).where(
                 Question.resource_id == q.resource_id, Question.answer.is_(None)
             ))  # fmt: skip
@@ -239,12 +296,14 @@ async def answer(question_id: str, body: Answer, request: Request, session: Sess
         if still is None and member.status == "needs_you":
             member.status = "not_yet"
         await session.commit()
+        await finish(request, record, True)
         run = None
         if state is not None and state.environment_id and member.status == "not_yet":
-            try:
-                run = run_out(await codify.begin([state], actor_of(request)))
-            except Busy:  # a run is going there: once it ends, the state is written again
-                codify.again.add(state.id)
+            if codify.active:
+                codify.queue(state.id)
+            else:
+                with suppress(Busy):  # a run in Build holds it: Write the code does it later
+                    run = run_out(await codify.begin([state], actor_of(request)))
     return {"answered": question_id, "run": run}
 
 
@@ -263,15 +322,23 @@ async def adopt_one(body: AdoptOne, request: Request, session: Session) -> dict:
             raise fail(409, "in_code", "It is already in code in an environment and stays there.")
         if member.account_id != state.account_id:
             raise fail(422, "other_account", "A state holds one account's resources only.")
-        if state.environment_id in request.app.state.runs.busy:
+        codify = request.app.state.codify
+        queued = codify.active and any(
+            e["state_id"] == state.id for e in codify.progress[codify.active]
+        )
+        if state.environment_id in request.app.state.runs.busy and not queued:
             raise fail(409, "run_going", RUN_GOING)
         member.state_id, member.why, member.sure = state.id, "Adopted by you", True
         await session.execute(delete(Question).where(
             Question.resource_id == member.resource_id, Question.answer.is_(None)
         ))  # fmt: skip
         await session.commit()
-        try:
-            run = await request.app.state.codify.begin([state], actor_of(request))
-        except Busy:
-            raise fail(409, "run_going", RUN_GOING) from None
+        if running := codify.active:
+            codify.queue(state.id)  # before any await: the run could end during one
+            run = await _run_or_404(session, running)
+        else:
+            try:
+                run = await codify.begin([state], actor_of(request))
+            except Busy:
+                raise fail(409, "run_going", RUN_GOING) from None
     return run_out(run)

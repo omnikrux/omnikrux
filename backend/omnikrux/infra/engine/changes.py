@@ -4,7 +4,7 @@ saying which are sensitive, so every value passes through `_redact` first."""
 
 import re
 
-from omnikrux.infra.codegen.check import SECRET
+from omnikrux.infra.codegen.check import secret_name
 from omnikrux.infra.engine.tofu import key_of
 
 SENSITIVE = "(sensitive value)"
@@ -82,7 +82,7 @@ def kept_values(shown: dict) -> dict[str, dict]:
                 continue
             inside = value.items() if isinstance(value, dict) else []  # a map of variables
             secret = any(
-                SECRET.search(k) and not isinstance(v, bool) for k, v in [(name, value), *inside]
+                secret_name(k) and not isinstance(v, bool) for k, v in [(name, value), *inside]
             )
             if ARGUMENT.fullmatch(name) and not secret and _plain(value):
                 out.setdefault(key, {})[name] = value
@@ -164,7 +164,7 @@ def _redact(name: str, value, hidden: list[str]):
     if value is None:
         return None
     last = re.sub(r"\[\d+\]", "", name).rsplit(".", 1)[-1]
-    if SECRET.search(last) and not isinstance(value, bool):  # also when no mask says so
+    if secret_name(last) and not isinstance(value, bool):  # also when no mask says so
         return SENSITIVE
     for marked in hidden:
         if not marked or name == marked or name.startswith((marked + ".", marked + "[")):

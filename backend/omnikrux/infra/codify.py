@@ -1,7 +1,7 @@
 """Write the code (spec 5.4 and 5.5): for each accepted state, OpenTofu reads every resource
 through an import block and writes its configuration; `imported` cuts that to readable code, a
 plan says what to put back, and the code is saved only once its plan imports and changes nothing.
-The import itself is an apply of that plan with the scan's read login, audited as an apply.
+The import itself is an apply of that plan with the scan's read login, audited as an import.
 
 A resource OmniKrux can't settle (a value the cloud never gives back, a secret, a provider error,
 a change that won't go away) is "Needs you" with a guided question; it never blocks the rest of
@@ -12,7 +12,6 @@ import asyncio
 import logging
 import re
 import uuid
-from contextlib import suppress
 
 from sqlalchemy import delete, select
 
@@ -31,12 +30,17 @@ from omnikrux.infra.models import (
     SplitMember,
     SplitState,
 )
+from omnikrux.infra.split_routes import gone_by_environment
 
 LIMIT = 2  # states written at once; each runs its own OpenTofu and provider
 PLANS = 6  # plans per state: one to read, three to put back, one without what failed, spare
 ENDED = ("done", "needs_you", "failed", "cancelled")
 SHORTEST_SECRET = 6  # shorter values match too much code to look for
 STOPPED = "Writing the code was cancelled. What was done is kept."
+NOT_STARTED = "Not started."
+UNCHANGED = "Already written, not planned again. Use Check against the cloud in Build."
+BUILD_BUSY = "A run is going in Build for this state, so its code was not written again."
+UNSETTLED = "OmniKrux could not write code for this resource that leaves it unchanged."
 REFUSED = re.compile(r"(?i)AccessDenied|not authorized|UnauthorizedOperation|Forbidden")
 CHOICES = {
     "generate": "Make a new one in OmniKrux, used from the next change on",
@@ -85,6 +89,10 @@ def redact(text: str, values: set[str]) -> str:
         if len(value) >= SHORTEST_SECRET:
             text = text.replace(value, "(secret)")
     return text
+
+
+def _need_you(count: int) -> str:
+    return "1 resource needs you." if count == 1 else f"{count} resources need you."
 
 
 def _slug(text: str) -> str:
@@ -227,16 +235,31 @@ class Codify:
         self.cancelled: set[str] = set()
         self.lock = asyncio.Lock()  # one writer of a run's progress at a time
         self.schema: dict | None = None  # the provider's schema, cut to the types we write
-        self.actors: dict[str, str] = {}  # run id to who started it
-        self.again: set[str] = set()  # states answered while their code was being written
+        self.accepting: set[str] = set()  # runs that still take states into their queue
+        # shortcut: the queue is in memory, a restart drops it and Write the code does it again
+        self.again: set[str] = set()  # states to write again before the run ends
         self.hidden: dict[str, set[str]] = {}  # state id to the secrets its run has seen
 
     @property
     def runs(self):
         return self.state.runs
 
+    @property
+    def active(self) -> str | None:
+        """The run going now. There is never a second one: new work joins its queue."""
+        return next(iter(self.accepting - self.cancelled), None)
+
+    def queue(self, state_id: str) -> None:
+        """Has the active run write this state once more; one still waiting reads it anyway."""
+        entries = self.progress[self.active]
+        if not any(e["state_id"] == state_id and e["step"] == "waiting" for e in entries):
+            self.again.add(state_id)
+
     async def begin(self, states: list[SplitState], actor: str) -> CodifyRun:
-        """A new run for these accepted states; Busy (and no run) if one has a run going."""
+        """A new run for these accepted states; Busy (and no run) if a run is going already or
+        one of these has a run in Build."""
+        if self.active:
+            raise Busy
         row = CodifyRun(
             id=uuid.uuid4().hex, status="running", actor=actor, cancel=False,
             states=[{"state_id": s.id, "environment_id": s.environment_id, "name": s.name,
@@ -245,11 +268,13 @@ class Codify:
             created_at=self.state.clock(),
         )  # fmt: skip
         claimed = self._claim(row)  # before any await: Busy leaves nothing behind
+        self.accepting.add(row.id)
         try:
             async with self.state.sessionmaker() as session:
                 session.add(row)
                 await session.commit()
         except BaseException:
+            self.accepting.discard(row.id)
             for environment_id in claimed:
                 self.runs.release(environment_id)
             raise
@@ -276,13 +301,14 @@ class Codify:
 
     def _launch(self, run: CodifyRun) -> None:
         self.progress[run.id] = [dict(one) for one in run.states]
-        self.actors[run.id] = run.actor
+        self.accepting.add(run.id)
         task = asyncio.create_task(self._run(run.id))
         self.tasks[run.id] = task
         task.add_done_callback(lambda _t, run_id=run.id: self.tasks.pop(run_id, None))
 
     def cancel(self, run_id: str) -> None:
         self.cancelled.add(run_id)
+        self.again.clear()
 
     async def recover(self) -> None:
         """After a restart: a run that was going starts its unfinished states again."""
@@ -323,17 +349,40 @@ class Codify:
     async def _run(self, run_id: str) -> None:
         limit = asyncio.Semaphore(LIMIT)
         states = self.progress[run_id]
-        for kind in ("foundation", "service"):
-            await asyncio.gather(*(
-                self._one(run_id, one, limit) for one in states
-                if (one.get("kind") == "foundation") == (kind == "foundation")
-                and one["step"] not in ENDED
-            ))  # fmt: skip
+        try:
+            for kind in ("foundation", "service"):
+                await asyncio.gather(*(
+                    self._one(run_id, one, limit) for one in states
+                    if (one.get("kind") == "foundation") == (kind == "foundation")
+                    and one["step"] not in ENDED
+                ))  # fmt: skip
+            while self.again and run_id not in self.cancelled:
+                await self._once_more(run_id, self.again.pop(), limit)
+        finally:  # no await since the queue was seen empty: nothing is added and then lost
+            self.accepting.discard(run_id)
         status = "cancelled" if run_id in self.cancelled else "done"
         await self._save_progress(run_id, status=status, finished_at=self.state.clock())
         self.cancelled.discard(run_id)
         self.progress.pop(run_id, None)
-        self.actors.pop(run_id, None)
+
+    async def _once_more(self, run_id: str, state_id: str, limit: asyncio.Semaphore) -> None:
+        async with self.state.sessionmaker() as session:
+            state = await session.get(SplitState, state_id)
+        if state is None or state.environment_id is None:
+            return
+        states = self.progress[run_id]
+        one = next((e for e in states if e["state_id"] == state_id), None)
+        if one is None:
+            one = {"state_id": state.id, "name": state.name, "kind": state.kind}
+            states.append(one)
+        one.update(environment_id=state.environment_id, step="waiting", changes_left=None,
+                   message=None)  # fmt: skip
+        try:
+            self.runs.claim(state.environment_id)
+        except Busy:
+            await self._step(run_id, state_id, step="failed", message=BUILD_BUSY)
+            return
+        await self._one(run_id, one, limit)
 
     async def _one(self, run_id: str, one: dict, limit: asyncio.Semaphore) -> None:
         state_id, environment_id = one["state_id"], one["environment_id"]
@@ -341,7 +390,8 @@ class Codify:
             async with limit:
                 await self._write(run_id, state_id, environment_id)
         except Cancelled:
-            await self._step(run_id, state_id, step="cancelled", message=STOPPED)
+            message = NOT_STARTED if one["step"] == "waiting" else STOPPED
+            await self._step(run_id, state_id, step="cancelled", message=message)
         except TofuFailed as exc:
             step = "needs_you" if REFUSED.search(exc.message) else "failed"
             message = redact(exc.message, self.hidden.get(state_id, set()))
@@ -355,12 +405,6 @@ class Codify:
         finally:
             self.hidden.pop(state_id, None)
             self.runs.release(environment_id)
-        if state_id in self.again and run_id not in self.cancelled:
-            self.again.discard(state_id)
-            async with self.state.sessionmaker() as session:
-                state = await session.get(SplitState, state_id)
-            with suppress(Busy):  # someone started it meanwhile: that run takes the answer
-                await self.begin([state], self.actors[run_id])
 
     async def _schema(self, run: Run) -> dict:
         if self.schema is None:
@@ -406,12 +450,23 @@ class Codify:
                 )
             }
             lookups, other = await self._lookups(session, state)
+            gone = (await gone_by_environment(session)).get(environment_id, 0)
         region = environment.region or next((r.region for r in rows.values() if r.region), "")
         region = aws.provider(region, None)["region"]
         code = dict(environment.code or {})
         todo = [x for x in members if x.status == "not_yet" and x.resource_id in rows]
-        if not todo:
-            await self._step(run_id, state_id, step="done", changes_left=0)
+        if not todo:  # no plan runs here, so nothing is said about changes
+            asked = sum(x.status == "needs_you" and x.resource_id in rows for x in members)
+            message = UNCHANGED
+            if gone:
+                one = "resource no longer exists" if gone == 1 else "resources no longer exist"
+                message = f"Out of date: {gone} {one}."
+            elif asked:
+                message = _need_you(asked)
+            elif not rows:
+                message = "Nothing was written: its resources are no longer in the cloud."
+            await self._step(run_id, state_id, step="needs_you" if asked else "done",
+                             changes_left=None, message=message)  # fmt: skip
             return
 
         with self.make_run(
@@ -455,7 +510,7 @@ class Codify:
             await self._save(environment_id, state_id, work, files, unsupported, run)
         left = len(work.asks) + len(work.failed) + len(unsupported)
         await self._step(run_id, state_id, step="needs_you" if left else "done", changes_left=0,
-                         message=("1 resource needs you." if left == 1 else f"{left} resources need you.") if left else None)  # fmt: skip
+                         message=_need_you(left) if left else None)  # fmt: skip
         async with self.lock, self.state.sessionmaker() as session:
             run_row = await session.get(CodifyRun, run_id)
             run_row.planned_at = self.state.clock()
@@ -597,7 +652,7 @@ class Codify:
         async with self.state.sessionmaker() as session:
             environment = await session.get(Environment, environment_id)
             row = await session.get(CodifyRun, run_id)
-            entry = AppAuditEntry(row.actor, "infra", "infra_apply", "environment",
+            entry = AppAuditEntry(row.actor, "infra", "infra_import", "environment",
                                   f"{environment.service}/{environment.name}")  # fmt: skip
             try:
                 record = await self.state.audit.begin_app(entry)
@@ -647,8 +702,9 @@ class Codify:
             asks = list(work.asks)
             for resource_id, message in work.failed.items():
                 asks.append({"resource_id": resource_id, "kind": "failed", "path": None,
-                             "label": "Import", "message": redact(message, work.found),
-                             "choices": ["retry", "leave_out"], "suggested": "retry"})  # fmt: skip
+                             "label": "Import",
+                             "message": f"{UNSETTLED} {redact(message, work.found)}",
+                             "choices": ["leave_out", "retry"], "suggested": "leave_out"})  # fmt: skip
             for resource_id in unsupported:
                 asks.append({"resource_id": resource_id, "kind": "failed", "path": None,
                              "label": "Type", "suggested": "leave_out", "choices": ["leave_out"],

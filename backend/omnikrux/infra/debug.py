@@ -320,7 +320,9 @@ async def _env_canvas(request, session, v: View, service: str, env: str) -> tupl
     if loose:
         blocks[LOOSE] = Block(LOOSE, "Not in a drawn network", "other")
         for r in loose:
-            blocks[r.native_id] = Block(r.native_id, r.name, _block_kind(r.kind), LOOSE)
+            kind = r.kind or r.type.split(":")[-1].split("/")[-1].replace("-", " ")
+            kind = "other" if kind in FRAMES else kind  # a loose block never draws as a frame
+            blocks[r.native_id] = Block(r.native_id, r.name, kind, LOOSE)
     if not networks:
         notes.append("No network carries this service and environment's tags, so OmniKrux "
                      "shows its resources without their connections.")  # fmt: skip

@@ -8,7 +8,13 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from omnikrux.cloud.models import CloudAccountRecord, DiscoveredRecord, DiscoveryState, lock_account
+from omnikrux.cloud.models import (
+    CloudAccountId,
+    CloudAccountRecord,
+    DiscoveredRecord,
+    DiscoveryState,
+    lock_account,
+)
 from omnikrux.cloud.types import (
     KUBE_PROVIDER,
     AccountConfig,
@@ -42,6 +48,7 @@ class CloudAccount:
     check_ok: bool | None
     check_message: str | None
     problems: list[str]
+    created_at: datetime
 
 
 @dataclass
@@ -80,6 +87,7 @@ def _account(row: CloudAccountRecord) -> CloudAccount:
         principal=row.principal,
         settings=json.loads(row.settings),
         has_secret=row.secret_encrypted is not None,
+        created_at=row.created_at.replace(tzinfo=UTC),
         checked_at=row.checked_at.replace(tzinfo=UTC) if row.checked_at is not None else None,
         check_ok=row.check_ok,
         check_message=row.check_message,
@@ -141,6 +149,9 @@ class CloudAccountStore:
             ),
         )
         async with self._sessionmaker() as session:
+            before = await session.get(CloudAccountId, (provider, scope))
+            if before is not None:
+                row.id = before.account_id
             session.add(row)
             try:
                 await session.commit()
@@ -188,13 +199,18 @@ class CloudAccountStore:
 
     async def delete(self, id: str) -> list[str]:
         async with self._sessionmaker.begin() as session:
-            removed = await session.scalar(
-                delete(CloudAccountRecord)
-                .where(CloudAccountRecord.id == id)
-                .returning(CloudAccountRecord.id)
-            )
+            removed = (
+                await session.execute(
+                    delete(CloudAccountRecord)
+                    .where(CloudAccountRecord.id == id)
+                    .returning(CloudAccountRecord.provider, CloudAccountRecord.scope)
+                )
+            ).one_or_none()
             if removed is None:
                 raise KeyError(id)
+            await session.merge(
+                CloudAccountId(provider=removed.provider, scope=removed.scope, account_id=id)
+            )
             await session.execute(delete(DiscoveredRecord).where(DiscoveredRecord.account_id == id))
             cluster_ids = await session.scalars(
                 delete(ClusterRecord)

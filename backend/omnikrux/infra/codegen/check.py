@@ -10,10 +10,11 @@ PROVIDERS = ("aws", "azure", "gcp", "oci")
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _META = {"provider", "count", "for_each", "depends_on", "lifecycle", "provisioner", "connection",
          "dynamic"}  # fmt: skip
-# an argument or variable name whose value is a secret, also what a Build plan hides
-SECRET = re.compile(
-    r"(?i)(^|_)(password|passwd|secret|private_?key|token|api_?key|credentials?)(_wo)?$"
+_SECRET = re.compile(
+    r"(^|_)(password|passwd|secret(_access)?(_key)?|access_?key|private_?key(_pem)?|token"
+    r"|api_?key|credentials?|connection_?string)(_wo)?$"
 )
+_HUMP = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _PORTS = re.compile(r"(\d{1,5})(-(\d{1,5}))?")
 _DOMAIN = re.compile(r"(\*\.)?([A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?\.)+[A-Za-z0-9-]+\.?")
 
@@ -85,6 +86,12 @@ _FROM_A_LINK = {"subnet_id", "subnet_ids", "vcn_id", "network", "vpc_config"}
 
 
 _PART = re.compile(r"[a-z0-9-]{1,40}")
+
+
+def secret_name(name: str) -> bool:
+    """Whether an argument, variable or map key by this name holds a secret, however it is
+    written (DB_PASSWORD, DbPassword, db-password). Also what a Build plan hides."""
+    return bool(_SECRET.search(_HUMP.sub("_", name).replace("-", "_").lower()))
 
 
 def _text(value) -> bool:
@@ -222,18 +229,36 @@ def _core(kind: str, value, field: str, provider: str, problems: list) -> None:
                 wrong(f".{i}.max", "Use at least the minimum, and at least 1.")
 
 
+_NO_SECRETS = "Passwords and keys are never written into the code."
+
+
 def _arguments(data: dict, field: str, problems: list) -> None:
     """Extras become provider arguments: names must be plain, and no meta argument or secret."""
     for name, value in data.items():
         where = f"{field}.{name}"
         if not isinstance(name, str) or not _NAME.fullmatch(name) or name in _META:
             problems.append((where, "This is not a provider argument OmniKrux can write."))
-        elif SECRET.search(name) and not isinstance(value, bool):  # yes/no flags are not secrets
-            problems.append((where, "Passwords and keys are never written into the code."))
+        elif secret_name(name) and not isinstance(value, bool):  # yes/no flags are not secrets
+            problems.append((where, _NO_SECRETS))
         elif isinstance(value, list):
             for item in value:
                 if isinstance(item, dict):
                     _arguments(item, where, problems)
+        elif isinstance(value, dict):
+            _map_keys(value, where, problems)
+
+
+def _map_keys(value, field: str, problems: list) -> None:
+    """A map's keys are free text (tags, metadata), but a secret may not hide under one."""
+    if isinstance(value, list):
+        for item in value:
+            _map_keys(item, field, problems)
+    elif isinstance(value, dict):
+        for name, item in value.items():
+            if secret_name(str(name)) and not isinstance(item, bool):
+                problems.append((f"{field}.{name}", _NO_SECRETS))
+            else:
+                _map_keys(item, f"{field}.{name}", problems)
 
 
 def _cloud(provider: str, type_: str, core: dict, problems: list) -> None:
@@ -318,12 +343,14 @@ def validate(definition: dict) -> list[dict]:
     if adopted:
         for name in _ADOPTED_EXTRAS.get((provider, type_), ()):
             if name not in extras and not (name in _FROM_A_LINK and "network" in kinds):
-                problems.append((f"extras.{name}", f"OmniKrux could not read {name}; fill it in."))
+                said = f"OmniKrux could not read its {name.replace('_', ' ')}."
+                problems.append((f"extras.{name}", said))
         if provider == "azure" and "resource_group_name" not in extras:
-            problems.append(("extras.resource_group_name", "Say which resource group it is in."))
+            said = "OmniKrux could not read its resource group."
+            problems.append(("extras.resource_group_name", said))
         image = core.get("image") or extras.get("source_image_reference")
         if (provider, type_) == ("azure", "vm") and not (image or extras.get("source_image_id")):
-            problems.append(("extras.source_image_id", "Say which image it was made from."))
+            problems.append(("extras.source_image_id", "OmniKrux could not read its image."))
     else:
         if provider in _NEEDS_NETWORK.get(type_, ()) and "network" not in kinds:
             problems.append(("links", "Connect this to a network."))

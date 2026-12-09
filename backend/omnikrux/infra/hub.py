@@ -30,6 +30,11 @@ class HubCloud:
         if not fresh and self._listed and now - self._listed[1] < LIST_SECONDS:
             return self._listed[0]
         listed = await self._call("GET", "/internal/cloud/accounts")
+        # An account removed (or added again, under the same id) must not keep its lent keys.
+        added = {a["id"]: a.get("added_at") for a in listed}
+        for old in self._listed[0] if self._listed else []:
+            if old["id"] not in added or added[old["id"]] != old.get("added_at"):
+                self.drop(old["id"])
         self._listed = (list(listed), now)
         return self._listed[0]
 
