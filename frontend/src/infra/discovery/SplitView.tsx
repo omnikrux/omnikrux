@@ -213,7 +213,9 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
     onSettled: () => Promise.all(["split", "overview", "environments"].map(k => client.invalidateQueries({ queryKey: ["infra", k] }))),
   });
   const forget = () => { if (job.isError) job.reset(); };
-  const act: Act = (run, done) => { setSaid(""); job.mutate(run, { onSuccess: done }); };
+  // Only a refused merge shows beside the merge form: other refusals stay where their action was.
+  const merged = useRef(false);
+  const act: Act = (run, done) => { merged.current = false; setSaid(""); job.mutate(run, { onSuccess: done }); };
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { if ((job.isSuccess || job.isError) && document.activeElement === document.body) list.current?.focus(); }, [job.isSuccess, job.isError, merging]);
   // The refusal shows where the action was taken, and goes when that place is left.
@@ -223,6 +225,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
   const states = [...split.states].sort((a, b) => a.name.localeCompare(b.name));
   const open = states.filter(s => !s.accepted);
   const chosen = open.filter(s => picked.includes(s.id));
+  const atMerge = merging && chosen.length > 1 && merged.current;
   const shown = panel && (panel in BUCKETS || states.some(s => s.id === panel)) ? panel : null;
   const total = states.reduce((n, s) => n + s.count, 0);
   const groups = [
@@ -240,7 +243,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
 
   return (
     <>
-      {!shown && !view.openId && !merging && refusal}
+      {!shown && !view.openId && !atMerge && refusal}
       {write.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(write.error)}</span></p>}
       <div className={styles.work} data-panel={shown || view.openId ? true : undefined}>
         <div ref={list} tabIndex={-1} className={styles.list}>
@@ -287,10 +290,10 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
             </table>
           </div>
           <div className={`${base.island} ${styles.act}`}>
-            {merging && !view.openId && refusal}
+            {atMerge && !view.openId && refusal}
             {merging && chosen.length > 1 ? (
               <NameForm start={chosen[0].name} label="Name of the merged state" submit={`Merge ${chosen.length} states`} busy={busy} onType={forget} onCancel={() => { setMerging(false); job.reset(); }}
-                onName={name => act(() => merge(chosen.map(s => s.id), name), () => { setMerging(false); setPicked([]); setSaid(`Merged ${chosen.length} states into ${name}.`); })} />
+                onName={name => { act(() => merge(chosen.map(s => s.id), name), () => { setMerging(false); setPicked([]); setSaid(`Merged ${chosen.length} states into ${name}.`); }); merged.current = true; }} />
             ) : (
               <>
                 <span><b>{plural(states.length, "state")}, {plural(total, "resource")}.</b> <span className={base.hint}>{!states.length ? "No states are proposed, the rows above say where everything is." : open.length ? `${num(open.length)} to accept. Accepting makes an environment in Build.` : "All accepted."} Nothing changes in the cloud.</span></span>
@@ -324,7 +327,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
         {/* Hidden, not removed, while a resource is open: the search, ticks and focus come back. */}
         {shown && (
           <div style={{ display: view.openId ? "none" : "contents" }}>
-            <Panel key={shown} id={shown} split={{ ...split, states }} locked={locked} busy={busy} hidden={!!view.openId} refusal={!view.openId && !merging && refusal} act={act} say={setSaid} onReset={forget} onClose={closeState}
+            <Panel key={shown} id={shown} split={{ ...split, states }} locked={locked} busy={busy} hidden={!!view.openId} refusal={!view.openId && !atMerge && refusal} act={act} say={setSaid} onReset={forget} onClose={closeState}
               // Before the refetch, which would ask for the removed state's members.
               onGone={() => { client.removeQueries({ queryKey: ["infra", "split", "members", shown] }); setPanel(null); }}
               onOpen={(resource, movable) => { setFrom({ state: shown, resource, movable }); view.onOpen(resource); }} />

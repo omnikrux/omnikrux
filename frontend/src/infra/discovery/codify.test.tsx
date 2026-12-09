@@ -285,13 +285,13 @@ it("still lists the states to write after a cancelled run, and leaves out the un
   await waitFor(() => expect(sent).toEqual([{ path: "codify", body: { state_ids: ["s1"] } }]));
 });
 
-it("says what Adopt did once the run for that state ends", async () => {
-  api({ resource: resourceR9, states: split([state("s1", "shop", { account_id: "a1" })]), latest: run({ status: "done", states: [{ state_id: "s1", name: "shop", step: "done", changes_left: 0, message: null }] }), questions: [{ ...question, resource_id: "r9" }] });
+it.each([["done", "queue added to shop."], ["failed", "queue is not in code yet: writing shop did not finish."]])("says what Adopt did once the run for that state ends (%s)", async (step, said) => {
+  api({ resource: resourceR9, states: split([state("s1", "shop", { account_id: "a1" })]), latest: run({ status: "done", states: [{ state_id: "s1", name: "shop", step, changes_left: 0, message: null }] }), questions: [{ ...question, resource_id: "r9" }] });
   show();
   await press("shop-db");
   fireEvent.change(await screen.findByRole("combobox", { name: "State to adopt it into" }), { target: { value: "s1" } });
   await press("Adopt");
-  expect(await screen.findByText("queue added to shop.")).toBeTruthy();
+  expect(await screen.findByText(said)).toBeTruthy();
 });
 
 it("drops a removed secret from an answer and says so", async () => {

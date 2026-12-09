@@ -121,18 +121,18 @@ function ChangeForm({ a, onDone, onCancel }: { a: Answered; onDone(said: string)
     onDone(`Changed: ${a.name ?? a.resource_id}.${stored ? ` Secret saved as ${stored}.` : ""} It is written again with the new answer.`);
   });
   const form = useRef<HTMLFormElement>(null);
-  // Change removes the button that had the focus: the form's current choice takes it.
+  // Change removes the button that had the focus: the form's first input takes it.
   useEffect(() => { form.current?.querySelector<HTMLElement>("input")?.focus(); }, []);
   const send = (e: FormEvent) => { e.preventDefault(); if (answer) job.mutate(answer); };
   return (
-    <form ref={form} className={styles.changeForm} onSubmit={send} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }} aria-label={`Change the answer for ${a.name ?? a.resource_id}`}>
+    <form ref={form} className={styles.changeForm} onSubmit={send} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); if (!job.isPending) onCancel(); } }} aria-label={`Change the answer for ${a.name ?? a.resource_id}`}>
       <fieldset disabled={job.isPending}>
         <legend className={base.sr}>New answer</legend>
         <AnswerFields q={a} id={`c-${a.id}`} value={f} set={setF} />
       </fieldset>
       {job.isError && <Alert error={job.error} />}
       <button type="submit" className={`${base.btn} ${base.btnSm} ${base.btnPrimary}`} disabled={!answer || job.isPending}>{job.isPending ? "Saving…" : "Save the new answer"}</button>
-      <button type="button" className={`${base.btn} ${base.btnSm} ${base.btnGhost}`} onClick={onCancel}>Cancel</button>
+      <button type="button" className={`${base.btn} ${base.btnSm} ${base.btnGhost}`} disabled={job.isPending} onClick={onCancel}>Cancel</button>
     </form>
   );
 }

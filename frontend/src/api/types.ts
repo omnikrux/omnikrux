@@ -681,7 +681,7 @@ export interface AuditRecord {
   actor: string;
   action: AuditAction | string;
   /** Which app made the change; Monitoring entries have no cluster or provider. */
-  app: "kubernetes" | "monitoring";
+  app: "kubernetes" | "monitoring" | "infra";
   cluster_id: string;
   cluster_name: string;
   provider: string;
