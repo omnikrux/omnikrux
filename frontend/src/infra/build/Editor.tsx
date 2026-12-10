@@ -268,7 +268,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
           </span>
         )}
         <StatusBadge status={env.status} unchecked={check?.status === "failed"} />
-        {driftCount > 0 && !planId && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => setDriftOpen(o => !o)}>Drift {driftCount}</button>}
+        {driftCount > 0 && !planId && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => { setGraph(false); setDriftOpen(o => graph || !o); }}>Drift {driftCount}</button>}
         <label className={styles.protect}>
           <input type="checkbox" checked={env.protected} disabled={acting} onChange={e => act(async () => onEnv({ ...env, ...(await patchEnvironment(env.id, { protected: e.target.checked })) }))} />
           Protected
@@ -296,7 +296,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
         <div key={message} className={shared.alert} data-tone="warn">
           <span>{blocks.size} blocks need attention: {message}</span>
           <div className={styles.buttons}>
-            {[...blocks].map(([key, fields]) => <button key={key} type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => { select(key); setDriftOpen(false); }}>{key}{fields.size > 0 && `: ${[...fields].join(", ")}`}</button>)}
+            {[...blocks].map(([key, fields]) => <button key={key} type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => { setGraph(false); select(key); setDriftOpen(false); }}>{key}{fields.size > 0 && `: ${[...fields].join(", ")}`}</button>)}
           </div>
         </div>
       ))}

@@ -1,5 +1,4 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { keepPreviousData } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
 import { plural } from "../discovery/parts";
 import { useGraph, type GraphNode, type GraphOut } from "./api";
@@ -16,7 +15,7 @@ interface Box { x: number; y: number }
  * One column per kind of resource, left to right. Each node sits near the average height of what it
  * refers to in the columns before it, so lines stay short.
  */
-export function layout({ nodes, edges }: Pick<GraphOut, "nodes" | "edges">) {
+function layout({ nodes, edges }: Pick<GraphOut, "nodes" | "edges">) {
   const boxes = new Map<string, Box>();
   const columns = (Object.keys(COLUMNS) as GraphNode["column"][]).map(id => ({ id, nodes: nodes.filter(n => n.column === id) })).filter(c => c.nodes.length);
   const heads = columns.map((c, i) => {
@@ -53,7 +52,7 @@ const changes = (n: number) => `${plural(n, "change")} to decide`;
 export default function Graph({ envId, onOpen }: { envId: string; onOpen(id: string): void }) {
   const [fold, setFold] = useState<"auto" | "on" | "off">("auto");
   const [selected, setSelected] = useState<string | null>(null);
-  const q = useGraph(envId, fold, keepPreviousData);
+  const q = useGraph(envId, fold);
   const d = q.data;
   const lay = useMemo(() => layout(d ?? { nodes: [], edges: [] }), [d]);
 

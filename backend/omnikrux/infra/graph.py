@@ -83,14 +83,7 @@ def read_state(state: dict) -> tuple[dict[str, dict], dict[str, set[str]], int]:
     for address, found in deps.items():
         outside += len(found - nodes.keys())
         deps[address] = (found & nodes.keys()) - {address}
-    # The state lists every ancestor, not only what the code names: leave out what is already
-    # reached through another line, as `tofu graph` does.
-    # shortcut: a direct reference that is also reached the long way loses its own line; read the
-    # code's references if users miss one
-    direct = {
-        a: found - set().union(*(deps.get(d, ()) for d in found)) for a, found in deps.items()
-    }
-    return nodes, direct, outside
+    return nodes, deps, outside
 
 
 def fold(nodes: list[dict], edges: set[tuple[str, str]]) -> tuple[list[dict], set]:
@@ -115,14 +108,14 @@ def fold(nodes: list[dict], edges: set[tuple[str, str]]) -> tuple[list[dict], se
 
 
 def mark_drift(nodes: dict[str, dict], rows: list[Drift]) -> None:
-    """Each pending decision counts on the resource its field names, else on its key's own block
-    (`web`, not `web__subnets`), else on every block of the key."""
+    """Each pending decision counts on the resource its field names, else on one block of its key:
+    its own (`web`, not `web__subnets`), the one the inventory knows if several carry the name."""
     for row in rows:
         named = [n for n in nodes.values()
                  if row.field and row.field.startswith(n["id"] + ".")]  # fmt: skip
         keyed = [n for n in nodes.values() if not n["external"] and key_of(n["id"]) == row.key]
         main = [n for n in keyed if "__" not in n["name"]]
-        for node in named or main or keyed:
+        for node in named or sorted(main or keyed, key=lambda n: n["resource_id"] is None)[:1]:
             node["drift"] += 1
 
 
@@ -130,7 +123,8 @@ async def resource_ids(session, environment, nodes: dict[str, dict]) -> dict[str
     """Address to the inventory row: where Write the code put it, else by its id in the state."""
     members = await session.execute(of_state(environment.id, SplitMember))
     found = {member.address: member.resource_id for member in members.scalars() if member.address}
-    by_native: dict[str, str] = {}
+    exact: dict[str, str] = {}
+    tails: dict[str, str | None] = {}  # None: two rows end the same way, so it names neither
     rows = await session.execute(
         select(Resource.id, Resource.native_id).where(
             Resource.account_id.in_(environment_dict(environment)["account_ids"])
@@ -138,12 +132,17 @@ async def resource_ids(session, environment, nodes: dict[str, dict]) -> dict[str
     )
     for id_, native in rows:
         parts = native.lower().split("/")
-        for start in range(len(parts)):
-            by_native.setdefault("/".join(parts[start:]), id_)
-        by_native[native.lower()] = id_
+        exact[native.lower()] = id_
+        for start in range(1, len(parts)):
+            tail = "/".join(parts[start:])
+            tails[tail] = id_ if tails.get(tail, id_) == id_ else None
     for address, node in nodes.items():
         if address not in found and not node["external"]:
-            hit = next((by_native[n] for n in sorted(node["native"]) if n in by_native), None)
+            values = sorted(node["native"], key=len, reverse=True)  # the ARN before the short id
+            hit = next((exact[v] for v in values if v in exact), None)
+            # a resource with an ARN is known by it: its short name also ends other rows' ids
+            if not hit and not any(v.startswith("arn:") for v in values):
+                hit = next((tails[v] for v in values if tails.get(v)), None)
             if hit:
                 found[address] = hit
     return found
@@ -174,14 +173,21 @@ async def get_graph(
             "outside" if node["external"] else column_of(node["type"], kinds.get(ids.get(address)))
         )
         node["drift"] = 0
-    edges = {(a, b) for a, to in deps.items() for b in to}
-    referred = {b for _, b in edges}
-    for a, b in edges:  # what uses the running things: nothing refers to it, it refers to them
+    # what uses the running things: nothing refers to it, and it refers to one, even the long way
+    referred = set().union(*deps.values())
+    for a, to in deps.items():
         node = found[a]
         if a in referred or node["external"] or node["column"] == "running":
             continue
-        if found[b]["column"] == "running":
+        if any(found[b]["column"] == "running" for b in to):
             node["column"] = "users"
+    # The state lists every ancestor, not only what the code names: leave out what is already
+    # reached through another line, as `tofu graph` does.
+    # shortcut: a direct reference that is also reached the long way loses its own line; read the
+    # code's references if users miss one
+    edges = {
+        (a, b) for a, to in deps.items() for b in to - set().union(*(deps.get(d, ()) for d in to))
+    }
     if decisions.showing(environment):
         rows = await session.scalars(
             select(Drift).where(Drift.environment_id == environment.id, Drift.outcome == "pending")

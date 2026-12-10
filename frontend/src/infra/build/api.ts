@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { deleteEmpty, getJson, patchJson, postJson, putJson } from "../../api/http";
 import type { Provider } from "../api";
 
@@ -86,8 +86,8 @@ export const useEnvironment = (id: string) => useQuery({
   // The editor keeps its own definitions, so reading again only brings the status up to date.
   refetchInterval: q => (["applying", "planning", "waiting_delete"].includes(q.state.data?.status ?? "") ? 5_000 : false),
 });
-export const useGraph = (id: string, fold: "auto" | "on" | "off", placeholderData?: (old: GraphOut | undefined) => GraphOut | undefined) => useQuery({
-  queryKey: ["infra", "environment", id, "graph", fold], queryFn: () => getJson<GraphOut>(`${env(id)}/graph?fold=${fold}`), placeholderData, retry: false,
+export const useGraph = (id: string, fold: "auto" | "on" | "off") => useQuery({
+  queryKey: ["infra", "environment", id, "graph", fold], queryFn: () => getJson<GraphOut>(`${env(id)}/graph?fold=${fold}`), placeholderData: keepPreviousData, retry: false,
 });
 /** Newest first; refreshed with the environment, so a finished run or check shows up. */
 export const useHistory = (id: string) => useQuery({

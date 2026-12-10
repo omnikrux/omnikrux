@@ -30,7 +30,8 @@ STATE = [
         "aws_key_pair.gone",
         id="/vm/web",
     ),
-    res("aws_route53_record", "www", "aws_instance.web"),
+    res("aws_lb", "front", "aws_instance.web"),
+    res("aws_route53_record", "www", "aws_lb.front", "aws_instance.web"),
 ]
 
 
@@ -69,18 +70,31 @@ async def test_every_resource_is_a_node_with_its_lines_column_and_marks(infra):
         "aws_subnet.app": "network",
         "aws_ebs_volume.data": "blocks",
         "aws_instance.web": "running",
+        "aws_lb.front": "users",
         "aws_route53_record.www": "users",
     }
     assert {(e["from"], e["to"]) for e in got["edges"]} == {
         ("aws_subnet.app", "data.aws_vpc.main"),
         ("aws_instance.web", "aws_subnet.app"),
         ("aws_instance.web", "aws_ebs_volume.data"),
-        ("aws_route53_record.www", "aws_instance.web"),
+        ("aws_lb.front", "aws_instance.web"),
+        ("aws_route53_record.www", "aws_lb.front"),
     }
     web = nodes["aws_instance.web"]
     assert web["resource_id"] and web["drift"] == 1 and web["count"] == 1
     assert nodes["data.aws_vpc.main"]["external"] and not got["folded"]
     assert got["notes"] and "not in this state" in got["notes"][0]
+
+
+async def test_a_name_that_ends_another_resources_id_does_not_match_it(infra):
+    arn = "arn:aws:lambda:eu-west-1:1:function:api"
+    infra.readers["azure"].resources = [found("/log-group:/aws/lambda/api"), found(arn)]
+    await infra.synced()
+    lambda_ = res("aws_lambda_function", "api", id="api", arn=arn)
+    role = res("aws_iam_role", "api", id="api", arn="arn:aws:iam::1:role/api")
+    got = (await infra.client.get(await stored(infra, [lambda_, role]))).json()
+    ids = {n["type"]: n["resource_id"] for n in got["nodes"]}
+    assert ids["aws_lambda_function"] and ids["aws_iam_role"] is None
 
 
 async def test_a_big_state_opens_folded_and_unfolds(infra):

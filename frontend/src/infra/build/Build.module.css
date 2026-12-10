@@ -15,7 +15,7 @@ a.card:hover { background: var(--okx-surface-3); }
 .crumb a { color: var(--okx-text-faint); font-weight: 400; }
 .seg { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 12px; background: var(--okx-surface-2); }
 .seg a { padding: 4px 14px; border-radius: 9px; color: var(--okx-text-muted); text-decoration: none; font-weight: 550; }
-.seg button { padding: 4px 14px; border: 0; border-radius: 9px; background: none; font: 550 inherit; font-family: var(--okx-font-ui); color: var(--okx-text-muted); cursor: pointer; }
+.seg button { padding: 4px 14px; border: 0; border-radius: 9px; background: none; font: inherit; font-weight: 550; color: var(--okx-text-muted); cursor: pointer; }
 .seg button[aria-pressed="true"], .seg a[aria-current] { background: var(--okx-bg); color: var(--okx-text); box-shadow: inset 0 0 0 1px var(--okx-border-strong); }
 .protect { display: inline-flex; align-items: center; gap: 6px; }
 
