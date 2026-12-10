@@ -40,6 +40,7 @@ VM = "microsoft.compute/virtualmachines"
 VNET = "microsoft.network/virtualnetworks"
 WINDOW = "90 days"
 PAGE = 50
+WRITE_PAGES = 10  # Activity Log pages the watcher reads per subscription and round
 NO_PATH = ("A path check covers virtual machines, databases, load balancers and application "
            "gateways.")  # fmt: skip
 LB_CLIENT = ("An Azure load balancer passes the client's address on, so its backends see the "
@@ -432,6 +433,37 @@ async def history(ctx: Ctx, found: Stored, cursor: str | None) -> History:
     else:
         cursor = f"0 {nxt}" if isinstance(nxt, str) and same_origin(nxt, arm) else None
     return History(events[skip : skip + PAGE], cursor, WINDOW)
+
+
+async def writes(
+    ctx: Ctx, subscriptions: list[str], since: datetime, until: datetime
+) -> tuple[list[tuple[datetime, list[str]]], bool]:
+    """The drift watcher's read (L26): the successful administrative writes in the subscriptions,
+    as (when, [resource id]), and whether a subscription had more than WRITE_PAGES pages."""
+    arm, found, cut = _arm(ctx), [], False
+    query = (f"eventTimestamp ge '{since:%Y-%m-%dT%H:%M:%SZ}' and "
+             f"eventTimestamp le '{until:%Y-%m-%dT%H:%M:%SZ}'")  # fmt: skip
+    for sub in subscriptions:
+        url = (f"{arm}/subscriptions/{quote(sub, safe='')}/providers/Microsoft.Insights/eventtypes/"
+               f"management/values?api-version=2015-04-01&$filter={quote(query)}")  # fmt: skip
+        for _ in range(WRITE_PAGES):
+            page = await _call(ctx, url, "read the Activity Log", sub,
+                               "Microsoft.Insights/eventtypes/values/read", "Microsoft.Insights")  # fmt: skip
+            for e in page.get("value") or []:
+                at = parse_time(e.get("eventTimestamp"))
+                operation = str(pick(e, "operationName.value") or "").lower()
+                # a refresh lists keys and credentials (listKeys/action): a read, not a change
+                if (at and e.get("resourceId") and pick(e, "category.value") == "Administrative"
+                        and pick(e, "status.value") != "Failed" and not operation.endswith("/read")
+                        and not (operation.endswith("/action") and "/list" in operation)):  # fmt: skip
+                    found.append((at, [e["resourceId"]]))
+            nxt = page.get("nextLink")
+            if not (isinstance(nxt, str) and same_origin(nxt, arm)):  # never off-origin
+                break
+            url = nxt
+        else:
+            cut = True
+    return found, cut
 
 
 # ---------------------------------------------------------------- health

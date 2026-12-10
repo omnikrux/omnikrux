@@ -248,7 +248,7 @@ describe("history and drift check", () => {
 });
 
 describe("cloud settings", () => {
-  const settings = { hours: 6, checked_at: iso(30), next_at: new Date(Date.now() + 5.5 * 3_600_000).toISOString(), checking: false };
+  const settings = { hours: 6, checked_at: iso(30), next_at: new Date(Date.now() + 5.5 * 3_600_000).toISOString(), checking: false, watch: true, watched_at: iso(3), watch_problems: [] as { account_id: string; message: string }[] };
   const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CloudSettings /></QueryClientProvider>);
   it("saves the interval and checks now", async () => {
     routes["GET /api/infra/drift/settings"] = () => [200, settings];
@@ -263,6 +263,21 @@ describe("cloud settings", () => {
     expect(await screen.findByText("Checking now.", { exact: false })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Check now" }).getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByText("Checking every environment now. Build shows the results.")).toBeTruthy();
+  });
+  it("watches the activity log, shows what it could not read and turns watching off", async () => {
+    routes["GET /api/infra/drift/settings"] = () => [200, { ...settings, watch_problems: [{ account_id: "aws1", message: "Grant cloudtrail:LookupEvents to this AWS login." }] }];
+    routes["GET /api/cloud/accounts"] = () => [200, [{ id: "aws1", name: "Shop" }]];
+    routes["PUT /api/infra/drift/settings"] = body => [200, { ...settings, watch: body.watch, watched_at: null }];
+    show();
+    expect(await screen.findByText("Last read 3 min ago.")).toBeTruthy();
+    expect(await screen.findByText("Could not read the activity log of Shop: Grant cloudtrail:LookupEvents to this AWS login.")).toBeTruthy();
+    const box = screen.getByRole("checkbox", { name: "Watch the activity log for changes" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    await waitFor(() => expect(box.checked).toBe(false));
+    expect(sent("PUT", "/api/infra/drift/settings")[0].body).toEqual({ watch: false });
+    expect(screen.queryByText(/Last read/)).toBeNull();
+    expect(screen.queryByText(/Could not read the activity log/)).toBeNull();
   });
   it("drops the checking line once the round is over", async () => {
     routes["GET /api/infra/drift/settings"] = () => [200, { ...settings, checking: true }];

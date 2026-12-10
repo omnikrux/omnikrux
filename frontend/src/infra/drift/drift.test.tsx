@@ -33,7 +33,7 @@ function serve() {
       return answer({ items, total: items.length, expected: 1, checked_at: iso(4), environments: ["e1", "e2"].map(id => ({ id, name: id === "e1" ? "prod" : "staging", count: rows.filter(r => r.environment_id === id).length })).filter(e => e.count) });
     }
     if (path.endsWith("/source")) return answer(found);
-    if (url === "/api/infra/drift/settings") return answer({ hours: 6, checked_at: iso(4), next_at: iso(-60), checking: false });
+    if (url === "/api/infra/drift/settings") return answer({ hours: 6, checked_at: iso(4), next_at: iso(-60), checking: false, watch: true, watched_at: null, watch_problems: [] });
     if (url === "/api/infra/drift/expected") return answer({ items: rules });
     if (method === "DELETE") { rules = []; return answer(null, 204); }
     if (url === "/api/infra/overview") return answer({ accounts: [], has_logins: true, totals: { resources: 0, services: 0, environments: 0, by_provider: {} }, grid: { environments: [], protected: [], services: [] }, not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [] });

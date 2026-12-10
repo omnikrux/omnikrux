@@ -31,6 +31,7 @@ from omnikrux.infra.providers import READERS, aws_debug, azure_debug, gcp_debug,
 from omnikrux.infra.routes import router
 from omnikrux.infra.split_routes import Job
 from omnikrux.infra.sync import Syncer
+from omnikrux.infra.watch import Watcher
 from omnikrux.security.secrets import SecretBox
 
 INFRA_VERSION = "0.1.0"
@@ -90,6 +91,8 @@ def create_app(
         loop = asyncio.create_task(state.syncer.loop()) if sync_loop else None
         cleaner = asyncio.create_task(snapshots.loop(state)) if sync_loop else None
         checker = asyncio.create_task(drift.loop(state)) if sync_loop else None
+        state.watcher = Watcher(state)
+        watcher = asyncio.create_task(state.watcher.loop()) if sync_loop else None
         puller = asyncio.create_task(places.loop(state)) if sync_loop else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
@@ -101,6 +104,7 @@ def create_app(
                 loop,
                 cleaner,
                 checker,
+                watcher,
                 puller,
                 *state.place_tasks,
                 state.splitter.task,

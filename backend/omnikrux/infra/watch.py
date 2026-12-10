@@ -1,0 +1,188 @@
+"""The drift watcher (L26): every few minutes it reads the write events of the free activity logs
+(CloudTrail, the Azure Activity Log) since its last read, and checks for drift only the
+environments holding a resource they touched, through `drift.check_soon`, so a run always wins.
+A change made inside one of OmniKrux's own applies is not drift. A read that fails is a watch
+problem on its account, never "no drift". The full check (`drift.py`) stays as the safety net.
+What it has read lives in memory: after a restart it looks back one interval and a margin."""
+
+import asyncio
+import json
+import logging
+from datetime import datetime, timedelta
+
+from sqlalchemy import or_, select
+
+from omnikrux.cloud.http import CloudError
+from omnikrux.infra import drift
+from omnikrux.infra.decisions import LATE
+from omnikrux.infra.environments import managed_ids
+from omnikrux.infra.models import (
+    Account,
+    Environment,
+    History,
+    Resource,
+    SplitMember,
+    SplitState,
+    utc,
+)
+from omnikrux.infra.providers.aws_debug import _rid as short
+
+INTERVAL = timedelta(minutes=5)
+SKEW = timedelta(seconds=30)  # between the cloud's clock and the app's, around an apply
+UNREADABLE = "OmniKrux couldn't read this activity log."
+NO_REGION = "This account scans no region, so its activity log is not read."
+
+log = logging.getLogger(__name__)
+
+
+def names_of(name: str) -> list[str]:
+    """What an event's resource may be held as: itself, an ARN's short id, and an Azure child
+    resource's parents (an extension of a VM changes the VM), never its resource group."""
+    name = name.lower()
+    found = [name]
+    if name.startswith("arn:"):
+        found.append(short(name))
+    head, sep, tail = name.rpartition("/providers/")
+    parts = tail.split("/")
+    while sep and len(parts) > 3:  # namespace/type/name, then child type/name pairs
+        parts = parts[:-2]
+        found.append(head + sep + "/".join(parts))
+    return found
+
+
+class Watcher:
+    def __init__(self, state) -> None:
+        self.state = state
+        self.read: dict[str, datetime] = {}  # account id to the time it was read up to
+        self.problems: dict[str, str] = {}  # account id to why its last read failed
+        self.pending: dict[str, set[datetime]] = {}  # environment id to write times to check
+        self.watched_at: datetime | None = None
+
+    async def loop(self) -> None:
+        while True:
+            try:
+                await self.tick()
+            except Exception:
+                log.exception("The drift watcher failed; trying again later")
+            await asyncio.sleep(INTERVAL.total_seconds())
+
+    async def tick(self) -> None:
+        state = self.state
+        async with state.sessionmaker() as session:
+            if not (await drift.setting_of(session)).drift_watch:
+                await session.commit()
+                self.read, self.problems, self.pending, self.watched_at = {}, {}, {}, None
+                return
+            index = await self.index(session)
+            regions = {
+                a.id: [r["region"] for r in a.regions if r.get("enabled")]
+                for a in await session.scalars(select(Account))
+            }
+            await session.commit()
+        listed = await state.hub_cloud.accounts()
+        now, problems = state.clock(), {}
+        for account in listed:
+            held = index.get(account["id"])
+            reader = getattr(state.debuggers.get(account["provider"]), "writes", None)
+            if not held or reader is None:  # GCP and OCI audit logs: not yet
+                continue
+            if account["provider"] == "azure":
+                scopes = sorted({n.split("/")[2] for n in held if n.startswith("/subscriptions/")})
+            else:
+                # shortcut: CloudTrail keeps global events (IAM, Route 53) in us-east-1, read
+                # only when the account scans it; the full check catches the rest
+                scopes = regions.get(account["id"], [])
+                if not scopes:
+                    problems[account["id"]] = NO_REGION
+                    continue
+            since = self.read.get(account["id"], now - INTERVAL) - LATE  # late events
+            try:
+                events, cut = await reader(state.syncer.ctx(account), scopes, since, now)
+            except CloudError as exc:
+                problems[account["id"]] = exc.message
+                continue
+            except Exception as exc:  # noqa: BLE001 (said in words; logged by type, never the reply)
+                log.error("Reading the activity log of %s failed: %s", account["id"], type(exc).__name__)  # fmt: skip
+                problems[account["id"]] = UNREADABLE
+                continue
+            self.read[account["id"]] = now
+            if cut:  # more events than read: every environment there may have changed since
+                for environment_id in {e for ids in held.values() for e in ids}:
+                    self.pending.setdefault(environment_id, set()).add(since)
+                continue
+            for at, names in events:
+                for environment_id in {e for n in names for m in names_of(n) for e in held.get(m, ())}:  # fmt: skip
+                    self.pending.setdefault(environment_id, set()).add(utc(at))
+        self.problems, self.watched_at = problems, now
+        await self.check_pending()
+
+    async def index(self, session) -> dict[str, dict[str, set[str]]]:
+        """Account id to the lower-case names of the resources each environment holds (its
+        state's ids and ARNs, its split members), to those environments' ids."""
+        index: dict[str, dict[str, set[str]]] = {}
+        environments = {
+            e.id: e for e in await session.scalars(select(Environment)) if e.code or e.last_apply_at
+        }
+        held: dict[str, set[str]] = {i: set() for i in environments}
+        for environment_id, environment in environments.items():
+            if environment.state:
+                try:
+                    doc = json.loads(self.state.box.decrypt(environment.state))
+                except Exception as exc:  # noqa: BLE001 (one broken state never stops the watch)
+                    log.error("The state of %s is unreadable: %s", environment_id, type(exc).__name__)  # fmt: skip
+                    continue
+                held[environment_id].update(*managed_ids(doc).values())
+        members = await session.execute(
+            select(SplitState.environment_id, Resource.native_id)
+            .join(SplitMember, SplitMember.state_id == SplitState.id)
+            .join(Resource, Resource.id == SplitMember.resource_id)
+            .where(SplitState.environment_id.in_(environments))
+        )
+        for environment_id, native_id in members:
+            held[environment_id].add(native_id.lower())
+        for environment_id, environment in environments.items():
+            accounts = set(environment.account_ids) | {
+                d["account_id"] for d in environment.definitions + (environment.applied or [])
+            }
+            names = held[environment_id] | {short(n) for n in held[environment_id] if n.startswith("arn:")}  # fmt: skip
+            for account_id in accounts:
+                for name in names:
+                    index.setdefault(account_id, {}).setdefault(name, set()).add(environment_id)
+        return index
+
+    async def check_pending(self) -> None:
+        runs = self.state.runs
+        for environment_id, times in list(self.pending.items()):
+            async with self.state.sessionmaker() as session:
+                needed = await self.needed(session, environment_id, times)
+            # no await from here to check_soon's claim: a run starting now still wins
+            if runs.stopping:
+                return
+            if environment_id in runs.busy or environment_id in runs.checks:
+                continue  # after the run its history says whether the writes were its own
+            del self.pending[environment_id]
+            if needed:
+                await drift.check_soon(self.state, environment_id)
+
+    async def needed(self, session, environment_id: str, times: set[datetime]) -> bool:
+        """A write needs a check unless a check started after it, or one of OmniKrux's own
+        applies (finished or failed) was running when it was made."""
+        if await session.get(Environment, environment_id) is None:
+            return False
+        rows = (
+            await session.execute(
+                select(History.kind, History.started_at, History.finished_at).where(
+                    History.environment_id == environment_id,
+                    or_(
+                        History.kind == "apply",
+                        (History.kind == "drift") & (History.result == "done"),
+                    ),
+                )
+            )
+        ).all()
+        checked = max((utc(s) for k, s, _ in rows if k == "drift"), default=None)
+        applies = [(utc(s) - SKEW, utc(f) + SKEW) for k, s, f in rows if k == "apply"]
+        return any(
+            (checked is None or at > checked) and not any(a <= at <= b for a, b in applies)
+            for at in times
+        )
