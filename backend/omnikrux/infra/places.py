@@ -186,6 +186,8 @@ async def set_repo(account_id: str, body: RepoIn, request: Request, session: Ses
     account = await _account_or_404(session, account_id)
     url, branch, folder = _checked_repo(body, state.git_protocols)
     repo = await session.get(Repo, account_id)
+    if repo is not None and repo.token and repo.url != url and body.token is None:
+        raise fail(422, "token_needed", "Give the token again for a new repo address.")
     record = await begin(request, "infra_repo_set", "account", account.name, {
         "url": url, "branch": branch, "folder": folder,
         "token": "changed" if body.token is not None else "kept",
@@ -349,6 +351,10 @@ async def commit(state, account_id: str, message: str, actor: str) -> str | None
             repo.error = None
         except GitFailed as exc:
             said, repo.error = exc.message, {"code": exc.code, "message": exc.message}
+        except Exception:
+            log.exception("Committing to the repo of %s failed", account_id)
+            said = "The commit failed. The log says why."
+            repo.error = {"code": "git_failed", "message": said}
         await session.commit()
         await state.audit.finish(record, outcome, said)
         return sha
@@ -357,6 +363,12 @@ async def commit(state, account_id: str, message: str, actor: str) -> str | None
 async def _write_and_push(state, session, repo: Repo, message: str, again: bool = True):
     folder, env = _clone(state, repo.account_id), _git_env(state, repo)
     seen = await _sync(folder, env, repo)
+    unpulled: list[str] = []
+    if repo.seen and seen and seen != repo.seen:
+        try:
+            unpulled = (await git(folder, env, "diff", "--name-only", repo.seen, seen)).splitlines()
+        except GitFailed:
+            pass  # history rewritten: the pull looks at every folder
     environments = [
         e for e in await session.scalars(select(Environment)) if repo.account_id in accounts_in(e)
     ]
@@ -370,7 +382,9 @@ async def _write_and_push(state, session, repo: Repo, message: str, again: bool 
         if leaked(files, values):
             raise GitFailed(f"The code of {label(environment)} holds a secret value, so nothing "
                             "was committed.", "secret_in_code")  # fmt: skip
-        written[folder_of(repo, environment)] = files
+        path = folder_of(repo, environment)
+        if not any(p.startswith(path + "/") for p in unpulled):  # the pull plans that push first
+            written[path] = files
     for path, files in written.items():
         target = folder / path
         target.mkdir(parents=True, exist_ok=True)
@@ -463,6 +477,54 @@ async def pull(state, account_id: str) -> None:
         await session.commit()
 
 
+# Pushed code is planned with the read login, the secrets and the state key at hand, so it may
+# not run programs, read the server's files or change where providers, state and modules come from.
+_SETTINGS = re.compile(r'(?<![\w."])(terraform|provider)\s*("[^"]*"|[\w-]+)?\s*\{')
+_TYPED = re.compile(r'(?<![\w."])(resource|data|ephemeral)\s+"?([\w-]+)')
+_REFUSED = [
+    (re.compile(r'(?<![\w."])(module|provisioner)\s*("[^"]*"|[\w-]+)?\s*\{'),
+     "modules and provisioners"),
+    (re.compile(r"\b(file\w*|templatefile|abspath|pathexpand)\s*\("), "functions that read files"),
+    (re.compile(r"provider::"), "provider functions"),
+]  # fmt: skip
+
+
+def _settings(files: dict[str, str]) -> set[str]:
+    """Every terraform and provider block, spaces squeezed."""
+    found = set()
+    for text in files.values():
+        for match in _SETTINGS.finditer(text):
+            depth, end = 0, match.end() - 1
+            for end in range(match.end() - 1, len(text)):
+                depth += {"{": 1, "}": -1}.get(text[end], 0)
+                if depth == 0:
+                    break
+            found.add(" ".join(text[match.start() : end + 1].split()))
+    return found
+
+
+def unsafe(files: dict[str, str], now: dict[str, str]) -> str | None:
+    """Why pushed code is not planned on its own, or None. `now` is the code OmniKrux wrote:
+    its terraform and provider blocks are the only ones allowed, unchanged."""
+    for pattern, what in _REFUSED:
+        if any(pattern.search(text) for text in files.values()):
+            return f"The push uses {what}, which OmniKrux never plans on its own."
+    if not _settings(files) <= _settings(now):
+        return "The push changes the terraform or provider settings, so it is not planned."
+    names = {
+        m.group(2).strip('"')
+        for text in now.values()
+        for m in _SETTINGS.finditer(text)
+        if m.group(1) == "provider" and m.group(2)
+    }
+    for text in files.values():
+        for match in _TYPED.finditer(text):
+            kind = match.group(2)
+            if kind != "terraform_data" and kind.split("_")[0] not in names:
+                return f"The push uses {kind}, which no provider of this state gives."
+    return None
+
+
 async def _take_pushed(state, session, repo: Repo, folder: Path, env, head: str) -> bool:
     """False when a run was going in a changed state, so nothing was planned yet."""
     try:
@@ -480,7 +542,7 @@ async def _take_pushed(state, session, repo: Repo, folder: Path, env, head: str)
         pushed = {
             p.name: p.read_bytes().decode(errors="replace").replace("\r\n", "\n")  # Windows
             for p in sorted((folder / path).glob("*.tf"))
-            if p.name != BACKEND and _TF_NAME.match(p.name)
+            if p.name != BACKEND and _TF_NAME.match(p.name) and p.is_file()
         }
         try:
             now = {k: v for k, v in code_files(state, environment).items() if k != BACKEND}
@@ -491,23 +553,25 @@ async def _take_pushed(state, session, repo: Repo, folder: Path, env, head: str)
             continue
         if environment.id in state.runs.busy:
             return False
-        found.append((environment, pushed, path))
+        found.append((environment, pushed, path, now))
     if not found:
         return True
     record = await state.audit.begin_app(AppAuditEntry(  # AuditUnavailable: pulled again later
         history.AUTOMATIC, "infra", "infra_git_pull", "repo", repo.url,
-        {"commit": head, "states": [label(e) for e, _, _ in found]}))  # fmt: skip
+        {"commit": head, "states": [label(e) for e, _, _, _ in found]}))  # fmt: skip
     try:
-        for environment, pushed, path in found:
+        for environment, pushed, path, now in found:
             sha, author, message, at = (await git(
                 folder, env, "log", "-1", "--format=%H%x1f%an%x1f%s%x1f%cI", head, "--", path
             )).strip().split("\x1f")  # fmt: skip
             item = {"sha": sha, "author": author[:200], "message": message[:500], "at": at,
                     "plan_id": None}  # fmt: skip
-            if environment.code:
-                item["plan_id"] = await _plan_pushed(state, session, environment, pushed, sha)
+            why_not = unsafe(pushed, now or {}) if environment.code else (
+                "Built in OmniKrux: change it in Build. The push is not planned.")  # fmt: skip
+            if why_not:
+                item["why_not"] = why_not
             else:
-                item["why_not"] = "Built in OmniKrux: change it in Build. The push is not planned."
+                item["plan_id"] = await _plan_pushed(state, session, environment, pushed, sha)
             environment.incoming = [item]  # the newest push replaces an older one
             await session.commit()
     except BaseException:
@@ -783,6 +847,11 @@ async def _move(state, move_id: str, record: int) -> None:
             if not _same(held, back):
                 raise TofuFailed("The copy read back differs, so the state stays where it was.")
             move.status, move.finished_at = "done", state.clock()
+            await session.execute(  # a saved plan keeps the place it was made with
+                update(Plan)
+                .where(Plan.environment_id == environment.id, Plan.status == "ready")
+                .values(status="cancelled", planfile=None)
+            )
             await session.commit()
             outcome = "succeeded"
             if source is not None:

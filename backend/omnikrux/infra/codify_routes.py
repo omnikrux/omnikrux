@@ -362,6 +362,9 @@ async def _apply_answer(request: Request, session, question_id: str, body: Answe
             raise fail(422, "invalid", "Pick an OmniKrux secret.")
     else:
         secret_id = None
+    if change and environment is not None and environment.place:
+        raise fail(409, "state_in_bucket", "This state lives in a bucket. Move it back into "
+                   "OmniKrux to change its code here.")  # fmt: skip
     if change and member.address and environment is not None:
         _drop_written(environment, member.address, request.app.state.box)
     record = await begin(request, "infra_codify_change" if change else "infra_codify_answer",

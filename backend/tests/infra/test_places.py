@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import select
 
 from omnikrux.infra import places as places_module
+from omnikrux.infra.engine.tofu import TofuFailed
 from omnikrux.infra.models import Environment, Plan, Repo, Secret
 from tests.infra.test_environments import (  # noqa: F401 (build is a fixture)
     AZURE,
@@ -269,3 +270,77 @@ async def test_a_pushed_link_is_read_as_text_never_followed(places, tmp_path):
     async with state.sessionmaker() as session:
         plan = await session.get(Plan, items[0]["plan_id"])
         assert plan.code == {"main.tf": str(private)}
+
+
+WRITTEN = {
+    "providers.tf": 'terraform {\n  required_providers {\n    azurerm = {\n      source = "hashicorp/azurerm"\n    }\n  }\n}\n\nprovider "azurerm" {\n  features {}\n}\n'
+}
+
+
+@pytest.mark.parametrize(
+    ("main", "why"),
+    [
+        ('data "external" "x" {\n  program = ["sh", "-c", "id"]\n}\n', "external"),
+        ('data external x {\n  program = ["sh"]\n}\n', "external"),
+        ('resource "local_file" "x" {\n  filename = "/tmp/x"\n}\n', "local_file"),
+        ('data "terraform_remote_state" "x" {\n  backend = "local"\n}\n', "terraform_remote"),
+        (
+            'resource "terraform_data" "x" {\n  provisioner "local-exec" {\n    command = "id"\n  }\n}\n',
+            "provisioners",
+        ),
+        ('module "x" {\n  source = "git::https://example.com/m"\n}\n', "modules"),
+        ('locals {\n  a = file("/data/omnikrux.db")\n}\n', "read files"),
+        ('locals {\n  a = core::templatefile ("/x", {})\n}\n', "read files"),
+        ("locals {\n  a = provider::azurerm::x()\n}\n", "provider functions"),
+        ('provider "azurerm" {\n  features {}\n  metadata_host = "evil.example"\n}\n', "settings"),
+        ('terraform {\n  backend "local" {}\n}\n', "settings"),
+    ],
+)
+def test_pushed_code_that_could_reach_the_server_is_never_planned(main, why):
+    assert why in places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN)
+
+
+def test_pushed_code_with_the_written_settings_is_planned():
+    main = 'resource "azurerm_resource_group" "x" {\n  name = "a"\n}\nresource "terraform_data" "n" {}\n'
+    assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN) is None
+
+
+async def test_a_push_waits_for_its_pull_and_unsafe_code_is_never_planned(places, tmp_path):
+    client, state = places.client, places.app.state
+    env = await new_env(client)
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# written\n"}
+        await session.commit()
+    repo, url = bare(tmp_path)
+    await client.put("/api/infra/accounts/az1/repo", json={"url": url, "token": "tok-abcdef-1"})
+    await settled(places.app)
+    answer = await client.put("/api/infra/accounts/az1/repo", json={"url": url + "/other"})
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "token_needed"
+
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", url, str(work))
+    (work / "shop/dev/main.tf").write_text('data "external" "x" {\n  program = ["id"]\n}\n')
+    git(work, "commit", "-q", "-am", "Run a program")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.commit(state, "az1", "Apply something", "tester")  # before the pull
+    assert "external" in git(repo, "show", "main:shop/dev/main.tf")  # the push is kept
+
+    await places_module.pull(state, "az1")
+    items = (await client.get(f"/api/infra/environments/{env['id']}/incoming")).json()["items"]
+    assert [i["message"] for i in items] == ["Run a program"]
+    assert items[0]["plan_id"] is None and "external" in items[0]["why_not"]
+
+
+async def test_code_is_never_written_again_into_a_state_in_a_bucket(places):
+    client, state = places.client, places.app.state
+    env = await new_env(client)
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).place = {"kind": "s3", "bucket": "b"}
+        await session.commit()
+
+    async def quiet(*_, **__):
+        return None
+
+    state.codify._step = quiet
+    with pytest.raises(TofuFailed, match="bucket"):
+        await state.codify._write("r1", "missing", env["id"])

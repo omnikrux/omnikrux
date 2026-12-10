@@ -52,6 +52,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if (
+        op.get_bind()
+        .exec_driver_sql("SELECT 1 FROM infra_environments WHERE place IS NOT NULL")
+        .first()
+    ):  # its key goes with the column: that state could never be read again
+        raise RuntimeError("Move every state back into OmniKrux first.")
     for table in ("infra_place_moves", "infra_repos"):
         op.execute(f"DROP TABLE {table}")
     for column in ("incoming", "state_key", "place"):

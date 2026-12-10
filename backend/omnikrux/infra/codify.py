@@ -39,6 +39,7 @@ ENDED = ("done", "needs_you", "failed", "cancelled")
 STOPPED = "Writing the code was cancelled. What was done is kept."
 NOT_STARTED = "Not started."
 UNCHANGED = "Already written, not planned again. Use Check against the cloud in Build."
+IN_BUCKET = "The state lives in a bucket. Move it back into OmniKrux to write its code again."
 BUILD_BUSY = "A run is going in Build for this state, so its code was not written again."
 UNSETTLED = "OmniKrux could not write code for this resource that leaves it unchanged."
 REFUSED = re.compile(r"(?i)AccessDenied|not authorized|UnauthorizedOperation|Forbidden")
@@ -437,6 +438,8 @@ class Codify:
         async with self.state.sessionmaker() as session:
             state = await session.get(SplitState, state_id)
             environment = await session.get(Environment, environment_id)
+            if environment is not None and environment.place:  # imports would miss the bucket
+                raise TofuFailed(IN_BUCKET)
             members = (await session.scalars(
                 select(SplitMember).where(SplitMember.state_id == state_id)
             )).all()  # fmt: skip

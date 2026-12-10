@@ -101,7 +101,12 @@ async def test_a_push_waits_as_a_plan_and_the_state_moves_to_a_bucket_and_back(t
 
         # into a bucket, encrypted there, and changes still apply
         aws(cloud, "s3", "create_bucket", Bucket="states")
+        before = await plan_of(client, env_id)
         await moved(client, env_id, {"kind": "s3", "bucket": "states", "region": "us-east-1"})
+        # a plan saved before the move would write to the old place
+        assert (await client.get(f"/api/infra/plans/{before['id']}")).json()[
+            "status"
+        ] == "cancelled"
         stored = aws(cloud, "s3", "get_object", Bucket="states", Key="shop/dev.tfstate")
         body = stored["Body"].read()
         assert b"world" not in body and "encrypted_data" in json.loads(body)
