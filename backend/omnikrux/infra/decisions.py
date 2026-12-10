@@ -4,7 +4,7 @@ is read lazily from the resource's activity log, the same reader and cache Debug
 from the one event on that resource that explains it. Nothing is guessed."""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request, Response
@@ -49,10 +49,13 @@ CLOSED = ("resolved", "accepted")  # rows a check no longer matches
 OPEN_PLAN = ("planning", "ready", "waiting", "applying")
 PREFIXES = {"aws_": "aws", "azurerm_": "azure", "azapi_": "azure", "google_": "gcp", "oci_": "oci"}
 PAGES = 5  # activity-log pages read to reach back to the change
+LATE = timedelta(minutes=15)  # how late CloudTrail may deliver an event
 NO_EVENT = ("No activity-log event explains this change. It may be older than 90 days, or "
             "logging was off when it happened.")  # fmt: skip
 CANT_KEEP = ("OmniKrux can't write this value into the definition. Put it back, or change the "
              "definition in Build.")  # fmt: skip
+OTHERS = ("Accepting this takes every live value of the resource, so decide its other changes "
+          "first.")  # fmt: skip
 IN_CODE = ("This environment's code was written from the cloud. Write the code again to take the "
            "cloud's values.")  # fmt: skip
 # Azure application ids of its portal and CLI, as an Activity Log event's claims name them
@@ -161,8 +164,8 @@ async def record(session, environment: Environment, listed: list[dict], now: dat
             item["code"],
             item["sensitive"],
         ):
-            if row.cloud != item["cloud"]:
-                row.source = None
+            if row.cloud != item["cloud"]:  # a new change: its source is looked for again
+                row.source, row.found_at = None, now
             row.cloud, row.code, row.sensitive = item["cloud"], item["code"], item["sensitive"]
         row.seen_at = now
         row.suggestion = suggestion_of(row.field, row.missing, row.extra)
@@ -290,7 +293,9 @@ async def get_source(decision_id: str, request: Request, session: Session) -> di
     if row.source:
         return row.source
     found = await source_of(request, session, row, environment)
-    if found["status"] != "unavailable":  # a failed read is asked again next time
+    young = request.app.state.clock() - utc(row.found_at) < LATE
+    # a failed read is asked again next time; so is "none" while the log may still deliver it
+    if found["status"] == "found" or (found["status"] == "none" and not young):
         row.source = found
         await session.commit()
     return found
@@ -299,13 +304,17 @@ async def get_source(decision_id: str, request: Request, session: Session) -> di
 @router.post("/drift/decisions/{decision_id}")
 async def decide(decision_id: str, body: Choice, request: Request, session: Session) -> dict:
     row, environment = await decision_or_404(session, decision_id)
-    if row.outcome != "pending":
+    if row.outcome != "pending" or not showing(environment):  # an apply since settled it
         raise fail(409, "decided", "This change was decided already. Reload to see what is left.")
     plan, rule, hidden = None, None, 0
     if body.choice == "put_back":
         plan = await put_back(request, session, environment)
-        row.outcome, row.plan_id = "put_back", plan.id
-        row.decided_by, row.decided_at = actor_of(request), request.app.state.clock()
+        # the plan puts back every change of the environment, so each is decided by it
+        for other in await session.scalars(
+            select(Drift).where(Drift.environment_id == environment.id, Drift.outcome == "pending")
+        ):
+            other.outcome, other.plan_id = "put_back", plan.id
+            other.decided_by, other.decided_at = actor_of(request), request.app.state.clock()
         await session.commit()
     elif body.choice == "accept":
         await accept(request, session, environment, row)
@@ -337,8 +346,12 @@ async def remove_rule(rule_id: str, request: Request, session: Session) -> Respo
         raise fail(404, "not_found", "This expected change is no longer listed.")
     record = await begin(request, "infra_environment_change", "expected_change",
                          f"{rule.resource_type}.{rule.field}", {"remove": rule.provider})  # fmt: skip
-    await session.delete(rule)
-    await session.commit()
+    try:
+        await session.delete(rule)
+        await session.commit()
+    except BaseException:
+        await finish(request, record, False, "The rule could not be removed.")
+        raise
     await finish(request, record, True)
     return Response(status_code=204)
 
@@ -359,7 +372,15 @@ async def accept(request: Request, session, environment: Environment, row: Drift
         raise fail(422, "cant_keep", CANT_KEEP)
     if ARGUMENT.fullmatch(row.field or "") and _plain(row.cloud):
         items = [{"key": row.key, "field": f"extras.{row.field}", "live": row.cloud}]
-    else:
+    else:  # keeps every live value of the resource: only when it is the last change left
+        others = await session.scalar(
+            select(func.count()).where(
+                Drift.environment_id == environment.id, Drift.key == row.key,
+                Drift.outcome == "pending", Drift.id != row.id,
+            )
+        )  # fmt: skip
+        if others:
+            raise fail(422, "cant_keep", OTHERS)
         items = [
             i
             for i in await drift_items(request, session, environment)
@@ -496,14 +517,14 @@ def explained(row: Drift, event: dict) -> dict:
 
 async def source_of(request: Request, session, row: Drift, environment: Environment) -> dict:
     """The newest successful write on the resource between the environment's last apply and the
-    check that last saw the change. No guessing from other resources or nearby times."""
+    check that found the change. No guessing from other resources or nearby times."""
     resource = await resource_of(request, session, environment, row.key)
     if resource is None:
         return source()
     v = await view(request, session)
     if resource.account_id not in v.ids:
         return unavailable("This resource's cloud account is not connected now.")
-    since, until = utc(environment.last_apply_at), utc(row.seen_at)
+    since, until = utc(environment.last_apply_at), utc(row.found_at)
     cursor = None
     for page in range(PAGES):
         got = (await debug._settled(debug._ask(request, v, resource, "history", debug._stored(resource), cursor)))[0]  # fmt: skip

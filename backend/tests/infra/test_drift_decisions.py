@@ -123,7 +123,8 @@ async def test_the_source_reads_the_change_from_the_activity_log(infra):
     newer_read = Event(NOW - timedelta(minutes=30), "bot", "Read VM", None,
                        {"operationName": {"value": "Microsoft.Compute/virtualMachines/read"}})  # fmt: skip
     failed = Event(NOW - timedelta(minutes=20), "eve", "Update VM", None, {}, failed=True)
-    t.reader.history_answer = History([failed, newer_read, write], None, "90 days")
+    after = Event(NOW + timedelta(hours=1), "bob", "Update VM", None, {})  # after it was found
+    t.reader.history_answer = History([after, failed, newer_read, write], None, "90 days")
     got = await source(t, row)
     assert got == {"status": "found", "who": "ana@contoso.com", "how": "the Azure portal",
                    "at": write.at.isoformat(), "action": "Update VM", "message": None,
@@ -167,8 +168,9 @@ async def test_no_event_and_a_failed_read_say_so_and_a_failure_is_not_kept(infra
 async def test_put_back_plans_and_a_check_during_the_plan_keeps_it(infra):
     t = await setup(infra)
     t.state.runs.start_plan = lambda plan, actor: None  # no OpenTofu: the plan stays planning
-    await checked(t, [SIZE])
-    row = (await listed(t))["items"][0]
+    tags = {"name": "tags.team", "before": "ops", "after": "web"}
+    await checked(t, [SIZE | {"fields": SIZE["fields"] + [tags]}])
+    row = next(r for r in (await listed(t))["items"] if r["field"] == "size")
     answer = await decide(t, row["id"], "put_back")
     assert answer.status_code == 200, answer.text
     body = answer.json()
@@ -180,7 +182,7 @@ async def test_put_back_plans_and_a_check_during_the_plan_keeps_it(infra):
 
     t.state.runs.release(t.id)
     await checked(t, [SIZE])
-    assert (await listed(t))["items"] == [], "its plan is still open: still put back"
+    assert (await listed(t))["items"] == [], "the plan puts back both, and it is still open"
     async with t.state.sessionmaker() as session:
         (await session.get(Plan, body["plan"]["id"])).status = "failed"
         await session.commit()
@@ -221,8 +223,23 @@ async def test_accept_is_refused_for_code_from_the_cloud_and_a_missing_resource(
     assert not (await listed(t))["items"][0]["can_accept"]
     in_code = await decide(t, rows["web"]["id"], "accept")
     assert in_code.status_code == 409 and in_code.json()["detail"]["code"] == "in_code"
+    async with t.state.sessionmaker() as session:
+        (await session.get(Environment, t.id)).drift = None  # applied since: the rows are stale
+        await session.commit()
+    stale = await decide(t, rows["web"]["id"], "put_back")
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "decided"
     gone = await decide(t, "nope", "accept")
     assert gone.status_code == 404 and gone.json()["detail"]["code"] == "not_found"
+
+
+async def test_accepting_a_nested_field_waits_for_the_other_changes_of_its_resource(infra):
+    t = await setup(infra)
+    disk = {"name": "os_disk[0].caching", "before": "None", "after": "ReadWrite"}
+    await checked(t, [SIZE | {"fields": SIZE["fields"] + [disk]}])
+    rows = {r["field"]: r for r in (await listed(t))["items"]}
+    refused = await decide(t, rows["os_disk[0].caching"]["id"], "accept")
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "cant_keep"
+    assert "other changes" in refused.json()["detail"]["message"]
 
 
 async def test_expect_hides_the_change_and_the_environment_is_in_sync(infra):

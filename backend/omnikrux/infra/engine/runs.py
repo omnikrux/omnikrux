@@ -269,7 +269,7 @@ class Runs:
                 environment.drift, _ = advance(
                     environment.drift, row, self.state.clock().isoformat(), history.counts(shown)
                 )
-                if found:
+                if found and environment.drift["status"] == "drifted":  # expected only: no bell
                     environment.drift["noticed"] = True
             await session.commit()
             await self._finish_audit(record, outcome, message)

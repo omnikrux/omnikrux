@@ -1087,37 +1087,41 @@ async def keep(
     marks the drift rows it settles accepted, and ends the drift when nothing is left."""
     record = await begin(request, "infra_environment_change", "environment", label(environment),
                          {"drift": key, "fields": [i["field"] for i in items]})  # fmt: skip
-    now = request.app.state.clock()
-    for listed in ("definitions", "applied"):
-        values = [dict(d) for d in getattr(environment, listed) or []]
-        for definition in values:
-            if definition["key"] == key:
-                for item in items:
-                    put(definition, item["field"], item["live"])
-        setattr(environment, listed, values)
-    for row in rows:
-        row.outcome, row.decided_by, row.decided_at = "accepted", actor_of(request), now
-    entry = await history.record(
-        request.app.state, session, environment_id=environment.id, kind="drift",
-        actor=actor_of(request), started=now, result="done", changes=[],
-        output=[], message=f"Kept the live value of {key}.",
-    )  # fmt: skip
-    await session.flush()
-    left = await session.scalar(
-        select(func.count()).where(
-            Drift.environment_id == environment.id, Drift.outcome == "pending"
+    try:
+        now = request.app.state.clock()
+        for listed in ("definitions", "applied"):
+            values = [dict(d) for d in getattr(environment, listed) or []]
+            for definition in values:
+                if definition["key"] == key:
+                    for item in items:
+                        put(definition, item["field"], item["live"])
+            setattr(environment, listed, values)
+        for row in rows:
+            row.outcome, row.decided_by, row.decided_at = "accepted", actor_of(request), now
+        entry = await history.record(
+            request.app.state, session, environment_id=environment.id, kind="drift",
+            actor=actor_of(request), started=now, result="done", changes=[],
+            output=[], message=f"Kept the live value of {key}.",
+        )  # fmt: skip
+        await session.flush()
+        left = await session.scalar(
+            select(func.count()).where(
+                Drift.environment_id == environment.id, Drift.outcome == "pending"
+            )
         )
-    )
-    if (
-        (environment.drift or {}).get("status") == "drifted"
-        and not left
-        and not await drift_items(request, session, environment)
-    ):
-        from omnikrux.infra.drift import advance  # drift imports this module
+        if (
+            (environment.drift or {}).get("status") == "drifted"
+            and not left
+            and not await drift_items(request, session, environment)
+        ):
+            from omnikrux.infra.drift import advance  # drift imports this module
 
-        environment.drift, _ = advance(environment.drift, entry, iso(now))
-        environment.drift["actor"] = actor_of(request)
-    await session.commit()
+            environment.drift, _ = advance(environment.drift, entry, iso(now))
+            environment.drift["actor"] = actor_of(request)
+        await session.commit()
+    except BaseException:
+        await finish(request, record, False, "The live value could not be kept.")
+        raise
     await finish(request, record, True)
 
 
