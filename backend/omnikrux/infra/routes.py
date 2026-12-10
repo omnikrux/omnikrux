@@ -483,11 +483,13 @@ from omnikrux.infra import (  # they build on the helpers above
     drift,
     environments,
     grade,
+    graph,
     inventory,
     split_routes,
 )
 
 router.include_router(environments.router)
+router.include_router(graph.router)
 router.include_router(inventory.router)
 router.include_router(split_routes.router)
 router.include_router(codify_routes.router)
