@@ -29,12 +29,14 @@ export function splitAddress(address: string): [string, string] {
 
 /** The line a decision's attribute is on, or its block's first line; null when this text has no such block. */
 export function conflictLine(text: string, d: Pick<Decision, "key" | "resource_type" | "field">): number | null {
-  const [type, name] = d.key.includes(".") ? splitAddress(d.key) : [d.resource_type, d.key];
+  // With several blocks of one key the server starts the field with the block's address.
+  const own = new RegExp(`^(${escape(d.resource_type)}\\.[\\w-]+)(?:\\[[^\\]]*\\])?\\.(.*)$`).exec(d.field ?? "");
+  const [type, name] = own ? splitAddress(own[1]) : d.key.includes(".") ? splitAddress(d.key) : [d.resource_type, d.key];
   // A key is the label as the server shortens it: `_` shown as `-`, and anything from `__` dropped.
   const range = blockRange(text, type, name) ?? blockRange(text, type, new RegExp(`${escape(name).replace(/-/g, "[-_]")}(?:__\\w*)?`));
   if (!range) return null;
   const lines = text.split("\n").slice(range[0], range[1] + 1);
-  const path = (d.field ?? "").replace(/^(core|extras)\./, "").split(".").filter(Boolean).reverse();
+  const path = (own?.[2] ?? d.field ?? "").replace(/^(core|extras)\./, "").replace(/\[[^\]]*\]/g, "").split(".").filter(Boolean).reverse();
   for (const part of path) {
     const at = lines.findIndex(l => new RegExp(`^\\s*"?${escape(part)}"?\\s*(=|\\{)`).test(l));
     if (at >= 0) return range[0] + at;

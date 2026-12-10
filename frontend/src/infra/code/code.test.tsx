@@ -71,6 +71,7 @@ describe("code text", () => {
     expect(conflictLine(MAIN, { ...decision, field: "extras.tags.owner" })).toBe(7);
     expect(conflictLine(MAIN, { ...decision, key: "gone" })).toBeNull();
     expect(conflictLine(MAIN.replace('"orders"', '"shop_orders__a"'), { ...decision, key: "shop-orders" })).toBe(5);
+    expect(conflictLine(MAIN, { ...decision, key: "other", field: "aws_db_instance.orders.publicly_accessible" })).toBe(5);
   });
 
   it("reads typed values by kind", () => {
@@ -93,6 +94,20 @@ describe("code mode", () => {
     // The plan may fail or be left: the edit is still there.
     location.hash = "#/infra/build/e1";
     expect((await screen.findByRole("textbox", { name: "main.tf" }) as HTMLTextAreaElement).value).toBe(changed);
+  });
+
+  it("drops the draft once its plan is applied, even when the server formatted the code", async () => {
+    openCode();
+    fireEvent.change(await screen.findByRole("textbox", { name: "main.tf" }), { target: { value: `${MAIN}  \n` } });
+    fireEvent.click(screen.getByRole("button", { name: "Make plan" }));
+    await waitFor(() => expect(location.hash).toContain("plan=p1"));
+    routes["GET /api/infra/environments/e1/code"] = () => [200, { files: [{ name: "main.tf", text: MAIN }], version: "v2", editable: true, why_not: null, updated_at: null }];
+    routes["GET /api/infra/plans/p1"] = () => [200, { id: "p1", status: "applied" }];
+    cleanup();
+    openCode();
+    await screen.findByRole("textbox", { name: "main.tf" });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Discard edits" })).toBeNull());
+    expect(screen.queryByText("Someone else changed this code.")).toBeNull();
   });
 
   it("names the file and line of code that does not parse", async () => {

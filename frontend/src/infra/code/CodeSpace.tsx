@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { failure } from "../../api/http";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { failure, getJson } from "../../api/http";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import { useNow } from "../../hooks/useNow";
 import { ago } from "../api";
-import { useEnvironments, type Environment } from "../build/api";
+import { useEnvironments, type Environment, type Plan } from "../build/api";
 import { Failed, plural, Skeleton } from "../discovery/parts";
 import { DECISIONS_KEY, useDecisions, type Decision } from "../drift/api";
 import { headline } from "../drift/Drift";
@@ -17,7 +17,7 @@ import { setMode } from "./mode";
 import { conflictLine } from "./text";
 
 /** Unplanned edits per environment, so looking at another page does not lose them. */
-const drafts = new Map<string, { version: string; files: CodeFile[] }>();
+const drafts = new Map<string, { version: string; files: CodeFile[]; plan?: string }>();
 export const forgetDrafts = () => drafts.clear();
 // Here and not in the editor, so closing the tab warns from any page.
 window.addEventListener("beforeunload", e => { if (drafts.size) e.preventDefault(); });
@@ -58,15 +58,21 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
   const client = useQueryClient();
   const [held, setDraft] = useState(() => drafts.get(env.id) ?? null);
   const saved = new Map(code.files.map(f => [f.name, f.text]));
-  // A draft outlives its plan (it can fail or be left), and ends once the saved code says the same.
-  const draft = held && held.files.some(f => saved.get(f.name) !== f.text) ? held : null;
+  // A draft outlives its plan (it can fail or be left). It ends once that plan is applied (the server
+  // formats the code, so the saved text can differ) or the saved code says the same.
+  // shortcut: seen when Code is next opened, so a close warning can linger after an apply until then.
+  const planned = useQuery({
+    queryKey: ["infra", "draft-plan", held?.plan], gcTime: 0, enabled: !!held?.plan && held.version !== code.version,
+    queryFn: () => getJson<Plan>(`/api/infra/plans/${encodeURIComponent(held!.plan!)}`),
+  });
+  const draft = held && planned.data?.status !== "applied" && held.files.some(f => saved.get(f.name) !== f.text) ? held : null;
   if (!draft) drafts.delete(env.id);
   const [chosen, setChosen] = useState("main.tf");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const decisions = useDecisions(env.id).data?.items ?? [];
   const keep = (next: typeof held) => { if (next) drafts.set(env.id, next); else drafts.delete(env.id); setDraft(next); };
-  const stale = !!draft && draft.version !== code.version;
+  const stale = !!draft && draft.version !== code.version && !planned.isLoading;
   const files = draft?.files ?? code.files;
   const file = files.find(f => f.name === chosen) ?? files[0];
   const dirty = new Set(files.filter(f => saved.get(f.name) !== f.text).map(f => f.name));
@@ -93,7 +99,7 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
     if (busy || !draft || !unsaved || stale || !code.editable) return;
     setBusy(true);
     setError(null);
-    planCode(env.id, files, draft.version).then(p => openPlan(env.id, p.id), setError).finally(() => setBusy(false));
+    planCode(env.id, files, draft.version).then(p => { keep({ ...draft, plan: p.id }); openPlan(env.id, p.id); }, setError).finally(() => setBusy(false));
   };
   const discard = () => { keep(null); setError(null); reload(); };
   const refusal = refusalOf(error);
