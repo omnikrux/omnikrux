@@ -1,17 +1,17 @@
-import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, providerOf, type Account } from "../api";
 import type { Environment } from "../build/api";
 import shared from "../Infra.module.css";
-import { applyMove, archiveUrl, getMove, placeName, placeText, planMove, planStateBucket, usePlace, useRepo, type Move, type Place, type PlaceTarget } from "./api";
+import { applyMove, archiveUrl, getMove, placeName, placeText, planMove, planStateBucket, repoQuery, usePlace, type Move, type Place, type PlaceTarget } from "./api";
 import Download from "./Download";
 import styles from "./Places.module.css";
 
 /** The environment's folder in the repo, written the way the server writes it. */
 const folderPart = (text: string) => text.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "") || "state";
-// The bucket a plan just made is offered as the place to move to, once it is applied.
+// The bucket a plan was just made for is offered as the place to move to; the move's check catches one not applied.
 const suggestKey = (account: string) => `okx-state-bucket-${account}`;
 const suggested = (account: string): PlaceTarget | null => {
   try { return JSON.parse(sessionStorage.getItem(suggestKey(account)) ?? "null"); } catch { return null; }
@@ -28,30 +28,31 @@ export default function WhereItLives({ env, account }: { env: Environment; accou
 }
 
 function CodeCard({ env }: { env: Environment }) {
-  const accountId = env.account_ids[0] ?? "";
-  const q = useRepo(accountId);
+  // The server commits to the repo of every account the environment uses.
+  const all = useQueries({ queries: env.account_ids.map(repoQuery) });
   const now = useNow(30_000);
-  const repo = q.data;
-  const folder = repo && [repo.folder, folderPart(env.service), folderPart(env.name)].filter(Boolean).join("/");
+  const pending = all.some(q => q.isPending);
+  const error = all.find(q => q.isError)?.error;
+  const repos = all.flatMap(q => (q.data ? [q.data] : []));
   return (
     <section className={`${shared.island} ${styles.card}`} aria-label="Code">
       <h2>Code</h2>
-      {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
-      {q.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(q.error)}</p>}
-      {repo === null && <>
+      {pending && <p className={shared.hint} role="status">Loading…</p>}
+      {error && <p className={shared.alert} data-tone="bad" role="alert">{failure(error)}</p>}
+      {!pending && !error && !repos.length && <>
         <p className={styles.where}>Inside OmniKrux</p>
         <p className={shared.hint}>To also keep it in your own Git, <a href="#/settings/infra">connect a repo in Settings</a>.</p>
       </>}
-      {repo && <>
-        <p className={styles.where}>In Git and inside OmniKrux</p>
+      {repos.length > 0 && <p className={styles.where}>In Git and inside OmniKrux</p>}
+      {repos.map(repo => <Fragment key={`${repo.url} ${repo.branch} ${repo.folder}`}>
         <dl className={styles.facts}>
           <dt>Repo</dt><dd>{repo.url}</dd>
           <dt>Branch</dt><dd>{repo.branch}</dd>
-          <dt>Folder</dt><dd><code>{folder}/</code></dd>
+          <dt>Folder</dt><dd><code>{[repo.folder, folderPart(env.service), folderPart(env.name)].filter(Boolean).join("/")}/</code></dd>
           <dt>Last commit</dt><dd>{repo.last_commit ? `${repo.last_commit.message} (${ago(repo.last_commit.at, now)})` : "None yet"}</dd>
         </dl>
         {repo.error && <p className={shared.alert} data-tone="bad" role="alert">{repo.error.message}</p>}
-      </>}
+      </Fragment>)}
       <p className={shared.hint}>The code as last applied. Secrets are variables, so they are not in it.</p>
       <div><Download url={archiveUrl.environment(env.id)} fileName={`${folderPart(env.service)}-${folderPart(env.name)}.zip`} label="Download the code" /></div>
     </section>
@@ -138,14 +139,14 @@ function MoveForm({ env, account, place, busy, onPlan }: { env: Environment; acc
   if (!kind) return <p className={shared.hint}>Keeping state in a {providerOf(account.provider).label} bucket comes later.</p>;
   return (
     <details className={styles.more}>
-      <summary>Move it to {placeName[kind]}</summary>
+      <summary>Move it to {kind === "s3" ? "an S3 bucket" : "Azure storage"}</summary>
       <form onSubmit={e => {
         e.preventDefault();
         const key = f.key.trim() ? { key: f.key.trim() } : {};
         onPlan(kind === "s3" ? { kind, bucket: f.bucket.trim(), region: f.region.trim(), ...key }
           : { kind, storage_account: f.storage_account.trim(), container: f.container.trim(), resource_group: f.resource_group.trim(), ...key });
       }}>
-        {offer && offer.kind === kind && <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => setF({ ...f, ...offer, key: f.key })}>Use the bucket you planned: {offer.kind === "s3" ? offer.bucket : offer.kind === "azurerm" ? offer.storage_account : ""}</button>}
+        {offer && offer.kind === kind && <button type="button" className={`${shared.btn} ${shared.btnSm} ${styles.wrapBtn}`} onClick={() => setF({ ...f, ...offer, key: f.key })}>Use the bucket you planned: {offer.kind === "s3" ? offer.bucket : offer.kind === "azurerm" ? offer.storage_account : ""}</button>}
         <div className={styles.fields}>
           {kind === "s3" ? <>{field("bucket", "Bucket name")}{field("region", "Bucket region")}</>
             : <>{field("storage_account", "Storage account")}{field("container", "Container")}{field("resource_group", "Resource group")}</>}
@@ -186,7 +187,7 @@ function NewBucket({ env, account }: { env: Environment; account: Account }) {
       <p className={styles.cost}><b>This may cost money.</b> A bucket is a resource in your {providerOf(account.provider).label} account, and your provider may bill you for it. OmniKrux creates nothing until you review the plan and apply it.</p>
       <form onSubmit={e => { e.preventDefault(); void create(); }}>
         <div className={styles.fields}>
-          <label className={styles.fl}>{azure ? "Name" : "Bucket name"}
+          <label className={styles.fl}>{azure ? "Name in Build" : "Bucket name"}
             <input className={shared.field} required minLength={3} value={name} spellCheck={false} onChange={e => setName(e.target.value)} />
           </label>
           <label className={styles.fl}>Region

@@ -8,13 +8,6 @@ import { archiveUrl, loginsKey, removeRepo, repoKey, saveRepo, setWriteLogin, te
 import Download from "./Download";
 import styles from "./Places.module.css";
 
-const WRITE_HINT: Record<string, string> = {
-  aws: "a policy for the services you build, such as PowerUserAccess",
-  azure: "the Contributor role on the resource groups you build in",
-  gcp: "the Editor role on the projects you build in",
-  oci: "a policy that can manage resources in the compartments you build in",
-};
-
 /** The part of Cloud's Settings tab about each account: which login makes changes, and where its code is kept. */
 export default function AccountPlaces() {
   const q = useOverview();
@@ -44,22 +37,19 @@ function AccountCard({ account }: { account: Account }) {
   );
 }
 
+// No picker: the hub holds one login per cloud account, so any "other login" is another account and
+// apply would run there. Offer one once the hub can hold two logins of the same account.
 function LoginRow({ account }: { account: Account }) {
   const client = useQueryClient();
   const q = useLogins(account.id);
-  const [note, setNote] = useState("");
   const [bad, setBad] = useState("");
   const [busy, setBusy] = useState(false);
   const l = q.data;
-  const writer = l?.choices.find(c => c.id === l.write_login_id)?.name;
-  async function change(value: string) {
+  const writer = l?.write_login_id ? l.choices.find(c => c.id === l.write_login_id)?.name ?? "a login the hub no longer lists" : null;
+  async function reset() {
     setBusy(true);
-    setNote("");
     setBad("");
-    try {
-      client.setQueryData(loginsKey(account.id), await setWriteLogin(account.id, value || null));
-      setNote("Saved");
-    } catch (e) { setBad(failure(e)); }
+    try { client.setQueryData(loginsKey(account.id), await setWriteLogin(account.id, null)); } catch (e) { setBad(failure(e)); }
     setBusy(false);
   }
   return (
@@ -67,22 +57,9 @@ function LoginRow({ account }: { account: Account }) {
       <h4>Logins</h4>
       {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
       {q.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(q.error)}</p>}
-      {l && <>
-        <p>Scans read with <b>{account.name}</b>. Changes (apply and Put it back) use <b>{writer ?? account.name}</b>{l.write_login_id && !writer ? " (a login the hub no longer lists)" : ""}.</p>
-        <label className={styles.fl}>Login for changes
-          <select className={shared.field} value={l.write_login_id ?? ""} disabled={busy} onChange={e => void change(e.target.value)}>
-            <option value="">The same login as scans</option>
-            {l.choices.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-            {l.write_login_id && !writer && <option value={l.write_login_id}>Missing login</option>}
-          </select>
-        </label>
-        <p className={shared.hint}>
-          A separate login keeps scans read only: give it {WRITE_HINT[account.provider] ?? "write access to what you build"}.
-          {l.choices.length === 0 && <> <a href="#/settings/kubernetes">Add another {providerOf(account.provider).label} login</a> to pick one.</>}
-        </p>
-        <p role="status">{note}</p>
-        {bad && <p className={shared.alert} data-tone="bad" role="alert">{bad}</p>}
-      </>}
+      {l && <p>Scans read with <b>{account.name}</b>. Changes (apply and Put it back) use <b>{writer ?? account.name}</b>.</p>}
+      {writer && <div className={styles.buttons}><button type="button" className={shared.btn} disabled={busy} onClick={() => void reset()}>Use the same login as scans</button></div>}
+      {bad && <p className={shared.alert} data-tone="bad" role="alert">{bad}</p>}
     </div>
   );
 }
@@ -94,7 +71,7 @@ function GitRow({ account }: { account: Account }) {
       <h4>Code in Git</h4>
       {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
       {q.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(q.error)}</p>}
-      {q.data !== undefined && <GitForm key={q.data?.connected_at ?? "new"} account={account} repo={q.data} />}
+      {q.data !== undefined && <GitForm account={account} repo={q.data} />}
     </div>
   );
 }
@@ -131,6 +108,7 @@ function GitForm({ account, repo }: { account: Account; repo: Repo | null }) {
   const disconnect = () => run(async () => {
     await removeRepo(account.id);
     client.setQueryData(repoKey(account.id), null);
+    setUrl(""); setBranch("main"); setFolder(""); setToken(""); setRemoving(false);
     return "";
   });
 
@@ -165,7 +143,7 @@ function GitForm({ account, repo }: { account: Account; repo: Repo | null }) {
       {removing && <p className={shared.hint} role="status">The code stays inside OmniKrux and in the repo. OmniKrux stops committing and reading it.</p>}
       <p role="status">{note}</p>
       {bad && <p className={shared.alert} data-tone="bad" role="alert">{bad}</p>}
-      {repo?.error && <p className={shared.alert} data-tone="bad" role="alert"><span><b>The last try failed.</b> {repo.error.message}</span></p>}
+      {repo?.error && repo.error.message !== bad && <p className={shared.alert} data-tone="bad" role="alert"><span><b>The last try failed.</b> {repo.error.message}</span></p>}
       {repo && (
         <p className={shared.hint}>
           {repo.last_commit ? <>Last commit <code>{repo.last_commit.sha.slice(0, 8)}</code> {ago(repo.last_commit.at, now)}: {repo.last_commit.message}</> : "No commit yet."}

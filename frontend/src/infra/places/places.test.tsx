@@ -36,11 +36,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); location.hash = ""; });
 
 describe("Settings, per account", () => {
-  it("saves the write login and says who makes changes", async () => {
+  it("says changes use the scan login and offers no other account", async () => {
     show(<AccountPlaces />);
-    fireEvent.change(await screen.findByLabelText("Login for changes"), { target: { value: "a2" } });
-    await screen.findByText("AWS writer", { selector: "b" });
-    expect(sent("PUT", "/api/infra/accounts/a1/logins")[0].body).toEqual({ write_login_id: "a2" });
+    await screen.findByText(/Changes \(apply and Put it back\) use/);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use the same login as scans" })).toBeNull();
+  });
+  it("can take a write login away", async () => {
+    routes["GET /api/infra/accounts/a1/logins"] = [200, { read_login_id: "a1", write_login_id: "a2", choices: [{ id: "a2", name: "AWS writer" }] }];
+    routes["PUT /api/infra/accounts/a1/logins"] = [200, { read_login_id: "a1", write_login_id: null, choices: [] }];
+    show(<AccountPlaces />);
+    fireEvent.click(await screen.findByRole("button", { name: "Use the same login as scans" }));
+    await waitFor(() => expect(sent("PUT", "/api/infra/accounts/a1/logins")[0].body).toEqual({ write_login_id: null }));
   });
   it("sends the token only when typed, and shows a refusal", async () => {
     routes["PUT /api/infra/accounts/a1/repo"] = [422, { detail: { code: "token_needed", message: "Give the token again for a new repo address." } }];
@@ -49,6 +56,13 @@ describe("Settings, per account", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByText("Give the token again for a new repo address.")).toBeTruthy();
     expect(sent("PUT", "/api/infra/accounts/a1/repo")[0].body).toEqual({ url: "https://git.example.com/me/infra.git", branch: "main", folder: "" });
+  });
+  it("keeps the confirmation after the first connect", async () => {
+    routes["PUT /api/infra/accounts/a1/repo"] = [200, { url: "https://git.example.com/me/infra.git", branch: "main", folder: "", connected_at: new Date().toISOString(), last_pull_at: null, last_commit: null, error: null }];
+    show(<AccountPlaces />);
+    fireEvent.change(await screen.findByLabelText("Repo address (https)"), { target: { value: "https://git.example.com/me/infra.git" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("Saved. OmniKrux is writing the code to the repo.")).toBeTruthy();
   });
 });
 
@@ -73,7 +87,7 @@ describe("where it lives", () => {
   const planned = (ok: boolean) => ({ id: "m1", from: nowhere, to, status: "planned", error: null, checks: [{ name: "to", ok, message: "Access checked." }] });
   async function planIt() {
     show(<WhereItLives env={env} account={account} />);
-    fireEvent.click(await screen.findByText("Move it to S3 bucket"));
+    fireEvent.click(await screen.findByText("Move it to an S3 bucket"));
     fireEvent.change(screen.getAllByLabelText("Bucket name")[0], { target: { value: "states" } });
     fireEvent.click(screen.getByRole("button", { name: "Plan the move" }));
   }

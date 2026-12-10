@@ -38,16 +38,18 @@ export const loginsKey = (id: string) => ["infra", "logins", id];
 export const repoKey = (id: string) => ["infra", "repo", id];
 export const useLogins = (id: string) => useQuery({ queryKey: loginsKey(id), queryFn: () => getJson<Logins>(`${account(id)}/logins`) });
 /** `null` when no repo is connected. The first commit after a save runs in the background, so look often for a little while. */
-export const useRepo = (id: string) => useQuery({
+export const repoQuery = (id: string) => ({
   queryKey: repoKey(id), enabled: !!id,
   queryFn: async () => {
     try { return await getJson<Repo>(`${account(id)}/repo`); } catch (e) { if (e instanceof HttpError && e.status === 404) return null; throw e; }
   },
-  refetchInterval: q => {
+  // shortcut: the quick look follows only the first connect (a later save shows within 30 s), time it from the save if that annoys
+  refetchInterval: (q: { state: { data?: Repo | null } }) => {
     const r = q.state.data;
     return r && Date.now() - new Date(r.connected_at ?? 0).getTime() < 30_000 && !r.error ? 3_000 : 30_000;
   },
 });
+export const useRepo = (id: string) => useQuery(repoQuery(id));
 /** Under the environment's key, so a finished run reads these again with it. */
 export const useIncoming = (id: string) => useQuery({ queryKey: ["infra", "environment", id, "incoming"], queryFn: () => getJson<{ items: Incoming[] }>(`${env(id)}/incoming`), refetchInterval: 60_000 });
 export const usePlace = (id: string) => useQuery({ queryKey: ["infra", "environment", id, "place"], queryFn: () => getJson<Place>(`${env(id)}/place`) });
@@ -69,6 +71,6 @@ export async function download(url: string, fileName: string): Promise<void> {
 }
 
 export const placeName: Record<Place["kind"], string> = { omnikrux: "Inside OmniKrux", s3: "S3 bucket", azurerm: "Azure storage" };
-/** "bucket/key", "account/container/key", or "OmniKrux". */
+/** "bucket/key", "account/container/key", or nothing for OmniKrux itself. */
 export const placeText = (p: Place) =>
-  p.kind === "s3" ? `${p.bucket}/${p.key}` : p.kind === "azurerm" ? `${p.storage_account}/${p.container}/${p.key}` : "OmniKrux";
+  p.kind === "s3" ? `${p.bucket}/${p.key}` : p.kind === "azurerm" ? `${p.storage_account}/${p.container}/${p.key}` : "";

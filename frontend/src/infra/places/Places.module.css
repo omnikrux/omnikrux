@@ -42,3 +42,5 @@
 @container (max-width: 900px) {
   .lives { grid-template-columns: minmax(0, 1fr); }
 }
+/* A long bucket name wraps inside the button instead of spilling out. */
+.more .wrapBtn { height: auto; min-height: 32px; padding-block: 4px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
