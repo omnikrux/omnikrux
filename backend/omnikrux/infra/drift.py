@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from omnikrux.audit.store import actor_of
-from omnikrux.infra import history
+from omnikrux.infra import decisions, history
 from omnikrux.infra.engine.tofu import TofuFailed
 from omnikrux.infra.environments import environment_or_404, label
 from omnikrux.infra.models import Environment, History, Plan, Setting, utc
@@ -149,7 +149,10 @@ async def check(state, environment_id: str, actor: str = history.AUTOMATIC) -> N
             state, session, environment_id=environment_id, kind="drift", actor=actor,
             started=started, result=result, changes=listed, output=lines, message=message,
         )  # fmt: skip
-        drift, notice = advance(environment.drift, row, iso(state.clock()))
+        counts = None  # a failed check leaves the decisions as the last good one found them
+        if result == "done":  # the History row keeps every change; expected ones don't count
+            counts = history.counts(await decisions.record(session, environment, row.changes, state.clock()))  # fmt: skip
+        drift, notice = advance(environment.drift, row, iso(state.clock()), counts)
         before = environment.drift or {}
         # the banner says who found the drift: the check that started the episode
         found_before = drift["status"] == "drifted" and before.get("status") == "drifted"
@@ -174,9 +177,12 @@ async def check(state, environment_id: str, actor: str = history.AUTOMATIC) -> N
             await session.commit()
 
 
-def advance(old: dict | None, row: History, now: str) -> tuple[dict, str | None]:
+def advance(
+    old: dict | None, row: History, now: str, counts: tuple[int, int, int] | None = None
+) -> tuple[dict, str | None]:
     """The environment's drift after this check, and the notice it needs ("noticed" for a new
-    drift, "warned" for failures in a row), if any."""
+    drift, "warned" for failures in a row), if any. `counts` (added, changed, removed) leaves
+    out expected changes; by default the row's."""
     old = old or {}
     if row.result != "done":
         failures = old.get("failures", 0) + 1
@@ -185,9 +191,10 @@ def advance(old: dict | None, row: History, now: str) -> tuple[dict, str | None]
         return new, "warned" if failures >= WARN_AFTER and not old.get("warned") else None
     base = {"checked_at": now, "history_id": row.id, "message": None, "failures": 0,
             "warned": False}  # fmt: skip
-    if not (row.added or row.changed or row.removed):
+    added, changed, removed = counts or (row.added, row.changed, row.removed)
+    if not (added or changed or removed):
         return {"status": "in_sync", **base}, None  # the drift is over: the next one is new
-    counts = {"added": row.added, "changed": row.changed, "removed": row.removed}
+    counts = {"added": added, "changed": changed, "removed": removed}
     noticed = old.get("noticed", False)
     new = {"status": "drifted", **base, "found_at": old.get("found_at") or now,
            "counts": counts, "noticed": noticed}  # fmt: skip

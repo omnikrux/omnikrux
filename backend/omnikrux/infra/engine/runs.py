@@ -262,12 +262,14 @@ class Runs:
                 # by the user who asked, so no bell
                 or (environment.code and plan.code == environment.code and found)
             ):
-                from omnikrux.infra.drift import advance  # drift imports the environments
+                from omnikrux.infra import decisions  # they import the environments
+                from omnikrux.infra.drift import advance
 
+                shown = await decisions.record(session, environment, row.changes, self.state.clock())  # fmt: skip
                 environment.drift, _ = advance(
-                    environment.drift, row, self.state.clock().isoformat()
+                    environment.drift, row, self.state.clock().isoformat(), history.counts(shown)
                 )
-                if found:
+                if found and environment.drift["status"] == "drifted":  # expected only: no bell
                     environment.drift["noticed"] = True
             await session.commit()
             await self._finish_audit(record, outcome, message)
