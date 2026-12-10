@@ -150,13 +150,22 @@ export default function InfraApp() {
   const building = buildHash(hash);
   const drifting = /^#\/infra\/drift(\?|$)/.test(hash);
   const grading = onGrade(hash);
-  // The view bar scrolls sideways when narrow: keep the current view in sight on load, on change and when the drift count widens it.
+  // The view bar scrolls sideways when narrow: keep the current view in sight on load, on change, when the drift count
+  // widens it and when it is resized (a page scrollbar appearing narrows it).
   const showCurrent = useCallback((nav: HTMLElement | null) => {
-    const current = nav?.querySelector("[aria-current]");
-    if (!nav || !current) return;
+    if (!nav) return;
     // Only the bar scrolls: scrollIntoView would also move the page, losing the user's place.
-    const bar = nav.getBoundingClientRect(), r = current.getBoundingClientRect();
-    nav.scrollLeft += r.left < bar.left ? r.left - bar.left : Math.max(0, r.right - bar.right);
+    const show = () => {
+      const current = nav.querySelector("[aria-current]");
+      if (!current) return;
+      const bar = nav.getBoundingClientRect(), r = current.getBoundingClientRect();
+      nav.scrollLeft += r.left < bar.left ? r.left - bar.left : Math.max(0, r.right - bar.right);
+    };
+    show();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(show);
+    observer.observe(nav);
+    return () => observer.disconnect();
   }, [hash, pending]);
   if (o && !o.has_logins && !building && !drifting) return <div className={styles.app}><EmptyState /></div>;
 

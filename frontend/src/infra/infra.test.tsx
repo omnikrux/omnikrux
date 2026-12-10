@@ -64,6 +64,8 @@ describe("Cloud", () => {
       const r = this.tagName === "NAV" ? 100 : (right[this.textContent ?? ""] ?? 0);
       return { left: Math.max(0, r - 60), right: r } as DOMRect;
     });
+    const resized = new Set<() => void>();
+    vi.stubGlobal("ResizeObserver", class { constructor(private call: () => void) {} observe() { resized.add(this.call); } disconnect() { resized.delete(this.call); } });
     location.hash = "#/infra/build";
     show();
     const bar = () => screen.getByRole("navigation", { name: "Cloud views" });
@@ -72,6 +74,10 @@ describe("Cloud", () => {
     location.hash = "#/infra/grade";
     fireEvent(window, new HashChangeEvent("hashchange"));
     await waitFor(() => expect(bar().scrollLeft).toBe(360));
+    // A page scrollbar appears and narrows the bar: it lines up again.
+    bar().scrollLeft = 0;
+    resized.forEach(call => call());
+    expect(bar().scrollLeft).toBe(360);
     rect.mockRestore();
   });
 
