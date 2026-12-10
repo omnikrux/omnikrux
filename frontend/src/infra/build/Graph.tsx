@@ -8,7 +8,7 @@ import styles from "./Build.module.css";
 const COLUMNS: Record<GraphNode["column"], string> = {
   outside: "From other states", network: "Network and access", blocks: "Building blocks", running: "Running things", users: "What uses them",
 };
-const W = 190, H = 52, GAP_X = 90, GAP_Y = 14, EDGE = 24, HEAD = 34;
+const W = 190, H = 52, GAP_X = 60, GAP_Y = 14, EDGE = 24, HEAD = 34;
 interface Box { x: number; y: number }
 
 /**
@@ -37,11 +37,19 @@ function layout({ nodes, edges }: Pick<GraphOut, "nodes" | "edges">) {
   };
 }
 
-/** From the resource to what it refers to; two in one column bow out to the left. */
+/**
+ * From the resource to what it refers to; two in one column bow out to the left. Rows line up across
+ * columns, so a line that passes a column runs in the gap above the resource's row, behind no box.
+ */
 function line(a: Box, b: Box) {
   const y1 = a.y + H / 2, y2 = b.y + H / 2;
   if (a.x === b.x) return `M${a.x},${y1} C${a.x - 44},${y1} ${b.x - 44},${y2} ${b.x},${y2}`;
   const x1 = a.x > b.x ? a.x : a.x + W, x2 = a.x > b.x ? b.x + W : b.x;
+  const step = x1 > x2 ? -GAP_X : GAP_X;
+  if (Math.abs(x2 - x1) > GAP_X) {
+    const lane = a.y - GAP_Y / 2;
+    return `M${x1},${y1} C${x1 + step / 2},${y1} ${x1 + step / 2},${lane} ${x1 + step},${lane} H${x2 - step} C${x2 - step / 2},${lane} ${x2 - step / 2},${y2} ${x2},${y2}`;
+  }
   return `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`;
 }
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);

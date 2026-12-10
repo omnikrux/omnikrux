@@ -109,13 +109,18 @@ def fold(nodes: list[dict], edges: set[tuple[str, str]]) -> tuple[list[dict], se
 
 def mark_drift(nodes: dict[str, dict], rows: list[Drift]) -> None:
     """Each pending decision counts on the resource its field names, else on one block of its key:
-    its own (`web`, not `web__subnets`), the one the inventory knows if several carry the name."""
+    its own (`web`, not `web__subnets`); of several with that name, the one of the drifted kind,
+    then the one the inventory knows."""
     for row in rows:
         named = [n for n in nodes.values()
                  if row.field and row.field.startswith(n["id"] + ".")]  # fmt: skip
         keyed = [n for n in nodes.values() if not n["external"] and key_of(n["id"]) == row.key]
         main = [n for n in keyed if "__" not in n["name"]]
-        for node in named or sorted(main or keyed, key=lambda n: n["resource_id"] is None)[:1]:
+        column = BY_KIND.get(row.resource_type)
+        best = sorted(
+            main or keyed, key=lambda n: (n["column"] != column, n["resource_id"] is None)
+        )
+        for node in named or best[:1]:
             node["drift"] += 1
 
 

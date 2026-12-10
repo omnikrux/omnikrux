@@ -2,6 +2,7 @@
 
 import json
 
+from omnikrux.infra.graph import mark_drift
 from omnikrux.infra.models import Drift, Environment
 from tests.infra.conftest import NOW, found
 from tests.infra.test_environments import new_env
@@ -95,6 +96,16 @@ async def test_a_name_that_ends_another_resources_id_does_not_match_it(infra):
     got = (await infra.client.get(await stored(infra, [lambda_, role]))).json()
     ids = {n["type"]: n["resource_id"] for n in got["nodes"]}
     assert ids["aws_lambda_function"] and ids["aws_iam_role"] is None
+
+
+def test_drift_goes_to_the_block_of_the_drifted_kind():
+    nodes = {
+        id_: {"id": id_, "name": "web", "external": False, "column": column,
+              "resource_id": None, "drift": 0}
+        for id_, column in (("aws_security_group.web", "network"), ("aws_instance.web", "running"))
+    }  # fmt: skip
+    mark_drift(nodes, [Drift(key="web", resource_type="vm", field="size")])
+    assert [n["drift"] for n in nodes.values()] == [0, 1]
 
 
 async def test_a_big_state_opens_folded_and_unfolds(infra):
