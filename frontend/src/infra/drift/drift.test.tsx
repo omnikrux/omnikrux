@@ -129,7 +129,7 @@ describe("drift decisions", () => {
 
   it("filters by environment and says how many were hidden", async () => {
     rows = [row("d1"), row("d2", { environment_id: "e2", environment_name: "staging", field: "core.instance_type", suggestion: "accept" })];
-    routes["POST /api/infra/drift/decisions/d2"] = () => { rows = [rows[0]]; return [200, { decision: row("d2"), plan: null, rule, hidden: 3 }]; };
+    routes["POST /api/infra/drift/decisions/d2"] = () => { rows = [rows[0]]; return [200, { decision: row("d2", { field: "core.instance_type" }), plan: null, rule, hidden: 3 }]; };
     open("#/infra/drift?environment=e2");
     const c = await card("Instance size changed");
     expect(screen.queryByRole("heading", { name: "Public access setting changed" })).toBeNull();
