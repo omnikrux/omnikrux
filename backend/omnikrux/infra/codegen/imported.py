@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 
 from omnikrux.infra import catalog
-from omnikrux.infra.codegen import aws
+from omnikrux.infra.codegen import aws, azure
 from omnikrux.infra.codegen.hcl import block, quote
 
 
@@ -21,7 +21,7 @@ def _last(native: str) -> str:
 
 
 def _arn(native: str) -> str:
-    return native
+    return native  # an Azure import id is the full ARM resource id, which the scan already holds
 
 
 # Our type to the provider's type and how its import id comes from the scan's id (an ARN).
@@ -55,6 +55,28 @@ TYPES = {
     "apigateway:restapis": ("aws_api_gateway_rest_api", _last),
     "apigateway:apis": ("aws_apigatewayv2_api", _last),
     "cloudfront:distribution": ("aws_cloudfront_distribution", _last),
+    # Azure: our type to the azurerm type; the import id is the full ARM resource id.
+    "microsoft.compute/virtualmachines": ("azurerm_linux_virtual_machine", _arn),
+    "microsoft.compute/disks": ("azurerm_managed_disk", _arn),
+    "microsoft.network/virtualnetworks": ("azurerm_virtual_network", _arn),
+    "microsoft.network/networksecuritygroups": ("azurerm_network_security_group", _arn),
+    "microsoft.network/networkinterfaces": ("azurerm_network_interface", _arn),
+    "microsoft.network/publicipaddresses": ("azurerm_public_ip", _arn),
+    "microsoft.network/routetables": ("azurerm_route_table", _arn),
+    "microsoft.network/natgateways": ("azurerm_nat_gateway", _arn),
+    "microsoft.network/loadbalancers": ("azurerm_lb", _arn),
+    "microsoft.network/dnszones": ("azurerm_dns_zone", _arn),
+    "microsoft.storage/storageaccounts": ("azurerm_storage_account", _arn),
+    "microsoft.keyvault/vaults": ("azurerm_key_vault", _arn),
+    "microsoft.managedidentity/userassignedidentities": ("azurerm_user_assigned_identity", _arn),
+    "microsoft.containerregistry/registries": ("azurerm_container_registry", _arn),
+    "microsoft.containerservice/managedclusters": ("azurerm_kubernetes_cluster", _arn),
+    "microsoft.dbforpostgresql/flexibleservers": ("azurerm_postgresql_flexible_server", _arn),
+    "microsoft.dbformysql/flexibleservers": ("azurerm_mysql_flexible_server", _arn),
+    "microsoft.sql/servers": ("azurerm_mssql_server", _arn),
+    "microsoft.cache/redis": ("azurerm_redis_cache", _arn),
+    "microsoft.web/serverfarms": ("azurerm_service_plan", _arn),
+    "microsoft.operationalinsights/workspaces": ("azurerm_log_analytics_workspace", _arn),
 }  # fmt: skip
 
 # Arguments a reader wants to see even where the provider would fill them in by itself.
@@ -65,6 +87,10 @@ KEEP = {
     "ingress", "egress", "vpc_security_group_ids", "tags", "assume_role_policy", "policy",
     "key_name", "db_subnet_group_name", "username", "description", "path",
     "subnets", "domain_name",  # a load balancer and a certificate are not valid without them
+    # Azure: the arguments a reader expects on the azurerm resources above
+    "resource_group_name", "location", "address_space", "sku_name", "sku", "administrator_login",
+    "vm_size", "storage_account_type", "account_tier", "account_replication_type", "version",
+    "security_rule", "dns_prefix", "redis_version", "os_type",
 }  # fmt: skip
 # Never written, also when a plan differs on them: OpenTofu writes both sides of a pair that
 # conflict, or a value the provider then refuses (recorded with hashicorp/aws 6.73.0).
@@ -82,7 +108,14 @@ STATE_ONLY = {
     "aws_lambda_function": {"publish"},
 }  # fmt: skip
 # Values the cloud never gives back: each is a guided question (spec 9.5).
-NEVER = {"aws_db_instance": "password", "aws_rds_cluster": "master_password"}
+NEVER = {
+    "aws_db_instance": "password",
+    "aws_rds_cluster": "master_password",
+    # Azure never returns a server's admin password
+    "azurerm_postgresql_flexible_server": "administrator_password",
+    "azurerm_mysql_flexible_server": "administrator_password",
+    "azurerm_mssql_server": "administrator_login_password",
+}
 # The other side of a value the cloud never gives back: managed by the cloud, nothing to ask.
 MANAGED = {"aws_db_instance": "manage_master_user_password",
            "aws_rds_cluster": "manage_master_user_password"}  # fmt: skip
@@ -92,7 +125,9 @@ LOOKUPS = {
     "aws_iam_role": ("name", "arn"), "aws_s3_bucket": ("bucket", "arn"),
     "aws_kms_key": ("key_id", "arn"), "aws_lambda_function": ("function_name", "arn"),
 }  # fmt: skip
-SECRET_NAME = re.compile(r"(?i)(pass(word|wd)?|secret|token|api_?key|private_?key|credential)")
+SECRET_NAME = re.compile(
+    r"(?i)(pass(word|wd)?|secret|token|api_?key|private_?key|credential|conn(ection)?_?string)"
+)
 _ID = re.compile(r"[a-z]+(-[a-z]+)?-[0-9a-f]{8,}")  # vpc-0a1b..., subnet-..., sg-..., i-...
 _EMPTY = re.compile(r'(null|""|0|false|\[\]|\{\})(\s+#.*)?')
 _HEAD = re.compile(r'resource "([\w-]+)" "([\w-]+)" \{')
@@ -444,8 +479,18 @@ def fix(piece: Piece) -> None:
             )
 
 
-def providers(region: str, endpoints) -> str:
-    """`main.tf`'s head: the provider, pinned, in the state's region."""
+def providers(provider: str, region: str, endpoints) -> str:
+    """`main.tf`'s head: the one provider of this state, pinned. A state is one provider.
+    `scope` (the subscription id) comes from the import ids at plan time, so the block omits it."""
+    if provider == "azure":
+        settings = azure.provider(region, None)
+        settings.pop("subscription_id", None)  # not known here; ARM_SUBSCRIPTION_ID carries it
+        if endpoints is not None:
+            settings |= azure.local(endpoints, None)
+            settings.pop("subscription_id", None)
+        required = {"required_providers": [
+            {"azurerm": {"source": azure.SOURCE, "version": azure.VERSION}}]}  # fmt: skip
+        return block("terraform", required) + "\n" + block('provider "azurerm"', settings)
     settings = aws.provider(region, None)
     if endpoints is not None:
         settings |= aws.local(endpoints, settings["region"])
@@ -454,8 +499,9 @@ def providers(region: str, endpoints) -> str:
 
 
 def import_block(piece: Piece, region: str) -> str:
-    """`id@region` is how 6.x imports a resource outside the provider's region."""
+    """`id@region` is how aws 6.x imports a resource outside the provider's region. Azure imports
+    by the full ARM path (it starts with `/`), which already names the region, so no suffix."""
     wanted = piece.import_id
-    if piece.region and piece.region not in (region, "global"):
+    if piece.region and piece.region not in (region, "global") and not wanted.startswith("/"):
         wanted += f"@{piece.region}"
     return f"import {{\n  to = {piece.address}\n  id = {quote(wanted)}\n}}\n"

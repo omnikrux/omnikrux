@@ -1,7 +1,11 @@
 """Azure: neutral definitions as hashicorp/azurerm resources."""
 
 import re
+from dataclasses import fields
 
+from yarl import URL
+
+from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra.codegen.base import Broken, One, ident, is_cidr, slug
 from omnikrux.infra.codegen.hcl import Ref
 
@@ -10,6 +14,40 @@ SOURCE, VERSION = "hashicorp/azurerm", "5.14.0"
 
 def provider(region: str, scope) -> dict:
     return {"features": [{}], "subscription_id": scope}
+
+
+def _faked(endpoints: CloudEndpoints) -> bool:
+    """Whether OMNIKRUX_CLOUD_ENDPOINTS points Azure at a fake. Half a fake is refused: the other
+    half would send the token to real Azure."""
+    changed = {
+        f.name
+        for f in fields(endpoints)
+        if f.name.startswith("azure_") and getattr(endpoints, f.name) != f.default
+    }
+    missing = sorted({"azure_login", "azure_arm"} - changed)
+    if changed and missing:
+        raise ValueError(f"OMNIKRUX_CLOUD_ENDPOINTS must also set {', '.join(missing)}.")
+    return bool(changed)
+
+
+def local(endpoints: CloudEndpoints, scope) -> dict:
+    """Extra `provider "azurerm"` arguments against a local fake Azure; none without an override.
+    Not verified against real Azure: proven only by the recorded codify test (see L20 notes)."""
+    if not _faked(endpoints):
+        return {}
+    return {
+        "metadata_host": URL(endpoints.azure_arm).host,
+        "resource_provider_registrations": "none",
+        "skip_provider_registration": True,
+        "subscription_id": scope,
+    }
+
+
+def local_env(endpoints: CloudEndpoints) -> dict[str, str]:
+    """Points the az CLI bridge and ARM at the fake; empty without an override."""
+    if not _faked(endpoints):
+        return {}
+    return {"ARM_ENVIRONMENT": "public", "ARM_METADATA_HOSTNAME": URL(endpoints.azure_arm).host}
 
 
 def _group(o: One) -> dict:

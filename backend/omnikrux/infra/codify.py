@@ -16,7 +16,7 @@ import uuid
 from sqlalchemy import delete, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
-from omnikrux.infra.codegen import aws
+from omnikrux.infra.codegen import aws, azure
 from omnikrux.infra.codegen import imported as m
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.runs import Busy, new_secret
@@ -50,7 +50,7 @@ CHOICES = {
     "retry": "Try again",
     "leave_out": "Leave this resource out of the code",
 }
-NEVER = "AWS never gives this value back, so the code can't hold the one in use."
+NEVER = "The cloud never gives this value back, so the code can't hold the one in use."
 RETURNED = "This value looks like a secret. Secrets never go into the code."
 TANGLED = "This value looks like a secret and sits inside a longer value."
 GENERATED = "The cloud keeps its own value; OmniKrux's is used once you change it."
@@ -104,7 +104,10 @@ def _ask(piece: m.Piece, kind: str, label: str, message: str, choices: list[str]
 class Work:
     """One state on its way into code; lives for one run of `Codify._write`."""
 
-    def __init__(self, region, endpoints, schema: dict, answers: dict, secret_values: dict):
+    def __init__(
+        self, provider, region, endpoints, schema: dict, answers: dict, secret_values: dict
+    ):
+        self.provider = provider
         self.region = region
         self.endpoints = endpoints
         self.schema = schema
@@ -189,7 +192,7 @@ class Work:
     def files(self, code: dict, lookups: dict, with_imports: bool, pieces: bool = True) -> dict:
         """The state's files: what was written before, then what this run adds."""
         files = dict(code)
-        files["main.tf"] = m.providers(self.region, self.endpoints)
+        files["main.tf"] = m.providers(self.provider, self.region, self.endpoints)
         live = self.live
         text = "\n".join(p.text() for p in live) if pieces else ""
         data = [t for expr, t in lookups.items() if expr in text]
@@ -420,10 +423,11 @@ class Codify:
             self.schema = m.schema_of(await run.schema(), {t for t, _ in m.TYPES.values()})
         return self.schema
 
-    async def _env(self, run: Run, account_id: str) -> None:
-        run.env |= await cloud_env(self.state.hub_cloud, {account_id: "aws"}, run.folder)
+    async def _env(self, run: Run, account_id: str, provider: str) -> None:
+        run.env |= await cloud_env(self.state.hub_cloud, {account_id: provider}, run.folder)
         try:
-            run.env |= aws.local_env(self.state.endpoints)
+            local = azure.local_env if provider == "azure" else aws.local_env
+            run.env |= local(self.state.endpoints)
         except ValueError as exc:
             raise TofuFailed(str(exc), code="invalid") from None
         run.env |= self.runs.extra_env
@@ -470,8 +474,10 @@ class Codify:
             }
             lookups, other = await self._lookups(session, state)
             gone = (await gone_by_environment(session)).get(environment_id, 0)
+        provider = next((r.provider for r in rows.values()), "aws")  # a state is one provider
         region = environment.region or next((r.region for r in rows.values() if r.region), "")
-        region = aws.provider(region, None)["region"]
+        if provider == "aws":
+            region = aws.provider(region, None)["region"]
         code = dict(environment.code or {})
         todo = [x for x in members if x.status == "not_yet" and x.resource_id in rows]
         if not todo:  # no plan runs here, so nothing is said about changes
@@ -491,16 +497,16 @@ class Codify:
         with self.make_run(
             tofu=self.runs.tofu,
             cache=self.runs.cache,
-            files={"main.tf": m.providers(region, self.state.endpoints)},
+            files={"main.tf": m.providers(provider, region, self.state.endpoints)},
             state=self.state.box.decrypt(environment.state) if environment.state else None,
             lock_file=environment.lock_file,
         ) as run:
-            await self._env(run, state.account_id)
+            await self._env(run, state.account_id, provider)
             run.env |= {f"TF_VAR_{name}": value for name, value in own.items()}
             async with self.runs.init_lock:
                 await run.init()
             schema = await self._schema(run)
-            work = Work(region, self.state.endpoints, schema, answers, secret_values)
+            work = Work(provider, region, self.state.endpoints, schema, answers, secret_values)
             work.found |= set(own.values()) | set(secret_values.values())
             self.hidden[state_id] = work.found
             unsupported = self._pieces(work, members, todo, rows)

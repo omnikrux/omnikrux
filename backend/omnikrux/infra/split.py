@@ -1,5 +1,6 @@
-"""How one AWS account splits into states: tags first, then the links between resources, then
-region; what many states use goes to a foundation state. Pure: no I/O.
+"""How one account splits into states. AWS: tags first, then the links between resources, then
+region. Azure: resource group first, then tags, then links, then region. What many states use
+goes to a foundation state. Pure: no I/O. An account is one provider, so a run never mixes two.
 
 A home is a tuple: ("service", service, env, region), ("foundation", family, region),
 ("env", environment id) for what an environment already holds, ("left_out",) or ("no_home",)."""
@@ -14,6 +15,7 @@ from omnikrux.infra import catalog
 LEFT_OUT = ("left_out",)
 NO_HOME = ("no_home",)
 CAP = 300  # a state above this is offered a split by type
+SPLITTABLE = {"aws", "azure"}  # the providers step 2 can split (GCP/OCI slot in here later)
 
 # the parts of one VPC that stay together
 _PLUMBING = {
@@ -25,6 +27,24 @@ _SHARED = {t: "network" for t in _PLUMBING | {"ec2:security-group", "ec2:elastic
     "acm:certificate": "dns",
 }
 _GLOBAL = {"iam": "identity", "route53": "dns", "cloudfront": "dns"}
+# Azure foundations: shared networking, DNS zones, shared Key Vaults and user-assigned identities
+_AZ_SHARED = {
+    "microsoft.network/virtualnetworks": "network",
+    "microsoft.network/networksecuritygroups": "network",
+    "microsoft.network/routetables": "network",
+    "microsoft.network/natgateways": "network",
+    "microsoft.network/dnszones": "dns",
+    "microsoft.network/privatednszones": "dns",
+    "microsoft.keyvault/vaults": "identity",
+    "microsoft.managedidentity/userassignedidentities": "identity",
+}
+# Azure plumbing: tied to one resource, follows its network
+_AZ_PLUMBING = {
+    "microsoft.network/virtualnetworks", "microsoft.network/networksecuritygroups",
+    "microsoft.network/routetables", "microsoft.network/natgateways",
+    "microsoft.network/networkinterfaces", "microsoft.network/publicipaddresses",
+    "microsoft.compute/disks",
+}  # fmt: skip
 _CLOUD_ID = re.compile(r"[a-z]+(?:-[a-z]+)?-[0-9a-f]{8,17}")  # vpc-0ab..., tgw-attach-0ab...
 
 
@@ -37,6 +57,7 @@ class Item:
     region: str | None
     service: str | None  # from tags, as the scan read them
     environment: str | None
+    resource_group: str | None = None  # Azure only; the first split signal for Azure
 
 
 @dataclass
@@ -58,8 +79,9 @@ def _naming(home: tuple, form: str, refs, names: dict[str, str], sure: bool = Tr
 
 
 def family(type_: str) -> str | None:
-    """The foundation a resource of this type goes to when many states use it."""
-    return _GLOBAL.get(type_.split(":")[0]) or _SHARED.get(type_)
+    """The foundation a resource of this type goes to when many states use it. AWS and Azure type
+    strings never collide (`service:type` vs `microsoft.*/type`), so one lookup covers both."""
+    return _GLOBAL.get(type_.split(":")[0]) or _SHARED.get(type_) or _AZ_SHARED.get(type_)
 
 
 def links(items: list[Item], docs: dict[str, Any]) -> dict[str, set[str]]:
@@ -135,11 +157,18 @@ def propose(
         who = " and ".join(["{}"] * len(among[:3]))
         return _naming(("foundation", fam, region), f"Shared by {who}{more}", among[:3], names)
 
-    # 1. tags; global resources without a service tag belong to a foundation
+    # 1. the first signal homes a resource. AWS: its tags. Azure: its resource group (then tags).
+    #    A global AWS resource with no service tag belongs to a foundation.
     for item in items:
         if item.id in out:
             continue
-        if item.service:
+        if item.resource_group and item.type not in _AZ_PLUMBING:
+            # Azure: the resource group is the grouping, service/env tags refine it when present
+            home = ("service", item.service or item.resource_group, item.environment, item.region)
+            why = f"Resource group {item.resource_group}"
+            why += f", tag service={item.service}" if item.service else ""
+            out[item.id] = Placed(home, why)
+        elif item.service:
             tags = f"service={item.service}"
             tags += f", env={item.environment}" if item.environment else ""
             home = ("service", item.service, item.environment, item.region)
