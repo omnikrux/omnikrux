@@ -12,7 +12,7 @@ import pytest
 
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra import rules
-from omnikrux.infra.codegen import gcp
+from omnikrux.infra.codegen import gcp, imported
 from omnikrux.infra.providers.base import Found
 from tests.infra.gcp_estate import SECRET
 from tests.infra.test_codify import RECORDED, FakeTofu, call, code_of, codify, stored, written
@@ -143,7 +143,10 @@ async def test_google_code_imports_plans_nothing_and_asks_about_the_secret(infra
 
     questions = await call(infra, "GET", "/questions")
     secret = [q for q in questions if q["kind"] == "returned_secret"]
-    assert [q["label"] for q in secret] == ["metadata.db-password"], questions
+    by = {q["label"]: q for q in secret}
+    assert set(by) == {"metadata.db-password", "metadata.startup-script", "metadata"}, questions
+    assert by["metadata.db-password"]["choices"][0]["id"] == "keep"  # a value it can move out
+    assert [c["id"] for c in by["metadata.startup-script"]["choices"]] == ["ignore", "leave_out"]
 
     overview = await call(infra, "GET", "/overview")
     found = [(await call(infra, "GET", f"/resources/{rules.resource_id('gcp1', f.native_id)}"))
@@ -154,15 +157,27 @@ async def test_google_code_imports_plans_nothing_and_asks_about_the_secret(infra
     assert overview["code"]["in_code"] == len(ESTATE) - 1
     assert overview["code"]["needs_you"] == 1
 
-    await call(infra, "POST", f"/questions/{secret[0]['id']}", {"choice": "keep"})
+    await call(infra, "POST", f"/questions/{by['metadata.db-password']['id']}", {"choice": "keep"})
+    for label in ("metadata", "metadata.startup-script"):  # a script holding it stays out whole
+        await call(infra, "POST", f"/questions/{by[label]['id']}",
+                   {"choice": "ignore", "reason": "Set by the image pipeline"})  # fmt: skip
     await written(infra)
     code = await code_of(infra)
-    assert re.search(r'"db-password"\s*=\s*var\.\w+', code)
+    assert re.search(r'resource "google_compute_instance"', code)
+    assert "startup-script" not in code and re.search(r"ignore_changes\s*=\s*\[[^]]*metadata", code)
     assert re.search(r"subnetwork\s*=\s*data\.google_compute_subnetwork\.\w+\.self_link", code)
     assert SECRET not in code and SECRET.encode() not in stored(tmp_path)
-    assert any(SECRET in v for env in fake.envs for v in env.values())  # only as a TF_VAR
     overview = await call(infra, "GET", "/overview")
-    assert overview["code"]["in_code"] == len(ESTATE) and overview["code"]["needs_you"] == 0
+    assert overview["code"]["needs_you"] == 0
+    assert overview["code"]["in_code"] + overview["code"]["exceptions"] == len(ESTATE)
+
+
+def test_google_lookups_name_each_subnet_apart():
+    one, two = (f"projects/{P}/regions/us-central1/subnetworks/{n}" for n in ("default", "db-sub"))
+    other = "projects/other-project-with-a-long-id/regions/us-central1/subnetworks/default"
+    names = {imported.lookup_name("google_compute_subnetwork", x) for x in (one, two, other)}
+    assert len(names) == 3 and all(len(n) <= 50 for n in names)
+    assert imported.lookup_name("aws_vpc", "vpc-0a1b2c3d4e5f") == "vpc_0a1b2c3d4e5f"  # unchanged
 
 
 def test_google_code_never_points_the_token_at_a_fake_endpoint():

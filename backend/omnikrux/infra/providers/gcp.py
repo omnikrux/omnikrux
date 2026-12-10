@@ -12,6 +12,7 @@ from omnikrux.infra.providers.azure import _tags as labels_of
 from omnikrux.infra.providers.azure import _versions
 from omnikrux.infra.providers.base import (
     HIDDEN,
+    HIDDEN_VALUES,
     Collected,
     Ctx,
     Detail,
@@ -31,6 +32,21 @@ C = "compute.googleapis.com/"
 VM, DISK, NETWORK, SUBNET, FIREWALL = (C + t for t in ("Instance", "Disk", "Network", "Subnetwork", "Firewall"))  # fmt: skip
 SQL = "sqladmin.googleapis.com/Instance"
 GKE, POOL = "container.googleapis.com/Cluster", "container.googleapis.com/NodePool"
+_GKE_MADE = {
+    C + t
+    for t in (
+        "Instance",
+        "Disk",
+        "Firewall",
+        "InstanceGroup",
+        "InstanceGroupManager",
+        "InstanceTemplate",
+        "ForwardingRule",
+        "BackendService",
+        "HealthCheck",
+        "Route",
+    )
+}  # what its names mark
 ACCOUNT = "iam.googleapis.com/ServiceAccount"
 KIND = {
     VM: "vm",
@@ -277,12 +293,13 @@ async def _direct(ctx, p, out: list[Found]) -> None:
                 name = f"//{host}.googleapis.com/" + template.format(p=p, scope=scope, **i)
                 out.append(Found(
                     name, i["name"], t, KIND[t], p,
-                    scope.rsplit("/", 1)[-1] if aggregated else i.get("location") or i.get("region"),
+                    _region(scope.rsplit("/", 1)[-1] if aggregated
+                            else i.get("location") or i.get("region")),
                     _state(t, i.get("status") or i.get("state")),
                     i.get("labels") or i.get("resourceLabels") or {},
                     parse_time(i.get("creationTimestamp") or i.get("createTime")
                                or i.get("timeCreated") or i.get("creationTime")),
-                    [ip for ip in ips if ip], facts,
+                    [ip for ip in ips if ip], facts, cells={"project": p},
                 ))  # fmt: skip
     if denied is not None:
         raise denied
@@ -402,7 +419,7 @@ def _own(found: list[Found]) -> None:
         labels = {str(k).lower(): str(v) for k, v in f.tags.items()}
         doc = f.props or {}
         name = labels.get("goog-k8s-cluster-name")
-        if name is None and f.name.startswith("gke-") and f.type != GKE:
+        if name is None and f.name.startswith("gke-") and f.type in _GKE_MADE:
             # GKE names what it makes gke-<cluster>-...: the longest cluster name that fits
             fits = [n for (s, n) in clusters if s == f.scope and f.name.startswith(f"gke-{n}-")]
             name = max(fits, key=len, default=None)
@@ -471,7 +488,7 @@ def _hide(doc: Any, parent: str = "") -> Any:
         elif label in _ENV and isinstance(value, list):
             value = [{"name": v.get("name"), "value": HIDDEN} if isinstance(v, dict) else HIDDEN
                      for v in value]  # fmt: skip
-        elif label in _KEYS and value:
+        elif label in _KEYS and value or label in HIDDEN_VALUES:  # a script, at any depth
             value = HIDDEN
         else:
             value = _hide(value, label)

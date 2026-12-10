@@ -9,6 +9,7 @@ The fix rules per type (what to keep, what never to write) come from recorded pr
 import copy
 import json
 import re
+import zlib
 from dataclasses import dataclass, field
 
 from omnikrux.infra import catalog
@@ -107,10 +108,12 @@ KEEP = {
     "resource_group_name", "location", "address_space", "sku_name", "sku", "administrator_login",
     "vm_size", "storage_account_type", "account_tier", "account_replication_type", "version",
     "security_rule", "dns_prefix", "redis_version", "os_type",
-    # Google: where a resource lives (the provider block names no project) and what it is
+}  # fmt: skip
+# Google: where a resource lives (the provider block names no project) and what it is.
+GOOGLE_KEEP = {
     "project", "zone", "machine_type", "network", "subnetwork", "ip_cidr_range",
-    "database_version", "dns_name", "metadata", "labels", "allow", "source_ranges",
-    "target_tags", "auto_create_subnetworks", "initial_node_count",
+    "database_version", "dns_name", "metadata", "labels", "source_ranges", "target_tags",
+    "auto_create_subnetworks", "initial_node_count",
 }  # fmt: skip
 # Never written, also when a plan differs on them: OpenTofu writes both sides of a pair that
 # conflict, or a value the provider then refuses (recorded with hashicorp/aws 6.73.0).
@@ -148,7 +151,8 @@ LOOKUPS = {
     "google_compute_subnetwork": ("name", "self_link"),
 }  # fmt: skip
 SECRET_NAME = re.compile(
-    r"(?i)(pass(word|wd)?|secret|token|api_?key|private_?key|credential|conn(ection)?_?string)"
+    r"(?i)(pass(word|wd)?|secret|token|api_?key|private_?key|credential|conn(ection)?_?string"
+    r"|startup[-_]?script)"
 )
 _ID = re.compile(r"[a-z]+(-[a-z]+)?-[0-9a-f]{8,}")  # vpc-0a1b..., subnet-..., sg-..., i-...
 _EMPTY = re.compile(r'(null|""|0|false|\[\]|\{\})(\s+#.*)?')
@@ -299,6 +303,7 @@ def _flags(schema: dict) -> dict:
 def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item]:
     """The least code: what the provider needs and a reader wants. A plan says what else."""
     attrs, blocks = schema.get("attributes", {}), schema.get("block_types", {})
+    keep = KEEP | GOOGLE_KEEP if type_.startswith("google_") else KEEP
     out = []
     for item in items:
         if item.name in DROP.get(type_, ()):
@@ -311,7 +316,7 @@ def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item
         elif item.name == "region":
             if item.value != quote(region):
                 out.append(item)  # 6.x: a resource outside the provider's region says where
-        elif item.name in KEEP and not item.empty():
+        elif item.name in keep and not item.empty():
             out.append(item)
     return copy.deepcopy(out)
 
@@ -345,6 +350,7 @@ class Found:
 def secrets(items: list[Item]) -> list[Found]:
     """Values named like a secret, and every other line that holds one of their values."""
     spots: list[tuple[str, str, Item, int, str, str]] = []  # path, label, item, line, key, value
+    texts: list[Found] = []  # a heredoc named like a secret: its whole text, never moveable
 
     def walk(items: list[Item], path: str, label: str) -> None:
         for item in items:
@@ -356,7 +362,25 @@ def secrets(items: list[Item]) -> list[Found]:
             if not item.lines:  # a secret line already taken out
                 continue
             heredoc = bool(_HEREDOC.search(item.value))  # its lines are text, not arguments
+            closer, text, key = None, [], ""
             for index, line in enumerate(item.lines):
+                opened = _HEREDOC.search(line.rstrip())
+                if closer is None and opened and (index == 0 or not heredoc):
+                    closer, text = opened.group(1), []
+                    key = item.name if index == 0 else line.partition("=")[0].strip().strip('"')
+                elif closer is not None and line.strip() == closer:
+                    if SECRET_NAME.search(key) and "".join(text).strip():
+                        place = (
+                            (here, shown)
+                            if key == item.name
+                            else (f'{here}["{key}"]', f"{shown}.{key}")
+                        )
+                        texts.append(Found(*place, "\n".join(text), None))
+                    closer = None
+                elif closer is not None:
+                    text.append(line)
+                    spots.append((here, shown, item, index, "", line))
+                    continue
                 pair = None if heredoc else _PAIR.fullmatch(line)
                 if index == 0 and pair:
                     spots.append((here, shown, item, 0, item.name, pair.group(4)))
@@ -379,7 +403,7 @@ def secrets(items: list[Item]) -> list[Found]:
         moveable = bool(key) and (index > 0 or len(item.lines) == 1)
         found.append(Found(path, label, held[0] if not key else value,
                            (item, index) if moveable else None))  # fmt: skip
-    return found
+    return found + texts
 
 
 def unquote(text: str) -> str:
@@ -437,6 +461,15 @@ ARNS = {"aws_iam_role", "aws_iam_policy", "aws_iam_user", "aws_lambda_function",
         "aws_kms_key", "aws_sns_topic", "aws_secretsmanager_secret", "aws_db_instance",
         "aws_rds_cluster", "aws_dynamodb_table", "aws_ecr_repository", "aws_lb",
         "aws_acm_certificate", "aws_eks_cluster", "aws_cloudwatch_log_group"}  # fmt: skip
+
+
+def lookup_name(tf: str, import_id: str) -> str:
+    """The same name every run, so lookups.tf keeps it. A Google path is long and its subnets are
+    often all named `default`: its own name plus a hash of the whole path."""
+    if tf.startswith("google_"):
+        return name_of(f"{import_id.rsplit('/', 1)[-1][:40]}_{zlib.crc32(import_id.encode()):08x}",
+                       set())  # fmt: skip
+    return name_of(import_id, set())
 
 
 def lookup(tf: str, name: str, import_id: str, native: str) -> tuple[str, dict[str, str]] | None:

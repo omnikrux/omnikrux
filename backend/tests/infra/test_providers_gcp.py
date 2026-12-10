@@ -39,7 +39,7 @@ async def test_asset_search_maps_kinds_states_pages_and_public_buckets():
 
 async def test_asset_api_off_gives_notice_and_lists_core_types_directly():
     routes = {CRM: projects("p2"), ASSET.format("p2"): OFF,
-              f"{COMPUTE}/aggregated/instances": {"items": {"zones/eu-a": {"instances": [
+              f"{COMPUTE}/aggregated/instances": {"items": {"zones/europe-west1-b": {"instances": [
                   {"name": "vm1", "status": "RUNNING", "disks": [{}, {}],
                    "networkInterfaces": [{"networkIP": "10.0.0.3", "accessConfigs": [{"natIP": "1.2.3.4"}]}]}]}}},
               f"{COMPUTE}/aggregated/disks": {"items": {"zones/eu-a": {"warning": {}}}},
@@ -55,11 +55,15 @@ async def test_asset_api_off_gives_notice_and_lists_core_types_directly():
         0
     ].message
     by = {r.name: r for r in got.resources}
-    assert by["vm1"].native_id == "//compute.googleapis.com/projects/p2/zones/eu-a/instances/vm1"
+    assert (
+        by["vm1"].native_id
+        == "//compute.googleapis.com/projects/p2/zones/europe-west1-b/instances/vm1"
+    )
+    assert all(r.cells == {"project": "p2"} for r in got.resources)  # the split groups by it
     assert (
         by["vm1"].facts == {"disks": 2}
         and by["vm1"].ips == ["10.0.0.3", "1.2.3.4"]
-        and by["vm1"].region == "eu-a"
+        and by["vm1"].region == "europe-west1"
     )
     assert (
         by["default"].kind == "network"

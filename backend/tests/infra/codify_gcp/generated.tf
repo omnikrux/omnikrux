@@ -59,7 +59,10 @@ resource "google_compute_instance" "web" {
   machine_type = "e2-medium"
   metadata = {
     "db-password"    = "G00gleSeeded4417"
-    "startup-script" = "echo start"
+    "startup-script" = <<-EOT
+      #!/bin/sh
+      export DB_PASSWORD=G00gleSeeded4417
+    EOT
   }
   name              = "web"
   project           = "shop-prod-1"
