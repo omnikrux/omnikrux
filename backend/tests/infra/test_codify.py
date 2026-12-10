@@ -73,9 +73,12 @@ CLOUD = {  # import id to what the provider reads for it
 
 class FakeTofu:
     """Stands in for `Run`. `until[tf]` are arguments a plan changes until the code holds them;
-    `extra` entries join every plan; `refuse` fails the first command."""
+    `extra` entries join every plan; `refuse` fails the first command. `cloud`, `recorded` and
+    `schema` are the provider recording it answers from."""
 
-    def __init__(self) -> None:
+    def __init__(self, cloud=None, recorded=None, schema=None) -> None:
+        self.cloud, self.recorded = cloud or CLOUD, recorded or RECORDED
+        self.schema = schema or SCHEMA
         self.until: dict[str, set[str]] = {}
         self.extra: list[dict] = []
         self.refuse: str | None = None
@@ -119,7 +122,7 @@ class FakeRun:
             await self.fake.gate.wait()
 
     async def schema(self) -> dict:
-        return SCHEMA
+        return self.fake.schema
 
     async def fmt(self) -> None:
         pass
@@ -134,13 +137,13 @@ class FakeRun:
         if more:  # -generate-config-out: what the provider read, under the names asked for
             out = []
             for address, wanted in imports.items():
-                recorded = CLOUD.get(wanted)
+                recorded = self.fake.cloud.get(wanted)
                 if recorded is None:
                     self.errors.append({"message": "Cannot import non-existent remote object",
                                         "address": address, "file": None, "line": None})  # fmt: skip
                     continue
                 out.append(f'resource "{address.replace(".", chr(34) + " " + chr(34))}" {{\n'
-                           f"{RECORDED[recorded]}}}\n")  # fmt: skip
+                           f"{self.fake.recorded[recorded]}}}\n")  # fmt: skip
             self.write("generated.tf", "\n".join(out).encode())
             raise TofuFailed("Conflicting configuration arguments")
         changes = []
