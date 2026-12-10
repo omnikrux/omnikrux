@@ -479,6 +479,7 @@ async def refresh(body: RefreshIn, request: Request) -> dict:
 
 from omnikrux.infra import (  # they build on the helpers above
     codify_routes,
+    decisions,
     drift,
     environments,
     inventory,
@@ -490,3 +491,4 @@ router.include_router(inventory.router)
 router.include_router(split_routes.router)
 router.include_router(codify_routes.router)
 router.include_router(drift.router)
+router.include_router(decisions.router)

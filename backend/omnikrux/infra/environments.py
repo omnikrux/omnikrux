@@ -23,6 +23,7 @@ from omnikrux.infra.engine.tofu import key_of
 from omnikrux.infra.models import (
     Account,
     Detail,
+    Drift,
     Environment,
     Group,
     History,
@@ -122,6 +123,12 @@ class Adopt(BaseModel):
     environment: str = Field(default="", max_length=300)
     include: list[str] = Field(default_factory=list, max_length=1000)
     preview: bool = False
+
+
+MISSING = (
+    "It is gone from the cloud, so there is no live value to keep. Put it back, or delete "
+    "its block and apply."
+)
 
 
 class DriftChoice(BaseModel):
@@ -714,7 +721,7 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
             .where(Resource.environment_id == environment.id)
             .values(environment_id=None, ownership="codable", ownership_reason=CODABLE)
         )
-        for table in (Plan, Secret, History):
+        for table in (Plan, Secret, History, Drift):
             await session.execute(delete(table).where(table.environment_id == environment.id))
         members = of_state(environment.id, SplitMember.resource_id)
         await session.execute(
@@ -1050,18 +1057,37 @@ async def settle_drift(
     items = [i for i in await drift_items(request, session, environment) if i["key"] == key]
     if not items:
         return await keep_imported(request, session, environment, key, body.choice)
-    if body.choice == "keep" and items[0].get("missing"):
-        raise fail(409, "missing", "It is gone from the cloud, so there is no live value to "
-                   "keep. Put it back, or delete its block and apply.")  # fmt: skip
     if body.choice == "revert":
-        try:
-            plan = await make_plan(request, session, environment)
-        except Busy:
-            raise fail(409, "run_going", RUN_GOING) from None
+        plan = await put_back(request, session, environment)
         return {"environment": await environment_out(request, session, environment),
                 "plan": plan_out(plan, environment)}  # fmt: skip
+    if items[0].get("missing"):
+        raise fail(409, "missing", MISSING)
+    rows = await session.scalars(
+        select(Drift).where(
+            Drift.environment_id == environment.id, Drift.key == key, Drift.outcome == "pending"
+        )
+    )
+    await keep(request, session, environment, key, items, list(rows))
+    return {"environment": await environment_out(request, session, environment), "plan": None}
+
+
+async def put_back(request: Request, session, environment: Environment) -> Plan:
+    """Put it back: a plan of the code, which changes the cloud back to it."""
+    try:
+        return await make_plan(request, session, environment)
+    except Busy:
+        raise fail(409, "run_going", RUN_GOING) from None
+
+
+async def keep(
+    request: Request, session, environment: Environment, key: str, items: list[dict], rows: list
+) -> None:
+    """Accept into code: writes each item's live value into the definition (saved and applied),
+    marks the drift rows it settles accepted, and ends the drift when nothing is left."""
     record = await begin(request, "infra_environment_change", "environment", label(environment),
                          {"drift": key, "fields": [i["field"] for i in items]})  # fmt: skip
+    now = request.app.state.clock()
     for listed in ("definitions", "applied"):
         values = [dict(d) for d in getattr(environment, listed) or []]
         for definition in values:
@@ -1069,21 +1095,30 @@ async def settle_drift(
                 for item in items:
                     put(definition, item["field"], item["live"])
         setattr(environment, listed, values)
-    row = await history.record(
+    for row in rows:
+        row.outcome, row.decided_by, row.decided_at = "accepted", actor_of(request), now
+    entry = await history.record(
         request.app.state, session, environment_id=environment.id, kind="drift",
-        actor=actor_of(request), started=request.app.state.clock(), result="done", changes=[],
+        actor=actor_of(request), started=now, result="done", changes=[],
         output=[], message=f"Kept the live value of {key}.",
     )  # fmt: skip
-    if (environment.drift or {}).get("status") == "drifted" and not await drift_items(
-        request, session, environment
+    await session.flush()
+    left = await session.scalar(
+        select(func.count()).where(
+            Drift.environment_id == environment.id, Drift.outcome == "pending"
+        )
+    )
+    if (
+        (environment.drift or {}).get("status") == "drifted"
+        and not left
+        and not await drift_items(request, session, environment)
     ):
         from omnikrux.infra.drift import advance  # drift imports this module
 
-        environment.drift, _ = advance(environment.drift, row, iso(request.app.state.clock()))
+        environment.drift, _ = advance(environment.drift, entry, iso(now))
         environment.drift["actor"] = actor_of(request)
     await session.commit()
     await finish(request, record, True)
-    return {"environment": await environment_out(request, session, environment), "plan": None}
 
 
 async def keep_imported(

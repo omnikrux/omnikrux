@@ -368,3 +368,50 @@ class History(Base):
     output: Mapped[list] = mapped_column(JSON, default=list)
 
     __table_args__ = (Index("ix_infra_history_environment", "environment_id", "finished_at"),)
+
+
+class Drift(Base):
+    """One changed field (or a missing or extra resource) a drift check found: a decision to make.
+    `code` and `cloud` are null for a sensitive field. `source` caches the activity-log answer."""
+
+    __tablename__ = "infra_drift"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    environment_id: Mapped[str] = mapped_column(String)
+    key: Mapped[str] = mapped_column(String)
+    resource_type: Mapped[str] = mapped_column(String)
+    provider: Mapped[str] = mapped_column(String)
+    field: Mapped[str | None] = mapped_column(String, nullable=True)
+    missing: Mapped[bool] = mapped_column(Boolean, default=False)
+    extra: Mapped[bool] = mapped_column(Boolean, default=False)
+    sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
+    code: Mapped[object | None] = mapped_column(JSON, nullable=True)
+    cloud: Mapped[object | None] = mapped_column(JSON, nullable=True)
+    found_at: Mapped[datetime] = mapped_column(DateTime)
+    seen_at: Mapped[datetime] = mapped_column(DateTime)
+    suggestion: Mapped[str | None] = mapped_column(String, nullable=True)  # accept or put_back
+    # pending, accepted, put_back, expected or resolved
+    outcome: Mapped[str] = mapped_column(String)
+    rule_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    plan_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    source: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    __table_args__ = (Index("ix_infra_drift_environment", "environment_id", "outcome"),)
+
+
+class ExpectedRule(Base):
+    """A kind of change drift checks expect (autoscaling, tags a cloud adds): never a card."""
+
+    __tablename__ = "infra_expected_rules"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    provider: Mapped[str] = mapped_column(String)
+    resource_type: Mapped[str] = mapped_column(String)
+    field: Mapped[str] = mapped_column(String)
+    source: Mapped[str] = mapped_column(String)  # builtin or user
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+    __table_args__ = (
+        UniqueConstraint("provider", "resource_type", "field", name="uq_infra_expected_rules"),
+    )
