@@ -177,8 +177,10 @@ async def _repo_or_404(session, account_id: str) -> Repo:
 
 
 @router.get("/accounts/{account_id}/repo")
-async def get_repo(account_id: str, session: Session) -> dict:
-    return repo_out(await _repo_or_404(session, account_id))
+async def get_repo(account_id: str, session: Session) -> dict | None:
+    """`null` when no repo is connected: a normal state, so not an error."""
+    repo = await session.get(Repo, account_id)
+    return None if repo is None else repo_out(repo)
 
 
 @router.put("/accounts/{account_id}/repo")

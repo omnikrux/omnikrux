@@ -57,6 +57,18 @@ describe("Cloud", () => {
     expect(await screen.findByText(/login removed/)).toBeTruthy();
   });
 
+  it("scrolls the current view into sight in the view bar, on load and on change", async () => {
+    const seen: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { seen.push(this.textContent ?? ""); };
+    location.hash = "#/infra/build";
+    show();
+    await waitFor(() => expect(seen).toContain("Build"));
+    location.hash = "#/infra/grade";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(seen.at(-1)).toBe("Grade"));
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
   it("says in Build that an account could not be scanned", async () => {
     ov = overview({ accounts: [account({ state: "failed", updated_at: iso(90), error: { code: "auth", message: "Sign in again." } })] });
     location.hash = "#/infra/build";
