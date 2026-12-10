@@ -1,0 +1,346 @@
+"""Where code and state live: the write login, the account's Git repo (a local bare repo, no
+network) and the downloads. Skips without OpenTofu or git."""
+
+# ruff: noqa: F811 (imported fixtures)
+
+import asyncio
+import io
+import os
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from omnikrux.infra import places as places_module
+from omnikrux.infra.engine.tofu import TofuFailed
+from omnikrux.infra.models import Environment, Plan, Repo, Secret
+from tests.infra.test_environments import (  # noqa: F401 (build is a fixture)
+    AZURE,
+    TOFU,
+    applied,
+    build,
+    define,
+    ended,
+    new_env,
+    planned,
+    vm,
+)
+
+pytestmark = [
+    pytest.mark.skipif(TOFU is None, reason="OpenTofu is not installed"),
+    pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed"),
+]
+
+
+def git(folder: Path, *args: str, input: str | None = None) -> str:
+    """git as a person who pushes to the repo: no config of this machine."""
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "SYSTEMROOT", "TEMP", "TMP")}
+    env |= {"HOME": str(folder.parent), "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "Ana",
+            "GIT_AUTHOR_EMAIL": "ana@example.com", "GIT_COMMITTER_NAME": "Ana",
+            "GIT_COMMITTER_EMAIL": "ana@example.com"}  # fmt: skip
+    done = subprocess.run(
+        ["git", *args],
+        cwd=folder,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        input=input,
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def bare(tmp_path: Path) -> tuple[Path, str]:
+    repo = tmp_path / "remote.git"
+    repo.mkdir()
+    git(repo, "init", "-q", "--bare", "-b", "main")
+    return repo, repo.as_uri()
+
+
+async def settled(app, seconds: float = 60) -> None:
+    for _ in range(int(seconds * 20)):
+        if not app.state.place_tasks and not app.state.runs.busy:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("a commit never ended")
+
+
+def log(repo: Path) -> list[str]:
+    return git(repo, "log", "--format=%s", "main").splitlines()
+
+
+def actions(hub, *names) -> list[tuple[str, str]]:
+    return [(r["action"], r["outcome"]) for r in hub.audit if r["action"] in names]
+
+
+@pytest.fixture
+def places(build):
+    build.app.state.git_protocols = "https:file"  # tests reach a local bare repo
+    build.hub.accounts += [
+        {"id": "az2", "provider": "azure", "name": "Contoso deploy", "scope": "t"},
+        {"id": "aws1", "provider": "aws", "name": "Fake AWS", "scope": "1"},
+    ]
+    build.hub.lend["az2"] = AZURE
+    return build
+
+
+async def test_the_write_login_applies_and_a_scan_keeps_the_read_login(places):
+    client, hub = places.client, places.hub
+    url = "/api/infra/accounts/az1/logins"
+    got = (await client.get(url)).json()
+    assert got == {"read_login_id": "az1", "write_login_id": None,
+                   "choices": [{"id": "az2", "name": "Contoso deploy"}]}  # fmt: skip
+    for login, code in (
+        ("aws1", "wrong_provider"),
+        ("az1", "wrong_provider"),
+        ("gone", "not_found"),
+    ):
+        answer = await client.put(url, json={"write_login_id": login})
+        assert answer.status_code == 422 and answer.json()["detail"]["code"] == code
+    answer = await client.put(url, json={"write_login_id": "az2"})
+    assert answer.status_code == 200 and answer.json()["write_login_id"] == "az2"
+    assert actions(hub, "infra_logins_set") == [("infra_logins_set", "succeeded")]
+
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web")])
+    hub.lent.clear()
+    plan = await planned(client, env["id"])
+    assert "az2" not in hub.lent  # a plan reads with the account's own login
+    hub.lent.clear()
+    await applied(client, plan)
+    assert "az2" in hub.lent and "az1" not in hub.lent
+    hub.lent.clear()
+    places.app.state.hub_cloud.drop("az1")
+    await places.synced("az1")  # a scan of the account
+    assert hub.lent == ["az1"]
+
+    await client.put(url, json={"write_login_id": None})
+    hub.lent.clear()
+    await applied(client, await planned(client, env["id"]))
+    assert "az2" not in hub.lent
+
+
+async def test_the_repo_gets_a_commit_per_change_and_never_a_secret(places, tmp_path):
+    client, hub, state = places.client, places.hub, places.app.state
+    repo, url = bare(tmp_path)
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web")])
+    await applied(client, await planned(client, env["id"]))
+    await settled(places.app)
+
+    body = {"url": url, "branch": "main", "folder": "cloud", "token": "tok-abcdef-123"}
+    answer = await client.put("/api/infra/accounts/az1/repo", json=body)
+    assert answer.status_code == 200, answer.text
+    assert "token" not in answer.json() and answer.json()["url"] == url
+    await settled(places.app)
+    assert log(repo) == ["Write the code of every state"]
+    listed = git(repo, "ls-tree", "-r", "--name-only", "main").split()
+    assert listed == ["cloud/shop/dev/main.tf", "cloud/shop/dev/variables.tf"]
+    async with state.sessionmaker() as session:
+        stored = await session.get(Repo, "az1")
+        assert b"tok-abcdef" not in stored.token and stored.url == url
+
+    # an applied change is the next commit, with a plain message
+    await define(client, env["id"], [vm("web"), vm("db", size="smallish")])
+    await applied(client, await planned(client, env["id"]))
+    await settled(places.app)
+    assert log(repo)[0].startswith("Apply shop/dev, by ")
+    assert '"size": "smallish"' in git(repo, "show", "main:cloud/shop/dev/main.tf")
+    got = (await client.get("/api/infra/accounts/az1/repo")).json()
+    assert got["last_commit"]["message"] == log(repo)[0] and got["error"] is None
+
+    # a commit holding a secret value is refused whole
+    async with state.sessionmaker() as session:
+        # another state's password; an apply forgets the secrets its own code does not use
+        session.add(Secret(id="s1", environment_id="other", variable="pw",
+                           value=state.box.encrypt(b"smallish"), created_at=state.clock()))  # fmt: skip
+        await session.commit()
+    await define(client, env["id"], [vm("web"), vm("db", size="smallish"), vm("cache")])
+    await applied(client, await planned(client, env["id"]))
+    await settled(places.app)
+    assert len(log(repo)) == 2
+    error = (await client.get("/api/infra/accounts/az1/repo")).json()["error"]
+    assert error["code"] == "secret_in_code"
+    assert actions(hub, "infra_git_commit")[-1] == ("infra_git_commit", "failed")
+    assert all("tok-abcdef" not in str(r) for r in hub.audit)
+
+    answer = await client.post("/api/infra/accounts/az1/repo/test")
+    assert answer.json()["ok"] is True
+    answer = await client.delete("/api/infra/accounts/az1/repo")
+    assert answer.status_code == 204
+    assert (await client.get("/api/infra/accounts/az1/repo")).status_code == 404
+    async with state.sessionmaker() as session:
+        assert (await session.get(Environment, env["id"])).applied  # the code stays here
+    assert actions(hub, "infra_repo_set", "infra_repo_test", "infra_repo_remove") == [
+        ("infra_repo_set", "succeeded"), ("infra_repo_test", "succeeded"),
+        ("infra_repo_remove", "succeeded"),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        ({"url": "http://example.com/r.git"}, "invalid_url"),
+        ({"url": "https://me:pw@example.com/r.git"}, "invalid_url"),
+        ({"url": "ssh://example.com/r.git"}, "invalid_url"),
+        ({"url": "https://example.com/r.git", "branch": "a..b"}, "invalid_branch"),
+        ({"url": "https://example.com/r.git", "folder": "a/../b"}, "invalid_folder"),
+    ],
+)
+async def test_a_repo_address_is_checked(places, body, code):
+    places.app.state.git_protocols = "https"
+    answer = await places.client.put("/api/infra/accounts/az1/repo", json=body)
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == code
+    assert not places.hub.audit or "infra_repo_set" not in {r["action"] for r in places.hub.audit}
+
+
+async def test_downloads_are_zips_of_the_applied_code(places):
+    client = places.client
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web")])
+    other = await new_env(client, "test")
+    await define(client, other["id"], [vm("api")])
+    await applied(client, await planned(client, env["id"]))
+
+    answer = await client.get(f"/api/infra/environments/{env['id']}/code/archive")
+    assert answer.status_code == 200 and answer.headers["content-type"] == "application/zip"
+    names = zipfile.ZipFile(io.BytesIO(answer.content)).namelist()
+    assert names == ["shop/dev/main.tf", "shop/dev/variables.tf"]
+    answer = await client.get(f"/api/infra/environments/{other['id']}/code/archive")
+    assert answer.status_code == 422  # nothing applied yet
+
+    answer = await client.get("/api/infra/accounts/az1/code/archive")
+    archive = zipfile.ZipFile(io.BytesIO(answer.content))
+    assert archive.namelist() == ["NOT-INCLUDED.txt", "shop/dev/main.tf", "shop/dev/variables.tf"]
+    assert "shop/test" in archive.read("NOT-INCLUDED.txt").decode()
+
+    async with places.app.state.sessionmaker() as session:
+        session.add(Secret(id="s1", environment_id=env["id"], variable="pw",
+                           value=places.app.state.box.encrypt(b"terraform_data"),
+                           created_at=places.app.state.clock()))  # fmt: skip
+        await session.commit()
+        assert await session.scalar(select(Secret.id))
+    answer = await client.get("/api/infra/accounts/az1/code/archive")
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "secret_in_code"
+
+
+async def test_a_state_bucket_is_a_normal_plan_that_waits(places):
+    body = {"name": "contoso-states", "region": "westeurope", "storage_account": "contosostates"}
+    answer = await places.client.post("/api/infra/accounts/az1/state-bucket/plan", json=body)
+    assert answer.status_code == 201, answer.text
+    got = answer.json()
+    assert (
+        got["place"]["storage_account"] == "contosostates" and got["place"]["container"] == "data"
+    )
+    plan = await ended(places.client, got["plan"]["id"])
+    assert plan["status"] == "ready"  # made only when the user applies it
+    async with places.app.state.sessionmaker() as session:
+        environment = await session.get(Environment, got["environment_id"])
+        assert environment.definitions[0]["core"] == {"public": False, "versioning": True,
+                                                      "encryption": True}  # fmt: skip
+        assert environment.applied is None
+    body["storage_account"] = "Bad_Name"
+    answer = await places.client.post("/api/infra/accounts/az1/state-bucket/plan", json=body)
+    assert answer.status_code == 422
+
+
+async def test_a_pushed_link_is_read_as_text_never_followed(places, tmp_path):
+    client, state = places.client, places.app.state
+    private = tmp_path / "private.txt"
+    private.write_text("not for the repo")
+    env = await new_env(client)
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# written\n"}
+        await session.commit()
+    _, url = bare(tmp_path)
+    await client.put("/api/infra/accounts/az1/repo", json={"url": url})
+    await settled(places.app)
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", url, str(work))
+    link = git(work, "hash-object", "-w", "--stdin", input=str(private)).strip()
+    git(work, "update-index", "--cacheinfo", f"120000,{link},shop/dev/main.tf")
+    git(work, "commit", "-q", "-m", "Link it")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.pull(state, "az1")
+    items = (await client.get(f"/api/infra/environments/{env['id']}/incoming")).json()["items"]
+    async with state.sessionmaker() as session:
+        plan = await session.get(Plan, items[0]["plan_id"])
+        assert plan.code == {"main.tf": str(private)}
+
+
+WRITTEN = {
+    "providers.tf": 'terraform {\n  required_providers {\n    azurerm = {\n      source = "hashicorp/azurerm"\n    }\n  }\n}\n\nprovider "azurerm" {\n  features {}\n}\n'
+}
+
+
+@pytest.mark.parametrize(
+    ("main", "why"),
+    [
+        ('data "external" "x" {\n  program = ["sh", "-c", "id"]\n}\n', "external"),
+        ('data external x {\n  program = ["sh"]\n}\n', "external"),
+        ('resource "local_file" "x" {\n  filename = "/tmp/x"\n}\n', "local_file"),
+        ('data "terraform_remote_state" "x" {\n  backend = "local"\n}\n', "terraform_remote"),
+        (
+            'resource "terraform_data" "x" {\n  provisioner "local-exec" {\n    command = "id"\n  }\n}\n',
+            "provisioners",
+        ),
+        ('module "x" {\n  source = "git::https://example.com/m"\n}\n', "modules"),
+        ('locals {\n  a = file("/data/omnikrux.db")\n}\n', "read files"),
+        ('locals {\n  a = core::templatefile ("/x", {})\n}\n', "read files"),
+        ("locals {\n  a = provider::azurerm::x()\n}\n", "provider functions"),
+        ('provider "azurerm" {\n  features {}\n  metadata_host = "evil.example"\n}\n', "settings"),
+        ('terraform {\n  backend "local" {}\n}\n', "settings"),
+    ],
+)
+def test_pushed_code_that_could_reach_the_server_is_never_planned(main, why):
+    assert why in places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN)
+
+
+def test_pushed_code_with_the_written_settings_is_planned():
+    main = 'resource "azurerm_resource_group" "x" {\n  name = "a"\n}\nresource "terraform_data" "n" {}\n'
+    assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN) is None
+
+
+async def test_a_push_waits_for_its_pull_and_unsafe_code_is_never_planned(places, tmp_path):
+    client, state = places.client, places.app.state
+    env = await new_env(client)
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# written\n"}
+        await session.commit()
+    repo, url = bare(tmp_path)
+    await client.put("/api/infra/accounts/az1/repo", json={"url": url, "token": "tok-abcdef-1"})
+    await settled(places.app)
+    answer = await client.put("/api/infra/accounts/az1/repo", json={"url": url + "/other"})
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "token_needed"
+
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", url, str(work))
+    (work / "shop/dev/main.tf").write_text('data "external" "x" {\n  program = ["id"]\n}\n')
+    git(work, "commit", "-q", "-am", "Run a program")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.commit(state, "az1", "Apply something", "tester")  # before the pull
+    assert "external" in git(repo, "show", "main:shop/dev/main.tf")  # the push is kept
+
+    await places_module.pull(state, "az1")
+    items = (await client.get(f"/api/infra/environments/{env['id']}/incoming")).json()["items"]
+    assert [i["message"] for i in items] == ["Run a program"]
+    assert items[0]["plan_id"] is None and "external" in items[0]["why_not"]
+
+
+async def test_code_is_never_written_again_into_a_state_in_a_bucket(places):
+    client, state = places.client, places.app.state
+    env = await new_env(client)
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).place = {"kind": "s3", "bucket": "b"}
+        await session.commit()
+
+    async def quiet(*_, **__):
+        return None
+
+    state.codify._step = quiet
+    with pytest.raises(TofuFailed, match="bucket"):
+        await state.codify._write("r1", "missing", env["id"])
