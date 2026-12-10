@@ -156,12 +156,13 @@ function Expected({ environment, count }: { environment: string | null; count: n
   );
 }
 
-interface Done { id: string; text: string; build?: string; at?: string | null }
+interface Done { id: string; name: string; text: string; build?: string; at?: string | null }
 function said(r: Decided): Done {
   const d = r.decision;
-  if (r.rule) return { id: d.id, text: `Hidden: ${plural(r.hidden, "change")} like this ${r.hidden === 1 ? "is" : "are"} now expected` };
-  if (r.plan) return { id: d.id, text: "Put-back plan ready,", build: `#/infra/build/${encodeURIComponent(d.environment_id)}?plan=${encodeURIComponent(r.plan.id)}` };
-  return { id: d.id, text: "Accepted into code" };
+  const id = d.id, name = [resourceName(d), d.field].filter(Boolean).join(" ");
+  if (r.rule) return { id, name, text: `Hidden: ${plural(r.hidden, "change")} like this ${r.hidden === 1 ? "is" : "are"} now expected` };
+  if (r.plan) return { id, name, text: "Put-back plan ready,", build: `#/infra/build/${encodeURIComponent(d.environment_id)}?plan=${encodeURIComponent(r.plan.id)}` };
+  return { id, name, text: "Accepted into code" };
 }
 
 const environmentOf = (hash: string) => new URLSearchParams(hash.split("?")[1]).get("environment");
@@ -180,6 +181,9 @@ export default function Drift({ hash }: { hash: string }) {
   const [done, setDone] = useState<Done[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const was = useRef(checking);
+  // The card that was pressed is gone, so the line saying what came of it takes the focus.
+  const outcomes = useRef<HTMLUListElement>(null);
+  useEffect(() => { (outcomes.current?.lastElementChild as HTMLElement | undefined)?.focus(); }, [done.length]);
   useEffect(() => {
     if (was.current && !checking) for (const key of [DECISIONS_KEY, ["infra", "environments"]]) void client.invalidateQueries({ queryKey: key });
     was.current = checking;
@@ -210,8 +214,8 @@ export default function Drift({ hash }: { hash: string }) {
       {q.isPending && <p className={shared.hint} role="status">Loading drift…</p>}
       {q.isError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Drift could not be loaded.</b> {failure(q.error)}</span><button type="button" className={shared.btn} onClick={() => void q.refetch()}>Try again</button></p>}
       {done.length > 0 && (
-        <ul className={`${shared.plain} ${styles.done}`} role="status">
-          {done.map(x => <li key={x.id}>{x.text}{x.build && <> <a href={x.build}>open in Build</a></>}</li>)}
+        <ul ref={outcomes} className={`${shared.plain} ${styles.done}`} role="status">
+          {done.map(x => <li key={x.id} tabIndex={-1}><code>{x.name}</code> {x.text}{x.build && <> <a href={x.build}>open in Build</a></>}</li>)}
         </ul>
       )}
       {data && (

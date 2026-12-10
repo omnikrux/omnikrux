@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, postJson, putJson } from "../api/http";
 import { useNow } from "../hooks/useNow";
@@ -63,15 +63,16 @@ function ExpectedChanges() {
   const q = useRules();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   async function remove(id: string) {
     setBusy(true);
     setNote("");
-    try { await removeRule(id); setNote("Removed"); await client.invalidateQueries({ queryKey: RULES_KEY }); } catch (e) { setNote(failure(e)); }
+    try { await removeRule(id); setNote("Removed"); await client.invalidateQueries({ queryKey: RULES_KEY }); heading.current?.focus(); } catch (e) { setNote(failure(e)); }
     setBusy(false);
   }
   const rules = q.data?.items;
   return <section aria-labelledby="cloud-expected" style={{ maxWidth: "70ch", lineHeight: 1.5, marginTop: 24 }}>
-    <h2 id="cloud-expected" style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600 }}>Expected changes</h2>
+    <h2 ref={heading} tabIndex={-1} id="cloud-expected" style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600 }}>Expected changes</h2>
     <p>Changes of these kinds are normal, so the Drift page hides them and they do not mark an environment as drifted. Removing a rule takes effect at the next check; changes it already hid stay hidden until then.</p>
     {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
     {q.isError && <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><button type="button" className={shared.btn} onClick={() => void q.refetch()}>Try again</button></p>}
@@ -81,7 +82,7 @@ function ExpectedChanges() {
       <tbody>{rules.map(r => <tr key={r.id}>
         <td>{PROVIDERS.find(p => p.id === r.provider)?.label ?? r.provider}</td><td className={shared.wrap}>{r.resource_type}</td><td className={shared.wrap}>{r.field}</td>
         <td>{r.source === "builtin" ? "Built in" : `${r.created_by ?? "Someone"}, ${new Date(r.created_at).toLocaleDateString()}`}</td>
-        <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r.id)}>Remove</button></td>
+        <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} style={{ whiteSpace: "nowrap" }} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r.id)}>Remove</button></td>
       </tr>)}</tbody>
     </table></div>}
     <p role="status">{note}</p>

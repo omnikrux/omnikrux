@@ -137,6 +137,7 @@ describe("drift decisions", () => {
     fireEvent.click(c.getByRole("button", { name: "Always expect this kind of change" }));
     expect(await screen.findByText("Hidden: 3 changes like this are now expected")).toBeTruthy();
     expect(posted()[0].body).toEqual({ choice: "expect" });
+    expect(document.activeElement?.textContent).toContain("core.instance_type Hidden: 3 changes");
   });
 
   it("shows hidden rows read only with the rule", async () => {

@@ -30,6 +30,7 @@
 .event { display: flex; gap: 12px; align-items: baseline; color: var(--okx-text-muted); }
 .event time { font: 12px var(--okx-font-code); color: var(--okx-text-faint); white-space: nowrap; }
 .event b { color: var(--okx-text); font-weight: 550; }
+.event > span { min-width: 0; overflow-wrap: anywhere; }
 .event code { font: 11.5px var(--okx-font-code); }
 .nolog { color: var(--okx-text-faint); font-style: italic; }
 .why { color: var(--okx-warning); }
