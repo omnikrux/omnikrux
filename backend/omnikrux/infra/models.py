@@ -415,3 +415,40 @@ class ExpectedRule(Base):
     __table_args__ = (
         UniqueConstraint("provider", "resource_type", "field", name="uq_infra_expected_rules"),
     )
+
+
+class Finding(Base):
+    """One grade rule that fired on one resource. A dismissed finding counts as passed; one whose
+    rule stops firing turns resolved. Kept while the resource is in the scan."""
+
+    __tablename__ = "infra_findings"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    account_id: Mapped[str] = mapped_column(String)
+    resource_id: Mapped[str] = mapped_column(String)
+    rule: Mapped[str] = mapped_column(String)
+    category: Mapped[str] = mapped_column(String)  # security, reliability, cost or tidiness
+    severity: Mapped[str] = mapped_column(String)  # high, medium or low
+    status: Mapped[str] = mapped_column(String)  # open, dismissed or resolved
+    found_at: Mapped[datetime] = mapped_column(DateTime)
+    seen_at: Mapped[datetime] = mapped_column(DateTime)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    dismissed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("resource_id", "rule", name="uq_infra_findings_rule"),
+        Index("ix_infra_findings_account", "account_id", "status"),
+    )
+
+
+class Grade(Base):
+    """The last grade run of one account: which rules each resource was checked against, which
+    could not run on it, and the reads the scan missed (each with the rules that needed it)."""
+
+    __tablename__ = "infra_grades"
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    graded_at: Mapped[datetime] = mapped_column(DateTime)
+    checks: Mapped[dict] = mapped_column(JSON, default=dict)  # resource id: "rule rule"
+    skipped: Mapped[dict] = mapped_column(JSON, default=dict)  # resource id: {rule: reason}
+    gaps: Mapped[list] = mapped_column(JSON, default=list)  # [{service, reason, rules}]
