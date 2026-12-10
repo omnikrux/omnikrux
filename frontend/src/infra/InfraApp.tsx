@@ -10,6 +10,9 @@ import CodeBar from "./discovery/CodeBar";
 import Discovery, { viewOf } from "./discovery/Discovery";
 import { useDecisions } from "./drift/api";
 import Drift from "./drift/Drift";
+import { GRADE_KEY } from "./grade/api";
+import Grade from "./grade/Grade";
+import { GradeLink } from "./grade/parts";
 import { ScanFailed } from "./discovery/parts";
 import PathCheck, { endsFor, type End } from "./PathCheck";
 import { Attention, Changes, Clouds, Grid, Mark } from "./Landing";
@@ -22,6 +25,7 @@ const LOOK_LABEL: Record<string, string> = {
   certs_expiring: "Certificates ending soon", accounts_failing: "Accounts that did not sync", search_off: "Accounts with their search turned off",
 };
 const resourceHash = (hash: string) => { const m = /^#\/infra\/resource\/([^/?]+)$/.exec(hash); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } };
+const onGrade = (hash: string) => hash === "#/infra/grade";
 const lookOf = (hash: string) => /^#\/infra\/look\/(\w+)$/.exec(hash)?.[1] ?? null;
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
@@ -92,7 +96,7 @@ export default function InfraApp() {
   // A sync that just finished makes the answers of earlier searches old.
   const syncing = overview.data?.accounts.some(a => a.state === "syncing") ?? false;
   const wasSyncing = useRef(false);
-  useEffect(() => { if (wasSyncing.current && !syncing) void client.invalidateQueries({ queryKey: ["infra", "search"] }); wasSyncing.current = syncing; }, [syncing, client]);
+  useEffect(() => { if (wasSyncing.current && !syncing) for (const queryKey of [["infra", "search"], GRADE_KEY]) void client.invalidateQueries({ queryKey }); wasSyncing.current = syncing; }, [syncing, client]);
 
   // A first scan opens its live view once; leaving it is final.
   const firstScan = overview.data?.accounts.find(a => a.state === "syncing" && !a.updated_at && a.provider === "aws")?.id;
@@ -107,11 +111,11 @@ export default function InfraApp() {
     const el = document.activeElement as HTMLElement | null;
     // Only the first open: a link inside the panel is gone with the panel.
     if (!openId) opener.current = el?.matches('button, a, input, [role="button"]') ? el : input.current;
-    setOpenId(id); if (!viewOf(location.hash)) history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`);
+    setOpenId(id); if (!viewOf(location.hash) && !onGrade(location.hash)) history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`);
   };
   const close = () => {
     setOpenId(null);
-    if (!viewOf(location.hash)) history.replaceState(null, "", look ? `#/infra/look/${look}` : "#/infra");
+    if (!viewOf(location.hash) && !onGrade(location.hash)) history.replaceState(null, "", look ? `#/infra/look/${look}` : "#/infra");
     const back = opener.current;
     setTimeout(() => (back?.isConnected ? back : input.current)?.focus(), 0);
   };
@@ -138,13 +142,14 @@ export default function InfraApp() {
   const o = overview.data;
   const building = buildHash(hash);
   const drifting = /^#\/infra\/drift(\?|$)/.test(hash);
+  const grading = onGrade(hash);
   if (o && !o.has_logins && !building && !drifting) return <div className={styles.app}><EmptyState /></div>;
 
   const view = viewOf(hash);
-  const here = drifting ? "drift" : building ? "build" : view ? view.name : "";
+  const here = grading ? "grade" : drifting ? "drift" : building ? "build" : view ? view.name : "";
   const views = (
     <nav className={styles.views} aria-label="Cloud views">
-      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"], ["drift", "Drift"]].map(([id, label]) =>
+      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"], ["drift", "Drift"], ["grade", "Grade"]].map(([id, label]) =>
         <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>
           {label}
           {id === "drift" && pending > 0 && <span className={styles.count}> {pending}<span className={styles.sr}> to decide</span></span>}
@@ -177,6 +182,14 @@ export default function InfraApp() {
       <Drift hash={hash} />
     </section>
   );
+  if (grading) return (
+    <section className={styles.app} aria-label="Cloud">
+      <header className={styles.top}><h1>Cloud</h1>{views}</header>
+      {o?.accounts.filter(a => a.state === "failed" && a.error).map(a => <ScanFailed key={a.id} a={a} now={now} />)}
+      <Grade accounts={o?.accounts ?? []} onOpen={open} />
+      {dialogs}
+    </section>
+  );
   if (building) return (
     <section className={styles.app} aria-label="Cloud">
       <header className={styles.top}><h1>Cloud</h1>{views}</header>
@@ -201,6 +214,7 @@ export default function InfraApp() {
         <h1>Cloud</h1>
         {views}
         {o && <span className={styles.sync} role="status"><i className={styles.dot} data-tone={syncing || !o.accounts.every(a => a.current) ? "warn" : "ok"} />{headline}</span>}
+        {o && <span className={styles.push}><GradeLink /></span>}
       </header>
       <div className={`${styles.island} ${styles.band}`}>
         <label className={styles.srch}>

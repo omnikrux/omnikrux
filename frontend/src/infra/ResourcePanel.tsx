@@ -5,6 +5,7 @@ import { ago, daysLeft, providerOf, RELATION, useDetail, useResource, type Detai
 import { consoleUrl } from "./console";
 import { AccessTab, ChangesTab, HealthTab, TabRow, type TabId } from "./DebugTabs";
 import { Coded } from "./discovery/parts";
+import GradeSection from "./grade/Inspector";
 import styles from "./Infra.module.css";
 import disc from "./discovery/Discovery.module.css";
 
@@ -86,6 +87,7 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
               <div><dt>First seen</dt><dd>{when(r.first_seen)}</dd></div>
               <div><dt>Last seen</dt><dd>{when(r.last_seen)}</dd></div>
             </dl>
+            <GradeSection id={id} />
             {!!r.related?.length && (
               <section className={styles.sect}>
                 <h3>Related</h3>

@@ -1,0 +1,43 @@
+import { useQuery } from "@tanstack/react-query";
+import { getJson, postJson } from "../../api/http";
+import type { Provider } from "../api";
+
+export type Letter = "A" | "B" | "C" | "D" | "F";
+export type Severity = "high" | "medium" | "low";
+export type Status = "open" | "dismissed" | "resolved";
+export const SEVERITIES: Severity[] = ["high", "medium", "low"];
+export const CATEGORIES = ["security", "reliability", "cost", "tidiness"];
+export const STATUSES: Status[] = ["open", "dismissed", "resolved"];
+
+export interface Score { score: number | null; letter: Letter | null }
+export interface Summary extends Score {
+  checked: number; not_checked: number; resources?: number;
+  not_checked_why: { service: string; reason: string }[];
+  counts: Record<Severity, number>;
+  categories: (Score & { category: string; open: number })[];
+  states: (Score & { environment_id: string; name: string; open: number })[];
+  graded_at: string | null;
+}
+export interface Finding {
+  id: string; rule: string; title: string; why: string; fix: string; category: string; severity: Severity; status: Status;
+  resource_id: string; resource_name: string; resource_type: string; provider: Provider; region: string | null;
+  environment_id: string | null; environment_name: string | null;
+  found_at: string; dismissed_by: string | null; dismissed_at: string | null; reason: string | null;
+}
+export interface Findings { items: Finding[]; total: number }
+export interface Filters { environment?: string; resource?: string; category?: string; severity?: string; status?: Status }
+
+const BASE = "/api/infra/grade";
+export const GRADE_KEY = ["infra", "grade"];
+const query = (f: Filters) => {
+  const q = new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][]).toString();
+  return q && `?${q}`;
+};
+
+/** The grade of everything, one state or one resource. */
+export const useGrade = (f: Pick<Filters, "environment" | "resource"> = {}) =>
+  useQuery({ queryKey: [...GRADE_KEY, "summary", f], queryFn: () => getJson<Summary>(`${BASE}${query(f)}`), refetchInterval: 60_000 });
+export const useFindings = (f: Filters) =>
+  useQuery({ queryKey: [...GRADE_KEY, "findings", f], queryFn: () => getJson<Findings>(`${BASE}/findings${query(f)}`), refetchInterval: 60_000 });
+export const dismiss = (id: string, reason: string) => postJson<Finding>(`${BASE}/findings/${encodeURIComponent(id)}/dismiss`, { reason });
+export const reopen = (id: string) => postJson<Finding>(`${BASE}/findings/${encodeURIComponent(id)}/reopen`, {});
