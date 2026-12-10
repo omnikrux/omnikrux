@@ -320,6 +320,10 @@ async def decide(decision_id: str, body: Choice, request: Request, session: Sess
         await session.commit()
     elif body.choice == "accept":
         await accept(request, session, environment, row)
+        from omnikrux.infra import places  # places builds on these routes
+
+        places.commit_soon(request.app.state, environment.id,
+                           f"Accept drift in {label(environment)}", actor_of(request))  # fmt: skip
     else:
         rule, hidden = await expect(request, session, environment, row)
     return {

@@ -41,6 +41,8 @@ class Account(Base):
     notices: Mapped[list] = mapped_column(JSON, default=list)
     problems: Mapped[list] = mapped_column(JSON, default=list)
     regions: Mapped[list] = mapped_column(JSON, default=list)  # [{region, enabled}]
+    # a second hub login of the same provider that applies changes; scans never use it
+    write_login_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class Resource(Base):
@@ -182,8 +184,46 @@ class Environment(Base):
     # message, failures, noticed}; None until checked, and again after an apply
     drift: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
+    # where the state lives: None inside OmniKrux, else {kind: s3|azurerm, bucket, key, ...};
+    # in a bucket `state` stays OmniKrux's encrypted read copy, refreshed after each run
+    place: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    state_key: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # encrypted
+    # pushed commits waiting for apply: [{sha, author, message, at, plan_id}]
+    incoming: Mapped[list] = mapped_column(JSON, default=list)
 
     __table_args__ = (UniqueConstraint("service", "name", name="uq_infra_environments_name"),)
+
+
+class Repo(Base):
+    """An account's Git repo: OmniKrux commits each state's code there and pulls pushed changes."""
+
+    __tablename__ = "infra_repos"
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    url: Mapped[str] = mapped_column(String)
+    branch: Mapped[str] = mapped_column(String)
+    folder: Mapped[str] = mapped_column(String)
+    token: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # encrypted
+    connected_at: Mapped[datetime] = mapped_column(DateTime)
+    last_pull_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    seen: Mapped[str | None] = mapped_column(String, nullable=True)  # last pulled commit
+    last_commit: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {sha, message, at}
+    error: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {code, message}
+
+
+class PlaceMove(Base):
+    """Moving one environment's state between OmniKrux and a bucket: its checks, then the move."""
+
+    __tablename__ = "infra_place_moves"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    environment_id: Mapped[str] = mapped_column(String)
+    source: Mapped[dict] = mapped_column(JSON)
+    target: Mapped[dict] = mapped_column(JSON)
+    checks: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String)  # planned, moving, done, failed
+    error: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    actor: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Plan(Base):

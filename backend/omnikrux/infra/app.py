@@ -23,7 +23,7 @@ from omnikrux.cloud import aws
 from omnikrux.cloud.http import CloudHttp
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import INFRA_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.infra import debug, drift, snapshots
+from omnikrux.infra import debug, drift, places, snapshots
 from omnikrux.infra.codify import Codify
 from omnikrux.infra.engine.runs import Runs
 from omnikrux.infra.hub import HubCloud
@@ -84,11 +84,13 @@ def create_app(
         state.codify = Codify(state)
         await state.codify.recover()
         state.snapshots_lock = asyncio.Lock()
+        state.git_locks, state.place_tasks, state.git_protocols = {}, set(), "https"
         state.sync_loop = sync_loop
         state.drift_asked, state.drift_round, state.drift_wake = False, False, asyncio.Event()
         loop = asyncio.create_task(state.syncer.loop()) if sync_loop else None
         cleaner = asyncio.create_task(snapshots.loop(state)) if sync_loop else None
         checker = asyncio.create_task(drift.loop(state)) if sync_loop else None
+        puller = asyncio.create_task(places.loop(state)) if sync_loop else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
@@ -99,6 +101,8 @@ def create_app(
                 loop,
                 cleaner,
                 checker,
+                puller,
+                *state.place_tasks,
                 state.splitter.task,
                 *state.syncer.running.values(),
             ]:
