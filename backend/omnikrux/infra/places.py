@@ -1050,6 +1050,8 @@ async def account_archive(account_id: str, request: Request, session: Session):
     ]  # fmt: skip
     files = await _archived(request, session, environments)
     if not any(name.endswith(".tf") for name in files):
-        nothing = "There is nothing to download: nothing is applied yet."
-        raise fail(422, "invalid", files.get("NOT-INCLUDED.txt", nothing))
+        why = None
+        if any(e.applied or e.code for e in environments):
+            why = files.get("NOT-INCLUDED.txt")
+        raise fail(422, "invalid", why or "There is nothing to download: nothing is applied yet.")
     return _download(_zip(files), account.name)

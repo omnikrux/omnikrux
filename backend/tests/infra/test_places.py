@@ -230,7 +230,7 @@ async def test_downloads_are_zips_of_the_applied_code(places):
     await define(client, other["id"], [vm("api")])
     answer = await client.get("/api/infra/accounts/az1/code/archive")
     assert answer.status_code == 422  # nothing is applied: no empty zip
-    assert "Nothing is applied yet" in answer.json()["detail"]["message"]
+    assert "nothing to download" in answer.json()["detail"]["message"]
     await applied(client, await planned(client, env["id"]))
 
     answer = await client.get(f"/api/infra/environments/{env['id']}/code/archive")
