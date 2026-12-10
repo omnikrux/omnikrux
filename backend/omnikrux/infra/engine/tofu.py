@@ -23,6 +23,8 @@ MAX_LINE = 2000
 STATE = "terraform.tfstate"
 LOCK = ".terraform.lock.hcl"
 PLANFILE = "omnikrux.tfplan"
+BACKEND = "backend.tf"  # where a state in a bucket lives; OmniKrux writes it, never the user
+PUSHED = "omnikrux-push.tfstate"
 # What a run inherits from the app: never its secret key or its join key.
 KEEP_ENV = ("PATH", "SYSTEMROOT", "TZ", "TMPDIR", "TMP", "TEMP", "SSL_CERT_FILE", "SSL_CERT_DIR")
 
@@ -106,6 +108,15 @@ class Run:
     async def schema(self) -> dict:
         """The providers' schemas, as `tofu providers schema -json` gives them."""
         return json.loads(await self._capture(["providers", "schema", "-json"]))
+
+    async def pull(self) -> bytes:
+        """The state as the backend holds it, decrypted."""
+        return await self._capture(["state", "pull"])
+
+    async def push(self, state: bytes) -> None:
+        """Writes `state` to an empty backend; OpenTofu refuses to overwrite another lineage."""
+        self.write(PUSHED, state)
+        await self._run(["state", "push", PUSHED], PLAN_SECONDS, plain=True)
 
     async def apply(self, planfile: bytes) -> None:
         self.write(PLANFILE, planfile)
@@ -230,6 +241,44 @@ def _plain(text: str) -> str:
     words = " ".join(text.replace("Error:", " ").split())
     words = _SDK_IDS.sub("", words)  # the full text, ids and all, stays in the output
     return words[:600] + ("..." if len(words) > 600 else "")
+
+
+def backend(place: dict, s3_endpoint: str | None = None) -> str:
+    """The backend block of a state in a bucket. Its values were checked when the place was
+    chosen (no `$`, no quotes); json.dumps writes them as HCL strings."""
+    q = json.dumps
+    if place["kind"] == "s3":
+        lines = [
+            f"bucket = {q(place['bucket'])}", f"key = {q(place['key'])}",
+            f"region = {q(place['region'])}", "use_lockfile = true", "encrypt = true",
+        ]  # fmt: skip
+        if s3_endpoint:  # a local fake AWS (OMNIKRUX_CLOUD_ENDPOINTS)
+            lines += [
+                f"endpoints = {{ s3 = {q(s3_endpoint)} }}", "use_path_style = true",
+                "skip_credentials_validation = true", "skip_requesting_account_id = true",
+                "skip_metadata_api_check = true", "skip_region_validation = true",
+            ]  # fmt: skip
+    else:
+        lines = [
+            f"resource_group_name = {q(place['resource_group'])}",
+            f"storage_account_name = {q(place['storage_account'])}",
+            f"container_name = {q(place['container'])}", f"key = {q(place['key'])}",
+        ]  # fmt: skip
+    body = "".join(f"    {line}\n" for line in lines)
+    return f'terraform {{\n  backend "{place["kind"]}" {{\n{body}  }}\n}}\n'
+
+
+def encryption(passphrase: str, *, migrate: bool = False) -> str:
+    """OpenTofu state encryption, given as TF_ENCRYPTION so the key never lands in a file.
+    `migrate` also reads a plain state, only while a move pushes one in."""
+    plain = 'method "unencrypted" "migrate" {}\n' if migrate else ""
+    fallback = "  fallback {\n    method = method.unencrypted.migrate\n  }\n" if migrate else ""
+    return (
+        f'key_provider "pbkdf2" "omnikrux" {{\n  passphrase = {json.dumps(passphrase)}\n}}\n'
+        'method "aes_gcm" "omnikrux" {\n  keys = key_provider.pbkdf2.omnikrux\n}\n'
+        f"{plain}state {{\n  method = method.aes_gcm.omnikrux\n"
+        f"  enforced = {'false' if migrate else 'true'}\n{fallback}}}\n"
+    )
 
 
 def run_env(folder: Path, cache: Path) -> dict[str, str]:

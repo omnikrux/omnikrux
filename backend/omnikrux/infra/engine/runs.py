@@ -19,8 +19,17 @@ from omnikrux.infra import history, snapshots
 from omnikrux.infra.codegen import aws
 from omnikrux.infra.engine.changes import changes, destructive, kept_values
 from omnikrux.infra.engine.creds import cloud_env
-from omnikrux.infra.engine.tofu import Run, TofuFailed
-from omnikrux.infra.models import Detail, Environment, Plan, Properties, Resource, Secret, utc
+from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend, encryption
+from omnikrux.infra.models import (
+    Account,
+    Detail,
+    Environment,
+    Plan,
+    Properties,
+    Resource,
+    Secret,
+    utc,
+)
 
 WAIT = timedelta(minutes=10)
 GOING = ("planning", "waiting", "applying")
@@ -181,18 +190,26 @@ class Runs:
             tofu=self.tofu,
             cache=self.cache,
             files=dict(plan.code),
-            state=box.decrypt(environment.state) if environment.state else None,
+            # in a bucket the backend holds the state; `environment.state` is only a read copy
+            state=box.decrypt(environment.state)
+            if environment.state and not environment.place
+            else None,
             lock_file=environment.lock_file,
             on_line=self.lines.setdefault(plan.id, []).append,
         )
 
-    async def _env(self, run: Run, plan: Plan, environment: Environment) -> None:
+    async def _env(
+        self, run: Run, plan: Plan, environment: Environment, *, write: bool = False
+    ) -> None:
         accounts = accounts_of(plan.definitions, environment.applied)
         if environment.code and not accounts:
             # shortcut: code written from the cloud is AWS only (L11), read the provider from
             # the code once Write the code reaches another cloud
             accounts = dict.fromkeys(environment.account_ids, "aws")
-        run.env |= await cloud_env(self.state.hub_cloud, accounts, run.folder)
+        logins = await self.writers(accounts) if write else accounts
+        run.env |= await cloud_env(self.state.hub_cloud, logins, run.folder)
+        if environment.place:
+            self.place_env(run, environment.place, environment.state_key)
         for name, account_id in scope_variables(plan.code).items():
             value = run.env.get(SCOPE_ENV.get(accounts.get(account_id, ""), ""))
             if value:
@@ -207,6 +224,22 @@ class Runs:
                 raise TofuFailed(str(exc), code="invalid") from None
         run.env |= self.extra_env
 
+    async def writers(self, accounts: dict[str, str]) -> dict[str, str]:
+        """Changes go through each account's write login when it has one; scans never do."""
+        async with self.state.sessionmaker() as session:
+            rows = await session.execute(
+                select(Account.id, Account.write_login_id).where(Account.id.in_(list(accounts)))
+            )
+            chosen = {account_id: login for account_id, login in rows.all() if login}
+        return {chosen.get(account_id, account_id): p for account_id, p in accounts.items()}
+
+    def place_env(self, run: Run, place: dict, key: bytes | None, *, migrate: bool = False) -> None:
+        """The backend block and the state encryption of a state in a bucket."""
+        s3 = aws.local(self.state.endpoints, place.get("region") or "us-east-1")
+        run.write(BACKEND, backend(place, s3.get("endpoints", [{}])[0].get("s3")).encode())
+        passphrase = self.state.box.decrypt(key).decode() if key else ""
+        run.env["TF_ENCRYPTION"] = encryption(passphrase, migrate=migrate)
+
     async def _plan(self, plan_id: str, actor: str) -> None:
         async with self.state.sessionmaker() as session:
             plan = await session.get(Plan, plan_id)
@@ -219,7 +252,8 @@ class Runs:
                     run.env |= {f"TF_VAR_{name}": value for name, value in values.items()}
                     async with self.init_lock:
                         await run.init()
-                    shown, planfile = await run.plan()
+                    # the read login may not write the bucket's lock file; a plan saves nothing
+                    shown, planfile = await run.plan(*_no_lock(environment))
                 types = {
                     d["key"]: d["type"] for d in [*(environment.applied or []), *plan.definitions]
                 }
@@ -321,7 +355,7 @@ class Runs:
             try:
                 with self._run(plan, environment) as run:
                     run.on_state = keep
-                    await self._env(run, plan, environment)
+                    await self._env(run, plan, environment, write=True)
                     async with self.init_lock:
                         await run.init()
                     for final in plan.finals or []:
@@ -330,7 +364,14 @@ class Runs:
                             await snapshots.take_azure(
                                 self.state, session, final, environment.id, owner
                             )
-                    await run.apply(self.state.box.decrypt(plan.planfile))
+                    try:
+                        await run.apply(self.state.box.decrypt(plan.planfile))
+                    finally:
+                        if environment.place:  # refresh OmniKrux's read copy, done or not
+                            try:
+                                await keep(await run.pull())
+                            except TofuFailed:
+                                log.warning("Reading back the state of %s failed", environment.id)
                 plan.status = "applied"
                 environment.applied = plan.definitions
                 environment.last_apply_at = self.state.clock()
@@ -368,6 +409,10 @@ class Runs:
             )  # fmt: skip
             await session.commit()
             await self._finish_audit(record, outcome, message)
+            if plan.status == "applied":
+                from omnikrux.infra import places  # it imports the environments
+
+                await places.applied(self.state, session, environment, plan)
 
     async def check(
         self, session, environment: Environment, code: dict, lines: list[str]
@@ -383,7 +428,7 @@ class Runs:
                 run.env |= {f"TF_VAR_{name}": value for name, value in values.items()}
                 async with self.init_lock:
                     await run.init()
-                shown, _ = await run.plan()
+                shown, _ = await run.plan(*_no_lock(environment))
         finally:
             self.lines.pop(probe.id, None)
         types = {d["key"]: d["type"] for d in environment.applied or []}
@@ -443,6 +488,10 @@ async def _forget_destroyed(session, held: bytes | None, environment, owners, bo
             column = table.id if table is Resource else table.resource_id
             await session.execute(delete(table).where(column.in_(gone_rows)))
         await _regroup(session, environment.last_apply_at)
+
+
+def _no_lock(environment: Environment) -> list[str]:
+    return ["-lock=false"] if environment.place else []
 
 
 def _error(exc: TofuFailed) -> dict:
