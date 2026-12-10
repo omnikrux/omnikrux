@@ -231,6 +231,8 @@ COPY --from=frontend /ui/infra /app/static
 # Providers are fetched on first use into /data/providers (the volume: /tmp is mounted noexec)
 # and reused from there.
 COPY --from=cloud-tools /out/tofu /usr/local/bin/tofu
+# For code kept in the person's own Git repository.
+RUN apk add --no-cache git
 LABEL org.opencontainers.image.title="omnikrux-infra" \
       org.opencontainers.image.description="OmniKrux Cloud app"
 # Bytecode at build time: the root filesystem is read-only at run time.
