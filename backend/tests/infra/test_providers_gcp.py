@@ -6,7 +6,9 @@ from omnikrux.infra.providers.base import Stored
 from tests.infra.test_providers_fakes import FakeHttp, make_ctx
 
 CRM = "https://cloudresourcemanager.googleapis.com/v1/projects?filter=lifecycleState:ACTIVE"
-ASSET = "https://cloudasset.googleapis.com/v1/projects/{}:searchAllResources?pageSize=500"
+ASSET = (
+    "https://cloudasset.googleapis.com/v1/projects/{}:searchAllResources?pageSize=500&readMask=*"
+)
 IAM = "https://cloudasset.googleapis.com/v1/projects/{}:searchAllIamPolicies?pageSize=500&query=policy%3A%28allUsers%20OR%20allAuthenticatedUsers%29"
 CREDS = {"kind": "bearer", "token": "tok", "project": "p1"}
 COMPUTE = "https://compute.googleapis.com/compute/v1/projects/p2"

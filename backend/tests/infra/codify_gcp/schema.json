@@ -1,0 +1,440 @@
+{
+ "format_version": "1.0",
+ "provider_schemas": {
+  "registry.opentofu.org/hashicorp/google": {
+   "resource_schemas": {
+    "google_compute_network": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "project": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "description": {
+        "optional": true,
+        "type": "string"
+       },
+       "auto_create_subnetworks": {
+        "optional": true,
+        "type": "string"
+       },
+       "mtu": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "routing_mode": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "google_compute_subnetwork": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "project": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "description": {
+        "optional": true,
+        "type": "string"
+       },
+       "ip_cidr_range": {
+        "required": true,
+        "type": "string"
+       },
+       "network": {
+        "required": true,
+        "type": "string"
+       },
+       "region": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "stack_type": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "google_compute_firewall": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "project": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "description": {
+        "optional": true,
+        "type": "string"
+       },
+       "network": {
+        "required": true,
+        "type": "string"
+       },
+       "priority": {
+        "optional": true,
+        "type": "string"
+       },
+       "source_ranges": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "target_tags": {
+        "optional": true,
+        "type": "string"
+       },
+       "direction": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "allow": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "protocol": {
+           "required": true,
+           "type": "string"
+          },
+          "ports": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "google_compute_instance": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "project": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "description": {
+        "optional": true,
+        "type": "string"
+       },
+       "machine_type": {
+        "required": true,
+        "type": "string"
+       },
+       "zone": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "metadata": {
+        "optional": true,
+        "type": "string"
+       },
+       "labels": {
+        "optional": true,
+        "type": "string"
+       },
+       "tags": {
+        "optional": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "boot_disk": {
+        "nesting_mode": "list",
+        "min_items": 1,
+        "block": {
+         "attributes": {
+          "source": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "auto_delete": {
+           "optional": true,
+           "type": "string"
+          },
+          "device_name": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "mode": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "network_interface": {
+        "nesting_mode": "list",
+        "min_items": 1,
+        "block": {
+         "attributes": {
+          "network": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "subnetwork": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "network_ip": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "subnetwork_project": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "stack_type": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "google_compute_disk": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "project": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "description": {
+        "optional": true,
+        "type": "string"
+       },
+       "zone": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "size": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "type": {
+        "optional": true,
+        "type": "string"
+       },
+       "labels": {
+        "optional": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "google_sql_database_instance": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "name": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "project": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "database_version": {
+        "required": true,
+        "type": "string"
+       },
+       "region": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "root_password": {
+        "optional": true,
+        "type": "string"
+       },
+       "deletion_protection": {
+        "optional": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "settings": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "tier": {
+           "required": true,
+           "type": "string"
+          },
+          "edition": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "disk_size": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "google_storage_bucket": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "project": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "location": {
+        "required": true,
+        "type": "string"
+       },
+       "storage_class": {
+        "optional": true,
+        "type": "string"
+       },
+       "labels": {
+        "optional": true,
+        "type": "string"
+       },
+       "uniform_bucket_level_access": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "google_container_cluster": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "project": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "location": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "network": {
+        "optional": true,
+        "type": "string"
+       },
+       "subnetwork": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "resource_labels": {
+        "optional": true,
+        "type": "string"
+       },
+       "deletion_protection": {
+        "optional": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "google_dns_managed_zone": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "project": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "description": {
+        "optional": true,
+        "type": "string"
+       },
+       "dns_name": {
+        "required": true,
+        "type": "string"
+       },
+       "visibility": {
+        "optional": true,
+        "type": "string"
+       },
+       "labels": {
+        "optional": true,
+        "type": "string"
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

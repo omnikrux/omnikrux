@@ -448,6 +448,8 @@ def _gaps(provider: str, rows: list[Coverage]) -> list[dict]:
             if c.service != "resource-graph":
                 continue
             needs = [r.id for r in RULES.values() if "azure" in r.providers]
+        elif provider != "aws":  # no checks read Google or Oracle yet, so nothing is missed
+            continue
         else:
             needs = [r.id for r in RULES.values()
                      if "aws" in r.providers and r.service in (c.service, "")]  # fmt: skip

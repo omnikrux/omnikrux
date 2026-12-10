@@ -1,5 +1,6 @@
 """How one account splits into states. AWS: tags first, then the links between resources, then
-region. Azure: resource group first, then tags, then links, then region. What many states use
+region. Azure: resource group first, then tags, then links, then region. Google Cloud: project
+first, then labels, then links, then region. What many states use
 goes to a foundation state. Pure: no I/O. An account is one provider, so a run never mixes two.
 
 A home is a tuple: ("service", service, env, region), ("foundation", family, region),
@@ -15,7 +16,7 @@ from omnikrux.infra import catalog
 LEFT_OUT = ("left_out",)
 NO_HOME = ("no_home",)
 CAP = 300  # a state above this is offered a split by type
-SPLITTABLE = {"aws", "azure"}  # the providers step 2 can split (GCP/OCI slot in here later)
+SPLITTABLE = {"aws", "azure", "gcp"}  # the providers step 2 can split (OCI slots in later)
 
 # the parts of one VPC that stay together
 _PLUMBING = {
@@ -45,6 +46,16 @@ _AZ_PLUMBING = {
     "microsoft.network/networkinterfaces", "microsoft.network/publicipaddresses",
     "microsoft.compute/disks",
 }  # fmt: skip
+# Google Cloud foundations: shared VPC networks and their parts, DNS zones, service accounts
+_GCP_SHARED = {
+    "compute.googleapis.com/Network": "network",
+    "compute.googleapis.com/Subnetwork": "network",
+    "compute.googleapis.com/Firewall": "network",
+    "compute.googleapis.com/Router": "network",
+    "dns.googleapis.com/ManagedZone": "dns",
+    "iam.googleapis.com/ServiceAccount": "identity",
+}
+_GCP_REGION = re.compile(r"[a-z]+-[a-z]+\d+")  # us-central1; not global, us, eu or nam4
 _CLOUD_ID = re.compile(r"[a-z]+(?:-[a-z]+)?-[0-9a-f]{8,17}")  # vpc-0ab..., tgw-attach-0ab...
 
 
@@ -57,7 +68,7 @@ class Item:
     region: str | None
     service: str | None  # from tags, as the scan read them
     environment: str | None
-    resource_group: str | None = None  # Azure only; the first split signal for Azure
+    resource_group: str | None = None  # Azure's resource group, Google's project: the first signal
 
 
 @dataclass
@@ -80,18 +91,37 @@ def _naming(home: tuple, form: str, refs, names: dict[str, str], sure: bool = Tr
 
 def family(type_: str) -> str | None:
     """The foundation a resource of this type goes to when many states use it. AWS and Azure type
-    strings never collide (`service:type` vs `microsoft.*/type`), so one lookup covers both."""
-    return _GLOBAL.get(type_.split(":")[0]) or _SHARED.get(type_) or _AZ_SHARED.get(type_)
+    strings never collide (`service:type`, `microsoft.*/type`, `*.googleapis.com/Type`), so one
+    lookup covers them all."""
+    return (
+        _GLOBAL.get(type_.split(":")[0])
+        or _SHARED.get(type_)
+        or _AZ_SHARED.get(type_)
+        or _GCP_SHARED.get(type_)
+    )
+
+
+def _google(type_: str) -> bool:
+    return ".googleapis.com/" in type_
+
+
+def _gcp_path(text: str) -> str | None:
+    """`projects/...` of a Google self link or asset name: both name the same resource."""
+    at = text.find("projects/")
+    return text[at:] if at >= 0 and ("googleapis.com/" in text or at == 0) else None
 
 
 def links(items: list[Item], docs: dict[str, Any]) -> dict[str, set[str]]:
-    """Resource id to the ids it names in its own properties: ARNs and ids like subnet-0ab."""
+    """Resource id to the ids it names in its own properties: ARNs, ids like subnet-0ab and
+    Google self links."""
     index: dict[str, str] = {}
     for item in items:
         index[item.native_id] = item.id
         short = item.native_id.rsplit("/", 1)[-1]
         if _CLOUD_ID.fullmatch(short):
             index[short] = item.id
+        if _google(item.type) and (path := _gcp_path(item.native_id)):
+            index[path] = item.id
 
     def walk(value: Any, found: set[str]) -> None:
         if isinstance(value, dict):
@@ -104,6 +134,8 @@ def links(items: list[Item], docs: dict[str, Any]) -> dict[str, set[str]]:
             for part in value.split(","):  # VPCZoneIdentifier lists subnets in one string
                 if part in index:
                     found.add(index[part])
+                elif (path := _gcp_path(part)) in index:
+                    found.add(index[path])
 
     out: dict[str, set[str]] = {}
     for item in items:
@@ -153,7 +185,7 @@ def propose(
     def shared(item: Item, among: list[tuple]) -> Placed:
         more = f" and {len(among) - 3} more" if len(among) > 3 else ""
         fam = family(item.type)
-        region = item.region if fam == "network" else None
+        region = item.region if fam == "network" and not _google(item.type) else None
         who = " and ".join(["{}"] * len(among[:3]))
         return _naming(("foundation", fam, region), f"Shared by {who}{more}", among[:3], names)
 
@@ -162,7 +194,15 @@ def propose(
     for item in items:
         if item.id in out:
             continue
-        if item.resource_group and item.type not in _AZ_PLUMBING:
+        if item.resource_group and _google(item.type):
+            # Google: the project is the grouping, service/env labels refine it when present.
+            # A global or multi-region one joins its state's region in step 8.
+            region = item.region if _GCP_REGION.fullmatch(item.region or "") else None
+            home = ("service", item.service or item.resource_group, item.environment, region)
+            why = f"Project {item.resource_group}"
+            why += f", label service={item.service}" if item.service else ""
+            out[item.id] = Placed(home, why)
+        elif item.resource_group and item.type not in _AZ_PLUMBING:
             # Azure: the resource group is the grouping, service/env tags refine it when present
             home = ("service", item.service or item.resource_group, item.environment, item.region)
             why = f"Resource group {item.resource_group}"
@@ -273,7 +313,8 @@ def propose(
         if item.id in out:
             continue
         if fam := family(item.type):
-            home = ("foundation", fam, item.region if fam == "network" else None)
+            region = item.region if fam == "network" and not _google(item.type) else None
+            home = ("foundation", fam, region)
             out[item.id] = Placed(home, "Not linked to one service", sure=False)
         else:
             out[item.id] = Placed(NO_HOME, "No tag, and nothing links it to a service", sure=False)

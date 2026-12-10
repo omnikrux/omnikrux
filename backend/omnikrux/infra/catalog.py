@@ -128,6 +128,56 @@ TYPES: dict[str, tuple[str, str]] = {
     ),
 }
 
+_GCP = {
+    "compute.googleapis.com/Instance": ("VM instances", "Compute"),
+    "compute.googleapis.com/InstanceTemplate": ("Instance templates", "Compute"),
+    "compute.googleapis.com/InstanceGroup": ("Instance groups", "Compute"),
+    "compute.googleapis.com/InstanceGroupManager": ("Managed instance groups", "Compute"),
+    "compute.googleapis.com/Image": ("Images", "Compute"),
+    "container.googleapis.com/Cluster": ("GKE clusters", "Containers"),
+    "container.googleapis.com/NodePool": ("GKE node pools", "Containers"),
+    "artifactregistry.googleapis.com/Repository": ("Artifact Registry repositories", "Containers"),
+    "run.googleapis.com/Service": ("Cloud Run services", "Serverless"),
+    "cloudfunctions.googleapis.com/Function": ("Cloud Functions", "Serverless"),
+    "cloudfunctions.googleapis.com/CloudFunction": ("Cloud Functions", "Serverless"),
+    "cloudscheduler.googleapis.com/Job": ("Cloud Scheduler jobs", "Serverless"),
+    "sqladmin.googleapis.com/Instance": ("Cloud SQL instances", "Databases"),
+    "redis.googleapis.com/Instance": ("Memorystore for Redis", "Databases"),
+    "spanner.googleapis.com/Instance": ("Spanner instances", "Databases"),
+    "bigquery.googleapis.com/Dataset": ("BigQuery datasets", "Databases"),
+    "firestore.googleapis.com/Database": ("Firestore databases", "Databases"),
+    "storage.googleapis.com/Bucket": ("Cloud Storage buckets", "Storage"),
+    "compute.googleapis.com/Disk": ("Persistent disks", "Storage"),
+    "compute.googleapis.com/Snapshot": ("Disk snapshots", "Storage"),
+    "file.googleapis.com/Instance": ("Filestore instances", "Storage"),
+    "compute.googleapis.com/Network": ("VPC networks", "Networking"),
+    "compute.googleapis.com/Subnetwork": ("Subnets", "Networking"),
+    "compute.googleapis.com/Firewall": ("Firewall rules", "Networking"),
+    "compute.googleapis.com/Router": ("Cloud Routers", "Networking"),
+    "compute.googleapis.com/Address": ("IP addresses", "Networking"),
+    "compute.googleapis.com/GlobalAddress": ("Global IP addresses", "Networking"),
+    "compute.googleapis.com/ForwardingRule": ("Forwarding rules", "Networking"),
+    "compute.googleapis.com/GlobalForwardingRule": ("Global forwarding rules", "Networking"),
+    "compute.googleapis.com/BackendService": ("Backend services", "Networking"),
+    "compute.googleapis.com/HealthCheck": ("Health checks", "Networking"),
+    "compute.googleapis.com/UrlMap": ("URL maps", "Networking"),
+    "compute.googleapis.com/TargetHttpsProxy": ("HTTPS proxies", "Networking"),
+    "dns.googleapis.com/ManagedZone": ("Cloud DNS zones", "Networking"),
+    "pubsub.googleapis.com/Topic": ("Pub/Sub topics", "Messaging"),
+    "pubsub.googleapis.com/Subscription": ("Pub/Sub subscriptions", "Messaging"),
+    "iam.googleapis.com/ServiceAccount": ("Service accounts", "Security and identity"),
+    "iam.googleapis.com/Role": ("Custom roles", "Security and identity"),
+    "cloudkms.googleapis.com/KeyRing": ("KMS key rings", "Security and identity"),
+    "cloudkms.googleapis.com/CryptoKey": ("KMS keys", "Security and identity"),
+    "secretmanager.googleapis.com/Secret": ("Secret Manager secrets", "Security and identity"),
+    "certificatemanager.googleapis.com/Certificate": ("Certificates", "Security and identity"),
+    "compute.googleapis.com/SslCertificate": ("SSL certificates", "Security and identity"),
+    "logging.googleapis.com/LogSink": ("Log sinks", "Monitoring"),
+    "logging.googleapis.com/LogBucket": ("Log buckets", "Monitoring"),
+    "monitoring.googleapis.com/AlertPolicy": ("Alert policies", "Monitoring"),
+}
+TYPES |= _GCP
+
 GENERIC = [("name", "Name"), ("native_id", "Id or ARN"), ("region", "Region"),
            ("account", "Account"), ("tags", "Tags"), ("created", "Created"), ("state", "State")]  # fmt: skip
 
@@ -224,6 +274,29 @@ _AZURE = {
 }  # fmt: skip
 COLUMNS |= {f"microsoft.{type_}": [*cols, _RG] for type_, cols in _AZURE.items()}
 
+# Google Cloud rows all say which project they are in
+_PROJECT = ("project", "Project")
+_GOOGLE = {
+    "compute.googleapis.com/Instance": COLUMNS["ec2:instance"][:6]
+    + [("security_groups", "Network tags"), ("age", "Age"), ("owner", "Owner")],
+    "compute.googleapis.com/Disk": _AZURE["compute/disks"],
+    "sqladmin.googleapis.com/Instance": _FLEXIBLE,
+    "storage.googleapis.com/Bucket": COLUMNS["s3:bucket"],
+    "compute.googleapis.com/Firewall": [
+        ("name", "Name"), ("inbound", "Inbound"), ("open_to_internet", "Open to the internet"),
+        ("attached_to", "Applies to")],
+    "compute.googleapis.com/ForwardingRule": _BALANCER,
+    "compute.googleapis.com/GlobalForwardingRule": _BALANCER,
+    "container.googleapis.com/Cluster": COLUMNS["eks:cluster"][:4]
+    + [("node_groups", "Node pools"), ("nodes", "Nodes")],
+    "container.googleapis.com/NodePool": [
+        ("name", "Name"), ("state", "Status"), ("cluster", "Cluster"),
+        ("instance_types", "Machine type"), ("sizes", "Min, count, max"), ("nodes", "Nodes")],
+    "certificatemanager.googleapis.com/Certificate": _CERTIFICATE,
+    "compute.googleapis.com/SslCertificate": _CERTIFICATE,
+}  # fmt: skip
+COLUMNS |= {type_: [*cols, _PROJECT] for type_, cols in _GOOGLE.items()}
+
 
 def label(type_: str) -> str:
     return TYPES.get(type_, (type_, "Other"))[0]
@@ -234,5 +307,8 @@ def category(type_: str) -> str:
 
 
 def columns(type_: str) -> list[tuple[str, str]]:
-    azure = type_.startswith("microsoft.")
-    return COLUMNS.get(type_, [*GENERIC, _RG] if azure else GENERIC)
+    if type_.startswith("microsoft."):
+        return COLUMNS.get(type_, [*GENERIC, _RG])
+    if ".googleapis.com/" in type_:
+        return COLUMNS.get(type_, [*GENERIC, _PROJECT])
+    return COLUMNS.get(type_, GENERIC)
