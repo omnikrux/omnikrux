@@ -28,6 +28,7 @@ beforeEach(() => {
     if (method === "POST") { items = []; return answer({ ...finding, status: "dismissed" }); }
     if (url.startsWith("/api/infra/grade/findings")) return answer({ items, total: items.length });
     if (url.startsWith("/api/infra/grade")) return answer(grade);
+    if (url === "/api/infra/resources/res1") return answer({ resource: { id: "res1", name: "web-sg", type: "aws_security_group", provider: "aws", account: "main", scope: "1", native_id: "sg-1", tags: {}, current: true, ips: [], first_seen: null, last_seen: null }, detail: null });
     if (url === "/api/infra/overview") return answer({ accounts: [], has_logins: true, totals: { resources: 0, services: 0, environments: 0, by_provider: {} }, grid: { environments: [], protected: [], services: [] }, not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [] });
     return answer({ detail: { code: "not_found", message: "No such thing." } }, 404);
   }));
@@ -37,14 +38,14 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); location.hash = ""; });
 
 describe("grade", () => {
   it("names the category that pulls the grade down, and none when nothing is open", () => {
-    expect(pulledBy(summary())).toBe("Security pulls it down most: 1 open finding.");
+    expect(pulledBy(summary())).toBe("Security has the lowest score: 1 open finding.");
     expect(pulledBy(summary({ categories: [{ category: "cost", score: 100, letter: "A", open: 0 }] }))).toBeNull();
   });
 
   it("dismisses a finding only with a reason", async () => {
     open();
     const card = within((await screen.findByRole("heading", { name: "SSH is open to the internet" })).closest("li")!);
-    expect(screen.getByText("2 checks could not run, so they are not counted")).toBeTruthy();
+    expect(screen.getByText("2 rules could not run, so they are not counted")).toBeTruthy();
     fireEvent.click(card.getByRole("button", { name: "Dismiss" }));
     const send = card.getByRole("button", { name: "Dismiss finding" }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
@@ -52,7 +53,7 @@ describe("grade", () => {
     fireEvent.click(send);
     await screen.findByText("Dismissed: SSH is open to the internet on web-sg");
     expect(calls.find(c => c.method === "POST")).toMatchObject({ url: "/api/infra/grade/findings/f1/dismiss", body: { reason: "jump host" } });
-    await screen.findByText("No findings. 40 checks passed across 12 resources.");
+    await screen.findByText("No findings. 40 rules passed across 12 resources.");
   });
 
   it("asks for a state's findings when the state is chosen", async () => {
@@ -66,6 +67,16 @@ describe("grade", () => {
     open();
     expect(await screen.findByText(/Scan an account to grade it/)).toBeTruthy();
     expect(screen.queryByText(/of 100/)).toBeNull();
+  });
+
+  it("shows one resource's grade in the Inspector and its link closes the panel", async () => {
+    grade = summary({ score: null, letter: null });
+    items = [];
+    open("#/infra/resource/res1");
+    expect(await screen.findByText("Not graded: no rule could run on this resource")).toBeTruthy();
+    expect(calls.some(c => c.url === "/api/infra/grade?resource=res1")).toBe(true);
+    fireEvent.click(screen.getByRole("link", { name: "Open the Grade page" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("puts the account letter on Overview", async () => {

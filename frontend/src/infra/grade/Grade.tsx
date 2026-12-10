@@ -6,20 +6,20 @@ import { ago, providerOf, type Account } from "../api";
 import { Failed, plural, Skeleton } from "../discovery/parts";
 import shared from "../Infra.module.css";
 import { CATEGORIES, dismiss, GRADE_KEY, reopen, SEVERITIES, STATUSES, useFindings, useGrade, type Finding, type Status, type Summary } from "./api";
-import { Seal } from "./parts";
+import { Seal, SEVERITY_TONE } from "./parts";
 import styles from "./Grade.module.css";
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const SEVERITY_TONE = { high: "bad", medium: "warn", low: undefined } as const;
 
-/** The one line under the account letter: where the points are lost. */
+/** The one line under the account letter: the weakest category that has something to fix. */
 export function pulledBy(g: Pick<Summary, "categories">): string | null {
   const worst = g.categories.filter(c => c.open > 0 && c.score !== null).sort((a, b) => a.score! - b.score!)[0];
-  return worst ? `${cap(worst.category)} pulls it down most: ${plural(worst.open, "open finding")}.` : null;
+  return worst ? `${cap(worst.category)} has the lowest score: ${plural(worst.open, "open finding")}.` : null;
 }
 
 function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onDone(text: string): void }) {
-  const [asking, setAsking] = useState(false);
+  // null: never asked; false: cancelled, so the button that comes back takes the focus.
+  const [asking, setAsking] = useState<boolean | null>(null);
   const [reason, setReason] = useState("");
   const client = useQueryClient();
   const act = useMutation({
@@ -44,7 +44,7 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
       <p className={styles.fix}><b>Fix</b> {f.fix}</p>
       {f.status === "dismissed" && <p className={styles.note}>Dismissed{f.dismissed_by && ` by ${f.dismissed_by}`}{f.dismissed_at && ` on ${new Date(f.dismissed_at).toLocaleDateString()}`}: {f.reason}</p>}
       {f.status === "resolved" && <p className={styles.note}>Resolved: a later scan no longer found this.</p>}
-      {f.status === "open" && !asking && <div className={styles.acts}><button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss</button></div>}
+      {f.status === "open" && !asking && <div className={styles.acts}><button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss</button></div>}
       {f.status === "open" && asking && (
         <form className={styles.acts} onSubmit={submit} onKeyDown={e => { if (e.key === "Escape") setAsking(false); }}>
           <label className={styles.reason}><span>Why is this fine?</span>
@@ -73,7 +73,7 @@ function Pick({ label, value, all, options, onChange }: { label: string; value: 
 /** `#/infra/grade`: the letter, what pulls it down, and every finding with its fix. */
 export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpen(id: string): void }) {
   const now = useNow(30_000);
-  const [environment, setEnvironment] = useState("");
+  const [chosen, setEnvironment] = useState("");
   const [category, setCategory] = useState("");
   const [severity, setSeverity] = useState("");
   const [status, setStatus] = useState<Status>("open");
@@ -81,10 +81,12 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
   const said = useRef<HTMLParagraphElement>(null);
   useEffect(() => { said.current?.focus(); }, [done]);
   const all = useGrade();
+  const states = all.data?.states ?? [];
+  // A state that has gone since it was chosen is no filter.
+  const environment = states.some(s => s.environment_id === chosen) ? chosen : "";
   const shown = useGrade(environment ? { environment } : {});
   const list = useFindings({ environment, category, severity, status });
   const g = shown.data;
-  const states = all.data?.states ?? [];
   const filtered = !!(environment || category || severity);
   const items = list.data?.items ?? [];
   const heading = <h2 className={styles.heading}>Grade</h2>;
@@ -111,15 +113,15 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
             <Seal size="lg" score={g.score} letter={g.letter} />
             <div>
               <p className={styles.score}>{g.score === null ? "Not graded" : <><b>{g.score}</b> of 100{environment && ` in ${states.find(s => s.environment_id === environment)?.name ?? "this state"}`}</>}</p>
-              <p>{pulledBy(g) ?? (g.checked > 0 ? "Nothing open pulls it down." : "No rule could check anything.")}</p>
+              <p>{pulledBy(g) ?? (g.checked > 0 ? "Nothing open pulls it down." : "No rule could run.")}</p>
               <p className={shared.hint}>
-                {SEVERITIES.map(s => `${g.counts[s]} ${s}`).join(", ")} open. {plural(g.checked, "check")} ran{g.graded_at && <>, graded <time dateTime={g.graded_at} title={new Date(g.graded_at).toLocaleString()}>{ago(g.graded_at, now)}</time></>}.
+                {SEVERITIES.map(s => `${g.counts[s]} ${s}`).join(", ")} open. {plural(g.checked, "rule")} ran{g.graded_at && <>, graded <time dateTime={g.graded_at} title={new Date(g.graded_at).toLocaleString()}>{ago(g.graded_at, now)}</time></>}.
               </p>
             </div>
           </div>
           {g.not_checked > 0 && (
             <details className={styles.unchecked}>
-              <summary>{g.not_checked === 1 ? "1 check could not run, so it is not counted" : `${g.not_checked.toLocaleString()} checks could not run, so they are not counted`}</summary>
+              <summary>{g.not_checked === 1 ? "1 rule could not run, so it is not counted" : `${g.not_checked.toLocaleString()} rules could not run, so they are not counted`}</summary>
               <ul className={shared.plain}>{g.not_checked_why.map((w, i) => <li key={i}><b>{w.service}</b> {w.reason}</li>)}</ul>
             </details>
           )}
@@ -166,15 +168,15 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
           <p>{filtered ? `No ${status} findings match these filters.`
             : status !== "open" ? `No ${status} findings.`
             : !g ? "No findings."
-            : g.checked === 0 ? "Nothing could be checked, so there are no findings."
-            : `No findings. ${plural(g.checked, "check")} passed${g.resources === undefined ? "" : ` across ${plural(g.resources, "resource")}`}.`}</p>
+            : g.checked === 0 ? "No rule could run, so there are no findings."
+            : `No findings. ${plural(g.checked, "rule")} passed${g.resources === undefined ? "" : ` across ${plural(g.resources, "resource")}`}.`}</p>
         </div>
       )}
       {SEVERITIES.map(level => {
         const mine = items.filter(f => f.severity === level);
         return mine.length > 0 && (
           <section key={level} aria-labelledby={`grade-${level}`} className={styles.group}>
-            <h3 id={`grade-${level}`}>{cap(level)} severity <small>{mine.length}</small></h3>
+            <h3 id={`grade-${level}`}>{cap(level)} severity <small>{status === "open" && !category && !severity && g ? g.counts[level] : mine.length}</small></h3>
             <ul className={`${shared.plain} ${styles.cards}`}>{mine.map(f => <Card key={f.id} f={f} onOpen={onOpen} onDone={setDone} />)}</ul>
           </section>
         );

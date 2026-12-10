@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
-import { useGrade, type Score } from "./api";
+import { useGrade, type Score, type Severity } from "./api";
 import styles from "./Grade.module.css";
 
+export const SEVERITY_TONE: Record<Severity, string | undefined> = { high: "bad", medium: "warn", low: undefined };
 const TONE = { A: "ok", B: "ok", C: "warn", D: "bad", F: "bad" } as const;
 
 /** The grade as a seal: the letter inside a ring filled as far as the score. */

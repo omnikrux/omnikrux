@@ -87,7 +87,7 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
               <div><dt>First seen</dt><dd>{when(r.first_seen)}</dd></div>
               <div><dt>Last seen</dt><dd>{when(r.last_seen)}</dd></div>
             </dl>
-            <GradeSection id={id} />
+            <GradeSection id={id} onClose={onClose} />
             {!!r.related?.length && (
               <section className={styles.sect}>
                 <h3>Related</h3>
