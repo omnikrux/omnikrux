@@ -152,7 +152,11 @@ export default function InfraApp() {
   const grading = onGrade(hash);
   // The view bar scrolls sideways when narrow: keep the current view in sight on load, on change and when the drift count widens it.
   const showCurrent = useCallback((nav: HTMLElement | null) => {
-    nav?.querySelector("[aria-current]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    const current = nav?.querySelector("[aria-current]");
+    if (!nav || !current) return;
+    // Only the bar scrolls: scrollIntoView would also move the page, losing the user's place.
+    const bar = nav.getBoundingClientRect(), r = current.getBoundingClientRect();
+    nav.scrollLeft += r.left < bar.left ? r.left - bar.left : Math.max(0, r.right - bar.right);
   }, [hash, pending]);
   if (o && !o.has_logins && !building && !drifting) return <div className={styles.app}><EmptyState /></div>;
 

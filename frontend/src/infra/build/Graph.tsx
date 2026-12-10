@@ -10,7 +10,7 @@ const COLUMNS: Record<GraphNode["column"], string> = {
 };
 const W = 190, H = 52, GAP_X = 60, GAP_Y = 14, EDGE = 24, HEAD = 34;
 // Arrows between two boxes of one column bow out to the left by BOW, so the first column starts further in.
-const BOW = 44, LEFT = BOW;
+const BOW = 44;
 interface Box { x: number; y: number }
 
 /**
@@ -21,7 +21,7 @@ function layout({ nodes, edges }: Pick<GraphOut, "nodes" | "edges">) {
   const boxes = new Map<string, Box>();
   const columns = (Object.keys(COLUMNS) as GraphNode["column"][]).map(id => ({ id, nodes: nodes.filter(n => n.column === id) })).filter(c => c.nodes.length);
   const heads = columns.map((c, i) => {
-    const x = LEFT + i * (W + GAP_X);
+    const x = BOW + i * (W + GAP_X);
     const wanted = new Map(c.nodes.map(n => {
       const ys = edges.filter(e => e.from === n.id).flatMap(e => boxes.get(e.to)?.y ?? []);
       return [n.id, ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : Infinity] as const;
@@ -34,7 +34,7 @@ function layout({ nodes, edges }: Pick<GraphOut, "nodes" | "edges">) {
   const tall = Math.max(0, ...columns.map(c => c.nodes.length));
   return {
     boxes, heads, order: columns.flatMap(c => c.nodes),
-    w: LEFT + EDGE + columns.length * W + Math.max(0, columns.length - 1) * GAP_X,
+    w: BOW + EDGE + columns.length * W + Math.max(0, columns.length - 1) * GAP_X,
     h: EDGE * 2 + HEAD + tall * (H + GAP_Y) - GAP_Y,
   };
 }

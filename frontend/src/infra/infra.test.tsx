@@ -57,16 +57,22 @@ describe("Cloud", () => {
     expect(await screen.findByText(/login removed/)).toBeTruthy();
   });
 
-  it("scrolls the current view into sight in the view bar, on load and on change", async () => {
-    const seen: string[] = [];
-    Element.prototype.scrollIntoView = function (this: Element) { seen.push(this.textContent ?? ""); };
+  it("scrolls the view bar, not the page, to the current view, on load and on change", async () => {
+    // A bar 100 px wide at the left edge; the links sit further right, as on a narrow screen.
+    const right: Record<string, number> = { Build: 340, Grade: 460 };
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const r = this.tagName === "NAV" ? 100 : (right[this.textContent ?? ""] ?? 0);
+      return { left: Math.max(0, r - 60), right: r } as DOMRect;
+    });
     location.hash = "#/infra/build";
     show();
-    await waitFor(() => expect(seen).toContain("Build"));
+    const bar = () => screen.getByRole("navigation", { name: "Cloud views" });
+    await waitFor(() => expect(bar().scrollLeft).toBe(240));
+    bar().scrollLeft = 0;
     location.hash = "#/infra/grade";
     fireEvent(window, new HashChangeEvent("hashchange"));
-    await waitFor(() => expect(seen.at(-1)).toBe("Grade"));
-    delete (Element.prototype as Partial<Element>).scrollIntoView;
+    await waitFor(() => expect(bar().scrollLeft).toBe(360));
+    rect.mockRestore();
   });
 
   it("says in Build that an account could not be scanned", async () => {
