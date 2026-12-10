@@ -36,7 +36,7 @@ function clock(iso: string, now: Date): string {
   return at.toDateString() === now.toDateString() ? time : `${at.toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${time}`;
 }
 
-function value(d: Decision, side: "code" | "cloud"): string {
+export function value(d: Decision, side: "code" | "cloud"): string {
   if (d.sensitive) return "hidden, sensitive value";
   if (d.missing) return side === "code" ? "(declared)" : "(gone)";
   if (d.extra) return side === "code" ? "(not declared)" : "(exists)";

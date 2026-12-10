@@ -49,7 +49,7 @@ export interface Detail {
   fields: { label: string; value: string }[]; sections: { title: string; columns: string[]; rows: string[][] }[];
   fetched_at: string | null; error: { code: string; message: string } | null; rich: boolean;
 }
-export interface ResourceOut { resource: Resource & { created_at: string | null; first_seen: string; last_seen: string; status?: CodeStatus | null; exception_reason?: string | null; related?: Related[] }; detail: Detail | null }
+export interface ResourceOut { resource: Resource & { created_at: string | null; first_seen: string; last_seen: string; status?: CodeStatus | null; exception_reason?: string | null; related?: Related[]; ownership?: { environment_id: string | null } }; detail: Detail | null }
 export interface Related { id: string; name: string; type: string; relation: "parent" | "child" | "uses" | "used_by" }
 export const RELATION: Record<Related["relation"], string> = { parent: "Parent", child: "Part of it", uses: "Uses", used_by: "Used by" };
 

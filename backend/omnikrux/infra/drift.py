@@ -33,7 +33,8 @@ router = APIRouter()
 
 class DriftSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    hours: Literal[0, 1, 6, 12, 24]  # 0 is Off
+    hours: Literal[0, 1, 6, 12, 24] | None = None  # 0 is Off
+    watch: bool | None = None  # the activity log watcher (`watch.py`)
 
 
 async def setting_of(session) -> Setting:
@@ -215,11 +216,20 @@ async def settings_out(request: Request, session) -> dict:
         due = None
     else:
         due = max(utc(last) + timedelta(hours=hours), state.clock()) if last else state.clock()
+    watcher, watching = state.watcher, setting.drift_watch
     return {
         "hours": hours,
         "checked_at": iso(last),
         "next_at": iso(due),
         "checking": bool(state.runs.checks or state.drift_asked or state.drift_round),
+        "watch": watching,
+        "watched_at": iso(watcher.watched_at) if watching else None,
+        "watch_problems": [
+            {"account_id": account_id, "message": message}
+            for account_id, message in sorted(watcher.problems.items())
+        ]
+        if watching
+        else [],
     }
 
 
@@ -233,7 +243,10 @@ async def get_settings(request: Request, session: Session) -> dict:
 @router.put("/drift/settings")
 async def put_settings(body: DriftSettings, request: Request, session: Session) -> dict:
     setting = await setting_of(session)
-    setting.drift_hours = body.hours
+    if body.hours is not None:
+        setting.drift_hours = body.hours
+    if body.watch is not None:
+        setting.drift_watch = body.watch
     await session.commit()
     request.app.state.drift_wake.set()  # a shorter interval may be due already
     return await settings_out(request, session)

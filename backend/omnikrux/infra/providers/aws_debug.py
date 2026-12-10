@@ -39,6 +39,7 @@ DENIED_CODES = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"
 PREFIX = {"elbv2": "elasticloadbalancing"}
 WINDOW = "90 days"
 TRAIL_GAP = 0.5  # CloudTrail LookupEvents allows 2 calls a second per account
+WRITE_PAGES = 20  # pages of 50 write events the watcher reads per region and round
 MAX_POLICIES = 200  # shortcut: reads the first 200 attached customer policies, page on if needed
 ADMIN = {"AdministratorAccess": "all", "PowerUserAccess": "all"}  # AWS managed, read by name
 _trail_slot: dict[str, float] = {}
@@ -299,6 +300,13 @@ async def _pace(ctx: Ctx) -> None:
         await ctx.sleep(slot - now)
 
 
+def _failed(e: dict) -> bool:
+    try:
+        return bool(json.loads(e.get("CloudTrailEvent") or "{}").get("errorCode"))
+    except ValueError:
+        return False
+
+
 def _event(e: dict) -> Event:
     try:
         raw = json.loads(e.get("CloudTrailEvent") or "{}")
@@ -329,6 +337,37 @@ async def history(ctx: Ctx, found: Stored, cursor: str | None) -> History:
         (_event(e) for e in reply.get("Events") or []), key=lambda e: e.at, reverse=True
     )
     return History(events, reply.get("NextToken"), WINDOW)
+
+
+async def writes(
+    ctx: Ctx, regions: list[str], since: datetime, until: datetime
+) -> tuple[list[tuple[datetime, list[str]]], bool]:
+    """The drift watcher's read (L26): the account's successful write events in the regions, as
+    (when, the resource names CloudTrail gives), and whether a region had more than WRITE_PAGES
+    pages, so the rest was not read."""
+    _, keys = await _keys(ctx)
+    found, cut = [], False
+    for region in regions:
+        params = {
+            "LookupAttributes": [{"AttributeKey": "ReadOnly", "AttributeValue": "false"}],
+            "StartTime": since,
+            "EndTime": until,
+            "MaxResults": 50,
+        }
+        for _ in range(WRITE_PAGES):
+            await _pace(ctx)
+            reply = await _r(ctx, keys, "cloudtrail", "lookup_events", region, **params)
+            for e in reply.get("Events") or []:
+                at = parse_time(e.get("EventTime"))
+                names = [r["ResourceName"] for r in e.get("Resources") or [] if r.get("ResourceName")]  # fmt: skip
+                if at and names and not _failed(e):
+                    found.append((at, names))
+            if not reply.get("NextToken"):
+                break
+            params["NextToken"] = reply["NextToken"]
+        else:
+            cut = True
+    return found, cut
 
 
 # ---------------------------------------------------------------- health
