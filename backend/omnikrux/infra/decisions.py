@@ -12,10 +12,12 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from omnikrux.audit.store import actor_of
-from omnikrux.infra import debug, history  # debug is still loading here: it imports routes
+from omnikrux.infra import code_edit, debug, history  # debug is still loading: it imports routes
 from omnikrux.infra.engine.changes import ARGUMENT, SENSITIVE, UNKNOWN, _plain
+from omnikrux.infra.engine.runs import Busy
 from omnikrux.infra.environments import (
     MISSING,
+    RUN_GOING,
     begin,
     drift_items,
     finish,
@@ -56,8 +58,8 @@ CANT_KEEP = ("OmniKrux can't write this value into the definition. Put it back, 
              "definition in Build.")  # fmt: skip
 OTHERS = ("Accepting this takes every live value of the resource, so decide its other changes "
           "first.")  # fmt: skip
-IN_CODE = ("This environment's code was written from the cloud. Write the code again to take the "
-           "cloud's values.")  # fmt: skip
+IN_CODE = ("OmniKrux can't write this value into the code field by field. Put it back, or change "
+           "the code in Code mode.")  # fmt: skip
 # Azure application ids of its portal and CLI, as an Activity Log event's claims name them
 AZURE_APPS = {"c44b4083-3bb0-49c1-b47d-974e53cbdf3c": "the Azure portal",
               "04b07795-8ddb-461a-bbee-02f9e1bf7b46": "the Azure CLI"}  # fmt: skip
@@ -234,7 +236,7 @@ def decision_out(row: Drift, environment: Environment, rule: ExpectedRule | None
         "found_at": iso(row.found_at),
         "suggestion": row.suggestion,
         "outcome": row.outcome,
-        "can_accept": not environment.code,
+        "can_accept": not environment.code or not (row.missing or row.extra or row.sensitive),
         "rule": rule_out(rule),
         "source": row.source,
     }
@@ -364,8 +366,7 @@ async def accept(request: Request, session, environment: Environment, row: Drift
     into the definition's extras (which win over what is written); anything else takes the live
     values the last sync read for the resource, the way Build's keep does."""
     if environment.code:
-        # shortcut: no field-level edit of written HCL, upgrade when L-code editing lands
-        raise fail(409, "in_code", IN_CODE)
+        return await accept_in_code(request, session, environment, row)
     if row.missing:
         raise fail(409, "missing", MISSING)
     if row.extra or row.sensitive:
@@ -389,6 +390,35 @@ async def accept(request: Request, session, environment: Environment, row: Drift
     if not items:
         raise fail(422, "cant_keep", CANT_KEEP)
     await keep(request, session, environment, row.key, items, [row])
+
+
+async def accept_in_code(request: Request, session, environment: Environment, row: Drift) -> None:
+    """Written code: the field's cloud value is written into its block (only that argument's
+    lines change), the way keep writes it into a definition. The cloud has it already, so
+    nothing is planned; ready plans of the old code are cancelled."""
+    if row.missing:
+        raise fail(409, "missing", MISSING)
+    if row.extra or row.sensitive:
+        raise fail(422, "cant_keep", IN_CODE)
+    runs = request.app.state.runs
+    try:
+        runs.claim(environment.id)  # never under a plan or apply of this code
+    except Busy:
+        raise fail(409, "run_going", RUN_GOING) from None
+    try:
+        await session.refresh(environment)  # the code an apply kept while this waited
+        try:
+            files = code_edit.accepted(
+                environment.code, row.key, row.resource_type, row.field or "", row.cloud
+            )
+        except ValueError:
+            raise fail(422, "cant_keep", IN_CODE) from None
+        files = await code_edit.formatted(runs, files)
+        await code_edit.refuse_secrets(request, session, environment, files)
+        await keep(request, session, environment, row.key, [{"field": row.field}], [row],
+                   code=files)  # fmt: skip
+    finally:
+        runs.release(environment.id)
 
 
 async def expect(
