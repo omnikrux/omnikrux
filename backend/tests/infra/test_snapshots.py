@@ -175,7 +175,7 @@ async def run_plan(infra, shown, definitions, after=None, **run):
     runs = state.runs
     runs._run = lambda _plan, _env: fake
 
-    async def no_env(*_):
+    async def no_env(*_, **__):
         return None
 
     runs._env = no_env

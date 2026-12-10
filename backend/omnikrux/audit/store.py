@@ -144,6 +144,13 @@ Action = Literal[
     "infra_snapshot_keep",
     "infra_finding_dismiss",
     "infra_finding_reopen",
+    "infra_logins_set",
+    "infra_repo_set",
+    "infra_repo_remove",
+    "infra_repo_test",
+    "infra_git_commit",
+    "infra_git_pull",
+    "infra_state_move",
 ]
 App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "hub"]
 ANY_APP = "*"

@@ -160,7 +160,7 @@ async def written(infra, monkeypatch):
     await infra.synced("aws1")
     runs = infra.app.state.runs
 
-    async def no_env(run, plan, environment):
+    async def no_env(run, plan, environment, write=False):
         pass
 
     async def same(runs, files):
