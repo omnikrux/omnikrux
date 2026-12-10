@@ -485,6 +485,7 @@ from omnikrux.infra import (  # they build on the helpers above
     grade,
     graph,
     inventory,
+    places,
     split_routes,
 )
 
@@ -496,3 +497,4 @@ router.include_router(codify_routes.router)
 router.include_router(drift.router)
 router.include_router(decisions.router)
 router.include_router(grade.router)
+router.include_router(places.router)

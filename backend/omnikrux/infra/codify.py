@@ -746,3 +746,8 @@ class Codify:
                 session.add(Question(id=uuid.uuid4().hex, state_id=state_id, created_at=now,
                                      **ask))  # fmt: skip
             await session.commit()
+        from omnikrux.infra import history, places  # places builds on this module
+
+        places.commit_soon(
+            self.state, environment_id, "Write the code from the state", history.AUTOMATIC
+        )
