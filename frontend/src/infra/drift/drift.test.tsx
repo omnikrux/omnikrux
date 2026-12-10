@@ -110,6 +110,14 @@ describe("drift decisions", () => {
     expect(c.getByRole("button", { name: "Accept into code" }).hasAttribute("disabled")).toBe(false);
   });
 
+  it("offers no Accept where the server would refuse it", async () => {
+    rows = [row("d1", { missing: true, field: null }), row("d2", { sensitive: true, code: null, cloud: null, field: "core.password", key: "other" })];
+    open();
+    await screen.findByRole("heading", { name: "Gone from the cloud" });
+    expect(screen.getAllByRole("button", { name: "Put it back" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Accept into code" })).toBeNull();
+  });
+
   it("offers Write the code instead of Accept for code written from the cloud", async () => {
     fromCloud = true;
     rows = [row("d1", { can_accept: false })];

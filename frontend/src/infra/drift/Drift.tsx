@@ -97,7 +97,9 @@ function Card({ d, now, checkedAt, fromCloud, onDone }: { d: Decision; now: Date
   const button = (choice: "put_back" | "accept", label: string) => (
     <button key={choice} type="button" className={`${shared.btn} ${d.suggestion === choice ? shared.btnPrimary : ""}`} disabled={busy} onClick={() => choose(choice)}>{label}</button>
   );
-  const buttons = [button("put_back", "Put it back"), d.can_accept && button("accept", "Accept into code")];
+  // The server refuses to accept these: there is no live value to write into the code.
+  const canAccept = d.can_accept && !d.missing && !d.extra && !d.sensitive;
+  const buttons = [button("put_back", "Put it back"), canAccept && button("accept", "Accept into code")];
   if (d.suggestion === "accept") buttons.reverse();
   const title = `drift-${d.id}`;
   return (
@@ -119,7 +121,7 @@ function Card({ d, now, checkedAt, fromCloud, onDone }: { d: Decision; now: Date
       <div className={styles.acts}>
         {buttons}
         {!d.can_accept && fromCloud && <a className={shared.btn} href="#/infra/code">Write the code again to take the cloud's values</a>}
-        {d.suggestion && <span className={shared.hint}>
+        {d.suggestion && (hot || canAccept) && <span className={shared.hint}>
           {d.missing ? "Suggested: Put it back, it is gone from the cloud" : hot ? "Suggested: Put it back, a security setting" : "Suggested: Accept into code, not a security setting"}
         </span>}
         {d.field && <button type="button" className={`${shared.btn} ${shared.btnGhost} ${shared.push}`} disabled={busy} onClick={() => choose("expect")}>Always expect this kind of change</button>}
