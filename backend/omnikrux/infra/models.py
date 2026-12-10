@@ -339,12 +339,14 @@ class Question(Base):
 
 
 class Setting(Base):
-    """Cloud's own settings (row 1): how often drift is checked (0 is off) and when it last was."""
+    """Cloud's own settings (row 1): how often drift is checked (0 is off), when it last was, and
+    whether the activity logs are watched for changes."""
 
     __tablename__ = "infra_settings"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     drift_hours: Mapped[int] = mapped_column(Integer, default=6)
     drift_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    drift_watch: Mapped[bool] = mapped_column(Boolean, default=True)  # read the activity logs
 
 
 class History(Base):

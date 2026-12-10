@@ -2,12 +2,16 @@ import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, postJson, putJson } from "../api/http";
 import { useNow } from "../hooks/useNow";
+import { useCloudAccounts } from "../api/useCloud";
 import { ago, PROVIDERS } from "./api";
 import { useEnvironments } from "./build/api";
 import { removeRule, RULES_KEY, useRules } from "./drift/api";
 import shared from "./Infra.module.css";
 
-export interface DriftSettings { hours: 0 | 1 | 6 | 12 | 24; checked_at: string | null; next_at: string | null; checking: boolean }
+export interface DriftSettings {
+  hours: 0 | 1 | 6 | 12 | 24; checked_at: string | null; next_at: string | null; checking: boolean;
+  watch: boolean; watched_at: string | null; watch_problems: { account_id: string; message: string }[];
+}
 export const DRIFT_URL = "/api/infra/drift/settings";
 export const DRIFT_KEY = ["infra", "drift-settings"];
 export const EVERY: { hours: DriftSettings["hours"]; label: string }[] = [
@@ -35,6 +39,8 @@ export function CloudSettings() {
   }
   const s = q.data;
   const none = useEnvironments().data?.environments.length === 0;
+  const accounts = useCloudAccounts(!!s?.watch_problems.length).data;
+  const nameOf = (id: string) => accounts?.find(a => a.id === id)?.name ?? id;
   return <>
   <section aria-labelledby="cloud-drift" style={{ maxWidth: "70ch", lineHeight: 1.5 }}>
     <h2 id="cloud-drift" style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600 }}>Drift check</h2>
@@ -50,6 +56,13 @@ export function CloudSettings() {
       <p>{none ? "No environments to check yet. Make one in Build." : `${s.checked_at ? `Last check ${ago(s.checked_at, now)}.` : "Not checked yet."} ${nextText(s, now)}`}</p>
       {/* aria-disabled keeps the focus on the button while a check runs. */}
       <button type="button" className={shared.btn} aria-disabled={s.checking || none} onClick={() => { if (!s.checking && !none) void save(() => postJson<DriftSettings>("/api/infra/drift/check"), ""); }}>Check now</button>
+      <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600, margin: "20px 0 4px" }}>
+        <input type="checkbox" checked={s.watch} onChange={e => void save(() => putJson<DriftSettings>(DRIFT_URL, { watch: e.target.checked }), "Saved")} />
+        Watch the activity log for changes
+      </label>
+      <p className={shared.hint} style={{ margin: 0 }}>Every 5 minutes OmniKrux reads the changes made in AWS CloudTrail and the Azure Activity Log, and checks only the environments they touch.</p>
+      {s.watch && <p>{s.watched_at ? `Last read ${ago(s.watched_at, now)}.` : "Not read yet."}</p>}
+      {s.watch_problems.map(p => <p key={p.account_id} className={shared.alert} data-tone="bad" role="alert"><span>{`Could not read the activity log of ${nameOf(p.account_id)}: ${p.message}`}</span></p>)}
     </>}
     <p role="status">{s?.checking ? "Checking every environment now. Build shows the results." : note}</p>
   </section>
