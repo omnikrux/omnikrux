@@ -15,10 +15,11 @@ from datetime import timedelta
 from sqlalchemy import delete, func, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
+from omnikrux.cloud.http import CloudError
 from omnikrux.infra import history, snapshots
 from omnikrux.infra.codegen import aws
 from omnikrux.infra.engine.changes import changes, destructive, kept_values
-from omnikrux.infra.engine.creds import cloud_env
+from omnikrux.infra.engine.creds import OTHER_ACCOUNT, cloud_env, same_cloud
 from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend, encryption
 from omnikrux.infra.models import (
     Account,
@@ -233,6 +234,14 @@ class Runs:
                 select(Account.id, Account.write_login_id).where(Account.id.in_(list(accounts)))
             )
             chosen = {account_id: login for account_id, login in rows.all() if login}
+        if chosen:
+            try:
+                listed = {a["id"]: a for a in await self.state.hub_cloud.accounts(fresh=True)}
+            except CloudError as exc:
+                raise TofuFailed(exc.message, code="hub_unavailable") from None
+            for account_id, login in chosen.items():
+                if not same_cloud(listed.get(account_id), listed.get(login)):
+                    raise TofuFailed(OTHER_ACCOUNT, code="other_account")
         return {chosen.get(account_id, account_id): p for account_id, p in accounts.items()}
 
     def place_env(self, run: Run, place: dict, key: bytes | None, *, migrate: bool = False) -> None:

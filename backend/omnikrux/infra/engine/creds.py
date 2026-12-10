@@ -11,6 +11,17 @@ from omnikrux.security.secrets import write_private
 
 BIN = Path(__file__).parent / "bin"  # the `az` stand-in for Azure
 NOT_YET = "Oracle Cloud changes come in a later step."
+OTHER_ACCOUNT = (
+    "The login set for changes is not for the same cloud account as the one scans read with. "
+    "Nothing was changed. Open Cloud settings and use the same login as scans."
+)
+
+
+def same_cloud(own: dict | None, other: dict | None) -> bool:
+    """Both hub logins name one cloud account; an identity that cannot be read never matches."""
+    if not own or not other or not own.get("scope"):
+        return False
+    return (own["provider"], own["scope"]) == (other["provider"], other.get("scope"))
 
 
 async def cloud_env(hub, accounts: dict[str, str], folder: Path) -> dict[str, str]:

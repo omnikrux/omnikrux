@@ -30,7 +30,7 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra import history, rules
 from omnikrux.infra.codegen.base import slug
 from omnikrux.infra.codify import leaked
-from omnikrux.infra.engine.creds import cloud_env
+from omnikrux.infra.engine.creds import cloud_env, same_cloud
 from omnikrux.infra.engine.git import GitFailed, git, git_env
 from omnikrux.infra.engine.runs import Busy, accounts_of
 from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend
@@ -117,6 +117,8 @@ async def set_logins(account_id: str, body: Logins, request: Request, session: S
             raise fail(422, "not_found", "This login is no longer in the hub.")
         if chosen["provider"] != account.provider or chosen["id"] == account.id:
             raise fail(422, "wrong_provider", "Pick another login of the same cloud.")
+        if not same_cloud(next((a for a in listed if a["id"] == account.id), None), chosen):
+            raise fail(422, "other_account", "Pick a login of the same cloud account.")
     record = await begin(request, "infra_logins_set", "account", account.name,
                          {"write_login": chosen["name"] if chosen else None})  # fmt: skip
     try:
@@ -756,7 +758,13 @@ async def _check(state, name, environment, accounts, place, *, empty=False) -> d
         key = secrets.token_hex(32) if empty else state.box.decrypt(environment.state_key).decode()
         found = await _read(state, environment, accounts, place, key)
     except TofuFailed as exc:
-        return {"name": name, "ok": False, "message": exc.message}
+        # a check shows no output, so say what to look at instead
+        hint = "Check that it exists and the login may read and write there."
+        return {
+            "name": name,
+            "ok": False,
+            "message": exc.message.replace("The output says why.", hint),
+        }
     if empty and not _empty(found):
         return {"name": name, "ok": False, "message": "A state is already at this key."}
     return {"name": name, "ok": True, "message": "Reached with the write login."}
@@ -815,7 +823,7 @@ async def apply_move(move_id: str, request: Request, session: Session) -> dict:
 
 async def _move(state, move_id: str, record: int) -> None:
     """Copies, reads the copy back, then switches; the old copy is removed only after."""
-    outcome, said = "failed", None
+    outcome, said, started = "failed", None, state.clock()
     async with state.sessionmaker() as session:
         move = await session.get(PlaceMove, move_id)
         environment = await session.get(Environment, move.environment_id)
@@ -873,11 +881,29 @@ async def _move(state, move_id: str, record: int) -> None:
             move.error = {"code": "move_failed", "message": said}
             await session.commit()
         finally:
+            try:
+                await _moved(state, session, move, started, outcome, said)
+            except Exception:
+                log.exception("Writing the history of move %s failed", move_id)
             state.runs.release(move.environment_id)
             await state.audit.finish(record, outcome, said)
     if outcome == "succeeded":
         commit_soon(state, move.environment_id, f"Move the state of {label(environment)}",
                     move.actor)  # fmt: skip
+
+
+async def _moved(state, session, move, started, outcome: str, said: str | None) -> None:
+    """The move's line in the environment's History."""
+    where = move.target.get("bucket") or move.target.get("storage_account")
+    where = f"to {where}" if where else "into OmniKrux"
+    ok = outcome == "succeeded"
+    message = f"Moved the state {where}." if ok else f"Moving the state {where} failed."
+    await history.record(
+        state, session, environment_id=move.environment_id, kind="move", actor=move.actor,
+        started=started, result="done" if ok else "failed", changes=[], output=[],
+        message=f"{message} {said}" if said else message,
+    )  # fmt: skip
+    await session.commit()
 
 
 async def _remove_old(state, accounts: dict[str, str], place: dict) -> None:
@@ -932,7 +958,11 @@ async def plan_state_bucket(account_id: str, body: StateBucket, request: Request
     if account.provider not in ("aws", "azure"):
         raise fail(422, "not_yet", "State buckets come for AWS and Azure first.")
     if not (_BUCKET.match(body.name) and _REGION.match(body.region)):
-        raise fail(422, "invalid_place", "Give a bucket name and a region.")
+        raise fail(
+            422,
+            "invalid_place",
+            "Give a region and a bucket name of 3 to 63 lowercase letters, numbers, dots or hyphens.",
+        )
     extras = {"bucket": body.name}
     if account.provider == "azure":
         if not (body.storage_account and _STORAGE.match(body.storage_account)):
@@ -1018,4 +1048,10 @@ async def account_archive(account_id: str, request: Request, session: Session):
         for e in await session.scalars(select(Environment).order_by(Environment.service, Environment.name))
         if account.id in accounts_in(e)
     ]  # fmt: skip
-    return _download(_zip(await _archived(request, session, environments)), account.name)
+    files = await _archived(request, session, environments)
+    if not any(name.endswith(".tf") for name in files):
+        why = None
+        if any(e.applied or e.code for e in environments):
+            why = files.get("NOT-INCLUDED.txt")
+        raise fail(422, "invalid", why or "There is nothing to download: nothing is applied yet.")
+    return _download(_zip(files), account.name)

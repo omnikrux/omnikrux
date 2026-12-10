@@ -396,7 +396,7 @@ class History(Base):
     __tablename__ = "infra_history"
     id: Mapped[str] = mapped_column(String, primary_key=True)
     environment_id: Mapped[str] = mapped_column(String)
-    kind: Mapped[str] = mapped_column(String)  # plan, apply, drift or decision (not a check)
+    kind: Mapped[str] = mapped_column(String)  # also decision and move, which are not checks
     plan_id: Mapped[str | None] = mapped_column(String, nullable=True)
     actor: Mapped[str] = mapped_column(String)  # "Automatic" for a drift check
     started_at: Mapped[datetime] = mapped_column(DateTime)

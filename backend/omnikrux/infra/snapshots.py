@@ -17,7 +17,7 @@ from sqlalchemy import delete, select
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, no_audit_message
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.engine.tofu import TofuFailed, key_of
-from omnikrux.infra.models import Account, Environment, Snapshot, utc
+from omnikrux.infra.models import Environment, Snapshot, utc
 from omnikrux.infra.providers.aws import _call, _keys
 from omnikrux.infra.providers.base import Ctx, backoff, parse_time, pick
 
@@ -103,10 +103,11 @@ def _takes(resource: str, before: dict) -> bool:
 
 async def ctx_for(state, session, account_id: str, provider: str) -> Ctx:
     """Snapshots change the cloud, so they use the account's write login when it has one."""
-    login = await session.scalar(select(Account.write_login_id).where(Account.id == account_id))
-    return state.syncer.ctx(
-        {"id": login or account_id, "provider": provider, "name": "", "scope": ""}
-    )
+    try:
+        login = next(iter(await state.runs.writers({account_id: provider})))
+    except TofuFailed as exc:
+        raise CloudError(str(exc), code=exc.code) from None
+    return state.syncer.ctx({"id": login, "provider": provider, "name": "", "scope": ""})
 
 
 def new_row(final: dict, environment_id: str, owner: tuple[str, str], now: datetime) -> Snapshot:
@@ -145,7 +146,6 @@ async def take_azure(state, session, final: dict, environment_id: str, owner) ->
         f"/providers/Microsoft.Compute/snapshots/{row.name}"
     )
     row.tagged = True
-    ctx = await ctx_for(state, session, *owner)
     body = {
         "location": row.region,
         "sku": {"name": "Standard_LRS"},
@@ -153,6 +153,7 @@ async def take_azure(state, session, final: dict, environment_id: str, owner) ->
         "properties": {"creationData": {"createOption": "Copy", "sourceResourceId": disk_id}},
     }
     try:
+        ctx = await ctx_for(state, session, *owner)
         await _azure(ctx, "PUT", row, "create a disk snapshot", json_body=body)
         session.add(row)  # it may exist from here on, so it is recorded and removed in 7 days
         await session.commit()
@@ -273,7 +274,14 @@ async def _step(state, session, row: Snapshot, now: datetime) -> None:
         if due:
             row.status, row.removed_at, row.reason = "removed", now, BY_GOOGLE
         return
-    ctx = await ctx_for(state, session, row.account_id, row.provider)
+    try:
+        ctx = await ctx_for(state, session, row.account_id, row.provider)
+    except CloudError as exc:
+        if due and row.status != "kept":
+            row.status, row.reason = "failed", f"Could not remove it, trying again: {exc}"
+        else:
+            log.warning("Could not look at final snapshot %s: %s", row.id, exc)
+        return
     if row.status == "kept":  # never removed by OmniKrux, whatever the cloud answers
         try:
             await still_there(ctx, row, now)

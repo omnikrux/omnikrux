@@ -6,7 +6,7 @@ import styles from "./Build.module.css";
 import { countsText, getHistoryItem, useHistory, type HistoryRow } from "./api";
 import { Fields } from "./Fields";
 
-const KIND: Record<HistoryRow["kind"], string> = { plan: "Plan", apply: "Apply", drift: "Drift check", decision: "Drift decision" };
+const KIND: Record<HistoryRow["kind"], string> = { plan: "Plan", apply: "Apply", drift: "Drift check", decision: "Drift decision", move: "State move" };
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export const historyItemId = (id: string) => `history-${id}`;
 
@@ -16,6 +16,7 @@ export function outcome(r: HistoryRow): [string, "ok" | "warn" | "bad" | "info"]
   if (r.result === "cancelled") return ["Cancelled", "info"];
   if (r.kind === "decision") return [r.message ?? "Decided", "info"]; // what was decided, never a check result
   if (r.kind === "drift") return r.added + r.changed + r.removed ? [`Drifted: ${countsText(r).toLowerCase()}`, "warn"] : ["No drift", "ok"];
+  if (r.kind === "move") return [r.message ?? "Moved", "ok"];
   if (r.kind === "apply") return [`Applied: ${countsText(r, true).toLowerCase()}`, "ok"];
   return [countsText(r), "info"];
 }
@@ -44,7 +45,7 @@ function Opened({ row, jump, onJumped }: { row: HistoryRow; jump: boolean; onJum
       )}
       {item.output.length > 0
         ? <pre className={`${styles.code} ${styles.historyOutput}`} tabIndex={0} aria-label="Output">{item.output.map((line, i) => <span key={i}>{line || " "}</span>)}</pre>
-        : <p className={shared.hint}>No output: it ended before OpenTofu ran.</p>}
+        : row.kind !== "move" && <p className={shared.hint}>No output: it ended before OpenTofu ran.</p>}
     </>
   );
 }

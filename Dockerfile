@@ -222,6 +222,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.calendar"]
 
 FROM python AS infra
+# For code kept in the person's own Git repository.
+RUN apk add --no-cache git
 COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \

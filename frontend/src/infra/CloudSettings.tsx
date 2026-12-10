@@ -5,6 +5,7 @@ import { useNow } from "../hooks/useNow";
 import { useCloudAccounts } from "../api/useCloud";
 import { ago, PROVIDERS } from "./api";
 import { useEnvironments } from "./build/api";
+import AccountPlaces from "./places/AccountPlaces";
 import { removeRule, RULES_KEY, useRules } from "./drift/api";
 import shared from "./Infra.module.css";
 
@@ -67,6 +68,7 @@ export function CloudSettings() {
     <p role="status">{s?.checking ? "Checking every environment now. Build shows the results." : note}</p>
   </section>
   <ExpectedChanges />
+  <AccountPlaces />
   </>;
 }
 

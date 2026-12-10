@@ -8,6 +8,8 @@ import BuildCanvas, { DRAG_TYPE } from "./BuildCanvas";
 import Form from "./Form";
 import Graph from "./Graph";
 import PlanView from "./PlanView";
+import Pushed from "../places/Pushed";
+import WhereItLives from "../places/WhereItLives";
 import FinalSnapshots from "./Snapshots";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import History, { historyItemId } from "./History";
@@ -132,7 +134,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
   const [formId, setFormId] = useState(0);
   const select = (k: string | null) => { if (k !== selected) setFormId(n => n + 1); setSelected(k); };
   const [driftOpen, setDriftOpen] = useState(false);
-  const [graph, setGraph] = useState(false);
+  const [view, setView] = useState<"main" | "graph" | "place">("main");
   const [saved, setSaved] = useState<Saved | null>(null);
   const [pending, setPending] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -267,12 +269,13 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
         </nav>
         {!planId && (
           <span className={styles.seg} role="group" aria-label="View">
-            <button type="button" aria-pressed={!graph} onClick={() => setGraph(false)}>{code || env.from_cloud ? "Code" : "Design"}</button>
-            <button type="button" aria-pressed={graph} onClick={() => setGraph(true)}>Graph</button>
+            <button type="button" aria-pressed={view === "main"} onClick={() => setView("main")}>{code || env.from_cloud ? "Code" : "Design"}</button>
+            <button type="button" aria-pressed={view === "graph"} onClick={() => setView("graph")}>Graph</button>
+            <button type="button" aria-pressed={view === "place"} onClick={() => setView("place")}>Where it lives</button>
           </span>
         )}
         <StatusBadge status={env.status} unchecked={check?.status === "failed"} />
-        {driftCount > 0 && !planId && !code && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => { setGraph(false); setDriftOpen(o => graph || !o); }}>Drift {driftCount}</button>}
+        {driftCount > 0 && !planId && !code && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => { setView("main"); setDriftOpen(o => view !== "main" || !o); }}>Drift {driftCount}</button>}
         <label className={styles.protect}>
           <input type="checkbox" checked={env.protected} disabled={acting} onChange={e => act(async () => onEnv({ ...env, ...(await patchEnvironment(env.id, { protected: e.target.checked })) }))} />
           Protected
@@ -300,7 +303,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
         <div key={message} className={shared.alert} data-tone="warn">
           <span>{blocks.size} blocks need attention: {message}</span>
           <div className={styles.buttons}>
-            {[...blocks].map(([key, fields]) => <button key={key} type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => { setGraph(false); select(key); setDriftOpen(false); }}>{key}{fields.size > 0 && `: ${[...fields].join(", ")}`}</button>)}
+            {[...blocks].map(([key, fields]) => <button key={key} type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => { setView("main"); select(key); setDriftOpen(false); }}>{key}{fields.size > 0 && `: ${[...fields].join(", ")}`}</button>)}
           </div>
         </div>
       ))}
@@ -318,9 +321,12 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
       {!planId && drift.data?.checked_at && <p className={shared.hint}>Checked against the last scan, {ago(drift.data.checked_at, now)}.{defs.some(d => d.type === "bucket") ? " Bucket access, versioning and encryption are only checked by Review plan." : ""}</p>}
       {drift.isError && <p className={shared.alert} data-tone="warn"><span>Drift could not be checked. {failure(drift.error)}</span></p>}
 
+      {!planId && <Pushed envId={env.id} onReview={openPlan} />}
+
       {planId
         ? <PlanView env={{ ...env, definitions: defs }} planId={planId} focus={asked} onBack={back} onPlan={openPlan} onRun={onRun} onChanged={e => { setDefs(e.definitions); onEnv(e); }} />
-        : graph ? <Graph envId={env.id} onOpen={onResource} />
+        : view === "graph" ? <Graph envId={env.id} onOpen={onResource} />
+        : view === "place" ? <WhereItLives env={env} account={account} />
         : code ? <CodeSpace key={env.id} env={env} />
         : env.from_cloud ? <Written env={env} onResource={onResource} /> : (
           <>

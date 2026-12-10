@@ -135,4 +135,9 @@ async def test_a_push_waits_as_a_plan_and_the_state_moves_to_a_bucket_and_back(t
         await settled(cloud.app)
         assert "backend.tf" not in git(repo, "ls-tree", "-r", "--name-only", "main")
         assert actions(cloud.hub, "infra_state_move") == [("infra_state_move", "succeeded")] * 2
+        lines = (await client.get(f"/api/infra/environments/{env_id}/history")).json()["items"]
+        assert [(i["kind"], i["result"], i["message"]) for i in lines if i["kind"] == "move"] == [
+            ("move", "done", "Moved the state into OmniKrux."),
+            ("move", "done", "Moved the state to states."),
+        ]
         await applied(client, await plan_of(client, env_id))  # local state works again
