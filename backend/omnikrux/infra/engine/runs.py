@@ -23,6 +23,8 @@ from omnikrux.infra.engine.tofu import Run, TofuFailed
 from omnikrux.infra.models import Detail, Environment, Plan, Properties, Resource, Secret, utc
 
 WAIT = timedelta(minutes=10)
+# Plan.live key of a plan made from an edit of written code: {kind, base, what} (code_edit.py)
+EDIT = "_edit"
 GOING = ("planning", "waiting", "applying")
 STOPPED = "OmniKrux stopped during this run. Plan again to see where things stand."
 ONE_ACCOUNT = "An environment uses one account per cloud for now."
@@ -227,7 +229,8 @@ class Runs:
                 plan.changes = changes(shown, types, snapshots.removes_on(self.state.clock()))
                 plan.finals = snapshots.finals(shown)
                 plan.destructive = destructive(shown)
-                plan.live = kept_values(shown) if plan.adopt else {}
+                if plan.adopt:
+                    plan.live = kept_values(shown)
                 plan.planfile = self.state.box.encrypt(planfile)
                 plan.status = "ready"
                 environment.lock_file = run.lock_file
@@ -257,6 +260,7 @@ class Runs:
                     (environment.drift or {}).get("status") == "drifted"
                     and not found
                     and plan.definitions == (environment.applied or [])  # not an edit
+                    and EDIT not in (plan.live or {})
                 )
                 # code written from the cloud has nothing to apply: a change found is drift, seen
                 # by the user who asked, so no bell
@@ -303,6 +307,7 @@ class Runs:
             plan.status = "applying"
             await session.commit()
             outcome, message = "succeeded", None
+            edit = (plan.live or {}).get(EDIT)
             began = self.state.clock()
             owners = {
                 d["key"]: (d["account_id"], d["provider"])
@@ -333,6 +338,8 @@ class Runs:
                     await run.apply(self.state.box.decrypt(plan.planfile))
                 plan.status = "applied"
                 environment.applied = plan.definitions
+                if edit:  # an edit of the written code: its files become the code
+                    environment.code = plan.code
                 environment.last_apply_at = self.state.clock()
                 environment.drift = None  # what was checked is gone: the next check says
                 try:  # bookkeeping: the next scan does it too, so it never fails the apply
@@ -364,7 +371,8 @@ class Runs:
             await history.record(
                 self.state, session, environment_id=plan.environment_id, kind="apply",
                 actor=plan.actor, started=began, result=history.RESULTS[plan.status],
-                changes=plan.changes, output=plan.output, message=message, plan_id=plan.id,
+                changes=plan.changes, output=plan.output, plan_id=plan.id,
+                message=message or (edit["what"] if edit else None),
             )  # fmt: skip
             await session.commit()
             await self._finish_audit(record, outcome, message)

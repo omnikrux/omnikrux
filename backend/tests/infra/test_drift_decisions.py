@@ -209,7 +209,7 @@ async def test_accept_writes_the_live_value_and_ends_the_drift(infra):
     assert history["items"][0]["message"] == "Kept the live value of web."
 
 
-async def test_accept_is_refused_for_code_from_the_cloud_and_a_missing_resource(infra):
+async def test_accept_is_refused_for_code_it_cant_write_and_a_missing_resource(infra):
     t = await setup(infra)
     await checked(t, [SIZE, {"key": "db", "type": "vm", "action": "create", "fields": []}])
     rows = {r["key"]: r for r in (await listed(t))["items"]}
@@ -220,9 +220,10 @@ async def test_accept_is_refused_for_code_from_the_cloud_and_a_missing_resource(
     async with t.state.sessionmaker() as session:
         (await session.get(Environment, t.id)).code = {"main.tf": "#"}
         await session.commit()
-    assert not (await listed(t))["items"][0]["can_accept"]
-    in_code = await decide(t, rows["web"]["id"], "accept")
-    assert in_code.status_code == 409 and in_code.json()["detail"]["code"] == "in_code"
+    flags = {r["key"]: r["can_accept"] for r in (await listed(t))["items"]}
+    assert flags == {"db": False, "web": True}
+    in_code = await decide(t, rows["web"]["id"], "accept")  # no block of web in this code
+    assert in_code.status_code == 422 and in_code.json()["detail"]["code"] == "cant_keep"
     async with t.state.sessionmaker() as session:
         (await session.get(Environment, t.id)).drift = None  # applied since: the rows are stale
         await session.commit()
