@@ -6,6 +6,7 @@ import { ago, type Account } from "../api";
 import { chooseDrift, countsText, goneText, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, useHistory, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
 import BuildCanvas, { DRAG_TYPE } from "./BuildCanvas";
 import Form from "./Form";
+import Graph from "./Graph";
 import PlanView from "./PlanView";
 import FinalSnapshots from "./Snapshots";
 import { CopyButton } from "../../features/inspector/CopyButton";
@@ -119,7 +120,7 @@ function DriftList({ drift, busy, oracle, onChoose }: { drift: Drift[]; busy: bo
   );
 }
 
-function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun, onOpenCheck }: { env: Environment; plan?: string | null; first: boolean; returned: RefObject<boolean>; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void> }) {
+function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun, onOpenCheck, onResource }: { env: Environment; plan?: string | null; first: boolean; returned: RefObject<boolean>; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void>; onResource(id: string): void }) {
   const client = useQueryClient();
   const [defs, setDefs] = useState(env.definitions);
   const [selected, setSelected] = useState<string | null>(null);
@@ -127,6 +128,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
   const [formId, setFormId] = useState(0);
   const select = (k: string | null) => { if (k !== selected) setFormId(n => n + 1); setSelected(k); };
   const [driftOpen, setDriftOpen] = useState(false);
+  const [graph, setGraph] = useState(false);
   const [saved, setSaved] = useState<Saved | null>(null);
   const [pending, setPending] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -259,8 +261,14 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
         <nav className={styles.seg} aria-label={`Environments of ${env.service}`}>
           {siblings.map(s => <a key={s.id} href={`#/infra/build/${encodeURIComponent(s.id)}`} aria-current={s.id === env.id ? "page" : undefined}>{s.name}</a>)}
         </nav>
+        {!planId && (
+          <span className={styles.seg} role="group" aria-label="View">
+            <button type="button" aria-pressed={!graph} onClick={() => setGraph(false)}>{env.from_cloud ? "Code" : "Design"}</button>
+            <button type="button" aria-pressed={graph} onClick={() => setGraph(true)}>Graph</button>
+          </span>
+        )}
         <StatusBadge status={env.status} unchecked={check?.status === "failed"} />
-        {driftCount > 0 && !planId && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => setDriftOpen(o => !o)}>Drift {driftCount}</button>}
+        {driftCount > 0 && !planId && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => { setGraph(false); setDriftOpen(o => graph || !o); }}>Drift {driftCount}</button>}
         <label className={styles.protect}>
           <input type="checkbox" checked={env.protected} disabled={acting} onChange={e => act(async () => onEnv({ ...env, ...(await patchEnvironment(env.id, { protected: e.target.checked })) }))} />
           Protected
@@ -288,7 +296,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
         <div key={message} className={shared.alert} data-tone="warn">
           <span>{blocks.size} blocks need attention: {message}</span>
           <div className={styles.buttons}>
-            {[...blocks].map(([key, fields]) => <button key={key} type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => { select(key); setDriftOpen(false); }}>{key}{fields.size > 0 && `: ${[...fields].join(", ")}`}</button>)}
+            {[...blocks].map(([key, fields]) => <button key={key} type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => { setGraph(false); select(key); setDriftOpen(false); }}>{key}{fields.size > 0 && `: ${[...fields].join(", ")}`}</button>)}
           </div>
         </div>
       ))}
@@ -308,6 +316,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
 
       {planId
         ? <PlanView env={{ ...env, definitions: defs }} planId={planId} focus={asked} onBack={back} onPlan={openPlan} onRun={onRun} onChanged={e => { setDefs(e.definitions); onEnv(e); }} />
+        : graph ? <Graph envId={env.id} onOpen={onResource} />
         : env.from_cloud ? <Written env={env} /> : (
           <>
             <div className={styles.mid}>
@@ -335,7 +344,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
   );
 }
 
-export default function Editor({ id, plan, accounts, environments }: { id: string; plan?: string | null; accounts: Account[]; environments: Environment[] }) {
+export default function Editor({ id, plan, accounts, environments, onResource }: { id: string; plan?: string | null; accounts: Account[]; environments: Environment[]; onResource(id: string): void }) {
   const q = useEnvironment(id);
   const client = useQueryClient();
   const [revision, setRevision] = useState(0);
@@ -377,7 +386,7 @@ export default function Editor({ id, plan, accounts, environments }: { id: strin
   const snapshots = environments.find(e => e.id === id)?.snapshots ?? env.snapshots ?? [];
   return (
     <>
-      <Workspace key={revision} plan={revision === 0 ? plan : null} first={revision === 0} returned={returned} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} onOpenCheck={openCheck} />
+      <Workspace key={revision} plan={revision === 0 ? plan : null} first={revision === 0} returned={returned} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} onOpenCheck={openCheck} onResource={onResource} />
       <FinalSnapshots envId={id} rows={snapshots} />
       <History envId={id} open={openHistory} onOpen={setOpenHistory} jump={jump} onJumped={() => setJump(null)} />
     </>

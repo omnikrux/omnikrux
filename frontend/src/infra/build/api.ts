@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { deleteEmpty, getJson, patchJson, postJson, putJson } from "../../api/http";
 import type { Provider } from "../api";
 
@@ -48,6 +48,12 @@ export interface Saved { code: Record<string, string>; problems: { key: string |
 export interface Drift { key: string; field: string; definition: unknown; live: unknown; missing?: boolean }
 export interface AdoptRow { id: string; name: string; type: string; provider: Provider; include: boolean; reason: string | null; pickable: boolean }
 
+export interface GraphNode {
+  id: string; type: string; name: string; resource_id: string | null; column: "outside" | "network" | "blocks" | "running" | "users";
+  count: number; external: boolean; drift: number;
+}
+export interface GraphOut { nodes: GraphNode[]; edges: { from: string; to: string }[]; folded: boolean; notes: string[] }
+
 const BASE = "/api/infra";
 const enc = encodeURIComponent;
 export const keepSnapshot = (id: string) => postJson<Snapshot>(`${BASE}/snapshots/${enc(id)}/keep`);
@@ -79,6 +85,9 @@ export const useEnvironment = (id: string) => useQuery({
   queryKey: ["infra", "environment", id], queryFn: () => getJson<Environment>(env(id)), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false,
   // The editor keeps its own definitions, so reading again only brings the status up to date.
   refetchInterval: q => (["applying", "planning", "waiting_delete"].includes(q.state.data?.status ?? "") ? 5_000 : false),
+});
+export const useGraph = (id: string, fold: "auto" | "on" | "off") => useQuery({
+  queryKey: ["infra", "environment", id, "graph", fold], queryFn: () => getJson<GraphOut>(`${env(id)}/graph?fold=${fold}`), placeholderData: keepPreviousData, retry: false,
 });
 /** Newest first; refreshed with the environment, so a finished run or check shows up. */
 export const useHistory = (id: string) => useQuery({

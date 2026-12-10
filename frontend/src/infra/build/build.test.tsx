@@ -51,6 +51,7 @@ function serve() {
     return answer({ detail: { code: "nope", message: "No such thing." } }, 404);
   }));
 }
+const node = (id: string, column: string, over = {}) => ({ id, type: id.split(".")[0], name: id.split(".")[1], resource_id: null, column, count: 1, external: false, drift: 0, ...over });
 const sent = (method: string, url: string) => calls.filter(c => c.method === method && c.url === url);
 const open = (hash: string) => {
   location.hash = hash;
@@ -717,5 +718,38 @@ describe("the review fixes of the build screens", () => {
     env = environment({ from_cloud: true, definitions: [], resources: [{ id: "r1", name: "logs", type: "S3 buckets", address: "aws_s3_bucket.logs", status: "in_code" } as never] });
     open("#/infra/build/e1");
     expect(await screen.findByRole("cell", { name: "S3 bucket" })).toBeTruthy();
+  });
+});
+
+describe("Graph", () => {
+  const url = "GET /api/infra/environments/e1/graph?fold=auto";
+  const show = async () => {
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Graph" }));
+  };
+
+  it("draws the state, highlights a clicked node, links its drift and opens the Inspector", async () => {
+    routes[url] = () => [200, {
+      nodes: [node("aws_vpc.main", "outside", { external: true }), node("aws_instance.web", "running", { resource_id: "r1", drift: 2 }), node("aws_s3_bucket.logs", "blocks")],
+      edges: [{ from: "aws_instance.web", to: "aws_vpc.main" }], folded: false, notes: [],
+    }];
+    await show();
+    const web = await screen.findByRole("button", { name: /^web, .*2 changes to decide/ });
+    fireEvent.keyDown(web, { key: "Enter" });
+    expect(web.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /^logs,/ }).hasAttribute("data-faint")).toBe(true);
+    expect(screen.getByRole("link", { name: "Review the drift" }).getAttribute("href")).toBe("#/infra/drift?environment=e1");
+    await waitFor(() => expect(calls.some(c => c.url === "/api/infra/resources/r1")).toBe(true));
+    expect(location.hash).toBe("#/infra/build/e1");
+    fireEvent.keyDown(web, { key: "Escape" });
+    expect(web.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("unfolds a folded state, and says so when there is no state", async () => {
+    routes[url] = () => [200, { nodes: [node("aws_instance.*", "running", { count: 301 })], edges: [], folded: true, notes: [] }];
+    routes["GET /api/infra/environments/e1/graph?fold=off"] = () => [409, { detail: { code: "no_state", message: "None." } }];
+    await show();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Fold same types" }));
+    expect(await screen.findByText(/This environment has no state yet/)).toBeTruthy();
   });
 });
