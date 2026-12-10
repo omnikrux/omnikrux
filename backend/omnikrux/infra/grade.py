@@ -15,8 +15,8 @@ from pydantic import BaseModel, StringConstraints
 from sqlalchemy import bindparam, delete, select, update
 
 from omnikrux.audit.store import actor_of
-from omnikrux.infra import rules
-from omnikrux.infra.environments import begin, finish, label
+from omnikrux.infra import code_edit, rules
+from omnikrux.infra.environments import begin, finish, label, plan_out
 from omnikrux.infra.models import (
     Account,
     Coverage,
@@ -553,6 +553,73 @@ async def run(state, account_id: str, now: datetime) -> None:
 router = APIRouter()
 
 Status = Literal["open", "dismissed", "resolved"]
+
+
+def _set(**values) -> Callable:
+    return lambda code, address, state: code_edit.with_fields(code, address, values)
+
+
+def _tag(name: str, column: str) -> Callable:
+    """The state's service or environment name added to the block's `tags`, when it holds them
+    as a literal map."""
+
+    def fix(code, address, state):
+        if not getattr(state, column):
+            raise ValueError("no value to tag with")
+        return code_edit.with_fields(code, address, {"tags": {name: getattr(state, column)}},
+                                     merge=True)  # fmt: skip
+
+    return fix
+
+
+def _s3_public_access(code, address, state):
+    blocked = {"block_public_acls": True, "block_public_policy": True,
+               "ignore_public_acls": True, "restrict_public_buckets": True}  # fmt: skip
+    return code_edit.with_beside(code, address, "aws_s3_bucket_public_access_block", "bucket",
+                                 blocked)  # fmt: skip
+
+
+# Rules with a safe automatic fix, per OpenTofu type ("*" any): a function of (code, address,
+# state) to the fixed code, ValueError when this code can't take it. Safe means in place, no cost
+# and no data at risk, so encryption (replaces), backups (cost) and purge protection (can't be
+# undone) keep their fix text only, and so does the owner tag (OmniKrux can't know the owner).
+FIXES: dict[str, dict[str, Callable]] = {
+    "public-storage": {
+        "aws_s3_bucket": _s3_public_access,
+        "azurerm_storage_account": _set(allow_nested_items_to_be_public=False),
+    },
+    "aws-rds-deletion-protection": {"aws_db_instance": _set(deletion_protection=True)},
+    "aws-rds-minor-upgrade": {"aws_db_instance": _set(auto_minor_version_upgrade=True)},
+    "aws-ebs-gp2": {"aws_ebs_volume": _set(type="gp3")},
+    "azure-storage-http": {"azurerm_storage_account": _set(https_traffic_only_enabled=True)},
+    "azure-storage-tls": {"azurerm_storage_account": _set(min_tls_version="TLS1_2")},
+    "no-service-tag": {"*": _tag("service", "service")},
+    "no-env-tag": {"*": _tag("environment", "environment")},
+}
+
+
+def _fixer(rule: str, address: str | None) -> Callable | None:
+    fixes = FIXES.get(rule, {})
+    if not address or "[" in address:  # one of count or for_each: the block writes them all
+        return None
+    return fixes.get(address.split(".")[0], fixes.get("*"))
+
+
+async def _written(session, rids) -> dict[str, tuple[str, SplitState, Environment]]:
+    """Each resource that has a block in its environment's written code: its address, state and
+    environment."""
+    members = list(await session.execute(
+        select(SplitMember.resource_id, SplitMember.address, SplitState)
+        .join(SplitState, SplitState.id == SplitMember.state_id)
+        .where(SplitMember.resource_id.in_(rids), SplitMember.address.is_not(None),
+               SplitState.environment_id.is_not(None))
+    ))  # fmt: skip
+    envs = {e.id: e for e in await session.scalars(
+        select(Environment).where(Environment.id.in_({s.environment_id for _, _, s in members})))}  # fmt: skip
+    return {rid: (address, state, envs[state.environment_id]) for rid, address, state in members
+            if state.environment_id in envs and envs[state.environment_id].code}  # fmt: skip
+
+
 FINDINGS_CAP = 1000  # shortcut: no paging, the list stops at 1000; page when an estate needs more
 
 
@@ -568,6 +635,25 @@ def letter(score: int | None) -> str | None:
 
 def _score(checked: int, passed: int) -> int | None:
     return round(100 * passed / checked) if checked else None
+
+
+async def resource_weights(session, ids) -> dict[str, list[int]]:
+    """Each graded resource's [checked, passed] weights, the grade's sums one resource at a time."""
+    failing = set(
+        (await session.execute(
+            select(Finding.resource_id, Finding.rule)
+            .where(Finding.account_id.in_(ids), Finding.status == "open")
+        )).all()
+    )  # fmt: skip
+    weights: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for g in await session.scalars(select(Grade).where(Grade.account_id.in_(ids))):
+        for rid, line in g.checks.items():
+            for rule_id in line.split():
+                if rule_id in RULES:
+                    weight = WEIGHT[RULES[rule_id].severity]
+                    weights[rid][0] += weight
+                    weights[rid][1] += 0 if (rid, rule_id) in failing else weight
+    return weights
 
 
 async def _environments(session, ids: set[str]) -> tuple[dict[str, str], dict[str, Environment]]:
@@ -681,7 +767,10 @@ async def grade(
     }  # fmt: skip
 
 
-def finding_out(f: Finding, r: Resource, env_id: str | None, envs: dict) -> dict:
+def finding_out(
+    f: Finding, r: Resource, env_id: str | None, envs: dict, address: str | None = None
+) -> dict:
+    """`address`: the resource's block in written code, when it has one."""
     rule = RULES.get(f.rule)
     return {
         "id": f.id, "rule": f.rule,
@@ -694,6 +783,7 @@ def finding_out(f: Finding, r: Resource, env_id: str | None, envs: dict) -> dict
         "environment_name": label(envs[env_id]) if env_id in envs else None,
         "found_at": iso(f.found_at), "dismissed_by": f.dismissed_by,
         "dismissed_at": iso(f.dismissed_at), "reason": f.reason,
+        "fixable": _fixer(f.rule, address) is not None,
     }  # fmt: skip
 
 
@@ -727,9 +817,14 @@ async def findings(
     rows.sort(
         key=lambda x: (rank.get(x[0].severity, 9), -utc(x[0].found_at).timestamp(), x[1].name)
     )
+    shown = rows[:FINDINGS_CAP]
+    written = await _written(session, {f.resource_id for f, _ in shown if f.rule in FIXES})
     return {
         "items": [
-            finding_out(f, r, env_of.get(f.resource_id), envs) for f, r in rows[:FINDINGS_CAP]
+            finding_out(
+                f, r, env_of.get(f.resource_id), envs, written.get(f.resource_id, (None,))[0]
+            )
+            for f, r in shown
         ],
         "total": len(rows),
     }
@@ -738,8 +833,8 @@ async def findings(
 @router.get("/grade/rules")
 async def rule_list() -> dict:
     return {"items": [{"id": r.id, "title": r.title, "category": r.category,
-                       "severity": r.severity, "providers": list(r.providers)}
-                      for r in RULES.values()]}  # fmt: skip
+                       "severity": r.severity, "providers": list(r.providers),
+                       "fixable": r.id in FIXES} for r in RULES.values()]}  # fmt: skip
 
 
 async def _finding(request: Request, session, finding_id: str) -> tuple[Finding, Resource]:
@@ -753,7 +848,8 @@ async def _finding(request: Request, session, finding_id: str) -> tuple[Finding,
 
 async def _answer(session, f: Finding, r: Resource) -> dict:
     env_of, envs = await _environments(session, {f.account_id})
-    return finding_out(f, r, env_of.get(r.id), envs)
+    written = await _written(session, {r.id})
+    return finding_out(f, r, env_of.get(r.id), envs, written.get(r.id, (None,))[0])
 
 
 async def _move(request, session, f: Finding, r: Resource, action, details: dict, values: dict):
@@ -803,3 +899,25 @@ async def reopen(finding_id: str, request: Request, session: Session) -> dict:
         {},
         {"status": "open", "dismissed_by": None, "dismissed_at": None, "reason": None},
     )
+
+
+@router.post("/grade/findings/{finding_id}/fix", status_code=201)
+async def fix(finding_id: str, request: Request, session: Session) -> dict:
+    """The rule's safe fix written into the resource's block, as a plan in its state. The finding
+    closes when the next scan finds the resource fixed."""
+    f, r = await _finding(request, session, finding_id)
+    if f.status != "open":
+        raise fail(409, f.status, f"This finding is {f.status}; only an open one can be fixed.")
+    address, state, environment = (await _written(session, {r.id})).get(r.id, (None, None, None))
+    fixer = _fixer(f.rule, address)
+    try:
+        if fixer is None:
+            raise ValueError("no fix")
+        files = fixer(environment.code, address, state)
+    except (ValueError, LookupError):
+        raise fail(409, "no_code_fix", "OmniKrux can't write this fix into the code. Follow the "
+                   "fix text instead.") from None  # fmt: skip
+    title = RULES[f.rule].title if f.rule in RULES else f.rule
+    plan = await code_edit.plan_edit(request, session, environment, files, "grade_fix",
+                                     f"Grade fix: {title} on {address}")  # fmt: skip
+    return {"plan": plan_out(plan, environment), "environment_id": environment.id}
