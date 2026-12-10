@@ -70,6 +70,7 @@ describe("code text", () => {
     expect(conflictLine(MAIN, decision)).toBe(5);
     expect(conflictLine(MAIN, { ...decision, field: "extras.tags.owner" })).toBe(7);
     expect(conflictLine(MAIN, { ...decision, key: "gone" })).toBeNull();
+    expect(conflictLine(MAIN.replace('"orders"', '"shop_orders__a"'), { ...decision, key: "shop-orders" })).toBe(5);
   });
 
   it("reads typed values by kind", () => {
@@ -89,6 +90,9 @@ describe("code mode", () => {
     fireEvent.keyDown(box, { key: "s", ctrlKey: true });
     await waitFor(() => expect(location.hash).toBe("#/infra/build/e1?plan=p1"));
     expect(posted()[0].body).toEqual({ files: [{ name: "main.tf", text: changed }], version: "v1" });
+    // The plan may fail or be left: the edit is still there.
+    location.hash = "#/infra/build/e1";
+    expect((await screen.findByRole("textbox", { name: "main.tf" }) as HTMLTextAreaElement).value).toBe(changed);
   });
 
   it("names the file and line of code that does not parse", async () => {
@@ -107,6 +111,18 @@ describe("code mode", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
     await waitFor(() => expect(posted()[0].body).toEqual({ choice: "accept" }));
     expect(screen.getByRole("textbox", { name: "main.tf, lines 1 to 6" })).toBeTruthy();
+  });
+
+  it("keeps the cursor on a new line typed above a drift note", async () => {
+    decisions = [decision];
+    openCode();
+    await screen.findByRole("button", { name: "Accept" });
+    const above = screen.getByRole("textbox", { name: "main.tf, lines 1 to 6" }) as HTMLTextAreaElement;
+    above.focus();
+    fireEvent.change(above, { target: { value: `${above.value}\n`, selectionStart: above.value.length + 1 } });
+    const below = document.activeElement as HTMLTextAreaElement;
+    expect(below.getAttribute("aria-label")).toMatch(/lines 7 to/);
+    expect(below.selectionStart).toBe(0);
   });
 
   it("is read only for a design with no written code", async () => {

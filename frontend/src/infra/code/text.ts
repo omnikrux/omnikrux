@@ -4,10 +4,10 @@ import type { Decision } from "../drift/api";
 const bare = (line: string) => line.replace(/"(?:\\.|[^"\\])*"/g, '""').replace(/(#|\/\/).*$/, "").replace(/\/\*.*?\*\//g, "");
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** First and last line (from 0) of `resource "type" "name"`, or null. */
-export function blockRange(text: string, type: string, name: string): [number, number] | null {
+/** First and last line (from 0) of `resource "type" "name"`, or null. A RegExp name matches the label by pattern. */
+export function blockRange(text: string, type: string, name: string | RegExp): [number, number] | null {
   const lines = text.split("\n");
-  const head = new RegExp(`^\\s*resource\\s+"${escape(type)}"\\s+"${escape(name)}"\\s*\\{`);
+  const head = new RegExp(`^\\s*resource\\s+"${escape(type)}"\\s+"${typeof name === "string" ? escape(name) : name.source}"\\s*\\{`);
   const start = lines.findIndex(l => head.test(l));
   if (start < 0) return null;
   let depth = 0, tag: string | null = null;
@@ -30,7 +30,8 @@ export function splitAddress(address: string): [string, string] {
 /** The line a decision's attribute is on, or its block's first line; null when this text has no such block. */
 export function conflictLine(text: string, d: Pick<Decision, "key" | "resource_type" | "field">): number | null {
   const [type, name] = d.key.includes(".") ? splitAddress(d.key) : [d.resource_type, d.key];
-  const range = blockRange(text, type, name);
+  // A key is the label as the server shortens it: `_` shown as `-`, and anything from `__` dropped.
+  const range = blockRange(text, type, name) ?? blockRange(text, type, new RegExp(`${escape(name).replace(/-/g, "[-_]")}(?:__\\w*)?`));
   if (!range) return null;
   const lines = text.split("\n").slice(range[0], range[1] + 1);
   const path = (d.field ?? "").replace(/^(core|extras)\./, "").split(".").filter(Boolean).reverse();

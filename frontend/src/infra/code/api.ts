@@ -31,5 +31,10 @@ const at = (id: string, address: string) => `${env(id)}/resources/${encodeURICom
 export const useFields = (id: string, address: string) => useQuery({ queryKey: [...CODE_KEY, id, "fields", address], queryFn: () => getJson<Fields>(`${at(id, address)}/fields`), ...fresh });
 export const editFields = (id: string, address: string, set: Record<string, unknown>, version: string) => post<Plan>(`${at(id, address)}/edit`, { set, version });
 
+/** Ctrl+S (or Cmd+S) makes the plan instead of saving the page. */
+export const saveKey = (plan: () => void) => (e: { ctrlKey: boolean; metaKey: boolean; key: string; preventDefault(): void }) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); plan(); }
+};
+
 /** The plan screen lives in Build. */
 export const openPlan = (environmentId: string, planId: string) => { location.hash = `#/infra/build/${encodeURIComponent(environmentId)}?plan=${encodeURIComponent(planId)}`; };

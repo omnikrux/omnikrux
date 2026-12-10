@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { CopyButton } from "../../features/inspector/CopyButton";
@@ -9,7 +9,7 @@ import { Failed, plural, Skeleton } from "../discovery/parts";
 import { DECISIONS_KEY, useDecisions, type Decision } from "../drift/api";
 import { headline } from "../drift/Drift";
 import shared from "../Infra.module.css";
-import { CODE_KEY, openPlan, planCode, refusalOf, useCode, type Code, type CodeFile } from "./api";
+import { CODE_KEY, openPlan, planCode, refusalOf, saveKey, useCode, type Code, type CodeFile } from "./api";
 import styles from "./Code.module.css";
 import CodeText from "./CodeText";
 import Conflict from "./Conflict";
@@ -19,6 +19,8 @@ import { conflictLine } from "./text";
 /** Unplanned edits per environment, so looking at another page does not lose them. */
 const drafts = new Map<string, { version: string; files: CodeFile[] }>();
 export const forgetDrafts = () => drafts.clear();
+// Here and not in the editor, so closing the tab warns from any page.
+window.addEventListener("beforeunload", e => { if (drafts.size) e.preventDefault(); });
 
 function Tree({ env, files, file, perFile, dirty, onFile }: { env: Environment; files: CodeFile[]; file: string; perFile: Map<string, number>; dirty: Set<string>; onFile(name: string): void }) {
   const list = useEnvironments().data?.environments ?? [env];
@@ -54,24 +56,21 @@ function Tree({ env, files, file, perFile, dirty, onFile }: { env: Environment; 
 function Files({ env, code, reload }: { env: Environment; code: Code; reload(): void }) {
   const now = useNow(30_000);
   const client = useQueryClient();
-  const [draft, setDraft] = useState(() => drafts.get(env.id) ?? null);
+  const [held, setDraft] = useState(() => drafts.get(env.id) ?? null);
+  const saved = new Map(code.files.map(f => [f.name, f.text]));
+  // A draft outlives its plan (it can fail or be left), and ends once the saved code says the same.
+  const draft = held && held.files.some(f => saved.get(f.name) !== f.text) ? held : null;
+  if (!draft) drafts.delete(env.id);
   const [chosen, setChosen] = useState("main.tf");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const decisions = useDecisions(env.id).data?.items ?? [];
-  const keep = (next: typeof draft) => { if (next) drafts.set(env.id, next); else drafts.delete(env.id); setDraft(next); };
+  const keep = (next: typeof held) => { if (next) drafts.set(env.id, next); else drafts.delete(env.id); setDraft(next); };
   const stale = !!draft && draft.version !== code.version;
   const files = draft?.files ?? code.files;
   const file = files.find(f => f.name === chosen) ?? files[0];
-  const saved = new Map(code.files.map(f => [f.name, f.text]));
   const dirty = new Set(files.filter(f => saved.get(f.name) !== f.text).map(f => f.name));
   const unsaved = dirty.size > 0;
-  useEffect(() => {
-    if (!unsaved) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [unsaved]);
 
   const placed = new Map<string, { d: Decision; line: number }[]>();
   const elsewhere: Decision[] = [];
@@ -94,7 +93,7 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
     if (busy || !draft || !unsaved || stale || !code.editable) return;
     setBusy(true);
     setError(null);
-    planCode(env.id, files, draft.version).then(p => { drafts.delete(env.id); openPlan(env.id, p.id); }, setError).finally(() => setBusy(false));
+    planCode(env.id, files, draft.version).then(p => openPlan(env.id, p.id), setError).finally(() => setBusy(false));
   };
   const discard = () => { keep(null); setError(null); reload(); };
   const refusal = refusalOf(error);
@@ -102,7 +101,7 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
   const bad = refusal.file && refusal.line ? refusal : null;
 
   return (
-    <div className={styles.space}>
+    <div className={styles.space} onKeyDown={saveKey(plan)}>
       <Tree env={env} files={files} file={file?.name ?? ""} dirty={dirty} perFile={new Map([...placed].map(([k, v]) => [k, v.length]))} onFile={setChosen} />
       <section className={`${shared.island} ${styles.editor}`} aria-label="Code">
         <div className={styles.head}>
@@ -125,7 +124,7 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
         )}
         {elsewhere.length > 0 && <p className={shared.alert} data-tone="warn"><span>{plural(elsewhere.length, "drift decision")} with no matching block here: {elsewhere.map(d => `${d.key} (${headline(d).toLowerCase()})`).join(", ")}. <a href={`#/infra/drift?environment=${encodeURIComponent(env.id)}`}>Decide on the Drift page</a></span></p>}
         {file
-          ? <CodeText key={file.name} label={file.name} text={file.text} readOnly={!code.editable || busy} marked={bad?.file === file.name ? bad.line : undefined} onChange={edit} onPlan={plan}
+          ? <CodeText key={file.name} label={file.name} text={file.text} readOnly={!code.editable || busy} marked={bad?.file === file.name ? bad.line : undefined} onChange={edit}
               notes={(placed.get(file.name) ?? []).map(({ d, line }) => ({ key: d.id, line, node: <Conflict d={d} blocked={unsaved} onDone={decided} /> }))} />
           : <p className={`${shared.hint} ${styles.pad}`}>No code yet. Add a resource in the form.</p>}
       </section>

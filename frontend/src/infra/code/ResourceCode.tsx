@@ -4,7 +4,7 @@ import { failure, getJson } from "../../api/http";
 import type { Environment } from "../build/api";
 import { Failed, Skeleton } from "../discovery/parts";
 import shared from "../Infra.module.css";
-import { editFields, openPlan, planCode, refusalOf, useCode, useFields, type Field, type Fields } from "./api";
+import { editFields, openPlan, planCode, refusalOf, saveKey, useCode, useFields, type Field, type Fields } from "./api";
 import styles from "./Code.module.css";
 import CodeText from "./CodeText";
 import { useMode, type Mode } from "./mode";
@@ -45,15 +45,15 @@ function Form({ envId, data, reload }: { envId: string; data: Fields; reload(): 
     else set[f.name] = r.value;
   }
   const dirty = Object.keys(set).length > 0 && Object.keys(wrong).length === 0;
-  const save = (e: FormEvent) => {
-    e.preventDefault();
+  const save = (e?: FormEvent) => {
+    e?.preventDefault();
     if (!dirty || busy) return;
     setBusy(true);
     setError(null);
     editFields(envId, data.address, set, data.version).then(p => openPlan(envId, p.id), setError).finally(() => setBusy(false));
   };
   return (
-    <form className={styles.form} onSubmit={save}>
+    <form className={styles.form} onSubmit={save} onKeyDown={saveKey(save)}>
       {data.fields.map(f => {
         const id = `infra-field-${f.name}`;
         const text = typed[f.name] ?? asText(f);
@@ -92,7 +92,7 @@ function FieldsView({ envId, address }: { envId: string; address: string }) {
 /** The resource's own block as text: the same edit, made as lines. */
 function Block({ envId, address }: { envId: string; address: string }) {
   const q = useCode(envId);
-  const [typed, setTyped] = useState<string | null>(null);
+  const [typed, setTyped] = useState<{ text: string; version: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   if (q.isPending) return <Skeleton what="the code" />;
@@ -104,26 +104,30 @@ function Block({ envId, address }: { envId: string; address: string }) {
   const lines = found.f.text.split("\n");
   const [from, to] = found.range!;
   const block = lines.slice(from, to + 1).join("\n");
-  const dirty = typed !== null && typed !== block;
+  const dirty = typed !== null && typed.text !== block;
+  const changed = dirty && typed.version !== code.version;
   const plan = () => {
-    if (!dirty || busy) return;
+    if (!dirty || changed || busy) return;
     setBusy(true);
     setError(null);
-    const text = [...lines.slice(0, from), typed, ...lines.slice(to + 1)].join("\n");
+    const text = [...lines.slice(0, from), typed.text, ...lines.slice(to + 1)].join("\n");
     planCode(envId, code.files.map(f => (f.name === found.f.name ? { ...f, text } : f)), code.version)
       .then(p => openPlan(envId, p.id), setError).finally(() => setBusy(false));
   };
+  const reload = () => { setTyped(null); setError(null); void q.refetch(); };
   return (
-    <>
+    <div className={styles.resource} onKeyDown={saveKey(plan)}>
       <p className={shared.hint}>{found.f.name}, from line {from + 1}</p>
-      <div className={styles.block}><CodeText label={`Code of ${address}`} text={typed ?? block} readOnly={!code.editable || busy} onChange={t => { setError(null); setTyped(t); }} onPlan={plan} /></div>
+      <div className={styles.block}><CodeText label={`Code of ${address}`} text={typed?.text ?? block} readOnly={!code.editable || busy} onChange={text => { setError(null); setTyped({ text, version: typed?.version ?? code.version }); }} /></div>
       {!code.editable && code.why_not && <p className={shared.hint}>{code.why_not}</p>}
-      <Problem error={error} onReload={() => { setTyped(null); setError(null); void q.refetch(); }} />
+      {changed
+        ? <p className={shared.alert} data-tone="warn" role="alert"><span><b>Someone else changed this code.</b></span><button type="button" className={shared.btn} onClick={reload}>Reload</button></p>
+        : <Problem error={error} onReload={reload} />}
       <div className={styles.row}>
-        {code.editable && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={!dirty || busy} onClick={plan}>{busy ? "Planning…" : "Make plan"}</button>}
+        {code.editable && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={!dirty || changed || busy} onClick={plan}>{busy ? "Planning…" : "Make plan"}</button>}
         <a href={`#/infra/build/${encodeURIComponent(envId)}`}>Open all files</a>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -135,13 +139,17 @@ export default function ResourceCode({ environmentId, resourceId }: { environmen
   });
   const global = useMode();
   const [own, setOwn] = useState<Mode | null>(null);
+  // Both ways of editing stay once opened, so switching keeps what was typed.
+  const [seen, setSeen] = useState<Mode[]>([]);
   const address = q.data?.resources?.find(r => r.id === resourceId)?.address;
   if (!address) return q.isError ? <Failed error={q.error} kept={false} retry={() => void q.refetch()} /> : null;
   const mode = own ?? global;
+  if (!seen.includes(mode)) setSeen([...seen, mode]);
   return (
     <section className={styles.resource}>
       <div className={styles.row}><h3>Written code</h3><ModeToggle value={mode} onChange={setOwn} label="Edit this resource as" /></div>
-      {mode === "code" ? <Block envId={environmentId} address={address} /> : <FieldsView envId={environmentId} address={address} />}
+      {seen.includes("code") && <div hidden={mode !== "code"}><Block envId={environmentId} address={address} /></div>}
+      {seen.includes("interactive") && <div hidden={mode !== "interactive"}><FieldsView envId={environmentId} address={address} /></div>}
     </section>
   );
 }
