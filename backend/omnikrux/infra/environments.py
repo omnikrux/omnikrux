@@ -1099,7 +1099,7 @@ async def keep(
         for row in rows:
             row.outcome, row.decided_by, row.decided_at = "accepted", actor_of(request), now
         entry = await history.record(
-            request.app.state, session, environment_id=environment.id, kind="drift",
+            request.app.state, session, environment_id=environment.id, kind="decision",
             actor=actor_of(request), started=now, result="done", changes=[],
             output=[], message=f"Kept the live value of {key}.",
         )  # fmt: skip

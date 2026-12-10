@@ -473,7 +473,7 @@ async def test_adopt_imports_and_ends_in_sync_then_drift(build):
     assert kept.json()["environment"]["status"] == "in_sync"
     assert kept.json()["environment"]["drift"]["status"] == "in_sync"
     rows = (await client.get(f"{url}/history")).json()["items"]
-    assert (rows[0]["kind"], rows[0]["message"]) == ("drift", "Kept the live value of web-1.")
+    assert (rows[0]["kind"], rows[0]["message"]) == ("decision", "Kept the live value of web-1.")
 
     build.app.state.clock = lambda: NOW + timedelta(minutes=15)
     build.readers["azure"].resources = []  # deleted in the cloud
