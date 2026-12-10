@@ -119,9 +119,9 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
               </p>
             </div>
           </div>
-          {g.not_checked > 0 && (
+          {(g.not_checked > 0 || g.not_checked_why.length > 0) && (
             <details className={styles.unchecked}>
-              <summary>{g.not_checked === 1 ? "1 rule could not run, so it is not counted" : `${g.not_checked.toLocaleString()} rules could not run, so they are not counted`}</summary>
+              <summary>{g.not_checked === 0 ? "Some resources could not be fully checked" : g.not_checked === 1 ? "1 rule could not run, so it is not counted" : `${g.not_checked.toLocaleString()} rules could not run, so they are not counted`}</summary>
               <ul className={shared.plain}>{g.not_checked_why.map((w, i) => <li key={i}><b>{w.service}</b> {w.reason}</li>)}</ul>
             </details>
           )}
