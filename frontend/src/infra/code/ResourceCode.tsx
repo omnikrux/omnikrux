@@ -63,7 +63,7 @@ function Form({ envId, data, reload }: { envId: string; data: Fields; reload(): 
           <div key={f.name} className={styles.field}>
             <label htmlFor={id}><code>{f.name}</code></label>
             {f.sensitive ? <p id={id} className={shared.hint}>Sensitive, so the value is not shown.</p>
-              : !f.editable ? <p id={id} className={styles.fixed}>{asText(f) || "Not set"}</p>
+              : !f.editable ? <p id={id} className={styles.fixed}>{f.kind === "block" ? "A nested block" : asText(f) || "Not set"}</p>
               : f.kind === "bool" ? <select {...input} onChange={e => change(e.target.value)}>{text !== "true" && text !== "false" && <option value="">Not set</option>}<option value="true">true</option><option value="false">false</option></select>
               : f.kind === "list" || f.kind === "map" ? <textarea {...input} rows={Math.min(8, text.split("\n").length)} spellCheck={false} onChange={e => change(e.target.value)} />
               : <input {...input} inputMode={f.kind === "number" ? "decimal" : undefined} spellCheck={false} onChange={e => change(e.target.value)} />}

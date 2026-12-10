@@ -23,6 +23,7 @@ from omnikrux.infra.models import (
     Resource,
     Snapshot,
     SplitMember,
+    SplitState,
     utc,
 )
 from omnikrux.infra.providers.base import Stored
@@ -377,6 +378,11 @@ async def resource(resource_id: str, request: Request, session: Session) -> dict
     row = await _resource(session, v, resource_id)
     props = await session.get(Properties, resource_id)
     member = await session.get(SplitMember, resource_id)
+    own = ownership(row)
+    # A block in written code names its environment before the first apply puts it in the state.
+    if own["environment_id"] is None and member and member.address:
+        state = await session.get(SplitState, member.state_id)
+        own["environment_id"] = state.environment_id if state else None
     near = select(Resource).where(Resource.account_id == row.account_id)
     parent = await session.get(Resource, row.parent_id) if row.parent_id else None
     children = await session.scalars(
@@ -398,7 +404,7 @@ async def resource(resource_id: str, request: Request, session: Session) -> dict
         "resource": v.resource(row) | {
             "created_at": iso(row.created_at),
             "first_seen": iso(row.first_seen), "last_seen": iso(row.last_seen),
-            "ownership": ownership(row), "cells": row.cells,
+            "ownership": own, "cells": row.cells,
             "looks": rules.look_list(row.looks), "related": related,
             "status": member.status if member else None,
             "exception_reason": member.exception_reason if member else None,

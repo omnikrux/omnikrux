@@ -279,6 +279,11 @@ async def test_a_design_shows_its_code_read_only(written):
     assert answer.status_code == 422 and answer.json()["detail"]["code"] == "not_editable"
 
 
+async def test_a_written_resource_names_its_environment_before_any_apply(written):
+    got = (await written.client.get(f"/api/infra/resources/{written.resource_id}")).json()
+    assert got["resource"]["ownership"]["environment_id"] == "env1"
+
+
 async def test_fields_show_values_hide_secrets_and_an_edit_is_a_plan_dropped_with_it(written):
     client = written.client
     url = f"/api/infra/environments/env1/resources/{quote('aws_s3_bucket.logs')}"

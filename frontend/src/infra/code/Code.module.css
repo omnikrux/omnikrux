@@ -19,7 +19,7 @@
 .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--okx-border); }
 .head b { font: 600 12.5px var(--okx-font-code); }
 .pad { padding: 0 14px; }
-.text { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 8px 0; font: 12.5px/20px var(--okx-font-code); }
+.text { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 8px 0; font: 12.5px/20px var(--okx-font-code); font-variant-ligatures: none; }
 .stretch { display: flex; width: max-content; min-width: 100%; }
 .gutter { position: sticky; left: 0; z-index: 1; flex: none; width: 52px; background: var(--okx-surface-1); text-align: right; color: var(--okx-text-faint); user-select: none; }
 .gutter span { display: block; padding-right: 12px; }
