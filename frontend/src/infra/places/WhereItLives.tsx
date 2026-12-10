@@ -135,7 +135,7 @@ function MoveForm({ env, account, place, busy, onPlan }: { env: Environment; acc
       <input className={shared.field} required={required} value={f[name]} spellCheck={false} placeholder={placeholder} onChange={e => setF({ ...f, [name]: e.target.value })} />
     </label>
   );
-  if (place.kind !== "omnikrux") return <div><button type="button" className={shared.btn} disabled={busy} onClick={() => onPlan({ kind: "omnikrux" })}>Plan a move back into OmniKrux</button></div>;
+  if (place.kind !== "omnikrux") return <div><button type="button" className={shared.btn} disabled={busy} onClick={() => onPlan({ kind: "omnikrux" })}>{busy ? "Checking…" : "Plan a move back into OmniKrux"}</button></div>;
   if (!kind) return <p className={shared.hint}>Keeping state in a {providerOf(account.provider).label} bucket comes later.</p>;
   return (
     <details className={styles.more}>
@@ -152,7 +152,7 @@ function MoveForm({ env, account, place, busy, onPlan }: { env: Environment; acc
             : <>{field("storage_account", "Storage account")}{field("container", "Container")}{field("resource_group", "Resource group")}</>}
           {field("key", "Key (optional)", false, `${folderPart(env.service)}/${folderPart(env.name)}.tfstate`)}
         </div>
-        <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy}>Plan the move</button>
+        <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy}>{busy ? "Checking…" : "Plan the move"}</button>
       </form>
     </details>
   );
