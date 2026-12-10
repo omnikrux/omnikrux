@@ -111,6 +111,8 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["infra_adopt", "Adopted cloud resources"],
   ["infra_snapshot_remove", "Removed a final snapshot"],
   ["infra_snapshot_keep", "Kept a final snapshot"],
+  ["infra_finding_dismiss", "Dismissed a grade finding"],
+  ["infra_finding_reopen", "Reopened a grade finding"],
   ["infra_codify", "Started writing cloud code"],
   ["infra_codify_cancel", "Cancelled writing cloud code"],
   ["infra_codify_answer", "Answered a cloud code question"],
