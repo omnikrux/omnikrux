@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import { ago, providerOf, RELATION, useDetail, type Resource } from "../api";
+import ResourceCode from "../code/ResourceCode";
 import { consoleUrl } from "../console";
 import { mapHash } from "./Discovery";
 import { AccessTab, ChangesTab, TabRow } from "../DebugTabs";
@@ -114,6 +115,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
               <div><dt>Created</dt><dd>{when(r.created_at)}</dd></div>
               <div><dt>Last seen</dt><dd>{when(r.last_seen)}</dd></div>
             </dl>
+            {own?.environment_id && <ResourceCode key={r.id} environmentId={own.environment_id} resourceId={r.id} />}
             {live.isFetching && <p className={base.hint} role="status"><span className={base.spin} aria-hidden="true" /> Reading the details from the cloud…</p>}
             {live.isError && <p className={base.alert} data-tone="warn" role="alert">Could not read the details from the cloud. {failure(live.error)}</p>}
             {live.data?.error && <p className={base.alert} data-tone="warn" role="alert">Could not read the details from the cloud: {live.data.error.message}</p>}

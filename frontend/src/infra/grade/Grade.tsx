@@ -6,7 +6,7 @@ import { ago, providerOf, type Account } from "../api";
 import { Failed, plural, Skeleton } from "../discovery/parts";
 import shared from "../Infra.module.css";
 import { CATEGORIES, dismiss, GRADE_KEY, reopen, SEVERITIES, STATUSES, useFindings, useGrade, type Finding, type Status, type Summary } from "./api";
-import { Seal, SEVERITY_TONE } from "./parts";
+import { FixButton, Seal, SEVERITY_TONE } from "./parts";
 import styles from "./Grade.module.css";
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -44,7 +44,7 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
       <p className={styles.fix}><b>Fix</b> {f.fix}</p>
       {f.status === "dismissed" && <p className={styles.note}>Dismissed{f.dismissed_by && ` by ${f.dismissed_by}`}{f.dismissed_at && ` on ${new Date(f.dismissed_at).toLocaleDateString()}`}: {f.reason}</p>}
       {f.status === "resolved" && <p className={styles.note}>Resolved: a later scan no longer found this.</p>}
-      {f.status === "open" && !asking && <div className={styles.acts}><button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss</button></div>}
+      {f.status === "open" && !asking && <div className={styles.acts}>{f.fixable && <FixButton id={f.id} title={f.title} />}<button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss</button></div>}
       {f.status === "open" && asking && (
         <form className={styles.acts} onSubmit={submit} onKeyDown={e => { if (e.key === "Escape") setAsking(false); }}>
           <label className={styles.reason}><span>Why is this fine?</span>

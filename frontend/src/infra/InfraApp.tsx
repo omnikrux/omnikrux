@@ -3,9 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
 import { ago, daysLeft, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
-import { useEnvironments } from "./build/api";
+import { useEnvironments, type Environment } from "./build/api";
 import Build, { buildHash } from "./build/Build";
 import Canvas from "./Canvas";
+import { getJson } from "../api/http";
+import { setMode, type Mode } from "./code/mode";
+import ModeToggle from "./code/ModeToggle";
 import CodeBar from "./discovery/CodeBar";
 import Discovery, { viewOf } from "./discovery/Discovery";
 import { useDecisions } from "./drift/api";
@@ -151,14 +154,23 @@ export default function InfraApp() {
 
   const view = viewOf(hash);
   const here = grading ? "grade" : drifting ? "drift" : building ? "build" : view ? view.name : "";
+  // Code mode's home is an environment's folder, so switching on Overview or the list goes there.
+  const switchMode = (mode: Mode) => {
+    setMode(mode);
+    if (mode !== "code" || !/^(#\/infra(\/build)?)?$/.test(location.hash)) return;
+    getJson<{ environments: Environment[] }>("/api/infra/environments").then(r => {
+      const first = r.environments.find(e => e.from_cloud) ?? r.environments[0];
+      if (first) location.hash = `#/infra/build/${encodeURIComponent(first.id)}`;
+    }, () => undefined);
+  };
   const views = (
-    <nav className={styles.views} aria-label="Cloud views">
+    <><nav className={styles.views} aria-label="Cloud views">
       {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"], ["drift", "Drift"], ["grade", "Grade"]].map(([id, label]) =>
         <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>
           {label}
           {id === "drift" && pending > 0 && <span className={styles.count}> {pending}<span className={styles.sr}> to decide</span></span>}
         </a>)}
-    </nav>
+    </nav><ModeToggle onChange={switchMode} /></>
   );
   const checkPath = (r: Resource) => setPath(p => ({ n: (p?.n ?? 0) + 1, ...endsFor(r) }));
   // The path drawer would lie over the canvas; its last answer is still drawn on it.

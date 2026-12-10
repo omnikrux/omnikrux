@@ -1,7 +1,7 @@
 import { Failed } from "../discovery/parts";
 import shared from "../Infra.module.css";
 import { useFindings, useGrade } from "./api";
-import { Seal, SEVERITY_TONE } from "./parts";
+import { FixButton, Seal, SEVERITY_TONE } from "./parts";
 import styles from "./Grade.module.css";
 
 /** The Inspector's Grade section: this resource's score and what is open on it. */
@@ -25,7 +25,7 @@ export default function GradeSection({ id, onClose }: { id: string; onClose(): v
             {open.data.items.map(f => (
               <li key={f.id} className={styles.line}>
                 <span className={shared.badge} data-tone={SEVERITY_TONE[f.severity]}>{f.severity}</span>
-                <span><b>{f.title}</b><small>{f.fix}</small></span>
+                <span><b>{f.title}</b><small>{f.fix}</small>{f.fixable && <FixButton id={f.id} title={f.title} />}</span>
               </li>
             ))}
           </ul>

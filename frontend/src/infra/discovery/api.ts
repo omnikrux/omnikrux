@@ -36,8 +36,8 @@ export interface CoverageAccount {
   services: { service: string; region: string | null; status: "read" | "denied" | "not_enabled" | "failed"; count: number | null; action: string | null; message: string | null }[];
 }
 export interface Coverage { accounts: CoverageAccount[] }
-export interface Tile { id: string; name: string; type: string; kind: string | null; state: string | null; ownership: Ownership; looks: Look[] }
-export interface Territory { service: string; env: string | null; region: string | null; protected: boolean; tiles: Tile[] }
+export interface Tile { id: string; name: string; type: string; kind: string | null; state: string | null; ownership: Ownership; looks: Look[]; grade?: "A" | "B" | "C" | "D" | "F" | null; drift?: number }
+export interface Territory { service: string; env: string | null; region: string | null; protected: boolean; grade?: Tile["grade"]; drift?: number; tiles: Tile[] }
 export interface MapOut { read_at: string | null; regions: (string | null)[]; territories: Territory[]; fog: { cloud_made: Tile[]; elsewhere: Tile[]; no_service: Tile[] } }
 
 const BASE = "/api/infra";

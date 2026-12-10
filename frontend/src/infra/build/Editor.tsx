@@ -15,6 +15,8 @@ import { blank, changedLines, connect, nextKey, ORACLE_LATER, remove, rename, sh
 import { StatusBadge } from "./Environments";
 import { plural } from "../discovery/parts";
 import { useSplit } from "../discovery/split";
+import CodeSpace from "../code/CodeSpace";
+import { setMode, useMode } from "../code/mode";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
@@ -32,6 +34,7 @@ function CodeDrawer({ code, before, saving, written }: { code: Record<string, st
         {files.map(f => <button key={f} type="button" className={styles.file} aria-pressed={f === file} onClick={() => setChosen(f)}>{f}</button>)}
         <span className={shared.push} role="status">{written ? "" : saving ? "Saving…" : code ? `${changed} ${changed === 1 ? "line" : "lines"} changed since you opened this` : ""}</span>
         {file && <CopyButton text={text} label="Copy this file" className={`${shared.btn} ${shared.btnSm}`} />}
+        <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => setMode("code")}>Open in Code mode</button>
       </div>
       {file
         ? <pre className={styles.code} tabIndex={0}>{text.split("\n").map((line, i) => <span key={i} data-changed={marks[i] || undefined}>{line || " "}</span>)}</pre>
@@ -64,11 +67,11 @@ function driftRows(d: Drift): [string, unknown, unknown][] {
 }
 
 /** An environment whose code came from the cloud: what it holds and what was written, read only. */
-function Written({ env }: { env: Environment }) {
+function Written({ env, onResource }: { env: Environment; onResource(id: string): void }) {
   return (
     <>
       <section className={`${shared.island} ${styles.written}`} aria-label="Resources in code">
-        <p>This environment's code was written from the cloud. You can read it and check it here. Editing it comes later.</p>
+        <p>This environment's code was written from the cloud. Open a resource to change a field, or use Code mode to edit the files.</p>
         {!!env.gone && <p role="status">Out of date: {goneText(env.gone)}. Check against the cloud to plan again.</p>}
         {!!env.needs_you && <p><a href="#/infra/code">{plural(env.needs_you, "resource")} {env.needs_you === 1 ? "needs" : "need"} you</a></p>}
         <div className={styles.writtenTable}>
@@ -77,7 +80,7 @@ function Written({ env }: { env: Environment }) {
             <tbody>
               {env.resources?.map(r => (
                 <tr key={r.id}>
-                  <td>{r.name}</td><td>{singular(r.type)}</td><td><code>{r.address}</code></td>
+                  <td><button type="button" className={shared.link} onClick={() => onResource(r.id)}>{r.name}</button></td><td>{singular(r.type)}</td><td><code>{r.address}</code></td>
                   <td>{r.status === "exceptions" ? `Exception: ${r.exception_reason}` : RESOURCE_STATUS[r.status] ?? r.status}</td>
                 </tr>
               ))}
@@ -122,6 +125,7 @@ function DriftList({ drift, busy, oracle, onChoose }: { drift: Drift[]; busy: bo
 
 function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun, onOpenCheck, onResource }: { env: Environment; plan?: string | null; first: boolean; returned: RefObject<boolean>; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void>; onResource(id: string): void }) {
   const client = useQueryClient();
+  const code = useMode() === "code";
   const [defs, setDefs] = useState(env.definitions);
   const [selected, setSelected] = useState<string | null>(null);
   // The form is remounted when another block is picked, not when this one is renamed, so focus stays.
@@ -263,12 +267,12 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
         </nav>
         {!planId && (
           <span className={styles.seg} role="group" aria-label="View">
-            <button type="button" aria-pressed={!graph} onClick={() => setGraph(false)}>{env.from_cloud ? "Code" : "Design"}</button>
+            <button type="button" aria-pressed={!graph} onClick={() => setGraph(false)}>{code || env.from_cloud ? "Code" : "Design"}</button>
             <button type="button" aria-pressed={graph} onClick={() => setGraph(true)}>Graph</button>
           </span>
         )}
         <StatusBadge status={env.status} unchecked={check?.status === "failed"} />
-        {driftCount > 0 && !planId && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => { setGraph(false); setDriftOpen(o => graph || !o); }}>Drift {driftCount}</button>}
+        {driftCount > 0 && !planId && !code && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => { setGraph(false); setDriftOpen(o => graph || !o); }}>Drift {driftCount}</button>}
         <label className={styles.protect}>
           <input type="checkbox" checked={env.protected} disabled={acting} onChange={e => act(async () => onEnv({ ...env, ...(await patchEnvironment(env.id, { protected: e.target.checked })) }))} />
           Protected
@@ -317,7 +321,8 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
       {planId
         ? <PlanView env={{ ...env, definitions: defs }} planId={planId} focus={asked} onBack={back} onPlan={openPlan} onRun={onRun} onChanged={e => { setDefs(e.definitions); onEnv(e); }} />
         : graph ? <Graph envId={env.id} onOpen={onResource} />
-        : env.from_cloud ? <Written env={env} /> : (
+        : code ? <CodeSpace key={env.id} env={env} />
+        : env.from_cloud ? <Written env={env} onResource={onResource} /> : (
           <>
             <div className={styles.mid}>
               <section className={`${shared.island} ${styles.palette}`} aria-label="Add a resource">

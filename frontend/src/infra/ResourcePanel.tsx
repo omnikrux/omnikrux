@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
 import { CopyButton } from "../features/inspector/CopyButton";
 import { ago, daysLeft, providerOf, RELATION, useDetail, useResource, type Detail, type Resource } from "./api";
+import ResourceCode from "./code/ResourceCode";
 import { consoleUrl } from "./console";
 import { AccessTab, ChangesTab, HealthTab, TabRow, type TabId } from "./DebugTabs";
 import { Coded } from "./discovery/parts";
@@ -88,6 +89,7 @@ export default function ResourcePanel({ id, now, onClose, onOpen, onCheckPath, o
               <div><dt>Last seen</dt><dd>{when(r.last_seen)}</dd></div>
             </dl>
             <GradeSection id={id} onClose={onClose} />
+            {r.ownership?.environment_id && <ResourceCode key={r.id} environmentId={r.ownership.environment_id} resourceId={r.id} />}
             {!!r.related?.length && (
               <section className={styles.sect}>
                 <h3>Related</h3>
