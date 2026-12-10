@@ -187,7 +187,7 @@ describe("editor", () => {
     open("#/infra/build/e1");
     fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));
     expect(screen.getByText("db.t3.large")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Keep live change" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Accept into code" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Put it back" }));
     expect(await screen.findByRole("region", { name: "Plan for orders / prod" })).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/drift/orders-db")[0].body).toEqual({ choice: "revert" });
@@ -287,6 +287,18 @@ describe("cloud settings", () => {
 
 describe("plan", () => {
   beforeEach(() => { env = environment({ status: "plan_waiting", plan_id: "p1" }); });
+  it("opens the plan named in the address, but never one of another environment", async () => {
+    env = environment();
+    routes["GET /api/infra/plans/p2/output?after=0"] = () => [200, { lines: [], next: 0 }];
+    routes["GET /api/infra/plans/p2"] = () => [200, plan({ id: "p2" })];
+    open("#/infra/build/e1?plan=p2");
+    expect(await screen.findByRole("button", { name: "Apply 1 change" })).toBeTruthy();
+    cleanup();
+    routes["GET /api/infra/plans/p2"] = () => [200, plan({ id: "p2", environment_id: "e2" })];
+    open("#/infra/build/e1?plan=p2");
+    expect(await screen.findByText("This plan belongs to another environment.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Apply/ })).toBeNull();
+  });
   it("refuses a delete on a protected environment until its name is typed", async () => {
     routes["POST /api/infra/plans/p1/apply"] = () => { current = plan({ status: "waiting", apply_at: new Date(Date.now() + 600_000).toISOString() }); return [200, current]; };
     open("#/infra/build/e1");
@@ -317,7 +329,7 @@ describe("plan", () => {
     routes["GET /api/infra/plans/p2"] = () => [200, plan({ id: "p2", status: "applied", changes: [] })];
     routes["GET /api/infra/plans/p2/output?after=0"] = () => [200, { lines: [], next: 0 }];
     open("#/infra/build/e1");
-    fireEvent.click(await screen.findByRole("button", { name: "Keep the live value" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Accept into code" }));
     expect(await screen.findByText("Applied.")).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(0);
   });
@@ -578,7 +590,7 @@ describe("the review fixes of the build screens", () => {
     expect(screen.getByText("Drifted")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Drift 1" }));
     expect(screen.getByRole("button", { name: "Put it back" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Keep live change" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Accept into code" })).toBeNull();
   });
   it("drops the drift banner once the live change is kept", async () => {
     env = environment({ status: "drift", drift: check({ status: "drifted", found_at: iso(2), counts: { added: 0, changed: 1, removed: 0 } }) });
@@ -589,7 +601,7 @@ describe("the review fixes of the build screens", () => {
     open("#/infra/build/e1");
     fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));
     expect(screen.getByText(/found the cloud no longer matches/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Keep live change" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept into code" }));
     await waitFor(() => expect(screen.queryByText(/found the cloud no longer matches/)).toBeNull());
     expect(screen.getByText("In sync")).toBeTruthy();
   });

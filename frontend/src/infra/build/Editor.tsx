@@ -108,7 +108,7 @@ function DriftList({ drift, busy, oracle, onChoose }: { drift: Drift[]; busy: bo
                 </table>
               )}
             <div className={styles.buttons}>
-              {!missing && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "keep")}>Keep live change</button>}
+              {!missing && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "keep")}>Accept into code</button>}
               {!oracle && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "revert")}>Put it back</button>}
             </div>
             {oracle && <p className={shared.hint}>{ORACLE_LATER} Until then it cannot be put back from here.</p>}
@@ -119,7 +119,7 @@ function DriftList({ drift, busy, oracle, onChoose }: { drift: Drift[]; busy: bo
   );
 }
 
-function Workspace({ env, first, returned, account, siblings, onEnv, onRun, onOpenCheck }: { env: Environment; first: boolean; returned: RefObject<boolean>; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void> }) {
+function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun, onOpenCheck }: { env: Environment; plan?: string | null; first: boolean; returned: RefObject<boolean>; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void> }) {
   const client = useQueryClient();
   const [defs, setDefs] = useState(env.definitions);
   const [selected, setSelected] = useState<string | null>(null);
@@ -134,7 +134,7 @@ function Workspace({ env, first, returned, account, siblings, onEnv, onRun, onOp
   const [acting, setActing] = useState(false);
   const [removing, setRemoving] = useState(false);
   // Arriving on a run that is waiting, applying or ready opens the plan. "Back to canvas" must stay on the canvas.
-  const [planId, setPlanId] = useState<string | null>(() => (first && ["plan_waiting", "planning", "waiting_delete", "applying"].includes(env.status) ? env.plan_id : null));
+  const [planId, setPlanId] = useState<string | null>(() => plan ?? (first && ["plan_waiting", "planning", "waiting_delete", "applying"].includes(env.status) ? env.plan_id : null));
   // A plan the user opened takes the focus; one that was already there when the page loaded does not.
   const [asked, setAsked] = useState(false);
   const openPlan = (id: string) => { setAsked(true); setPlanId(id); };
@@ -297,7 +297,7 @@ function Workspace({ env, first, returned, account, siblings, onEnv, onRun, onOp
         <p className={shared.alert}><span>{plural(from.count, "resource")} came from Split into this environment. They exist in the cloud already, so do not add them again here. <a href="#/infra/code">Write their code</a></span></p>
       )}
       {!planId && check?.status === "drifted" && check.counts && check.found_at && (
-        <p className={shared.alert} data-tone="warn"><span><b>Drifted.</b> {checkedBy(check.actor)} found the cloud no longer matches the code {ago(check.found_at, now)}: {countsText(check.counts).toLowerCase()}. {env.from_cloud ? "Check against the cloud" : "Review plan"} shows how to put it back.</span>{openCheck}</p>
+        <p className={shared.alert} data-tone="warn"><span><b>Drifted.</b> {checkedBy(check.actor)} found the cloud no longer matches the code {ago(check.found_at, now)}: {countsText(check.counts).toLowerCase()}. {env.from_cloud ? "Check against the cloud" : "Review plan"} shows how to put it back. <a href={`#/infra/drift?environment=${encodeURIComponent(env.id)}`}>Review the drift</a></span>{openCheck}</p>
       )}
       {!planId && check?.status === "failed" && (
         <p className={shared.alert} data-tone="warn"><span><b>Could not check</b> against the cloud {ago(check.checked_at, now)}. {check.message}</span>{openCheck}</p>
@@ -335,7 +335,7 @@ function Workspace({ env, first, returned, account, siblings, onEnv, onRun, onOp
   );
 }
 
-export default function Editor({ id, accounts, environments }: { id: string; accounts: Account[]; environments: Environment[] }) {
+export default function Editor({ id, plan, accounts, environments }: { id: string; plan?: string | null; accounts: Account[]; environments: Environment[] }) {
   const q = useEnvironment(id);
   const client = useQueryClient();
   const [revision, setRevision] = useState(0);
@@ -377,7 +377,7 @@ export default function Editor({ id, accounts, environments }: { id: string; acc
   const snapshots = environments.find(e => e.id === id)?.snapshots ?? env.snapshots ?? [];
   return (
     <>
-      <Workspace key={revision} first={revision === 0} returned={returned} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} onOpenCheck={openCheck} />
+      <Workspace key={revision} plan={revision === 0 ? plan : null} first={revision === 0} returned={returned} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} onOpenCheck={openCheck} />
       <FinalSnapshots envId={id} rows={snapshots} />
       <History envId={id} open={openHistory} onOpen={setOpenHistory} jump={jump} onJumped={() => setJump(null)} />
     </>

@@ -1,14 +1,15 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, postJson, putJson } from "../api/http";
 import { useNow } from "../hooks/useNow";
-import { ago } from "./api";
+import { ago, PROVIDERS } from "./api";
 import { useEnvironments } from "./build/api";
+import { removeRule, RULES_KEY, useRules } from "./drift/api";
 import shared from "./Infra.module.css";
 
 export interface DriftSettings { hours: 0 | 1 | 6 | 12 | 24; checked_at: string | null; next_at: string | null; checking: boolean }
-const URL = "/api/infra/drift/settings";
-const KEY = ["infra", "drift-settings"];
+export const DRIFT_URL = "/api/infra/drift/settings";
+export const DRIFT_KEY = ["infra", "drift-settings"];
 export const EVERY: { hours: DriftSettings["hours"]; label: string }[] = [
   { hours: 0, label: "Off" }, { hours: 1, label: "Every hour" }, { hours: 6, label: "Every 6 hours" }, { hours: 12, label: "Every 12 hours" }, { hours: 24, label: "Every 24 hours" },
 ];
@@ -26,15 +27,16 @@ export function nextText(s: DriftSettings, now: Date): string {
 export function CloudSettings() {
   const client = useQueryClient();
   const now = useNow(30_000);
-  const q = useQuery({ queryKey: KEY, queryFn: () => getJson<DriftSettings>(URL), refetchInterval: d => d.state.data?.checking ? 5_000 : 30_000 });
+  const q = useQuery({ queryKey: DRIFT_KEY, queryFn: () => getJson<DriftSettings>(DRIFT_URL), refetchInterval: d => d.state.data?.checking ? 5_000 : 30_000 });
   const [note, setNote] = useState("");
   async function save(run: () => Promise<DriftSettings>, done: string) {
     setNote("");
-    try { client.setQueryData(KEY, await run()); setNote(done); } catch (e) { setNote(failure(e)); }
+    try { client.setQueryData(DRIFT_KEY, await run()); setNote(done); } catch (e) { setNote(failure(e)); }
   }
   const s = q.data;
   const none = useEnvironments().data?.environments.length === 0;
-  return <section aria-labelledby="cloud-drift" style={{ maxWidth: "70ch", lineHeight: 1.5 }}>
+  return <>
+  <section aria-labelledby="cloud-drift" style={{ maxWidth: "70ch", lineHeight: 1.5 }}>
     <h2 id="cloud-drift" style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600 }}>Drift check</h2>
     <p>OmniKrux compares every environment written or applied in Build with the cloud, by planning only. It never applies anything. When the cloud no longer matches the code, the environment shows Drifted and the bell tells you once.</p>
     {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
@@ -42,7 +44,7 @@ export function CloudSettings() {
     {s && <>
       <label htmlFor="cloud-drift-every" style={{ display: "block", fontWeight: 600, margin: "12px 0 4px" }}>Check</label>
       <select id="cloud-drift-every" className={shared.field} style={{ maxWidth: 240 }} value={s.hours}
-        onChange={e => void save(() => putJson<DriftSettings>(URL, { hours: Number(e.target.value) }), "Saved")}>
+        onChange={e => void save(() => putJson<DriftSettings>(DRIFT_URL, { hours: Number(e.target.value) }), "Saved")}>
         {EVERY.map(o => <option key={o.hours} value={o.hours}>{o.label}</option>)}
       </select>
       <p>{none ? "No environments to check yet. Make one in Build." : `${s.checked_at ? `Last check ${ago(s.checked_at, now)}.` : "Not checked yet."} ${nextText(s, now)}`}</p>
@@ -50,5 +52,39 @@ export function CloudSettings() {
       <button type="button" className={shared.btn} aria-disabled={s.checking || none} onClick={() => { if (!s.checking && !none) void save(() => postJson<DriftSettings>("/api/infra/drift/check"), ""); }}>Check now</button>
     </>}
     <p role="status">{s?.checking ? "Checking every environment now. Build shows the results." : note}</p>
+  </section>
+  <ExpectedChanges />
+  </>;
+}
+
+/** The kinds of change that never ask for a decision. */
+function ExpectedChanges() {
+  const client = useQueryClient();
+  const q = useRules();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  async function remove(id: string) {
+    setBusy(true);
+    setNote("");
+    try { await removeRule(id); setNote("Removed"); await client.invalidateQueries({ queryKey: RULES_KEY }); heading.current?.focus(); } catch (e) { setNote(failure(e)); }
+    setBusy(false);
+  }
+  const rules = q.data?.items;
+  return <section aria-labelledby="cloud-expected" style={{ maxWidth: "70ch", lineHeight: 1.5, marginTop: 24 }}>
+    <h2 ref={heading} tabIndex={-1} id="cloud-expected" style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600 }}>Expected changes</h2>
+    <p>Changes of these kinds are normal, so the Drift page hides them and they do not mark an environment as drifted. Removing a rule takes effect at the next check; changes it already hid stay hidden until then.</p>
+    {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
+    {q.isError && <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><button type="button" className={shared.btn} onClick={() => void q.refetch()}>Try again</button></p>}
+    {rules && rules.length === 0 && <p className={shared.hint}>No rules. Add one from a card on the Drift page.</p>}
+    {rules && rules.length > 0 && <div className={shared.scrollX}><table className={shared.table}>
+      <thead><tr><th scope="col">Cloud</th><th scope="col">Resource type</th><th scope="col">Field</th><th scope="col">Added</th><th scope="col"><span className={shared.sr}>Remove</span></th></tr></thead>
+      <tbody>{rules.map(r => <tr key={r.id}>
+        <td>{PROVIDERS.find(p => p.id === r.provider)?.label ?? r.provider}</td><td className={shared.wrap}>{r.resource_type}</td><td className={shared.wrap}>{r.field}</td>
+        <td>{r.source === "builtin" ? "Built in" : `${r.created_by ?? "Someone"}, ${new Date(r.created_at).toLocaleDateString()}`}</td>
+        <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} style={{ whiteSpace: "nowrap" }} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r.id)}>Remove</button></td>
+      </tr>)}</tbody>
+    </table></div>}
+    <p role="status">{note}</p>
   </section>;
 }
