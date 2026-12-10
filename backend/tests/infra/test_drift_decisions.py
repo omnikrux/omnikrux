@@ -258,7 +258,7 @@ async def test_expect_hides_the_change_and_the_environment_is_in_sync(infra):
     hidden = await listed(t, "?expected=1")
     assert [r["field"] for r in hidden["items"]] == ["size"] and hidden["expected"] == 1
     history = (await t.infra.client.get(f"/api/infra/environments/{t.id}/history")).json()
-    assert history["items"][0]["message"] == "Expected changes to size of vm: 1 hidden."
+    assert history["items"][0]["message"] == "Expected: vm.size, 1 hidden."
 
     got = await checked(t, [SIZE])  # found again: still expected, no bell, History keeps it
     assert got["status"] == "in_sync" and len(infra.hub.notices) == 1
@@ -305,3 +305,40 @@ def test_security_fields_are_put_back(field):
 
     assert suggestion_of(field, False, False) == "put_back"
     assert suggestion_of("tags.team", False, False) == "accept"
+
+
+TAGS = {"name": "tags.team", "before": "ops", "after": "web"}
+DB = {"key": "db", "type": "vm", "action": "create", "fields": [], "note": None}
+
+
+async def decided_while_drifted(t) -> dict:
+    """The environment is still drifted, and History's newest line is the decision, not a check
+    that found nothing."""
+    got = (await t.infra.client.get(f"/api/infra/environments/{t.id}")).json()
+    assert got["status"] == "drift" and got["drift"]["status"] == "drifted"
+    rows = (await t.infra.client.get(f"/api/infra/environments/{t.id}/history")).json()["items"]
+    assert [r["kind"] for r in rows[:2]] == ["decision", "drift"]
+    assert rows[1]["changed"] + rows[1]["added"] > 0, "the check's own line is unchanged"
+    return rows[0]
+
+
+@pytest.mark.parametrize("choice", ["accept", "expect"])
+async def test_a_decision_with_drift_left_is_its_own_history_line(infra, choice):
+    t = await setup(infra)
+    await checked(t, [SIZE, DB])
+    row = next(r for r in (await listed(t))["items"] if r["field"] == "size")
+    answer = await decide(t, row["id"], choice)
+    assert answer.status_code == 200, answer.text
+    line = await decided_while_drifted(t)
+    said = {"accept": "Kept the live value of web.", "expect": "Expected: vm.size, 1 hidden."}
+    assert line["message"] == said[choice] and line["changed"] == 0
+
+
+async def test_keep_through_the_old_route_with_drift_left_is_its_own_history_line(infra):
+    t = await setup(infra, live_size="m")
+    await checked(t, [SIZE | {"fields": SIZE["fields"] + [TAGS]}, DB])
+    answer = await t.infra.client.post(f"/api/infra/environments/{t.id}/drift/web",
+                                       json={"choice": "keep"})  # fmt: skip
+    assert answer.status_code == 200, answer.text
+    line = await decided_while_drifted(t)
+    assert line["message"] == "Kept the live value of web."

@@ -27,7 +27,7 @@ export interface DriftCheck {
   found_at?: string; counts?: { added: number; changed: number; removed: number };
 }
 export interface HistoryRow {
-  id: string; kind: "plan" | "apply" | "drift"; actor: string; started_at: string; finished_at: string;
+  id: string; kind: "plan" | "apply" | "drift" | "decision"; actor: string; started_at: string; finished_at: string;
   result: "done" | "failed" | "cancelled"; added: number; changed: number; removed: number; imported?: number; message: string | null;
 }
 export interface HistoryItem extends HistoryRow { changes: Change[]; output: string[] }

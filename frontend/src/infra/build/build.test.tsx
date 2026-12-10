@@ -201,6 +201,7 @@ describe("history and drift check", () => {
   it("says what each line did", () => {
     expect(outcome(row())).toEqual(["Drifted: 1 to change", "warn"]);
     expect(outcome(row({ changed: 0 }))).toEqual(["No drift", "ok"]);
+    expect(outcome(row({ kind: "decision", changed: 0, message: "Kept the live value of web." }))).toEqual(["Kept the live value of web.", "info"]);
     expect(outcome(row({ result: "failed" }))).toEqual(["Could not check", "bad"]);
     expect(outcome(row({ kind: "apply", added: 2 }))).toEqual(["Applied: 2 added, 1 changed", "ok"]);
     expect(outcome(row({ kind: "apply", changed: 0, removed: 1 }))).toEqual(["Applied: 1 destroyed", "ok"]);

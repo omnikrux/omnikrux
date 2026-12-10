@@ -348,13 +348,13 @@ class Setting(Base):
 
 
 class History(Base):
-    """One plan, apply or drift check of an environment; the last 100 per environment are kept.
+    """One plan, apply, drift check or drift decision of an environment; the last 100 per environment are kept.
     Its changes are redacted like the plan's, its output has the environment's secrets hidden."""
 
     __tablename__ = "infra_history"
     id: Mapped[str] = mapped_column(String, primary_key=True)
     environment_id: Mapped[str] = mapped_column(String)
-    kind: Mapped[str] = mapped_column(String)  # plan, apply or drift
+    kind: Mapped[str] = mapped_column(String)  # plan, apply, drift or decision (not a check)
     plan_id: Mapped[str | None] = mapped_column(String, nullable=True)
     actor: Mapped[str] = mapped_column(String)  # "Automatic" for a drift check
     started_at: Mapped[datetime] = mapped_column(DateTime)

@@ -435,10 +435,9 @@ async def expect(
             if other is not None:
                 await recount(request, session, other)
         await history.record(
-            request.app.state, session, environment_id=environment.id, kind="drift",
+            request.app.state, session, environment_id=environment.id, kind="decision",
             actor=actor, started=now, result="done", changes=[], output=[],
-            message=f"Expected changes to {row.field} of {row.resource_type}: "
-                    f"{len(matched)} hidden.",
+            message=f"Expected: {row.resource_type}.{row.field}, {len(matched)} hidden.",
         )  # fmt: skip
         await session.commit()
     except BaseException:
