@@ -71,6 +71,7 @@ async def test_a_scan_grades_every_rule_on_the_estate(infra):
         "category",
         "severity",
         "providers",
+        "fixable",
     }
 
 

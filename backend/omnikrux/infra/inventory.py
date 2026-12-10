@@ -8,7 +8,19 @@ from fastapi import APIRouter, Query, Request
 from sqlalchemy import case, func, select
 
 from omnikrux.infra import catalog, rules, search
-from omnikrux.infra.models import Account, Coverage, Resource, utc
+from omnikrux.infra.codegen.base import slug
+from omnikrux.infra.engine.tofu import key_of
+from omnikrux.infra.grade import _score, letter, resource_weights
+from omnikrux.infra.models import (
+    Account,
+    Coverage,
+    Drift,
+    Environment,
+    Resource,
+    SplitMember,
+    SplitState,
+    utc,
+)
 from omnikrux.infra.routes import Session, View, fail, iso, ownership, view
 from omnikrux.infra.sync import SYNC_EVERY
 
@@ -240,6 +252,55 @@ async def scan(
     }  # fmt: skip
 
 
+def graded(weights: dict[str, list[int]], rids: list[str]) -> str | None:
+    """The letter of these resources together, weighted like the Grade page's."""
+    found = [weights[rid] for rid in rids if rid in weights]
+    return letter(_score(sum(w[0] for w in found), sum(w[1] for w in found)))
+
+
+async def drift_counts(session, ids) -> dict[str, int]:
+    """Pending drift decisions per resource, of the last check of each environment (decisions
+    shows the same rows). A resource gone from the cloud has no tile, so its row has none."""
+    rows = list(await session.scalars(select(Drift).where(Drift.outcome == "pending")))
+    envs = {e.id: e for e in await session.scalars(
+        select(Environment).where(Environment.id.in_({r.environment_id for r in rows})))}  # fmt: skip
+    rows = [
+        r for r in rows if r.environment_id in envs and envs[r.environment_id].drift is not None
+    ]
+    if not rows:
+        return {}
+    blocks: dict[tuple[str, str], list[tuple[str, str]]] = {}  # (env, key): [(address, rid)]
+    for rid, address, env in await session.execute(
+        select(SplitMember.resource_id, SplitMember.address, SplitState.environment_id)
+        .join(SplitState, SplitState.id == SplitMember.state_id)
+        .where(SplitMember.account_id.in_(ids), SplitMember.address.is_not(None),
+               SplitState.environment_id.in_(envs))
+    ):  # fmt: skip
+        blocks.setdefault((env, key_of(address)), []).append((address, rid))
+    made = list(await session.execute(
+        select(Resource.id, Resource.name, Resource.environment_id)
+        .where(Resource.account_id.in_(ids), Resource.environment_id.in_(envs))
+    ))  # fmt: skip
+    counts: dict[str, int] = {}
+    for row in rows:
+        env = envs[row.environment_id]
+        if env.code:  # written code: the member whose block the row is about
+            found = [rid for address, rid in blocks.get((env.id, row.key), [])
+                     if (row.field or "").startswith(address + ".")
+                     or address.split(".")[0] == row.resource_type]  # fmt: skip
+        else:
+            adopted = {d["key"]: d.get("adopted_from") for d in env.definitions}
+            # shortcut: a designed resource is found by the name codegen gives it, upgrade when a
+            # resource keeps its definition key
+            name = slug(f"{env.service}-{env.name}-{row.key}")
+            found = [adopted[row.key]] if adopted.get(row.key) else [
+                rid for rid, n, e in made if e == env.id and (n == name or n.startswith(name + "-"))
+            ]  # fmt: skip
+        for rid in found[:1]:
+            counts[rid] = counts.get(rid, 0) + 1
+    return counts
+
+
 @router.get("/map")
 async def map_(
     request: Request, session: Session, account: Annotated[str | None, Query(max_length=200)] = None
@@ -251,9 +312,11 @@ async def map_(
     fog: dict[str, list] = {"cloud_made": [], "elsewhere": [], "no_service": []}
     territories: dict[tuple, list] = {}
     regions: set[str] = set()
+    weights, drifted = await resource_weights(session, ids), await drift_counts(session, ids)
     for r in rows:
         tile = {"id": r.id, "name": r.name, "type": r.type, "kind": r.kind, "state": r.state,
-                "ownership": ownership(r), "looks": rules.look_list(r.looks)}  # fmt: skip
+                "ownership": ownership(r), "looks": rules.look_list(r.looks),
+                "grade": graded(weights, [r.id]), "drift": drifted.get(r.id, 0)}  # fmt: skip
         place = r.region or GLOBAL
         regions.add(place)  # a region with only folded resources still gets its column
         if r.ownership in ("cloud_made", "elsewhere"):
@@ -271,6 +334,8 @@ async def map_(
                 "env": e,
                 "region": region,
                 "protected": rules.protected(e or ""),
+                "grade": graded(weights, [t["id"] for t in tiles]),
+                "drift": sum(t["drift"] for t in tiles),
                 "tiles": tiles,
             }
             for (s, e, region), tiles in sorted(

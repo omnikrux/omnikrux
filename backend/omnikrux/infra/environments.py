@@ -3,6 +3,7 @@ code comes from `codegen`; the runs from `engine.runs`. Every plan, apply, cance
 protection switch and secret reveal is audited through the hub before it happens."""
 
 import asyncio
+import hashlib
 import importlib
 import json
 import re
@@ -18,7 +19,7 @@ from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import catalog, history, rules
 from omnikrux.infra.engine.creds import NOT_YET
-from omnikrux.infra.engine.runs import ONE_ACCOUNT, WAIT, Busy
+from omnikrux.infra.engine.runs import EDIT, ONE_ACCOUNT, WAIT, Busy
 from omnikrux.infra.engine.tofu import key_of
 from omnikrux.infra.models import (
     Account,
@@ -156,6 +157,11 @@ async def finish(request: Request, record: int, ok: bool, message: str | None = 
 
 def label(environment: Environment) -> str:
     return f"{environment.service}/{environment.name}"
+
+
+def version_of(code: dict | None) -> str:
+    """What an edit of the written code started from: it plans only if the code is still this."""
+    return hashlib.sha256(json.dumps(code or {}, sort_keys=True).encode()).hexdigest()[:16]
 
 
 async def environment_or_404(session, environment_id: str) -> Environment:
@@ -475,8 +481,11 @@ async def make_plan(
     action: Action = "infra_plan",
     record: int | None = None,
     adopt: bool = False,
+    code: dict | None = None,
+    edit: dict | None = None,
 ) -> Plan:
-    """Checks, audits and starts a plan; one run per environment."""
+    """Checks, audits and starts a plan; one run per environment. `code` with `edit` plans an
+    edit of the written code (code_edit.py): applying it makes `code` the environment's code."""
     runs = request.app.state.runs
     try:
         problems = problems_of(request, environment.definitions, await account_providers(session))
@@ -499,7 +508,7 @@ async def make_plan(
         try:
             source = render_input(environment, imports, request.app.state.endpoints)
             # code written from the cloud (Write the code) is the source; definitions are empty
-            code = environment.code or codegen(request).render(source)
+            code = code or environment.code or codegen(request).render(source)
         except ValueError as exc:  # a definition the translator can't write yet
             raise fail(422, "invalid", str(exc)) from None
         runs.claim(environment.id)
@@ -509,8 +518,8 @@ async def make_plan(
         raise
     try:
         if record is None:
-            record = await begin(request, action, "environment", label(environment),
-                                 {"environment": environment.id})  # fmt: skip
+            details = {"environment": environment.id} | ({"edit": edit["what"]} if edit else {})
+            record = await begin(request, action, "environment", label(environment), details)
         await session.execute(
             update(Plan)
             .where(Plan.environment_id == environment.id, Plan.status == "ready")
@@ -525,6 +534,7 @@ async def make_plan(
             changes=[],
             output=[],
             adopt=adopt,
+            live={EDIT: edit} if edit else {},
             actor=actor_of(request),
             audit_id=record,
             created_at=request.app.state.clock(),
@@ -816,6 +826,10 @@ async def apply_plan(plan_id: str, body: Confirm, request: Request, session: Ses
         await session.refresh(plan)  # another request may have applied or cancelled it meanwhile
         if plan.status != "ready" or plan.planfile is None:
             raise fail(409, "plan_not_ready", "This plan can't be applied now. Plan again.")
+        await session.refresh(environment)
+        edit = (plan.live or {}).get(EDIT)
+        if edit and edit["base"] != version_of(environment.code):
+            raise fail(409, "changed", "The code changed since this plan was made. Plan again.")
         counts: dict[str, int] = {}
         for change in plan.changes:
             counts[change["action"]] = counts.get(change["action"], 0) + 1
@@ -1081,15 +1095,29 @@ async def put_back(request: Request, session, environment: Environment) -> Plan:
 
 
 async def keep(
-    request: Request, session, environment: Environment, key: str, items: list[dict], rows: list
+    request: Request,
+    session,
+    environment: Environment,
+    key: str,
+    items: list[dict],
+    rows: list,
+    code: dict | None = None,
 ) -> None:
     """Accept into code: writes each item's live value into the definition (saved and applied),
-    marks the drift rows it settles accepted, and ends the drift when nothing is left."""
+    or with `code` makes it the written code, marks the drift rows it settles accepted, and ends
+    the drift when nothing is left."""
     record = await begin(request, "infra_environment_change", "environment", label(environment),
                          {"drift": key, "fields": [i["field"] for i in items]})  # fmt: skip
     try:
         now = request.app.state.clock()
-        for listed in ("definitions", "applied"):
+        if code is not None:
+            environment.code = code
+            await session.execute(  # planned from the code before: plan again
+                update(Plan)
+                .where(Plan.environment_id == environment.id, Plan.status == "ready")
+                .values(status="cancelled", planfile=None)
+            )
+        for listed in ("definitions", "applied") if code is None else ():
             values = [dict(d) for d in getattr(environment, listed) or []]
             for definition in values:
                 if definition["key"] == key:
