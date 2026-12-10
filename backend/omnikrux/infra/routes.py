@@ -482,13 +482,17 @@ from omnikrux.infra import (  # they build on the helpers above
     decisions,
     drift,
     environments,
+    grade,
+    graph,
     inventory,
     split_routes,
 )
 
 router.include_router(environments.router)
+router.include_router(graph.router)
 router.include_router(inventory.router)
 router.include_router(split_routes.router)
 router.include_router(codify_routes.router)
 router.include_router(drift.router)
 router.include_router(decisions.router)
+router.include_router(grade.router)

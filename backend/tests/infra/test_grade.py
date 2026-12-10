@@ -1,0 +1,284 @@
+"""The grade end to end: a scan grades its account, findings open, resolve, dismiss and reopen,
+reads the scan missed are not checked, and a grading failure never fails the scan."""
+
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select
+
+from omnikrux.infra import grade, rules
+from omnikrux.infra.models import (
+    Account,
+    Environment,
+    Finding,
+    Grade,
+    Resource,
+    SplitMember,
+    SplitState,
+)
+from tests.infra.conftest import NOW
+from tests.infra.grade_estate import CASES, PROD, TAGGED, aws, estate
+
+AWS = {"id": "aws1", "provider": "aws", "name": "Acme", "scope": "111122223333"}
+
+
+async def _aws(infra, resources, coverage=(), seconds=5) -> None:
+    infra.hub.accounts = [AWS]
+    infra.readers["aws"].resources = list(resources)
+    infra.readers["aws"].coverage = list(coverage)
+    await infra.synced("aws1", seconds)
+
+
+async def _findings(infra, **query) -> list[dict]:
+    answer = await infra.client.get("/api/infra/grade/findings", params=query)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["items"]
+
+
+async def test_a_scan_grades_every_rule_on_the_estate(infra):
+    infra.hub.accounts = [AWS, {"id": "az1", "provider": "azure", "name": "Contoso", "scope": "t"}]
+    infra.readers["aws"].resources = estate("aws")
+    infra.readers["azure"].resources = estate("azure")
+    await infra.synced()
+    fired = {(f["resource_name"], f["rule"]) for f in await _findings(infra)}
+    for rule_id, pairs in CASES.items():
+        for bad, good in pairs:
+            assert (bad.name, rule_id) in fired, (rule_id, bad.name)
+            assert (good.name, rule_id) not in fired, (rule_id, good.name)
+    ssh = await _findings(infra, resource=rules.resource_id("aws1", estate("aws")[0].native_id))
+    assert {(f["rule"], f["severity"], f["category"]) for f in ssh} == {
+        ("open-admin-ports", "high", "security")
+    }
+    assert ssh[0]["why"] and ssh[0]["fix"] and ssh[0]["provider"] == "aws"
+    bucket = [f for f in await _findings(infra, severity="high", category="security")
+              if f["rule"] == "public-storage" and f["provider"] == "aws"]  # fmt: skip
+    assert [f["resource_name"] for f in bucket] == ["acme-public"]
+    body = (await infra.client.get("/api/infra/grade")).json()
+    assert 0 < body["score"] < 100 and body["letter"] in "ABCDF"
+    assert [c["category"] for c in body["categories"]] == [
+        "security",
+        "reliability",
+        "cost",
+        "tidiness",
+    ]
+    assert all(c["score"] is not None and c["open"] > 0 for c in body["categories"])
+    assert body["counts"]["high"] > 0 and body["graded_at"] == NOW.isoformat()
+    assert body["checked"] == len(grade.RULES)
+    listed = (await infra.client.get("/api/infra/grade/rules")).json()["items"]
+    assert {r["id"] for r in listed} == set(grade.RULES) and set(listed[0]) == {
+        "id",
+        "title",
+        "category",
+        "severity",
+        "providers",
+    }
+
+
+async def test_tagging_resolves_the_finding_on_the_next_scan(infra):
+    box = aws("i-orphan", "ec2:instance", state="running", tags={"service": "shop", "env": "dev"})
+    await _aws(infra, [box])
+    [finding] = await _findings(infra)
+    assert finding["rule"] == "no-owner-tag"
+    first = (await infra.client.get("/api/infra/grade")).json()
+    assert first["score"] < 100
+    box.tags = dict(TAGGED)
+    await infra.synced("aws1")
+    assert await _findings(infra) == []
+    [gone] = await _findings(infra, status="resolved")
+    assert gone["id"] == finding["id"]
+    assert (await infra.client.get("/api/infra/grade")).json()["score"] == 100
+    box.tags = {}  # fires again: open once more
+    await infra.synced("aws1")
+    assert {f["id"] for f in await _findings(infra)} >= {finding["id"]}
+
+
+async def test_dismiss_counts_as_passed_is_audited_and_reopens(infra):
+    await _aws(infra, [aws("db-open", "rds:db", {"PubliclyAccessible": True})])
+    [finding] = await _findings(infra)
+    before = (await infra.client.get("/api/infra/grade")).json()["score"]
+    url = f"/api/infra/grade/findings/{finding['id']}"
+    for reason in ("", "   ", "x" * 501):
+        assert (
+            await infra.client.post(f"{url}/dismiss", json={"reason": reason})
+        ).status_code == 422
+    assert (await infra.client.post(f"{url}/dismiss", json={})).status_code == 422
+    answer = await infra.client.post(f"{url}/dismiss", json={"reason": " Behind a VPN only "})
+    assert answer.status_code == 200, answer.text
+    out = answer.json()
+    assert out["status"] == "dismissed" and out["reason"] == "Behind a VPN only"
+    assert out["dismissed_by"] and out["dismissed_at"]
+    record = infra.hub.audit[-1]
+    assert record["action"] == "infra_finding_dismiss" and record["outcome"] == "succeeded"
+    assert record["details"]["reason"] == "Behind a VPN only"
+    assert await _findings(infra) == []
+    assert [f["id"] for f in await _findings(infra, status="dismissed")] == [finding["id"]]
+    assert (await infra.client.get("/api/infra/grade")).json()["score"] == 100 > before
+    again = await infra.client.post(f"{url}/dismiss", json={"reason": "again"})
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "dismissed"
+    await infra.synced("aws1")  # still fires: stays dismissed
+    assert [f["status"] for f in await _findings(infra, status="dismissed")] == ["dismissed"]
+    answer = await infra.client.post(f"{url}/reopen")
+    assert answer.status_code == 200 and answer.json()["status"] == "open"
+    assert answer.json()["reason"] is None
+    assert infra.hub.audit[-1]["action"] == "infra_finding_reopen"
+    again = await infra.client.post(f"{url}/reopen")
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "open"
+    missing = await infra.client.post("/api/infra/grade/findings/nope/reopen")
+    assert missing.status_code == 404 and missing.json()["detail"]["code"] == "not_found"
+
+
+async def test_a_rule_that_stops_applying_resolves_its_finding(infra):
+    db = aws("db-onezone", "rds:db", {"MultiAZ": True, "DeletionProtection": True}, tags=PROD)
+    db.props["MultiAZ"] = False
+    await _aws(infra, [db])
+    [finding] = await _findings(infra)
+    assert finding["rule"] == "aws-rds-single-az"
+    db.tags = dict(TAGGED)  # no longer production
+    await infra.synced("aws1")
+    assert await _findings(infra) == []
+    assert [f["id"] for f in await _findings(infra, status="resolved")] == [finding["id"]]
+
+
+async def test_a_scan_that_moves_the_finding_first_wins(infra, monkeypatch):
+    await _aws(infra, [aws("db-open", "rds:db", {"PubliclyAccessible": True})])
+    [finding] = await _findings(infra)
+    begin = grade.begin
+
+    async def scan_meanwhile(*args):
+        record = await begin(*args)
+        async with infra.app.state.sessionmaker() as session:
+            (await session.get(Finding, finding["id"])).status = "resolved"
+            await session.commit()
+        return record
+
+    monkeypatch.setattr(grade, "begin", scan_meanwhile)
+    answer = await infra.client.post(
+        f"/api/infra/grade/findings/{finding['id']}/dismiss", json={"reason": "ok"}
+    )
+    assert answer.status_code == 409 and answer.json()["detail"]["code"] == "resolved"
+    assert infra.hub.audit[-1]["outcome"] == "failed"
+    assert [f["id"] for f in await _findings(infra, status="resolved")] == [finding["id"]]
+
+
+async def test_dismiss_changes_nothing_when_the_audit_is_down(infra):
+    await _aws(infra, [aws("db-open", "rds:db", {"PubliclyAccessible": True})])
+    [finding] = await _findings(infra)
+    infra.hub.audit_down = True
+    answer = await infra.client.post(
+        f"/api/infra/grade/findings/{finding['id']}/dismiss", json={"reason": "ok"}
+    )
+    assert answer.status_code == 503
+    assert [f["id"] for f in await _findings(infra)] == [finding["id"]]
+
+
+async def test_reads_the_scan_missed_are_not_checked(infra):
+    denied = {"service": "rds", "region": "eu-west-1", "status": "denied", "count": 0,
+              "action": "rds:DescribeDBInstances", "message": None}  # fmt: skip
+    off = {"service": "rds", "region": "ap-east-1", "status": "not_enabled", "count": 0,
+           "action": None, "message": None}  # fmt: skip
+    await _aws(infra, [aws("acme-unknown", "s3:bucket"), aws("i-owned", "ec2:instance", state="running")],
+               [denied, denied | {"region": "us-east-1"}, off])  # fmt: skip
+    body = (await infra.client.get("/api/infra/grade")).json()
+    rds = {r.id for r in grade.RULES.values() if r.service in ("rds", "") and "aws" in r.providers}
+    async with infra.app.state.sessionmaker() as session:
+        ran = {
+            x for line in (await session.get(Grade, "aws1")).checks.values() for x in line.split()
+        }
+    assert ran and body["checked"] == len(ran)
+    assert body["not_checked"] == len((rds | {"public-storage"}) - ran)  # ran somewhere is checked
+    why = {(w["service"], w["reason"]) for w in body["not_checked_why"]}
+    assert ("rds", "eu-west-1, us-east-1: The cloud refused rds:DescribeDBInstances.") in why
+    assert any("Inspector" in reason for _, reason in why)
+    assert not any("ap-east-1" in reason for _, reason in why)
+    assert body["score"] == 100  # the unknown bucket is not counted as passed or failed
+    assert await _findings(infra) == []
+
+
+async def test_a_read_that_failed_leaves_its_rows_not_checked(infra):
+    box = aws("i-orphan", "ec2:instance", state="running", tags={})
+    await _aws(infra, [box])
+    assert len(await _findings(infra)) == 3
+    infra.readers["aws"].resources = []
+    infra.readers["aws"].unread = {("ec2", "eu-west-1")}
+    infra.app.state.clock = lambda: NOW + timedelta(minutes=20)
+    await infra.synced("aws1")
+    body = (await infra.client.get("/api/infra/grade")).json()
+    assert body["score"] is None and body["letter"] is None and body["checked"] == 0
+    assert body["not_checked"] == 4  # the three tag rules and stopped-vm-disks
+    assert any(w["reason"] == grade.NOT_READ for w in body["not_checked_why"])
+    assert len(await _findings(infra)) == 3  # unchanged until it is read again
+
+
+async def test_a_grading_failure_never_fails_the_scan(infra, monkeypatch):
+    async def broken(*_args):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(grade, "run", broken)
+    await _aws(infra, [aws("i-owned", "ec2:instance", state="running")])
+    async with infra.app.state.sessionmaker() as session:
+        account = await session.get(Account, "aws1")
+        assert account.error is None and account.updated_at is not None and account.resources == 1
+    body = (await infra.client.get("/api/infra/grade")).json()
+    assert body["score"] is None and body["graded_at"] is None
+
+
+async def test_states_have_their_own_score_and_rows_go_with_the_account(infra):
+    good, bad = (
+        aws("i-owned", "ec2:instance", state="running"),
+        aws("db-open", "rds:db", {"PubliclyAccessible": True}),
+    )
+    denied = {"service": "rds", "region": "us-east-1", "status": "denied", "count": 0,
+              "action": "rds:DescribeDBInstances", "message": None}  # fmt: skip
+    await _aws(infra, [good, bad], [denied])
+    async with infra.app.state.sessionmaker() as session:
+        session.add(Environment(id="env1", service="shop", name="prod", account_ids=["aws1"],
+                                definitions=[], created_at=NOW))  # fmt: skip
+        session.add(SplitState(id="st1", account_id="aws1", name="shop prod", kind="service",
+                               reasons=[], environment_id="env1", created_at=NOW))  # fmt: skip
+        session.add(SplitMember(resource_id=rules.resource_id("aws1", bad.native_id),
+                                account_id="aws1", state_id="st1", type=bad.type, why="tags"))  # fmt: skip
+        await session.commit()
+    body = (await infra.client.get("/api/infra/grade")).json()
+    [state] = body["states"]
+    assert state["environment_id"] == "env1" and state["name"] == "shop/prod"
+    assert state["open"] == 1 and state["score"] < 100
+    scoped = (await infra.client.get("/api/infra/grade", params={"environment": "env1"})).json()
+    assert scoped["score"] == state["score"] and scoped["counts"]["high"] == 1
+    assert scoped["resources"] == 1 and body["resources"] == 2
+    assert any(w["service"] == "rds" for w in scoped["not_checked_why"])  # the account's gap
+    one = (await infra.client.get("/api/infra/grade", params={"resource": rules.resource_id(
+        "aws1", good.native_id)})).json()  # fmt: skip
+    assert one["score"] == 100 and one["resources"] == 1 and one["states"] == []
+    assert one["counts"]["high"] == 0 and one["not_checked_why"] == []
+    nowhere = await infra.client.get("/api/infra/grade", params={"resource": "nope"})
+    assert nowhere.status_code == 404 and nowhere.json()["detail"]["code"] == "not_found"
+    [finding] = await _findings(infra, environment="env1")
+    assert finding["environment_id"] == "env1" and finding["environment_name"] == "shop/prod"
+    missing = await infra.client.get("/api/infra/grade", params={"environment": "nope"})
+    assert missing.status_code == 404
+    infra.hub.accounts = []
+    await infra.app.state.syncer.forget_unlisted(set())
+    async with infra.app.state.sessionmaker() as session:
+        assert list(await session.scalars(select(Finding))) == []
+        assert list(await session.scalars(select(Resource))) == []
+
+
+@pytest.mark.parametrize("bad", ["status=gone", "severity=urgent", "category=style"])
+async def test_findings_filters_are_checked(infra, bad):
+    key, value = bad.split("=")
+    assert (
+        await infra.client.get("/api/infra/grade/findings", params={key: value})
+    ).status_code == 422
+
+
+async def test_grading_five_thousand_resources_stays_quick(infra):
+    import time
+
+    many = [aws(f"i-{n}", "ec2:instance", state="running",
+                tags={} if n % 3 else TAGGED) for n in range(5000)]  # fmt: skip
+    await _aws(infra, many, seconds=120)
+    started = time.perf_counter()
+    await grade.run(infra.app.state, "aws1", NOW)
+    assert time.perf_counter() - started < 10
+    total = (await infra.client.get("/api/infra/grade/findings")).json()["total"]
+    assert total == 3 * sum(1 for n in range(5000) if n % 3)

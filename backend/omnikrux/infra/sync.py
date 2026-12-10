@@ -20,6 +20,8 @@ from omnikrux.infra.models import (
     Coverage,
     Detail,
     Environment,
+    Finding,
+    Grade,
     Group,
     Properties,
     Resource,
@@ -162,6 +164,17 @@ class Syncer:
                                                "fix": "Try Refresh in a few minutes."})  # fmt: skip
             return
         await self._store(account, collected, now)
+        await self._grade(account["id"], now)
+
+    async def _grade(self, account_id: str, now: datetime) -> None:
+        """The grade never fails the scan: what was stored stays, the error is logged."""
+        from omnikrux.infra import grade  # it imports the routes
+
+        self.phases[account_id] = "Grading"
+        try:
+            await grade.run(self.state, account_id, now)
+        except Exception:
+            log.exception("Grading Cloud account %s failed; its scan is kept", account_id)
 
     async def _touch(self, account: dict, now: datetime) -> None:
         async with self.state.sessionmaker() as session:
@@ -308,7 +321,7 @@ class Syncer:
 
             ids = select(Resource.id).where(Resource.account_id.in_(drop))
             await session.execute(delete(Detail).where(Detail.resource_id.in_(ids)))
-            for table in (Resource, Change, Properties, Coverage):
+            for table in (Resource, Change, Properties, Coverage, Finding, Grade):
                 await session.execute(delete(table).where(table.account_id.in_(drop)))
             await session.execute(delete(Account).where(Account.id.in_(drop)))
             await forget_accounts(session, drop)

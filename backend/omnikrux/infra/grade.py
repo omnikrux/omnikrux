@@ -1,0 +1,805 @@
+"""The grade: plain rules over what the last scan stored (no cloud call), a score per account,
+state and resource, and the findings a person can dismiss. A rule whose input the scan did not
+read is not checked, never passed; grading runs at the end of each scan and never fails it."""
+
+import logging
+import uuid
+from collections import Counter, defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, StringConstraints
+from sqlalchemy import bindparam, delete, select, update
+
+from omnikrux.audit.store import actor_of
+from omnikrux.infra import rules
+from omnikrux.infra.environments import begin, finish, label
+from omnikrux.infra.models import (
+    Account,
+    Coverage,
+    Environment,
+    Finding,
+    Grade,
+    Properties,
+    Resource,
+    SplitMember,
+    SplitState,
+    utc,
+)
+from omnikrux.infra.providers.base import pick
+from omnikrux.infra.routes import Session, fail, iso, view
+
+log = logging.getLogger(__name__)
+
+CATEGORIES = ("security", "reliability", "cost", "tidiness")
+SEVERITIES = ("high", "medium", "low")
+WEIGHT = {"high": 10, "medium": 4, "low": 1}
+OLD_DAYS = 90
+NOT_READ = "Not read in the last scan: its read failed, so the copy is older."
+
+
+class Seen:
+    """One stored resource as the rules read it: the row and its redacted document (for Azure,
+    the resource's `properties`)."""
+
+    def __init__(self, r: Resource, doc: dict | None, now: datetime) -> None:
+        self.r, self.doc, self.now = r, doc, now
+        self.read = doc is not None
+        self.p = (doc or {}).get("properties") or {} if r.provider == "azure" else doc or {}
+
+    def get(self, path: str):
+        return pick(self.p, path) if self.read else None
+
+    def look(self, code: str) -> bool:
+        return f" {code} " in self.r.looks
+
+    def older(self, days: int) -> bool | None:
+        made = utc(self.r.created_at)
+        return None if made is None else made < self.now - timedelta(days=days)
+
+    @property
+    def prod(self) -> bool:
+        return rules.protected(self.r.environment or "")
+
+
+def off(value) -> bool | None:
+    """Fires when a setting the scan read is False; not checked when the scan did not read it."""
+    return None if value is None else value is False
+
+
+def on(value) -> bool | None:
+    return None if value is None else value is True
+
+
+@dataclass(frozen=True)
+class Rule:
+    id: str
+    title: str
+    category: str
+    severity: str
+    providers: tuple[str, ...]
+    types: tuple[str, ...]  # lower-case resource types; empty: every resource with a kind
+    service: str  # the AWS read it needs, as coverage names it; "" any (Azure reads one graph)
+    why: str
+    fix: str
+    fires: Callable[[Seen], bool | None]  # True fires, False passes, None not checked
+    when: Callable[[Seen], bool] = lambda s: True  # whether the rule applies at all
+    unread: str = "The scan did not read the setting this rule needs."
+
+
+def _all_ports(s: Seen) -> bool | None:
+    if not s.read:
+        return None
+    if s.r.provider == "aws":
+        perms = s.p.get("IpPermissions") or []
+        return any(
+            p.get("IpProtocol") == "-1"
+            and (any(r.get("CidrIp") == "0.0.0.0/0" for r in p.get("IpRanges") or [])
+                 or any(r.get("CidrIpv6") == "::/0" for r in p.get("Ipv6Ranges") or []))
+            for p in perms
+        )  # fmt: skip
+    first = (
+        None  # the first inbound rule by priority that speaks for the whole internet and all ports
+    )
+    for rule in sorted(
+        s.p.get("securityRules") or [], key=lambda x: pick(x, "properties.priority") or 0
+    ):
+        p = rule.get("properties") or {}
+        if (str(p.get("direction", "")).lower() == "inbound"
+                and str(p.get("sourceAddressPrefix", "")).lower() in ("*", "internet", "0.0.0.0/0", "::/0")
+                and p.get("destinationPortRange") == "*"):  # fmt: skip
+            first = str(p.get("access", "")).lower()
+            break
+    return first == "allow"
+
+
+def _api_open(s: Seen) -> bool | None:
+    if s.r.provider == "aws":
+        public = s.get("resourcesVpcConfig.endpointPublicAccess")
+        if public is None:
+            return None
+        return public is True and "0.0.0.0/0" in (
+            s.get("resourcesVpcConfig.publicAccessCidrs") or []
+        )
+    if not s.read:
+        return None
+    private = s.get("apiServerAccessProfile.enablePrivateCluster") is True
+    return not private and not s.get("apiServerAccessProfile.authorizedIPRanges")
+
+
+def _http_listener(s: Seen) -> bool | None:
+    if not s.read:
+        return None
+    if s.get("Type") != "application":
+        return False  # network balancers speak TCP; TLS there is the app's own
+    listeners = s.get("Listeners")
+    if not listeners:  # none, or the listener read was refused: we can't tell which
+        return None
+    return any(
+        x.get("Protocol") == "HTTP"
+        and not any(a.get("Type") == "redirect" for a in x.get("DefaultActions") or [])
+        for x in listeners
+    )
+
+
+# shortcut: kept by hand from the AWS Lambda deprecation list, add runtimes as AWS retires them
+OLD_RUNTIMES = {
+    "python2.7", "python3.6", "python3.7", "python3.8", "python3.9", "nodejs", "nodejs4.3",
+    "nodejs6.10", "nodejs8.10", "nodejs10.x", "nodejs12.x", "nodejs14.x", "nodejs16.x",
+    "nodejs18.x", "ruby2.5", "ruby2.7", "ruby3.2", "java8", "dotnetcore1.0", "dotnetcore2.0",
+    "dotnetcore2.1", "dotnetcore3.1", "dotnet5.0", "dotnet6", "dotnet7", "go1.x", "provided",
+}  # fmt: skip
+
+
+def _idle_ip(s: Seen) -> bool | None:
+    if s.r.provider == "aws":
+        return None if s.r.state is None else s.r.state == "unattached"
+    if not s.read:
+        return None
+    return not s.get("ipConfiguration") and not s.get("natGateway")
+
+
+def _eks_logs(s: Seen) -> bool | None:
+    logging_ = s.get("logging.clusterLogging")
+    if logging_ is None:
+        return None
+    return not any(x.get("enabled") and x.get("types") for x in logging_)
+
+
+def _cache_encryption(s: Seen) -> bool | None:
+    rest, transit = s.get("AtRestEncryptionEnabled"), s.get("TransitEncryptionEnabled")
+    if rest is None and transit is None:
+        return None
+    return rest is False or transit is False
+
+
+def _flex_ha(s: Seen) -> bool | None:
+    mode = s.get("highAvailability.mode")
+    return None if mode is None else mode == "Disabled"
+
+
+def _db_public(s: Seen) -> bool | None:
+    access = s.get("network.publicNetworkAccess") or s.get("publicNetworkAccess")
+    return None if access is None else access == "Enabled"
+
+
+def _short_backups(s: Seen) -> bool | None:
+    days = s.get("backup.backupRetentionDays")
+    return None if days is None else days < 7
+
+
+VM = "microsoft.compute/virtualmachines"
+NSG = "microsoft.network/networksecuritygroups"
+STORAGE = "microsoft.storage/storageaccounts"
+FLEX = ("microsoft.dbforpostgresql/flexibleservers", "microsoft.dbformysql/flexibleservers")
+BOTH = ("aws", "azure")
+
+
+def _tidy(s: Seen) -> bool:
+    return s.r.kind is not None and s.r.ownership != "cloud_made"
+
+
+RULES: dict[str, Rule] = {r.id: r for r in (
+    # Read by the overview's needs-a-look too (rules.looks): one rule, two places.
+    Rule("open-admin-ports", "Admin ports open to the internet", "security", "high", BOTH,
+         ("ec2:security-group", NSG), "ec2",
+         "SSH, RDP or a database port answers anyone on the internet; scanners try these ports all day.",
+         "Allow these ports only from your own addresses or a VPN, or reach the machines through a bastion.",
+         lambda s: s.look("open_admin_ports") if "open_ports" in s.r.facts else None),
+    Rule("all-ports-open", "Every port open to the internet", "security", "high", BOTH,
+         ("ec2:security-group", NSG), "ec2",
+         "Inbound traffic on every port is allowed from anywhere, so any service listening is exposed.",
+         "Replace the allow-all rule with rules for the ports the service really needs.",
+         _all_ports),
+    Rule("public-storage", "Storage open to the internet", "security", "high", BOTH,
+         ("s3:bucket", STORAGE), "s3",
+         "What is in it can be read without signing in (on Azure: any container in it can be made public).",
+         "Turn on Block Public Access (AWS) or turn off blob public access (Azure), then share through signed links.",
+         lambda s: None if not isinstance(s.r.facts.get("public"), bool) else s.r.facts["public"],
+         unread="Bucket access is read when its detail is opened in the Inspector."),
+    Rule("unattached-disk", "Disk attached to nothing", "cost", "medium", BOTH,
+         ("ec2:volume", "microsoft.compute/disks"), "ec2",
+         "A disk nobody uses still costs its full size every month.",
+         "Snapshot it if the data matters, then delete the disk.",
+         lambda s: None if s.r.state is None else s.look("unattached_disks")),
+    Rule("stopped-vm-disks", "Stopped VM still holds disks", "cost", "low", BOTH,
+         ("ec2:instance", VM), "ec2",
+         "A stopped VM costs nothing to run but its disks are still billed.",
+         "Delete the VM and its disks if it is no longer needed, or keep a snapshot instead.",
+         lambda s: None if s.r.state is None else s.look("stopped_vms")),
+    Rule("cert-expiring", "Certificate expires within 30 days", "reliability", "high", BOTH,
+         ("acm:certificate", "microsoft.web/certificates", "microsoft.keyvault/vaults/certificates"),
+         "acm",
+         "When it expires, browsers and clients refuse the connection.",
+         "Renew the certificate, or turn on automatic renewal and check its validation still works.",
+         lambda s: s.look("certs_expiring") if s.r.facts.get("expires") else None,
+         unread="The certificate's expiry date was not in the scan."),
+    Rule("kubernetes-api-open", "Kubernetes API open to the whole internet", "security", "high", BOTH,
+         ("eks:cluster", "microsoft.containerservice/managedclusters"), "eks",
+         "The cluster's control plane answers anyone; a leaked token or a flaw is one step from your workloads.",
+         "Limit the API to your own address ranges, or make the endpoint private.",
+         _api_open),
+    Rule("no-owner-tag", "No owner tag", "tidiness", "low", BOTH, (), "",
+         "Nobody can tell who to ask before changing or deleting it.",
+         "Add an owner (or team) tag.",
+         lambda s: s.look("no_owner"), _tidy),
+    Rule("no-service-tag", "No service tag", "tidiness", "low", BOTH, (), "",
+         "It can't be grouped with the service it belongs to, so it is hard to keep as code.",
+         "Add a service (or app) tag.",
+         lambda s: s.r.service is None, _tidy),
+    Rule("no-env-tag", "No environment tag", "tidiness", "low", BOTH, (), "",
+         "Nobody can tell whether it is production, so it is easy to change the wrong thing.",
+         "Add an env tag such as dev, staging or prod.",
+         lambda s: s.r.environment is None, _tidy),
+    Rule("old-snapshot", "Snapshot older than 90 days", "cost", "low", BOTH,
+         ("ec2:snapshot", "microsoft.compute/snapshots"), "ec2",
+         "Old snapshots are rarely restored but are billed every month.",
+         "Delete it, or keep old copies with a backup plan that expires them.",
+         lambda s: s.older(OLD_DAYS), unread="The snapshot's creation time was not in the scan."),
+    Rule("idle-ip", "Public IP address attached to nothing", "cost", "low", BOTH,
+         ("ec2:elastic-ip", "microsoft.network/publicipaddresses"), "ec2",
+         "A reserved public address that is not in use is billed by the hour.",
+         "Release the address if nothing needs it.",
+         _idle_ip),
+    # AWS
+    Rule("aws-rds-public", "Database reachable from the internet", "security", "high", ("aws",),
+         ("rds:db",), "rds",
+         "The database has a public address, so its port faces the internet.",
+         "Turn off Publicly accessible and reach it from inside the VPC.",
+         lambda s: on(s.get("PubliclyAccessible"))),
+    Rule("aws-rds-unencrypted", "Database storage not encrypted", "security", "medium", ("aws",),
+         ("rds:db", "rds:cluster"), "rds",
+         "Its disks and snapshots hold the data in the clear.",
+         "Restore an encrypted copy from a snapshot and switch to it.",
+         lambda s: off(s.get("StorageEncrypted"))),
+    Rule("aws-rds-no-backups", "Database backups turned off", "reliability", "high", ("aws",),
+         ("rds:db", "rds:cluster"), "rds",
+         "Without automated backups a mistake or a failure can't be undone.",
+         "Set a backup retention of at least 7 days.",
+         lambda s: None if s.get("BackupRetentionPeriod") is None else s.get("BackupRetentionPeriod") == 0),
+    Rule("aws-rds-single-az", "Production database in one zone", "reliability", "medium", ("aws",),
+         ("rds:db",), "rds",
+         "If its zone fails, production waits for a restore.",
+         "Turn on Multi-AZ.",
+         lambda s: off(s.get("MultiAZ")), lambda s: s.prod and not s.get("DBClusterIdentifier")),
+    Rule("aws-rds-deletion-protection", "Production database can be deleted in one step", "reliability",
+         "medium", ("aws",), ("rds:db", "rds:cluster"), "rds",
+         "One wrong click or script deletes production data.",
+         "Turn on deletion protection.",
+         lambda s: off(s.get("DeletionProtection")),
+         lambda s: s.prod and (s.r.type == "rds:cluster" or not s.get("DBClusterIdentifier"))),
+    Rule("aws-ebs-unencrypted", "Disk not encrypted", "security", "medium", ("aws",),
+         ("ec2:volume",), "ec2",
+         "Its data and snapshots are stored in the clear.",
+         "Copy it to an encrypted volume, and turn on EBS encryption by default.",
+         lambda s: off(s.get("Encrypted"))),
+    Rule("aws-ebs-gp2", "Disk on the older gp2 type", "cost", "low", ("aws",),
+         ("ec2:volume",), "ec2",
+         "gp3 costs about 20% less than gp2 for the same size, with better baseline speed.",
+         "Change the volume type to gp3; it works online.",
+         lambda s: None if s.get("VolumeType") is None else s.get("VolumeType") == "gp2"),
+    Rule("aws-snapshot-unencrypted", "Snapshot not encrypted", "security", "medium", ("aws",),
+         ("ec2:snapshot",), "ec2",
+         "Anyone it is shared with gets the data in the clear.",
+         "Copy it with encryption on, then delete the clear copy.",
+         lambda s: off(s.get("Encrypted"))),
+    Rule("aws-rds-minor-upgrade", "Database skips minor version updates", "security", "low",
+         ("aws",), ("rds:db",), "rds",
+         "Minor versions carry security fixes; without automatic updates they wait for someone.",
+         "Turn on automatic minor version upgrade.",
+         lambda s: off(s.get("AutoMinorVersionUpgrade"))),
+    Rule("aws-lb-http", "Load balancer serves plain HTTP", "security", "medium", ("aws",),
+         ("elasticloadbalancing:loadbalancer",), "elbv2",
+         "Traffic on an HTTP listener that does not redirect travels unencrypted.",
+         "Make the HTTP listener redirect to HTTPS.",
+         _http_listener, unread="The load balancer's listeners could not be read."),
+    Rule("aws-lambda-old-runtime", "Function on a retired runtime", "security", "medium", ("aws",),
+         ("lambda:function",), "lambda",
+         "AWS no longer patches this runtime, and soon blocks updates to it.",
+         "Move the function to a supported runtime version.",
+         lambda s: None if not s.read else s.get("Runtime") in OLD_RUNTIMES),
+    Rule("aws-ecr-scan-on-push", "Images not scanned on push", "security", "low", ("aws",),
+         ("ecr:repository",), "ecr",
+         "Known vulnerabilities in new images go unnoticed.",
+         "Turn on scan on push for the repository.",
+         lambda s: off(s.get("imageScanningConfiguration.scanOnPush"))),
+    Rule("aws-ecr-mutable-tags", "Image tags can be overwritten", "security", "low", ("aws",),
+         ("ecr:repository",), "ecr",
+         "A pushed tag can be replaced, so the image a deploy pulls may not be the one that was tested.",
+         "Set the repository's tags to immutable.",
+         lambda s: None if s.get("imageTagMutability") is None
+         else s.get("imageTagMutability") == "MUTABLE"),
+    Rule("aws-elasticache-encryption", "Cache not encrypted", "security", "medium", ("aws",),
+         ("elasticache:cluster",), "elasticache",
+         "Cached data is stored or sent in the clear.",
+         "Create an encrypted replacement (at rest and in transit) and move to it.",
+         _cache_encryption),
+    Rule("aws-secret-no-rotation", "Secret never rotates", "security", "medium", ("aws",),
+         ("secretsmanager:secret",), "secretsmanager",
+         "A leaked value stays valid until someone notices.",
+         "Turn on automatic rotation.",
+         lambda s: None if not s.read else s.get("RotationEnabled") is not True),
+    Rule("aws-logs-no-retention", "Log group kept forever", "cost", "low", ("aws",),
+         ("logs:log-group",), "logs",
+         "Logs with no retention are billed for storage forever.",
+         "Set a retention period that matches what you need.",
+         lambda s: None if not s.read else s.get("retentionInDays") is None),
+    Rule("aws-efs-unencrypted", "File system not encrypted", "security", "medium", ("aws",),
+         ("elasticfilesystem:file-system",), "efs",
+         "Files are stored in the clear.",
+         "Create an encrypted file system and copy the data across.",
+         lambda s: off(s.get("Encrypted"))),
+    Rule("aws-cloudfront-http", "CDN serves plain HTTP", "security", "medium", ("aws",),
+         ("cloudfront:distribution",), "cloudfront",
+         "Viewers can reach it unencrypted.",
+         "Set the viewer protocol policy to redirect HTTP to HTTPS.",
+         lambda s: None if s.get("DefaultCacheBehavior.ViewerProtocolPolicy") is None
+         else s.get("DefaultCacheBehavior.ViewerProtocolPolicy") == "allow-all"),
+    Rule("aws-eks-logging", "Cluster control plane logs off", "security", "low", ("aws",),
+         ("eks:cluster",), "eks",
+         "Who did what on the cluster leaves no trace.",
+         "Turn on at least the api and audit control plane logs.",
+         _eks_logs),
+    # Azure
+    Rule("azure-storage-http", "Storage accepts plain HTTP", "security", "medium", ("azure",),
+         (STORAGE,), "",
+         "Data can travel to and from it unencrypted.",
+         "Turn on Secure transfer required.",
+         lambda s: off(s.get("supportsHttpsTrafficOnly"))),
+    Rule("azure-storage-tls", "Storage accepts old TLS", "security", "medium", ("azure",),
+         (STORAGE,), "",
+         "TLS 1.0 and 1.1 have known weaknesses.",
+         "Set the minimum TLS version to 1.2.",
+         lambda s: None if s.get("minimumTlsVersion") is None
+         else s.get("minimumTlsVersion") in ("TLS1_0", "TLS1_1")),
+    Rule("azure-db-public-network", "Database open to public networks", "security", "medium", ("azure",),
+         ("microsoft.sql/servers", *FLEX, "microsoft.documentdb/databaseaccounts"), "",
+         "The server accepts connections from the internet, guarded only by its firewall rules.",
+         "Turn off public network access and connect through a private endpoint.",
+         _db_public),
+    Rule("azure-db-no-ha", "Production database without high availability", "reliability", "medium",
+         ("azure",), FLEX, "",
+         "If the server fails, production waits for a restore.",
+         "Turn on zone-redundant high availability.",
+         _flex_ha, lambda s: s.prod),
+    Rule("azure-db-short-backups", "Database backups kept less than 7 days", "reliability", "medium",
+         ("azure",), FLEX, "",
+         "A mistake noticed after a few days can no longer be undone.",
+         "Keep backups for at least 7 days.",
+         _short_backups),
+    Rule("azure-vm-stopped-billed", "VM stopped but still billed", "cost", "medium", ("azure",),
+         (VM,), "",
+         "Stopped from inside the VM, Azure keeps the hardware and bills it by the hour.",
+         "Stop it from Azure (deallocate) instead.",
+         lambda s: None if s.r.state is None else s.r.state == "stopped"),
+    Rule("azure-keyvault-purge", "Key vault can be purged", "reliability", "medium", ("azure",),
+         ("microsoft.keyvault/vaults",), "",
+         "A deleted vault or key can be purged at once, with no way back.",
+         "Turn on purge protection.",
+         lambda s: None if not s.read else s.get("enablePurgeProtection") is not True),
+    Rule("azure-app-https", "Web app serves plain HTTP", "security", "medium", ("azure",),
+         ("microsoft.web/sites",), "",
+         "Visitors can reach it unencrypted.",
+         "Turn on HTTPS only.",
+         lambda s: off(s.get("httpsOnly"))),
+    Rule("azure-aks-rbac", "Cluster without Kubernetes RBAC", "security", "high", ("azure",),
+         ("microsoft.containerservice/managedclusters",), "",
+         "Without RBAC every signed-in user can do everything on the cluster.",
+         "Create the cluster again with RBAC on; it can't be turned on later.",
+         lambda s: off(s.get("enableRBAC"))),
+    Rule("azure-redis-non-ssl", "Cache accepts plain connections", "security", "medium", ("azure",),
+         ("microsoft.cache/redis",), "",
+         "Cache traffic can travel unencrypted.",
+         "Turn off the non-SSL port.",
+         lambda s: on(s.get("enableNonSslPort"))),
+    Rule("azure-acr-admin", "Registry admin user on", "security", "medium", ("azure",),
+         ("microsoft.containerregistry/registries",), "",
+         "The admin user is one shared password with full push and pull rights.",
+         "Turn off the admin user and use role assignments instead.",
+         lambda s: on(s.get("adminUserEnabled"))),
+)}  # fmt: skip
+
+_BY_TYPE: dict[tuple[str, str], list[Rule]] = defaultdict(list)
+_ANY: dict[str, list[Rule]] = defaultdict(list)
+for _rule in RULES.values():
+    for _provider in _rule.providers:
+        if _rule.types:
+            for _type in _rule.types:
+                _BY_TYPE[_provider, _type].append(_rule)
+        else:
+            _ANY[_provider].append(_rule)
+
+
+def rules_for(r: Resource) -> list[Rule]:
+    return _BY_TYPE.get((r.provider, r.type), []) + (_ANY.get(r.provider, []) if r.kind else [])
+
+
+def _gaps(provider: str, rows: list[Coverage]) -> list[dict]:
+    """The reads this scan missed, each with the rules that needed it. A region AWS has not
+    turned on for the account holds nothing to check, so it is no gap."""
+    out: dict[tuple[str, str], dict] = {}
+    for c in rows:
+        if c.status not in ("denied", "failed"):
+            continue
+        if provider == "azure":
+            if c.service != "resource-graph":
+                continue
+            needs = [r.id for r in RULES.values() if "azure" in r.providers]
+        else:
+            needs = [r.id for r in RULES.values()
+                     if "aws" in r.providers and r.service in (c.service, "")]  # fmt: skip
+        if not needs:
+            continue
+        if c.status == "denied":
+            reason = c.message or f"The cloud refused {c.action or 'the read'}."
+        else:
+            reason = c.message or "The read failed."
+        line = out.setdefault((c.service, reason), {"regions": [], "rules": needs})
+        line["regions"].append(c.region)
+    return [{"service": service, "reason": f"{', '.join(sorted(line['regions']))}: {reason}",
+             "rules": line["rules"]} for (service, reason), line in out.items()]  # fmt: skip
+
+
+async def run(state, account_id: str, now: datetime) -> None:
+    """Grades one account from what its scan just stored, in one transaction."""
+    async with state.sessionmaker() as session:
+        account = await session.get(Account, account_id)
+        if account is None:
+            return
+        resources = list(
+            await session.scalars(select(Resource).where(Resource.account_id == account_id))
+        )
+        docs = dict(
+            (await session.execute(
+                select(Properties.resource_id, Properties.doc)
+                .where(Properties.account_id == account_id)
+            )).all()
+        )  # fmt: skip
+        coverage = list(
+            await session.scalars(select(Coverage).where(Coverage.account_id == account_id))
+        )
+        checks: dict[str, str] = {}
+        skipped: dict[str, dict[str, str]] = {}
+        fired: set[tuple[str, str]] = set()
+        passed: set[tuple[str, str]] = set()
+        for r in resources:
+            seen = Seen(r, docs.get(r.id), now)
+            fresh = utc(r.last_seen) == utc(now)  # a kept row from a failed read is older
+            done = []
+            for rule in rules_for(r):
+                if not rule.when(seen):
+                    if fresh:  # no longer applies (retagged off prod, say): its finding resolves
+                        passed.add((r.id, rule.id))
+                    continue
+                result = rule.fires(seen) if fresh else None
+                if result is None:
+                    skipped.setdefault(r.id, {})[rule.id] = rule.unread if fresh else NOT_READ
+                    continue
+                done.append(rule.id)
+                (fired if result else passed).add((r.id, rule.id))
+            if done:
+                checks[r.id] = " ".join(done)
+        existing = {
+            (f.resource_id, f.rule): (f.id, f.status)
+            for f in await session.scalars(select(Finding).where(Finding.account_id == account_id))
+        }
+        new, seen_again, back, resolved = [], [], [], []
+        for key in fired:
+            if key not in existing:
+                rule = RULES[key[1]]
+                new.append({"id": uuid.uuid4().hex, "account_id": account_id,
+                            "resource_id": key[0], "rule": rule.id, "category": rule.category,
+                            "severity": rule.severity, "status": "open", "found_at": now,
+                            "seen_at": now})  # fmt: skip
+                continue
+            fid, status = existing[key]
+            (back if status == "resolved" else seen_again).append({"fid": fid, "old": status})
+        for key in passed:
+            if key in existing and existing[key][1] in ("open", "dismissed"):
+                resolved.append({"fid": existing[key][0], "old": existing[key][1]})
+        table = Finding.__table__
+        # each update names the status it read: a dismiss or reopen made meanwhile is kept
+        guarded = table.update().where(
+            table.c.id == bindparam("fid"), table.c.status == bindparam("old")
+        )
+        conn = await session.connection()
+        if new:
+            await conn.execute(table.insert(), new)
+        if seen_again:
+            await conn.execute(guarded.values(seen_at=now), seen_again)
+        if back:
+            await conn.execute(
+                guarded.values(status="open", found_at=now, seen_at=now, resolved_at=None,
+                               dismissed_by=None, dismissed_at=None, reason=None), back)  # fmt: skip
+        if resolved:
+            await conn.execute(guarded.values(status="resolved", resolved_at=now), resolved)
+        await session.execute(
+            delete(Finding).where(
+                Finding.account_id == account_id,
+                Finding.resource_id.notin_(select(Resource.id).where(Resource.account_id == account_id))
+                | Finding.rule.notin_(list(RULES)),
+            )
+        )  # fmt: skip
+        await session.merge(Grade(account_id=account_id, graded_at=now, checks=checks,
+                                  skipped=skipped, gaps=_gaps(account.provider, coverage)))  # fmt: skip
+        await session.commit()
+
+
+# The API.
+
+router = APIRouter()
+
+Status = Literal["open", "dismissed", "resolved"]
+FINDINGS_CAP = 1000  # shortcut: no paging, the list stops at 1000; page when an estate needs more
+
+
+class Dismiss(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+def letter(score: int | None) -> str | None:
+    if score is None:
+        return None
+    return next((x for x, low in (("A", 90), ("B", 80), ("C", 70), ("D", 60)) if score >= low), "F")
+
+
+def _score(checked: int, passed: int) -> int | None:
+    return round(100 * passed / checked) if checked else None
+
+
+async def _environments(session, ids: set[str]) -> tuple[dict[str, str], dict[str, Environment]]:
+    """Each resource's environment: its accepted state's, else the one that made it."""
+    found = dict(
+        (await session.execute(
+            select(SplitMember.resource_id, SplitState.environment_id)
+            .join(SplitState, SplitState.id == SplitMember.state_id)
+            .where(SplitMember.account_id.in_(ids), SplitState.environment_id.is_not(None))
+        )).all()
+    )  # fmt: skip
+    for rid, env in await session.execute(
+        select(Resource.id, Resource.environment_id).where(
+            Resource.account_id.in_(ids), Resource.environment_id.is_not(None)
+        )
+    ):
+        found.setdefault(rid, env)
+    envs = {e.id: e for e in await session.scalars(select(Environment))}
+    return found, envs
+
+
+async def _scope(request: Request, session, environment: str | None):
+    v = await view(request, session)
+    env_of, envs = await _environments(session, v.ids)
+    if environment is not None and environment not in envs:
+        raise fail(404, "not_found", "This environment no longer exists.")
+    return v, env_of, envs
+
+
+@router.get("/grade")
+async def grade(
+    request: Request, session: Session, environment: str | None = None, resource: str | None = None
+) -> dict:
+    v, env_of, envs = await _scope(request, session, environment)
+    if resource is not None and not await session.scalar(
+        select(Resource.id).where(Resource.id == resource, Resource.account_id.in_(v.ids))
+    ):
+        raise fail(404, "not_found", "This resource is no longer in the inventory.")
+
+    def keep(rid: str) -> bool:
+        return (environment is None or env_of.get(rid) == environment) and resource in (None, rid)
+
+    grades = list(await session.scalars(select(Grade).where(Grade.account_id.in_(v.ids))))
+    open_ = list(
+        await session.scalars(
+            select(Finding).where(Finding.account_id.in_(v.ids), Finding.status == "open")
+        )
+    )
+    failing = {(f.resource_id, f.rule) for f in open_}
+    totals: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # scope key: [checked, passed]
+    ran: set[str] = set()
+    checked_resources: set[str] = set()
+    not_run: set[str] = set()
+    why: dict[tuple[str, str], None] = {}
+    for g in grades:
+        in_scope = False
+        for rid, line in g.checks.items():
+            if not keep(rid):
+                continue
+            in_scope = True
+            env = env_of.get(rid)
+            for rule_id in line.split():
+                rule = RULES.get(rule_id)
+                if rule is None:
+                    continue
+                ran.add(rule_id)
+                checked_resources.add(rid)
+                weight = WEIGHT[rule.severity]
+                ok = weight if (rid, rule_id) not in failing else 0
+                for key in ("all", rule.category, f"env:{env}" if env else None):
+                    if key:
+                        totals[key][0] += weight
+                        totals[key][1] += ok
+        for rid, missed in g.skipped.items():
+            if not keep(rid):
+                continue
+            in_scope = True
+            for rule_id, reason in missed.items():
+                not_run.add(rule_id)
+                service = RULES[rule_id].service if rule_id in RULES else ""
+                why[(service or "scan", reason)] = None
+        # An unread service may hold this state's resources too, so a state shows its account's gaps.
+        if resource is None and (environment is None or in_scope):
+            for gap in g.gaps:
+                not_run.update(gap["rules"])
+                why[(gap["service"], gap["reason"])] = None
+    shown = [f for f in open_ if keep(f.resource_id)]
+    counts = Counter(f.severity for f in shown)
+    by_category = Counter(f.category for f in shown)
+    by_env = Counter(env_of.get(f.resource_id) for f in shown)
+    score = _score(*totals["all"])
+    states = sorted(
+        {k[4:] for k in totals if k.startswith("env:")} | {e for e in by_env if e},
+        key=lambda e: label(envs[e]) if e in envs else e,
+    )
+    return {
+        "score": score, "letter": letter(score),
+        "checked": len(ran), "not_checked": len(not_run - ran), "resources": len(checked_resources),
+        "not_checked_why": [{"service": s, "reason": r} for s, r in why],
+        "counts": {s: counts.get(s, 0) for s in SEVERITIES},
+        "categories": [
+            {"category": c, "score": _score(*totals[c]), "letter": letter(_score(*totals[c])),
+             "open": by_category.get(c, 0)} for c in CATEGORIES
+        ],
+        "states": [
+            {"environment_id": e, "name": label(envs[e]) if e in envs else e,
+             "score": _score(*totals[f"env:{e}"]), "letter": letter(_score(*totals[f"env:{e}"])),
+             "open": by_env.get(e, 0)} for e in states if environment in (None, e) and resource is None
+        ],
+        "graded_at": iso(min((g.graded_at for g in grades), default=None)),
+    }  # fmt: skip
+
+
+def finding_out(f: Finding, r: Resource, env_id: str | None, envs: dict) -> dict:
+    rule = RULES.get(f.rule)
+    return {
+        "id": f.id, "rule": f.rule,
+        "title": rule.title if rule else f.rule, "why": rule.why if rule else "",
+        "fix": rule.fix if rule else "",
+        "category": f.category, "severity": f.severity, "status": f.status,
+        "resource_id": f.resource_id, "resource_name": r.name, "resource_type": r.type,
+        "provider": r.provider, "region": r.region,
+        "environment_id": env_id,
+        "environment_name": label(envs[env_id]) if env_id in envs else None,
+        "found_at": iso(f.found_at), "dismissed_by": f.dismissed_by,
+        "dismissed_at": iso(f.dismissed_at), "reason": f.reason,
+    }  # fmt: skip
+
+
+@router.get("/grade/findings")
+async def findings(
+    request: Request,
+    session: Session,
+    environment: str | None = None,
+    resource: str | None = None,
+    category: Literal["security", "reliability", "cost", "tidiness"] | None = None,
+    severity: Literal["high", "medium", "low"] | None = None,
+    status: Annotated[Status, Query()] = "open",
+) -> dict:
+    v, env_of, envs = await _scope(request, session, environment)
+    query = (
+        select(Finding, Resource)
+        .join(Resource, Resource.id == Finding.resource_id)
+        .where(Finding.account_id.in_(v.ids), Finding.status == status)
+    )
+    if resource is not None:
+        query = query.where(Finding.resource_id == resource)
+    if category is not None:
+        query = query.where(Finding.category == category)
+    if severity is not None:
+        query = query.where(Finding.severity == severity)
+    rank = {s: i for i, s in enumerate(SEVERITIES)}
+    rows = [
+        (f, r) for f, r in (await session.execute(query)).all()
+        if environment is None or env_of.get(f.resource_id) == environment
+    ]  # fmt: skip
+    rows.sort(
+        key=lambda x: (rank.get(x[0].severity, 9), -utc(x[0].found_at).timestamp(), x[1].name)
+    )
+    return {
+        "items": [
+            finding_out(f, r, env_of.get(f.resource_id), envs) for f, r in rows[:FINDINGS_CAP]
+        ],
+        "total": len(rows),
+    }
+
+
+@router.get("/grade/rules")
+async def rule_list() -> dict:
+    return {"items": [{"id": r.id, "title": r.title, "category": r.category,
+                       "severity": r.severity, "providers": list(r.providers)}
+                      for r in RULES.values()]}  # fmt: skip
+
+
+async def _finding(request: Request, session, finding_id: str) -> tuple[Finding, Resource]:
+    v = await view(request, session)
+    f = await session.get(Finding, finding_id)
+    r = await session.get(Resource, f.resource_id) if f is not None else None
+    if f is None or r is None or f.account_id not in v.ids:
+        raise fail(404, "not_found", "This finding is no longer in the grade.")
+    return f, r
+
+
+async def _answer(session, f: Finding, r: Resource) -> dict:
+    env_of, envs = await _environments(session, {f.account_id})
+    return finding_out(f, r, env_of.get(r.id), envs)
+
+
+async def _move(request, session, f: Finding, r: Resource, action, details: dict, values: dict):
+    """Audited status change, written only if no scan moved the finding while the audit waited."""
+    record = await begin(request, action, "finding", r.name,
+                         {"rule": f.rule, "type": r.type, "cloud": r.provider, **details})  # fmt: skip
+    moved = await session.execute(
+        update(Finding).where(Finding.id == f.id, Finding.status == f.status).values(**values)
+    )
+    await session.commit()
+    if not moved.rowcount:
+        now = await session.scalar(select(Finding.status).where(Finding.id == f.id))
+        await finish(
+            request, record, False, f"A scan changed this finding first ({now or 'gone'})."
+        )
+        if now is None:
+            raise fail(404, "not_found", "This finding is no longer in the grade.")
+        raise fail(409, now, f"A scan marked this finding {now} meanwhile.")
+    await finish(request, record, True)
+    await session.refresh(f)
+    return await _answer(session, f, r)
+
+
+@router.post("/grade/findings/{finding_id}/dismiss")
+async def dismiss(finding_id: str, body: Dismiss, request: Request, session: Session) -> dict:
+    f, r = await _finding(request, session, finding_id)
+    if f.status != "open":
+        raise fail(409, f.status, f"This finding is {f.status}; only an open one can be dismissed.")
+    return await _move(request, session, f, r, "infra_finding_dismiss", {"reason": body.reason},
+                       {"status": "dismissed", "reason": body.reason, "dismissed_by": actor_of(request),
+                        "dismissed_at": request.app.state.clock()})  # fmt: skip
+
+
+@router.post("/grade/findings/{finding_id}/reopen")
+async def reopen(finding_id: str, request: Request, session: Session) -> dict:
+    f, r = await _finding(request, session, finding_id)
+    if f.status != "dismissed":
+        raise fail(
+            409, f.status, f"This finding is {f.status}; only a dismissed one can be reopened."
+        )
+    return await _move(
+        request,
+        session,
+        f,
+        r,
+        "infra_finding_reopen",
+        {},
+        {"status": "open", "dismissed_by": None, "dismissed_at": None, "reason": None},
+    )

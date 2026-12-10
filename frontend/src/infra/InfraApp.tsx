@@ -111,11 +111,11 @@ export default function InfraApp() {
     const el = document.activeElement as HTMLElement | null;
     // Only the first open: a link inside the panel is gone with the panel.
     if (!openId) opener.current = el?.matches('button, a, input, [role="button"]') ? el : input.current;
-    setOpenId(id); if (!viewOf(location.hash) && !onGrade(location.hash)) history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`);
+    setOpenId(id); if (!viewOf(location.hash) && !onGrade(location.hash) && !buildHash(location.hash)) history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`);
   };
   const close = () => {
     setOpenId(null);
-    if (!viewOf(location.hash) && !onGrade(location.hash)) history.replaceState(null, "", look ? `#/infra/look/${look}` : "#/infra");
+    if (!viewOf(location.hash) && !onGrade(location.hash) && !buildHash(location.hash)) history.replaceState(null, "", look ? `#/infra/look/${look}` : "#/infra");
     const back = opener.current;
     setTimeout(() => (back?.isConnected ? back : input.current)?.focus(), 0);
   };
@@ -196,7 +196,8 @@ export default function InfraApp() {
       {overview.isError && !o && <p className={styles.alert} data-tone="bad" role="alert"><span><b>Cloud could not be loaded.</b> {failure(overview.error)}</span><button type="button" className={styles.btn} onClick={() => void overview.refetch()}>Try again</button></p>}
       {overview.isPending && <p className={styles.hint} role="status">Loading Cloud…</p>}
       {o?.accounts.filter(a => a.state === "failed" && a.error).map(a => <ScanFailed key={a.id} a={a} now={now} />)}
-      {o && <Build hash={hash} o={o} />}
+      {o && <Build hash={hash} o={o} onResource={open} />}
+      {dialogs}
     </section>
   );
 
