@@ -124,6 +124,30 @@ async def test_the_write_login_applies_and_a_scan_keeps_the_read_login(places):
     assert "az2" not in hub.lent
 
 
+async def test_a_write_login_of_another_cloud_account_is_refused(places):
+    client, hub = places.client, places.hub
+    url = "/api/infra/accounts/az1/logins"
+    az2 = next(a for a in hub.accounts if a["id"] == "az2")
+    for scope in ("other-subscription", "", None):
+        az2["scope"] = scope
+        answer = await client.put(url, json={"write_login_id": "az2"})
+        assert answer.status_code == 422 and answer.json()["detail"]["code"] == "other_account"
+    assert (await client.get(url)).json()["write_login_id"] is None
+
+    # a row saved earlier stops matching: the apply fails, no other login takes its place
+    az2["scope"] = "t"
+    assert (await client.put(url, json={"write_login_id": "az2"})).status_code == 200
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web")])
+    plan = await planned(client, env["id"])
+    az2["scope"] = "other-subscription"
+    hub.lent.clear()
+    assert (await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})).status_code == 200
+    done = await ended(client, plan["id"], ("applied", "failed", "cancelled"))
+    assert done["status"] == "failed" and done["error"]["code"] == "other_account", done
+    assert hub.lent == []
+
+
 async def test_the_repo_gets_a_commit_per_change_and_never_a_secret(places, tmp_path):
     client, hub, state = places.client, places.hub, places.app.state
     repo, url = bare(tmp_path)
@@ -204,6 +228,9 @@ async def test_downloads_are_zips_of_the_applied_code(places):
     await define(client, env["id"], [vm("web")])
     other = await new_env(client, "test")
     await define(client, other["id"], [vm("api")])
+    answer = await client.get("/api/infra/accounts/az1/code/archive")
+    assert answer.status_code == 422  # nothing is applied: no empty zip
+    assert "Nothing is applied yet" in answer.json()["detail"]["message"]
     await applied(client, await planned(client, env["id"]))
 
     answer = await client.get(f"/api/infra/environments/{env['id']}/code/archive")

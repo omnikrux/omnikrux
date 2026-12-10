@@ -30,7 +30,7 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra import history, rules
 from omnikrux.infra.codegen.base import slug
 from omnikrux.infra.codify import leaked
-from omnikrux.infra.engine.creds import cloud_env
+from omnikrux.infra.engine.creds import cloud_env, same_cloud
 from omnikrux.infra.engine.git import GitFailed, git, git_env
 from omnikrux.infra.engine.runs import Busy, accounts_of
 from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend
@@ -117,6 +117,8 @@ async def set_logins(account_id: str, body: Logins, request: Request, session: S
             raise fail(422, "not_found", "This login is no longer in the hub.")
         if chosen["provider"] != account.provider or chosen["id"] == account.id:
             raise fail(422, "wrong_provider", "Pick another login of the same cloud.")
+        if not same_cloud(next((a for a in listed if a["id"] == account.id), None), chosen):
+            raise fail(422, "other_account", "Pick a login of the same cloud account.")
     record = await begin(request, "infra_logins_set", "account", account.name,
                          {"write_login": chosen["name"] if chosen else None})  # fmt: skip
     try:
@@ -821,7 +823,7 @@ async def apply_move(move_id: str, request: Request, session: Session) -> dict:
 
 async def _move(state, move_id: str, record: int) -> None:
     """Copies, reads the copy back, then switches; the old copy is removed only after."""
-    outcome, said = "failed", None
+    outcome, said, started = "failed", None, state.clock()
     async with state.sessionmaker() as session:
         move = await session.get(PlaceMove, move_id)
         environment = await session.get(Environment, move.environment_id)
@@ -879,11 +881,29 @@ async def _move(state, move_id: str, record: int) -> None:
             move.error = {"code": "move_failed", "message": said}
             await session.commit()
         finally:
+            try:
+                await _moved(state, session, move, started, outcome, said)
+            except Exception:
+                log.exception("Writing the history of move %s failed", move_id)
             state.runs.release(move.environment_id)
             await state.audit.finish(record, outcome, said)
     if outcome == "succeeded":
         commit_soon(state, move.environment_id, f"Move the state of {label(environment)}",
                     move.actor)  # fmt: skip
+
+
+async def _moved(state, session, move, started, outcome: str, said: str | None) -> None:
+    """The move's line in the environment's History."""
+    where = move.target.get("bucket") or move.target.get("storage_account")
+    where = f"to {where}" if where else "into OmniKrux"
+    ok = outcome == "succeeded"
+    message = f"Moved the state {where}." if ok else f"Moving the state {where} failed."
+    await history.record(
+        state, session, environment_id=move.environment_id, kind="move", actor=move.actor,
+        started=started, result="done" if ok else "failed", changes=[], output=[],
+        message=f"{message} {said}" if said else message,
+    )  # fmt: skip
+    await session.commit()
 
 
 async def _remove_old(state, accounts: dict[str, str], place: dict) -> None:
@@ -1028,4 +1048,8 @@ async def account_archive(account_id: str, request: Request, session: Session):
         for e in await session.scalars(select(Environment).order_by(Environment.service, Environment.name))
         if account.id in accounts_in(e)
     ]  # fmt: skip
-    return _download(_zip(await _archived(request, session, environments)), account.name)
+    files = await _archived(request, session, environments)
+    if not any(name.endswith(".tf") for name in files):
+        nothing = "There is nothing to download: nothing is applied yet."
+        raise fail(422, "invalid", files.get("NOT-INCLUDED.txt", nothing))
+    return _download(_zip(files), account.name)

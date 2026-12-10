@@ -905,8 +905,8 @@ async def keep_snapshot(snapshot_id: str, request: Request, session: Session) ->
         await session.refresh(row)
         if row.status not in ("waiting", "failed", "left") or row.delete_sent:
             raise fail(409, "snapshot_gone", "This snapshot is already being removed.")
-        ctx = await ctx_for(request.app.state, session, row.account_id, row.provider)
         try:
+            ctx = await ctx_for(request.app.state, session, row.account_id, row.provider)
             there = await still_there(ctx, row, request.app.state.clock())
         except CloudError:
             there = True  # keeping is safe: OmniKrux then never removes it
