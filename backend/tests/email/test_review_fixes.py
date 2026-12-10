@@ -1,6 +1,8 @@
 """Guards found in review: draft ids are drafts only, jobs keep to their kind, the Move menu
 audits Trash, bad headers answer 422."""
 
+from datetime import timedelta
+
 import pytest
 
 from omnikrux.email.compose import DraftIn, recipients
@@ -58,10 +60,10 @@ async def test_a_line_break_in_the_subject_is_refused(graph_app):
     assert answer.status_code == 422 and answer.json()["detail"]["code"] == "invalid_header"
 
 
-async def test_scheduled_job_is_not_a_snooze(graph_app):
-    from tests.email.test_jobs import NINE, schedule
+async def test_scheduled_job_is_not_a_snooze(graph_app, clock):
+    from tests.email.test_jobs import schedule
 
-    _, job = await schedule(graph_app, NINE)
+    _, job = await schedule(graph_app, clock.t + timedelta(hours=1))
     await graph_app.email.state.jobs.unsnooze(job)
     jobs = (await graph_app.get("/api/email/scheduled")).json()["jobs"]
     assert jobs and jobs[0]["state"] == "pending" and "subject" in jobs[0]
