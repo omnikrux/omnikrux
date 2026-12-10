@@ -450,5 +450,5 @@ class Grade(Base):
     account_id: Mapped[str] = mapped_column(String, primary_key=True)
     graded_at: Mapped[datetime] = mapped_column(DateTime)
     checks: Mapped[dict] = mapped_column(JSON, default=dict)  # resource id: "rule rule"
-    skipped: Mapped[dict] = mapped_column(JSON, default=dict)  # resource id: "rule rule"
+    skipped: Mapped[dict] = mapped_column(JSON, default=dict)  # resource id: {rule: reason}
     gaps: Mapped[list] = mapped_column(JSON, default=list)  # [{service, reason, rules}]

@@ -39,6 +39,20 @@ def test_unread_input_is_not_checked():
     assert RULES["azure-keyvault-purge"].fires(Seen(vault, None, NOW)) is None
     db, doc = stored(aws("db-dev", "rds:db", {"MultiAZ": False}))
     assert not RULES["aws-rds-single-az"].when(Seen(db, doc, NOW))  # production only
+    balancer, _ = stored(aws("alb-unread", "elasticloadbalancing:loadbalancer"))
+    assert RULES["aws-lb-http"].fires(Seen(balancer, None, NOW)) is None
+
+
+def test_aurora_zones_and_deletion_protection_are_the_clusters():
+    from tests.infra.grade_estate import PROD, aws
+
+    member = {"DBClusterIdentifier": "shop", "MultiAZ": False, "DeletionProtection": False}
+    db, doc = stored(aws("aurora-1", "rds:db", member, tags=PROD))
+    assert not RULES["aws-rds-single-az"].when(Seen(db, doc, NOW))
+    assert not RULES["aws-rds-deletion-protection"].when(Seen(db, doc, NOW))
+    cluster, doc = stored(aws("shop", "rds:cluster", {"DBClusterIdentifier": "shop",
+                                                      "DeletionProtection": False}, tags=PROD))  # fmt: skip
+    assert RULES["aws-rds-deletion-protection"].fires(Seen(cluster, doc, NOW)) is True
 
 
 def test_letters():

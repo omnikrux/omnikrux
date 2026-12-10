@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, StringConstraints
-from sqlalchemy import bindparam, delete, select
+from sqlalchemy import bindparam, delete, select, update
 
 from omnikrux.audit.store import actor_of
 from omnikrux.infra import rules
@@ -131,6 +131,8 @@ def _api_open(s: Seen) -> bool | None:
 
 
 def _http_listener(s: Seen) -> bool | None:
+    if not s.read:
+        return None
     if s.get("Type") != "application":
         return False  # network balancers speak TCP; TLS there is the app's own
     listeners = s.get("Listeners")
@@ -214,7 +216,7 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          _all_ports),
     Rule("public-storage", "Storage open to the internet", "security", "high", BOTH,
          ("s3:bucket", STORAGE), "s3",
-         "Anyone can read what is in it without signing in.",
+         "What is in it can be read without signing in (on Azure: any container in it can be made public).",
          "Turn on Block Public Access (AWS) or turn off blob public access (Azure), then share through signed links.",
          lambda s: None if not isinstance(s.r.facts.get("public"), bool) else s.r.facts["public"],
          unread="Bucket access is read when its detail is opened in the Inspector."),
@@ -282,12 +284,13 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          ("rds:db",), "rds",
          "If its zone fails, production waits for a restore.",
          "Turn on Multi-AZ.",
-         lambda s: off(s.get("MultiAZ")), lambda s: s.prod),
+         lambda s: off(s.get("MultiAZ")), lambda s: s.prod and not s.get("DBClusterIdentifier")),
     Rule("aws-rds-deletion-protection", "Production database can be deleted in one step", "reliability",
          "medium", ("aws",), ("rds:db", "rds:cluster"), "rds",
          "One wrong click or script deletes production data.",
          "Turn on deletion protection.",
-         lambda s: off(s.get("DeletionProtection")), lambda s: s.prod),
+         lambda s: off(s.get("DeletionProtection")),
+         lambda s: s.prod and (s.r.type == "rds:cluster" or not s.get("DBClusterIdentifier"))),
     Rule("aws-ebs-unencrypted", "Disk not encrypted", "security", "medium", ("aws",),
          ("ec2:volume",), "ec2",
          "Its data and snapshots are stored in the clear.",
@@ -437,7 +440,7 @@ def rules_for(r: Resource) -> list[Rule]:
 def _gaps(provider: str, rows: list[Coverage]) -> list[dict]:
     """The reads this scan missed, each with the rules that needed it. A region AWS has not
     turned on for the account holds nothing to check, so it is no gap."""
-    out = []
+    out: dict[tuple[str, str], dict] = {}
     for c in rows:
         if c.status not in ("denied", "failed"):
             continue
@@ -454,8 +457,10 @@ def _gaps(provider: str, rows: list[Coverage]) -> list[dict]:
             reason = c.message or f"The cloud refused {c.action or 'the read'}."
         else:
             reason = c.message or "The read failed."
-        out.append({"service": c.service, "reason": f"{c.region}: {reason}", "rules": needs})
-    return out
+        line = out.setdefault((c.service, reason), {"regions": [], "rules": needs})
+        line["regions"].append(c.region)
+    return [{"service": service, "reason": f"{', '.join(sorted(line['regions']))}: {reason}",
+             "rules": line["rules"]} for (service, reason), line in out.items()]  # fmt: skip
 
 
 async def run(state, account_id: str, now: datetime) -> None:
@@ -486,6 +491,8 @@ async def run(state, account_id: str, now: datetime) -> None:
             done = []
             for rule in rules_for(r):
                 if not rule.when(seen):
+                    if fresh:  # no longer applies (retagged off prod, say): its finding resolves
+                        passed.add((r.id, rule.id))
                     continue
                 result = rule.fires(seen) if fresh else None
                 if result is None:
@@ -591,8 +598,18 @@ async def _scope(request: Request, session, environment: str | None):
 
 
 @router.get("/grade")
-async def grade(request: Request, session: Session, environment: str | None = None) -> dict:
+async def grade(
+    request: Request, session: Session, environment: str | None = None, resource: str | None = None
+) -> dict:
     v, env_of, envs = await _scope(request, session, environment)
+    if resource is not None and not await session.scalar(
+        select(Resource.id).where(Resource.id == resource, Resource.account_id.in_(v.ids))
+    ):
+        raise fail(404, "not_found", "This resource is no longer in the inventory.")
+
+    def keep(rid: str) -> bool:
+        return (environment is None or env_of.get(rid) == environment) and resource in (None, rid)
+
     grades = list(await session.scalars(select(Grade).where(Grade.account_id.in_(v.ids))))
     open_ = list(
         await session.scalars(
@@ -602,18 +619,22 @@ async def grade(request: Request, session: Session, environment: str | None = No
     failing = {(f.resource_id, f.rule) for f in open_}
     totals: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # scope key: [checked, passed]
     ran: set[str] = set()
+    checked_resources: set[str] = set()
     not_run: set[str] = set()
     why: dict[tuple[str, str], None] = {}
     for g in grades:
+        in_scope = False
         for rid, line in g.checks.items():
-            env = env_of.get(rid)
-            if environment is not None and env != environment:
+            if not keep(rid):
                 continue
+            in_scope = True
+            env = env_of.get(rid)
             for rule_id in line.split():
                 rule = RULES.get(rule_id)
                 if rule is None:
                     continue
                 ran.add(rule_id)
+                checked_resources.add(rid)
                 weight = WEIGHT[rule.severity]
                 ok = weight if (rid, rule_id) not in failing else 0
                 for key in ("all", rule.category, f"env:{env}" if env else None):
@@ -621,20 +642,22 @@ async def grade(request: Request, session: Session, environment: str | None = No
                         totals[key][0] += weight
                         totals[key][1] += ok
         for rid, missed in g.skipped.items():
-            if environment is not None and env_of.get(rid) != environment:
+            if not keep(rid):
                 continue
+            in_scope = True
             for rule_id, reason in missed.items():
                 not_run.add(rule_id)
                 service = RULES[rule_id].service if rule_id in RULES else ""
                 why[(service or "scan", reason)] = None
-        if environment is None:
+        # An unread service may hold this state's resources too, so a state shows its account's gaps.
+        if resource is None and (environment is None or in_scope):
             for gap in g.gaps:
                 not_run.update(gap["rules"])
                 why[(gap["service"], gap["reason"])] = None
-    in_scope = [f for f in open_ if environment is None or env_of.get(f.resource_id) == environment]
-    counts = Counter(f.severity for f in in_scope)
-    by_category = Counter(f.category for f in in_scope)
-    by_env = Counter(env_of.get(f.resource_id) for f in in_scope)
+    shown = [f for f in open_ if keep(f.resource_id)]
+    counts = Counter(f.severity for f in shown)
+    by_category = Counter(f.category for f in shown)
+    by_env = Counter(env_of.get(f.resource_id) for f in shown)
     score = _score(*totals["all"])
     states = sorted(
         {k[4:] for k in totals if k.startswith("env:")} | {e for e in by_env if e},
@@ -642,7 +665,7 @@ async def grade(request: Request, session: Session, environment: str | None = No
     )
     return {
         "score": score, "letter": letter(score),
-        "checked": len(ran), "not_checked": len(not_run),
+        "checked": len(ran), "not_checked": len(not_run - ran), "resources": len(checked_resources),
         "not_checked_why": [{"service": s, "reason": r} for s, r in why],
         "counts": {s: counts.get(s, 0) for s in SEVERITIES},
         "categories": [
@@ -652,7 +675,7 @@ async def grade(request: Request, session: Session, environment: str | None = No
         "states": [
             {"environment_id": e, "name": label(envs[e]) if e in envs else e,
              "score": _score(*totals[f"env:{e}"]), "letter": letter(_score(*totals[f"env:{e}"])),
-             "open": by_env.get(e, 0)} for e in states if environment in (None, e)
+             "open": by_env.get(e, 0)} for e in states if environment in (None, e) and resource is None
         ],
         "graded_at": iso(min((g.graded_at for g in grades), default=None)),
     }  # fmt: skip
@@ -733,19 +756,35 @@ async def _answer(session, f: Finding, r: Resource) -> dict:
     return finding_out(f, r, env_of.get(r.id), envs)
 
 
+async def _move(request, session, f: Finding, r: Resource, action, details: dict, values: dict):
+    """Audited status change, written only if no scan moved the finding while the audit waited."""
+    record = await begin(request, action, "finding", r.name,
+                         {"rule": f.rule, "type": r.type, "cloud": r.provider, **details})  # fmt: skip
+    moved = await session.execute(
+        update(Finding).where(Finding.id == f.id, Finding.status == f.status).values(**values)
+    )
+    await session.commit()
+    if not moved.rowcount:
+        now = await session.scalar(select(Finding.status).where(Finding.id == f.id))
+        await finish(
+            request, record, False, f"A scan changed this finding first ({now or 'gone'})."
+        )
+        if now is None:
+            raise fail(404, "not_found", "This finding is no longer in the grade.")
+        raise fail(409, now, f"A scan marked this finding {now} meanwhile.")
+    await finish(request, record, True)
+    await session.refresh(f)
+    return await _answer(session, f, r)
+
+
 @router.post("/grade/findings/{finding_id}/dismiss")
 async def dismiss(finding_id: str, body: Dismiss, request: Request, session: Session) -> dict:
     f, r = await _finding(request, session, finding_id)
     if f.status != "open":
         raise fail(409, f.status, f"This finding is {f.status}; only an open one can be dismissed.")
-    record = await begin(request, "infra_finding_dismiss", "finding", r.name,
-                         {"rule": f.rule, "type": r.type, "cloud": r.provider,
-                          "reason": body.reason})  # fmt: skip
-    f.status, f.reason = "dismissed", body.reason
-    f.dismissed_by, f.dismissed_at = actor_of(request), request.app.state.clock()
-    await session.commit()
-    await finish(request, record, True)
-    return await _answer(session, f, r)
+    return await _move(request, session, f, r, "infra_finding_dismiss", {"reason": body.reason},
+                       {"status": "dismissed", "reason": body.reason, "dismissed_by": actor_of(request),
+                        "dismissed_at": request.app.state.clock()})  # fmt: skip
 
 
 @router.post("/grade/findings/{finding_id}/reopen")
@@ -755,9 +794,12 @@ async def reopen(finding_id: str, request: Request, session: Session) -> dict:
         raise fail(
             409, f.status, f"This finding is {f.status}; only a dismissed one can be reopened."
         )
-    record = await begin(request, "infra_finding_reopen", "finding", r.name,
-                         {"rule": f.rule, "type": r.type, "cloud": r.provider})  # fmt: skip
-    f.status, f.dismissed_by, f.dismissed_at, f.reason = "open", None, None, None
-    await session.commit()
-    await finish(request, record, True)
-    return await _answer(session, f, r)
+    return await _move(
+        request,
+        session,
+        f,
+        r,
+        "infra_finding_reopen",
+        {},
+        {"status": "open", "dismissed_by": None, "dismissed_at": None, "reason": None},
+    )
