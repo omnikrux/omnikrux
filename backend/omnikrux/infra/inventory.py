@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import case, func, select
+from sqlalchemy.orm import defer
 
 from omnikrux.infra import catalog, rules, search
 from omnikrux.infra.codegen.base import slug
@@ -263,7 +264,8 @@ async def drift_counts(session, ids) -> dict[str, int]:
     shows the same rows). A resource gone from the cloud has no tile, so its row has none."""
     rows = list(await session.scalars(select(Drift).where(Drift.outcome == "pending")))
     envs = {e.id: e for e in await session.scalars(
-        select(Environment).where(Environment.id.in_({r.environment_id for r in rows})))}  # fmt: skip
+        select(Environment).options(defer(Environment.state))
+        .where(Environment.id.in_({r.environment_id for r in rows})))}  # fmt: skip
     rows = [
         r for r in rows if r.environment_id in envs and envs[r.environment_id].drift is not None
     ]

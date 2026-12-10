@@ -8,7 +8,7 @@ from urllib.parse import quote
 import pytest
 from sqlalchemy import select
 
-from omnikrux.infra import code_edit, rules
+from omnikrux.infra import code_edit, grade, rules
 from omnikrux.infra.code_edit import DROP, accepted, blocks, find, fmt_error, literal, with_fields
 from omnikrux.infra.environments import version_of
 from omnikrux.infra.models import Drift, Environment, Plan, Secret, SplitMember, SplitState
@@ -20,7 +20,7 @@ MAIN = """# the shop's buckets
 resource "aws_s3_bucket" "logs" {
   bucket = "acme-public" # named in the console
   tags = {
-    owner = "ops"
+    owner = "ops" # who pays
   }
   force_destroy = var.wipe
 
@@ -76,9 +76,32 @@ def test_an_edit_changes_only_its_lines_and_keeps_every_comment():
     dropped = with_fields(code, "aws_db_instance.db", {"identifier": DROP})
     assert '  identifier = "shop"\n' not in dropped["main.tf"] and "EOT" in dropped["main.tf"]
     tagged = with_fields(code, "aws_s3_bucket.logs", {"tags": {"service": "shop"}}, merge=True)
+    assert '    owner = "ops" # who pays\n    "service" = "shop"\n  }\n' in tagged["main.tf"]
+    one_line = {
+        "main.tf": MAIN.replace('{\n    owner = "ops" # who pays\n  }', '{ owner = "ops" }')
+    }
+    tagged = with_fields(one_line, "aws_s3_bucket.logs", {"tags": {"service": "shop"}}, merge=True)
     assert '  tags = { "owner" = "ops", "service" = "shop" }\n' in tagged["main.tf"]
+    for address, changes in (("aws_s3_bucket.logs", {"force_destroy": True}),
+                             ("aws_s3_bucket.logs", {"versioning": {}}),
+                             ("aws_db_instance.db", {"password": "x"})):  # fmt: skip
+        with pytest.raises(ValueError):  # an expression or a nested block stays Code mode's
+            with_fields(code, address, changes)
     with pytest.raises(ValueError):
         with_fields(code, "aws_s3_bucket.nope", {"bucket": "x"})
+
+
+def test_a_heredoc_inside_a_call_is_one_argument_and_risky_code_is_counted():
+    text = ('resource "aws_instance" "web" {\n  user_data = base64encode(<<-EOT\n    echo }\n'
+            '  EOT\n  )\n  ami = "ami-1"\n}\n')  # fmt: skip
+    assert [i.name for i in blocks("main.tf", text)[0].items] == ["user_data", "ami"]
+    had = {"main.tf": 'provider "aws" {\n  region = "eu-west-1"\n}\n' + text}
+    assert not code_edit.risky(had) - code_edit.risky(had)
+    added = {"main.tf": had["main.tf"].replace('"ami-1"', 'file("/proc/1/environ")')}
+    assert code_edit.risky(added) - code_edit.risky(had)
+    other = {"main.tf": added["main.tf"].replace("/proc/1/environ", "/etc/passwd")}
+    assert code_edit.risky(other) - code_edit.risky(added)  # another path is another read
+    assert grade._fixer("public-storage", 'aws_s3_bucket.logs["a"]') is None
 
 
 def test_accept_writes_the_cloud_value_into_a_map_a_list_or_an_argument():
@@ -227,6 +250,13 @@ async def test_a_code_edit_is_refused_when_stale_unchanged_unnamed_or_holding_a_
         await session.commit()
     stored = await plan(MAIN.replace('identifier = "shop"', 'identifier = "s3cret-value"'))
     assert stored.json()["detail"]["code"] == "secret_in_code"
+    for risky in (('resource "null_resource" "x" {\n  provisioner "local-exec" {\n'
+                   '    command = "id"\n  }\n}\n'), 'data "external" "x" {\n}\n',
+                  'module "m" {\n  source = "git::https://example.com/m"\n}\n'):  # fmt: skip
+        refused = await plan(MAIN + risky)
+        assert refused.status_code == 422 and refused.json()["detail"]["code"] == "not_allowed"
+    read = await plan(MAIN.replace('identifier = "shop"', 'identifier = file("/etc/passwd")'))
+    assert read.json()["detail"]["code"] == "not_allowed"
     assert not any(a["action"] == "infra_plan" for a in written.hub.audit)
 
     async def bad_fmt(runs, files):

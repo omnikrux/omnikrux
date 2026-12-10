@@ -400,18 +400,19 @@ async def accept_in_code(request: Request, session, environment: Environment, ro
         raise fail(409, "missing", MISSING)
     if row.extra or row.sensitive:
         raise fail(422, "cant_keep", IN_CODE)
-    try:
-        files = code_edit.accepted(
-            environment.code, row.key, row.resource_type, row.field or "", row.cloud
-        )
-    except ValueError:
-        raise fail(422, "cant_keep", IN_CODE) from None
     runs = request.app.state.runs
     try:
         runs.claim(environment.id)  # never under a plan or apply of this code
     except Busy:
         raise fail(409, "run_going", RUN_GOING) from None
     try:
+        await session.refresh(environment)  # the code an apply kept while this waited
+        try:
+            files = code_edit.accepted(
+                environment.code, row.key, row.resource_type, row.field or "", row.cloud
+            )
+        except ValueError:
+            raise fail(422, "cant_keep", IN_CODE) from None
         files = await code_edit.formatted(runs, files)
         await code_edit.refuse_secrets(request, session, environment, files)
         await keep(request, session, environment, row.key, [{"field": row.field}], [row],

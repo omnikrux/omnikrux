@@ -4,6 +4,7 @@ one block's fields, made as a plan. Nothing changes the stored code until that p
 rewrites only the lines it changes, then `tofu fmt` lines them up; no secret lands in code."""
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from fastapi import APIRouter, HTTPException, Request
@@ -15,7 +16,7 @@ from omnikrux.infra.codegen import hcl
 from omnikrux.infra.codegen.check import secret_name
 from omnikrux.infra.codegen.imported import _ATTR, _HEAD, _HEREDOC, name_of, unquote
 from omnikrux.infra.codify import leaked
-from omnikrux.infra.engine.runs import EDIT, Busy, sensitive_variables
+from omnikrux.infra.engine.runs import Busy, sensitive_variables
 from omnikrux.infra.engine.tofu import Run, TofuFailed
 from omnikrux.infra.environments import (
     RUN_GOING,
@@ -43,6 +44,9 @@ EXPRESSION = "Written as an expression. Change it in Code mode."
 NESTED = "A nested block. Change it in Code mode."
 HIDDEN = "A secret: it is set through a secret variable, never in the code."
 UNREADABLE = "OmniKrux can't read this block field by field. Change it in Code mode."
+NOT_ALLOWED = ("This code runs commands, reads files from the OmniKrux server or sets up providers, "
+               "modules or a backend of its own. OmniKrux plans written code only with the "
+               "resources and data of its clouds.")  # fmt: skip
 DROP = object()  # a field to take out of the block
 
 _NESTED = re.compile(r'( *)([\w-]+)((?: "[^"]*")*) \{(\})?')
@@ -53,6 +57,17 @@ _STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 _NUMBER = re.compile(r"-?\d+(\.\d+)?([eE][+-]?\d+)?")
 _WORD = re.compile(r"[A-Za-z_][\w-]*")
 _VAR = re.compile(r"\bvar\.([\w-]+)")
+# What runs at plan time on the OmniKrux server or hands it to someone else's code: commands,
+# local files, other providers and modules, a backend. shortcut: a deny list misses what it
+# doesn't name, upgrade to an allow list of resource types when Code mode outgrows the clouds' own
+_RISKY = re.compile(
+    r'^\s*(?:provisioner|provider|module)\s+"[^"]*"|^\s*terraform\s*\{'
+    r'|^\s*(?:data|resource)\s+"(?:external|http|local_\w*|null_\w*|archive_\w*'
+    r'|terraform_\w*)"'
+    r"|\b(?:file\w*|templatefile|abspath|pathexpand|nonsensitive)\s*\([^)\n]*"
+    r"|^\s*(?:source|source_dir|source_file|filename)\s*=.*",  # with the path: a new one is new
+    re.MULTILINE,
+)
 
 
 # ---------------------------------------------------------------- reading blocks
@@ -86,7 +101,7 @@ class Block:
 def blocks(file: str, text: str) -> list[Block]:
     """The `resource` blocks of one file as OpenTofu lays it out (fmt): two spaces a level, the
     closing brace alone at the start of a line."""
-    lines, out, i = text.splitlines(), [], 0
+    lines, out, i = text.split("\n"), [], 0
     while i < len(lines):
         head = _HEAD.fullmatch(lines[i])
         if head:
@@ -144,13 +159,13 @@ def _items(lines: list[str], i: int, end: int) -> list[Item]:
             while i < end and lines[i].strip() != heredoc.group(1):
                 i += 1
             i += 1
-        else:  # a value that goes on closes at the argument's own indent
-            while (
-                i < end
-                and lines[i].strip()
-                and (len(lines[i]) - len(lines[i].lstrip(" ")) > 2 or lines[i].lstrip()[0] in "]})")
-            ):
-                i += 1
+        # a value that goes on (or a call around a heredoc) closes at the argument's own indent
+        while (
+            i < end
+            and lines[i].strip()
+            and (len(lines[i]) - len(lines[i].lstrip(" ")) > 2 or lines[i].lstrip()[0] in "]})")
+        ):
+            i += 1
         items.append(
             Item(attr.group(2), start, i, "\n".join([attr.group(3), *lines[start + 1 : i]]))
         )
@@ -284,7 +299,7 @@ def field_of(item: Item, hidden: set[str]) -> dict:
 def rewrite(text: str, block: Block, changes: dict) -> str:
     """Sets (or with DROP takes out) top-level arguments of one block; every other line stays as
     it is, comments included. A new argument goes after the block's last one."""
-    lines = text.splitlines()
+    lines = text.split("\n")
     spans = {item.name: item for item in block.items or []}
     first_nested = next((i.start for i in block.items or [] if i.value is None), block.end)
     args = [i for i in block.items or [] if i.value is not None and i.start < first_nested]
@@ -298,7 +313,7 @@ def rewrite(text: str, block: Block, changes: dict) -> str:
             edits.append((at, at, line))
     for start, end, new in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
         lines[start:end] = new
-    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+    return "\n".join(lines)
 
 
 def with_fields(code: dict[str, str], address: str, changes: dict, *, merge: bool = False) -> dict:
@@ -311,14 +326,23 @@ def with_fields(code: dict[str, str], address: str, changes: dict, *, merge: boo
     if block.items is None:
         raise ValueError(UNREADABLE)
     spans = {item.name: item for item in block.items}
+    for name in changes.keys() & spans.keys():  # an expression or nested block is Code mode's
+        if spans[name].value is None:
+            raise ValueError(NESTED)
+        literal(spans[name].value)
     if merge:
-        merged = {}
-        for name, entries in changes.items():
-            current = literal(spans[name].value) if name in spans and spans[name].value else None
-            if not isinstance(current, dict):
-                raise ValueError(f"{name} is not written as a map.")  # noqa: TRY004, callers catch it
-            merged[name] = current | entries
-        changes = merged
+        ((name, entries),) = changes.items()  # one map at a time
+        item = spans.get(name)
+        current = literal(item.value) if item is not None else None
+        if not isinstance(current, dict):
+            raise ValueError(f"{name} is not written as a map.")
+        if item.end - item.start > 1 and not entries.keys() & current.keys():
+            lines = code[block.file].split("\n")  # before its closing brace, comments kept
+            lines[item.end - 1 : item.end - 1] = [
+                f"    {hcl.quote(str(k))} = {hcl.value(v)}" for k, v in entries.items()
+            ]
+            return {**code, block.file: "\n".join(lines)}
+        changes = {name: current | entries}
     return {**code, block.file: rewrite(code[block.file], block, changes)}
 
 
@@ -340,9 +364,9 @@ def with_beside(code: dict[str, str], address: str, tf_type: str, link: str, val
     used = {b.name for f, t in code.items() for b in blocks(f, t) if b.type == tf_type}
     name = name_of(f"{target.name}_{link}_access", used)
     new = hcl.block(f'resource "{tf_type}" "{name}"', {link: hcl.Ref(f"{address}.id"), **values})
-    lines = code[target.file].splitlines()
-    lines[target.end + 1 : target.end + 1] = ["", *new.rstrip("\n").splitlines()]
-    return {**code, target.file: "\n".join(lines) + "\n"}
+    lines = code[target.file].split("\n")
+    lines[target.end + 1 : target.end + 1] = ["", *new.rstrip("\n").split("\n")]
+    return {**code, target.file: "\n".join(lines)}
 
 
 def accepted(code: dict[str, str], key: str, resource_type: str, field: str, cloud) -> dict:
@@ -397,11 +421,17 @@ def _writable(value) -> bool:
 # ---------------------------------------------------------------- checks
 
 
+def risky(code: dict[str, str]) -> Counter:
+    """Each construct `_RISKY` names, counted: an edit may keep what the code had, never add."""
+    return Counter(re.sub(r"\s+", " ", m.group(0).strip()) for t in code.values()
+                   for m in _RISKY.finditer(t))  # fmt: skip
+
+
 def secret_pairs(code: dict[str, str]) -> set[tuple[str, str]]:
     """Every `name = "text"` whose name says it holds a secret and whose text is a literal."""
     found = set()
     for text in code.values():
-        for line in text.splitlines():
+        for line in text.split("\n"):
             for pair in _SECRET_PAIR.finditer(line):
                 key, raw = pair.group(2), pair.group(3)
                 if secret_name(key) and raw.strip() and not _TEMPLATE.search(raw):
@@ -454,6 +484,8 @@ async def plan_edit(request: Request, session, environment: Environment, files: 
     files = await formatted(request.app.state.runs, files)
     if files == environment.code:
         raise fail(422, "no_change", "This changes nothing in the code.")
+    if risky(files) - risky(environment.code or {}):
+        raise fail(422, "not_allowed", NOT_ALLOWED)
     edit = {"kind": kind, "base": version_of(environment.code), "what": what}
     try:
         return await make_plan(request, session, environment, code=files, edit=edit)
@@ -525,7 +557,7 @@ async def plan_code(
         if not FILE.fullmatch(f.name) or f.name in files:
             raise invalid(f.name, None, "File names are letters, digits, _ and -, ending in .tf, "
                           "each once.")  # fmt: skip
-        files[f.name] = f.text
+        files[f.name] = f.text.replace("\r\n", "\n")
     if sum(len(t) for t in files.values()) > MAX_CODE:
         raise invalid(None, None, "The code is too large.")
     await refuse_secrets(request, session, environment, files)
@@ -585,6 +617,3 @@ def _block(environment: Environment, address: str) -> Block:
     if block.items is None:
         raise fail(422, "not_editable", UNREADABLE)
     return block
-
-
-__all__ = ["EDIT", "accepted", "plan_edit", "with_beside", "with_fields"]

@@ -600,26 +600,24 @@ FIXES: dict[str, dict[str, Callable]] = {
 
 def _fixer(rule: str, address: str | None) -> Callable | None:
     fixes = FIXES.get(rule, {})
-    return fixes.get(address.split(".")[0], fixes.get("*")) if address else None
+    if not address or "[" in address:  # one of count or for_each: the block writes them all
+        return None
+    return fixes.get(address.split(".")[0], fixes.get("*"))
 
 
 async def _written(session, rids) -> dict[str, tuple[str, SplitState, Environment]]:
     """Each resource that has a block in its environment's written code: its address, state and
     environment."""
-    found = {}
-    for rid, address, state in await session.execute(
+    members = list(await session.execute(
         select(SplitMember.resource_id, SplitMember.address, SplitState)
         .join(SplitState, SplitState.id == SplitMember.state_id)
-        .where(
-            SplitMember.resource_id.in_(rids),
-            SplitMember.address.is_not(None),
-            SplitState.environment_id.is_not(None),
-        )
-    ):
-        environment = await session.get(Environment, state.environment_id)
-        if environment is not None and environment.code:
-            found[rid] = (address, state, environment)
-    return found
+        .where(SplitMember.resource_id.in_(rids), SplitMember.address.is_not(None),
+               SplitState.environment_id.is_not(None))
+    ))  # fmt: skip
+    envs = {e.id: e for e in await session.scalars(
+        select(Environment).where(Environment.id.in_({s.environment_id for _, _, s in members})))}  # fmt: skip
+    return {rid: (address, state, envs[state.environment_id]) for rid, address, state in members
+            if state.environment_id in envs and envs[state.environment_id].code}  # fmt: skip
 
 
 FINDINGS_CAP = 1000  # shortcut: no paging, the list stops at 1000; page when an estate needs more
