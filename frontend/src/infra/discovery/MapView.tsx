@@ -10,7 +10,7 @@ import styles from "./Discovery.module.css";
 /** More tiles than this in one territory fold by type. */
 export const FOLD = 40;
 
-const tileLabel = (t: Tile) => [t.name, t.type, t.state, ...t.looks.map(l => l.text)].filter(Boolean).join(", ");
+const tileLabel = (t: Tile) => [t.name, t.type, t.state, t.grade && `grade ${t.grade}`, t.drift ? "drifted" : "", ...t.looks.map(l => l.text)].filter(Boolean).join(", ");
 const tone = (tiles: Tile[]) => (tiles.some(t => t.looks.some(l => l.tone === "bad")) ? "bad" : tiles.some(t => t.looks.length) ? "warn" : undefined);
 
 function Tiles({ tiles, openId, onOpen, named }: { tiles: Tile[]; openId: string | null; onOpen(id: string): void; named?: boolean }) {
@@ -29,8 +29,8 @@ function Tiles({ tiles, openId, onOpen, named }: { tiles: Tile[]; openId: string
     <div className={styles.tiles} onKeyDown={onKey}>
       {tiles.map((t, i) => {
         const tile = (
-          <button key={t.id} type="button" data-res={t.id} tabIndex={i === stop ? 0 : -1} onFocus={() => setAt(i)} className={styles.mtile} data-own={t.ownership.status} data-tone={tone([t])} data-off={t.state === "stopped" || undefined}
-            aria-pressed={t.id === openId} aria-label={tileLabel(t)} title={tileLabel(t)} onClick={() => onOpen(t.id)} />
+          <button key={t.id} type="button" data-res={t.id} tabIndex={i === stop ? 0 : -1} onFocus={() => setAt(i)} className={styles.mtile} data-own={t.ownership.status} data-tone={tone([t])} data-off={t.state === "stopped" || undefined} data-drift={t.drift ? true : undefined}
+            aria-pressed={t.id === openId} aria-label={tileLabel(t)} title={tileLabel(t)} onClick={() => onOpen(t.id)}>{t.grade}</button>
         );
         // A group shown alone has room to say what each square is; the button already says it to a screen reader.
         return named ? <span key={t.id} className={styles.named}>{tile}<span aria-hidden="true">{tileLabel(t)}</span></span> : tile;
@@ -56,7 +56,7 @@ function Folded({ tiles, labels, openId, onOpen, focus, named }: { labels: Map<s
         return (
           <div key={type}>
             <button type="button" className={styles.foldType} data-tone={tone(mine)} aria-expanded={shown} onClick={() => setOpen(o => (shown ? o.filter(x => x !== type) : [...o, type]))}>
-              {labels.get(type) ?? type} <b>{num(mine.length)}</b>
+              {labels.get(type) ?? type} <b>{num(mine.length)}</b>{mine.some(t => t.drift) && <span className={styles.drifted}>{num(mine.filter(t => t.drift).length)} drifted</span>}
             </button>
             {shown && <Tiles tiles={mine} openId={openId} onOpen={onOpen} named={named} />}
           </div>
@@ -72,7 +72,10 @@ function Land({ t, labels, openId, onOpen, focus, named }: { labels: Map<string,
   const name = nameOf(t);
   return (
     <section className={styles.terr} data-protected={t.protected || undefined} aria-label={`${name}${t.protected ? ", protected" : ""}`}>
-      <h3><a href={mapHash(name)} title="Show this group alone"><b>{name}</b></a> <span>{num(t.tiles.length)}{t.protected ? ", protected" : ""}</span></h3>
+      <h3><a href={mapHash(name)} title="Show this group alone"><b>{name}</b></a> <span>{num(t.tiles.length)}{t.protected ? ", protected" : ""}</span>
+        {t.grade && <i className={styles.letter} data-grade={t.grade} role="img" aria-label={`Grade ${t.grade}`}>{t.grade}</i>}
+        {!!t.drift && <span className={styles.drifted}>{num(t.drift)} drifted</span>}
+      </h3>
       <Folded labels={labels} tiles={t.tiles} openId={openId} onOpen={onOpen} focus={focus} named={named} />
     </section>
   );
@@ -112,7 +115,7 @@ export default function MapView({ group, focus, ...p }: ViewProps & { group?: st
         <p className={styles.legend}>
           <span><i className={styles.mtile} />Can be coded</span><span><i className={styles.mtile} data-own="cloud_made" />Made by the cloud</span>
           <span><i className={styles.mtile} data-own="elsewhere" />Owned elsewhere</span><span><i className={styles.mtile} data-own="omnikrux" />In OmniKrux</span>
-          <span><i className={styles.mtile} data-tone="bad" />Needs a look</span><span><i className={styles.mtile} data-tone="warn" />Worth a look</span><span><i className={styles.mtile} data-off="true" />Stopped</span>
+          <span><i className={styles.mtile} data-tone="bad" />Needs a look</span><span><i className={styles.mtile} data-tone="warn" />Worth a look</span><span><i className={styles.mtile} data-off="true" />Stopped</span><span><i className={styles.mtile} data-drift="true" />Drifted</span><span>Letter: grade</span>
         </p>
       </div>
       {q.isPending && <Skeleton what="the map" lines={10} />}

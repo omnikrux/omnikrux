@@ -1,5 +1,8 @@
-import type { CSSProperties } from "react";
-import { useGrade, type Score, type Severity } from "./api";
+import { useState, type CSSProperties } from "react";
+import { failure } from "../../api/http";
+import { openPlan } from "../code/api";
+import shared from "../Infra.module.css";
+import { fix, useGrade, type Score, type Severity } from "./api";
 import styles from "./Grade.module.css";
 
 export const SEVERITY_TONE: Record<Severity, string | undefined> = { high: "bad", medium: "warn", low: undefined };
@@ -12,6 +15,23 @@ export function Seal({ score, letter, size = "md" }: Score & { size?: "sm" | "md
       aria-label={letter ? `Grade ${letter}` : "Not graded"} style={{ "--score": score ?? 0 } as CSSProperties}>
       <b aria-hidden="true">{letter ?? "?"}</b>
     </span>
+  );
+}
+
+/** Makes the plan that fixes a finding, in the resource's own state. Nothing changes until it is applied. */
+export function FixButton({ id, title }: { id: string; title: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = () => {
+    setBusy(true);
+    setError(null);
+    fix(id).then(r => openPlan(r.environment_id, r.plan.id), err => setError(failure(err))).finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnPrimary}`} aria-label={`Fix: ${title}`} disabled={busy} onClick={go}>{busy ? "Planning…" : "Fix"}</button>
+      {error && <span className={shared.alert} data-tone="bad" role="alert">{error}</span>}
+    </>
   );
 }
 

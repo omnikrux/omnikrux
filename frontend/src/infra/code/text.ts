@@ -1,0 +1,42 @@
+import type { Decision } from "../drift/api";
+
+// shortcut: finds blocks by braces, skipping strings, comments and heredocs; the server rewrites and checks the code, so a wrong range only shows in the plan.
+const bare = (line: string) => line.replace(/"(?:\\.|[^"\\])*"/g, '""').replace(/(#|\/\/).*$/, "").replace(/\/\*.*?\*\//g, "");
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** First and last line (from 0) of `resource "type" "name"`, or null. */
+export function blockRange(text: string, type: string, name: string): [number, number] | null {
+  const lines = text.split("\n");
+  const head = new RegExp(`^\\s*resource\\s+"${escape(type)}"\\s+"${escape(name)}"\\s*\\{`);
+  const start = lines.findIndex(l => head.test(l));
+  if (start < 0) return null;
+  let depth = 0, tag: string | null = null;
+  for (let i = start; i < lines.length; i++) {
+    if (tag !== null) { if (lines[i].trim() === tag) tag = null; continue; }
+    tag = /<<-?\s*([A-Za-z_]\w*)\s*$/.exec(lines[i])?.[1] ?? null;
+    const code = bare(lines[i]);
+    depth += (code.match(/\{/g)?.length ?? 0) - (code.match(/\}/g)?.length ?? 0);
+    if (depth <= 0) return [start, i];
+  }
+  return null;
+}
+
+/** `aws_db_instance.orders` or `module.a.aws_s3_bucket.logs[0]` as the block's type and name. */
+export function splitAddress(address: string): [string, string] {
+  const parts = address.replace(/\[[^\]]*\]/g, "").split(".");
+  return [parts[parts.length - 2] ?? "", parts[parts.length - 1]];
+}
+
+/** The line a decision's attribute is on, or its block's first line; null when this text has no such block. */
+export function conflictLine(text: string, d: Pick<Decision, "key" | "resource_type" | "field">): number | null {
+  const [type, name] = d.key.includes(".") ? splitAddress(d.key) : [d.resource_type, d.key];
+  const range = blockRange(text, type, name);
+  if (!range) return null;
+  const lines = text.split("\n").slice(range[0], range[1] + 1);
+  const path = (d.field ?? "").replace(/^(core|extras)\./, "").split(".").filter(Boolean).reverse();
+  for (const part of path) {
+    const at = lines.findIndex(l => new RegExp(`^\\s*"?${escape(part)}"?\\s*(=|\\{)`).test(l));
+    if (at >= 0) return range[0] + at;
+  }
+  return range[0];
+}
