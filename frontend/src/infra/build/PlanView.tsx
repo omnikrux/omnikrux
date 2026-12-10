@@ -133,7 +133,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
                 <Fields fields={c.fields} destroyed={c.action === "delete"} />
                 {c.note && <small>{c.note}</small>}
                 {adopting && c.fields.length > 0 && plan?.status === "ready" && (
-                  <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={sending} onClick={() => keepLive(c.key)}>Keep the live value</button>
+                  <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={sending} onClick={() => keepLive(c.key)}>Accept into code</button>
                 )}
               </span>
             </li>
@@ -142,7 +142,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
         {gone.length > 0 && plan?.status === "ready" && (
           <p className={styles.danger}><b>Destroy:</b> {gone.map(c => c.key).join(", ")}. Deletes wait 10 minutes and can be cancelled until then.</p>
         )}
-        {adopting && plan?.status === "ready" && changes.some(c => c.fields.length > 0) && <p className={shared.alert} data-tone="warn">Some resources differ from what is live. Keep the live value, or apply to put back what is written here.</p>}
+        {adopting && plan?.status === "ready" && changes.some(c => c.fields.length > 0) && <p className={shared.alert} data-tone="warn">Some resources differ from what is live. Accept into code, or apply to put back what is written here.</p>}
 
         <div className={styles.confirm}>
           {plan?.status === "ready" && changes.length > 0 && (

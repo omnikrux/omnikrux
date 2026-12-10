@@ -8,6 +8,8 @@ import Build, { buildHash } from "./build/Build";
 import Canvas from "./Canvas";
 import CodeBar from "./discovery/CodeBar";
 import Discovery, { viewOf } from "./discovery/Discovery";
+import { useDecisions } from "./drift/api";
+import Drift from "./drift/Drift";
 import { ScanFailed } from "./discovery/parts";
 import PathCheck, { endsFor, type End } from "./PathCheck";
 import { Attention, Changes, Clouds, Grid, Mark } from "./Landing";
@@ -42,6 +44,7 @@ export default function InfraApp() {
   const [hash, setHash] = useState(() => location.hash);
   const client = useQueryClient();
   const overview = useOverview();
+  const pending = useDecisions().data?.total ?? 0;
   const [text, setText] = useState("");
   const [look, setLook] = useState<string | null>(() => lookOf(location.hash));
   const [debounced, setDebounced] = useState("");
@@ -134,14 +137,18 @@ export default function InfraApp() {
 
   const o = overview.data;
   const building = buildHash(hash);
-  if (o && !o.has_logins && !building) return <div className={styles.app}><EmptyState /></div>;
+  const drifting = /^#\/infra\/drift(\?|$)/.test(hash);
+  if (o && !o.has_logins && !building && !drifting) return <div className={styles.app}><EmptyState /></div>;
 
   const view = viewOf(hash);
-  const here = building ? "build" : view ? view.name : "";
+  const here = drifting ? "drift" : building ? "build" : view ? view.name : "";
   const views = (
     <nav className={styles.views} aria-label="Cloud views">
-      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"]].map(([id, label]) =>
-        <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>{label}</a>)}
+      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"], ["drift", "Drift"]].map(([id, label]) =>
+        <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>
+          {label}
+          {id === "drift" && pending > 0 && <span className={styles.count}> {pending}<span className={styles.sr}> to decide</span></span>}
+        </a>)}
     </nav>
   );
   const checkPath = (r: Resource) => setPath(p => ({ n: (p?.n ?? 0) + 1, ...endsFor(r) }));
@@ -161,6 +168,13 @@ export default function InfraApp() {
       {overview.isPending && <p className={styles.hint} role="status">Loading Cloud…</p>}
       {o && <Discovery view={view} now={now} accounts={o.accounts} onCheckPath={checkPath} onCanvas={showCanvas} />}
       {dialogs}
+    </section>
+  );
+  if (drifting) return (
+    <section className={styles.app} aria-label="Cloud">
+      <header className={styles.top}><h1>Cloud</h1>{views}</header>
+      {o?.accounts.filter(a => a.state === "failed" && a.error).map(a => <ScanFailed key={a.id} a={a} now={now} />)}
+      <Drift hash={hash} />
     </section>
   );
   if (building) return (
