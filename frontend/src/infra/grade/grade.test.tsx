@@ -79,6 +79,16 @@ describe("grade", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("reads the grade again after a scan too quick to be seen running", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    location.hash = "#/infra";
+    render(<QueryClientProvider client={client}><InfraApp /></QueryClientProvider>);
+    await screen.findByRole("link", { name: /Grade 72 of 100/ });
+    grade = summary({ score: 80, letter: "B" });
+    client.setQueryData(["infra", "overview"], (o: object) => ({ ...o, accounts: [{ id: "a1", provider: "aws", name: "Acme", state: "ok", phase: null, updated_at: new Date().toISOString(), tried_at: null, current: true, resources: 1, scopes: 1, error: null, notices: [], problems: [] }] }));
+    expect(await screen.findByRole("link", { name: /Grade 80 of 100/ })).toBeTruthy();
+  });
+
   it("puts the account letter on Overview", async () => {
     open("#/infra");
     expect((await screen.findByRole("link", { name: /Grade 72 of 100/ })).getAttribute("href")).toBe("#/infra/grade");

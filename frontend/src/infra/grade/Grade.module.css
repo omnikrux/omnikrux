@@ -1,5 +1,5 @@
 /* Grade (L23): the letter seal, category tiles, then findings. Colours and radii come from the okx tokens. */
-.page { width: 100%; max-width: 1000px; margin: 0 auto; padding: 4px 6px 32px; display: flex; flex-direction: column; gap: 12px; }
+.page { box-sizing: border-box; width: 100%; max-width: 1000px; margin: 0 auto; padding: 4px 6px 32px; display: flex; flex-direction: column; gap: 12px; }
 .heading { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
 
 /* The one bold thing: a ring filled as far as the score, the letter inside. */

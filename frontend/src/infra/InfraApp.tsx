@@ -97,6 +97,10 @@ export default function InfraApp() {
   const syncing = overview.data?.accounts.some(a => a.state === "syncing") ?? false;
   const wasSyncing = useRef(false);
   useEffect(() => { if (wasSyncing.current && !syncing) for (const queryKey of [["infra", "search"], GRADE_KEY]) void client.invalidateQueries({ queryKey }); wasSyncing.current = syncing; }, [syncing, client]);
+  // A scan quicker than the poll never shows as syncing: its new time is the only sign.
+  const read = overview.data && !syncing ? overview.data.accounts.map(a => a.updated_at).join() : null;
+  const lastRead = useRef<string | null>(null);
+  useEffect(() => { if (read === null) return; if (lastRead.current !== null && lastRead.current !== read) void client.invalidateQueries({ queryKey: GRADE_KEY }); lastRead.current = read; }, [read, client]);
 
   // A first scan opens its live view once; leaving it is final.
   const firstScan = overview.data?.accounts.find(a => a.state === "syncing" && !a.updated_at && a.provider === "aws")?.id;
