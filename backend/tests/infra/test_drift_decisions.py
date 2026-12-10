@@ -1,0 +1,307 @@
+"""Drift as decisions (L21) without OpenTofu: the check's plan is a fake that returns the changes
+a real one would list, the translator is the stand-in, and the activity log is a fake reader."""
+
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+
+from omnikrux.cloud.http import CloudError
+from omnikrux.infra import drift
+from omnikrux.infra.decisions import NO_EVENT
+from omnikrux.infra.engine.changes import SENSITIVE
+from omnikrux.infra.models import Drift, Environment, Plan
+from omnikrux.infra.providers.base import Event, History
+from tests.infra.conftest import NOW, found
+from tests.infra.test_debug_routes import FakeDebugger, rid
+from tests.infra.test_environments import StandIn, new_env, vm
+
+PORTAL = "c44b4083-3bb0-49c1-b47d-974e53cbdf3c"
+SIZE = {"key": "web", "type": "vm", "action": "update", "note": None,
+        "fields": [{"name": "size", "before": "m", "after": "s"}]}  # fmt: skip
+
+
+async def setup(infra, live_size="s"):
+    """One applied environment whose `web` was adopted from the synced `/vm/web`."""
+    infra.readers["azure"].resources = [found("/vm/web", facts={"core": {"size": live_size}})]
+    await infra.synced()
+    state = infra.app.state
+    state.codegen = StandIn()
+    reader = FakeDebugger()
+    state.debuggers = {p: reader for p in ("aws", "azure", "gcp", "oci")}
+    made = await new_env(infra.client)
+    async with state.sessionmaker() as session:
+        environment = await session.get(Environment, made["id"])
+        environment.definitions = environment.applied = [
+            vm("web", size="s") | {"adopted_from": rid("/vm/web")}
+        ]
+        environment.last_apply_at = NOW - timedelta(days=1)
+        session.add(Plan(id="applied", environment_id=environment.id, status="applied",
+                         code={"main.tf": "#"}, created_at=NOW - timedelta(days=1)))  # fmt: skip
+        await session.commit()
+    t = SimpleNamespace(infra=infra, state=state, id=made["id"], reader=reader, changes=[])
+
+    async def check(session, environment, code, lines):
+        return [dict(c) for c in t.changes]
+
+    state.runs.check = check
+    return t
+
+
+async def checked(t, changes) -> dict:
+    t.changes = changes
+    await drift.check_soon(t.state, t.id)
+    return (await t.infra.client.get(f"/api/infra/environments/{t.id}")).json()
+
+
+async def listed(t, query="") -> dict:
+    answer = await t.infra.client.get(f"/api/infra/drift/decisions{query}")
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def decide(t, decision_id: str, choice: str):
+    return await t.infra.client.post(f"/api/infra/drift/decisions/{decision_id}",
+                                     json={"choice": choice})  # fmt: skip
+
+
+async def source(t, row: dict, provider: str | None = None) -> dict:
+    async with t.state.sessionmaker() as session:  # read again each time
+        stored = await session.get(Drift, row["id"])
+        stored.source = None
+        stored.provider = provider or stored.provider
+        await session.commit()
+    answer = await t.infra.client.get(f"/api/infra/drift/decisions/{row['id']}/source")
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def test_a_check_makes_one_decision_per_field_and_resource(infra):
+    t = await setup(infra)
+    changes = [
+        SIZE | {"fields": SIZE["fields"] + [
+            {"name": "admin_password", "before": SENSITIVE, "after": SENSITIVE}]},
+        {"key": "db", "type": "vm", "action": "create", "fields": [], "note": None},
+        {"key": "old", "type": "vm", "action": "delete", "fields": [], "note": None},
+        {"key": "imp", "type": "vm", "action": "import", "fields": [], "note": None},
+    ]  # fmt: skip
+    got = await checked(t, changes)
+    assert got["status"] == "drift" and got["drift"]["counts"] == {
+        "added": 1, "changed": 1, "removed": 1}  # fmt: skip
+    body = await listed(t, f"?environment={t.id}")
+    rows = {(r["key"], r["field"]): r for r in body["items"]}
+    assert set(rows) == {("web", "size"), ("web", "admin_password"), ("db", None), ("old", None)}
+    assert body["total"] == 4 and body["expected"] == 0
+    assert body["environments"] == [{"id": t.id, "name": "shop/dev", "count": 4}]
+    size = rows[("web", "size")]
+    assert (size["code"], size["cloud"], size["suggestion"]) == ("s", "m", "accept")
+    assert size["provider"] == "azure" and size["can_accept"] and size["outcome"] == "pending"
+    secret = rows[("web", "admin_password")]
+    assert secret["sensitive"] and secret["code"] is None and secret["cloud"] is None
+    assert secret["suggestion"] == "put_back"
+    assert rows[("db", None)]["missing"] and rows[("db", None)]["suggestion"] == "put_back"
+    assert rows[("old", None)]["extra"] and rows[("old", None)]["suggestion"] is None
+
+    again = await checked(t, [SIZE | {"fields": [{"name": "size", "before": "l", "after": "s"}]}])
+    body = await listed(t)
+    assert [(r["key"], r["field"], r["cloud"]) for r in body["items"]] == [("web", "size", "l")]
+    assert body["items"][0]["id"] == size["id"] and again["status"] == "drift"
+    await checked(t, [])
+    assert (await listed(t))["items"] == []
+    async with t.state.sessionmaker() as session:
+        outcomes = set(await session.scalars(select(Drift.outcome)))
+    assert outcomes == {"resolved"}
+
+
+async def test_the_source_reads_the_change_from_the_activity_log(infra):
+    t = await setup(infra)
+    await checked(t, [SIZE])
+    row = (await listed(t))["items"][0]
+    write = Event(NOW - timedelta(hours=1), "ana@contoso.com", "Update VM", "203.0.113.9",
+                  {"claims": {"appid": PORTAL}})  # fmt: skip
+    newer_read = Event(NOW - timedelta(minutes=30), "bot", "Read VM", None,
+                       {"operationName": {"value": "Microsoft.Compute/virtualMachines/read"}})  # fmt: skip
+    failed = Event(NOW - timedelta(minutes=20), "eve", "Update VM", None, {}, failed=True)
+    after = Event(NOW + timedelta(hours=1), "bob", "Update VM", None, {})  # after it was found
+    t.reader.history_answer = History([after, failed, newer_read, write], None, "90 days")
+    got = await source(t, row)
+    assert got == {"status": "found", "who": "ana@contoso.com", "how": "the Azure portal",
+                   "at": write.at.isoformat(), "action": "Update VM", "message": None,
+                   "reason": "ana@contoso.com made this change from the Azure portal, "
+                             "on 07 Dec 2026 at 09:00 UTC."}  # fmt: skip
+    t.reader.history_answer = History([], None, "90 days")  # kept: not read again
+    again = await t.infra.client.get(f"/api/infra/drift/decisions/{row['id']}/source")
+    assert again.json()["who"] == "ana@contoso.com"
+    assert (await listed(t))["items"][0]["source"]["status"] == "found"
+
+    console = {"userAgent": "AWS Internal", "eventName": "ModifyInstanceAttribute"}
+    cli = {"userAgent": "aws-cli/2.15.0 Python/3.11.6", "eventName": "ModifyInstanceAttribute"}
+    for raw, how in ((console | {"userAgent": "console.amazonaws.com"}, "the AWS Console"),
+                     (cli, "the AWS CLI")):  # fmt: skip
+        t.reader.history_answer = History(
+            [Event(NOW - timedelta(minutes=5), "arn:aws:iam::1:user/bo", "ModifyInstanceAttribute",
+                   None, raw),
+             Event(NOW - timedelta(minutes=1), "bo", "DescribeInstances", None,
+                   {"eventName": "DescribeInstances", "readOnly": True})], None, "90 days")  # fmt: skip
+        got = await source(t, row, provider="aws")
+        assert got["status"] == "found" and got["how"] == how
+        assert got["reason"].startswith(f"arn:aws:iam::1:user/bo made this change from {how}, ")
+
+
+async def test_no_event_and_a_failed_read_say_so_and_a_failure_is_not_kept(infra):
+    t = await setup(infra)
+    await checked(t, [SIZE])
+    row = (await listed(t))["items"][0]
+    before_apply = Event(NOW - timedelta(days=2), "ana", "Update VM", None, {})
+    t.reader.history_answer = History([before_apply], "more", "90 days")
+    got = await source(t, row)
+    assert got["status"] == "none" and got["message"] == NO_EVENT and got["who"] is None
+    assert t.reader.cursors == [None], "older than the last apply: no further page is read"
+
+    t.reader.history_answer = CloudError("Grant Reader on subscription s.", status=403)
+    got = await source(t, row)
+    assert got["status"] == "unavailable" and got["message"].startswith("Grant Reader")
+    assert (await listed(t))["items"][0]["source"] is None
+
+
+async def test_put_back_plans_and_a_check_during_the_plan_keeps_it(infra):
+    t = await setup(infra)
+    t.state.runs.start_plan = lambda plan, actor: None  # no OpenTofu: the plan stays planning
+    tags = {"name": "tags.team", "before": "ops", "after": "web"}
+    await checked(t, [SIZE | {"fields": SIZE["fields"] + [tags]}])
+    row = next(r for r in (await listed(t))["items"] if r["field"] == "size")
+    answer = await decide(t, row["id"], "put_back")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["decision"]["outcome"] == "put_back" and body["plan"]["status"] == "planning"
+    assert body["rule"] is None and body["hidden"] == 0
+    assert ("infra_plan", "started") in {(a["action"], a["outcome"]) for a in infra.hub.audit}
+    again = await decide(t, row["id"], "accept")
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "decided"
+
+    t.state.runs.release(t.id)
+    await checked(t, [SIZE])
+    assert (await listed(t))["items"] == [], "the plan puts back both, and it is still open"
+    async with t.state.sessionmaker() as session:
+        (await session.get(Plan, body["plan"]["id"])).status = "failed"
+        await session.commit()
+    await checked(t, [SIZE])
+    assert [r["outcome"] for r in (await listed(t))["items"]] == ["pending"]
+
+
+async def test_accept_writes_the_live_value_and_ends_the_drift(infra):
+    t = await setup(infra)
+    await checked(t, [SIZE])
+    row = (await listed(t))["items"][0]
+    answer = await decide(t, row["id"], "accept")
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["decision"]["outcome"] == "accepted" and answer.json()["plan"] is None
+    got = (await t.infra.client.get(f"/api/infra/environments/{t.id}")).json()
+    assert got["status"] == "in_sync" and got["drift"]["status"] == "in_sync"
+    async with t.state.sessionmaker() as session:
+        environment = await session.get(Environment, t.id)
+        assert environment.definitions[0]["extras"] == {"size": "m"}
+        assert environment.applied[0]["extras"] == {"size": "m"}
+    assert any(a["action"] == "infra_environment_change" and a["outcome"] == "succeeded"
+               for a in infra.hub.audit)  # fmt: skip
+    history = (await t.infra.client.get(f"/api/infra/environments/{t.id}/history")).json()
+    assert history["items"][0]["message"] == "Kept the live value of web."
+
+
+async def test_accept_is_refused_for_code_from_the_cloud_and_a_missing_resource(infra):
+    t = await setup(infra)
+    await checked(t, [SIZE, {"key": "db", "type": "vm", "action": "create", "fields": []}])
+    rows = {r["key"]: r for r in (await listed(t))["items"]}
+    missing = await decide(t, rows["db"]["id"], "accept")
+    assert missing.status_code == 409 and missing.json()["detail"]["code"] == "missing"
+    expect = await decide(t, rows["db"]["id"], "expect")
+    assert expect.status_code == 422 and expect.json()["detail"]["code"] == "cant_expect"
+    async with t.state.sessionmaker() as session:
+        (await session.get(Environment, t.id)).code = {"main.tf": "#"}
+        await session.commit()
+    assert not (await listed(t))["items"][0]["can_accept"]
+    in_code = await decide(t, rows["web"]["id"], "accept")
+    assert in_code.status_code == 409 and in_code.json()["detail"]["code"] == "in_code"
+    async with t.state.sessionmaker() as session:
+        (await session.get(Environment, t.id)).drift = None  # applied since: the rows are stale
+        await session.commit()
+    stale = await decide(t, rows["web"]["id"], "put_back")
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "decided"
+    gone = await decide(t, "nope", "accept")
+    assert gone.status_code == 404 and gone.json()["detail"]["code"] == "not_found"
+
+
+async def test_accepting_a_nested_field_waits_for_the_other_changes_of_its_resource(infra):
+    t = await setup(infra)
+    disk = {"name": "os_disk[0].caching", "before": "None", "after": "ReadWrite"}
+    await checked(t, [SIZE | {"fields": SIZE["fields"] + [disk]}])
+    rows = {r["field"]: r for r in (await listed(t))["items"]}
+    refused = await decide(t, rows["os_disk[0].caching"]["id"], "accept")
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "cant_keep"
+    assert "other changes" in refused.json()["detail"]["message"]
+
+
+async def test_expect_hides_the_change_and_the_environment_is_in_sync(infra):
+    t = await setup(infra)
+    got = await checked(t, [SIZE])
+    assert got["status"] == "drift" and len(infra.hub.notices) == 1
+    row = (await listed(t))["items"][0]
+    answer = await decide(t, row["id"], "expect")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["hidden"] == 1 and body["decision"]["outcome"] == "expected"
+    assert body["rule"]["source"] == "user" and body["rule"]["field"] == "size"
+    got = (await t.infra.client.get(f"/api/infra/environments/{t.id}")).json()
+    assert got["status"] == "in_sync" and got["drift"]["status"] == "in_sync"
+    assert (await listed(t))["total"] == 0
+    hidden = await listed(t, "?expected=1")
+    assert [r["field"] for r in hidden["items"]] == ["size"] and hidden["expected"] == 1
+    history = (await t.infra.client.get(f"/api/infra/environments/{t.id}/history")).json()
+    assert history["items"][0]["message"] == "Expected changes to size of vm: 1 hidden."
+
+    got = await checked(t, [SIZE])  # found again: still expected, no bell, History keeps it
+    assert got["status"] == "in_sync" and len(infra.hub.notices) == 1
+    history = (await t.infra.client.get(f"/api/infra/environments/{t.id}/history")).json()
+    assert history["items"][0]["kind"] == "drift"
+    opened = await t.infra.client.get(f"/api/infra/history/{history['items'][0]['id']}")
+    assert opened.json()["changes"][0]["key"] == "web"
+
+    rules = (await t.infra.client.get("/api/infra/drift/expected")).json()["items"]
+    assert {r["source"] for r in rules} == {"builtin", "user"} and len(rules) == 5
+    gone = await t.infra.client.delete(f"/api/infra/drift/expected/{body['rule']['id']}")
+    assert gone.status_code == 204
+    again = await t.infra.client.delete(f"/api/infra/drift/expected/{body['rule']['id']}")
+    assert again.status_code == 404
+    got = await checked(t, [SIZE])
+    assert got["status"] == "drift" and (await listed(t))["total"] == 1
+
+
+async def test_a_builtin_rule_keeps_an_autoscaled_count_in_sync(infra):
+    t = await setup(infra)
+    scaled = {"key": "asg", "type": "aws_autoscaling_group", "action": "update", "note": None,
+              "fields": [{"name": "desired_capacity", "before": 4, "after": 2}]}  # fmt: skip
+    got = await checked(t, [scaled])
+    assert got["status"] == "in_sync" and infra.hub.notices == []
+    hidden = (await listed(t, "?expected=1"))["items"]
+    assert [(r["provider"], r["field"]) for r in hidden] == [("aws", "desired_capacity")]
+    assert hidden[0]["rule"]["source"] == "builtin"
+
+
+async def test_keep_through_the_old_route_marks_the_rows(infra):
+    t = await setup(infra, live_size="m")  # the sync also sees the change
+    await checked(t, [SIZE])
+    answer = await t.infra.client.post(f"/api/infra/environments/{t.id}/drift/web",
+                                       json={"choice": "keep"})  # fmt: skip
+    assert answer.status_code == 200, answer.text
+    async with t.state.sessionmaker() as session:
+        assert list(await session.scalars(select(Drift.outcome))) == ["accepted"]
+    assert answer.json()["environment"]["status"] == "in_sync"
+
+
+@pytest.mark.parametrize("field", ["public_network_access_enabled", "ingress", "min_tls_version"])
+def test_security_fields_are_put_back(field):
+    from omnikrux.infra.decisions import suggestion_of
+
+    assert suggestion_of(field, False, False) == "put_back"
+    assert suggestion_of("tags.team", False, False) == "accept"

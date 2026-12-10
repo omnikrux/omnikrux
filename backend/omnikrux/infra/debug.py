@@ -131,6 +131,19 @@ def _seen(c: Change) -> dict:
     return {"at": iso(c.at), "text": text}
 
 
+NO_HISTORY = {"events": [], "next": None, "window": None}
+
+
+async def history_body(history) -> dict:
+    """A page of a resource's activity log as kept and shown (also read by drift decisions)."""
+    events = [
+        {"at": iso(e.at), "who": e.who, "action": e.action, "source_ip": e.source_ip,
+         "raw": e.raw, "failed": e.failed}
+        for e in history.events
+    ]  # fmt: skip
+    return {"events": events, "next": history.next, "window": history.window}
+
+
 @router.get("/resources/{resource_id}/changes")
 async def changes(
     resource_id: str,
@@ -141,17 +154,8 @@ async def changes(
     v = await view(request, session)
     row = await _resource(session, v, resource_id)
     (got,) = await _settled(_ask(request, v, row, "history", _stored(row), cursor))
-
-    async def shape(history) -> dict:
-        events = [
-            {"at": iso(e.at), "who": e.who, "action": e.action, "source_ip": e.source_ip,
-             "raw": e.raw, "failed": e.failed}
-            for e in history.events
-        ]  # fmt: skip
-        return {"events": events, "next": history.next, "window": history.window}
-
-    empty = {"events": [], "next": None, "window": None}
-    out = await _kept(request, session, None if cursor else f"changes:{row.id}", got, shape, empty)
+    key = None if cursor else f"changes:{row.id}"
+    out = await _kept(request, session, key, got, history_body, NO_HISTORY)
     seen = [] if cursor else await session.scalars(
         select(Change).where(Change.resource_id == row.id).order_by(Change.id.desc()).limit(50)
     )  # fmt: skip
