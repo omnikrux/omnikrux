@@ -98,6 +98,8 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
     if (env.gone) return `Out of date: ${env.gone} ${env.gone === 1 ? "resource of this environment is" : "resources of this environment are"} no longer in the cloud. Check against the cloud to plan again.`;
     return code ? `${plural(env.resource_count ?? plan!.changes.length, "resource")} checked, no changes.` : "Nothing to change. Live matches the definitions.";
   };
+  // A link can name any plan: another environment's must never show, or be applied, under this one.
+  if (plan && plan.environment_id !== env.id) return <p className={shared.alert} data-tone="bad" role="alert"><span><b>This plan belongs to another environment.</b></span><button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button></p>;
   return (
     <div className={styles.planMain}>
       <section className={`${shared.island} ${styles.cv}`} aria-label={code ? "Output of the plan" : "Plan on the diagram"}>

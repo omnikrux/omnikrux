@@ -62,12 +62,15 @@ describe("drift decisions", () => {
     const c = await card("Public access setting changed");
     expect(await c.findByText("ModifyDBInstance")).toBeTruthy();
     expect(c.getByText("aws_db_instance.shop_orders")).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Drifts*1s*to decide/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Drift\s*1\s*to decide/ })).toBeTruthy();
     fireEvent.click(c.getByRole("button", { name: "Put it back" }));
     const link = await screen.findByRole("link", { name: "open in Build" });
     expect(link.getAttribute("href")).toBe("#/infra/build/e1?plan=p9");
     expect(posted()[0].body).toEqual({ choice: "put_back" });
     await waitFor(() => expect(screen.queryByRole("link", { name: /to decide/ })).toBeNull());
+    // Only a plan exists, so the page must not claim a match.
+    expect(await screen.findByText(/Build still shows shop \/ prod as drifted/)).toBeTruthy();
+    expect(screen.queryByText(/matches its code/)).toBeNull();
   });
 
   it("says when no event explains it, and never shows a sensitive value", async () => {
@@ -142,7 +145,7 @@ describe("drift decisions", () => {
     rows = [];
     routes["POST /api/infra/drift/check"] = () => [202, { hours: 6, checked_at: iso(), next_at: null, checking: true }];
     open();
-    expect(await screen.findByText(/Build shows shop \/ prod as drifted/)).toBeTruthy();
+    expect(await screen.findByText(/Build still shows shop \/ prod as drifted/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
     expect(await screen.findByText("Checking every environment now.")).toBeTruthy();
   });

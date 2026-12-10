@@ -154,7 +154,7 @@ function Expected({ environment, count }: { environment: string | null; count: n
   );
 }
 
-interface Done { id: string; text: string; build?: string }
+interface Done { id: string; text: string; build?: string; at?: string | null }
 function said(r: Decided): Done {
   const d = r.decision;
   if (r.rule) return { id: d.id, text: `Hidden: ${plural(r.hidden, "change")} like this ${r.hidden === 1 ? "is" : "are"} now expected` };
@@ -171,7 +171,8 @@ export default function Drift({ hash }: { hash: string }) {
   const chosen = environmentOf(hash);
   const all = useDecisions();
   const q = useDecisions(chosen);
-  const environments = useEnvironments().data?.environments ?? [];
+  const loaded = useEnvironments().data?.environments;
+  const environments = loaded ?? [];
   const settings = useQuery({ queryKey: DRIFT_KEY, queryFn: () => getJson<DriftSettings>(DRIFT_URL), refetchInterval: d => (d.state.data?.checking ? 5_000 : 60_000) });
   const checking = settings.data?.checking ?? false;
   const [done, setDone] = useState<Done[]>([]);
@@ -183,7 +184,7 @@ export default function Drift({ hash }: { hash: string }) {
   }, [checking, client]);
 
   const onDone = (r: Decided) => {
-    setDone(list => [...list, said(r)]);
+    setDone(list => [...list, { ...said(r), at: data?.checked_at }]);
     for (const key of [DECISIONS_KEY, RULES_KEY, ["infra", "environments"], ["infra", "environment"], ["infra", "drift"]]) void client.invalidateQueries({ queryKey: key });
   };
   const checkNow = () => {
@@ -193,11 +194,11 @@ export default function Drift({ hash }: { hash: string }) {
   const pick = (id: string | null) => { location.hash = id ? `#/infra/drift?environment=${encodeURIComponent(id)}` : "#/infra/drift"; };
 
   const data = q.data;
-  const items = [...(data?.items ?? [])].filter(d => !done.some(x => x.id === d.id)).sort((a, b) => b.found_at.localeCompare(a.found_at));
+  const items = [...(data?.items ?? [])].filter(d => !done.some(x => x.id === d.id && x.at === data?.checked_at)).sort((a, b) => b.found_at.localeCompare(a.found_at));
   const chips = all.data?.environments ?? [];
   const failed = environments.filter(e => e.drift?.status === "failed" && (!chosen || e.id === chosen));
   // The editor sees drift from the last scan before a check has made a decision of it.
-  const unchecked = environments.filter(e => e.status === "drift" && (!chosen || e.id === chosen));
+  const unchecked = environments.filter(e => (e.status === "drift" || e.drift?.status === "drifted") && (!chosen || e.id === chosen));
   const names = (list: typeof environments) => list.map(e => `${e.service} / ${e.name}`).join(", ");
 
   return (
@@ -228,7 +229,8 @@ export default function Drift({ hash }: { hash: string }) {
               {chosen && (all.data?.total ?? 0) > 0
                 ? <p>Nothing to decide in this environment. <a href="#/infra/drift">Show all environments</a></p>
                 : <p>{!data.checked_at ? "No drift to show. No check has run yet."
-                  : unchecked.length > 0 ? `No decisions yet. Build shows ${names(unchecked)} as drifted; check now to compare.`
+                  : !loaded ? "Nothing to decide."
+                  : unchecked.length > 0 ? `Nothing to decide here, but Build still shows ${names(unchecked)} as drifted. A put-back plan changes nothing until you apply it.`
                   : failed.length > 0 ? `No drift in what could be checked, as of ${ago(data.checked_at, now)}.`
                   : `No drift. Every environment matches its code as of the last check (${ago(data.checked_at, now)}).`}</p>}
               <button type="button" className={shared.btn} aria-disabled={checking} onClick={() => { if (!checking) checkNow(); }}>Check now</button>

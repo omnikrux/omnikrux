@@ -287,6 +287,18 @@ describe("cloud settings", () => {
 
 describe("plan", () => {
   beforeEach(() => { env = environment({ status: "plan_waiting", plan_id: "p1" }); });
+  it("opens the plan named in the address, but never one of another environment", async () => {
+    env = environment();
+    routes["GET /api/infra/plans/p2/output?after=0"] = () => [200, { lines: [], next: 0 }];
+    routes["GET /api/infra/plans/p2"] = () => [200, plan({ id: "p2" })];
+    open("#/infra/build/e1?plan=p2");
+    expect(await screen.findByRole("button", { name: "Apply 1 change" })).toBeTruthy();
+    cleanup();
+    routes["GET /api/infra/plans/p2"] = () => [200, plan({ id: "p2", environment_id: "e2" })];
+    open("#/infra/build/e1?plan=p2");
+    expect(await screen.findByText("This plan belongs to another environment.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Apply/ })).toBeNull();
+  });
   it("refuses a delete on a protected environment until its name is typed", async () => {
     routes["POST /api/infra/plans/p1/apply"] = () => { current = plan({ status: "waiting", apply_at: new Date(Date.now() + 600_000).toISOString() }); return [200, current]; };
     open("#/infra/build/e1");
