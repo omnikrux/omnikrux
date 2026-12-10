@@ -58,8 +58,8 @@ class Job:
         return self.task is not None and not self.task.done()
 
 
-def aws_ids(v: View) -> set[str]:
-    return {a["id"] for a in v.listed if a["provider"] == "aws"}
+def splittable_ids(v: View) -> set[str]:
+    return {a["id"] for a in v.listed if a["provider"] in split.SPLITTABLE}
 
 
 async def _fingerprint(session, ids: set[str]) -> str:
@@ -102,7 +102,8 @@ async def _states_of_account(session, state, account: dict, taken: set, several:
         select(Resource).where(Resource.account_id == account["id"],
                                Resource.ownership.in_(IN_PLAY))
     ))  # fmt: skip
-    items = [split.Item(r.id, r.native_id, r.name, r.type, r.region, r.service, r.environment)
+    items = [split.Item(r.id, r.native_id, r.name, r.type, r.region, r.service, r.environment,
+                        (r.cells or {}).get("resource_group"))
              for r in rows]  # fmt: skip
     docs = dict(
         (await session.execute(
@@ -277,7 +278,7 @@ def _free_name(row: SplitState, base: str, account: str, several: bool, taken: s
 
 async def run(state, v: View) -> None:
     job: Job = state.splitter
-    accounts = [a for a in v.listed if a["provider"] == "aws"]
+    accounts = [a for a in v.listed if a["provider"] in split.SPLITTABLE]
     try:
         async with state.sessionmaker() as session:
             ids = {a["id"] for a in accounts}
@@ -343,7 +344,7 @@ async def gone_by_environment(session) -> dict[str, int]:
 async def _summary(request: Request, session) -> dict:
     job: Job = request.app.state.splitter
     v = await view(request, session)
-    ids = aws_ids(v)
+    ids = splittable_ids(v)
     row = await session.get(Split, 1)
     status = row.status if row else "none"
     error = row.error if row else None
@@ -418,11 +419,11 @@ async def start_split(request: Request, session: Session) -> dict:
     state = request.app.state
     job: Job = state.splitter
     v = await view(request, session, fresh=True)
-    ids = aws_ids(v)
+    ids = splittable_ids(v)
     async with job.lock:
         if not job.running:
             if not any(v.rows.get(i) and v.rows[i].updated_at for i in ids):
-                raise fail(409, "no_scan", "Scan an AWS account first.")
+                raise fail(409, "no_scan", "Scan a supported cloud account first.")
             any_of_it = await session.scalar(
                 select(Resource.id).where(Resource.account_id.in_(ids),
                                           Resource.ownership.in_(IN_PLAY)).limit(1)
@@ -455,7 +456,7 @@ async def members(
     type: str | None = Query(default=None, max_length=200),
     page: int = Query(default=1, ge=1, le=10_000),
 ) -> list[dict]:
-    ids = aws_ids(await view(request, session))
+    ids = splittable_ids(await view(request, session))
     if state_id not in BUCKETS:
         await _state_or_404(session, state_id)
     rows = await session.execute(
@@ -524,7 +525,7 @@ async def _editing(request: Request, session):
     async with job.lock:
         if job.running:
             raise fail(409, "split_running", "The split is being proposed. Wait for it to finish.")
-        ids = aws_ids(await view(request, session))
+        ids = splittable_ids(await view(request, session))
         row = await session.get(Split, 1)
         if row and row.fingerprint and row.fingerprint != await _fingerprint(session, ids):
             raise fail(409, "out_of_date", "A newer scan found changes. Propose again.")
@@ -813,8 +814,8 @@ async def accept(body: Accept, request: Request, session: Session) -> dict:
 
 
 async def code_counts(session, v: View) -> dict:
-    """The AWS resources by where they stand on the way into code; the parts add up to total."""
-    ids = aws_ids(v)
+    """The resources by where they stand on the way into code; the parts add up to total."""
+    ids = splittable_ids(v)
     # Needs you is exactly what the open questions hold back, so the bar and the list agree
     asked = (
         select(Question.id)

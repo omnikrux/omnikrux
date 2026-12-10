@@ -1,0 +1,61 @@
+{
+  "provider_schemas": {
+    "registry.opentofu.org/hashicorp/azurerm": {
+      "resource_schemas": {
+        "azurerm_virtual_network": {
+          "block": {
+            "attributes": {
+              "name": {"required": true, "type": "string"},
+              "resource_group_name": {"required": true, "type": "string"},
+              "location": {"required": true, "type": "string"},
+              "address_space": {"required": true, "type": ["list", "string"]},
+              "dns_servers": {"optional": true, "computed": true, "type": ["list", "string"]},
+              "tags": {"optional": true, "type": ["map", "string"]}
+            }
+          }
+        },
+        "azurerm_managed_disk": {
+          "block": {
+            "attributes": {
+              "name": {"required": true, "type": "string"},
+              "resource_group_name": {"required": true, "type": "string"},
+              "location": {"required": true, "type": "string"},
+              "storage_account_type": {"required": true, "type": "string"},
+              "create_option": {"required": true, "type": "string"},
+              "disk_size_gb": {"optional": true, "computed": true, "type": "number"},
+              "zone": {"optional": true, "type": "string"},
+              "tags": {"optional": true, "type": ["map", "string"]}
+            }
+          }
+        },
+        "azurerm_postgresql_flexible_server": {
+          "block": {
+            "attributes": {
+              "name": {"required": true, "type": "string"},
+              "resource_group_name": {"required": true, "type": "string"},
+              "location": {"required": true, "type": "string"},
+              "version": {"optional": true, "computed": true, "type": "string"},
+              "administrator_login": {"optional": true, "computed": true, "type": "string"},
+              "administrator_password": {"optional": true, "type": "string"},
+              "sku_name": {"optional": true, "computed": true, "type": "string"},
+              "storage_mb": {"optional": true, "computed": true, "type": "number"},
+              "zone": {"optional": true, "type": "string"}
+            }
+          }
+        },
+        "azurerm_storage_account": {
+          "block": {
+            "attributes": {
+              "name": {"required": true, "type": "string"},
+              "resource_group_name": {"required": true, "type": "string"},
+              "location": {"required": true, "type": "string"},
+              "account_tier": {"required": true, "type": "string"},
+              "account_replication_type": {"required": true, "type": "string"},
+              "tags": {"optional": true, "type": ["map", "string"]}
+            }
+          }
+        }
+      }
+    }
+  }
+}
