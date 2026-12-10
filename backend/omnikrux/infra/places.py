@@ -758,7 +758,11 @@ async def _check(state, name, environment, accounts, place, *, empty=False) -> d
     except TofuFailed as exc:
         # a check shows no output, so say what to look at instead
         hint = "Check that it exists and the login may read and write there."
-        return {"name": name, "ok": False, "message": exc.message.replace("The output says why.", hint)}
+        return {
+            "name": name,
+            "ok": False,
+            "message": exc.message.replace("The output says why.", hint),
+        }
     if empty and not _empty(found):
         return {"name": name, "ok": False, "message": "A state is already at this key."}
     return {"name": name, "ok": True, "message": "Reached with the write login."}
@@ -934,7 +938,11 @@ async def plan_state_bucket(account_id: str, body: StateBucket, request: Request
     if account.provider not in ("aws", "azure"):
         raise fail(422, "not_yet", "State buckets come for AWS and Azure first.")
     if not (_BUCKET.match(body.name) and _REGION.match(body.region)):
-        raise fail(422, "invalid_place", "Give a region and a bucket name of 3 to 63 lowercase letters, numbers, dots or hyphens.")
+        raise fail(
+            422,
+            "invalid_place",
+            "Give a region and a bucket name of 3 to 63 lowercase letters, numbers, dots or hyphens.",
+        )
     extras = {"bucket": body.name}
     if account.provider == "azure":
         if not (body.storage_account and _STORAGE.match(body.storage_account)):
