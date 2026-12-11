@@ -201,7 +201,13 @@ async def cloud_state_key(account_id: str, request: Request) -> dict[str, Any]:
     """An Oracle login's Customer Secret Key, for one Cloud run whose state is in an Oracle
     bucket (OpenTofu reaches it through the S3-compatible endpoint). Never logged."""
     _cloud_app(request)
-    account = await _cloud_config(request, account_id)
+    try:
+        account = await request.app.state.cloud.store.get(account_id)
+    except KeyError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "unknown_account", "message": "This cloud login was removed."},
+        ) from None
     if account.provider != "oci":
         raise HTTPException(
             status_code=400,

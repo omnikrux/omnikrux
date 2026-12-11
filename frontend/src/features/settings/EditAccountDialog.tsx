@@ -77,6 +77,8 @@ function StateKey({ account }: { account: CloudAccount }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState("");
+  // after Save, Remove or Replace the pressed button is gone: focus moves to what replaced it
+  const [moved, setMoved] = useState(false);
 
   async function send(key: { access_key_id: string; secret_key: string } | null) {
     setBusy(true);
@@ -86,6 +88,7 @@ function StateKey({ account }: { account: CloudAccount }) {
       await setStateKey(client, account.id, key);
       setSet(key !== null);
       setOpen(key === null);
+      setMoved(true);
       setSaid(key ? "Customer Secret Key saved." : "Customer Secret Key removed.");
     } catch (err) {
       setError(failure(err));
@@ -99,7 +102,7 @@ function StateKey({ account }: { account: CloudAccount }) {
     event.preventDefault();
     if (busy) return;
     const access = String(new FormData(event.currentTarget).get("access_key_id") ?? "").trim();
-    void send({ access_key_id: access, secret_key: secret });
+    void send({ access_key_id: access, secret_key: secret.trim() });
   }
 
   return <section aria-label="Customer Secret Key">
@@ -108,13 +111,13 @@ function StateKey({ account }: { account: CloudAccount }) {
     {set && !open && <p className={s.muted}>The key is set. It is never shown again.</p>}
     {set && !open && <div className={dialog.actions}>
       <button type="button" className={dialog.btn} disabled={busy} onClick={() => void send(null)}>{busy ? "Removing…" : "Remove"}</button>
-      <button type="button" className={dialog.btn} disabled={busy} onClick={() => { setSaid(""); setOpen(true); }}>Replace…</button>
+      <button type="button" className={dialog.btn} disabled={busy} onClick={() => { setSaid(""); setOpen(true); setMoved(true); }} autoFocus={moved && said !== ""}>Replace…</button>
     </div>}
     {open && <form onSubmit={submit} autoComplete="off" aria-label="Customer Secret Key">
       <fieldset disabled={busy} className={s.fields}>
         <label className={s.field}>
           Customer Secret Key access key
-          <input name="access_key_id" required pattern="[A-Za-z0-9]{16,128}" title="Letters and digits, as Oracle shows the access key." autoComplete="off" spellCheck={false} />
+          <input name="access_key_id" autoFocus={moved} required pattern="[A-Za-z0-9]{16,128}" title="Letters and digits, as Oracle shows the access key." autoComplete="off" spellCheck={false} />
         </label>
         <label className={s.field}>
           Customer Secret Key secret

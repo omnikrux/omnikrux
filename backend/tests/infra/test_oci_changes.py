@@ -20,7 +20,7 @@ from omnikrux.cloud.dirs import CloudDirs
 from omnikrux.cloud.http import CloudHttp
 from omnikrux.cloud.types import AccountConfig
 from omnikrux.infra import code_edit
-from omnikrux.infra.engine.creds import NO_STATE_KEY, OCI_EXPIRED
+from omnikrux.infra.engine.creds import NO_STATE_KEY, OCI_EXPIRED, oci_state_env
 from omnikrux.infra.engine.tofu import TofuFailed
 from omnikrux.infra.models import Account, Environment
 from tests.infra.conftest import NOW
@@ -280,3 +280,10 @@ async def test_a_new_oracle_resource_plans_in_the_tenancy_compartment(oracle):
     assert plan["status"] == "ready", repr(plan)
     [seen] = FakeRun.seen
     assert seen["env"]["TF_VAR_scope_oci1"] == TENANCY
+
+
+async def test_aws_and_oracle_together_never_put_state_in_an_oracle_bucket():
+    # the AWS login would fill the same AWS_ACCESS_KEY_ID: refused before the hub is asked
+    with pytest.raises(TofuFailed) as failed:
+        await oci_state_env(None, {"a": "aws", "o": "oci"})
+    assert failed.value.code == "invalid"

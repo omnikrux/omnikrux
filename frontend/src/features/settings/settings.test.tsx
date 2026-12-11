@@ -1095,7 +1095,7 @@ it("keeps an Oracle Customer Secret Key, shows only that it is set, and replaces
   expect(await form.findByText("Check the access key and try again.")).toBeTruthy();
   expect((key.getByLabelText("Customer Secret Key secret") as HTMLInputElement).value).toBe(""); // never kept on screen
   answer = json({ ...oracle, has_state_key: true });
-  fireEvent.change(key.getByLabelText("Customer Secret Key secret"), { target: { value: secret } });
+  fireEvent.change(key.getByLabelText("Customer Secret Key secret"), { target: { value: `${secret}\n` } });
   await user.click(key.getByRole("button", { name: "Save key" }));
   expect(await form.findByText("Customer Secret Key saved.")).toBeTruthy();
   expect(form.getByText("The key is set. It is never shown again.")).toBeTruthy();
