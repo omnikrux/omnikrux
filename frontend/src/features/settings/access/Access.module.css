@@ -13,7 +13,8 @@
 .find { width: 260px; max-width: 100%; min-height: 34px; box-sizing: border-box; padding: 6px 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: inherit; font-size: 13px; }
 .bar button.primary { background: var(--okx-accent); border-color: transparent; color: var(--okx-text-on-accent); font-weight: 600; }
 
-.table { width: 100%; border-collapse: collapse; }
+/* On a phone the card scrolls sideways instead of squeezing names into a column of letters. */
+.table { width: 100%; min-width: 560px; border-collapse: collapse; }
 .table th { padding: 10px 16px; text-align: left; font-weight: 500; font-size: 12.5px; color: var(--okx-text-faint); border-bottom: 1px solid var(--okx-border); }
 .table td { padding: 12px 16px; border-bottom: 1px solid var(--okx-border); vertical-align: middle; }
 .table tr:last-child td { border-bottom: 0; }
@@ -55,5 +56,7 @@
 .pill:focus-visible, .grants button:focus-visible, .find:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .sum { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--okx-surface-3); font-size: 14px; }
 .danger { color: var(--okx-danger); }
+/* The drawer's actions stay in reach while the form scrolls under them. */
+.stick { position: sticky; bottom: -24px; margin: 0 -24px -24px; padding: 12px 24px; background: var(--surf); border-top: 1px solid var(--okx-border); }
 
 .timeouts { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 16px; padding: 16px 18px; }

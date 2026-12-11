@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALL_APPS, APPS, chips, emptyChoice, plan, scopeWords, specs, type GrantRow } from "./model";
+import { ALL_APPS, APPS, chips, emptyChoice, plan, removalOrder, scopeWords, specs, type GrantRow } from "./model";
 
 const names = { cluster: (id: string) => `name-${id}`, environment: (id: string) => `env-${id}` };
 const grant = (id: string, app: string, scope: GrantRow["scope"] = null, role: GrantRow["role"] = "viewer"): GrantRow => ({ id, subject_kind: "group", subject: "eng", role, app, scope });
@@ -22,6 +22,10 @@ describe("access model", () => {
     expect(plan(held, ["1"], [{ role: "viewer", app: "kubernetes", cluster: "b" }])).toEqual({ add: [{ role: "viewer", app: "kubernetes", cluster: "b" }], remove: ["1"] });
     expect(plan(held, ["1"], [{ role: "viewer", app: "kubernetes", cluster: "a" }])).toEqual({ add: [], remove: [] });
     expect(plan(held, [], [{ role: "viewer", app: "monitoring" }])).toEqual({ add: [], remove: [] });
+  });
+
+  it("removes the hub's own grant last", () => {
+    expect(removalOrder(["h", "k"], [grant("h", "omnikrux"), grant("k", "kubernetes")])).toEqual(["k", "h"]);
   });
 
   it("says the scope in words", () => {

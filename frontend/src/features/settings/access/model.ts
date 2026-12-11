@@ -87,4 +87,10 @@ export function plan(held: GrantRow[], editing: string[], wanted: Spec[]): { add
   };
 }
 
+/** The hub's own grant goes last: removing it first would take away the right to remove the rest. */
+export const removalOrder = (ids: string[], grants: GrantRow[]) => {
+  const hub = new Set(grants.filter(g => g.app === "omnikrux").map(g => g.id));
+  return [...ids].sort((x, y) => Number(hub.has(x)) - Number(hub.has(y)));
+};
+
 export const initials = (name: string) => name.split(/[\s\-_.@]+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "?";

@@ -5,7 +5,7 @@ import AccessSettings from "./AccessSettings";
 
 const grant = { id: "g1", subject_kind: "group", subject: "platform", role: "operator", app: "monitoring", scope: null };
 
-function serve(role: "admin" | "viewer") {
+function serve(role: "admin" | "viewer", refuseDelete = false) {
   const sent: [string, string, unknown][] = [];
   const answers: Record<string, unknown> = {
     "/api/hub/me": { setup: "done", user: { id: "u" }, grants: [{ role, app: "omnikrux", scope: null }], sso: {} },
@@ -19,6 +19,7 @@ function serve(role: "admin" | "viewer") {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (method !== "GET") sent.push([method, String(input), init?.body ? JSON.parse(String(init.body)) : null]);
+    if (method === "DELETE" && refuseDelete) return new Response(JSON.stringify({ detail: "You may not do that." }), { status: 403 });
     return method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify(answers[String(input)] ?? {}), { status: method === "POST" ? 201 : 200 });
   }));
   render(<QueryClientProvider client={new QueryClient()}><AccessSettings /></QueryClientProvider>);
@@ -45,5 +46,14 @@ describe("People and roles", () => {
       ["POST", "/api/hub/grants", { subject_kind: "group", subject: "platform", role: "viewer", app: "monitoring" }],
       ["DELETE", "/api/hub/grants/g1", null],
     ]));
+  });
+
+  it("keeps the drawer open and says why when removing the old grant fails", async () => {
+    serve("admin", true);
+    fireEvent.click(await screen.findByRole("button", { name: /Operator\s*Monitoring/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Viewer/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("You may not do that.");
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 });

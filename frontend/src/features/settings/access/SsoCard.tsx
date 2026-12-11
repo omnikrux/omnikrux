@@ -3,6 +3,7 @@ import { failure, putJson } from "../../../api/http";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
 import { clock } from "../ChannelsSection";
+import { CopyButton } from "../../inspector/CopyButton";
 import { Drawer } from "../Drawer";
 import { usePeople, useReload, useSso, type Sso } from "./data";
 
@@ -74,7 +75,7 @@ function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
   return <Drawer title="Single sign-on" hint="Register OmniKrux as a web application at your provider, then copy its details here." onClose={onClose}>
     <form className={a.form} onChange={() => setDone(false)} onSubmit={e => { e.preventDefault(); void save(); }}>
       <label className={h.field}>Callback URL to register at the provider
-        <span className={h.copy}><input readOnly value={sso.redirect_uri} /><button type="button" className={h.btn} onClick={() => void navigator.clipboard?.writeText(sso.redirect_uri)}>Copy</button></span>
+        <span className={h.copy}><input readOnly value={sso.redirect_uri} /><CopyButton className={h.btn} text={sso.redirect_uri} /></span>
       </label>
       <label className={h.field}>Provider<select value={provider} onChange={e => setProvider(e.target.value)}>{PROVIDERS.map(([id, words]) => <option key={id} value={id}>{words}</option>)}</select></label>
       <label className={h.field}>Issuer<input className={h.mono} type="url" required placeholder="https://" value={issuer} onChange={e => setIssuer(e.target.value)} /></label>
@@ -85,7 +86,7 @@ function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
       {provider === "oidc" && <label className={h.field}>Name on the sign-in button<input value={label} onChange={e => setLabel(e.target.value)} /></label>}
       {problem && <p role="alert" className={h.err}>{problem}</p>}
       {done && <p role="status" className={h.sm}>Saved. Test sign-in opens in a new tab and leaves you signed in as you are now.</p>}
-      <div className={h.foot}>
+      <div className={`${h.foot} ${a.stick}`}>
         {saved ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { if (window.confirm("Turn single sign-on off? Only the local account will be able to sign in.")) void put(null, onClose); }}>Turn off</button> : <span />}
         {saved && <a className={h.btn} href={TEST_URL} target="_blank" rel="noopener" title="Tests the saved settings">Test sign-in</a>}
         <button type="submit" className={h.primary} disabled={busy}>{busy ? "Saving…" : "Save"}</button>

@@ -4,6 +4,7 @@ import { failure, getJson, putJson } from "../../../api/http";
 import s from "../SettingsView.module.css";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
+import { useReload } from "./data";
 
 type Timeouts = { idle_minutes: number; absolute_hours: number };
 
@@ -20,11 +21,13 @@ export function SessionsSection({ admin }: { admin: boolean }) {
 function Form({ saved, admin }: { saved: Timeouts; admin: boolean }) {
   const [idle, setIdle] = useState(String(saved.idle_minutes));
   const [absolute, setAbsolute] = useState(String(saved.absolute_hours));
+  const reload = useReload();
   const [state, setState] = useState<{ busy?: boolean; done?: boolean; problem?: string }>({});
   async function save() {
     setState({ busy: true });
     try {
       await putJson("/api/hub/session-settings", { idle_minutes: Number(idle), absolute_hours: Number(absolute) });
+      await reload(); // or the old values come back when this tab is opened again
       setState({ done: true });
     } catch (e) { setState({ problem: failure(e) }); }
   }

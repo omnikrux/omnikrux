@@ -6,7 +6,7 @@ import a from "./Access.module.css";
 import { Drawer } from "../Drawer";
 import { usePeople, useReload, useScopes, useSso } from "./data";
 import { GrantChip, GrantPicker, Summary } from "./GrantPicker";
-import { ALL_APPS, chips, choiceOf, emptyChoice, initials, plan, scopeWords, specs, type Chip, type Choice, type GrantRow, type People, type Person, type SubjectKind } from "./model";
+import { ALL_APPS, chips, choiceOf, emptyChoice, initials, plan, removalOrder, scopeWords, specs, type Chip, type Choice, type GrantRow, type People, type Person, type SubjectKind } from "./model";
 
 type Row = { kind: SubjectKind; id: string; name: string; sub: string; grants: GrantRow[]; local?: boolean };
 type Editing = { subject: Row | null; chip: Chip | null };
@@ -56,7 +56,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
     setMore(null);
     if (!window.confirm(`Remove every grant of ${row.name}? Access through groups stays.`)) return;
     setProblem(null);
-    try { for (const g of row.grants) await removeGrant(g.id); }
+    try { for (const id of removalOrder(row.grants.map(g => g.id), row.grants)) await removeGrant(id); }
     catch (e) { setProblem(failure(e)); }
     await reload();
   }
@@ -119,7 +119,7 @@ function GrantDrawer({ subject, chip, data, scopes, onClose }: Editing & { data:
       await reload(); // some of it may have been saved
     }
   }
-  const remove = async (ids: string[]) => { for (const id of ids) await removeGrant(id); };
+  const remove = async (ids: string[]) => { for (const id of removalOrder(ids, data.grants)) await removeGrant(id); };
   const save = () => apply(async () => {
     const todo = plan(held, chip?.ids ?? [], wanted);
     for (const spec of todo.add) await postJson("/api/hub/grants", { subject_kind: who.kind, subject: who.id, ...spec });
@@ -147,7 +147,7 @@ function GrantDrawer({ subject, chip, data, scopes, onClose }: Editing & { data:
       <GrantPicker value={choice} onChange={setChoice} scopes={scopes} />
       <Summary subject={who.name} value={choice} scopes={scopes} />
       {problem && <p role="alert" className={h.err}>{problem}</p>}
-      <div className={h.foot}>
+      <div className={`${h.foot} ${a.stick}`}>
         {chip ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { if (window.confirm(`Remove this grant from ${who.name}${chip.app === ALL_APPS ? " on all apps" : ""}?`)) void apply(() => remove(chip.ids)); }}>Remove grant</button> : <span />}
         <button type="button" className={h.btn} onClick={onClose}>Cancel</button>
         <button type="submit" className={h.primary} disabled={busy || !who.id || wanted.length === 0}>{busy ? "Saving…" : "Save grant"}</button>

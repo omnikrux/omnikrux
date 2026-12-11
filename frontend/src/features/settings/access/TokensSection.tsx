@@ -5,12 +5,15 @@ import s from "../SettingsView.module.css";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
 import { clock } from "../ChannelsSection";
+import { CopyButton } from "../../inspector/CopyButton";
 import { Drawer } from "../Drawer";
 import { useReload, useScopes } from "./data";
 import { Chips, GrantPicker } from "./GrantPicker";
 import { emptyChoice, specs, type Choice, type Held } from "./model";
 
 type Token = { id: string; name: string; created_by: string; created_at: string; expires_at: string; revoked_at: string | null; last_used_at: string | null; grants: Held[] };
+
+const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 const state = (t: Token) => t.revoked_at ? ["Revoked", h.bad] : new Date(t.expires_at).getTime() <= Date.now() ? ["Expired", h.warn] : ["Active", h.ok];
 
@@ -36,7 +39,7 @@ export function TokensSection({ admin }: { admin: boolean }) {
       : <ul className={s.group}>{tokens.data.map(t => {
         const [words, tone] = state(t);
         return <li key={t.id} className={s.line}>
-          <div className={s.lab}>{t.name}<small>Made by {t.created_by}. {words === "Expired" ? "Expired" : "Expires"} {clock(t.expires_at)}. {t.last_used_at ? `Last used ${clock(t.last_used_at)}.` : "Never used."}</small><Chips grants={t.grants} names={scopes.names} /></div>
+          <div className={s.lab}>{t.name}<small>Made by {t.created_by}. {words === "Expired" ? "Expired" : "Expires"} {day(t.expires_at)}. {t.last_used_at ? `Last used ${clock(t.last_used_at)}.` : "Never used."}</small><Chips grants={t.grants} names={scopes.names} /></div>
           <span className={`${h.chip} ${tone}`}>{words}</span>
           {admin && words === "Active" && <button type="button" aria-label={`Revoke ${t.name}`} onClick={() => void revoke(t)}>Revoke</button>}
         </li>;
@@ -69,7 +72,7 @@ function CreateToken({ scopes, onClose }: { scopes: ReturnType<typeof useScopes>
 
   if (token) return <Drawer key="shown" title="Copy the token now" hint="It is shown this once. If you lose it, revoke it and create another." onClose={onClose}>
     <div className={a.form}>
-      <div className={h.copy}><input readOnly aria-label="Token" value={token} onFocus={e => e.target.select()} /><button type="button" className={h.btn} onClick={() => void navigator.clipboard?.writeText(token)}>Copy</button></div>
+      <div className={h.copy}><input readOnly aria-label="Token" value={token} onFocus={e => e.target.select()} /><CopyButton className={h.btn} text={token} /></div>
       <p className={h.sm}>Send it as the header <span className={h.mono}>Authorization: Bearer</span> followed by the token.</p>
       <div className={h.foot}><span /><button type="button" className={h.primary} onClick={onClose}>Done</button></div>
     </div>
@@ -85,7 +88,7 @@ function CreateToken({ scopes, onClose }: { scopes: ReturnType<typeof useScopes>
       </div>)}
       <button type="button" className={h.btn} onClick={() => setChoices([...choices, emptyChoice()])}>Add another grant</button>
       {problem && <p role="alert" className={h.err}>{problem}</p>}
-      <div className={h.foot}><span /><button type="button" className={h.btn} onClick={onClose}>Cancel</button>
+      <div className={`${h.foot} ${a.stick}`}><span /><button type="button" className={h.btn} onClick={onClose}>Cancel</button>
         <button type="submit" className={h.primary} disabled={busy || !name.trim() || grants.some(g => g.length === 0)}>{busy ? "Creating…" : "Create token"}</button></div>
     </form>
   </Drawer>;
