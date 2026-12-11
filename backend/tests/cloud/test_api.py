@@ -90,7 +90,9 @@ async def cloud_http(tmp_settings, monkeypatch, request):
 
 async def _audit_rows(state):
     async with state.sessionmaker() as session:
-        return list((await session.execute(select(AuditRecord.__table__))).mappings())
+        # The chain's own start record is not part of what these tests did.
+        query = select(AuditRecord.__table__).where(AuditRecord.action != "audit_chain_start")
+        return list((await session.execute(query)).mappings())
 
 
 async def _seed_clusters(state, *clusters):

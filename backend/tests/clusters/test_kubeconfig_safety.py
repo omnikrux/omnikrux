@@ -86,7 +86,7 @@ def test_known_cloud_login_is_accepted_and_audited(app_with_kubeconfig, no_subpr
     text = config(user, {"server": EKS_SERVER})
     r = client.post("/api/clusters/kubeconfig", json={"kubeconfig": text})
     assert r.status_code == 200 and r.json()[0]["name"] == "pasted"
-    [record] = client.get("/api/audit").json()["records"]
+    [record] = client.get("/api/audit?action=cluster_add").json()["records"]
     assert record["action"] == "cluster_add" and record["outcome"] == "succeeded"
     assert record["details"] == {"source": "kubeconfig", "contexts": ["pasted"]}
 
