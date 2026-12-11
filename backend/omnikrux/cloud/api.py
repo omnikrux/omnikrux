@@ -15,6 +15,7 @@ from omnikrux.cloud.endpoints import InvalidClusterEndpoint
 from omnikrux.cloud.http import CloudError
 from omnikrux.cloud.models import DiscoverySnapshot, DiscoveryState
 from omnikrux.cloud.store import AccountExists, CloudAccount, Discovered
+from omnikrux.cloud.token import TOKEN_CLOUDS
 from omnikrux.cloud.types import (
     AWS_REGION,
     GCP_PROJECT,
@@ -27,6 +28,7 @@ from omnikrux.cloud.types import (
     CloudClusterRef,
     CloudProvider,
     CredentialSourceKind,
+    TokenCloud,
 )
 from omnikrux.clusters.api import ClusterOut, NodePoolOut, cluster_out
 from omnikrux.clusters.models import Environment, Provider
@@ -51,6 +53,13 @@ Ocid = Annotated[str, _whole(OCI_OCID)]
 OciRegion = Annotated[str, _whole(OCI_REGION)]
 Profile = Annotated[str, _whole(PROFILE_NAME)]
 DiscoveryId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
+def _printable(value: SecretStr) -> SecretStr:
+    text = value.get_secret_value()  # it becomes an environment variable of each run
+    if not (text.isascii() and text.isprintable()) or " " in text:
+        raise ValueError("The secret takes letters, digits and symbols, without spaces.")
+    return value
 
 
 class _AccountInput(BaseModel):
@@ -147,11 +156,21 @@ class _OciWorkloadIn(_OciIn, _WorkloadIn):
     pass
 
 
+class _HetznerIn(_AccountInput):
+    provider: Literal["hetzner"]
+    source: Literal["entered"]
+    project: str = Field(pattern=r"^[A-Za-z0-9 _.-]{1,64}$")
+    token: Annotated[
+        SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)
+    ]
+
+
 AccountIn = Annotated[
     Annotated[_AzureCliIn | _AzureEnteredIn | _AzureWorkloadIn, Field(discriminator="source")]
     | Annotated[_AwsCliIn | _AwsEnteredIn | _AwsWorkloadIn, Field(discriminator="source")]
     | Annotated[_GcpCliIn | _GcpEnteredIn | _GcpWorkloadIn, Field(discriminator="source")]
-    | Annotated[_OciCliIn | _OciEnteredIn | _OciWorkloadIn, Field(discriminator="source")],
+    | Annotated[_OciCliIn | _OciEnteredIn | _OciWorkloadIn, Field(discriminator="source")]
+    | _HetznerIn,
     Field(discriminator="provider"),
 ]
 
@@ -205,7 +224,7 @@ class CountsOut(BaseModel):
 class CloudAccountOut(BaseModel):
     id: str
     provider: CloudProvider
-    kube_provider: Provider
+    kube_provider: Provider | TokenCloud
     name: str
     source: CredentialSourceKind
     scope: str
@@ -333,7 +352,11 @@ async def get_settings(request: Request) -> SettingsOut:
 @router.get("/cloud/logins")
 async def list_logins(request: Request) -> list[CliLoginOut]:
     logins = await asyncio.gather(
-        *(adapter.cli_login() for adapter in request.app.state.cloud.adapters.values())
+        *(
+            adapter.cli_login()
+            for provider, adapter in request.app.state.cloud.adapters.items()
+            if provider not in TOKEN_CLOUDS
+        )
     )
     return [
         CliLoginOut(
@@ -521,13 +544,6 @@ async def replace_keys(account_id: str, body: AccountIn, request: Request) -> Cl
         secret=new.secret,
         principal=identity.principal,
     )
-
-
-def _printable(value: SecretStr) -> SecretStr:
-    text = value.get_secret_value()  # it becomes an environment variable of each run
-    if not (text.isascii() and text.isprintable()) or " " in text:
-        raise ValueError("The secret takes letters, digits and symbols, without spaces.")
-    return value
 
 
 class StateKeyIn(BaseModel):

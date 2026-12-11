@@ -912,6 +912,42 @@ class FakeOci:
         return web.json_response({"code": "NotAuthorizedOrNotFound"}, status=404)
 
 
+_HETZNER = re.compile(r"/hetzner/v1/(?P<what>[a-z_]+)(?:/(?P<ident>\d+))?")
+HETZNER_TOKEN = "hetzner-test-token-HcLd7731seeded"
+
+
+class FakeHetzner:
+    """The Cloud API's reads: lists in pages and single objects, behind one project token."""
+
+    def __init__(self):
+        self.tokens = {HETZNER_TOKEN}
+        self.lists: dict[str, list[dict]] = {}
+        self.page_size = 50
+
+    def response(self, request, match) -> web.Response:
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        if token not in self.tokens:
+            return _hetzner_error(401, "unauthorized")
+        what, ident = match["what"], match["ident"]
+        items = self.lists.get(what, [])
+        if ident:
+            one = next((item for item in items if item["id"] == int(ident)), None)
+            if one is None:
+                return _hetzner_error(404, "not_found")
+            return web.json_response({what.removesuffix("s"): one})
+        page, size = int(request.query.get("page", 1)), self.page_size
+        return web.json_response(
+            {
+                what: items[(page - 1) * size : page * size],
+                "meta": {"pagination": {"next_page": page + 1 if len(items) > page * size else None}},
+            }
+        )
+
+
+def _hetzner_error(status: int, code: str) -> web.Response:
+    return web.json_response({"error": {"code": code, "message": code}}, status=status)
+
+
 class FakeCloud:
     def __init__(self):
         self.url = ""
@@ -927,6 +963,7 @@ class FakeCloud:
         self.aws = FakeAws()
         self.gcp = FakeGcp()
         self.oci = FakeOci()
+        self.hetzner = FakeHetzner()
 
     def endpoints(self) -> CloudEndpoints:
         # The Cloud app's endpoints are not served here; they still point at this machine
@@ -946,6 +983,7 @@ class FakeCloud:
                 "aws_sso": self.url,
                 "gcp_oauth": f"{self.url}{_GCP_TOKEN_PATH}",
                 "gcp_container": self.url,
+                "hetzner_api": f"{self.url}/hetzner/v1",
                 "oci_identity": f"{self.url}/oci/identity/{{region}}",
                 "oci_containerengine": f"{self.url}/oci/containerengine/{{region}}",
                 "oci_cluster_request": f"{self.url}/oci/cluster-request/{{region}}",
@@ -960,6 +998,7 @@ class FakeCloud:
             if not _aws_read_only(request)
             and not _gcp_read_only(request)
             and not _oci_read_only(request)
+            and not (request.method == "GET" and _HETZNER.fullmatch(request.path))
             # a session token changes nothing in the estate
             and not (request.method == "POST" and _OCI_UPST.fullmatch(request.path))
             and not any(
@@ -1006,6 +1045,8 @@ class FakeCloud:
         for pattern, (status, message) in self.fail.items():
             if re.search(pattern, request.path):
                 return _arm_error(status, "FakeFailure", message)
+        if request.method == "GET" and (hetzner := _HETZNER.fullmatch(request.path)):
+            return self.hetzner.response(request, hetzner)
         if oci_route is not None:
             route, match = oci_route
             return self.oci.response(route, match, request)
