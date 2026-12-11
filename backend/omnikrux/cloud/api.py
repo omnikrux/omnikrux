@@ -213,6 +213,7 @@ class CloudAccountOut(BaseModel):
     regions: list[str]
     profile: str | None
     has_secret: bool
+    has_state_key: bool  # OCI: a Customer Secret Key is kept, never shown
     check: CheckOut
     counts: CountsOut
 
@@ -280,6 +281,7 @@ def _account_out(account: CloudAccount, counts: CountsOut | None = None) -> Clou
         regions=account.settings.get("regions", []),
         profile=account.settings.get("profile"),
         has_secret=account.has_secret,
+        has_state_key=account.has_state_key,
         check=CheckOut(
             state=check_state,
             checked_at=account.checked_at,
@@ -519,6 +521,59 @@ async def replace_keys(account_id: str, body: AccountIn, request: Request) -> Cl
         secret=new.secret,
         principal=identity.principal,
     )
+
+
+def _printable(value: SecretStr) -> SecretStr:
+    text = value.get_secret_value()  # it becomes an environment variable of each run
+    if not (text.isascii() and text.isprintable()) or " " in text:
+        raise ValueError("The secret takes letters, digits and symbols, without spaces.")
+    return value
+
+
+class StateKeyIn(BaseModel):
+    """An OCI Customer Secret Key, pasted from the Oracle console (Oracle shows the secret once)."""
+
+    model_config = ConfigDict(extra="forbid")
+    access_key_id: str = Field(pattern=r"^[A-Za-z0-9]{16,128}$")
+    secret_key: Annotated[
+        SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)
+    ]
+
+
+async def _save_state_key(request: Request, account_id: str, key: dict | None) -> CloudAccount:
+    account = await _known_account(request, account_id)
+    if account.provider != "oci":
+        raise HTTPException(status_code=422, detail=messages.STATE_KEY_OCI_ONLY)
+    audit = request.app.state.audit
+    record = await _begin_audit(
+        request, "cloud_account_keys", account,
+        {"state_key": "set" if key else "removed"},
+    )  # fmt: skip
+    try:
+        saved = await request.app.state.cloud.store.set_state_key(account.id, key)
+    except KeyError:
+        await audit.finish(record, "failed", messages.UNKNOWN_ACCOUNT)
+        raise HTTPException(status_code=404, detail=messages.UNKNOWN_ACCOUNT) from None
+    except Exception as exc:  # noqa: BLE001 (do not expose database parameters)
+        log.warning("Could not save the state key (%s)", type(exc).__name__)
+        await audit.finish(record, "failed", messages.ACCOUNT_SAVE_FAILED)
+        raise HTTPException(status_code=503, detail=messages.ACCOUNT_SAVE_FAILED) from None
+    await audit.finish(record, "succeeded")
+    return saved
+
+
+@router.put("/cloud/accounts/{account_id}/state-key")
+async def set_state_key(account_id: str, body: StateKeyIn, request: Request) -> CloudAccountOut:
+    """Keep an OCI login's Customer Secret Key, lent only to Cloud runs with state in an Oracle
+    bucket. It is never read back."""
+    key = {"access_key_id": body.access_key_id,
+           "secret_access_key": body.secret_key.get_secret_value()}  # fmt: skip
+    return _account_out(await _save_state_key(request, account_id, key))
+
+
+@router.delete("/cloud/accounts/{account_id}/state-key")
+async def remove_state_key(account_id: str, request: Request) -> CloudAccountOut:
+    return _account_out(await _save_state_key(request, account_id, None))
 
 
 @router.delete("/cloud/accounts/{account_id}", status_code=204)

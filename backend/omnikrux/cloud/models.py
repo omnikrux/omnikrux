@@ -39,6 +39,8 @@ class CloudAccountRecord(Base):
     principal: Mapped[str] = mapped_column(String)
     settings: Mapped[str] = mapped_column(Text)
     secret_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    # OCI only: the Customer Secret Key the S3-compatible endpoint takes, for state in a bucket
+    state_key_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now
