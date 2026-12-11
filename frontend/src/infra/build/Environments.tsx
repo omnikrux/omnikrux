@@ -42,7 +42,7 @@ function CardCost({ cost }: { cost?: EnvironmentCost }) {
 const protectedMark = <span role="img" aria-label="Protected"><Lock /></span>;
 const open = (id: string) => { location.hash = `#/infra/build/${encodeURIComponent(id)}`; };
 
-function Panel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+export function Panel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;

@@ -20,6 +20,7 @@ export interface Environment {
   resource_count?: number; needs_you?: number; removable?: boolean;
   code?: Record<string, string>; resources?: CodeResource[]; // sent when one environment is read
   gone?: number; // resources of it that are no longer in the cloud
+  vanished?: string[]; all_vanished?: boolean; // definitions its last cloud scan no longer found
   drift?: DriftCheck | null; // the last automatic drift check, null until one ran
 }
 export interface DriftCheck {
@@ -69,6 +70,14 @@ export const createEnvironment = (body: { service: string; name: string; account
 export const patchEnvironment = (id: string, body: { protected?: boolean; name?: string }) => patchJson<Environment>(env(id), body);
 export const removeEnvironment = (id: string) => deleteEmpty(env(id));
 export const saveDefinitions = (id: string, definitions: Definition[]) => putJson<Saved>(`${env(id)}/definitions`, { definitions });
+export interface ReplicaField { key: string; type: string; path: string; label: string; value: string | number | null; from: string | number | null; options: string[] | null }
+export interface ReplicaPreview { fields: ReplicaField[]; not_carried: { key: string; what: string; reason: string }[]; unresolved: string[]; problems?: { message: string }[]; moving?: boolean }
+export type Picks = Record<string, Record<string, string | number>>;
+export interface Placement { account_id: string; region: string }
+export const previewCopy = (id: string, body: Placement & { name: string; overrides: Picks }) => postJson<ReplicaPreview>(`${env(id)}/copy/preview`, body);
+export const copyEnvironment = (id: string, body: Placement & { name: string; overrides: Picks }) => postJson<{ environment: Environment; plan: Plan | null; problems: { message: string }[]; not_carried: ReplicaPreview["not_carried"] }>(`${env(id)}/copy`, body);
+export const previewRebuild = (id: string, body: Partial<Placement> & { overrides: Picks }) => postJson<ReplicaPreview>(`${env(id)}/rebuild/preview`, body);
+export const rebuildEnvironment = (id: string, body: Partial<Placement> & { overrides: Picks }) => postJson<{ environment: Environment; plan: Plan }>(`${env(id)}/rebuild`, body);
 export const startPlan = (id: string) => postJson<Plan>(`${env(id)}/plans`);
 export const getPlan = (id: string) => getJson<Plan>(plan(id));
 export const applyPlan = (id: string, confirm_name?: string) => postJson<Plan>(`${plan(id)}/apply`, confirm_name === undefined ? {} : { confirm_name });
