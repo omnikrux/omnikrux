@@ -79,6 +79,9 @@ def test_list_shape(hub):
                 "last_error": None,
                 "server": {"username": "ana", "caldav": {"url": DAV}},
                 "signin": "password",
+                "mine": True,
+                "owner": "admin",
+                "shared_with": [],
             }
         ]
     }

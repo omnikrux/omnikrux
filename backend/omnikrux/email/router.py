@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi import Query as QueryParam
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -32,8 +32,8 @@ from omnikrux.email.search import parse_query
 from omnikrux.email.send import NoRecipient, SendBusy, send_draft
 from omnikrux.email.sync import PENDING
 from omnikrux.mailsend import MailSendError
+from omnikrux.security.identity import identity_of, role_check
 
-router = APIRouter(prefix="/api/email")
 PAGE = 50
 HIDDEN_STATES = ("sign_in_expired", "unreachable")
 GRANTS = {"caldav": ()}  # a provider that cannot carry mail is not listed to Email
@@ -46,11 +46,18 @@ def fail(status: int, code: str, message: str) -> HTTPException:
 
 
 async def hub_accounts(request: Request) -> list[dict]:
+    """The mail accounts the signed-in person may use: theirs and those shared with them.
+    Asked once per request."""
+    if (kept := getattr(request.state, "accounts", None)) is not None:
+        return kept
     try:
-        found = await request.app.state.accounts.list()
+        found = await request.app.state.accounts.list(identity_of(request))
     except AccountProblem as error:
         raise fail(502, error.code, error.message) from None
-    return [a for a in found if "mail.read" in GRANTS.get(a["provider"], ("mail.read",))]
+    request.state.accounts = [
+        a for a in found if "mail.read" in GRANTS.get(a["provider"], ("mail.read",))
+    ]
+    return request.state.accounts
 
 
 async def address_of(request: Request, account_id: str) -> str:
@@ -58,6 +65,37 @@ async def address_of(request: Request, account_id: str) -> str:
         if account["id"] == account_id:
             return account["address"]
     raise fail(404, "account_not_found", "This account is no longer in OmniKrux.")
+
+
+async def account_in_reach(request: Request) -> None:
+    """Every route with an account in its path answers only for an account the person may use."""
+    if "account_id" in request.path_params:
+        await address_of(request, request.path_params["account_id"])
+
+
+async def job_in_reach(request: Request, job_id: int) -> None:
+    async with request.app.state.sessionmaker() as session:
+        job = await session.get(JobRow, job_id)
+    if job is not None:  # a job already gone answers as before
+        await address_of(request, job.account_id)
+
+
+# Viewer reads mail, Operator changes it, Admin changes the app's settings (shared templates)
+router = APIRouter(
+    prefix="/api/email",
+    dependencies=[
+        Depends(
+            role_check(
+                "email",
+                reads=frozenset(
+                    {"/api/email/threads-read", "/api/email/accounts/{account_id}/refresh"}
+                ),
+                admin=frozenset({"/api/email/templates", "/api/email/templates/{template_id}"}),
+            )
+        ),
+        Depends(account_in_reach),
+    ],
+)
 
 
 def hidden(account: dict, status) -> bool:
@@ -534,6 +572,7 @@ class ThreadIn(BaseModel):
 @router.post("/threads-read")
 async def thread_read(body: ThreadIn, request: Request) -> dict:
     """Marks an opened conversation read; a POST, so a mail's image can never do it."""
+    await address_of(request, body.account_id)
     state = request.app.state
     async with state.sessionmaker() as session:
         marked = list(
@@ -926,6 +965,7 @@ class SendIn(BaseModel):
 
 @router.post("/send", status_code=204)
 async def send(body: SendIn, request: Request) -> Response:
+    await address_of(request, body.account_id)
     try:
         kept = await send_draft(
             request.app.state,
@@ -1069,6 +1109,7 @@ async def snooze(body: SnoozeIn, request: Request) -> dict:
 
 @router.delete("/snooze/{job_id}", status_code=204)
 async def unsnooze(job_id: int, request: Request) -> Response:
+    await job_in_reach(request, job_id)
     await request.app.state.jobs.unsnooze(job_id)
     return Response(status_code=204)
 
@@ -1087,12 +1128,14 @@ async def schedule(body: ScheduleIn, request: Request) -> dict:
 
 @router.get("/scheduled")
 async def scheduled(request: Request) -> dict:
+    mine = [a["id"] for a in await hub_accounts(request)]
     async with request.app.state.sessionmaker() as session:
         rows = (
             await session.scalars(
                 select(JobRow)
                 .where(
                     JobRow.kind == "send_later",
+                    JobRow.account_id.in_(mine),
                     JobRow.state.in_(
                         ("pending", "running", "sending", "unsure", "missed", "failed")
                     ),
@@ -1119,6 +1162,7 @@ async def scheduled(request: Request) -> dict:
 @router.post("/scheduled/{job_id}/send-now")
 async def send_now(job_id: int, request: Request) -> dict:
     """`{"result": "sent" | "gone" | "running"}`: what really happened to the job."""
+    await job_in_reach(request, job_id)
     try:
         result = await request.app.state.jobs.send_now(job_id)
     except NoRecipient:
@@ -1137,6 +1181,7 @@ async def send_now(job_id: int, request: Request) -> dict:
 @router.delete("/scheduled/{job_id}")
 async def discard(job_id: int, request: Request) -> dict:
     """`{"result": "discarded" | "gone" | "running"}`; a mail being sent is not discarded."""
+    await job_in_reach(request, job_id)
     return {"result": await request.app.state.jobs.discard(job_id)}
 
 
@@ -1223,6 +1268,7 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
             "POST",
             "invites/cancel",
             {"uid": invite["uid"], "organizer": organizer},
+            identity_of(request),
         )
         in_calendar = outcome not in ("ok", "gone")
     calendar = None
@@ -1233,6 +1279,7 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
             invites.calendar_bytes(message),
             body.answer,
             account["address"],
+            identity_of(request),
         )
     if body.answer != "decline":
         in_calendar = (
@@ -1279,11 +1326,23 @@ class RemoveIn(BaseModel):
 @router.post("/invites-remove")
 async def remove_from_calendar(body: RemoveIn, request: Request) -> dict:
     """The user pressed "Remove from Calendar" on a cancellation: Calendar deletes its copy."""
+    mine = [a["id"] for a in await hub_accounts(request)]
+    async with request.app.state.sessionmaker() as session:
+        added = await session.scalar(
+            select(InviteAnswerRow.uid).where(
+                InviteAnswerRow.uid == body.uid,
+                InviteAnswerRow.in_calendar,
+                InviteAnswerRow.account_id.in_(mine),
+            )
+        )
+    if added is None:  # only an event this person's own mail put in the calendar
+        raise fail(404, "not_found", "That event is not in the calendar.")
     outcome, _ = await invites.calendar_call(
         request.app.state.hub,
         "POST",
         "invites/cancel",
         {"uid": body.uid, "organizer": body.organizer},
+        identity_of(request),
     )
     if outcome in ("ok", "gone"):
         async with request.app.state.sessionmaker() as session, session.begin():

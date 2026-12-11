@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from omnikrux.security.identity import HEADER, Identity
+
 
 @dataclass
 class FakeHub:
@@ -25,6 +27,8 @@ class FakeHub:
     finished: list[dict] = field(default_factory=list)
     notices: list[dict] = field(default_factory=list)
     credential_calls: list[dict] = field(default_factory=list)
+    # per account id: the people who may use it; an account not here is everyone's
+    reach: dict[str, set[str]] = field(default_factory=dict)
 
     def app(self) -> FastAPI:
         api = FastAPI()
@@ -51,8 +55,16 @@ class FakeHub:
             return {"finished": True}
 
         @api.get("/internal/accounts")
-        async def accounts(app: str) -> dict:
-            return {"accounts": hub.accounts}
+        async def accounts(app: str, request: Request) -> dict:
+            header = request.headers.get(HEADER)
+            person = Identity.decode(header).id if header else None
+            return {
+                "accounts": [
+                    a
+                    for a in hub.accounts
+                    if person is None or person in hub.reach.get(a["id"], {person})
+                ]
+            }
 
         @api.post("/internal/accounts/{account_id}/credentials")
         async def credentials(account_id: str, request: Request):

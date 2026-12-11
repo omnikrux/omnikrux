@@ -8,6 +8,7 @@ from typing import Literal, TypedDict
 from urllib.parse import quote
 
 from omnikrux.appkit import HubAnswered, HubClient, HubUnreachable
+from omnikrux.security.identity import Identity
 
 log = logging.getLogger(__name__)
 
@@ -65,9 +66,12 @@ class HubAccounts:
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._generation: dict[str, int] = {}
 
-    async def list(self) -> list[Account]:
+    async def list(self, person: Identity | None = None) -> list[Account]:
+        """With a person: only the accounts they may use. None: every account, for the app's
+        own background work (sync, jobs), which never shows the result to anyone."""
         try:
-            return (await self._hub.call("GET", "/internal/accounts?app=email"))["accounts"]
+            answer = await self._hub.call("GET", "/internal/accounts?app=email", person=person)
+            return answer["accounts"]
         except (HubUnreachable, HubAnswered) as exc:
             raise _problem(exc) from None
 
@@ -118,7 +122,10 @@ class HubAccounts:
         level: str = "info",
         when: datetime | None = None,
         late: bool = False,
+        account: str | None = None,
     ) -> None:
+        """`account`: the notice is about this account, so only its users see it, in the bell
+        only: the default channel may be read by people who may not use the account."""
         body = {
             "app": "email",
             "title": title,
@@ -127,6 +134,8 @@ class HubAccounts:
             "level": level,
             "channels": None,
             "late": late,
+            "account": account,
+            "bell_only": account is not None,
         }
         try:
             await self._hub.call("POST", "/internal/notify", body)

@@ -184,3 +184,12 @@ async def test_spend_is_read_by_viewers_changed_by_operators_and_never_shown_per
     aws = {"bucket": "bills", "region": "eu-west-1"}
     assert await send("PUT", "/spend/accounts/az1/aws", ("viewer", None), **aws) == 403
     assert await send("PUT", "/spend/accounts/az1/aws", ("operator", None), **aws) != 403
+
+
+async def test_an_environments_operator_cannot_copy_it_or_reach_another(two):
+    held = signed_in(("operator", "stage"), ("viewer", "prod"))
+    body = {"name": "copy", "account_id": "az1", "region": "northeurope"}
+    # a copy is a new environment, which belongs to the whole app; prod is only readable
+    for path in ("stage/copy", "prod/copy", "prod/copy/preview", "prod/rebuild"):
+        answer = await two.client.post(f"/api/infra/environments/{path}", headers=held, json=body)
+        assert answer.status_code == 403, path

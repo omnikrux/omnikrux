@@ -28,6 +28,7 @@ class NotifyRequest:
     channels: list[str] | None = None
     late: bool = False
     bell_only: bool = False  # stored in the bell, sent to no channel (not even the default)
+    account: str | None = None  # about this personal account: in the bell of its people only
 
 
 class Notifier:
@@ -45,7 +46,9 @@ class Notifier:
     async def notify(self, req: NotifyRequest, *, base: str, actor: str) -> dict:
         """`base` is the public address links are made absolute with; `actor` goes in the log."""
         title = f"{req.title} (late)" if req.late else req.title
-        notice_id = await self.notices.add(req.app, title, iso(req.when), req.link, req.level)
+        notice_id = await self.notices.add(
+            req.app, title, iso(req.when), req.link, req.level, req.account
+        )
         if req.bell_only:
             return {"notice_id": notice_id, "results": []}
         ids = list(dict.fromkeys(req.channels or [await self.channels.default_id()]))

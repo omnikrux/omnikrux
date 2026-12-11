@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from omnikrux.appkit import HubAnswered, HubClient, HubUnreachable
 from omnikrux.calendar.providers import ProviderError
+from omnikrux.security.identity import Identity
 
 APP = "calendar"
 NEED = "calendar"
@@ -25,9 +26,11 @@ class HubAccounts:
         self._cache: dict[str, tuple[dict, datetime]] = {}  # lent, valid until
         self._flights: dict[str, asyncio.Future] = {}
 
-    async def list(self) -> list[dict]:
+    async def list(self, person: Identity | None = None) -> list[dict]:
+        """With a person: only the accounts they may use. None: every account, for the app's
+        own background work (syncs, reminders, invites), which never shows it to anyone."""
         try:
-            body = await self._hub.call("GET", f"/internal/accounts?app={APP}")
+            body = await self._hub.call("GET", f"/internal/accounts?app={APP}", person=person)
         except HubUnreachable:
             raise ProviderError("unreachable", HUB_DOWN) from None
         except HubAnswered:

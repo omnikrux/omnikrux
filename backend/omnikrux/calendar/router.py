@@ -16,8 +16,23 @@ from omnikrux.calendar import (
     zones,
 )
 from omnikrux.calendar.web import refuse_cross_origin
+from omnikrux.security.identity import role_check
 
-router = APIRouter(prefix="/api/calendar", dependencies=[Depends(refuse_cross_origin)])
+# Viewer sees, Operator changes events and tasks, Admin changes the app's settings page
+ROLES = role_check(
+    "calendar",
+    reads=frozenset(
+        {
+            "/api/calendar/guests/suggest",
+            "/api/calendar/reminders/check",
+            "/api/calendar/reminders/{reminder_id}/seen",
+        }
+    ),
+    admin=frozenset({"/api/calendar/zone", "/api/calendar/invite-calendar"}),
+)
+router = APIRouter(
+    prefix="/api/calendar", dependencies=[Depends(refuse_cross_origin), Depends(ROLES)]
+)
 router.include_router(zones.router)
 router.include_router(events.router)
 router.include_router(columns.router)

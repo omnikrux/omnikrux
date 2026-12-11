@@ -7,6 +7,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 import httpx
+from fastapi import Request
 
 from omnikrux.hub import APP_NEEDS
 from omnikrux.hub.accounts.nextcloud import NextcloudSignIns
@@ -15,6 +16,8 @@ from omnikrux.hub.accounts.providers import GRANTABLE, OAUTH_PROVIDERS, TITLES, 
 from omnikrux.hub.accounts.store import Account, AccountStore
 from omnikrux.hub.apps import AppDirectory
 from omnikrux.hub.notify.notices import Notices, iso
+from omnikrux.hub.people.store import People, Person
+from omnikrux.security.identity import HEADER, Identity, identity_of, signed_out
 
 log = logging.getLogger(__name__)
 
@@ -41,11 +44,13 @@ class AccountService:
         http: httpx.AsyncClient,
         directory: AppDirectory,
         notices: Notices,
+        people: People,
     ) -> None:
         self.store = store
         self.http = http
         self.directory = directory
         self.notices = notices
+        self.people = people
         self.signins = SignIns()
         self.nextcloud = NextcloudSignIns()
         self._tokens: dict[str, TokenSet] = {}
@@ -88,14 +93,42 @@ class AccountService:
             or (account.provider if account.provider in OAUTH_PROVIDERS else "password"),
         }
 
-    async def accounts_for(self, app_id: str) -> list[dict]:
-        """The contract's shape: accounts that can grant at least one of the app's needs."""
+    async def person(self, request: Request) -> Person:
+        """The signed-in person on the public port; 401 for no one."""
+        person = await self.people.person_of(identity_of(request))
+        if person is None:
+            raise signed_out()
+        return person
+
+    async def person_for_app(self, request: Request) -> Person | None:
+        """On the internal port: the person an app asks for (the identity it was given), or
+        None for the app's own background work."""
+        header = request.headers.get(HEADER)
+        if header is None:
+            return None
+        try:
+            identity = Identity.decode(header)
+        except (ValueError, TypeError, KeyError):
+            raise LendError(400, "bad_identity", "The person on this request can't be read.")
+        person = await self.people.person_of(identity)
+        if person is None:  # gone since: they may use nothing
+            return Person("", frozenset(), False)
+        return person
+
+    async def usable(self, request: Request) -> list[Account]:
+        """The accounts the signed-in person may use: theirs and those shared with them."""
+        person = await self.person(request)
+        return [a for a in await self.store.list() if a.usable_by(person)]
+
+    async def accounts_for(self, app_id: str, person: Person | None = None) -> list[dict]:
+        """The contract's shape: accounts that can grant at least one of the app's needs; with a
+        person, only those they may use."""
         app = self.directory.get(app_id)
         wants = set(app.needs) & APP_NEEDS.get(app_id, set()) if app else set()
         listed = []
         for account in await self.store.list():
             grantable = GRANTABLE[account.provider] & wants
-            if not grantable:
+            if not grantable or (person is not None and not account.usable_by(person)):
                 continue
             listed.append(
                 {
@@ -122,9 +155,13 @@ class AccountService:
         # refresh still running and a new request can never hold two different locks.
         self._tokens.pop(account_id, None)
 
-    async def lend(self, account_id: str, app_id: str, need: str) -> dict:
+    async def lend(
+        self, account_id: str, app_id: str, need: str, person: Person | None = None
+    ) -> dict:
+        """`person`: the caller an app lends for, who must be allowed to use the account. None
+        is the app's own background work (a sync, a reminder), which shows no one the result."""
         account = await self.store.get(account_id)
-        if account is None:
+        if account is None or (person is not None and not account.usable_by(person)):
             raise LendError(404, "account_not_found", "This account isn't connected any more.")
         app = self.directory.get(app_id)
         declared = (
@@ -220,6 +257,7 @@ class AccountService:
                             None,
                             SETTINGS_LINK,
                             "warning",
+                            account.id,
                         )
                     raise expired from None
                 await self.store.set_state(account.id, "unreachable", exc.message)

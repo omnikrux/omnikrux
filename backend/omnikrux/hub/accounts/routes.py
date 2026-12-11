@@ -32,9 +32,10 @@ from omnikrux.hub.accounts.providers import (
     ordered,
 )
 from omnikrux.hub.accounts.service import AccountService, LendError
-from omnikrux.hub.accounts.store import Account
+from omnikrux.hub.accounts.store import Account, AccountTaken
 from omnikrux.hub.address import is_local, public_address, remember_origin
 from omnikrux.hub.api import audited, audited_change
+from omnikrux.hub.people.gate import opens_accounts
 from omnikrux.joinkey import caller
 
 log = logging.getLogger(__name__)
@@ -57,10 +58,21 @@ def fail(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
+TAKEN = (
+    "account_taken",
+    "Someone else already connected this account. Ask them to share it with you.",
+)
+
+
 async def _account(request: Request, account_id: str) -> Account:
-    account = await _service(request).store.get(account_id)
-    if account is None:
+    """An account the caller owns: only the owner renames, reconnects, shares or removes it."""
+    service = _service(request)
+    account = await service.store.get(account_id)
+    person = await service.person(request)
+    if account is None or not account.usable_by(person):
         raise fail(404, "account_not_found", "This account isn't connected any more.")
+    if not account.owned_by(person):
+        raise fail(403, "not_owner", "Only the account's owner can change it.")
     return account
 
 
@@ -121,6 +133,7 @@ async def _authorize_url(request: Request, provider: str, account: Account | Non
         await _redirect_url(request),
         account.id if account else None,
         client[0],
+        person=(await service.person(request)).id,
     )
 
 
@@ -158,6 +171,9 @@ async def oauth_callback(
         return _back(error="sign_in_expired_try_again")
     if not code:
         return _back(error="sign_in_failed")
+    person = await service.person(request)
+    if person.id != pending.person:  # the account goes to whoever started the sign-in
+        return _back(error="sign_in_failed")
     provider = pending.provider
     client = await service.store.client(provider)
     if client is None or client[1] is None:
@@ -183,10 +199,14 @@ async def oauth_callback(
     needs = needs_granted(provider, tokens.scopes) if tokens.scopes is not None else pending.needs
     if pending.account_id:
         target = await service.store.get(pending.account_id)
+        if target is not None and not target.owned_by(person):
+            return _back(error="sign_in_failed")
         if target is not None and target.address.lower() != address.lower():
             log.info("%s sign-in again came back as another mailbox", TITLES[provider])
             return _back(error="wrong_account")
     existing = await service.store.find(provider, address)
+    if existing is not None and not existing.owned_by(person):
+        return _back(error=TAKEN[0])
     if existing is None and not tokens.refresh_token:
         log.info("%s gave no refresh token for a new account", TITLES[provider])
         return _back(error="sign_in_failed")
@@ -203,8 +223,13 @@ async def oauth_callback(
     try:
         # Under the account's lock: a refresh running now would save its old grant over this one.
         async with service.lock(existing.id) if existing else contextlib.nullcontext():
-            account = await service.store.upsert_oauth(provider, address, list(needs), tokens)
+            account = await service.store.upsert_oauth(
+                provider, address, list(needs), tokens, person.owner_key
+            )
             service.remember(account.id, tokens)
+    except AccountTaken:  # connected by someone else since the check above
+        await request.app.state.audit.finish(record, "failed", TAKEN[1])
+        return _back(error=TAKEN[0])
     except Exception as exc:
         await request.app.state.audit.finish(
             record, "failed", f"Couldn't save the account ({type(exc).__name__})."
@@ -364,7 +389,10 @@ async def add_password_account(body: PasswordIn, request: Request) -> dict[str, 
     except CheckFailed as exc:
         raise fail(422, exc.code, exc.message) from None
     address = body.address.strip()
+    owner = (await service.person(request)).owner_key
     existing = await service.store.find(body.provider, address)
+    if existing is not None and existing.owner_id != owner:
+        raise fail(409, *TAKEN)
     record = await audited(
         request,
         "account_reconnect" if existing else "account_connect",
@@ -381,7 +409,11 @@ async def add_password_account(body: PasswordIn, request: Request) -> dict[str, 
             server,
             (body.name or "").strip() or None,
             pin,
+            owner,
         )
+    except AccountTaken:
+        await request.app.state.audit.finish(record, "failed", TAKEN[1])
+        raise fail(409, *TAKEN) from None
     except Exception as exc:
         await request.app.state.audit.finish(
             record, "failed", f"Couldn't save the account ({type(exc).__name__})."
@@ -415,6 +447,7 @@ async def _nextcloud_start(request: Request, base: str, account: Account | None)
         )
     except nextcloud.NextcloudError as exc:
         raise fail(422, "nextcloud_failed", exc.message) from None
+    waiting.person = (await service.person(request)).id
     return {"sign_in_id": service.nextcloud.add(waiting), "login_url": waiting.login_url}
 
 
@@ -437,7 +470,7 @@ async def nextcloud_status(sign_in_id: Annotated[str, Field(max_length=100)], re
     service = _service(request)
     signins = service.nextcloud
     waiting = signins.get(sign_in_id)
-    if waiting is None:
+    if waiting is None or waiting.person != (await service.person(request)).id:
         return _nc("expired", nextcloud.TIMED_OUT)
     async with waiting.lock:
         if signins.get(sign_in_id) is None:
@@ -463,7 +496,10 @@ async def nextcloud_status(sign_in_id: Annotated[str, Field(max_length=100)], re
 
 @router.delete("/api/hub/accounts/nextcloud/{sign_in_id}")
 async def nextcloud_cancel(sign_in_id: Annotated[str, Field(max_length=100)], request: Request):
-    _service(request).nextcloud.drop(sign_in_id)
+    service = _service(request)
+    waiting = service.nextcloud.get(sign_in_id)
+    if waiting is not None and waiting.person == (await service.person(request)).id:
+        service.nextcloud.drop(sign_in_id)
     return {"status": "cancelled"}
 
 
@@ -478,6 +514,7 @@ async def _discard_nextcloud(service, base: str, granted) -> None:
 async def _nextcloud_connect(request: Request, waiting, granted) -> dict[str, Any]:
     service = _service(request)
     base = waiting.base
+    owner = (await service.person(request)).owner_key
     if waiting.account_id:
         target = await service.store.get(waiting.account_id)
         if target is None:
@@ -508,6 +545,9 @@ async def _nextcloud_connect(request: Request, waiting, granted) -> dict[str, An
     record = None
     try:
         existing = await service.store.find("caldav", address)
+        if existing is not None and existing.owner_id != owner:
+            await _discard_nextcloud(service, base, granted)
+            return _nc("failed", TAKEN[1])
         old_secret = (await service.store.secret(existing.id)) if existing else {}
         record = await audited(
             request,
@@ -517,7 +557,13 @@ async def _nextcloud_connect(request: Request, waiting, granted) -> dict[str, An
             {"provider": "caldav", "address": address, "signin": "nextcloud"},
         )
         account = await service.store.upsert_password(
-            "caldav", address, sorted(GRANTABLE["caldav"]), granted.app_password, server, None
+            "caldav",
+            address,
+            sorted(GRANTABLE["caldav"]),
+            granted.app_password,
+            server,
+            None,
+            owner=owner,
         )
     except Exception as exc:
         # Nothing keeps the new app password: take it back off the server.
@@ -547,8 +593,103 @@ async def _nextcloud_connect(request: Request, waiting, granted) -> dict[str, An
 
 @router.get("/api/hub/accounts")
 async def list_accounts(request: Request) -> dict[str, Any]:
+    """The caller's accounts and those shared with them; only the owner sees who shares one."""
     service = _service(request)
-    return {"accounts": [service.out(account) for account in await service.store.list()]}
+    person = await service.person(request)
+    users = await service.people.users()
+    # A missing owner is the break-glass administrator (accounts from before sign-in).
+    names = {None if u["kind"] == "break_glass" else u["id"]: u["name"] for u in users}
+
+    def out(account: Account) -> dict[str, Any]:
+        mine = account.owned_by(person)
+        owner = names.get(account.owner_id, "")
+        return service.out(account) | {
+            "mine": mine,
+            "owner": owner,
+            "shared_with": account.shared_with if mine else None,
+        }
+
+    return {"accounts": [out(a) for a in await service.usable(request)]}
+
+
+async def _takers(service) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(people who can open Settings, Accounts, every grant). Only they can be handed an
+    account: anyone else could never see, share or remove it again."""
+    users, grants = await service.people.users(), await service.people.grants()
+    reach = [g for g in grants if opens_accounts(g["app"], g["role"], "viewer")]
+    takers = [
+        u
+        for u in users
+        if u["kind"] == "break_glass"
+        or any(
+            (g["subject_kind"] == "user" and g["subject"] == u["id"])
+            or (g["subject_kind"] == "group" and g["subject"] in u["groups"])
+            for g in reach
+        )
+    ]
+    return takers, grants
+
+
+@router.get("/api/hub/accounts/people")
+async def account_people(request: Request) -> dict[str, Any]:
+    """Who an account can be shared with or handed to: people and the SSO groups seen so far."""
+    takers, grants = await _takers(_service(request))
+    users = await _service(request).people.users()
+    groups = {g for u in users for g in u["groups"]} | {
+        g["subject"] for g in grants if g["subject_kind"] == "group"
+    }
+    return {
+        "users": [{"id": u["id"], "name": u["name"]} for u in takers],
+        "groups": sorted(groups),
+        "me": (await _service(request).person(request)).id,
+    }
+
+
+class ShareIn(BaseModel):
+    kind: Literal["user", "group"]
+    id: str = Field(min_length=1, max_length=200)
+
+
+class SharesIn(BaseModel):
+    shared_with: list[ShareIn] = Field(max_length=200)
+
+
+@router.put("/api/hub/accounts/{account_id}/shares")
+async def share_account(account_id: str, body: SharesIn, request: Request) -> dict[str, Any]:
+    """Replaces who the account is shared with. People must exist; groups are SSO names."""
+    service = _service(request)
+    account = await _account(request, account_id)
+    users = {u["id"] for u in await service.people.users()}
+    shares = list({(s.kind, s.id): s.model_dump() for s in body.shared_with}.values())
+    unknown = [s["id"] for s in shares if s["kind"] == "user" and s["id"] not in users]
+    if unknown:
+        raise fail(422, "unknown_person", "That person isn't in OmniKrux.")
+    async with audited_change(
+        request, "account_share", "Account", account.address, {"shared_with": shares}
+    ):
+        shared = await service.store.set_people(account.id, shared_with=shares)
+    return service.out(shared) | {"mine": True, "shared_with": shared.shared_with}
+
+
+class OwnerIn(BaseModel):
+    user_id: str = Field(min_length=1, max_length=200)
+
+
+@router.put("/api/hub/accounts/{account_id}/owner")
+async def hand_over_account(account_id: str, body: OwnerIn, request: Request) -> dict[str, Any]:
+    """Gives the account to another person: it leaves the caller's list unless shared back."""
+    service = _service(request)
+    account = await _account(request, account_id)
+    takers, _ = await _takers(service)
+    target = next((u for u in takers if u["id"] == body.user_id), None)
+    if target is None:
+        raise fail(422, "unknown_person", "That person can't open Accounts, so they can't take it.")
+    owner = None if target["kind"] == "break_glass" else target["id"]
+    async with audited_change(
+        request, "account_owner", "Account", account.address, {"to": target["name"]}
+    ):
+        moved = await service.store.set_people(account.id, owner_id=owner)
+    return service.out(moved) | {"mine": moved.owner_id == account.owner_id}
 
 
 class NameIn(BaseModel):
@@ -671,7 +812,11 @@ async def internal_accounts(
         # Its needs are unknown, so the list would be empty, and a starting app drops every
         # account the hub no longer lists.
         raise fail(409, "app_not_registered", "This app hasn't registered with the hub yet.")
-    return {"accounts": await service.accounts_for(app_id)}
+    try:
+        person = await service.person_for_app(request)
+    except LendError as exc:
+        raise fail(exc.status, exc.code, exc.message) from None
+    return {"accounts": await service.accounts_for(app_id, person)}
 
 
 class LendIn(BaseModel):
@@ -682,7 +827,8 @@ class LendIn(BaseModel):
 @internal.post("/accounts/{account_id}/credentials")
 async def lend(account_id: str, body: LendIn, request: Request) -> dict[str, Any]:
     app = _as_caller(request, body.app)
+    service = _service(request)
     try:
-        return await _service(request).lend(account_id, app, body.need)
+        return await service.lend(account_id, app, body.need, await service.person_for_app(request))
     except LendError as exc:
         raise fail(exc.status, exc.code, exc.message) from None
