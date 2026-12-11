@@ -22,7 +22,11 @@ def _last(native: str) -> str:
 
 
 def _arn(native: str) -> str:
-    return native  # an Azure import id is the full ARM resource id, which the scan already holds
+    return native  # an AWS ARN, as the scan holds it
+
+
+def _arm(native: str) -> str:
+    return azure.import_id("", native)  # the full ARM id, spelled as azurerm parses it
 
 
 def _asset(native: str) -> str:
@@ -65,27 +69,27 @@ TYPES = {
     "apigateway:apis": ("aws_apigatewayv2_api", _last),
     "cloudfront:distribution": ("aws_cloudfront_distribution", _last),
     # Azure: our type to the azurerm type; the import id is the full ARM resource id.
-    "microsoft.compute/virtualmachines": ("azurerm_linux_virtual_machine", _arn),
-    "microsoft.compute/disks": ("azurerm_managed_disk", _arn),
-    "microsoft.network/virtualnetworks": ("azurerm_virtual_network", _arn),
-    "microsoft.network/networksecuritygroups": ("azurerm_network_security_group", _arn),
-    "microsoft.network/networkinterfaces": ("azurerm_network_interface", _arn),
-    "microsoft.network/publicipaddresses": ("azurerm_public_ip", _arn),
-    "microsoft.network/routetables": ("azurerm_route_table", _arn),
-    "microsoft.network/natgateways": ("azurerm_nat_gateway", _arn),
-    "microsoft.network/loadbalancers": ("azurerm_lb", _arn),
-    "microsoft.network/dnszones": ("azurerm_dns_zone", _arn),
-    "microsoft.storage/storageaccounts": ("azurerm_storage_account", _arn),
-    "microsoft.keyvault/vaults": ("azurerm_key_vault", _arn),
-    "microsoft.managedidentity/userassignedidentities": ("azurerm_user_assigned_identity", _arn),
-    "microsoft.containerregistry/registries": ("azurerm_container_registry", _arn),
-    "microsoft.containerservice/managedclusters": ("azurerm_kubernetes_cluster", _arn),
-    "microsoft.dbforpostgresql/flexibleservers": ("azurerm_postgresql_flexible_server", _arn),
-    "microsoft.dbformysql/flexibleservers": ("azurerm_mysql_flexible_server", _arn),
-    "microsoft.sql/servers": ("azurerm_mssql_server", _arn),
-    "microsoft.cache/redis": ("azurerm_redis_cache", _arn),
-    "microsoft.web/serverfarms": ("azurerm_service_plan", _arn),
-    "microsoft.operationalinsights/workspaces": ("azurerm_log_analytics_workspace", _arn),
+    "microsoft.compute/virtualmachines": ("azurerm_linux_virtual_machine", _arm),
+    "microsoft.compute/disks": ("azurerm_managed_disk", _arm),
+    "microsoft.network/virtualnetworks": ("azurerm_virtual_network", _arm),
+    "microsoft.network/networksecuritygroups": ("azurerm_network_security_group", _arm),
+    "microsoft.network/networkinterfaces": ("azurerm_network_interface", _arm),
+    "microsoft.network/publicipaddresses": ("azurerm_public_ip", _arm),
+    "microsoft.network/routetables": ("azurerm_route_table", _arm),
+    "microsoft.network/natgateways": ("azurerm_nat_gateway", _arm),
+    "microsoft.network/loadbalancers": ("azurerm_lb", _arm),
+    "microsoft.network/dnszones": ("azurerm_dns_zone", _arm),
+    "microsoft.storage/storageaccounts": ("azurerm_storage_account", _arm),
+    "microsoft.keyvault/vaults": ("azurerm_key_vault", _arm),
+    "microsoft.managedidentity/userassignedidentities": ("azurerm_user_assigned_identity", _arm),
+    "microsoft.containerregistry/registries": ("azurerm_container_registry", _arm),
+    "microsoft.containerservice/managedclusters": ("azurerm_kubernetes_cluster", _arm),
+    "microsoft.dbforpostgresql/flexibleservers": ("azurerm_postgresql_flexible_server", _arm),
+    "microsoft.dbformysql/flexibleservers": ("azurerm_mysql_flexible_server", _arm),
+    "microsoft.sql/servers": ("azurerm_mssql_server", _arm),
+    "microsoft.cache/redis": ("azurerm_redis_cache", _arm),
+    "microsoft.web/serverfarms": ("azurerm_service_plan", _arm),
+    "microsoft.operationalinsights/workspaces": ("azurerm_log_analytics_workspace", _arm),
     # Google Cloud: the asset name's path, which is what the google provider imports by.
     # shortcut: node pools are left to Needs you (their cluster's code lists them), add
     # google_container_node_pool when a recording shows the two written apart.

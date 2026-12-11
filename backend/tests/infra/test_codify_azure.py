@@ -96,3 +96,11 @@ def test_the_provider_block_is_azurerm_and_adds_local_only_with_an_override():
     assert re.search(r"skip_provider_registration\s*=\s*true", faked)
     # the override adds only local settings; without it the block is unchanged
     assert m.providers("azure", "eastus", CloudEndpoints()) == plain
+
+
+def test_write_the_code_spells_resource_groups_as_azurerm_parses_them():
+    # Resource Graph can send `resourcegroups`; azurerm 5.14.0 refuses that spelling (L32)
+    arm = "/subscriptions/s1/resourcegroups/acme-prod/providers/Microsoft.Network/dnszones/acme.io"
+    assert m.import_id("microsoft.network/dnszones", arm) == (
+        "/subscriptions/s1/resourceGroups/acme-prod/providers/Microsoft.Network/dnsZones/acme.io"
+    )
