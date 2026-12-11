@@ -2,23 +2,33 @@
 
 Every change goes through `AuditLog.begin` before it is made ("no audit, no change": a failure
 raises `AuditUnavailable` and the change isn't made) and `finish` once it is known how it ended.
-Records never hold secret values: callers pass key names, never the values."""
+Records never hold secret values: callers pass key names, never the values.
+
+Tamper evidence: a hash chain. A record has two events, each one link of the chain: `begin`
+(seq, prev, hash) covers what the record says when it is written, `end` (end_seq, end_prev,
+end_hash) how it ended. `hash` is the SHA-256 of the event's fields and `prev`, the hash of the
+event just before it, so changing a finished record or removing one breaks the chain where it
+happened. The chain starts with a "chain started" record; older records are "before the chain".
+Pruning removes only a stretch at the start of the chain and first writes a checkpoint record
+holding the hash of the last event removed, so the chain still checks after retention runs."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, not_, or_, select, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.requests import HTTPConnection
 
-from omnikrux.audit.models import AuditRecord
+from omnikrux.audit.models import AuditRecord, ChainHead
 from omnikrux.clusters.registry import ClusterInfo
 
 log = logging.getLogger(__name__)
@@ -151,6 +161,10 @@ Action = Literal[
     "infra_git_commit",
     "infra_git_pull",
     "infra_state_move",
+    "audit_chain_start",
+    "audit_prune",
+    "audit_export",
+    "audit_keep_change",
 ]
 App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "hub"]
 ANY_APP = "*"
@@ -163,6 +177,39 @@ UNKNOWN_PROVIDER = "unknown"
 MAX_MESSAGE = 2000
 MAX_REASON = 200
 SIZE_CACHE_SECONDS = 60
+CHAIN_CACHE_SECONDS = 300
+GENESIS = "0" * 64  # the `prev` of the chain's first event
+SYSTEM_ACTOR = "omnikrux"
+CHAIN_STARTED = (
+    "Records from here on carry a hash chained to the one before. Older records are before the "
+    "chain."
+)
+BEGIN_FIELDS = (
+    "started_at",
+    "app",
+    "actor",
+    "action",
+    "cluster_id",
+    "cluster_name",
+    "provider",
+    "namespace",
+    "kind",
+    "name",
+    "diff",
+    "details",
+    "opened_by",
+)
+END_FIELDS = ("outcome", "message", "finished_at")
+HOW_TO_CHECK = (
+    "Each record has a begin event (seq, prev, hash) and, once finished, an end event (end_seq, "
+    "end_prev, end_hash). A begin hash is the SHA-256 (hex) of the UTF-8 JSON object "
+    '{"event": "begin", "seq", "prev", "id", ' + ", ".join(f'"{f}"' for f in BEGIN_FIELDS) + "}, "
+    'an end hash of {"event": "end", "seq", "prev", "id", '
+    + ", ".join(f'"{f}"' for f in END_FIELDS)
+    + "}, with the values exactly as exported, keys sorted and no spaces. Each event's prev is "
+    "the hash of the event whose seq is one lower; the first event's prev is 64 zeros, or after "
+    "pruning the last_hash of the audit_prune record whose removed_through is one lower."
+)
 
 
 def actor_of(conn: HTTPConnection) -> str:
@@ -224,21 +271,25 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def keep_audit(audit: "AuditLog", days: int, *, every: float = 86400) -> asyncio.Task | None:
-    """Delete finished records older than `days` now and then once a day. 0 (the default)
-    keeps the log for ever and starts nothing."""
-    if days <= 0:
-        return None
+def keep_audit(
+    audit: "AuditLog", days: Callable[[], Awaitable[int]], *, every: float = 86400
+) -> asyncio.Task:
+    """Delete finished records older than `days()` now, then once a day and whenever
+    `audit.prune_soon()` is called. 0 keeps the log for ever."""
 
     async def run() -> None:
         while True:
+            audit.wake.clear()
             try:
-                count = await audit.prune(_now() - timedelta(days=days))
-                if count:
-                    log.info("Deleted %d audit records older than %d days", count, days)
+                keep = await days()
+                if keep > 0:
+                    count = await audit.prune(_now() - timedelta(days=keep))
+                    if count:
+                        log.info("Deleted %d audit records older than %d days", count, keep)
             except Exception as exc:  # noqa: BLE001 (tried again tomorrow)
                 log.warning("Could not delete old audit records (%s)", type(exc).__name__)
-            await asyncio.sleep(every)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(audit.wake.wait(), every)
 
     return asyncio.create_task(run(), name="audit-keep")
 
@@ -248,6 +299,61 @@ def _utc(moment: datetime | None) -> datetime | None:
     if moment is None or moment.tzinfo is not None:
         return moment
     return moment.replace(tzinfo=UTC)
+
+
+def _stamp(moment: datetime | None) -> str | None:
+    return None if moment is None else _utc(moment).isoformat(timespec="microseconds")
+
+
+def fields(row: AuditRecord) -> dict[str, Any]:
+    """A record's values as stored: what its hashes cover and what an export holds."""
+    return {
+        "id": row.id,
+        "started_at": _stamp(row.started_at),
+        "finished_at": _stamp(row.finished_at),
+        "app": row.app,
+        "actor": row.actor,
+        "action": row.action,
+        "cluster_id": row.cluster_id,
+        "cluster_name": row.cluster_name,
+        "provider": row.provider,
+        "namespace": row.namespace,
+        "kind": row.kind,
+        "name": row.name,
+        "outcome": row.outcome,
+        "message": row.message,
+        "diff": row.diff,
+        "details": row.details,
+        "opened_by": row.opened_by,
+        "seq": row.seq,
+        "prev": row.prev,
+        "hash": row.hash,
+        "end_seq": row.end_seq,
+        "end_prev": row.end_prev,
+        "end_hash": row.end_hash,
+    }
+
+
+def _digest(event: str, seq: int | None, prev: str | None, values: dict, keys: tuple) -> str:
+    payload = {"event": event, "seq": seq, "prev": prev, "id": values["id"]}
+    payload |= {key: values[key] for key in keys}
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def begin_hash(values: dict) -> str:
+    return _digest("begin", values["seq"], values["prev"], values, BEGIN_FIELDS)
+
+
+def end_hash(values: dict) -> str:
+    return _digest("end", values["end_seq"], values["end_prev"], values, END_FIELDS)
+
+
+class ChainStatus(BaseModel):
+    intact: bool
+    broken_id: int | None = None  # the record where the chain breaks
+    broken_at: datetime | None = None  # when that record started
+    checked_at: datetime
 
 
 class ClusterLookup(Protocol):
@@ -271,6 +377,7 @@ class AuditOut(BaseModel):
     message: str | None
     diff: str | None
     details: dict | None
+    chained: bool  # False: a record from before the chain
 
 
 class AuditPage(BaseModel):
@@ -296,6 +403,7 @@ def _out(row: AuditRecord) -> AuditOut:
         message=row.message,
         diff=row.diff,
         details=json.loads(row.details) if row.details else None,
+        chained=row.hash is not None,
     )
 
 
@@ -304,6 +412,68 @@ class AuditLog:
         self._sessionmaker = sessionmaker
         self._registry = registry
         self._size_cache: tuple[float, dict[str, int]] | None = None
+        self._chain_cache: tuple[float, ChainStatus] | None = None
+        self._lock = asyncio.Lock()  # this process's writers queue here, not in SQLite
+        self.wake = asyncio.Event()  # set: the keeper prunes now
+
+    def prune_soon(self) -> None:
+        self.wake.set()
+
+    async def _write(self, work: Callable[[AsyncSession, ChainHead], Awaitable[Any]]) -> Any:
+        """Run `work` in one transaction that holds the chain's head; the first write starts
+        the chain with its "chain started" record."""
+        async with self._lock, self._sessionmaker() as session:
+            # A write before any read takes the database's write lock: writers in every process
+            # take turns, each sees the newest head, and the chain never forks.
+            await session.execute(update(ChainHead).values(seq=ChainHead.seq))
+            head = await session.get(ChainHead, 1)
+            if head is None:
+                head = ChainHead(id=1, seq=0, hash=GENESIS)
+                session.add(head)
+                start = await self._add(session, head, _hub_row("audit_chain_start", None))
+                self._end(head, start, "succeeded", CHAIN_STARTED)
+                head.start_id = start.id
+            result = await work(session, head)
+            await session.commit()
+            return result
+
+    async def _add(self, session: AsyncSession, head: ChainHead, row: AuditRecord) -> AuditRecord:
+        """Insert `row` as the chain's next event (its begin)."""
+        row.started_at = _now()  # taken in turn, so time follows the chain
+        session.add(row)
+        await session.flush()  # its id, which the hash covers
+        head.seq += 1
+        row.seq, row.prev = head.seq, head.hash
+        row.hash = head.hash = begin_hash(fields(row))
+        return row
+
+    def _end(
+        self,
+        head: ChainHead,
+        row: AuditRecord,
+        outcome: Outcome,
+        message: str | None,
+        *,
+        ended: bool = True,
+    ) -> None:
+        """Finish `row` as the chain's next event (its end)."""
+        row.outcome, row.message = outcome, _cap(message)
+        row.finished_at = _now() if ended else None
+        head.seq += 1
+        row.end_seq, row.end_prev = head.seq, head.hash
+        row.end_hash = head.hash = end_hash(fields(row))
+
+    async def start_chain(self) -> None:
+        """At startup: start the chain if this database has none yet."""
+        await self._write(lambda session, head: asyncio.sleep(0))
+
+    async def _begin(self, row: AuditRecord) -> int:
+        try:
+            return (await self._write(lambda session, head: self._add(session, head, row))).id
+        except Exception as exc:
+            reason = _reason(exc)
+            log.warning("Could not write the audit record for %s (%s)", row.action, reason)
+            raise AuditUnavailable(reason) from exc
 
     async def begin(self, entry: AuditEntry, *, opened_by: str | None = None) -> int:
         """Write a `started` record and return its id. The cluster's name and provider are
@@ -315,8 +485,12 @@ class AuditLog:
                 cluster_name, provider = info.name, str(info.provider.value)
             except KeyError:
                 cluster_name, provider = entry.cluster_id, UNKNOWN_PROVIDER
-            row = AuditRecord(
-                started_at=_now(),
+        except Exception as exc:
+            reason = _reason(exc)
+            log.warning("Could not write the audit record for %s (%s)", entry.action, reason)
+            raise AuditUnavailable(reason) from exc
+        return await self._begin(
+            AuditRecord(
                 finished_at=None,
                 app="kubernetes",
                 actor=entry.actor,
@@ -337,21 +511,13 @@ class AuditLog:
                     else None
                 ),
             )
-            async with self._sessionmaker() as session:
-                session.add(row)
-                await session.commit()
-            return row.id
-        except Exception as exc:
-            reason = _reason(exc)
-            log.warning("Could not write the audit record for %s (%s)", entry.action, reason)
-            raise AuditUnavailable(reason) from exc
+        )
 
     async def begin_app(self, entry: AppAuditEntry, *, opened_by: str | None = None) -> int:
         """Write a `started` record for an app without clusters and return its id.
         Raises AuditUnavailable."""
-        try:
-            row = AuditRecord(
-                started_at=_now(),
+        return await self._begin(
+            AuditRecord(
                 finished_at=None,
                 app=entry.app,
                 actor=entry.actor,
@@ -372,36 +538,30 @@ class AuditLog:
                     else None
                 ),
             )
-            async with self._sessionmaker() as session:
-                session.add(row)
-                await session.commit()
-            return row.id
-        except Exception as exc:
-            reason = _reason(exc)
-            log.warning("Could not write the audit record for %s (%s)", entry.action, reason)
-            raise AuditUnavailable(reason) from exc
+        )
 
     async def finish(self, record_id: int, outcome: Outcome, message: str | None = None) -> bool:
         """Record how a `started` record ended. Never raises: a failure is logged as a WARNING,
         and so is a record that isn't open (it keeps how it first finished).
         Returns whether this call finished it."""
+
+        async def close(session: AsyncSession, head: ChainHead) -> bool:
+            row = await session.get(AuditRecord, record_id)
+            if row is None or row.outcome != STARTED:
+                return False
+            self._end(head, row, outcome, message)
+            return True
+
         try:
-            async with self._sessionmaker() as session:
-                result = await session.execute(
-                    update(AuditRecord)
-                    .where(AuditRecord.id == record_id, AuditRecord.outcome == STARTED)
-                    .values(outcome=outcome, message=_cap(message), finished_at=_now())
-                )
-                await session.commit()
+            done = await self._write(close)
         except Exception as exc:  # noqa: BLE001 (the change already happened; say so in the log)
             log.warning(
                 "Could not finish audit record %s as %s (%s)", record_id, outcome, _reason(exc)
             )
             return False
-        if result.rowcount == 0:
+        if not done:
             log.warning("Audit record %s isn't open; not finished as %s", record_id, outcome)
-            return False
-        return True
+        return done
 
     async def opener(self, record_id: int) -> str | None:
         """The app process that opened the record (None: the hub's own, or no such record)."""
@@ -496,7 +656,7 @@ class AuditLog:
         """At startup: records still `started` were cut off when the console stopped; they
         become `unknown`. `opened_by`: only the records that app process opened (None: this
         process's own); `before`: only those started before then. Returns how many."""
-        query = update(AuditRecord).where(AuditRecord.outcome == STARTED)
+        query = select(AuditRecord).where(AuditRecord.outcome == STARTED)
         if opened_by != ANY_APP:
             query = query.where(
                 AuditRecord.opened_by.is_(None)
@@ -505,18 +665,62 @@ class AuditLog:
             )
         if before is not None:
             query = query.where(AuditRecord.started_at < before)
-        async with self._sessionmaker() as session:
-            result = await session.execute(query.values(outcome="unknown", message=INTERRUPTED))
-            await session.commit()
-        return result.rowcount
+
+        async def close(session: AsyncSession, head: ChainHead) -> int:
+            rows = (await session.execute(query.order_by(AuditRecord.id))).scalars().all()
+            for row in rows:
+                self._end(head, row, "unknown", INTERRUPTED, ended=False)  # when: unknown
+            return len(rows)
+
+        return await self._write(close)
 
     async def prune(self, before: datetime, batch: int = 5000) -> int:
         """Delete the finished records started before `before`; `started` ones stay (their
-        app may still finish them). Returns how many. Works in batches, each its own short
-        transaction, so a first prune of a big log never holds back new records for long."""
-        old = select(AuditRecord.id).where(
-            AuditRecord.started_at < before, AuditRecord.outcome != STARTED
-        )
+        app may still finish them). Returns how many.
+
+        Chained records go only as a stretch at the start of the chain: up to the last event
+        before the first one a kept record has, and never through the middle of a record (its
+        begin removed, its end kept). A checkpoint record written first holds that last event's
+        hash. shortcut: a record left open for longer than the retention holds back pruning of
+        everything chained after it, until it ends or a restart marks it interrupted.
+
+        Deletes in batches, each its own short transaction, so a first prune of a big log never
+        holds back new records for long."""
+        prunable = and_(AuditRecord.started_at < before, AuditRecord.outcome != STARTED)
+        low = func.coalesce(AuditRecord.seq, AuditRecord.end_seq)  # a record's first event
+        high = func.coalesce(AuditRecord.end_seq, AuditRecord.seq)  # and its last
+
+        async def plan(session: AsyncSession, head: ChainHead) -> int:
+            kept = await session.scalar(select(func.min(low)).where(not_(prunable)))
+            cut = head.seq if kept is None else kept - 1
+            while straddles := await session.scalar(
+                select(func.min(low)).where(low <= cut, high > cut)
+            ):
+                cut = straddles - 1  # a record cut in two: stop before it
+            chained = await session.scalar(select(func.count()).where(high <= cut))
+            if chained:
+                last = head.hash
+                if cut != head.seq:
+                    last = await session.scalar(
+                        select(
+                            case(
+                                (AuditRecord.seq == cut, AuditRecord.hash),
+                                else_=AuditRecord.end_hash,
+                            )
+                        ).where(or_(AuditRecord.seq == cut, AuditRecord.end_seq == cut))
+                    )
+                details = {
+                    "removed_through": cut,
+                    "last_hash": last,
+                    "records": chained,
+                    "started_before": _stamp(before),
+                }
+                row = await self._add(session, head, _hub_row("audit_prune", details))
+                self._end(head, row, "succeeded", f"Removing {chained} records past retention.")
+            return cut
+
+        cut = await self._write(plan)
+        old = select(AuditRecord.id).where(prunable, or_(high.is_(None), high <= cut))
         total = 0
         while True:
             async with self._sessionmaker() as session:
@@ -529,6 +733,98 @@ class AuditLog:
             if len(ids) < batch:
                 return total
             await asyncio.sleep(0)  # let waiting writers in between batches
+
+    async def chain_status(self) -> ChainStatus:
+        """The last check, if it is newer than CHAIN_CACHE_SECONDS; a new one otherwise."""
+        cached = self._chain_cache
+        if cached and time.monotonic() - cached[0] < CHAIN_CACHE_SECONDS:
+            return cached[1]
+        return await self.check()
+
+    async def check(self) -> ChainStatus:
+        """Walk the whole chain: every event follows the one before it, every record still
+        matches its hashes, and the newest event is the head's. Reports the first break."""
+        breaks: list[tuple[int, datetime | None]] = []
+        async with self._sessionmaker() as session:
+            head = await session.get(ChainHead, 1)
+            checkpoints = {}
+            for text in await session.scalars(
+                select(AuditRecord.details).where(
+                    AuditRecord.action == "audit_prune", AuditRecord.hash.is_not(None)
+                )
+            ):
+                found = json.loads(text or "{}")
+                checkpoints[found.get("removed_through")] = found.get("last_hash")
+            r = AuditRecord
+            events = union_all(
+                select(r.seq.label("pos"), r.prev, r.hash, r.id, r.started_at).where(
+                    r.seq.is_not(None)
+                ),
+                select(r.end_seq, r.end_prev, r.end_hash, r.id, r.started_at).where(
+                    r.end_seq.is_not(None)
+                ),
+            ).order_by("pos")
+            last: tuple[int, str, int, datetime] | None = None
+            async for pos, prev, digest, record_id, started in await session.stream(events):
+                if last is None:
+                    expected = (pos, GENESIS if pos == 1 else checkpoints.get(pos - 1))
+                else:
+                    expected = (last[0] + 1, last[1])
+                if (pos, prev) != expected:
+                    breaks.append((record_id, started))
+                    break
+                last = (pos, digest, record_id, started)
+            else:
+                ends = (last[0], last[1]) if last else (0, GENESIS)
+                if head is not None and ends != (head.seq, head.hash):  # newest records removed
+                    breaks.append((last[2], last[3]) if last else (head.start_id or 0, None))
+            start_id = head.start_id if head else None
+            after = 0
+            while not breaks or after < breaks[0][0]:
+                rows = (
+                    await session.scalars(select(r).where(r.id > after).order_by(r.id).limit(1000))
+                ).all()
+                if not rows:
+                    break
+                bad = next((row for row in rows if not _matches(row, start_id)), None)
+                if bad is not None:
+                    breaks.append((bad.id, bad.started_at))
+                    break
+                after = rows[-1].id
+                session.expunge_all()  # keeps memory flat on a big log
+        first = min(breaks, key=lambda b: b[0], default=None)
+        status = ChainStatus(
+            intact=first is None,
+            broken_id=first[0] if first else None,
+            broken_at=_utc(first[1]) if first else None,
+            checked_at=_now(),
+        )
+        self._chain_cache = (time.monotonic(), status)
+        return status
+
+    async def export(self, start: datetime, end: datetime) -> AsyncIterator[dict[str, Any]]:
+        """Every record started in [start, end), oldest first, as `fields` gives it; read in
+        batches, each its own short read."""
+        after = 0
+        while True:
+            async with self._sessionmaker() as session:
+                rows = (
+                    await session.scalars(
+                        select(AuditRecord)
+                        .where(
+                            AuditRecord.id > after,
+                            AuditRecord.started_at >= start,
+                            AuditRecord.started_at < end,
+                        )
+                        .order_by(AuditRecord.id)
+                        .limit(500)
+                    )
+                ).all()
+            for row in rows:
+                yield fields(row)
+            if len(rows) < 500:
+                return
+            after = rows[-1].id
 
     async def clusters(self) -> Sequence[dict[str, str]]:
         """Every cluster any record names (removed ones too), by its newest recorded name."""
@@ -570,3 +866,39 @@ class AuditLog:
         answer = {"records": records, "bytes": int(length or 0)}
         self._size_cache = (time.monotonic(), answer)
         return answer
+
+
+def _hub_row(action: Action, details: dict | None) -> AuditRecord:
+    """A record OmniKrux writes about the audit trail itself."""
+    return AuditRecord(
+        finished_at=None,
+        app="hub",
+        actor=SYSTEM_ACTOR,
+        action=action,
+        cluster_id="",
+        cluster_name="",
+        provider="",
+        namespace=None,
+        kind="Audit trail",
+        name=None,
+        outcome=STARTED,
+        message=None,
+        opened_by=None,
+        diff=None,
+        details=json.dumps(details) if details is not None else None,
+    )
+
+
+def _matches(row: AuditRecord, start_id: int | None) -> bool:
+    """The record still says what its hashes cover; from the chain's start on, it has them."""
+    in_chain = start_id is not None and row.id >= start_id
+    values = fields(row)
+    if row.seq is None:
+        begun = not in_chain
+    else:
+        begun = begin_hash(values) == row.hash
+    if row.end_seq is None:
+        ended = row.outcome == STARTED or not in_chain
+    else:
+        ended = row.outcome != STARTED and end_hash(values) == row.end_hash
+    return begun and ended

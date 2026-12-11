@@ -76,8 +76,8 @@ class Settings(BaseSettings):
     cloud_endpoints: Annotated[str | None, NoDecode] = None
     cloud_discovery_seconds: int = 600
     # OMNIKRUX_AUDIT_KEEP_DAYS: finished audit records older than this many days are deleted
-    # once a day. 0: kept for ever.
-    audit_keep_days: int = Field(default=0, ge=0)
+    # once a day. 0: kept for ever. Set, it wins over the retention chosen in Settings.
+    audit_keep_days: int | None = Field(default=None, ge=0)
     # OMNIKRUX_ALERT_ENGINE: false turns off OmniKrux's own alert checks (rules that run in
     # Prometheus or Loki keep running there).
     alert_engine: bool = True
