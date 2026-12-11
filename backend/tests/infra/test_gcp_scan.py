@@ -98,6 +98,10 @@ async def test_every_project_is_read_typed_owned_and_kept_free_of_secrets(tmp_pa
         looks = {n["code"]: n for n in (await get(it, "overview"))["needs_look"]}
         assert looks["open_admin_ports"]["worst"] == "allow-ssh"
         assert {"public_buckets", "waste", "certs_expiring"} <= set(looks)
+        assert (
+            looks["public_buckets"]["count"] == 1
+            and looks["public_buckets"]["worst"] == "shop-assets"
+        )
 
         coverage = (await get(it, "coverage"))["accounts"][0]
         rows = {s["region"]: s for s in coverage["services"] if s["service"] == "cloud-asset"}

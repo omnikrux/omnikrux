@@ -13,7 +13,7 @@ from omnikrux.infra.code_edit import DROP, accepted, blocks, find, fmt_error, li
 from omnikrux.infra.environments import version_of
 from omnikrux.infra.models import Drift, Environment, Plan, Secret, SplitMember, SplitState
 from tests.infra.conftest import NOW
-from tests.infra.grade_estate import aws
+from tests.infra.grade_estate import GBUCKET, aws, gcp, oci
 
 AWS = {"id": "aws1", "provider": "aws", "name": "Acme", "scope": "111122223333"}
 MAIN = """# the shop's buckets
@@ -379,6 +379,102 @@ async def test_a_public_bucket_finding_is_fixed_by_a_plan_that_blocks_public_acc
     assert again.status_code == 409 and again.json()["detail"]["code"] == "no_code_fix"
     assert not [f for f in (await written.client.get("/api/infra/grade/findings")).json()["items"]
                 if f["fixable"]]  # fmt: skip
+
+
+NAMELESS = {"owner": "platform", "env": "dev"}  # no service tag: its Fix is tested too
+GOOGLE_BUCKET = 'resource "google_storage_bucket" "logs" {\n  name     = "shop-public"\n  location = "EU"\n  labels = {\n    owner = "ops"\n  }\n}\n'
+OCI_BUCKET = (
+    'resource "oci_objectstorage_bucket" "logs" {\n  name           = "shop-public"\n'
+    '  namespace      = "acme"\n  compartment_id = "ocid1.compartment.oc1..shop"\n'
+    '  access_type    = "ObjectRead"\n  freeform_tags  = { owner = "ops" }\n}\n'
+)
+
+
+@pytest.mark.parametrize("account, found, code, fixed", [
+    ({"id": "gcp1", "provider": "gcp", "name": "Shop", "scope": "p1"},
+     gcp("shop-public", GBUCKET, facts={"public": True}, tags=NAMELESS), GOOGLE_BUCKET,
+     ('public_access_prevention = "enforced"', 'labels = { owner = "ops" "service" = "shop" }',
+      "labels")),
+    ({"id": "oci1", "provider": "oci", "name": "Shop", "scope": "ocid1.tenancy.oc1..shop"},
+     oci("shop-public", "Bucket", facts={"public": True}, tags=NAMELESS), OCI_BUCKET,
+     ('access_type = "NoPublicAccess"', '"service" = "shop"', "freeform_tags")),
+])  # fmt: skip
+async def test_a_google_or_oci_bucket_is_fixed_edited_accepted_and_put_back(infra, monkeypatch, account, found,
+                                                                  code, fixed):  # fmt: skip
+    """The same Fix as AWS: in place, written into the bucket's block. The OCI plan runs here
+    because the environment has no OCI definitions; with them it stays not_yet until OCI plans
+    are wired."""
+    infra.hub.accounts = [account]
+    infra.readers[account["provider"]].resources = [found]
+    await infra.synced(account["id"])
+    runs = infra.app.state.runs
+
+    async def no_env(run, plan, environment, write=False):
+        pass
+
+    async def same(runs, files):
+        return dict(files)
+
+    monkeypatch.setattr(runs, "_run", lambda plan, environment: FakeRun(CHANGE))
+    monkeypatch.setattr(runs, "_env", no_env)
+    monkeypatch.setattr(code_edit, "formatted", same)
+    rid = rules.resource_id(account["id"], found.native_id)
+    async with infra.app.state.sessionmaker() as session:
+        session.add(Environment(id="env1", service="shop", name="dev", account_ids=[account["id"]],
+                                definitions=[], code={"main.tf": code}, created_at=NOW))  # fmt: skip
+        session.add(SplitState(id="st1", account_id=account["id"], name="shop dev", kind="service",
+                               service="shop", environment="dev", reasons=[],
+                               environment_id="env1", created_at=NOW))  # fmt: skip
+        session.add(SplitMember(resource_id=rid, account_id=account["id"], state_id="st1",
+                                type=found.type, why="tags", address=code.split('"')[1] + ".logs"))  # fmt: skip
+        await session.commit()
+    findings = {
+        f["rule"]: f for f in (await infra.client.get("/api/infra/grade/findings")).json()["items"]
+    }
+    assert findings["public-storage"]["fixable"]
+    answer = await infra.client.post(
+        f"/api/infra/grade/findings/{findings['public-storage']['id']}/fix"
+    )
+    assert answer.status_code == 201, answer.text
+    main = (await ended(infra, answer.json()["plan"]["id"]))["code"]["main.tf"]
+    assert fixed[0] in " ".join(main.split()), main
+    tagged = await infra.client.post(
+        f"/api/infra/grade/findings/{findings['no-service-tag']['id']}/fix"
+    )
+    assert tagged.status_code == 201, tagged.text
+    main = (await ended(infra, tagged.json()["plan"]["id"]))["code"]["main.tf"]
+    assert fixed[1] in " ".join(main.split()), main
+    for done in (answer.json()["plan"]["id"], tagged.json()["plan"]["id"]):
+        await infra.client.post(f"/api/infra/plans/{done}/cancel")
+
+    # L24 for these providers: a field edit is a plan, and Accept writes the live value
+    address, labels = code.split('"')[1] + ".logs", fixed[2]
+    url = f"/api/infra/environments/env1/resources/{quote(address)}"
+    got = (await infra.client.get(f"{url}/fields")).json()
+    fields = {f["name"]: f for f in got["fields"]}
+    assert fields["name"]["editable"] and fields[labels]["value"] == {"owner": "ops"}
+    edit = await infra.client.post(f"{url}/edit", json={"set": {labels: {"owner": "web"}},
+                                                        "version": got["version"]})  # fmt: skip
+    assert edit.status_code == 201, edit.text
+    main = (await ended(infra, edit.json()["id"]))["code"]["main.tf"]
+    assert '"owner" = "web"' in main, main
+    await infra.client.post(f"/api/infra/plans/{edit.json()['id']}/cancel")
+    async with infra.app.state.sessionmaker() as session:
+        (await session.get(Environment, "env1")).drift = {"status": "drifted",
+                                                          "checked_at": NOW.isoformat()}  # fmt: skip
+        session.add(Drift(id="d1", environment_id="env1", key="logs", resource_type=code.split('"')[1],
+                          provider=account["provider"], field=f"{labels}.owner", code="ops",
+                          cloud="sre", found_at=NOW, seen_at=NOW, outcome="pending"))  # fmt: skip
+        session.add(Drift(id="d2", environment_id="env1", key="logs", resource_type=code.split('"')[1],
+                          provider=account["provider"], field="name", code="shop-public",
+                          cloud="shop-old", found_at=NOW, seen_at=NOW, outcome="pending"))  # fmt: skip
+        await session.commit()
+    accepted = await infra.client.post("/api/infra/drift/decisions/d1", json={"choice": "accept"})
+    assert accepted.status_code == 200, accepted.text
+    async with infra.app.state.sessionmaker() as session:
+        assert '"owner" = "sre"' in (await session.get(Environment, "env1")).code["main.tf"]
+    back = await infra.client.post("/api/infra/drift/decisions/d2", json={"choice": "put_back"})
+    assert back.status_code == 200 and back.json()["plan"]["id"], back.text
 
 
 def code_edit_fixes() -> set[str]:

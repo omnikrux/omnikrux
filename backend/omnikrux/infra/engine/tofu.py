@@ -258,6 +258,19 @@ def backend(place: dict, s3_endpoint: str | None = None) -> str:
                 "skip_credentials_validation = true", "skip_requesting_account_id = true",
                 "skip_metadata_api_check = true", "skip_region_validation = true",
             ]  # fmt: skip
+    elif place["kind"] == "gcs":  # the token comes as GOOGLE_OAUTH_ACCESS_TOKEN, never written
+        lines = [f"bucket = {q(place['bucket'])}", f"prefix = {q(place['key'])}"]
+    elif place["kind"] == "oci":  # OpenTofu has no OCI backend: the S3-compatible endpoint
+        url = f"https://{place['namespace']}.compat.objectstorage.{place['region']}.oraclecloud.com"
+        # shortcut: no use_lockfile, OmniKrux's own runs are one at a time per environment
+        # (runs.claim); add it once OCI's S3 API is checked to honour conditional writes
+        lines = [
+            f"bucket = {q(place['bucket'])}", f"key = {q(place['key'])}",
+            f"region = {q(place['region'])}", f"endpoints = {{ s3 = {q(url)} }}",
+            "use_path_style = true", "skip_region_validation = true",
+            "skip_credentials_validation = true", "skip_requesting_account_id = true",
+            "skip_metadata_api_check = true", "skip_s3_checksum = true",
+        ]  # fmt: skip
     else:
         lines = [
             f"resource_group_name = {q(place['resource_group'])}",
@@ -265,7 +278,8 @@ def backend(place: dict, s3_endpoint: str | None = None) -> str:
             f"container_name = {q(place['container'])}", f"key = {q(place['key'])}",
         ]  # fmt: skip
     body = "".join(f"    {line}\n" for line in lines)
-    return f'terraform {{\n  backend "{place["kind"]}" {{\n{body}  }}\n}}\n'
+    kind = "s3" if place["kind"] == "oci" else place["kind"]
+    return f'terraform {{\n  backend "{kind}" {{\n{body}  }}\n}}\n'
 
 
 def encryption(passphrase: str, *, migrate: bool = False) -> str:

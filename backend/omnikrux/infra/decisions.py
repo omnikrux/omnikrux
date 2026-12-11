@@ -40,7 +40,7 @@ from omnikrux.infra.models import (
     Setting,
     utc,
 )
-from omnikrux.infra.providers.base import Unsupported
+from omnikrux.infra.providers.base import Unsupported, pick
 from omnikrux.infra.routes import Session, fail, iso, view
 
 # a field whose name holds one of these is about who can reach or read something: put it back
@@ -63,7 +63,7 @@ IN_CODE = ("OmniKrux can't write this value into the code field by field. Put it
 # Azure application ids of its portal and CLI, as an Activity Log event's claims name them
 AZURE_APPS = {"c44b4083-3bb0-49c1-b47d-974e53cbdf3c": "the Azure portal",
               "04b07795-8ddb-461a-bbee-02f9e1bf7b46": "the Azure CLI"}  # fmt: skip
-READ_ONLY = ("get", "list", "describe", "lookup", "head")
+READ_ONLY = ("get", "list", "describe", "lookup", "head", "aggregatedlist", "testiampermissions")
 
 router = APIRouter()
 
@@ -515,16 +515,24 @@ def read_only(event: dict) -> bool:
     raw = event.get("raw") or {}
     if raw.get("readOnly") in (True, "true"):
         return True
-    name = str(raw.get("eventName") or "").lower()
+    name = str(raw.get("eventName") or pick(raw, "data.eventName") or "").lower()
+    method = str(pick(raw, "protoPayload.methodName") or "").rsplit(".", 1)[-1].lower()  # GCP
     operation = str((raw.get("operationName") or {}).get("value") or "").lower()
-    return name.startswith(READ_ONLY) or operation.endswith("/read")
+    action = str(pick(raw, "data.request.action") or "").upper()  # OCI
+    return (name.startswith(READ_ONLY) or method.startswith(READ_ONLY)
+            or operation.endswith("/read") or action in ("GET", "HEAD"))  # fmt: skip
 
 
 def how_of(provider: str, raw: dict) -> str:
     if provider == "azure":
         return AZURE_APPS.get(str((raw.get("claims") or {}).get("appid") or "").lower(),
                               "an Azure API call")  # fmt: skip
-    agent = str(raw.get("userAgent") or "").lower()
+    if provider == "oci" and pick(raw, "data.identity.consoleSessionId"):
+        return "the OCI Console"
+    agent = str(raw.get("userAgent") or pick(raw, "protoPayload.requestMetadata.callerSuppliedUserAgent")
+                or pick(raw, "data.identity.userAgent") or "").lower()  # fmt: skip
+    if provider == "gcp" and "mozilla" in agent:
+        return "the Google Cloud console"
     # shortcut: `sessionCredentialFromConsole` is scrubbed from kept events (it says
     # "credential"), so the console is told by its user agents; keep the flag if they fall short
     if provider == "aws" and ("console.amazonaws.com" in agent or "signin.amazonaws.com" in agent):
@@ -535,6 +543,12 @@ def how_of(provider: str, raw: dict) -> str:
         return "the AWS CLI"
     if provider == "aws" and ("aws-sdk" in agent or "boto" in agent):
         return "an AWS SDK"
+    if provider == "gcp" and ("google-cloud-sdk" in agent or "gcloud" in agent):
+        return "the gcloud CLI"
+    if provider == "oci" and "oracle-pythoncli" in agent:
+        return "the OCI CLI"
+    if provider == "oci" and agent.startswith("oracle-"):
+        return "an OCI SDK"
     return "an API call"
 
 
