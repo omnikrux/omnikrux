@@ -381,6 +381,35 @@ async def test_a_prune_cut_short_never_reads_as_a_break(chain, monkeypatch):
     assert (await audit.check()).intact
 
 
+async def test_a_prune_run_again_after_losing_the_cut_event_stays_intact(chain, monkeypatch):
+    audit, _ = chain
+    monkeypatch.setattr(
+        "omnikrux.audit.store._now", lambda: datetime.now(UTC) - timedelta(days=200)
+    )
+    outer = await audit.begin_app(change("outer"))  # its end is the last old event
+    inner = await audit.begin_app(change("inner"))
+    await audit.finish(inner, "succeeded")
+    await audit.finish(outer, "succeeded")
+    monkeypatch.undo()
+    await write(audit, 1)
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    commit, commits = AsyncSession.commit, []
+
+    async def stop_after_outer(self):
+        commits.append(True)
+        if len(commits) > 3:  # chain start, checkpoint, then the outer record (lowest id)
+            raise RuntimeError("stopped")
+        await commit(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", stop_after_outer)
+    with pytest.raises(RuntimeError):
+        await audit.prune(datetime.now(UTC) - timedelta(days=90), batch=1)
+    monkeypatch.undo()
+    await audit.prune(datetime.now(UTC) - timedelta(days=90))
+    assert (await audit.check()).intact
+
+
 async def test_a_record_open_in_the_chain_cannot_be_finished_by_hand(chain):
     audit, engine = chain
     open_id = await audit.begin_app(change())

@@ -711,6 +711,8 @@ class AuditLog:
                             )
                         ).where(or_(AuditRecord.seq == cut, AuditRecord.end_seq == cut))
                     )
+            # No event at the cut: an earlier prune, cut short, already left its checkpoint.
+            if chained and last is not None:
                 details = {
                     "removed_through": cut,
                     "last_hash": last,
@@ -797,7 +799,7 @@ class AuditLog:
                     good = at
             start_id = head.start_id if head else None
             after = 0
-            while not breaks or after < breaks[0][0]:
+            while True:  # hash every row, so good_through never covers one left unread
                 rows = (
                     await session.scalars(select(r).where(r.id > after).order_by(r.id).limit(1000))
                 ).all()
