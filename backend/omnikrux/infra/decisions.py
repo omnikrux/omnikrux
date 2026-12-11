@@ -42,6 +42,7 @@ from omnikrux.infra.models import (
 )
 from omnikrux.infra.providers.base import Unsupported, pick
 from omnikrux.infra.routes import Session, fail, iso, view
+from omnikrux.security.identity import require
 
 # a field whose name holds one of these is about who can reach or read something: put it back
 SECURITY = ("public", "ingress", "egress", "cidr", "encrypt", "kms", "policy", "acl", "ssl", "tls",
@@ -313,6 +314,8 @@ async def get_source(decision_id: str, request: Request, session: Session) -> di
 @router.post("/drift/decisions/{decision_id}")
 async def decide(decision_id: str, body: Choice, request: Request, session: Session) -> dict:
     row, environment = await decision_or_404(session, decision_id)
+    if body.choice == "expect":  # the rule hides this change in every environment
+        require(request, "infra", "operator")
     if row.outcome != "pending" or not showing(environment):  # an apply since settled it
         raise fail(409, "decided", "This change was decided already. Reload to see what is left.")
     plan, rule, hidden = None, None, 0

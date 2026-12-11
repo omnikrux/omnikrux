@@ -29,6 +29,7 @@ from omnikrux.infra.routes import (
     view,
 )
 from omnikrux.infra.sync import failure
+from omnikrux.security.identity import identity_of, scopes
 
 READ_SECONDS = 30.0
 MAX_BLOCKS = 300
@@ -96,7 +97,9 @@ async def _kept(request: Request, session: AsyncSession, key: str | None, got: A
     if isinstance(got, Unsupported):
         return base | {"note": str(got)}
     if isinstance(got, Failed):
-        saved = await session.get(Read, key) if key else None
+        # a kept answer may have been built by someone who sees every environment
+        whole = scopes(identity_of(request), "infra").all
+        saved = await session.get(Read, key) if key and whole else None
         if saved is None:
             return base | {"error": got.error}
         return base | saved.body | {"fetched_at": iso(saved.fetched_at), "error": got.error}

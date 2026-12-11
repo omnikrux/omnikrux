@@ -90,6 +90,7 @@ function Card({ d, now, checkedAt, fromCloud, service, onDone }: { d: Decision; 
   const [ref, seen] = useSeen<HTMLLIElement>();
   const operator = useCan("infra", service === STATE_SERVICE ? "admin" : "operator", { environment: d.environment_id });
   const viewer = useCan("infra", "viewer");
+  const everywhere = useCan("infra", "operator");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const choose = (choice: Choice) => {
@@ -128,7 +129,7 @@ function Card({ d, now, checkedAt, fromCloud, service, onDone }: { d: Decision; 
         {operator && d.suggestion && (hot || canAccept) && <span className={shared.hint}>
           {d.missing ? "Suggested: Put it back, it is gone from the cloud" : hot ? "Suggested: Put it back, a security setting" : "Suggested: Accept into code, not a security setting"}
         </span>}
-        {operator && d.field && <button type="button" className={`${shared.btn} ${shared.btnGhost} ${shared.push}`} disabled={busy} onClick={() => choose("expect")}>Always expect this kind of change</button>}
+        {everywhere && d.field && <button type="button" className={`${shared.btn} ${shared.btnGhost} ${shared.push}`} disabled={busy} onClick={() => choose("expect")}>Always expect this kind of change</button>}
       </div>
       {error && <p className={`${shared.alert} ${styles.error}`} data-tone="bad" role="alert">{error}</p>}
     </li>

@@ -39,6 +39,7 @@ from omnikrux.infra.models import (
 from omnikrux.infra.routes import Session, fail, iso, read_detail, save_detail, view
 from omnikrux.infra.snapshots import KEPT, OPEN, ctx_for, removes_day, still_there
 from omnikrux.infra.sync import CODABLE
+from omnikrux.security.identity import identity_of, require, scopes
 
 KEY = r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
 TYPES = Literal[
@@ -697,6 +698,7 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
             select(Secret.id).where(Secret.environment_id == environment.id)
         ))  # fmt: skip
         users, answers = set(), []  # other environments' answers, and its own
+        seen = scopes(identity_of(request), "infra")
         for question, state in await session.execute(
             select(Question, SplitState)
             .join(SplitState, SplitState.id == Question.state_id)
@@ -710,7 +712,10 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
                 other = state.environment_id and await session.get(
                     Environment, state.environment_id
                 )
-                users.add(label(other) if other else state.name)
+                if not (seen.all or (other and seen.sees_environment(other.id))):
+                    users.add("another environment")
+                else:
+                    users.add(label(other) if other else state.name)
         if users:
             names = sorted(users)
             said = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
@@ -767,6 +772,15 @@ async def put_definitions(
         raise fail(409, "in_code", "This environment's code was written from the cloud, so it "
                    "has no definitions to change here.")  # fmt: skip
     definitions = [d.model_dump() for d in body.definitions]
+    if not scopes(identity_of(request), "infra", "operator").all:
+        # the id names a resource the caller may not hold: adopting is for the whole app
+        held = [*(environment.definitions or []), *(environment.applied or [])]
+        if (
+            {d.get("adopted_from") for d in definitions}
+            - {d.get("adopted_from") for d in held}
+            - {None}
+        ):
+            require(request, "infra", "operator")
     changed = definitions != environment.definitions
     environment.definitions = definitions
     code, problems = await draft_of(request, session, environment)

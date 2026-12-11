@@ -7,7 +7,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy import select, update
 
 from omnikrux.infra import debug, roles
-from omnikrux.infra.models import Environment, Resource
+from omnikrux.infra.models import Drift, Environment, Resource
 from omnikrux.infra.routes import router
 
 from .conftest import NOW, found, signed_in
@@ -121,3 +121,28 @@ async def test_no_grant_and_no_identity_are_refused(two):
     assert (await get(two, "/overview", ("member", None)))[0] == 403
     del two.client.headers["x-omnikrux-identity"]
     assert (await two.client.get("/api/infra/overview")).status_code == 401
+
+
+async def test_one_environments_operator_cannot_reach_into_another(two):
+    held = signed_in(("operator", "stage"))
+    async with two.app.state.sessionmaker() as session:
+        session.add(Drift(id="d1", environment_id="stage", key="web", provider="azure",
+                          field="tags", seen_at=NOW,
+                          outcome="pending", found_at=NOW,
+                          resource_type="azurerm_linux_virtual_machine"))  # fmt: skip
+        await session.commit()
+    expect = await two.client.post(
+        "/api/infra/drift/decisions/d1", headers=held, json={"choice": "expect"}
+    )
+    assert expect.status_code == 403, expect.text
+    draft = {
+        "key": "web",
+        "type": "vm",
+        "provider": "azure",
+        "account_id": "az1",
+        "adopted_from": "someone-elses",
+    }
+    saved = await two.client.put(
+        "/api/infra/environments/stage/definitions", headers=held, json={"definitions": [draft]}
+    )
+    assert saved.status_code == 403, saved.text
