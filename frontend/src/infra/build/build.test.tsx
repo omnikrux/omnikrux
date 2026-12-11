@@ -159,11 +159,11 @@ describe("editor", () => {
     expect(screen.getByRole("button", { name: "Put it back" })).toBeTruthy();
     expect(screen.queryByText(/later step/)).toBeNull();
   });
-  it("does not offer a plan for a new Oracle resource and says why", async () => {
+  it("offers a plan for a new Oracle resource", async () => {
     env = environment({ definitions: [{ ...def("orders-net", "network"), provider: "oci" }] });
     open("#/infra/build/e1");
-    expect(await screen.findByText(/cannot plan a new Oracle Cloud resource yet/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Review plan" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Review plan" })).toBeTruthy();
+    expect(screen.queryByText(/cannot plan a new Oracle Cloud resource/)).toBeNull();
   });
   it("never sends a failed older list over a newer one", async () => {
     let release!: () => void;

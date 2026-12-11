@@ -12,9 +12,10 @@ import zipfile
 import pytest
 
 from omnikrux.infra import places
-from omnikrux.infra.models import Environment
+from omnikrux.infra.models import Account, Environment
+from tests.infra.conftest import NOW
 from tests.infra.test_environments import TOFU, applied, ended
-from tests.infra.test_moto import aws, aws_app, fake_aws, moto_urls  # noqa: F401  (fixtures)
+from tests.infra.test_moto import KEYS, aws, aws_app, fake_aws, moto_urls  # noqa: F401  (fixtures)
 from tests.infra.test_places import actions, bare, git, settled
 
 pytestmark = [
@@ -155,3 +156,50 @@ async def test_a_push_waits_as_a_plan_and_the_state_moves_to_a_bucket_and_back(t
         plan = await plan_of(client, env_id)
         assert unchanged(plan)  # back inside, the same state
         await applied(client, plan)  # local state works again
+
+
+async def test_an_oracle_state_moves_through_the_s3_compatible_endpoint_and_back(
+    tmp_path, moto_urls
+):
+    """The Oracle bucket's S3-compatible endpoint is pointed at moto: the backend block, the
+    Customer Secret Key in the env and the removal of the old copy, with a real OpenTofu."""
+    moto_urls["oci_s3"] = moto_urls["aws_s3"]
+    async with aws_app(tmp_path, json.dumps(moto_urls)) as cloud:
+        client, state = cloud.client, cloud.app.state
+        state.runs.tofu = TOFU
+
+        async def session(_account_id):
+            return {"tenancy": "ocid1.tenancy.oc1..shop", "region": "eu-frankfurt-1",
+                    "fingerprint": "aa:bb", "token": "tok", "private_key": "pem"}  # fmt: skip
+
+        cloud.hub.session = session
+        cloud.hub.accounts = [{"id": "oci1", "provider": "oci", "name": "Shop",
+                               "scope": "ocid1.tenancy.oc1..shop", "has_state_key": True}]  # fmt: skip
+        cloud.hub.state_keys["oci1"] = KEYS
+        async with state.sessionmaker() as session_:
+            session_.add_all([
+                Account(id="oci1", provider="oci", name="Shop", regions=[]),
+                Environment(id="ora", service="shop", name="prod", account_ids=["oci1"],
+                            definitions=[], code={"main.tf": CODE % "hello"}, created_at=NOW),
+            ])  # fmt: skip
+            await session_.commit()
+        await applied(client, await plan_of(client, "ora"))
+
+        aws(cloud, "s3", "create_bucket", Bucket="states")
+        await moved(client, "ora", {"kind": "oci", "namespace": "axns", "bucket": "states",
+                                    "region": "eu-frankfurt-1"})  # fmt: skip
+        body = aws(cloud, "s3", "get_object", Bucket="states", Key="shop/prod.tfstate")["Body"]
+        raw = body.read()
+        assert b"hello" not in raw and "encrypted_data" in json.loads(raw)
+        assert unchanged(await plan_of(client, "ora"))  # the bucket holds the same state
+
+        await moved(client, "ora", {"kind": "omnikrux"})
+        for _ in range(100):  # the move says done once the state is back; the removal follows
+            if aws(cloud, "s3", "list_objects_v2", Bucket="states").get("KeyCount", 0) == 0:
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError("the old copy in the Oracle bucket was never removed")
+        async with state.sessionmaker() as session_:
+            environment = await session_.get(Environment, "ora")
+            assert environment.place is None and "hello" in held(state, environment)

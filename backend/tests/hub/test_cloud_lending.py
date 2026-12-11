@@ -43,6 +43,7 @@ def test_other_apps_never_get_cloud_credentials(hub, login, app):
         ("POST", f"/internal/cloud/accounts/{account.id}/credentials", None),
         ("POST", f"/internal/cloud/accounts/{account.id}/sign", {"method": "GET", "url": "x"}),
         ("POST", f"/internal/cloud/accounts/{account.id}/session", None),
+        ("POST", f"/internal/cloud/accounts/{account.id}/state-key", None),
     ):
         answer = hub.internal(method, path, app=app, json=body)
         assert answer.status_code == 403, path
@@ -54,7 +55,8 @@ def test_cloud_lists_logins_without_secrets_and_borrows(hub, login):
     listed = hub.internal("GET", "/internal/cloud/accounts", app="infra").json()
     (one,) = listed
     assert one.pop("added_at")
-    assert listed == [{"id": account.id, "provider": "aws", "name": "Test", "scope": account.scope}]
+    assert listed == [{"id": account.id, "provider": "aws", "name": "Test", "scope": account.scope,
+                       "has_state_key": False}]  # fmt: skip
     answer = hub.internal("POST", f"/internal/cloud/accounts/{account.id}/credentials", app="infra")
     assert answer.status_code == 200
     assert answer.json()["access_key_id"] == "AKIA"
@@ -107,4 +109,24 @@ def test_session_is_oracle_only_and_says_when_refused(hub, login):
     assert "session token" in answer.json()["detail"]["message"]
     assert lent == [oracle.id, refused.id]  # the AWS login never reached an adapter
     answer = hub.internal("POST", "/internal/cloud/accounts/nope/session", app="infra")
+    assert answer.json()["detail"]["code"] == "unknown_account"
+
+
+def test_state_key_is_oracle_only_and_lent_only_once_kept(hub, login):
+    account, _ = login
+    answer = hub.internal("POST", f"/internal/cloud/accounts/{account.id}/state-key", app="infra")
+    assert answer.status_code == 400 and answer.json()["detail"]["code"] == "not_oci"
+    store = hub.app.state.cloud.store
+    oracle = hub.run(store.create("oci", "cli", "ocid1.tenancy.oc1..k", "Oracle", "u", {}, None))
+    path = f"/internal/cloud/accounts/{oracle.id}/state-key"
+    answer = hub.internal("POST", path, app="infra")
+    assert answer.status_code == 409 and answer.json()["detail"]["code"] == "no_state_key"
+    key = {"access_key_id": "ck0123456789abcdef", "secret_access_key": "cs-secret"}
+    hub.run(store.set_state_key(oracle.id, key))
+    listed = hub.internal("GET", "/internal/cloud/accounts", app="infra")
+    assert "cs-secret" not in listed.text
+    assert [a["has_state_key"] for a in listed.json() if a["id"] == oracle.id] == [True]
+    assert hub.internal("POST", path, app="infra").json() == key
+    assert hub.internal("POST", path, app="kubernetes").status_code == 403
+    answer = hub.internal("POST", "/internal/cloud/accounts/nope/state-key", app="infra")
     assert answer.json()["detail"]["code"] == "unknown_account"

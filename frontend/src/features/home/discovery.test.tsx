@@ -17,7 +17,7 @@ const now = "2026-11-13T06:00:00Z";
 const old = "2026-11-13T04:00:00Z";
 const account: CloudAccount = {
   id: "subscription", name: "Azure engineering", provider: "azure", kube_provider: "aks", source: "entered",
-  scope: "example", principal: "principal", regions: ["westeurope"], profile: null, has_secret: true,
+  scope: "example", principal: "principal", regions: ["westeurope"], profile: null, has_secret: true, has_state_key: false,
   check: { state: "ok", checked_at: now, message: null, problems: [] },
   counts: { found: 0, added: 0, new: 0 },
 };

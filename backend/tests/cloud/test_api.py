@@ -750,3 +750,36 @@ async def test_replace_keys_checks_first_and_never_echoes(cloud_http, caplog):
     assert "cloud_account_keys" in {row["action"] for row in audit}
     assert all(new_secret not in str(row.values()) for row in audit)
     assert new_secret not in caplog.text and ACCOUNT_SECRET not in caplog.text
+
+
+async def test_oci_state_key_is_kept_never_shown_and_removable(cloud_http, caplog):
+    client, state, _fakes = cloud_http
+    caplog.set_level(logging.DEBUG)
+    store = state.cloud.store
+    oracle = await store.create("oci", "cli", "ocid1.tenancy.oc1..t", "Oracle", "u", {}, None)
+    aws = await store.create("aws", "cli", "123456789012", "AWS", "u", {}, None)
+    secret = "sentinel+State/Key=Secret0123456789"
+    body = {"access_key_id": "0123456789abcdef0123", "secret_key": secret}
+    url = f"/api/cloud/accounts/{oracle.id}/state-key"
+    assert (
+        await client.put(f"/api/cloud/accounts/{aws.id}/state-key", json=body)
+    ).status_code == 422
+    for bad in ({**body, "secret_key": "has a space in it ok"}, {**body, "access_key_id": "x"},
+                {**body, "secret_key": "Qz7sentinel"}):  # fmt: skip
+        answer = await client.put(url, json=bad)
+        assert answer.status_code == 422 and bad["secret_key"] not in answer.text
+    ok = await client.put(url, json=body)
+    assert ok.status_code == 200 and ok.json()["has_state_key"] is True and secret not in ok.text
+    listed = await client.get("/api/cloud/accounts")
+    assert secret not in listed.text and "0123456789abcdef0123" not in listed.text
+    assert [a["has_state_key"] for a in listed.json() if a["id"] == oracle.id] == [True]
+    assert await store.state_key(oracle.id) == {
+        "access_key_id": "0123456789abcdef0123", "secret_access_key": secret}  # fmt: skip
+    assert (await store.config(oracle.id)).secret is None  # the API key login is untouched
+    gone = await client.delete(url)
+    assert gone.status_code == 200 and gone.json()["has_state_key"] is False
+    assert await store.state_key(oracle.id) is None
+    audit = await _audit_rows(state)
+    assert [r["action"] for r in audit].count("cloud_account_keys") == 2
+    assert all(secret not in str(row.values()) for row in audit)
+    assert secret not in caplog.text

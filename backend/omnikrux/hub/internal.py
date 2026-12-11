@@ -120,6 +120,7 @@ async def cloud_accounts(request: Request) -> list[dict]:
             "name": a.name,
             "scope": a.scope,
             "added_at": a.created_at.isoformat(),
+            "has_state_key": a.has_state_key,
         }
         for a in await request.app.state.cloud.store.list()
     ]
@@ -193,6 +194,38 @@ async def cloud_session(account_id: str, request: Request) -> dict[str, Any]:
         return await request.app.state.cloud.adapters["oci"].session(account)
     except CloudError as exc:
         raise _cloud_refused(exc) from None
+
+
+@router.post("/cloud/accounts/{account_id}/state-key")
+async def cloud_state_key(account_id: str, request: Request) -> dict[str, Any]:
+    """An Oracle login's Customer Secret Key, for one Cloud run whose state is in an Oracle
+    bucket (OpenTofu reaches it through the S3-compatible endpoint). Never logged."""
+    _cloud_app(request)
+    try:
+        account = await request.app.state.cloud.store.get(account_id)
+    except KeyError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "unknown_account", "message": "This cloud login was removed."},
+        ) from None
+    if account.provider != "oci":
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "not_oci", "message": "Only Oracle Cloud logins have this key."},
+        )
+    try:
+        key = await request.app.state.cloud.store.state_key(account_id)
+    except KeyError:
+        key = None  # removed meanwhile: the run fails the same way
+    if key is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "no_state_key",
+                "message": "This Oracle login has no Customer Secret Key.",
+            },
+        )
+    return key
 
 
 def _unavailable(message: str, cloud: bool) -> HTTPException:

@@ -30,6 +30,7 @@ class FakeHub:
     audit_down: bool = False
     notices: list[dict] = field(default_factory=list)  # bell notices sent
     session: Callable[[str], Awaitable[dict]] | None = None  # what /session answers (OCI runs)
+    state_keys: dict[str, dict] = field(default_factory=dict)  # what /state-key lends (OCI state)
 
     def app(self) -> FastAPI:
         api, hub = FastAPI(), self
@@ -57,6 +58,14 @@ class FakeHub:
             except CloudError as exc:  # as the hub answers it
                 detail = {"code": "cloud_login", "message": exc.message, "status": exc.status}
                 raise HTTPException(409, detail) from None
+
+        @api.post("/internal/cloud/accounts/{account_id}/state-key")
+        async def state_key(account_id: str) -> dict:
+            if account_id not in hub.state_keys:
+                detail = {"code": "no_state_key", "message": "No Customer Secret Key."}
+                raise HTTPException(409, detail)
+            hub.lent.append(account_id)
+            return hub.state_keys[account_id]
 
         @api.post("/internal/cloud/accounts/{account_id}/credentials")
         async def credentials(account_id: str) -> dict:

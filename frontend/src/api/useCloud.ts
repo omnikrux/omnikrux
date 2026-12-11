@@ -52,6 +52,13 @@ export async function replaceKeys(client: QueryClient, id: string, body: Account
   return account;
 }
 
+/** An Oracle account's Customer Secret Key, for OpenTofu state in an Oracle bucket; null removes it. */
+export async function setStateKey(client: QueryClient, id: string, key: { access_key_id: string; secret_key: string } | null): Promise<void> {
+  const path = `/api/cloud/accounts/${encodeURIComponent(id)}/state-key`;
+  await (key ? putJson<CloudAccount>(path, key) : deleteEmpty(path));
+  invalidateCloud(client);
+}
+
 export async function removeAccount(client: QueryClient, id: string): Promise<void> {
   await deleteEmpty(`/api/cloud/accounts/${encodeURIComponent(id)}`);
   await client.cancelQueries({ queryKey: ACCOUNTS_QUERY_KEY });

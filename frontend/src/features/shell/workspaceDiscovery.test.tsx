@@ -43,7 +43,7 @@ const kinds = {
 const checkedAt = "2026-11-12T08:00:00Z";
 const account = {
   id: "account-1", provider: "aws", kube_provider: "eks", name: "Example account", source: "entered",
-  scope: "123456789012", principal: "test principal", regions: ["eu-west-1"], profile: null, has_secret: true,
+  scope: "123456789012", principal: "test principal", regions: ["eu-west-1"], profile: null, has_secret: true, has_state_key: false,
   check: { state: "ok", checked_at: checkedAt, message: null, problems: [] },
   counts: { found: 1, added: 0, new: 1 },
 };

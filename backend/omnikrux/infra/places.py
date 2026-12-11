@@ -4,6 +4,7 @@ inside OmniKrux or in a bucket, encrypted. Nothing is ever applied on its own.""
 
 import asyncio
 import base64
+import dataclasses
 import hashlib
 import hmac
 import importlib
@@ -30,10 +31,10 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra import history, rules
 from omnikrux.infra.codegen.base import slug
 from omnikrux.infra.codify import leaked
-from omnikrux.infra.engine.creds import cloud_env, same_cloud
+from omnikrux.infra.engine.creds import NO_STATE_KEY, cloud_env, oci_state_env, same_cloud
 from omnikrux.infra.engine.git import GitFailed, git, git_env
 from omnikrux.infra.engine.runs import Busy, accounts_of
-from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend
+from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend, compat_url
 from omnikrux.infra.environments import (
     RUN_GOING,
     begin,
@@ -709,7 +710,8 @@ async def _read(state, environment, accounts, place: dict, key: str, *, push: by
     """The state a bucket holds (after pushing `push` into it, when given)."""
     runs = state.runs
     with Run(tofu=runs.tofu, cache=runs.cache, files={}) as run:
-        run.env |= await cloud_env(state.hub_cloud, await runs.writers(accounts), run.folder)
+        logins = await runs.writers(accounts)
+        run.env |= await cloud_env(state.hub_cloud, logins, run.folder, place)
         if "aws" in accounts.values():
             from omnikrux.infra.codegen import aws
 
@@ -751,6 +753,8 @@ async def plan_move(environment_id: str, body: PlaceIn, request: Request, sessio
     for place in filter(None, (target, environment.place)):
         if PROVIDER_OF[place["kind"]] not in accounts.values():
             raise fail(422, "wrong_provider", "Keep the state in a bucket of the cloud it describes.")  # fmt: skip
+    if target and target["kind"] == "oci":
+        await _state_key_kept(state, accounts)
     checks = [{"name": "no_run", "ok": environment.id not in state.runs.busy,
                "message": "No change is running." if environment.id not in state.runs.busy
                else RUN_GOING}]  # fmt: skip
@@ -764,6 +768,23 @@ async def plan_move(environment_id: str, body: PlaceIn, request: Request, sessio
     session.add(move)
     await session.commit()
     return move_out(move)
+
+
+async def _state_key_kept(state, accounts: dict[str, str]) -> None:
+    """A state chosen for an Oracle bucket needs a Customer Secret Key on each Oracle login that
+    reads (plans) or writes (applies) it, so nobody gets a move or plan that can only fail."""
+    oci = {a: p for a, p in accounts.items() if p == "oci"}
+    logins = set(oci)
+    try:
+        logins |= set(await state.runs.writers(oci))
+    except TofuFailed:
+        pass  # the checks say why the write login can't be used
+    try:
+        listed = {a["id"]: a for a in await state.hub_cloud.accounts(fresh=True)}
+    except CloudError as exc:
+        raise fail(503, "hub_unavailable", exc.message) from None
+    if not all(listed.get(login, {}).get("has_state_key") for login in logins):
+        raise fail(422, "no_state_key", NO_STATE_KEY)
 
 
 async def _check(state, name, environment, accounts, place, *, empty=False) -> dict:
@@ -929,18 +950,23 @@ async def _moved(state, session, move, started, outcome: str, said: str | None) 
 
 async def _remove_old(state, accounts: dict[str, str], place: dict) -> None:
     provider = PROVIDER_OF[place["kind"]]
-    if provider == "oci":
-        # shortcut: removing needs a signed OCI call with the API key the hub keeps, so the move
-        # says the old copy is left; remove it here once the hub lends OCI calls (L30)
-        raise CloudError("OCI removal is not wired yet.")
     account_id = next(a for a, p in accounts.items() if p == provider)
-    login = next(iter(await state.runs.writers({account_id: provider})))
-    lent = await state.hub_cloud.creds(login)
-    if provider == "aws":
-        keys = AwsKeys(lent["access_key_id"], lent["secret_access_key"], lent.get("session_token"))
+    logins = await state.runs.writers({account_id: provider})
+    if provider == "oci":  # the S3-compatible endpoint, with the run's Customer Secret Key
+        key = await oci_state_env(state.hub_cloud, logins)
+        keys = AwsKeys(key["AWS_ACCESS_KEY_ID"], key["AWS_SECRET_ACCESS_KEY"], None)
+        endpoints = dataclasses.replace(state.endpoints, aws_s3=compat_url(state.endpoints, place))
+    else:
+        lent = await state.hub_cloud.creds(next(iter(logins)))
+        if provider == "aws":
+            keys = AwsKeys(
+                lent["access_key_id"], lent["secret_access_key"], lent.get("session_token")
+            )
+            endpoints = state.endpoints
+    if provider in ("aws", "oci"):
         await asyncio.to_thread(
             state.aws_call, "s3", "delete_object", "remove the old state copy", place["region"],
-            state.endpoints, keys, Bucket=place["bucket"], Key=place["key"],
+            endpoints, keys, Bucket=place["bucket"], Key=place["key"],
         )  # fmt: skip
         return
     if provider == "gcp":  # the gcs backend keeps the state at <prefix>/default.tfstate

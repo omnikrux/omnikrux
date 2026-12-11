@@ -44,6 +44,7 @@ class CloudAccount:
     principal: str
     settings: dict
     has_secret: bool
+    has_state_key: bool
     checked_at: datetime | None
     check_ok: bool | None
     check_message: str | None
@@ -87,6 +88,7 @@ def _account(row: CloudAccountRecord) -> CloudAccount:
         principal=row.principal,
         settings=json.loads(row.settings),
         has_secret=row.secret_encrypted is not None,
+        has_state_key=row.state_key_encrypted is not None,
         created_at=row.created_at.replace(tzinfo=UTC),
         checked_at=row.checked_at.replace(tzinfo=UTC) if row.checked_at is not None else None,
         check_ok=row.check_ok,
@@ -226,6 +228,20 @@ class CloudAccountStore:
             if principal is not None:
                 row.principal = principal
             return _account(row)
+
+    async def set_state_key(self, id: str, key: dict | None) -> CloudAccount:
+        """Keep (or with None, forget) an OCI login's Customer Secret Key."""
+        async with self._sessionmaker.begin() as session:
+            row = await self._row(session, id)
+            row.state_key_encrypted = (
+                self._box.encrypt(json.dumps(key).encode()) if key is not None else None
+            )
+            return _account(row)
+
+    async def state_key(self, id: str) -> dict | None:
+        async with self._sessionmaker() as session:
+            stored = (await self._row(session, id)).state_key_encrypted
+            return json.loads(self._box.decrypt(stored)) if stored is not None else None
 
     async def delete(self, id: str) -> list[str]:
         async with self._sessionmaker.begin() as session:
