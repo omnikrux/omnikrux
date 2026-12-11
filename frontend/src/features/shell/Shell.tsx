@@ -81,6 +81,7 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 // The bell loads after the first paint, so the startup bundle does not carry it.
 /** Apps that draw their own islands on the floor. The shell gives every other app one island (X14: Settings, Email and Calendar join in steps 2 to 4). */
 const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra"]);
+const AccountMenu = lazy(() => import("../chrome/AccountMenu").then(m => ({ default: m.AccountMenu })));
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
 const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: m.AuditView })));
 const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ default: m.SettingsView })));
@@ -336,7 +337,7 @@ export function Shell() {
         <Rail app={current} apps={hubApps} onSelect={switchApp} />
         <div className={s.content}>
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
-            nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
+            nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
             onAppSettings={kube || monitoring || email || calendar ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
             onPalette={email || calendar || infra ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar || infra) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && !infra && { hint: "clusters, kinds, pods…" })} />

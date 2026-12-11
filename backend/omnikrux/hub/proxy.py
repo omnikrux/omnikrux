@@ -1,7 +1,8 @@
 """The hub forwards each app's paths to the app, streaming both ways (HTTP and WebSocket).
 
-The hub's own checks (trusted host, same-origin writes) run before anything is forwarded; the
-app gets the browser's Host and Origin, so its own same-origin checks still hold."""
+The hub's own checks (trusted host, sign-in, same-origin writes) run before anything is forwarded;
+the app gets the browser's Host and Origin, so its own same-origin checks still hold, and the
+caller the hub signed in (`security.identity`), never the browser's cookie or token."""
 
 import asyncio
 import logging
@@ -19,6 +20,8 @@ from yarl import URL
 from omnikrux.hub import KNOWN_APPS
 from omnikrux.hub.apps import AppDirectory, RegisteredApp
 from omnikrux.joinkey import HEADER
+from omnikrux.security.identity import HEADER as IDENTITY_HEADER
+from omnikrux.security.identity import identity_of
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +44,10 @@ WS_OWN = {
     "sec-websocket-extensions",
     "sec-websocket-protocol",
 }
+# What the browser sends that is the hub's alone: its credentials and any identity it made up.
+BROWSER_ONLY = {IDENTITY_HEADER, "authorization", "cookie"}
 CONNECT_SECONDS = 5
+REVOKED = 4401  # a stream closed because its session ended or its grants changed
 
 router = APIRouter(include_in_schema=False)
 
@@ -89,13 +95,20 @@ def _url(app: RegisteredApp, scope: dict) -> URL:
     return URL(target, encoded=True)
 
 
-def _forward_headers(raw: list[tuple[bytes, bytes]], key: str, *, skip: set[str]) -> list:
+def _forward_headers(
+    conn: Request | WebSocket, app: RegisteredApp, key: str, *, skip: set[str]
+) -> list:
+    identity = identity_of(conn)
+    if identity is not None and identity.kind == "token":
+        skip = skip | {"origin"}  # a script's call: the apps' same-origin checks are for browsers
     headers = [
         (name.decode("latin-1"), value.decode("latin-1"))
-        for name, value in raw
-        if name.decode("latin-1").lower() not in skip
+        for name, value in conn.scope["headers"]
+        if name.decode("latin-1").lower() not in skip | BROWSER_ONLY
     ]
     headers.append((HEADER, key))
+    if identity is not None:
+        headers.append((IDENTITY_HEADER, identity.for_app(app.id).encode()))
     return headers
 
 
@@ -115,9 +128,7 @@ async def forward(request: Request) -> Response:
     if entry and request.method == "GET" and "text/html" in request.headers.get("accept", ""):
         return RedirectResponse(f"/#/{entry[1]}")  # a browser address, not an API call: the shell
     app = _target(directory, request.url.path)
-    headers = _forward_headers(
-        request.scope["headers"], directory.join_key(app.id), skip=HOP_BY_HOP
-    )
+    headers = _forward_headers(request, app, directory.join_key(app.id), skip=HOP_BY_HOP)
     has_body = "content-length" in request.headers or "transfer-encoding" in request.headers
     session: aiohttp.ClientSession = request.app.state.proxy_http
     hung_up = False
@@ -147,13 +158,19 @@ async def forward(request: Request) -> Response:
         log.warning("%s didn't take %s (%s)", app.title, request.url.path, type(exc).__name__)
         raise not_responding(app.title) from None
 
+    streams = request.app.state.streams
+
     async def body():
+        # Closing the answer ends the stream when the caller's session or grants change.
+        stream = streams.add(identity_of(request), app.id, upstream.close)
         try:
             async for chunk in upstream.content.iter_any():
                 yield chunk
         except aiohttp.ClientError as exc:  # the app went away mid-answer: end the stream
-            log.warning("%s stopped answering %s (%s)", app.title, request.url.path, exc)
+            if stream is None or stream in streams.open:
+                log.warning("%s stopped answering %s (%s)", app.title, request.url.path, exc)
         finally:
+            streams.remove(stream)
             upstream.release()  # a browser that left mid-answer must not hold the connection
 
     response = StreamingResponse(
@@ -176,11 +193,7 @@ async def forward_socket(websocket: WebSocket) -> None:
     except HTTPException:
         await websocket.close(code=1008)  # before accepting: the browser sees a refusal (403)
         return
-    headers = _forward_headers(
-        websocket.scope["headers"],
-        directory.join_key(app.id),
-        skip=HOP_BY_HOP | WS_OWN,
-    )
+    headers = _forward_headers(websocket, app, directory.join_key(app.id), skip=HOP_BY_HOP | WS_OWN)
     session: aiohttp.ClientSession = websocket.app.state.proxy_http
     try:
         upstream = await session.ws_connect(
@@ -198,14 +211,20 @@ async def forward_socket(websocket: WebSocket) -> None:
         log.warning("%s didn't take %s (%s)", app.title, websocket.url.path, type(exc).__name__)
         await websocket.close(code=1008)
         return
+    streams = websocket.app.state.streams
+    revoked = asyncio.Event()
+    stream = streams.add(identity_of(websocket), app.id, revoked.set)
     try:
         await websocket.accept(subprotocol=upstream.protocol)
-        await _pump(websocket, upstream)
+        await _pump(websocket, upstream, revoked)
     finally:
+        streams.remove(stream)
         await upstream.close()
 
 
-async def _pump(websocket: WebSocket, upstream: aiohttp.ClientWebSocketResponse) -> None:
+async def _pump(
+    websocket: WebSocket, upstream: aiohttp.ClientWebSocketResponse, revoked: asyncio.Event
+) -> None:
     async def from_browser() -> None:
         try:
             while True:
@@ -236,7 +255,16 @@ async def _pump(websocket: WebSocket, upstream: aiohttp.ClientWebSocketResponse)
                     await websocket.close(code=code, reason=reason or None)
                 return
 
-    tasks = [asyncio.create_task(from_browser()), asyncio.create_task(from_app())]
+    async def until_revoked() -> None:
+        await revoked.wait()
+        with suppress(Exception):
+            await websocket.close(code=REVOKED, reason="Signed out or access changed")
+
+    tasks = [
+        asyncio.create_task(from_browser()),
+        asyncio.create_task(from_app()),
+        asyncio.create_task(until_revoked()),
+    ]
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:

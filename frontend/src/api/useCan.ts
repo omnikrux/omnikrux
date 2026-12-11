@@ -1,0 +1,19 @@
+import { useMe, type Grant, type Role, type Scope } from "./session";
+
+const COVERS: Record<Role, Role[]> = {
+  admin: ["admin", "operator", "viewer", "auditor", "member"],
+  operator: ["operator", "viewer"],
+  auditor: ["auditor", "viewer"],
+  viewer: ["viewer"],
+  member: ["member"],
+};
+
+/** Mirrors the backend: a grant covers a question when each scope field it sets equals the asked one. */
+export function canDo(grants: Grant[], app: string, role: Role, scope: Scope = {}): boolean {
+  return grants.some((g) => g.app === app && COVERS[g.role].includes(role) &&
+    (["cluster", "namespace", "environment"] as const).every((k) => g.scope?.[k] == null || g.scope[k] === scope[k]));
+}
+
+export function useCan(app: string, role: Role, scope?: Scope): boolean {
+  return canDo(useMe().data?.grants ?? [], app, role, scope);
+}

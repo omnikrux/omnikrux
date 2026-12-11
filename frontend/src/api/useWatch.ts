@@ -4,7 +4,7 @@ import { clusterLifecycle } from "./clusterLifecycle";
 import { applyMessages, emptyWatchState, resetForReconnect, type WatchState } from "./watchState";
 import type { WatchMessage } from "./types";
 import { removeWatchedCluster } from "./useClusters";
-import { canRetryAfterClose, wsUrl } from "./ws";
+import { canRetryAfterClose, SESSION_CLOSED, wsUrl } from "./ws";
 
 const DELAYS_MS = [1000, 2000, 5000, 10000];
 /** Without requestAnimationFrame, batch over roughly one frame. */
@@ -158,6 +158,7 @@ function startWatch(kind: string, client: QueryClient | undefined): SharedWatch 
       if (disposed || socket !== ws) return;
       socket = null;
       const next = applyMessages(watch.state, takeQueue());
+      if ([4401, 4403, 4503].includes(ev.code)) window.dispatchEvent(new Event(SESSION_CLOSED));
       if (ev.code === 4404 || !canRetryAfterClose(ev.code)) {
         publish(next);
         return;

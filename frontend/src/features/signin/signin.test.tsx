@@ -1,0 +1,123 @@
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Gate } from "../../App";
+import { SESSION_CLOSED } from "../../api/ws";
+import { ME_KEY, type Grant, type Me } from "../../api/session";
+import { installSessionWatch } from "../../api/sessionWatch";
+import { canDo } from "../../api/useCan";
+
+vi.mock("../shell/Shell", () => ({ Shell: () => <div>the shell</div> }));
+
+const sso = { configured: true, provider: "entra", label: "Microsoft Entra ID" };
+const user = { id: "u1", kind: "user" as const, name: "Tomas", email: "tomas@example.test", method: "sso" as const, actor: "tomas" };
+const me = (o: Partial<Me>): Me => ({ setup: "done", user, grants: [{ role: "admin", app: "omnikrux", scope: null }], sso, ...o });
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+function mount(m: Me | "down", extra: (url: string, init?: RequestInit) => Response | undefined = () => undefined) {
+  const f = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/hub/me") return m === "down" ? Promise.reject(new TypeError("x")) : json(200, m);
+    return extra(url, init) ?? json(500, {});
+  });
+  vi.stubGlobal("fetch", f);
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><Gate /></QueryClientProvider>);
+  return { f, client };
+}
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.location.hash = ""; });
+
+describe("canDo", () => {
+  const g = (role: Grant["role"], scope: Grant["scope"] = null, app = "kubernetes"): Grant => ({ role, app, scope });
+  it("role satisfaction", () => {
+    expect(canDo([g("admin")], "kubernetes", "member")).toBe(true);
+    expect(canDo([g("operator")], "kubernetes", "viewer")).toBe(true);
+    expect(canDo([g("viewer")], "kubernetes", "operator")).toBe(false);
+    expect(canDo([g("auditor")], "kubernetes", "viewer")).toBe(true);
+    expect(canDo([g("auditor")], "kubernetes", "operator")).toBe(false);
+    expect(canDo([g("member")], "kubernetes", "viewer")).toBe(false);
+    expect(canDo([g("admin")], "monitoring", "viewer")).toBe(false);
+  });
+  it("scope", () => {
+    const ns = [g("operator", { cluster: "a", namespace: "x" })];
+    expect(canDo(ns, "kubernetes", "operator")).toBe(false);
+    expect(canDo(ns, "kubernetes", "operator", { cluster: "a", namespace: "x" })).toBe(true);
+    expect(canDo(ns, "kubernetes", "operator", { cluster: "a", namespace: "y" })).toBe(false);
+    expect(canDo([g("viewer", { cluster: "a" })], "kubernetes", "viewer", { cluster: "a", namespace: "y" })).toBe(true);
+    expect(canDo([g("viewer", { environment: "prod" })], "kubernetes", "viewer", { environment: "dev" })).toBe(false);
+  });
+});
+
+describe("gate", () => {
+  it("shows the app when signed in with grants", async () => { mount(me({})); expect(await screen.findByText("the shell")).toBeTruthy(); });
+  it("shows the app when the hub cannot be reached", async () => { mount("down"); expect(await screen.findByText("the shell")).toBeTruthy(); });
+  it("shows no access with who you are", async () => {
+    mount(me({ grants: [] }));
+    expect(await screen.findByText(/signed in as tomas@example.test/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+  });
+  it("shows sign in with the SSO button going to the provider", async () => {
+    window.location.hash = "#/pods";
+    mount(me({ user: null, grants: [] }));
+    await screen.findByRole("button", { name: "Sign in with Microsoft Entra ID" });
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, hash: "#/pods", assign });
+    await userEvent.click(screen.getByRole("button", { name: /Sign in with/ }));
+    expect(assign).toHaveBeenCalledWith("/api/hub/signin/sso?next=%23%2Fpods");
+  });
+  it("says so when SSO is not configured", async () => {
+    mount(me({ user: null, grants: [], sso: { configured: false, provider: null, label: null } }));
+    expect(await screen.findByText(/Single sign-on is not set up/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Sign in with/ })).toBeNull();
+  });
+  it("shows the provider error from the address and cleans it", async () => {
+    window.location.hash = "#/signin?error=Your%20account%20is%20disabled";
+    mount(me({ user: null, grants: [] }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Your account is disabled");
+    expect(window.location.hash).toBe("#/signin");
+  });
+  it("break-glass posts and shows the server message", async () => {
+    window.location.hash = "#/signin/break-glass";
+    const { f } = mount(me({ user: null, grants: [] }), (url) => url === "/api/hub/signin/break-glass" ? json(401, { detail: { code: "bad_sign_in", message: "Those details did not match." } }) : undefined);
+    await userEvent.type(await screen.findByLabelText("Username"), "bg");
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
+    await userEvent.type(screen.getByLabelText("6-digit code"), "123456");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Those details did not match.");
+    const call = f.mock.calls.find(([u]) => u === "/api/hub/signin/break-glass")!;
+    expect(JSON.parse(String(call[1]?.body))).toEqual({ username: "bg", password: "pw", code: "123456" });
+  });
+  it("setup checks the code, then creates the account", async () => {
+    const { f } = mount(me({ setup: "needed", user: null, grants: [] }), (url) =>
+      url === "/api/hub/setup/check" ? json(200, { totp_key: "ABCDEFGHIJKLMNOP", otpauth: "otpauth://totp/x" })
+      : url === "/api/hub/setup" ? json(422, { detail: { code: "weak_password", message: "Use a longer password." } }) : undefined);
+    await userEvent.type(await screen.findByLabelText("Setup code"), "AAAA-BBBB-CCCC");
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("ABCD EFGH IJKL MNOP")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "QR code for the authenticator app" }).querySelector("svg")).toBeTruthy();
+    await userEvent.type(screen.getByLabelText("Username"), "bg");
+    await userEvent.type(screen.getByLabelText("Password"), "short-but-long-enough");
+    await userEvent.type(screen.getByLabelText(/6-digit code/), "123456");
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Use a longer password.");
+    const call = f.mock.calls.find(([u]) => u === "/api/hub/setup")!;
+    expect(JSON.parse(String(call[1]?.body))).toMatchObject({ code: "AAAA-BBBB-CCCC", username: "bg", totp_key: "ABCDEFGHIJKLMNOP", totp_code: "123456" });
+  });
+});
+
+describe("session watch", () => {
+  it("asks for me again on a signed_out answer and still returns the response", async () => {
+    const orig = window.fetch;
+    const base = vi.fn(async () => json(401, { detail: { code: "signed_out", message: "Sign in." } }));
+    window.fetch = base as unknown as typeof fetch;
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    installSessionWatch(client);
+    const res = await fetch("/api/clusters");
+    expect(res.status).toBe(401);
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ME_KEY }));
+    window.dispatchEvent(new Event(SESSION_CLOSED));
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+    window.fetch = orig;
+  });
+});

@@ -105,6 +105,15 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["audit_export", "Exported the audit log"],
   ["audit_keep_change", "Changed how long the audit log keeps records"],
   ["audit_prune", "Deleted old audit records"],
+  ["sign_in", "Signed in"],
+  ["setup_claim", "Set up OmniKrux"],
+  ["break_glass_reset", "Reset the break-glass account"],
+  ["grant_add", "Granted a role"],
+  ["grant_remove", "Removed a role"],
+  ["token_create", "Made a service token"],
+  ["token_revoke", "Revoked a service token"],
+  ["sso_change", "Changed single sign-on"],
+  ["session_settings_change", "Changed session timeouts"],
   ["infra_environment_add", "Added a cloud environment"],
   ["infra_environment_change", "Changed a cloud environment"],
   ["infra_environment_remove", "Removed a cloud environment"],
@@ -137,7 +146,7 @@ const BY_ACTION = new Map(ACTION_LABELS);
 /** The Action filter's groups: each runs from its first action to the next group's, in the order above. */
 const GROUP_STARTS: Record<string, string> = {
   scale: "Kubernetes", cloud_account_add: "Cloud accounts", source_add: "Monitoring", mail_send: "Email",
-  calendar_event_add: "Calendar", account_connect: "Console", infra_environment_add: "Cloud",
+  calendar_event_add: "Calendar", account_connect: "Console", sign_in: "Sign-in", infra_environment_add: "Cloud",
 };
 export const ACTION_GROUPS = ACTION_LABELS.reduce<{ label: string; actions: (typeof ACTION_LABELS)[number][] }[]>((groups, entry) => {
   if (Object.hasOwn(GROUP_STARTS, entry[0])) groups.push({ label: GROUP_STARTS[entry[0]], actions: [] });

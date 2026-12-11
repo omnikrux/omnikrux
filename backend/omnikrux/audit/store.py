@@ -30,6 +30,7 @@ from starlette.requests import HTTPConnection
 
 from omnikrux.audit.models import AuditRecord, ChainHead
 from omnikrux.clusters.registry import ClusterInfo
+from omnikrux.security.identity import SCOPE_KEY
 
 log = logging.getLogger(__name__)
 
@@ -165,6 +166,15 @@ Action = Literal[
     "audit_prune",
     "audit_export",
     "audit_keep_change",
+    "sign_in",
+    "setup_claim",
+    "break_glass_reset",
+    "grant_add",
+    "grant_remove",
+    "token_create",
+    "token_revoke",
+    "sso_change",
+    "session_settings_change",
 ]
 App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "hub"]
 ANY_APP = "*"
@@ -213,8 +223,11 @@ HOW_TO_CHECK = (
 
 
 def actor_of(conn: HTTPConnection) -> str:
-    """Who is acting: always the single local user until logins arrive (Plan 5)."""
-    return LOCAL_ACTOR
+    """Who is acting: the signed-in caller the hub vouched for (`security.identity`), else the
+    single local user (the all-in-one process, internal calls)."""
+    # Test doubles of a socket carry no ASGI scope; they act as the local user.
+    identity = getattr(conn, "scope", {}).get(SCOPE_KEY)
+    return identity.actor if identity is not None else LOCAL_ACTOR
 
 
 @dataclass

@@ -31,6 +31,15 @@ def is_cross_origin(conn: HTTPConnection) -> bool:
     return not host or urlsplit(origin).netloc.lower() != host
 
 
+def bearer_of(scope: Scope) -> str | None:
+    """A service token in Authorization: a browser can't send one to another site without a CORS
+    answer OmniKrux never gives, so the same-origin check is for cookie sessions only."""
+    for name, value in scope.get("headers", ()):
+        if name == b"authorization" and value[:7].lower() == b"bearer ":
+            return value[7:].decode("latin-1").strip()
+    return None
+
+
 class CrossOriginWriteGuard:
     """Answers 403 to a POST, PUT, PATCH or DELETE under /api sent from another origin, before
     any route sees it. Reads and WebSockets pass through (sockets check for themselves)."""
@@ -44,6 +53,7 @@ class CrossOriginWriteGuard:
             and scope["method"] in WRITE_METHODS
             and (scope["path"] == "/api" or scope["path"].startswith("/api/"))
             and is_cross_origin(HTTPConnection(scope))
+            and bearer_of(scope) is None
         ):
             refused = JSONResponse({"detail": "Cross-origin request refused"}, status_code=403)
             await refused(scope, receive, send)

@@ -29,7 +29,7 @@ def test_warns_when_not_loopback(monkeypatch, caplog, host, warns):
     monkeypatch.setattr(serve.asyncio, "run", lambda coro: coro.close())
     with caplog.at_level(logging.WARNING):
         serve.serve(serve.FastAPI(), [8080])
-    assert ("It has no login" in caplog.text) is warns
+    assert ("can try to sign in" in caplog.text) is warns
 
 
 def test_a_stop_waits_for_open_requests_only_so_long():

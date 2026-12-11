@@ -490,12 +490,14 @@ const fixtureSecret = (label: string) => `fixtureSecret${label}`.padEnd(40, "x")
 const envSettings: SettingsInfo = { encryption: { source: "environment", path: null }, discovery_interval_s: 600 };
 const fileSettings: SettingsInfo = { encryption: { source: "file", path: "/data/fixture.key" }, discovery_interval_s: 600 };
 
-function serve({ accounts = [], clusters = [], settings = envSettings, auditSize = { records: 1234, bytes: 3 * 1024 ** 2, keep_days: 0 }, write }: {
+function serve({ accounts = [], clusters = [], settings = envSettings, auditSize = { records: 1234, bytes: 3 * 1024 ** 2, keep_days: 0 }, write, me, auditRefused }: {
   accounts?: CloudAccount[];
   auditSize?: { records: number; bytes: number; keep_days: number; keep_source?: string };
   clusters?: Cluster[] | (() => Response | Promise<Response>);
   settings?: SettingsInfo;
   write?: (path: string, init: RequestInit) => Response | Promise<Response>;
+  me?: unknown;
+  auditRefused?: boolean;
 } = {}) {
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit = {}) => {
     if (init.method && init.method !== "GET" && write) return write(path, init);
@@ -505,7 +507,8 @@ function serve({ accounts = [], clusters = [], settings = envSettings, auditSize
       if (path === "/api/cloud/discovered") return json([]);
       if (path === "/api/clusters") return typeof clusters === "function" ? clusters() : json(clusters);
       if (path === "/api/settings") return json(settings);
-      if (path === "/api/audit/size") return json(auditSize);
+      if (path === "/api/audit/size") return auditRefused ? json({ detail: { code: "forbidden", message: "You need Auditor on OmniKrux." } }, 403) : json(auditSize);
+      if (path === "/api/hub/me" && me) return json(me);
     }
     throw new Error(`Unexpected request to ${path}`);
   }));
@@ -1015,6 +1018,19 @@ it("audit retention set in the environment is shown and cannot be changed here",
   const section = within(document.getElementById("audit-log")!);
   await waitFor(() => expect(section.getByText(/Set by OMNIKRUX_AUDIT_KEEP_DAYS in the environment/)).toBeTruthy());
   expect(section.queryByRole("button", { name: "Save retention" })).toBeNull();
+});
+
+it("an auditor sees the audit log size but no retention form, and others see no card", async () => {
+  const me = { user: { id: "u", kind: "user", name: "Ana", email: null, method: "sso", actor: "Ana" }, grants: [{ app: "omnikrux", role: "auditor", scope: {} }] };
+  serve({ auditSize: { records: 2, bytes: 100, keep_days: 400 }, me });
+  const { unmount } = render(<SettingsView kinds={KINDS.kinds} />);
+  const section = within(document.getElementById("audit-log")!);
+  await waitFor(() => expect(section.getByText(/Finished records older than 400 days/)).toBeTruthy());
+  expect(section.queryByRole("button", { name: "Save retention" })).toBeNull();
+  unmount();
+  serve({ auditRefused: true, me: { ...me, grants: [] } });
+  render(<SettingsView kinds={KINDS.kinds} />);
+  await waitFor(() => expect(document.getElementById("audit-log")).toBeNull());
 });
 
 it("saves audit retention: at least 90 days or for ever", async () => {

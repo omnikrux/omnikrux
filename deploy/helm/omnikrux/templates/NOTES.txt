@@ -2,10 +2,13 @@ OmniKrux is starting. Open it with:
 
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "omnikrux.name" . }}-hub 8080:{{ .Values.hub.service.port }}
 
-then go to http://localhost:8080 and add your clusters in Settings (upload a kubeconfig).
-There is no login yet: anyone who reaches the hub controls every cluster and account in it.
+then go to http://localhost:8080. The first time, it asks for the setup code from the hub's log:
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "omnikrux.name" . }}-hub | grep "Setup code"
+
+and creates the break-glass administrator. Then add your clusters in Settings.
 Do not expose this Service to the internet. If you let other pods or an ingress reach it
-(networkPolicy.hubIngressFrom), put authentication in front of it.
+(networkPolicy.hubIngressFrom), use HTTPS.
 {{- if .Values.existingJoinKeySecret }}
 
 Upgrading from a version with one shared join key: the Secret {{ .Values.existingJoinKeySecret }}
