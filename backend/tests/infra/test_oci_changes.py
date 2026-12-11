@@ -20,7 +20,7 @@ from omnikrux.cloud.dirs import CloudDirs
 from omnikrux.cloud.http import CloudHttp
 from omnikrux.cloud.types import AccountConfig
 from omnikrux.infra import code_edit
-from omnikrux.infra.engine.creds import OCI_EXPIRED
+from omnikrux.infra.engine.creds import NO_STATE_KEY, OCI_EXPIRED, oci_state_env
 from omnikrux.infra.engine.tofu import TofuFailed
 from omnikrux.infra.models import Account, Environment
 from tests.infra.conftest import NOW
@@ -64,10 +64,13 @@ class FakeRun:
                  for p in self.folder.rglob("*") if p.is_file()}  # fmt: skip
         FakeRun.seen.append({"step": step, "env": dict(self.env), "files": files})
 
+    def write(self, name, data):
+        (self.folder / name).write_bytes(data)
+
     async def init(self):
         pass
 
-    async def plan(self):
+    async def plan(self, *_args, **_kw):
         self._keep("plan")
         return CHANGE, b"planfile"
 
@@ -130,7 +133,7 @@ async def planned(infra) -> dict:
         "version": got["version"]})  # fmt: skip
     assert answer.status_code == 201, answer.text
     plan = await ended(infra, answer.json()["id"])
-    assert plan["status"] == "ready", plan
+    assert plan["status"] == "ready", repr(plan)
     return plan
 
 
@@ -216,3 +219,71 @@ async def test_a_login_the_cloud_will_not_mint_for_says_what_to_check(oracle, fa
     plan = await ended(oracle, answer.json()["id"])
     assert plan["status"] == "failed" and "API key is still active" in repr(plan), plan
     assert not FakeRun.seen
+
+
+PLACE = {"kind": "oci", "namespace": "shopns", "bucket": "states", "region": REGION,
+         "key": "shop/prod.tfstate"}  # fmt: skip
+STATE_KEY = {"access_key_id": "ck0123456789abcdef", "secret_access_key": "sentinel+Oracle/Secret=1"}
+
+
+async def placed(infra, place) -> None:
+    async with infra.app.state.sessionmaker() as db:
+        environment = await db.get(Environment, "env1")
+        environment.place = place
+        environment.state_key = infra.app.state.box.encrypt(b"passphrase-0123456789")
+        await db.commit()
+
+
+async def test_a_state_in_an_oracle_bucket_gets_the_key_in_the_env_only(oracle):
+    await placed(oracle, PLACE)
+    oracle.hub.state_keys["oci1"] = STATE_KEY
+    await planned(oracle)
+    [seen] = FakeRun.seen
+    assert seen["env"]["AWS_ACCESS_KEY_ID"] == STATE_KEY["access_key_id"]
+    assert seen["env"]["AWS_SECRET_ACCESS_KEY"] == STATE_KEY["secret_access_key"]
+    assert 'backend "s3"' in seen["files"]["backend.tf"][0].decode()
+    secret = STATE_KEY["secret_access_key"].encode()
+    assert not any(secret in data for data, _mode in seen["files"].values())
+
+
+async def test_a_state_in_omnikrux_never_asks_for_the_key(oracle):
+    oracle.hub.state_keys["oci1"] = STATE_KEY
+    await planned(oracle)
+    [seen] = FakeRun.seen
+    assert "AWS_ACCESS_KEY_ID" not in seen["env"] and "AWS_SECRET_ACCESS_KEY" not in seen["env"]
+    assert "oci1" in oracle.hub.lent and len(oracle.minted) == 1  # the session only
+
+
+async def test_an_oracle_bucket_without_the_key_fails_before_opentofu(oracle):
+    await placed(oracle, PLACE)
+    client = oracle.client
+    got = (await client.get("/api/infra/environments/env1/code")).json()
+    answer = await client.post("/api/infra/environments/env1/code/plan", json={
+        "files": [{"name": "main.tf", "text": MAIN.replace('"shop-assets"', '"shop-media"')}],
+        "version": got["version"]})  # fmt: skip
+    plan = await ended(oracle, answer.json()["id"])
+    assert plan["status"] == "failed" and NO_STATE_KEY in repr(plan), plan
+    assert not FakeRun.seen and oracle.minted == []
+
+
+async def test_a_new_oracle_resource_plans_in_the_tenancy_compartment(oracle):
+    """Write the code leaves a new resource's compartment to `scope_<account>`: the run sets it."""
+    new = MAIN.replace('"ocid1.compartment.oc1..prod"', "var.scope_oci1") + (
+        'variable "scope_oci1" {\n  type        = string\n  description = "scope:oci1"\n}\n'
+    )
+    client = oracle.client
+    got = (await client.get("/api/infra/environments/env1/code")).json()
+    answer = await client.post("/api/infra/environments/env1/code/plan", json={
+        "files": [{"name": "main.tf", "text": new}], "version": got["version"]})  # fmt: skip
+    assert answer.status_code == 201, answer.text
+    plan = await ended(oracle, answer.json()["id"])
+    assert plan["status"] == "ready", repr(plan)
+    [seen] = FakeRun.seen
+    assert seen["env"]["TF_VAR_scope_oci1"] == TENANCY
+
+
+async def test_aws_and_oracle_together_never_put_state_in_an_oracle_bucket():
+    # the AWS login would fill the same AWS_ACCESS_KEY_ID: refused before the hub is asked
+    with pytest.raises(TofuFailed) as failed:
+        await oci_state_env(None, {"a": "aws", "o": "oci"})
+    assert failed.value.code == "invalid"

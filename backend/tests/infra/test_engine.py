@@ -211,7 +211,8 @@ async def test_credentials_per_cloud(tmp_path):
     assert json.loads((tmp_path / "az-token.json").read_text())["token"] == "AT"
     env = await creds.cloud_env(Lender(ORACLE), {"o": "oci"}, tmp_path)
     assert env == {"TF_HOME_OVERRIDE": str(tmp_path), "OCI_AUTH": "SecurityToken",
-                   "OCI_CONFIG_FILE_PROFILE": "DEFAULT", "OCI_REGION": "eu-frankfurt-1"}  # fmt: skip
+                   "OCI_CONFIG_FILE_PROFILE": "DEFAULT", "OCI_REGION": "eu-frankfurt-1",
+                   "OMNIKRUX_OCI_TENANCY": "ocid1.tenancy.oc1..shop"}  # fmt: skip
     home = tmp_path / ".oci"
     key, token = home / "session_key.pem", home / "session_token"
     assert key.read_text() == "THROWAWAY" and token.read_text() == "UPST"

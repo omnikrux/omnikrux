@@ -13,7 +13,7 @@ import WhereItLives from "../places/WhereItLives";
 import FinalSnapshots from "./Snapshots";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import History, { historyItemId } from "./History";
-import { blank, changedLines, connect, nextKey, ORACLE_LATER, remove, rename, show, singular, topField, TYPES, typeOf } from "./model";
+import { blank, changedLines, connect, nextKey, remove, rename, show, singular, topField, TYPES, typeOf } from "./model";
 import { StatusBadge } from "./Environments";
 import { plural } from "../discovery/parts";
 import { useSplit } from "../discovery/split";
@@ -95,7 +95,7 @@ function Written({ env, onResource }: { env: Environment; onResource(id: string)
   );
 }
 
-function DriftList({ drift, busy, oracle, onChoose }: { drift: Drift[]; busy: boolean; oracle: boolean; onChoose(key: string, choice: "keep" | "revert"): void }) {
+function DriftList({ drift, busy, onChoose }: { drift: Drift[]; busy: boolean; onChoose(key: string, choice: "keep" | "revert"): void }) {
   return (
     <>
       <h2>Changed outside OmniKrux</h2>
@@ -115,9 +115,8 @@ function DriftList({ drift, busy, oracle, onChoose }: { drift: Drift[]; busy: bo
               )}
             <div className={styles.buttons}>
               {!missing && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "keep")}>Accept into code</button>}
-              {!oracle && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "revert")}>Put it back</button>}
+              <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} onClick={() => onChoose(key, "revert")}>Put it back</button>
             </div>
-            {oracle && <p className={shared.hint}>{ORACLE_LATER} Until then it cannot be put back from here.</p>}
           </div>
         );
       })}
@@ -249,7 +248,6 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
     const fields = blocks.get(p.key) ?? new Set<string>();
     blocks.set(p.key, label ? fields.add(label) : fields);
   }
-  const oracle = account?.provider === "oci" || defs.some(d => d.provider === "oci");
   const drifted = drift.data?.items ?? [];
   const driftCount = new Set(drifted.map(d => d.key)).size;
   const check = env.drift;
@@ -291,10 +289,9 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
             </button>
           </>
         )}
-        {!planId && oracle && <span className={shared.hint}>{ORACLE_LATER} You can design and read the code here.</span>}
         {!planId && env.plan_id && <button ref={lastPlan} type="button" className={shared.btn} onClick={() => openPlan(env.plan_id!)}>Last plan</button>}
-        {!planId && !oracle && !env.from_cloud && !from && defs.length === 0 && !env.last_apply_at && account && <span className={shared.hint}>Add a resource to plan.</span>}
-        {!planId && !oracle && <button ref={reviewButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || applying || lost || (!env.from_cloud && defs.length === 0 && !env.last_apply_at)} onClick={review}>{env.from_cloud ? "Check against the cloud" : "Review plan"}</button>}
+        {!planId && !env.from_cloud && !from && defs.length === 0 && !env.last_apply_at && account && <span className={shared.hint}>Add a resource to plan.</span>}
+        {!planId && <button ref={reviewButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || applying || lost || (!env.from_cloud && defs.length === 0 && !env.last_apply_at)} onClick={review}>{env.from_cloud ? "Check against the cloud" : "Review plan"}</button>}
       </section>
       {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
@@ -342,7 +339,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
                   onConnect={(a, b) => { const next = connect(defs, a, b); if (next) edit(next); else setNote("Those two cannot be connected."); }} onDelete={drop} />
               </section>
               <section className={`${shared.island} ${styles.form}`} aria-label="Settings">
-                {driftOpen && drifted.length > 0 ? <DriftList drift={drifted} busy={acting || applying} oracle={oracle} onChoose={chooseDriftFor} />
+                {driftOpen && drifted.length > 0 ? <DriftList drift={drifted} busy={acting || applying} onChoose={chooseDriftFor} />
                   : def ? <fieldset className={styles.locked} disabled={applying}><Form key={formId} def={def} defs={defs} before={opened.find(d => d.key === def.key)} env={env} problems={problems}
                       onChange={d => edit(defs.map(x => (x.key === d.key ? d : x)))} onRename={to => { edit(rename(defs, def.key, to)); setSelected(to); }} onDelete={() => drop(def.key)} /></fieldset>
                   : <p className={shared.hint}>{account ? "Select a block to set it up. Nothing is sent to a cloud while you edit." : lost ? "Select a block to read its settings." : "The cloud login of this environment is not available, so nothing can be added."}</p>}

@@ -473,7 +473,7 @@ const logins: CliLogin[] = [
 const account: CloudAccount = {
   id: "aws-engineering", provider: "aws", kube_provider: "eks", name: "Engineering", source: "cli",
   scope: "123456789012", principal: "Fixture principal", regions: ["us-east-1", "us-west-2"], profile: "engineering",
-  has_secret: false, check: { state: "never", checked_at: null, message: null, problems: [] },
+  has_secret: false, has_state_key: false, check: { state: "never", checked_at: null, message: null, problems: [] },
   counts: { found: 4, added: 2, new: 2 },
 };
 const fileCluster: Cluster = {
@@ -1071,6 +1071,48 @@ it("replaces keys with the entered fields, keeps the old ones on a refusal and n
   expect(document.activeElement).toBe(form.getByRole("button", { name: /Replace keys/ }));
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("keeps an Oracle Customer Secret Key, shows only that it is set, and replaces or removes it", async () => {
+  const oracle = { ...account, id: "oci-shop", provider: "oci", kube_provider: "oke", name: "Shop", source: "cli", regions: ["eu-frankfurt-1"] } satisfies CloudAccount;
+  const secret = fixtureSecret("StateKey");
+  const sent: Array<{ path: string; method?: string; body: unknown }> = [];
+  let answer = new Response(JSON.stringify({ detail: { code: "invalid", message: "Check the access key and try again." } }), { status: 422, headers: { "Content-Type": "application/json" } });
+  serve({ accounts: [oracle, account], write: (path, init) => { sent.push({ path, method: init.method, body: init.body ? readBody(init) : null }); return answer; } });
+  show();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit Engineering" }));
+  expect(within(await screen.findByRole("dialog")).queryByRole("region", { name: "Customer Secret Key" })).toBeNull(); // Oracle only
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: "Edit Shop" }));
+  const form = within(await screen.findByRole("dialog"));
+  expect(form.getByText("Needed only to keep OpenTofu state in an Oracle bucket.")).toBeTruthy();
+  const key = within(form.getByRole("form", { name: "Customer Secret Key" }));
+  fireEvent.change(key.getByLabelText("Customer Secret Key access key"), { target: { value: "0123456789abcdef0123" } });
+  fireEvent.change(key.getByLabelText("Customer Secret Key secret"), { target: { value: secret } });
+  expect((key.getByLabelText("Customer Secret Key secret") as HTMLInputElement).type).toBe("password");
+  await user.click(key.getByRole("button", { name: "Save key" }));
+  expect(await form.findByText("Check the access key and try again.")).toBeTruthy();
+  expect((key.getByLabelText("Customer Secret Key secret") as HTMLInputElement).value).toBe(""); // never kept on screen
+  answer = json({ ...oracle, has_state_key: true });
+  fireEvent.change(key.getByLabelText("Customer Secret Key secret"), { target: { value: `${secret}\n` } });
+  await user.click(key.getByRole("button", { name: "Save key" }));
+  expect(await form.findByText("Customer Secret Key saved.")).toBeTruthy();
+  expect(form.getByText("The key is set. It is never shown again.")).toBeTruthy();
+  expect(form.queryByLabelText("Customer Secret Key secret")).toBeNull();
+  expect(document.body.innerHTML).not.toContain(secret);
+  await user.click(form.getByRole("button", { name: "Replace…" }));
+  expect(form.getByLabelText("Customer Secret Key secret")).toBeTruthy();
+  await user.click(form.getByRole("button", { name: "Keep the current key" }));
+  answer = new Response(null, { status: 200 });
+  await user.click(form.getByRole("button", { name: "Remove" }));
+  expect(await form.findByText("Customer Secret Key removed.")).toBeTruthy();
+  const path = `/api/cloud/accounts/${oracle.id}/state-key`;
+  expect(sent).toEqual([
+    { path, method: "PUT", body: { access_key_id: "0123456789abcdef0123", secret_key: secret } },
+    { path, method: "PUT", body: { access_key_id: "0123456789abcdef0123", secret_key: secret } },
+    { path, method: "DELETE", body: null },
+  ]);
 });
 
 it("asks for a region before sending a blank list, and keeps the key pair together", async () => {

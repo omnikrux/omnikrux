@@ -23,6 +23,7 @@ CLUSTER_ADD_FAILED = "Couldn't add the cloud cluster to OmniKrux. Check the clus
 ACCOUNT_NAME_EMPTY = "Give the account a name."
 NO_REGIONS = "This kind of account has no regions to change."
 BAD_REGIONS = "Those regions aren't valid for this account. Pick at least one from the list."
+STATE_KEY_OCI_ONLY = "Only Oracle Cloud accounts take a Customer Secret Key."
 KEYS_NOT_ENTERED = "Only keys you entered can be replaced. Use the same provider and kind of login."
 KEYS_OTHER_ACCOUNT = (
     "These keys belong to a different account. The old keys were kept; "
