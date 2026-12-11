@@ -51,8 +51,8 @@ async def test_history_lists_plans_applies_and_a_cancelled_wait(build):
     env = await made(client)
     rows = await history_of(client, env["id"])
     assert [(r["kind"], r["result"], r["actor"]) for r in rows] == [
-        ("apply", "done", "local"),
-        ("plan", "done", "local"),
+        ("apply", "done", "tester"),
+        ("plan", "done", "tester"),
     ]
     assert (rows[1]["added"], rows[1]["changed"], rows[1]["removed"]) == (1, 0, 0)
     opened = (await client.get(f"/api/infra/history/{rows[0]['id']}")).json()
@@ -240,7 +240,7 @@ async def test_settings_say_when_and_a_round_checks_what_was_applied(build):
     assert asked.status_code == 202 and asked.json()["checking"] is True
     await drift.tick(state)
     first = (await history_of(client, env["id"]))[0]
-    assert first["kind"] == "drift" and first["actor"] == "local"  # who pressed Check now
+    assert first["kind"] == "drift" and first["actor"] == "tester"  # who pressed Check now
 
     got = (await client.put("/api/infra/drift/settings", json={"hours": 12})).json()
     assert got["checked_at"] == "2026-12-07T10:00:00+00:00"
