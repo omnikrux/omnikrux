@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { ago, daysLeft, providerOf, PROVIDERS, shortDay, type Account, type Attention as Row, type Overview, type Provider } from "./api";
-import { useEnvironments } from "./build/api";
+import { useCosts, useEnvironments } from "./build/api";
+import { about, CostNote } from "./build/Cost";
 import styles from "./Infra.module.css";
 
 export function Mark({ provider }: { provider: Provider }) {
@@ -17,6 +18,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 export function Grid({ o, syncing, onSearch, onCanvas }: { o: Overview; syncing: boolean; onSearch(q: string): void; onCanvas(service: string, env: string): void }) {
   const { environments, protected: locked, services } = o.grid;
   const empty = services.length === 0 && o.not_grouped.resources === 0;
+  const costs = useCosts().data?.environments ?? [];
+  const priced = costs.filter(c => c.monthly_usd !== null && services.some(s => s.name === c.service && s.cells[c.name]));
   const marks = new Set(o.accounts.map(a => a.provider)).size > 1;
   const split = new Set(services.flatMap(s => Object.values(s.cells).flatMap(c => c.regions.map(r => r[0])))).size > 1;
   return (
@@ -35,16 +38,20 @@ export function Grid({ o, syncing, onSearch, onCanvas }: { o: Overview; syncing:
                   if (!c) return <div key={e} className={`${styles.envc} ${styles.no}`} aria-hidden="true" />;
                   const regions = split ? c.regions.slice(0, 3).map(([r, n]) => `${r} ${n}`) : [];
                   if (split && c.regions.length > 3) regions.push(`${c.regions.length - 3} more regions`);
+                  const cost = costs.find(x => x.service === s.name && x.name === e);
+                  const month = cost && about(cost);
+                  const left = month && cost.monthly_usd !== null && cost.unpriced > 0 ? `, ${cost.unpriced} left out` : "";
                   return (
                     <div key={e} className={styles.envw}>
                     <button type="button" className={styles.envc} onClick={() => onSearch(`service:${val(s.name)} env:${val(e)}`)}
-                      aria-label={`${s.name}, ${envLabel(e)}${locked.includes(e) ? ", protected" : ""}: ${[plural(c.resources, "resource"), ...regions].join(", ")}${c.current ? "" : ", not current"}`}>
+                      aria-label={`${s.name}, ${envLabel(e)}${locked.includes(e) ? ", protected" : ""}: ${[plural(c.resources, "resource"), ...regions, ...(month ? [month + left] : [])].join(", ")}${c.current ? "" : ", not current"}`}>
                       <span className={styles.a}>
                         <i className={styles.dot} data-tone={c.current ? "ok" : "warn"} />
                         {marks && c.providers.map(p => <Mark key={p} provider={p} />)}
                         <small>{plural(c.resources, "resource")}{c.current ? "" : ", not current"}</small>
                       </span>
                       {regions.map(r => <span key={r} className={styles.region}>{r}</span>)}
+                      {month && <span>{month}{left}</span>}
                     </button>
                       <button type="button" className={styles.cvOpen} aria-label={`Canvas for ${s.name}, ${envLabel(e)}`} onClick={() => onCanvas(s.name, e)}>Canvas</button>
                     </div>
@@ -63,6 +70,7 @@ export function Grid({ o, syncing, onSearch, onCanvas }: { o: Overview; syncing:
           </div>
         </div>
       )}
+      {priced.length > 0 && <p className={styles.hint}><CostNote listedAt={priced.map(c => c.listed_at).filter(Boolean).sort()[0] ?? null} /></p>}
     </section>
   );
 }
