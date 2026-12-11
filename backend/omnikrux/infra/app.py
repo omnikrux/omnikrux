@@ -124,6 +124,9 @@ def create_app(
     app = FastAPI(title="OmniKrux Cloud", lifespan=lifespan)
     app.state.settings = settings
     secure_app(app, settings)
+    from omnikrux.infra import api_v1  # it builds on the UI routes, imported above
+
+    app.include_router(api_v1.router)  # before the UI routes: none may shadow /v1
     app.include_router(router)
     app.include_router(debug.router)
     mount_ui(app, me.id, settings.static_dir)
