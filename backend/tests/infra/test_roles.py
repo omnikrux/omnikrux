@@ -159,12 +159,24 @@ async def test_a_scoped_caller_sees_only_accounts_that_hold_what_they_see(two):
     assert status == 200 and "Elsewhere" not in body
 
 
-async def test_spend_is_read_by_viewers_changed_by_operators_and_never_shown_per_environment(two):
+async def test_spend_is_read_by_viewers_changed_by_operators_and_never_shown_per_environment(
+    two, monkeypatch
+):
+    async def nothing(*_):
+        return {}, "USD"
+
+    monkeypatch.setattr(
+        "omnikrux.infra.cost.spend.READERS", {"azure": nothing, "oci": nothing, "aws": nothing}
+    )
     assert (await get(two, "/spend", ("viewer", None)))[0] == 200
     assert (await get(two, "/spend", ("viewer", "stage")))[0] == 403  # other environments' costs
 
     async def send(method, path, *grants, **body):
-        return (await two.client.request(method, f"/api/infra{path}", headers=signed_in(*grants), json=body or None)).status_code
+        return (
+            await two.client.request(
+                method, f"/api/infra{path}", headers=signed_in(*grants), json=body or None
+            )
+        ).status_code
 
     assert await send("POST", "/spend/refresh", ("viewer", None)) == 403
     assert await send("POST", "/spend/refresh", ("operator", "stage")) == 403
