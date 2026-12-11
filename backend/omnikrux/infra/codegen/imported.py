@@ -13,7 +13,7 @@ import zlib
 from dataclasses import dataclass, field
 
 from omnikrux.infra import catalog
-from omnikrux.infra.codegen import aws, azure, gcp
+from omnikrux.infra.codegen import aws, azure, gcp, oci
 from omnikrux.infra.codegen.hcl import block, quote
 
 
@@ -27,6 +27,10 @@ def _arn(native: str) -> str:
 
 def _asset(native: str) -> str:
     return gcp.import_id("", native)  # `projects/p/zones/z/instances/web`, a bucket's name
+
+
+def _ocid(native: str) -> str:
+    return native  # Oracle imports by the OCID the scan holds; a bucket by its path, see import_id
 
 
 # Our type to the provider's type and how its import id comes from the scan's id (an ARN).
@@ -94,6 +98,16 @@ TYPES = {
     "storage.googleapis.com/Bucket": ("google_storage_bucket", _asset),
     "container.googleapis.com/Cluster": ("google_container_cluster", _asset),
     "dns.googleapis.com/ManagedZone": ("google_dns_managed_zone", _asset),
+    # Oracle Cloud: the OCID, except a bucket (`n/<namespace>/b/<name>`, from the scan's cells)
+    "Vcn": ("oci_core_vcn", _ocid), "Subnet": ("oci_core_subnet", _ocid),
+    "SecurityList": ("oci_core_security_list", _ocid),
+    "NetworkSecurityGroup": ("oci_core_network_security_group", _ocid),
+    "Instance": ("oci_core_instance", _ocid), "Volume": ("oci_core_volume", _ocid),
+    "AutonomousDatabase": ("oci_database_autonomous_database", _ocid),
+    "MysqlDbSystem": ("oci_mysql_mysql_db_system", _ocid),
+    "Bucket": ("oci_objectstorage_bucket", _ocid),
+    "ClustersCluster": ("oci_containerengine_cluster", _ocid),
+    "CustomerDnsZone": ("oci_dns_zone", _ocid),
 }  # fmt: skip
 
 # Arguments a reader wants to see even where the provider would fill them in by itself.
@@ -114,6 +128,15 @@ GOOGLE_KEEP = {
     "project", "zone", "machine_type", "network", "subnetwork", "ip_cidr_range",
     "database_version", "dns_name", "metadata", "labels", "source_ranges", "target_tags",
     "auto_create_subnetworks", "initial_node_count",
+}  # fmt: skip
+# Oracle: where a resource lives (its compartment, the provider block names none) and what it is.
+OCI_KEEP = {
+    "compartment_id", "display_name", "cidr_blocks", "cidr_block", "dns_label", "vcn_id",
+    "availability_domain", "shape", "metadata", "freeform_tags", "size_in_gbs", "vpus_per_gb",
+    "db_name", "db_workload", "compute_model", "compute_count", "data_storage_size_in_tbs",
+    "mysql_version", "shape_name", "data_storage_size_in_gb", "namespace", "access_type",
+    "storage_tier", "versioning", "kubernetes_version", "zone_type", "security_list_ids",
+    "route_table_id", "prohibit_public_ip_on_vnic",
 }  # fmt: skip
 # Never written, also when a plan differs on them: OpenTofu writes both sides of a pair that
 # conflict, or a value the provider then refuses (recorded with hashicorp/aws 6.73.0).
@@ -138,6 +161,9 @@ NEVER = {
     "azurerm_postgresql_flexible_server": "administrator_password",
     "azurerm_mysql_flexible_server": "administrator_password",
     "azurerm_mssql_server": "administrator_login_password",
+    # nor does Oracle a database's admin password
+    "oci_database_autonomous_database": "admin_password",
+    "oci_mysql_mysql_db_system": "admin_password",
 }
 # The other side of a value the cloud never gives back: managed by the cloud, nothing to ask.
 MANAGED = {"aws_db_instance": "manage_master_user_password",
@@ -149,11 +175,15 @@ LOOKUPS = {
     "aws_kms_key": ("key_id", "arn"), "aws_lambda_function": ("function_name", "arn"),
     "google_compute_network": ("name", "self_link"),
     "google_compute_subnetwork": ("name", "self_link"),
+    "oci_core_vcn": ("vcn_id", "id"), "oci_core_subnet": ("subnet_id", "id"),
 }  # fmt: skip
 SECRET_NAME = re.compile(
     r"(?i)(pass(word|wd)?|secret|token|api_?key|private_?key|credential|conn(ection)?_?string"
     r"|startup[-_]?script)"
 )
+# Oracle's instance metadata carries cloud-init as `user_data`: on Oracle only, so AWS keeps its
+# own rules for its user_data argument
+OCI_SECRET_NAME = re.compile(SECRET_NAME.pattern[:-1] + r"|user_?data)")
 _ID = re.compile(r"[a-z]+(-[a-z]+)?-[0-9a-f]{8,}")  # vpc-0a1b..., subnet-..., sg-..., i-...
 _EMPTY = re.compile(r'(null|""|0|false|\[\]|\{\})(\s+#.*)?')
 _HEAD = re.compile(r'resource "([\w-]+)" "([\w-]+)" \{')
@@ -178,7 +208,9 @@ def tf_type(type_: str) -> str | None:
     return TYPES[type_][0] if type_ in TYPES else None
 
 
-def import_id(type_: str, native: str) -> str:
+def import_id(type_: str, native: str, cells: dict | None = None) -> str:
+    if type_ == "Bucket" and (cells or {}).get("path"):
+        return cells["path"]  # the oci provider imports a bucket by namespace and name
     return TYPES[type_][1](native)
 
 
@@ -198,6 +230,9 @@ def name_of(text: str, used: set[str]) -> str:
     return name
 
 
+DROPPED = "\x00"  # a line taken out, kept in place so the lines after it keep their index
+
+
 @dataclass
 class Item:
     """One argument as OpenTofu wrote it (all its lines), or a nested block and its items."""
@@ -208,7 +243,7 @@ class Item:
 
     def text(self) -> list[str]:
         if self.items is None:
-            return self.lines
+            return [line for line in self.lines if line != DROPPED]
         head = self.lines[0]
         pad = head[: len(head) - len(head.lstrip())]
         return [head, *(line for item in self.items for line in item.text()), f"{pad}}}"]
@@ -304,6 +339,7 @@ def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item
     """The least code: what the provider needs and a reader wants. A plan says what else."""
     attrs, blocks = schema.get("attributes", {}), schema.get("block_types", {})
     keep = KEEP | GOOGLE_KEEP if type_.startswith("google_") else KEEP
+    keep = keep | OCI_KEEP if type_.startswith("oci_") else keep
     out = []
     for item in items:
         if item.name in DROP.get(type_, ()):
@@ -347,8 +383,18 @@ class Found:
     line: tuple[Item, int] | None  # the line it sits on; None when it can't be moved out
 
 
-def secrets(items: list[Item]) -> list[Found]:
-    """Values named like a secret, and every other line that holds one of their values."""
+def secrets(items: list[Item], tf: str = "") -> list[Found]:
+    """Values named like a secret, and every other line that holds one of their values. `tf`
+    is the resource type, for the names one provider adds."""
+    named = OCI_SECRET_NAME if tf.startswith("oci_") else SECRET_NAME
+    oracle = tf.startswith("oci_")
+
+    def secret(top: str, key: str) -> bool:
+        # an Oracle instance's metadata values are all hidden at scan, but its SSH keys and OKE's
+        if oracle and top in ("metadata", "extended_metadata") and key != top:
+            return key != "ssh_authorized_keys" and not key.startswith("oke-")
+        return bool(named.search(key))
+
     spots: list[tuple[str, str, Item, int, str, str]] = []  # path, label, item, line, key, value
     texts: list[Found] = []  # a heredoc named like a secret: its whole text, never moveable
 
@@ -369,7 +415,7 @@ def secrets(items: list[Item]) -> list[Found]:
                     closer, text = opened.group(1), []
                     key = item.name if index == 0 else line.partition("=")[0].strip().strip('"')
                 elif closer is not None and line.strip() == closer:
-                    if SECRET_NAME.search(key) and "".join(text).strip():
+                    if secret(item.name, key) and "".join(text).strip():
                         place = (
                             (here, shown)
                             if key == item.name
@@ -392,9 +438,7 @@ def secrets(items: list[Item]) -> list[Found]:
                     spots.append((here, shown, item, index, "", line))
 
     walk(items, "", "")
-    values = {
-        value for _, _, _, _, key, value in spots if key and value and SECRET_NAME.search(key)
-    }
+    values = {v for _, _, item, _, key, v in spots if key and v and secret(item.name, key)}
     found = []
     for path, label, item, index, key, value in spots:
         held = [v for v in values if v in value]
@@ -425,7 +469,7 @@ def drop_line(found: Found) -> None:
     if index == 0:
         item.lines.clear()
     else:
-        del item.lines[index]
+        item.lines[index] = DROPPED
 
 
 def references(items: list[Item], refs: dict[str, str]) -> list[Item]:
@@ -454,6 +498,8 @@ def referable(tf: str, address: str, import_id: str, native: str) -> dict[str, s
         out[import_id] = f"{address}.id"
         if tf.startswith("google_compute_"):  # what a compute resource names another by
             out[f"{gcp.API}/{import_id}"] = f"{address}.self_link"
+    if import_id.startswith("ocid1."):  # an Oracle resource names another by its OCID
+        out[import_id] = f"{address}.id"
     return out
 
 
@@ -468,6 +514,9 @@ def lookup_name(tf: str, import_id: str) -> str:
     often all named `default`: its own name plus a hash of the whole path."""
     if tf.startswith("google_"):
         return name_of(f"{import_id.rsplit('/', 1)[-1][:40]}_{zlib.crc32(import_id.encode()):08x}",
+                       set())  # fmt: skip
+    if tf.startswith("oci_"):  # OCIDs share a long prefix: the kind plus a hash of the whole id
+        return name_of(f"{tf.removeprefix('oci_core_')}_{zlib.crc32(import_id.encode()):08x}",
                        set())  # fmt: skip
     return name_of(import_id, set())
 
@@ -491,7 +540,8 @@ def lookup(tf: str, name: str, import_id: str, native: str) -> tuple[str, dict[s
             f"{gcp.API}/{import_id}": f"data.{tf}.{name}.self_link",
         }
     text = block(f'data "{tf}" "{name}"', {argument: import_id})
-    found = {import_id: f"data.{tf}.{name}.id"} if _ID.fullmatch(import_id) else {}
+    ours = _ID.fullmatch(import_id) or import_id.startswith("ocid1.")
+    found = {import_id: f"data.{tf}.{name}.id"} if ours else {}
     if attribute == "arn" and native.startswith("arn:"):
         found[native] = f"data.{tf}.{name}.arn"
     return text, found
@@ -569,6 +619,13 @@ def providers(provider: str, region: str, endpoints) -> str:
         required = {"required_providers": [
             {"google": {"source": gcp.SOURCE, "version": gcp.VERSION}}]}  # fmt: skip
         return block("terraform", required) + "\n" + block('provider "google"', settings)
+    if provider == "oci":  # each resource names its own compartment
+        required = {"required_providers": [{"oci": {"source": oci.SOURCE, "version": oci.VERSION}}]}
+        return (
+            block("terraform", required)
+            + "\n"
+            + block('provider "oci"', oci.provider(region, None))
+        )
     settings = aws.provider(region, None)
     if endpoints is not None:
         settings |= aws.local(endpoints, settings["region"])
@@ -578,10 +635,10 @@ def providers(provider: str, region: str, endpoints) -> str:
 
 def import_block(piece: Piece, region: str) -> str:
     """`id@region` is how aws 6.x imports a resource outside the provider's region. Azure imports
-    by the full ARM path (it starts with `/`) and Google by its `projects/...` path, which already
-    name the place, so no suffix."""
+    by the full ARM path (it starts with `/`), Google by its `projects/...` path and Oracle by the
+    OCID (or a bucket's path), which already name the place, so no suffix."""
     wanted = piece.import_id
-    named = wanted.startswith("/") or piece.tf.startswith("google_")
+    named = wanted.startswith("/") or piece.tf.startswith(("google_", "oci_"))
     if piece.region and piece.region not in (region, "global") and not named:
         wanted += f"@{piece.region}"
     return f"import {{\n  to = {piece.address}\n  id = {quote(wanted)}\n}}\n"

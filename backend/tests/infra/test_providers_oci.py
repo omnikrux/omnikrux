@@ -4,12 +4,13 @@ import pytest
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.providers import oci
-from omnikrux.infra.providers.base import Stored
+from omnikrux.infra.providers.base import Found, Stored
 from tests.infra.test_providers_fakes import FakeHttp, make_ctx
 
 CREDS = {"kind": "oci", "tenancy": "ocid1.tenancy.x", "regions": ["eu-frankfurt-1", "uk-london-1"]}
 QUERY = "https://query.{}.oci.oraclecloud.com/20180409/resources?limit=1000"
 IAAS = "https://iaas.eu-frankfurt-1.oraclecloud.com"
+OBJ = "https://objectstorage.eu-frankfurt-1.oraclecloud.com"
 
 
 def item(kind, ident, name, state="AVAILABLE", comp="ocid1.compartment.a", **extra):
@@ -27,6 +28,8 @@ async def test_search_maps_kinds_states_tags_scopes_and_signs_every_request():
         {
             QUERY.format("eu-frankfurt-1"): {"items": items},
             QUERY.format("uk-london-1"): {"items": []},
+            f"{OBJ}/n/": '"ns1"',
+            f"{OBJ}/n/ns1/b/logs": {"publicAccessType": "NoPublicAccess"},
         }
     )
     got = await oci.collect(make_ctx(CREDS, http))
@@ -36,7 +39,7 @@ async def test_search_maps_kinds_states_tags_scopes_and_signs_every_request():
         and by["web"].state == "running"
         and by["web"].region == "eu-frankfurt-1"
     )
-    assert by["web"].tags == {"env": "prod", "ns.owner": "me"} and by["web"].facts == {}
+    assert by["web"].tags == {"env": "prod", "ns.owner": "me"}
     assert by["logs"].scope == "ocid1.compartment.b" and by["k8s"].kind == "kubernetes"
     assert by["w"].kind is None and got.scopes == 2
     assert all(c[2] == {"authorization": "signed"} for c in http.calls)
@@ -54,7 +57,8 @@ async def test_search_follows_every_page():
     )
     got = await oci.collect(make_ctx(CREDS, http))
     assert [r.name for r in got.resources] == ["a", "b"]
-    assert len(http.calls) == 3  # each page signed on its own
+    pages = [c for c in http.calls if c[0] == "POST"]
+    assert len(pages) == 3 and all(c[2] for c in http.calls)  # each page signed on its own
 
 
 async def test_region_denied_is_a_problem_all_denied_raises():
@@ -94,3 +98,15 @@ async def test_security_list_detail_and_bucket_public():
     )
     assert got.facts == {"public": True}
     assert (await oci.detail(make_ctx(CREDS, http), Stored("n", "n", "NetworkLoadBalancer", "lb", "c", "eu-frankfurt-1"))).rich is False  # fmt: skip
+
+
+def test_compartments_that_share_a_name_are_told_apart_by_their_path():
+    from omnikrux.infra.providers.oci import _compartments
+
+    def comp(ocid, name, parent):
+        return Found(ocid, name, "Compartment", "other", parent, None, None, {})
+
+    out = [comp("c.shop", "shop", "t"), comp("c.data", "data", "t"),
+           comp("c.sd", "dev", "c.shop"), comp("c.dd", "dev", "c.data")]  # fmt: skip
+    assert _compartments(out) == {"c.shop": "shop", "c.data": "data", "c.sd": "shop/dev",
+                                  "c.dd": "data/dev"}  # fmt: skip

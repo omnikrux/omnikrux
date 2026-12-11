@@ -16,7 +16,7 @@ import uuid
 from sqlalchemy import delete, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
-from omnikrux.infra.codegen import aws, azure, gcp
+from omnikrux.infra.codegen import aws, azure, gcp, oci
 from omnikrux.infra.codegen import imported as m
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.runs import Busy, new_secret
@@ -147,7 +147,7 @@ class Work:
     def settle(self, piece: m.Piece) -> None:
         """References for raw ids, then every secret out of the code or asked about."""
         piece.items = m.references(piece.items, self.refs)
-        for found in m.secrets(piece.items):
+        for found in m.secrets(piece.items, piece.tf):
             self.found.add(found.value)
             answer = self.answers.get((piece.resource_id, found.path))
             if answer is None:
@@ -427,7 +427,9 @@ class Codify:
     async def _env(self, run: Run, account_id: str, provider: str) -> None:
         run.env |= await cloud_env(self.state.hub_cloud, {account_id: provider}, run.folder)
         try:
-            local = {"azure": azure.local_env, "gcp": gcp.local_env}.get(provider, aws.local_env)
+            local = {"azure": azure.local_env, "gcp": gcp.local_env, "oci": oci.local_env}.get(
+                provider, aws.local_env
+            )
             run.env |= local(self.state.endpoints)
         except ValueError as exc:
             raise TofuFailed(str(exc), code="invalid") from None
@@ -555,7 +557,7 @@ class Codify:
                     unsupported.append(member.resource_id)
                 continue
             tf = m.tf_type(row.type)
-            native = m.import_id(row.type, row.native_id)
+            native = m.import_id(row.type, row.native_id, row.cells)
             if member in todo:
                 piece = m.Piece(row.id, row.type, tf, m.name_of(row.name, used), native,
                                 row.region or work.region)  # fmt: skip
@@ -586,7 +588,7 @@ class Codify:
             tf = m.tf_type(row.type)
             if tf is None or tf not in m.LOOKUPS:
                 continue
-            native = m.import_id(row.type, row.native_id)
+            native = m.import_id(row.type, row.native_id, row.cells)
             name = m.lookup_name(tf, native)
             found = m.lookup(tf, name, native, row.native_id)
             if found:
@@ -605,7 +607,8 @@ class Codify:
             first = None
         text = (run.read("generated.tf") or b"").decode()
         generated = m.parse(text)
-        work.found |= {f.value for items in generated.values() for f in m.secrets(items)}
+        work.found |= {f.value for address, items in generated.items()
+                       for f in m.secrets(items, address.split(".")[0])}  # fmt: skip
         reasons = {_blame(files, e): e["message"] for e in run.errors}
         for piece in work.pieces:
             if piece.address in generated:

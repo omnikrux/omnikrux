@@ -41,6 +41,10 @@ class FakeHub:
         async def accounts() -> list[dict]:
             return hub.accounts
 
+        @api.post("/internal/cloud/accounts/{account_id}/sign")
+        async def sign(account_id: str) -> dict:  # what the fake cloud's OCI reads accept
+            return {"headers": {"authorization": "Signature fake-hub"}}
+
         @api.post("/internal/cloud/accounts/{account_id}/credentials")
         async def credentials(account_id: str) -> dict:
             if account_id in hub.refused:
