@@ -496,6 +496,7 @@ from omnikrux.infra import (  # they build on the helpers above
     places,
     split_routes,
 )
+from omnikrux.infra.cost import spend_routes
 
 router.include_router(environments.router)
 router.include_router(graph.router)
@@ -508,3 +509,4 @@ router.include_router(grade.router)
 router.include_router(code_edit.router)
 router.include_router(places.router)
 router.include_router(cost_routes.router)
+router.include_router(spend_routes.router)

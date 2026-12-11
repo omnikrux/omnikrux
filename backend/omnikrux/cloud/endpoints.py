@@ -126,6 +126,8 @@ class CloudEndpoints:
     azure_prices: str = "https://prices.azure.com"
     gcp_billing: str = "https://cloudbilling.googleapis.com"
     oci_prices: str = "https://apexapps.oracle.com"
+    # Cloud spend (L35b): Oracle's free Usage API.
+    oci_usage: str = "https://usageapi.{region}.oci.oraclecloud.com"
 
     def url(self, name: str, region: str | None = None) -> str:
         if name not in _ENDPOINT_NAMES:

@@ -1,0 +1,177 @@
+"""The Spend page: what each account really spent, from its own billing data. Read only."""
+
+import re
+from collections import defaultdict
+from datetime import timedelta
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import delete, select
+
+from omnikrux.cloud.http import CloudError
+from omnikrux.infra.cost import spend
+from omnikrux.infra.models import Spend, SpendSource
+from omnikrux.infra.routes import Session, fail, iso
+
+router = APIRouter()
+_BUCKET = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+_PREFIX = re.compile(r"^[A-Za-z0-9._=/-]*$")
+_REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
+AWS_SETUP = (
+    "Create a Data Export of type CUR 2.0 in the AWS Billing console, as CSV with gzip and "
+    "resource IDs and tags included, delivered to an S3 bucket of yours. Then say where it is here. "
+    "OmniKrux never creates the export. The export and reading it may add small S3 charges to "
+    "your AWS bill."
+)
+
+
+class AwsSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bucket: str = Field(max_length=63)
+    prefix: str = Field("", max_length=200)
+    region: str = Field(max_length=30)
+
+
+def _sums(rows: list[Spend], month_start: str, since: str) -> dict:
+    """Last 30 days and the month so far, in total and by each name of the two views."""
+    out: dict[str, dict[str, list[float]]] = {"total": defaultdict(lambda: [0.0, 0.0]),
+                                              "service": defaultdict(lambda: [0.0, 0.0]),
+                                              "environment": defaultdict(lambda: [0.0, 0.0])}  # fmt: skip
+    for r in rows:
+        if r.day >= since:
+            out[r.kind][r.name][0] += r.amount
+        if r.day >= month_start:
+            out[r.kind][r.name][1] += r.amount
+    return out
+
+
+def _named(sums: dict[str, list[float]]) -> list[dict]:
+    return sorted(
+        ({"name": n, "last30": round(a, 2), "month": round(m, 2)} for n, (a, m) in sums.items()),
+        key=lambda x: (-x["last30"], x["name"]),
+    )
+
+
+@router.get("/spend")
+async def spend_page(request: Request, session: Session) -> dict:
+    state = request.app.state
+    try:
+        accounts = await state.hub_cloud.accounts()
+    except CloudError:
+        raise fail(
+            503, "hub_down", "OmniKrux's hub is not answering, so the accounts are unknown."
+        ) from None
+    now = state.clock()
+    start, today = spend.window(now)
+    since, month_start = (start + timedelta(days=1)).isoformat(), today.replace(day=1).isoformat()
+    sources = {s.account_id: s for s in await session.scalars(select(SpendSource))}
+    held: dict[str, list[Spend]] = defaultdict(list)
+    for r in await session.scalars(select(Spend)):
+        held[r.account_id].append(r)
+    out, totals = [], defaultdict(lambda: [0.0, 0.0])
+    for a in accounts:
+        source, base = (
+            sources.get(a["id"]),
+            {"id": a["id"], "name": a["name"], "provider": a["provider"]},
+        )
+        item = base | {
+            "state": "waiting",
+            "message": None,
+            "fix": None,
+            "updated_at": iso(source and source.fetched_at),
+        }
+        if a["provider"] == "gcp":
+            item |= {"state": "unavailable", "message": spend.GOOGLE}
+        elif a["provider"] not in spend.SUPPORTED:
+            item |= {"state": "unavailable", "message": spend.LATER}
+        else:
+            if a["provider"] == "aws":
+                item["aws"] = {"bucket": source.bucket if source else None, "prefix": (source.prefix if source else "") or "",
+                               "region": source.region if source else None}  # fmt: skip
+                if not (source and source.bucket):
+                    item |= {
+                        "state": "setup",
+                        "message": "Spend needs a cost export in your own S3 bucket.",
+                        "fix": AWS_SETUP,
+                    }
+            if item["state"] == "waiting" and source and source.error:
+                item |= {
+                    "state": "failed",
+                    "message": source.error["message"],
+                    "fix": source.error.get("fix"),
+                }
+            elif item["state"] == "waiting" and source and source.fetched_at:
+                sums = _sums(held[a["id"]], month_start, since)
+                last30, month = sums["total"].get("", [0.0, 0.0])
+                item |= {"state": "ok", "currency": source.currency or "USD", "last30": round(last30, 2), "month": round(month, 2),
+                         "services": _named(sums["service"]), "environments": _named(sums["environment"])}  # fmt: skip
+                totals[item["currency"]][0] += last30
+                totals[item["currency"]][1] += month
+        item["running"] = a["id"] in state.spend_tasks
+        out.append(item)
+    return {
+        "accounts": out,
+        "totals": [
+            {"currency": c, "last30": round(a, 2), "month": round(m, 2)}
+            for c, (a, m) in sorted(totals.items())
+        ],
+        "since": since,
+        "month_start": month_start,
+        "running": bool(state.spend_tasks),
+        "read_at": iso(now),
+    }
+
+
+@router.post("/spend/refresh", status_code=202)
+async def spend_refresh(request: Request) -> dict:
+    state = request.app.state
+    try:
+        accounts = await state.hub_cloud.accounts(fresh=True)
+    except CloudError:
+        raise fail(
+            503, "hub_down", "OmniKrux's hub is not answering, so the accounts are unknown."
+        ) from None
+    async with state.sessionmaker() as session:
+        ready = {s.account_id for s in await session.scalars(select(SpendSource)) if s.bucket}
+    started = spend.refresh(
+        state, [a for a in accounts if a["provider"] != "aws" or a["id"] in ready]
+    )
+    return {"started": started}
+
+
+@router.put("/spend/accounts/{account_id}/aws")
+async def spend_aws(account_id: str, body: AwsSource, request: Request, session: Session) -> dict:
+    """Where this AWS account's cost export is. Saving it reads the export at once."""
+    state = request.app.state
+    try:
+        account = next((a for a in await state.hub_cloud.accounts() if a["id"] == account_id), None)
+    except CloudError:
+        raise fail(
+            503, "hub_down", "OmniKrux's hub is not answering, so the accounts are unknown."
+        ) from None
+    if account is None or account["provider"] != "aws":
+        raise fail(404, "unknown_account", "That is not an AWS login.")
+    prefix = body.prefix.strip("/")
+    if (
+        not _BUCKET.fullmatch(body.bucket)
+        or not _PREFIX.fullmatch(prefix)
+        or ".." in prefix
+        or not _REGION.fullmatch(body.region)
+    ):
+        raise fail(
+            422,
+            "invalid_source",
+            "Give a bucket name, a folder inside it (optional) and its AWS region, like eu-west-1.",
+        )
+    source = await session.get(SpendSource, account_id) or SpendSource(account_id=account_id)
+    session.add(source)
+    source.bucket, source.prefix, source.region = body.bucket, prefix, body.region
+    source.error, source.fetched_at, source.tried_at = (
+        None,
+        None,
+        None,
+    )  # what was read is from another place
+    await session.execute(delete(Spend).where(Spend.account_id == account_id))
+    await session.commit()
+    spend.refresh(state, [account])
+    return {"saved": True}

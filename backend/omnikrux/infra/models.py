@@ -173,6 +173,32 @@ class Price(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime)
 
 
+class Spend(Base):
+    """What an account really spent on one day, in total (kind "total", name ""), by service or by
+    environment (the tags the landing uses); "Untagged" holds what carries none."""
+
+    __tablename__ = "infra_spend"
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    day: Mapped[str] = mapped_column(String, primary_key=True)  # ISO date
+    kind: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, primary_key=True)
+    amount: Mapped[float] = mapped_column(Float)
+
+
+class SpendSource(Base):
+    """How the last read of an account's billing data went; for AWS also where its export is."""
+
+    __tablename__ = "infra_spend_sources"
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    bucket: Mapped[str | None] = mapped_column(String, nullable=True)  # AWS only
+    prefix: Mapped[str | None] = mapped_column(String, nullable=True)
+    region: Mapped[str | None] = mapped_column(String, nullable=True)
+    currency: Mapped[str | None] = mapped_column(String, nullable=True)
+    tried_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {code, message, fix}
+
+
 class Environment(Base):
     """A service's environment: its definitions, OpenTofu state (encrypted with the app's key)
     and the definitions as last applied (what drift compares the clouds with)."""
