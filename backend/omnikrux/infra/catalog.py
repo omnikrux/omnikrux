@@ -227,6 +227,22 @@ _OCI = {
     "Alarm": ("Alarms", "Monitoring"),
 }
 TYPES |= _OCI
+TYPES |= {
+    "hcloud:server": ("Servers", "Compute"),
+    "hcloud:image": ("Snapshots and backups", "Compute"),
+    "hcloud:placement_group": ("Placement groups", "Compute"),
+    "hcloud:ssh_key": ("SSH keys", "Security and identity"),
+    "hcloud:volume": ("Volumes", "Storage"),
+    "hcloud:network": ("Networks", "Networking"),
+    "hcloud:subnet": ("Subnets", "Networking"),
+    "hcloud:firewall": ("Firewalls", "Networking"),
+    "hcloud:floating_ip": ("Floating IPs", "Networking"),
+    "hcloud:primary_ip": ("Primary IPs", "Networking"),
+    "hcloud:load_balancer": ("Load balancers", "Networking"),
+    "hcloud:lb_service": ("Load balancer services", "Networking"),
+    "hcloud:lb_target": ("Load balancer targets", "Networking"),
+    "hcloud:certificate": ("Certificates", "Security and identity"),
+}
 
 GENERIC = [("name", "Name"), ("native_id", "Id or ARN"), ("region", "Region"),
            ("account", "Account"), ("tags", "Tags"), ("created", "Created"), ("state", "State")]  # fmt: skip
@@ -363,6 +379,18 @@ _ORACLE = {
     "ClustersCluster": COLUMNS["eks:cluster"][:4],
 }  # fmt: skip
 COLUMNS |= {type_: [*cols, _COMPARTMENT] for type_, cols in _ORACLE.items()}
+
+
+# Hetzner Cloud: one project per account, so no column says which
+COLUMNS |= {
+    "hcloud:server": COLUMNS["ec2:instance"],
+    "hcloud:volume": [("name", "Name"), ("state", "State"), ("size", "Size (GiB)"),
+                      ("volume_type", "Format"), ("zone", "Location"),
+                      ("attached_to", "Attached to")],
+    "hcloud:firewall": _AZURE["network/networksecuritygroups"],
+    "hcloud:load_balancer": _BALANCER,
+    "hcloud:certificate": _CERTIFICATE,
+}  # fmt: skip
 
 
 def label(type_: str) -> str:
