@@ -32,3 +32,23 @@ class AuditRecord(Base):
     details: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON
     # The app process that will finish a `started` record (None: the hub or the one process).
     opened_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    # The hash chain (see store.py): the begin event, then the end event once finished.
+    # All None: a record from before the chain.
+    seq: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True, index=True)
+    prev: Mapped[str | None] = mapped_column(String, nullable=True)
+    hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    end_seq: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True, index=True)
+    end_prev: Mapped[str | None] = mapped_column(String, nullable=True)
+    end_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class ChainHead(Base):
+    """One row: the newest event of the audit chain. Every chained write updates it first, so
+    writers (any process) take turns and the chain never forks; a removed newest record shows."""
+
+    __tablename__ = "audit_chain_head"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    hash: Mapped[str] = mapped_column(String)
+    start_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # "chain started"

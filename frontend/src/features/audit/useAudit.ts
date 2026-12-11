@@ -1,6 +1,6 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
-import type { AuditPage } from "../../api/types";
+import type { AuditChain, AuditPage } from "../../api/types";
 
 export interface AuditFilters {
   /** A cluster id; "" for every cluster. */
@@ -47,4 +47,16 @@ export function useAudit(filters: AuditFilters) {
     getNextPageParam: (last, all) => (all.length >= AUDIT_MAX_PAGES ? undefined : last.next_before ?? undefined),
     retry: false,
   });
+}
+
+/** The chain check; the hub keeps its answer a few minutes, so this asks no more often than that. */
+export function useAuditChain() {
+  return useQuery({ queryKey: ["audit", "chain"], queryFn: ({ signal }) => getJson<AuditChain>("/api/audit/chain", signal), refetchInterval: 300_000 });
+}
+
+export type ExportFormat = "csv" | "json";
+
+/** Every record started between two dates (both included, UTC), with the chain's verdict and hashes. */
+export function auditExportUrl(start: string, end: string, format: ExportFormat): string {
+  return `/api/audit/export?${new URLSearchParams({ start, end, format }).toString()}`;
 }

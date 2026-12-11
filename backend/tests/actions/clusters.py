@@ -98,4 +98,7 @@ async def apply(env: Env, plan_id: str, body: dict | None = None):
 
 
 async def records(env: Env) -> list:
-    return (await env.app.state.audit.list()).records
+    # Leaves out the chain's own start record, which every new database has.
+    return [
+        r for r in (await env.app.state.audit.list()).records if r.action != "audit_chain_start"
+    ]

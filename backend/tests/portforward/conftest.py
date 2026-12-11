@@ -62,7 +62,12 @@ class Env:
         return self.request(**fields).model_dump()
 
     async def records(self) -> list:
-        return (await self.app.state.audit.list()).records
+        # Leaves out the chain's own start record, which every new database has.
+        return [
+            r
+            for r in (await self.app.state.audit.list()).records
+            if r.action != "audit_chain_start"
+        ]
 
 
 @asynccontextmanager

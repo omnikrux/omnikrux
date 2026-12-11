@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from omnikrux.appkit import BodyLimitGuard
+from omnikrux.audit.api import keep_days
 from omnikrux.audit.api import router as audit_router
 from omnikrux.audit.store import AuditLog, keep_audit
 from omnikrux.cloud.adapters import make_adapters
@@ -145,8 +146,9 @@ def create_app(
         )
         outside = outside_http or httpx.AsyncClient(timeout=15, follow_redirects=False)
         notices = Notices(sessionmaker)
+        await audit.start_chain()
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
-        keeper = keep_audit(audit, settings.audit_keep_days)
+        keeper = keep_audit(audit, lambda: keep_days(settings, sessionmaker))
         people = People(sessionmaker, box)
         app.state.people = people
         app.state.oidc = Oidc(outside)
@@ -194,9 +196,8 @@ def create_app(
             checker.cancel()
             await asyncio.gather(checker, return_exceptions=True)
             await streams.close()
-            if keeper is not None:
-                keeper.cancel()
-                await asyncio.gather(keeper, return_exceptions=True)
+            keeper.cancel()
+            await asyncio.gather(keeper, return_exceptions=True)
             await discovery.close()
             await app.state.proxy_http.close()
             await directory.close()

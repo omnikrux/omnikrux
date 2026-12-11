@@ -1,14 +1,14 @@
 """Sign-in: people, their sessions, role grants and service tokens.
 
-Revision ID: h0006
-Revises: h0005
+Revision ID: h0007
+Revises: h0006
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "h0006"
-down_revision = "h0005"
+revision = "h0007"
+down_revision = "h0006"
 branch_labels = None
 depends_on = None
 

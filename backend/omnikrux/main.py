@@ -129,6 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         discovery = CloudDiscovery(
             store, adapters, registry, apps, broker, interval=settings.cloud_discovery_seconds
         )
+        await audit.start_chain()
         await mark_interrupted(audit)
         app.state.engine = engine
         app.state.sessionmaker = sessionmaker

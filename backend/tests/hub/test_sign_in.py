@@ -21,7 +21,7 @@ from omnikrux.hub.main import create_app
 from omnikrux.hub.people.credentials import _code, password_matches
 from omnikrux.hub.people.gate import SESSION_COOKIE, SIGNIN_COOKIE
 from omnikrux.hub.people.reset import main, reset
-from omnikrux.security.identity import Grant
+from omnikrux.security.identity import HUB_APP, Grant
 from tests.hub.conftest import HubClient
 from tests.hub.split import HUB_KEYS
 from tests.signin import PASSWORD, TOTP_KEY, USERNAME, sign_in
@@ -296,6 +296,15 @@ def test_a_service_token_works_alone_within_its_grants(hub):
     hub.cookies.clear()
     assert hub.get("/api/clusters", headers=bearer).json()["detail"]["code"] == "signed_out"
     assert ("token_create", "succeeded") in audited(hub)
+
+
+def test_an_auditor_reads_the_trail_but_cannot_change_how_long_it_is_kept(hub):
+    _, token = make_token(hub, {"role": "auditor", "app": HUB_APP})
+    hub.cookies.clear()
+    bearer = {"Authorization": f"Bearer {token}"}
+    assert hub.get("/api/audit", headers=bearer).status_code == 200
+    refused = hub.put("/api/audit/keep", headers=bearer, json={"days": 1})
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "forbidden"
 
 
 def test_a_token_never_holds_more_than_its_maker(hub):

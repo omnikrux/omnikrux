@@ -4,9 +4,8 @@ import logging
 from typing import get_args
 
 import pytest
-from sqlalchemy import text, update
+from sqlalchemy import text
 
-from omnikrux.audit.models import AuditRecord
 from omnikrux.audit.store import (
     INTERRUPTED,
     Action,
@@ -40,6 +39,16 @@ async def setup(tmp_path):
     )
     yield AuditLog(sessionmaker, registry), info, engine
     await engine.dispose()
+
+
+def written_at(monkeypatch, moment):
+    """Records written from now on start (and end) at `moment`, as if written back then."""
+    monkeypatch.setattr("omnikrux.audit.store._now", lambda: moment)
+
+
+async def mine(audit: AuditLog, **kwargs) -> list:
+    """The records a test wrote: all but the "chain started" one."""
+    return [r for r in (await audit.list(**kwargs)).records if r.action != "audit_chain_start"]
 
 
 @pytest.fixture
@@ -80,7 +89,7 @@ async def test_audit_entry_overrides_snapshot(setup):
     audit, info, _ = setup
     await audit.begin(entry(info.id, cluster_name="Override", provider="aks"))
     await audit.begin(entry("", action="cloud_account_add", kind="cloud-account", provider="eks"))
-    account, overridden = (await audit.list()).records
+    account, overridden = await mine(audit)
     assert (account.cluster_id, account.cluster_name, account.provider) == ("", "", "eks")
     assert (overridden.cluster_id, overridden.cluster_name, overridden.provider) == (
         info.id,
@@ -97,11 +106,10 @@ async def test_audit_begin_finish_and_list_newest_first(setup, caplog):
     second = await audit.begin(entry("gone-cluster", action="delete", name="api"))
     await audit.finish(first, "succeeded", "Scaled.")
 
-    page = await audit.list()
+    records = await mine(audit)
 
-    assert [r.id for r in page.records] == [second, first]
-    assert page.next_before is None
-    newer, older = page.records
+    assert [r.id for r in records] == [second, first]
+    newer, older = records
     assert (older.cluster_name, older.provider) == ("prod-east", "onprem")  # snapshotted
     assert (older.actor, older.action, older.namespace, older.kind, older.name) == (
         "local",
@@ -131,7 +139,7 @@ async def test_audit_begin_finish_and_list_newest_first(setup, caplog):
     with caplog.at_level(logging.WARNING, logger="omnikrux.audit.store"):
         await audit.finish(first, "failed", "again")
         await audit.finish(99_999, "succeeded")
-    assert (await audit.list()).records[1].outcome == "succeeded"
+    assert (await mine(audit))[1].outcome == "succeeded"
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
 
 
@@ -165,7 +173,7 @@ async def test_audit_list_filters_and_paging(setup):
     page = await audit.list(limit=2, before=page.next_before)
     assert [r.id for r in page.records] == [ids[2], ids[1]] and page.next_before == ids[1]
     page = await audit.list(limit=2, before=page.next_before)
-    assert [r.id for r in page.records] == [ids[0]] and page.next_before is None
+    assert [r.id for r in page.records] == [ids[0], 1] and page.next_before is None
 
     accented = await audit.begin(entry(info.id, action="node_shell", details={"node": "wörker"}))
     assert await listed(text="wörker") == [accented]  # non-ASCII details are searchable
@@ -233,7 +241,7 @@ async def test_monitoring_entry_has_no_cluster(audit_log):
         )
     )
     await audit_log.finish(rid, "succeeded")
-    [rec] = (await audit_log.list()).records
+    [rec] = await mine(audit_log)
     assert (rec.app, rec.cluster_id, rec.cluster_name, rec.provider) == ("monitoring", "", "", "")
     assert rec.namespace is None
     assert (rec.action, rec.kind, rec.name, rec.outcome) == (
@@ -340,7 +348,7 @@ async def test_kubernetes_records_are_unchanged(setup):
         entry(info.id, details={"summary": ["Scale from 1 to 2 replicas."]}, diff="-1\n+2")
     )
     await audit.finish(rid, "succeeded", "Scaled.")
-    [rec] = (await audit.list()).records
+    [rec] = await mine(audit)
     assert rec.app == "kubernetes"
     assert rec.actor == "local"
     assert rec.action == "scale"
@@ -360,7 +368,7 @@ async def test_cluster_filter_leaves_out_monitoring_entries(setup):
         AppAuditEntry("local", "monitoring", "group_add", "group", "Production")
     )
     assert [r.id for r in (await audit.list(cluster_id=info.id)).records] == [kube]
-    assert [r.id for r in (await audit.list()).records] == [mon, kube]
+    assert [r.id for r in await mine(audit)] == [mon, kube]
 
 
 async def test_begin_app_without_audit_raises(setup):
@@ -399,68 +407,65 @@ async def test_migration_marks_existing_rows_as_kubernetes(tmp_path):
     assert app == "kubernetes"
 
 
-async def test_prune_deletes_only_finished_records_older_than_the_limit(setup):
+async def test_prune_deletes_only_finished_records_older_than_the_limit(setup, monkeypatch):
     """CA-43: a limit deletes old finished records; `started` ones and newer ones stay."""
     from datetime import UTC, datetime, timedelta
 
-    audit, info, engine = setup
-    old_done = await audit.begin(entry(info.id))
+    audit, info, _ = setup
+    written_at(monkeypatch, datetime.now(UTC) - timedelta(days=400))
+    old_done = await audit.begin(entry(info.id))  # after record 1, chain started
     await audit.finish(old_done, "succeeded", "Scaled.")
     old_open = await audit.begin(entry(info.id))
+    monkeypatch.undo()
     new_done = await audit.begin(entry(info.id))
     await audit.finish(new_done, "failed", "No.")
-    long_ago = datetime.now(UTC) - timedelta(days=400)
-    async with engine.begin() as conn:
-        await conn.execute(
-            update(AuditRecord)
-            .where(AuditRecord.id.in_([old_done, old_open]))
-            .values(started_at=long_ago)
-        )
     size = await audit.size()
-    assert size["records"] == 3 and size["bytes"] > 0
-    assert await audit.prune(datetime.now(UTC) - timedelta(days=365)) == 1
-    ids = [record.id for record in (await audit.list()).records]
-    assert sorted(ids) == sorted([old_open, new_done])
-    assert (await audit.size())["records"] == 2
+    assert size["records"] == 4 and size["bytes"] > 0
+    assert await audit.prune(datetime.now(UTC) - timedelta(days=365)) == 2
+    records = (await audit.list()).records
+    assert [r.id for r in records][1:] == [new_done, old_open]
+    assert records[0].action == "audit_prune"  # the checkpoint
+    assert (await audit.size())["records"] == 3
+    assert (await audit.check()).intact
 
 
-async def test_prune_deletes_in_small_batches(setup):
+async def test_prune_deletes_in_small_batches(setup, monkeypatch):
     """Review of CA-43: a first prune of a big log never holds the write lock in one go."""
     from datetime import UTC, datetime, timedelta
 
-    audit, info, engine = setup
-    ids = []
+    audit, info, _ = setup
+    written_at(monkeypatch, datetime.now(UTC) - timedelta(days=400))
     for _ in range(3):
-        ids.append(await audit.begin(entry(info.id)))
-        await audit.finish(ids[-1], "succeeded", "Scaled.")
-    async with engine.begin() as conn:
-        await conn.execute(
-            update(AuditRecord)
-            .where(AuditRecord.id.in_(ids))
-            .values(started_at=datetime.now(UTC) - timedelta(days=400))
-        )
-    assert await audit.prune(datetime.now(UTC) - timedelta(days=365), batch=2) == 3
-    assert (await audit.size())["records"] == 0
+        await audit.finish(await audit.begin(entry(info.id)), "succeeded", "Scaled.")
+    monkeypatch.undo()
+    assert await audit.prune(datetime.now(UTC) - timedelta(days=365), batch=2) == 4
+    assert (await audit.size())["records"] == 1  # the checkpoint
+    assert (await audit.check()).intact
 
 
-async def test_keep_audit_prunes_at_start_and_never_without_a_limit(setup):
+async def test_keep_audit_prunes_at_start_and_never_without_a_limit(setup, monkeypatch):
     import asyncio
     from datetime import UTC, datetime, timedelta
 
     from omnikrux.audit.store import keep_audit
 
-    audit, info, engine = setup
-    done = await audit.begin(entry(info.id))
-    await audit.finish(done, "succeeded", "Scaled.")
-    async with engine.begin() as conn:
-        await conn.execute(
-            update(AuditRecord).values(started_at=datetime.now(UTC) - timedelta(days=40))
-        )
-    assert keep_audit(audit, 0) is None  # the default: kept for ever
-    task = keep_audit(audit, 30)
+    audit, info, _ = setup
+    written_at(monkeypatch, datetime.now(UTC) - timedelta(days=40))
+    await audit.finish(await audit.begin(entry(info.id)), "succeeded", "Scaled.")
+    monkeypatch.undo()
+    days = 0  # for ever: nothing goes
+
+    async def keep() -> int:
+        return days
+
+    task = keep_audit(audit, keep)
+    await asyncio.sleep(0.1)
+    assert (await audit.size())["records"] == 2
+    days = 30
+    audit.prune_soon()  # a new retention prunes right away
     for _ in range(50):
-        if (await audit.size())["records"] == 0:
+        if (await audit.size())["records"] == 1:
             break
         await asyncio.sleep(0.05)
     task.cancel()
-    assert (await audit.size())["records"] == 0
+    assert [r.action for r in (await audit.list()).records] == ["audit_prune"]

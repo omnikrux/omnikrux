@@ -31,6 +31,15 @@
 .inline { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; max-width: 560px; }
 .inline .field { flex: 1; min-width: 240px; }
 
+/* Audit retention: two choices, one with a short number field beside its words. */
+.keep { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; font-size: 13px; }
+.keep legend { margin-bottom: 4px; padding: 0; }
+.keep label { display: flex; align-items: center; gap: 8px; }
+.keep input[type="number"] { width: 96px; box-sizing: border-box; min-height: 32px; padding: 4px 10px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: inherit; font-variant-numeric: tabular-nums; }
+.keep input:disabled { opacity: .5; }
+.keep input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.keep small { color: var(--ink-2); }
+
 .form { display: grid; gap: 14px; margin-top: 18px; }
 .field { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
 .field :is(input, select) { width: 100%; box-sizing: border-box; min-height: 36px; padding: 7px 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: inherit; }

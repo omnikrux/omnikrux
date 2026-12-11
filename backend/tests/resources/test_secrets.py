@@ -167,7 +167,9 @@ async def test_reveal_is_audited_without_value(env, caplog):
     r = await http.post(reveal_url(cluster_id), json={"key": "password"})
     assert r.status_code == 200
 
-    [record] = (await app.state.audit.list()).records
+    [record] = [
+        r for r in (await app.state.audit.list()).records if r.action != "audit_chain_start"
+    ]
     assert (record.action, record.outcome) == ("secret_reveal", "succeeded")
     assert (record.cluster_id, record.namespace, record.kind, record.name) == (
         cluster_id,
@@ -186,7 +188,9 @@ async def test_reveal_unknown_key_404_plain(env):
     r = await http.post(reveal_url(cluster_id), json={"key": "nope"})
     assert r.status_code == 404
     assert r.json() == {"detail": "Secret db has no key nope."}
-    [record] = (await app.state.audit.list()).records
+    [record] = [
+        r for r in (await app.state.audit.list()).records if r.action != "audit_chain_start"
+    ]
     assert (record.outcome, record.message) == ("failed", "Secret db has no key nope.")
 
     r = await http.post(reveal_url(cluster_id, "ghost"), json={"key": "password"})
@@ -282,7 +286,9 @@ async def test_names_that_are_not_path_safe_are_refused(env, fake_api):
             url = f"/api/clusters/{cluster_id}/resources/secrets/{name}/{what}"
             r = await http.get(url, params={"namespace": "demo"})
             assert r.status_code == 422, (what, name)
-    assert (await app.state.audit.list()).records == []
+    assert [
+        r for r in (await app.state.audit.list()).records if r.action != "audit_chain_start"
+    ] == []
     assert not [p for _, p, _ in fake_api.requests if "/secrets" in p]
 
 

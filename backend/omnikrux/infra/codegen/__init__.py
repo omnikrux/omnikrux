@@ -87,7 +87,9 @@ def render(environment: dict) -> dict[str, str]:
     accounts: dict[str, str] = {}  # a run has one set of credentials per cloud
     for d in environment.get("definitions") or []:
         key = d.get("key")
-        problems = [f"{key}: {field_label(p['field'])}: {p['message']}" for p in validate(d)]
+        problems = [
+            f"{key}: {field_label(p['field'])}: {p['message']}" for p in validate(d, doc.defs)
+        ]
         if not problems and key in seen:
             problems = [f"{key}: two definitions have this key"]
         seen.add(key)

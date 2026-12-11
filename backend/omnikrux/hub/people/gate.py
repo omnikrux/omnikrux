@@ -68,7 +68,7 @@ def needs(method: str, path: str, directory: AppDirectory) -> tuple[str, str]:
     owner = directory.owner(path)
     if owner is not None:
         return owner.id, "viewer"
-    if _under(path, "/api/audit"):
+    if _under(path, "/api/audit") and method not in WRITE_METHODS:  # retention is the admin's
         # shortcut: one Auditor on OmniKrux reads every app's trail; per-app auditors with X44.
         return HUB_APP, "auditor"
     if method in WRITE_METHODS:
