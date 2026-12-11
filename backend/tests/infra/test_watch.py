@@ -21,7 +21,7 @@ from omnikrux.infra.models import (
     SplitMember,
     SplitState,
 )
-from omnikrux.infra.providers import aws_debug, azure_debug
+from omnikrux.infra.providers import aws_debug, azure_debug, gcp_debug
 from tests.infra.conftest import NOW
 from tests.infra.test_providers_fakes import FakeHttp, make_ctx
 
@@ -133,6 +133,40 @@ async def test_an_azure_activity_log_write_on_a_child_checks_its_environment(inf
     t.logs["azure"].events = [(NOW - timedelta(minutes=1), [f"{VM.upper()}/extensions/agent"])]
     await t.state.watcher.tick()
     assert t.checked == ["z"] and await decisions(t, "z") == ["size"]
+
+
+GKE = "//container.googleapis.com/projects/p1/locations/europe-west1/clusters/k"
+
+
+async def test_a_gcp_admin_activity_write_checks_the_environment_holding_it(infra):
+    """`g` holds a bucket and a VM in its state, `k` a GKE cluster through the split."""
+    t = await setup(infra)
+    infra.hub.accounts.append({"id": "gcp1", "provider": "gcp", "name": "Shop", "scope": "p1"})
+    t.logs["gcp"] = Log()
+    box = t.state.box
+    async with t.state.sessionmaker() as session:
+        session.add_all([
+            Environment(id="g", service="shop", name="g", account_ids=["gcp1"], definitions=[],
+                        code={"main.tf": "#"}, created_at=NOW,
+                        state=box.encrypt(json.dumps(held(
+                            "shop-assets", "projects/p1/zones/z1/instances/web")).encode())),
+            Environment(id="k", service="shop", name="k", account_ids=["gcp1"], definitions=[],
+                        code={"main.tf": "#"}, created_at=NOW),
+            Resource(id="r2", account_id="gcp1", provider="gcp", native_id=GKE, name="k",
+                     type="container.googleapis.com/Cluster", scope="p1", first_seen=NOW,
+                     last_seen=NOW),
+            SplitState(id="s2", account_id="gcp1", name="k", kind="service",
+                       environment_id="k", created_at=NOW),
+            SplitMember(resource_id="r2", account_id="gcp1", state_id="s2", type="cluster",
+                        why="tag"),
+        ])  # fmt: skip
+        await session.commit()
+    t.logs["gcp"].events = [(NOW - timedelta(minutes=1), ["projects/_/buckets/shop-assets"])]
+    await t.state.watcher.tick()
+    assert t.checked == ["g"] and t.logs["gcp"].asked[0][1] == ["p1"]  # the projects scanned
+    t.logs["gcp"].events = [(NOW, ["projects/p1/zones/europe-west1/clusters/k/nodePools/np"])]
+    await t.state.watcher.tick()
+    assert t.checked == ["g", "k"]
 
 
 async def test_writes_during_its_own_apply_are_not_drift(infra):
@@ -275,8 +309,56 @@ async def test_activity_log_writes_skip_reads_failures_and_other_categories():
     assert got[0][0].year == 2026 and got[0][0].tzinfo is not None
 
 
+async def test_admin_activity_writes_skip_reads_failures_and_say_when_cut():
+    since = datetime(2026, 12, 7, 9, 45, tzinfo=UTC)
+    bodies = []
+
+    def entry(method, name="projects/p1/zones/z1/instances/web", status=None):
+        pp = {"methodName": method, "resourceName": name} | ({"status": status} if status else {})
+        return {"timestamp": "2026-12-07T09:50:00.123456Z", "protoPayload": pp}
+
+    def page(body):
+        bodies.append(dict(body))
+        if body.get("pageToken"):
+            return {"entries": [entry("v1.compute.instances.delete", "projects/p1/global/x")]}
+        return {"entries": [entry("v1.compute.instances.setMachineType"),
+                            entry("v1.compute.instances.get"),
+                            entry("storage.buckets.update", "projects/_/buckets/b",
+                                  {"code": 7, "message": "denied"}),
+                            entry("SetIamPolicy", "")],
+                "nextPageToken": "n2"}  # fmt: skip
+
+    ctx = make_ctx({"kind": "bearer", "token": "tok", "project": "p1"},
+                   FakeHttp({"https://logging.googleapis.com/v2/entries:list": page}))  # fmt: skip
+    got, cut = await gcp_debug.writes(ctx, ["p1"], since, NOW)
+    assert [n for _, n in got] == [["projects/p1/zones/z1/instances/web"], ["projects/p1/global/x"]]
+    assert not cut and got[0][0].tzinfo is not None
+    assert bodies[0]["resourceNames"] == ["projects/p1"] and "pageToken" not in bodies[0]
+    assert bodies[0]["filter"] == (
+        'logName="projects/p1/logs/cloudaudit.googleapis.com%2Factivity" '
+        'AND timestamp>="2026-12-07T09:45:00Z" AND timestamp<="2026-12-07T10:00:00Z"'
+    )
+    endless = FakeHttp({"https://logging.googleapis.com/v2/entries:list":
+                        {"entries": [], "nextPageToken": "more"}})  # fmt: skip
+    got, cut = await gcp_debug.writes(make_ctx({"kind": "bearer", "token": "tok"}, endless),
+                                      ["p1"], since, NOW)  # fmt: skip
+    assert cut and len(endless.calls) == gcp_debug.WRITE_PAGES
+    denied = FakeHttp(
+        {"https://logging.googleapis.com/v2/entries:list": CloudError("no", status=403)}
+    )
+    with pytest.raises(CloudError) as caught:
+        await gcp_debug.writes(
+            make_ctx({"kind": "bearer", "token": "tok"}, denied), ["p1"], since, NOW
+        )
+    assert caught.value.message == "Grant Logs Viewer (roles/logging.viewer) on project p1."
+
+
 def test_an_event_names_what_holds_it():
     assert watch.names_of(ARN) == [ARN, "i-web"]
     child = f"{VM}/extensions/agent".upper()
     assert watch.names_of(child) == [child.lower(), VM.lower()]
     assert watch.names_of(VM) == [VM.lower()]  # never up to its resource group
+    assert "shop-assets" in watch.names_of("projects/_/buckets/shop-assets")
+    assert "db" in watch.names_of("projects/p1/instances/db")  # Cloud SQL: a bare name
+    pool = watch.names_of("projects/p1/zones/z1/clusters/k/nodePools/np")
+    assert "projects/p1/locations/z1/clusters/k" in pool

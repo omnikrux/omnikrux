@@ -1,6 +1,6 @@
 """The drift watcher (L26): every few minutes it reads the write events of the free activity logs
-(CloudTrail, the Azure Activity Log) since its last read, and checks for drift only the
-environments holding a resource they touched, through `drift.check_soon`, so a run always wins.
+(CloudTrail, the Azure Activity Log, GCP Admin Activity, OCI Audit) since its last read, and
+checks for drift only the environments holding a resource they touched, through `drift.check_soon`, so a run always wins.
 A change made inside one of OmniKrux's own applies is not drift. A read that fails is a watch
 problem on its account, never "no drift". The full check (`drift.py`) stays as the safety net.
 What it has read lives in memory: after a restart it looks back one interval and a margin."""
@@ -47,6 +47,12 @@ def names_of(name: str) -> list[str]:
     while sep and len(parts) > 3:  # namespace/type/name, then child type/name pairs
         parts = parts[:-2]
         found.append(head + sep + "/".join(parts))
+    if name.startswith("projects/"):  # GCP: a child changes its parent; buckets, SQL: bare names
+        found.append(name.replace("/zones/", "/locations/"))  # GKE audit names may say zones
+        parts = found[-1].split("/")
+        while len(parts) >= 4:
+            found += ["/".join(parts), parts[-1]]
+            parts = parts[:-2]
     return found
 
 
@@ -78,16 +84,26 @@ class Watcher:
                 a.id: [r["region"] for r in a.regions if r.get("enabled")]
                 for a in await session.scalars(select(Account))
             }
+            places: dict[str, set] = {}  # GCP projects, OCI (region, compartment) the scan found
+            for account_id, provider, scope, region in await session.execute(
+                select(Resource.account_id, Resource.provider, Resource.scope, Resource.region)
+                .where(Resource.provider.in_(("gcp", "oci")))
+                .distinct()
+            ):
+                place = scope if provider == "gcp" else (region, scope)
+                places.setdefault(account_id, set()).add(place)
             await session.commit()
         listed = await state.hub_cloud.accounts()
         now, problems = state.clock(), {}
         for account in listed:
             held = index.get(account["id"])
             reader = getattr(state.debuggers.get(account["provider"]), "writes", None)
-            if not held or reader is None:  # GCP and OCI audit logs: not yet
+            if not held or reader is None:
                 continue
             if account["provider"] == "azure":
                 scopes = sorted({n.split("/")[2] for n in held if n.startswith("/subscriptions/")})
+            elif account["provider"] in ("gcp", "oci"):
+                scopes = sorted(places.get(account["id"], ()))
             else:
                 # shortcut: CloudTrail keeps global events (IAM, Route 53) in us-east-1, read
                 # only when the account scans it; the full check catches the rest
@@ -145,6 +161,7 @@ class Watcher:
                 d["account_id"] for d in environment.definitions + (environment.applied or [])
             }
             names = held[environment_id] | {short(n) for n in held[environment_id] if n.startswith("arn:")}  # fmt: skip
+            names |= {n.split("/", 3)[3] for n in names if n.startswith("//") and n.count("/") > 2}  # fmt: skip
             for account_id in accounts:
                 for name in names:
                     index.setdefault(account_id, {}).setdefault(name, set()).add(environment_id)
