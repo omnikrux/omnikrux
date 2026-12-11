@@ -82,6 +82,17 @@ async def test_a_scoped_token_sees_and_changes_only_its_environment(api):
     ]:
         answer = await client.request(method, V1 + path, json=body, headers=scoped)
         assert answer.status_code == 404 and code(answer) == "not_found", (method, path)
+    planned = await client.post(f"{V1}/environments/{other['id']}/plans", headers=OPERATOR)
+    assert planned.status_code == 201, planned.text
+    for how, path in [("GET", ""), ("POST", "/apply"), ("POST", "/cancel")]:
+        answer = await client.request(
+            how, f"{V1}/plans/{planned.json()['id']}{path}", headers=scoped
+        )
+        assert answer.status_code == 404 and code(answer) == "not_found", path
+    accounts = await client.get(f"{V1}/accounts", headers=scoped)
+    assert [a["id"] for a in accounts.json()] == ["az1"]  # the account of its environment
+    elsewhere = token(("viewer", "gone"))
+    assert (await client.get(f"{V1}/accounts", headers=elsewhere)).json() == []
     saved = await client.put(
         f"{V1}/environments/{mine['id']}/definitions",
         json={"definitions": [vm("web", size="s")]},
@@ -185,10 +196,20 @@ async def test_history_says_through_the_api(build):  # noqa: F811
     await ended(client, made.json()["id"], ("ready",))
     cancelled = await client.post(f"{V1}/plans/{made.json()['id']}/cancel", headers=OPERATOR)
     assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+    # planned in the browser, applied through the API by the same caller
+    body = {"definitions": [vm("web", size="m")]}
+    saved = await client.put(
+        f"{V1}/environments/{dev['id']}/definitions", json=body, headers=OPERATOR
+    )
+    assert saved.status_code == 200, saved.text
+    in_ui = await client.post(f"/api/infra/environments/{dev['id']}/plans", headers=OPERATOR)
+    assert in_ui.status_code in (200, 201), in_ui.text
+    await ended(client, in_ui.json()["id"], ("ready",))
+    applied = await client.post(f"{V1}/plans/{in_ui.json()['id']}/apply", headers=OPERATOR)
+    assert applied.status_code == 200, applied.text
+    await ended(client, in_ui.json()["id"], ("applied",))
     async with build.app.state.sessionmaker() as session:
         said = (await session.execute(select(History.kind, History.actor))).all()
-    assert (
-        sorted(said)
-        == [("apply", "token ci, through the API")] + [("plan", "token ci, through the API")] * 2
-    )
+    api = "token ci, through the API"
+    assert sorted(said) == [("apply", api)] * 2 + [("plan", "token ci")] + [("plan", api)] * 2
     assert {r["actor"] for r in build.hub.audit} == {"token ci"}  # the audit: the caller only

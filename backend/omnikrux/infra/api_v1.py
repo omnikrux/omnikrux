@@ -44,7 +44,10 @@ async def db(request: Request) -> AsyncIterator[AsyncSession]:
             for row in [*new, *sync_session.dirty]:
                 if not isinstance(row, Plan | History) or row.actor != actor:
                     continue
-                if row in new or inspect(row).attrs.actor.history.has_changes():
+                state = inspect(row).attrs
+                # an apply sets the actor it may already hold, but always opens a new record
+                applied = isinstance(row, Plan) and any(state.audit_id.history.added)
+                if row in new or state.actor.history.has_changes() or applied:
                     row.actor = actor + THROUGH_API
 
         event.listen(session.sync_session, "before_flush", mark)
@@ -124,17 +127,21 @@ async def _environment(
 
 
 async def _plan(request: Request, session: AsyncSession, plan_id: str, role: str) -> None:
-    plan = await session.get(Plan, plan_id)
-    if plan is None:
-        raise fail(404, "not_found", "This plan no longer exists.")
+    plan, _ = await env.plan_or_404(session, plan_id)
     await _environment(request, session, plan.environment_id, role)
 
 
 @router.get("/accounts", response_model=list[AccountOut])
 async def accounts(request: Request, session: Session) -> list[dict]:
     v = await view(request, session)
+    seen = scopes(identity_of(request), "infra")
+    if not seen.all:  # a scoped caller sees only the accounts of its environments
+        rows = (await session.execute(select(Environment.id, Environment.account_ids))).all()
+        mine = {a for e, ids in rows if seen.sees_environment(e) for a in ids or []}
     out = []
     for listed in v.listed:
+        if not seen.all and listed["id"] not in mine:
+            continue
         row = v.rows.get(listed["id"])
         out.append(
             v.account(listed) | {"regions": [r["region"] for r in row.regions or []] if row else []}
