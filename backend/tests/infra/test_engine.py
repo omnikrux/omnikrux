@@ -3,6 +3,7 @@ cloud and the Azure CLI stand-in. No OpenTofu and no cloud needed."""
 
 import base64
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -182,8 +183,15 @@ class Lender:
             raise self.error
         return self.lent
 
+    async def session(self, account_id):
+        return await self.creds(account_id)
+
     def drop(self, account_id):
         pass
+
+
+ORACLE = {"token": "UPST", "private_key": "THROWAWAY", "fingerprint": "ab:01",
+          "tenancy": "ocid1.tenancy.oc1..shop", "region": "eu-frankfurt-1"}  # fmt: skip
 
 
 async def test_credentials_per_cloud(tmp_path):
@@ -201,9 +209,26 @@ async def test_credentials_per_cloud(tmp_path):
     assert env["ARM_SUBSCRIPTION_ID"] == "s" and env["ARM_TENANT_ID"] == "t"
     assert env["PATH"].startswith(str(creds.BIN))
     assert json.loads((tmp_path / "az-token.json").read_text())["token"] == "AT"
-    with pytest.raises(TofuFailed) as failed:
-        await creds.cloud_env(Lender(aws), {"o": "oci"}, tmp_path)
-    assert failed.value.code == "not_yet" and "Oracle" in failed.value.message
+    env = await creds.cloud_env(Lender(ORACLE), {"o": "oci"}, tmp_path)
+    assert env == {"TF_HOME_OVERRIDE": str(tmp_path), "OCI_AUTH": "SecurityToken",
+                   "OCI_CONFIG_FILE_PROFILE": "DEFAULT", "OCI_REGION": "eu-frankfurt-1"}  # fmt: skip
+    home = tmp_path / ".oci"
+    key, token = home / "session_key.pem", home / "session_token"
+    assert key.read_text() == "THROWAWAY" and token.read_text() == "UPST"
+    assert (home / "config").read_text() == (
+        "[DEFAULT]\ntenancy=ocid1.tenancy.oc1..shop\nregion=eu-frankfurt-1\nfingerprint=ab:01\n"
+        f"key_file={key}\nsecurity_token_file={token}\n"
+    )
+    if os.name == "posix":
+        assert {(p.stat().st_mode & 0o777) for p in home.iterdir()} == {0o600}
+    for bad in (
+        {"region": "eu-frankfurt-1\nkey_file=/x"},
+        {"token": "a\nb"},
+        {"fingerprint": "zz"},
+    ):
+        with pytest.raises(TofuFailed) as failed:
+            await creds.cloud_env(Lender({**ORACLE, **bad}), {"o": "oci"}, tmp_path / "other")
+        assert failed.value.code == "cloud_login"
     with pytest.raises(TofuFailed) as failed:
         await creds.cloud_env(Lender(error=CloudError("The login expired.", code="cloud_login")),
                               {"a": "aws"}, tmp_path)  # fmt: skip

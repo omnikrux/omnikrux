@@ -3,14 +3,22 @@ the environment the OpenTofu providers read. Nothing here is written to the data
 
 import json
 import os
+from datetime import timedelta
 from pathlib import Path
 
 from omnikrux.cloud.http import CloudError
+from omnikrux.cloud.types import OCI_OCID, OCI_REGION
 from omnikrux.infra.engine.tofu import TofuFailed
 from omnikrux.security.secrets import write_private
 
 BIN = Path(__file__).parent / "bin"  # the `az` stand-in for Azure
-NOT_YET = "Oracle Cloud changes come in a later step."
+# OCI's session token lives an hour (cloud/oci.py SESSION_MINUTES) and cannot be renewed; an
+# apply may run 90 minutes, so one that fails past the hour (less a minute) says why.
+OCI_SESSION = timedelta(minutes=59)
+OCI_EXPIRED = (
+    "The Oracle Cloud session token for this run lasts one hour and ran out before the apply "
+    "finished. What was applied before that is kept in the state. Plan again to finish the rest."
+)
 OTHER_ACCOUNT = (
     "The login set for changes is not for the same cloud account as the one scans read with. "
     "Nothing was changed. Open Cloud settings and use the same login as scans."
@@ -28,14 +36,17 @@ async def cloud_env(hub, accounts: dict[str, str], folder: Path) -> dict[str, st
     """`accounts` maps account id to provider, one account per provider."""
     env: dict[str, str] = {}
     for account_id, provider in accounts.items():
-        if provider == "oci":  # its provider needs the API private key, which stays in the hub
-            raise TofuFailed(NOT_YET, code="not_yet")
         try:
-            hub.drop(account_id)  # fresh for this run, not what sync cached an hour ago
-            lent = await hub.creds(account_id)
+            if provider == "oci":  # the API key stays in the hub: a session token for this run
+                lent = await hub.session(account_id)
+            else:
+                hub.drop(account_id)  # fresh for this run, not what sync cached an hour ago
+                lent = await hub.creds(account_id)
         except CloudError as exc:
             raise TofuFailed(exc.message, code=exc.code or "cloud_login") from None
-        if provider == "aws":
+        if provider == "oci":
+            env |= _oci(lent, folder)
+        elif provider == "aws":
             env |= {
                 "AWS_ACCESS_KEY_ID": lent["access_key_id"],
                 "AWS_SECRET_ACCESS_KEY": lent["secret_access_key"],
@@ -57,3 +68,33 @@ async def cloud_env(hub, accounts: dict[str, str], folder: Path) -> dict[str, st
                 "PATH": f"{BIN}{os.pathsep}{os.environ.get('PATH', '')}",
             }
     return env
+
+
+def _oci(lent: dict, folder: Path) -> dict[str, str]:
+    """The provider's `SecurityToken` login: a config profile, the token and its throwaway key
+    in the run folder, which the provider reads as its home."""
+    tenancy, region, fingerprint = lent["tenancy"], lent["region"], lent["fingerprint"]
+    if not (
+        OCI_OCID.fullmatch(tenancy)
+        and OCI_REGION.fullmatch(region)
+        and all(c in "0123456789abcdef:" for c in fingerprint)
+        and lent["token"].isascii()
+        and lent["token"].isprintable()
+    ):  # each goes on a line of the config file
+        raise TofuFailed("The hub sent an unreadable Oracle Cloud login.", code="cloud_login")
+    home = folder / ".oci"
+    home.mkdir(mode=0o700)
+    key, token = home / "session_key.pem", home / "session_token"
+    write_private(key, lent["private_key"].encode())
+    write_private(token, lent["token"].encode())
+    config = (
+        f"[DEFAULT]\ntenancy={tenancy}\nregion={region}\nfingerprint={fingerprint}\n"
+        f"key_file={key}\nsecurity_token_file={token}\n"
+    )
+    write_private(home / "config", config.encode())
+    return {
+        "TF_HOME_OVERRIDE": str(folder),  # the provider reads <home>/.oci/config
+        "OCI_AUTH": "SecurityToken",
+        "OCI_CONFIG_FILE_PROFILE": "DEFAULT",
+        "OCI_REGION": region,
+    }

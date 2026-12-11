@@ -178,6 +178,23 @@ async def cloud_sign(account_id: str, body: SignIn, request: Request) -> dict[st
     return {"headers": headers}
 
 
+@router.post("/cloud/accounts/{account_id}/session")
+async def cloud_session(account_id: str, request: Request) -> dict[str, Any]:
+    """An Oracle Cloud session token for one Cloud run, with the throwaway key it is bound to.
+    The login's API key stays in the hub; never logged."""
+    _cloud_app(request)
+    account = await _cloud_config(request, account_id)
+    if account.provider != "oci":
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "not_oci", "message": "Only Oracle Cloud logins make session tokens."},
+        )
+    try:
+        return await request.app.state.cloud.adapters["oci"].session(account)
+    except CloudError as exc:
+        raise _cloud_refused(exc) from None
+
+
 def _unavailable(message: str, cloud: bool) -> HTTPException:
     return HTTPException(
         status_code=409,

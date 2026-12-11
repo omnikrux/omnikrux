@@ -360,12 +360,8 @@ async def test_refusals_say_why(build):
         session.add(Account(id="oc1", provider="oci", name="Oracle"))
         await session.commit()
     await define(client, env["id"], [{**vm("web"), "provider": "oci", "account_id": "oc1"}])
-    refused = await client.post(f"/api/infra/environments/{env['id']}/plans")
-    assert refused.status_code == 422
-    assert refused.json()["detail"] == {
-        "code": "not_yet",
-        "message": "Oracle Cloud changes come in a later step.",
-    }
+    started = await client.post(f"/api/infra/environments/{env['id']}/plans")
+    assert started.json().get("detail", {}).get("code") != "not_yet"  # Oracle Cloud plans now
 
     bad = await client.put(f"/api/infra/environments/{env['id']}/definitions",
                            json={"definitions": [{**vm("Bad_Key")}]})  # fmt: skip

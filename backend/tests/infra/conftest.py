@@ -1,7 +1,7 @@
 """Cloud's served app against a fake hub and fake cloud readers: no cloud is ever reached."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -10,6 +10,7 @@ import httpx
 import pytest_asyncio
 from fastapi import FastAPI, HTTPException
 
+from omnikrux.cloud.http import CloudError
 from omnikrux.config import Settings
 from omnikrux.infra.app import create_app
 from omnikrux.infra.providers.base import Collected, Detail, Found
@@ -28,6 +29,7 @@ class FakeHub:
     audit: list[dict] = field(default_factory=list)  # each record with its `outcome`
     audit_down: bool = False
     notices: list[dict] = field(default_factory=list)  # bell notices sent
+    session: Callable[[str], Awaitable[dict]] | None = None  # what /session answers (OCI runs)
 
     def app(self) -> FastAPI:
         api, hub = FastAPI(), self
@@ -44,6 +46,17 @@ class FakeHub:
         @api.post("/internal/cloud/accounts/{account_id}/sign")
         async def sign(account_id: str) -> dict:  # what the fake cloud's OCI reads accept
             return {"headers": {"authorization": "Signature fake-hub"}}
+
+        @api.post("/internal/cloud/accounts/{account_id}/session")
+        async def session(account_id: str) -> dict:
+            if hub.session is None:
+                raise HTTPException(400, {"code": "not_oci", "message": "Not an Oracle login."})
+            hub.lent.append(account_id)
+            try:
+                return await hub.session(account_id)
+            except CloudError as exc:  # as the hub answers it
+                detail = {"code": "cloud_login", "message": exc.message, "status": exc.status}
+                raise HTTPException(409, detail) from None
 
         @api.post("/internal/cloud/accounts/{account_id}/credentials")
         async def credentials(account_id: str) -> dict:

@@ -64,6 +64,10 @@ class HubCloud:
         )
         return answer["headers"]
 
+    async def session(self, account_id: str) -> dict:
+        """An Oracle Cloud session token and its throwaway key for one run: never cached."""
+        return await self._call("POST", f"/internal/cloud/accounts/{_seg(account_id)}/session")
+
     async def notify(self, title: str, link: str) -> bool:
         """A bell notice; False when the hub did not take it, so the caller tries next time."""
         body = {"app": "infra", "title": title[:200], "link": link, "level": "warning"}

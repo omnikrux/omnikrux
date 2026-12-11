@@ -720,6 +720,8 @@ _OCI_READ_ONLY = (
 )
 # the Cloud app's reads: Resource Search (a POST that only reads) and the list and get calls
 _OCI_X = re.compile(rf"/oci/x/(?P<service>[a-z]+)/{_OCI_REGION}/(?P<rest>.+)")
+# Cloud changes: the Identity data plane's GenerateUserSecurityToken (a session token)
+_OCI_UPST = re.compile(rf"/oci/auth/{_OCI_REGION}/v1/token/upst/actions/GenerateUpst")
 
 
 def _oci_read_only(request: CloudRequest) -> bool:
@@ -756,6 +758,9 @@ class FakeOci:
         self.denied: set[str] = set()
         self.refused: set[tuple[str, str]] = set()
         self.readers: set[str] = {"Signature fake-hub"}
+        # session tokens made, each to the public key it is bound to; refuse them all when set
+        self.sessions: dict[str, bytes] = {}
+        self.upst_refused = False
 
     def add_oke(
         self, region, name, *, server, compartment=None, public=True, pools=None, tags=None
@@ -870,6 +875,24 @@ class FakeOci:
                 if all(d.get(k) == v for k, v in wanted.items())]  # fmt: skip
         return self._page(request, rows)
 
+    def upst_response(self, target, headers, payload):
+        if not self.verifies("POST", target, headers, payload):
+            return web.json_response({"code": "NotAuthenticated"}, status=401)
+        if self.upst_refused:
+            return web.json_response({"code": "NotAuthorizedOrNotFound"}, status=404)
+        try:
+            body = json.loads(payload)
+            public = body["publicKey"].encode()
+            minutes = body["sessionExpirationInMinutes"]
+            rsa_key = isinstance(serialization.load_pem_public_key(public), rsa.RSAPublicKey)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            rsa_key = False
+        if not rsa_key or type(minutes) is not int or not 5 <= minutes <= 60:
+            return web.json_response({"code": "InvalidParameter"}, status=400)
+        token = f"fake-upst.{len(self.sessions)}"
+        self.sessions[token] = public
+        return web.json_response({"token": token})
+
     def response(self, route, match, request):
         if route is _OCI_TENANCY and match["id"] == self.tenancy["id"]:
             return web.json_response(self.tenancy)
@@ -926,6 +949,7 @@ class FakeCloud:
                 "oci_identity": f"{self.url}/oci/identity/{{region}}",
                 "oci_containerengine": f"{self.url}/oci/containerengine/{{region}}",
                 "oci_cluster_request": f"{self.url}/oci/cluster-request/{{region}}",
+                "oci_auth": f"{self.url}/oci/auth/{{region}}",
             }
         )
 
@@ -936,6 +960,8 @@ class FakeCloud:
             if not _aws_read_only(request)
             and not _gcp_read_only(request)
             and not _oci_read_only(request)
+            # a session token changes nothing in the estate
+            and not (request.method == "POST" and _OCI_UPST.fullmatch(request.path))
             and not any(
                 request.method == method and route.fullmatch(request.path)
                 for method, route in (*_READ_ONLY, *_OCI_READ_ONLY)
@@ -983,6 +1009,8 @@ class FakeCloud:
         if oci_route is not None:
             route, match = oci_route
             return self.oci.response(route, match, request)
+        if request.method == "POST" and _OCI_UPST.fullmatch(request.path):
+            return self.oci.upst_response(request.raw_path, request.headers, payload)
         if estate := _OCI_X.fullmatch(request.path):
             return self.oci.estate_response(request, estate)
         response = await self.aws.handle(request, body, payload)

@@ -1,8 +1,8 @@
 """Write the code for Oracle Cloud end to end through the API, with OpenTofu scripted from the
 hand-made recording in `tests/infra/codify_oci/` (oracle/oci 9.14.0). It proves the shaping of
 the code, the references, the provider block and that a seeded secret becomes a question; no real
-Oracle Cloud account or emulator answered it. The run's login is stubbed: real runs still say
-Oracle Cloud changes come in a later step, because the API key never leaves the hub."""
+Oracle Cloud account or emulator answered it. The hub's session token is stubbed; the run
+writes it as the provider's `SecurityToken` login."""
 
 import asyncio
 import json
@@ -90,13 +90,14 @@ def fake(infra) -> FakeTofu:
 
 
 @pytest.fixture
-def signed(monkeypatch):
-    """shortcut: the run's OCI login is stubbed, until the hub signs for OpenTofu (later part)."""
+def signed(infra):
+    """The hub's session token for each run (its minting is tested in tests/cloud/test_oci.py)."""
 
-    async def no_env(hub, accounts, folder):
-        return {}
+    async def session(account_id):
+        return {"token": "UPST", "private_key": "THROWAWAY", "fingerprint": "ab:01",
+                "tenancy": TENANCY, "region": REGION}  # fmt: skip
 
-    monkeypatch.setattr("omnikrux.infra.codify.cloud_env", no_env)
+    infra.hub.session = session
 
 
 async def accepted(infra) -> dict[str, dict]:
@@ -172,13 +173,6 @@ async def test_oracle_code_imports_plans_nothing_and_asks_about_the_secrets(
     overview = await call(infra, "GET", "/overview")
     assert overview["code"]["needs_you"] == 0
     assert overview["code"]["in_code"] + overview["code"]["exceptions"] == len(ESTATE)
-
-
-async def test_a_real_oracle_run_still_waits_for_the_signed_login(infra, fake):
-    states = await accepted(infra)
-    run = await codify(infra, states.values())
-    assert "later step" in json.dumps(run), run
-    assert not fake.applied
 
 
 def test_oracle_code_never_points_at_a_fake_endpoint():

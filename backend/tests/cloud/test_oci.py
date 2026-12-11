@@ -611,6 +611,42 @@ async def test_lend_gives_tenancy_and_regions_only(oci_setup):
     assert lent == {"kind": "oci", "tenancy": TENANCY, "regions": [REGION, OTHER_REGION]}
 
 
+async def test_session_token_is_bound_to_a_new_key_and_the_api_key_stays(
+    fake_cloud, oci_setup, key
+):
+    adapter, account = oci_setup
+    lent = await adapter.session(account)
+    assert lent["kind"] == "oci_session" and lent["region"] == REGION
+    assert lent["tenancy"] == TENANCY and lent["token"] in fake_cloud.oci.sessions
+    throwaway = serialization.load_pem_private_key(lent["private_key"].encode(), None)
+    public = throwaway.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    assert fake_cloud.oci.sessions[lent["token"]] == public  # the token is bound to it
+    der = throwaway.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    assert lent["fingerprint"] == ":".join(f"{b:02x}" for b in hashlib.md5(der).digest())
+    assert throwaway.private_numbers() != key.private_numbers()
+    (request,) = [r for r in fake_cloud.requests if "GenerateUpst" in r.path]
+    assert auth_fields(request.headers["authorization"])["keyId"] == KEY_ID  # signed by the API key
+    assert json.loads(request.body)["sessionExpirationInMinutes"] == 60
+    # neither the API key's PEM nor any line of its body leaves the hub
+    api_key = pem(key).decode()
+    sent = json.dumps(lent) + request.body
+    assert all(line not in sent for line in api_key.splitlines() if not line.startswith("-"))
+    again = await adapter.session(account)
+    assert again["private_key"] != lent["private_key"]  # one key pair per run
+
+
+async def test_a_session_refused_says_what_to_check(fake_cloud, oci_setup):
+    adapter, account = oci_setup
+    fake_cloud.oci.upst_refused = True
+    with pytest.raises(CloudError, match="API key is still active") as refused:
+        await adapter.session(account)
+    assert refused.value.status == 404
+
+
 async def test_sign_signs_reads_and_search_on_the_login_regions(fake_cloud, oci_setup, key):
     adapter, account = oci_setup
     base = fake_cloud.endpoints().url("oci_iaas", region=OTHER_REGION)

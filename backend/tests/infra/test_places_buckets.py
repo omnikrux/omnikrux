@@ -210,5 +210,6 @@ async def test_a_state_bucket_plan_for_google_cloud_and_oci(infra, cloud, monkey
     assert answer.status_code == 422 and answer.json()["detail"]["code"] == "invalid_place"
     answer = await infra.client.post("/api/infra/accounts/oci1/state-bucket/plan",
                                      json=body | {"namespace": "axns"})  # fmt: skip
-    # OCI plans wait for the Oracle Cloud plan and apply work
-    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "not_yet", answer.text
+    assert answer.status_code == 201, answer.text  # Oracle Cloud plans run since L30
+    assert answer.json()["place"] == {"kind": "oci", "namespace": "axns", "bucket": "shop-states",
+                                      "region": "eu-frankfurt-1"}  # fmt: skip
