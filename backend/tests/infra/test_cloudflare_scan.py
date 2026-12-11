@@ -47,6 +47,9 @@ async def test_the_account_is_read_typed_owned_and_judged(tmp_path, fake_cloud):
         buckets = {r["name"]: r for r in (await get(it, "inventory/r2:bucket"))["rows"]}
         assert buckets["assets"]["cells"]["public"] == "Yes"
         assert buckets["private-logs"]["cells"]["public"] == "No"
+        assert (
+            buckets["assets"]["cells"]["region"] == "weur"
+        )  # the Location column reads the region
         universal = await resource(it, f"zones/{ZONE}/certificate_packs/{UNIVERSAL}")
         assert universal["resource"]["ownership"]["status"] == "cloud_made"
         advanced = await resource(it, f"zones/{ZONE}/certificate_packs/{CERT}")
@@ -104,3 +107,15 @@ async def test_the_audit_log_gives_the_successful_writes_the_drift_watcher_reads
         got, cut = await cloudflare_debug.writes(ctx, ["c1"], now - timedelta(hours=1), now)
     assert not cut and [n[0] for _, n in got] == ["R1", "R4"]
     assert f"zones/{ZONE}/records/R1" in got[0][1] and ZONE in got[0][1]
+
+
+def test_days_left_counts_whole_utc_days_like_the_screens():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from omnikrux.infra.inventory import _cell
+
+    row = SimpleNamespace(facts={"expires": "2026-12-22T09:00:00+00:00"})
+    # 9 days and 22 hours away is 10 on the calendar, the number the web app shows
+    assert _cell("days_left", row, None, datetime(2026, 12, 12, 11, 0, tzinfo=UTC)) == 10
+    assert _cell("days_left", row, None, datetime(2026, 12, 22, 23, 0, tzinfo=UTC)) == 0

@@ -1245,7 +1245,8 @@ it("connects a Cloudflare account with its ID and a token, naming the permission
   expect(post).not.toHaveBeenCalled();
   const id = "0123456789abcdef0123456789abcdef";
   fireEvent.change(form.getByLabelText("Account ID", { exact: false }), { target: { value: id } });
+  fireEvent.change(form.getByLabelText("Name", { exact: false }), { target: { value: "Shop" } });
   await user.click(form.getByRole("button", { name: "Connect" }));
   expect(await form.findByText("Credentials refused.")).toBeTruthy();
-  expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "cloudflare", source: "entered", project: id, token: "t".repeat(40) });
+  expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "cloudflare", source: "entered", project: id, name: "Shop", token: "t".repeat(40) });
 });

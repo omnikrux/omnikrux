@@ -37,7 +37,7 @@ export function accountInput(provider: CloudProvider, source: Source, form: Form
       return { provider, source: "entered", project: field("project"), token: secret.trim(),
         ...(spaces_access_key ? { spaces_access_key } : {}), ...(spaces_secret_key ? { spaces_secret_key } : {}) };
     }
-    case "cloudflare": return { provider, source: "entered", project: field("project").trim().toLowerCase(), token: secret.trim() };
+    case "cloudflare": return { provider, source: "entered", project: field("project").trim().toLowerCase(), ...(field("name") && { name: field("name") }), token: secret.trim() };
     case "oci": {
       const regions = parseRegions();
       return source === "cli" ? { provider, source, profile: field("profile"), regions }
@@ -96,7 +96,10 @@ export function AccountFields({ provider, source, login, keysOnly }: { provider:
         <input type="password" name="spaces_secret_key" autoComplete="off" />
       </label>
     </>;
-    case "cloudflare": return keysOnly ? null : <TextField label="Account ID" name="project"><small>The 32 character ID from the Cloudflare dashboard, on the right of any zone's Overview page.</small></TextField>;
+    case "cloudflare": return keysOnly ? null : <>
+      <TextField label="Name" name="name" required={false}><small>What to call this account here, e.g. Shop. Without one it shows its ID.</small></TextField>
+      <TextField label="Account ID" name="project"><small>The 32 character ID from the Cloudflare dashboard, on the right of any zone's Overview page.</small></TextField>
+    </>;
     case "oci": return <>
       {cli ? <LoginChoice label="Profile" name="profile" login={login} defaultValue="DEFAULT" /> : <>
         <TextField label="Tenancy OCID" name="tenancy_ocid" />

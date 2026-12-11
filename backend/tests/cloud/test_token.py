@@ -130,6 +130,16 @@ async def test_cloudflare_checks_the_token_against_the_account_and_lends_the_acc
     )
     try:
         assert (await adapter.verify(account)).scope == CF_ACCOUNT
+        assert (await adapter.verify(account)).name == CF_ACCOUNT  # no name typed: the id
+        named = AccountConfig(
+            "a",
+            "cloudflare",
+            "entered",
+            "",
+            {"project": CF_ACCOUNT, "name": "Shop"},
+            {"token": CF_TOKEN},
+        )
+        assert (await adapter.verify(named)).name == "Shop"
         lent = await adapter.lend(account)
         assert lent["token"] == CF_TOKEN and lent["account_id"] == CF_ACCOUNT
         bad = AccountConfig(

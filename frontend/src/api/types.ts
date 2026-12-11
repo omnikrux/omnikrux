@@ -108,7 +108,7 @@ export type AccountIn =
   | { provider: "gcp"; source: "entered"; project_id: string; service_account_key: string }
   | { provider: "hetzner"; source: "entered"; project: string; token: string }
   | { provider: "digitalocean"; source: "entered"; project: string; token: string; spaces_access_key?: string; spaces_secret_key?: string }
-  | { provider: "cloudflare"; source: "entered"; project: string; token: string }
+  | { provider: "cloudflare"; source: "entered"; project: string; name?: string; token: string }
   | { provider: "oci"; source: "cli"; profile?: string; regions?: string[] }
   | { provider: "oci"; source: "entered"; tenancy_ocid: string; user_ocid: string; fingerprint: string; private_key: string; passphrase?: string; regions: string[] };
 

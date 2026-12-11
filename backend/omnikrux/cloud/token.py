@@ -60,7 +60,9 @@ class TokenAdapter:
         await self._get(account, self._probe.replace("{project}", account.settings["project"]))
         # The API names no project for a token, so the name the user typed is the identity.
         project = account.settings["project"]
-        return AccountIdentity(project.casefold(), project, "API token")
+        return AccountIdentity(
+            project.casefold(), account.settings.get("name") or project, "API token"
+        )
 
     async def _get(self, account: AccountConfig, path: str) -> dict:
         return await self._http.json(
