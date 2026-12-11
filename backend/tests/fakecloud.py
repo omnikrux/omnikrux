@@ -939,7 +939,9 @@ class FakeHetzner:
         return web.json_response(
             {
                 what: items[(page - 1) * size : page * size],
-                "meta": {"pagination": {"next_page": page + 1 if len(items) > page * size else None}},
+                "meta": {
+                    "pagination": {"next_page": page + 1 if len(items) > page * size else None}
+                },
             }
         )
 

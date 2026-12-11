@@ -160,9 +160,7 @@ class _HetznerIn(_AccountInput):
     provider: Literal["hetzner"]
     source: Literal["entered"]
     project: str = Field(pattern=r"^[A-Za-z0-9 _.-]{1,64}$")
-    token: Annotated[
-        SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)
-    ]
+    token: Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
 
 
 AccountIn = Annotated[
