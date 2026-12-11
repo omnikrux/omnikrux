@@ -29,7 +29,12 @@ from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.tofu import run_env
 from omnikrux.infra.models import Environment
 from tests.infra import test_codify_azure, test_codify_gcp, test_codify_hetzner, test_codify_oci
-from tests.infra.test_codegen import CLOUDS, everything, hetzner_environment
+from tests.infra.test_codegen import (
+    CLOUDS,
+    digitalocean_environment,
+    everything,
+    hetzner_environment,
+)
 from tests.infra.test_environments import TOFU
 
 pytestmark = pytest.mark.skipif(TOFU is None, reason="OpenTofu is not installed")
@@ -223,6 +228,10 @@ async def test_every_hetzner_type_validates_and_its_ids_import(tmp_path):
     await asyncio.to_thread(
         imports_reach_the_read, head + blocks, tmp_path / "ids", login("hetzner", {"token": token})
     )
+
+
+async def test_every_digitalocean_type_validates(tmp_path):
+    await checked([codegen.render(digitalocean_environment())], [], tmp_path)
 
 
 async def test_google_write_the_code_validates_and_its_ids_import(infra, tmp_path):

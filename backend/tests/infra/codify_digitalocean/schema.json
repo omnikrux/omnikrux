@@ -1,0 +1,1685 @@
+{
+ "format_version": "1.0",
+ "provider_schemas": {
+  "registry.opentofu.org/digitalocean/digitalocean": {
+   "resource_schemas": {
+    "digitalocean_certificate": {
+     "block": {
+      "attributes": {
+       "certificate_chain": {
+        "optional": true,
+        "type": "string"
+       },
+       "domains": {
+        "optional": true,
+        "type": [
+         "set",
+         "string"
+        ]
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "leaf_certificate": {
+        "optional": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "not_after": {
+        "computed": true,
+        "type": "string"
+       },
+       "private_key": {
+        "optional": true,
+        "sensitive": true,
+        "type": "string"
+       },
+       "sha1_fingerprint": {
+        "computed": true,
+        "type": "string"
+       },
+       "state": {
+        "computed": true,
+        "type": "string"
+       },
+       "type": {
+        "optional": true,
+        "type": "string"
+       },
+       "uuid": {
+        "computed": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "timeouts": {
+        "block": {
+         "attributes": {
+          "create": {
+           "optional": true,
+           "type": "string"
+          },
+          "delete": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        },
+        "nesting_mode": "single"
+       }
+      }
+     },
+     "version": 1
+    },
+    "digitalocean_database_cluster": {
+     "block": {
+      "attributes": {
+       "database": {
+        "computed": true,
+        "type": "string"
+       },
+       "engine": {
+        "required": true,
+        "type": "string"
+       },
+       "eviction_policy": {
+        "optional": true,
+        "type": "string"
+       },
+       "host": {
+        "computed": true,
+        "type": "string"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "metrics_endpoints": {
+        "computed": true,
+        "type": [
+         "list",
+         "string"
+        ]
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "node_count": {
+        "required": true,
+        "type": "number"
+       },
+       "password": {
+        "computed": true,
+        "sensitive": true,
+        "type": "string"
+       },
+       "port": {
+        "computed": true,
+        "type": "number"
+       },
+       "private_host": {
+        "computed": true,
+        "type": "string"
+       },
+       "private_network_uuid": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "private_uri": {
+        "computed": true,
+        "sensitive": true,
+        "type": "string"
+       },
+       "project_id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "region": {
+        "required": true,
+        "type": "string"
+       },
+       "size": {
+        "required": true,
+        "type": "string"
+       },
+       "sql_mode": {
+        "optional": true,
+        "type": "string"
+       },
+       "storage_size_mib": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "tags": {
+        "optional": true,
+        "type": [
+         "set",
+         "string"
+        ]
+       },
+       "ui_database": {
+        "computed": true,
+        "type": "string"
+       },
+       "ui_host": {
+        "computed": true,
+        "type": "string"
+       },
+       "ui_password": {
+        "computed": true,
+        "sensitive": true,
+        "type": "string"
+       },
+       "ui_port": {
+        "computed": true,
+        "type": "number"
+       },
+       "ui_uri": {
+        "computed": true,
+        "sensitive": true,
+        "type": "string"
+       },
+       "ui_user": {
+        "computed": true,
+        "type": "string"
+       },
+       "uri": {
+        "computed": true,
+        "sensitive": true,
+        "type": "string"
+       },
+       "urn": {
+        "computed": true,
+        "type": "string"
+       },
+       "user": {
+        "computed": true,
+        "type": "string"
+       },
+       "version": {
+        "optional": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "backup_restore": {
+        "block": {
+         "attributes": {
+          "backup_created_at": {
+           "optional": true,
+           "type": "string"
+          },
+          "database_name": {
+           "required": true,
+           "type": "string"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "maintenance_window": {
+        "block": {
+         "attributes": {
+          "day": {
+           "required": true,
+           "type": "string"
+          },
+          "hour": {
+           "required": true,
+           "type": "string"
+          }
+         }
+        },
+        "nesting_mode": "list"
+       },
+       "storage_autoscale": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          },
+          "increment_gib": {
+           "optional": true,
+           "type": "number"
+          },
+          "threshold_percent": {
+           "optional": true,
+           "type": "number"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "timeouts": {
+        "block": {
+         "attributes": {
+          "create": {
+           "optional": true,
+           "type": "string"
+          },
+          "delete": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        },
+        "nesting_mode": "single"
+       }
+      }
+     },
+     "version": 0
+    },
+    "digitalocean_domain": {
+     "block": {
+      "attributes": {
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "ip_address": {
+        "optional": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "ttl": {
+        "computed": true,
+        "type": "number"
+       },
+       "urn": {
+        "computed": true,
+        "type": "string"
+       }
+      }
+     },
+     "version": 0
+    },
+    "digitalocean_droplet": {
+     "block": {
+      "attributes": {
+       "backups": {
+        "optional": true,
+        "type": "bool"
+       },
+       "created_at": {
+        "computed": true,
+        "type": "string"
+       },
+       "disk": {
+        "computed": true,
+        "type": "number"
+       },
+       "droplet_agent": {
+        "optional": true,
+        "type": "bool"
+       },
+       "gpu_partition_mode": {
+        "optional": true,
+        "type": "string"
+       },
+       "graceful_shutdown": {
+        "optional": true,
+        "type": "bool"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "image": {
+        "required": true,
+        "type": "string"
+       },
+       "ipv4_address": {
+        "computed": true,
+        "type": "string"
+       },
+       "ipv4_address_private": {
+        "computed": true,
+        "type": "string"
+       },
+       "ipv6": {
+        "optional": true,
+        "type": "bool"
+       },
+       "ipv6_address": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "locked": {
+        "computed": true,
+        "type": "bool"
+       },
+       "memory": {
+        "computed": true,
+        "type": "number"
+       },
+       "monitoring": {
+        "optional": true,
+        "type": "bool"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "price_hourly": {
+        "computed": true,
+        "type": "number"
+       },
+       "price_monthly": {
+        "computed": true,
+        "type": "number"
+       },
+       "private_networking": {
+        "computed": true,
+        "optional": true,
+        "type": "bool"
+       },
+       "public_networking": {
+        "computed": true,
+        "optional": true,
+        "type": "bool"
+       },
+       "region": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "resize_disk": {
+        "optional": true,
+        "type": "bool"
+       },
+       "size": {
+        "required": true,
+        "type": "string"
+       },
+       "ssh_keys": {
+        "optional": true,
+        "type": [
+         "set",
+         "string"
+        ]
+       },
+       "status": {
+        "computed": true,
+        "type": "string"
+       },
+       "tags": {
+        "optional": true,
+        "type": [
+         "set",
+         "string"
+        ]
+       },
+       "urn": {
+        "computed": true,
+        "type": "string"
+       },
+       "user_data": {
+        "optional": true,
+        "type": "string"
+       },
+       "vcpus": {
+        "computed": true,
+        "type": "number"
+       },
+       "volume_ids": {
+        "computed": true,
+        "optional": true,
+        "type": [
+         "set",
+         "string"
+        ]
+       },
+       "vpc_uuid": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "backup_policy": {
+        "block": {
+         "attributes": {
+          "hour": {
+           "optional": true,
+           "type": "number"
+          },
+          "plan": {
+           "optional": true,
+           "type": "string"
+          },
+          "weekday": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "timeouts": {
+        "block": {
+         "attributes": {
+          "create": {
+           "optional": true,
+           "type": "string"
+          },
+          "delete": {
+           "optional": true,
+           "type": "string"
+          },
+          "update": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        },
+        "nesting_mode": "single"
+       }
+      }
+     },
+     "version": 1
+    },
+    "digitalocean_firewall": {
+     "block": {
+      "attributes": {
+       "created_at": {
+        "computed": true,
+        "type": "string"
+       },
+       "droplet_ids": {
+        "optional": true,
+        "type": [
+         "set",
+         "number"
+        ]
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "pending_changes": {
+        "computed": true,
+        "type": [
+         "list",
+         [
+          "object",
+          {
+           "droplet_id": "number",
+           "removing": "bool",
+           "status": "string"
+          }
+         ]
+        ]
+       },
+       "status": {
+        "computed": true,
+        "type": "string"
+       },
+       "tags": {
+        "optional": true,
+        "type": [
+         "set",
+         "string"
+        ]
+       }
+      },
+      "block_types": {
+       "inbound_rule": {
+        "block": {
+         "attributes": {
+          "action": {
+           "optional": true,
+           "type": "string"
+          },
+          "port_range": {
+           "optional": true,
+           "type": "string"
+          },
+          "protocol": {
+           "required": true,
+           "type": "string"
+          },
+          "source_addresses": {
+           "optional": true,
+           "type": [
+            "set",
+            "string"
+           ]
+          },
+          "source_droplet_ids": {
+           "optional": true,
+           "type": [
+            "set",
+            "number"
+           ]
+          },
+          "source_kubernetes_ids": {
+           "optional": true,
+           "type": [
+            "set",
+            "string"
+           ]
+          },
+          "source_load_balancer_uids": {
+           "optional": true,
+           "type": [
+            "set",
+            "string"
+           ]
+          },
+          "source_tags": {
+           "optional": true,
+           "type": [
+            "set",
+            "string"
+           ]
+          }
+         }
+        },
+        "nesting_mode": "set"
+       },
+       "outbound_rule": {
+        "block": {
+         "attributes": {
+          "action": {
+           "optional": true,
+           "type": "string"
+          },
+          "destination_addresses": {
+           "optional": true,
+           "type": [
+            "set",
+            "string"
+           ]
+          },
+          "destination_droplet_ids": {
+           "optional": true,
+           "type": [
+            "set",
+            "number"
+           ]
+          },
+          "destination_kubernetes_ids": {
+           "optional": true,
+           "type": [
+            "set",
+            "string"
+           ]
+          },
+          "destination_load_balancer_uids": {
+           "optional": true,
+           "type": [
+            "set",
+            "string"
+           ]
+          },
+          "destination_tags": {
+           "optional": true,
+           "type": [
+            "set",
+            "string"
+           ]
+          },
+          "port_range": {
+           "optional": true,
+           "type": "string"
+          },
+          "protocol": {
+           "required": true,
+           "type": "string"
+          }
+         }
+        },
+        "nesting_mode": "set"
+       }
+      }
+     },
+     "version": 0
+    },
+    "digitalocean_kubernetes_cluster": {
+     "block": {
+      "attributes": {
+       "auto_upgrade": {
+        "optional": true,
+        "type": "bool"
+       },
+       "cluster_subnet": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "created_at": {
+        "computed": true,
+        "type": "string"
+       },
+       "destroy_all_associated_resources": {
+        "optional": true,
+        "type": "bool"
+       },
+       "endpoint": {
+        "computed": true,
+        "type": "string"
+       },
+       "gpu_operator_ready": {
+        "optional": true,
+        "type": "bool"
+       },
+       "ha": {
+        "computed": true,
+        "optional": true,
+        "type": "bool"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "ipv4_address": {
+        "computed": true,
+        "type": "string"
+       },
+       "isolated_workers": {
+        "optional": true,
+        "type": "bool"
+       },
+       "kube_config": {
+        "computed": true,
+        "sensitive": true,
+        "type": [
+         "list",
+         [
+          "object",
+          {
+           "client_certificate": "string",
+           "client_key": "string",
+           "cluster_ca_certificate": "string",
+           "expires_at": "string",
+           "host": "string",
+           "raw_config": "string",
+           "token": "string"
+          }
+         ]
+        ]
+       },
+       "kubeconfig_expire_seconds": {
+        "optional": true,
+        "type": "number"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "region": {
+        "required": true,
+        "type": "string"
+       },
+       "registry_integration": {
+        "optional": true,
+        "type": "bool"
+       },
+       "service_subnet": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "status": {
+        "computed": true,
+        "type": "string"
+       },
+       "surge_upgrade": {
+        "optional": true,
+        "type": "bool"
+       },
+       "tags": {
+        "optional": true,
+        "type": [
+         "set",
+         "string"
+        ]
+       },
+       "updated_at": {
+        "computed": true,
+        "type": "string"
+       },
+       "urn": {
+        "computed": true,
+        "type": "string"
+       },
+       "version": {
+        "required": true,
+        "type": "string"
+       },
+       "vpc_uuid": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "worker_subnet_uuid": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "amd_gpu_device_metrics_exporter_plugin": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "amd_gpu_device_plugin": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "amd_gpu_dra_driver": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "cluster_autoscaler_configuration": {
+        "block": {
+         "attributes": {
+          "expanders": {
+           "optional": true,
+           "type": [
+            "list",
+            "string"
+           ]
+          },
+          "scale_down_unneeded_time": {
+           "optional": true,
+           "type": "string"
+          },
+          "scale_down_utilization_threshold": {
+           "optional": true,
+           "type": "number"
+          }
+         }
+        },
+        "nesting_mode": "list"
+       },
+       "control_plane_firewall": {
+        "block": {
+         "attributes": {
+          "allowed_addresses": {
+           "required": true,
+           "type": [
+            "list",
+            "string"
+           ]
+          },
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "coredns_autoscaler": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "insights": {
+        "block": {
+         "attributes": {
+          "logs": {
+           "optional": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "maintenance_policy": {
+        "block": {
+         "attributes": {
+          "day": {
+           "computed": true,
+           "optional": true,
+           "type": "string"
+          },
+          "duration": {
+           "computed": true,
+           "type": "string"
+          },
+          "start_time": {
+           "computed": true,
+           "optional": true,
+           "type": "string"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "nfs_csi_plugin": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "node_pool": {
+        "block": {
+         "attributes": {
+          "actual_node_count": {
+           "computed": true,
+           "type": "number"
+          },
+          "auto_scale": {
+           "optional": true,
+           "type": "bool"
+          },
+          "gpu_partition_mode": {
+           "optional": true,
+           "type": "string"
+          },
+          "id": {
+           "computed": true,
+           "type": "string"
+          },
+          "labels": {
+           "optional": true,
+           "type": [
+            "map",
+            "string"
+           ]
+          },
+          "max_nodes": {
+           "optional": true,
+           "type": "number"
+          },
+          "min_nodes": {
+           "optional": true,
+           "type": "number"
+          },
+          "name": {
+           "required": true,
+           "type": "string"
+          },
+          "node_count": {
+           "optional": true,
+           "type": "number"
+          },
+          "nodes": {
+           "computed": true,
+           "type": [
+            "list",
+            [
+             "object",
+             {
+              "created_at": "string",
+              "droplet_id": "string",
+              "id": "string",
+              "name": "string",
+              "status": "string",
+              "updated_at": "string"
+             }
+            ]
+           ]
+          },
+          "size": {
+           "required": true,
+           "type": "string"
+          },
+          "tags": {
+           "optional": true,
+           "type": [
+            "set",
+            "string"
+           ]
+          }
+         },
+         "block_types": {
+          "taint": {
+           "block": {
+            "attributes": {
+             "effect": {
+              "required": true,
+              "type": "string"
+             },
+             "key": {
+              "required": true,
+              "type": "string"
+             },
+             "value": {
+              "required": true,
+              "type": "string"
+             }
+            }
+           },
+           "nesting_mode": "set"
+          }
+         }
+        },
+        "max_items": 1,
+        "min_items": 1,
+        "nesting_mode": "list"
+       },
+       "nvidia_gpu_device_plugin": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "nvidia_gpu_dra_driver": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "p2p_oci_registry_plugin": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "rdma_shared_device_plugin": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "routing_agent": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "sso": {
+        "block": {
+         "attributes": {
+          "client_id": {
+           "optional": true,
+           "type": "string"
+          },
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          },
+          "issuer_url": {
+           "optional": true,
+           "type": "string"
+          },
+          "required": {
+           "optional": true,
+           "type": "bool"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "timeouts": {
+        "block": {
+         "attributes": {
+          "create": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        },
+        "nesting_mode": "single"
+       }
+      }
+     },
+     "version": 3
+    },
+    "digitalocean_loadbalancer": {
+     "block": {
+      "attributes": {
+       "algorithm": {
+        "optional": true,
+        "type": "string"
+       },
+       "disable_lets_encrypt_dns_records": {
+        "optional": true,
+        "type": "bool"
+       },
+       "droplet_ids": {
+        "computed": true,
+        "optional": true,
+        "type": [
+         "set",
+         "number"
+        ]
+       },
+       "droplet_tag": {
+        "optional": true,
+        "type": "string"
+       },
+       "enable_backend_keepalive": {
+        "optional": true,
+        "type": "bool"
+       },
+       "enable_proxy_protocol": {
+        "optional": true,
+        "type": "bool"
+       },
+       "http_idle_timeout_seconds": {
+        "computed": true,
+        "optional": true,
+        "type": "number"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "ip": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "ipv6": {
+        "computed": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "network": {
+        "optional": true,
+        "type": "string"
+       },
+       "network_stack": {
+        "optional": true,
+        "type": "string"
+       },
+       "project_id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "redirect_http_to_https": {
+        "optional": true,
+        "type": "bool"
+       },
+       "region": {
+        "optional": true,
+        "type": "string"
+       },
+       "size": {
+        "optional": true,
+        "type": "string"
+       },
+       "size_unit": {
+        "computed": true,
+        "optional": true,
+        "type": "number"
+       },
+       "status": {
+        "computed": true,
+        "type": "string"
+       },
+       "subnet_uuid": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "target_load_balancer_ids": {
+        "computed": true,
+        "optional": true,
+        "type": [
+         "set",
+         "string"
+        ]
+       },
+       "tls_cipher_policy": {
+        "optional": true,
+        "type": "string"
+       },
+       "type": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "urn": {
+        "computed": true,
+        "type": "string"
+       },
+       "vpc_uuid": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "domains": {
+        "block": {
+         "attributes": {
+          "certificate_id": {
+           "computed": true,
+           "type": "string"
+          },
+          "certificate_name": {
+           "computed": true,
+           "optional": true,
+           "type": "string"
+          },
+          "is_managed": {
+           "optional": true,
+           "type": "bool"
+          },
+          "name": {
+           "required": true,
+           "type": "string"
+          },
+          "ssl_validation_error_reasons": {
+           "computed": true,
+           "type": [
+            "list",
+            "string"
+           ]
+          },
+          "verification_error_reasons": {
+           "computed": true,
+           "type": [
+            "list",
+            "string"
+           ]
+          }
+         }
+        },
+        "nesting_mode": "set"
+       },
+       "firewall": {
+        "block": {
+         "attributes": {
+          "allow": {
+           "optional": true,
+           "type": [
+            "list",
+            "string"
+           ]
+          },
+          "deny": {
+           "optional": true,
+           "type": [
+            "list",
+            "string"
+           ]
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "set"
+       },
+       "forwarding_rule": {
+        "block": {
+         "attributes": {
+          "certificate_id": {
+           "computed": true,
+           "optional": true,
+           "type": "string"
+          },
+          "certificate_name": {
+           "computed": true,
+           "optional": true,
+           "type": "string"
+          },
+          "entry_port": {
+           "required": true,
+           "type": "number"
+          },
+          "entry_protocol": {
+           "required": true,
+           "type": "string"
+          },
+          "target_port": {
+           "required": true,
+           "type": "number"
+          },
+          "target_protocol": {
+           "required": true,
+           "type": "string"
+          },
+          "tls_passthrough": {
+           "optional": true,
+           "type": "bool"
+          }
+         }
+        },
+        "nesting_mode": "set"
+       },
+       "glb_settings": {
+        "block": {
+         "attributes": {
+          "failover_threshold": {
+           "optional": true,
+           "type": "number"
+          },
+          "region_priorities": {
+           "optional": true,
+           "type": [
+            "map",
+            "number"
+           ]
+          },
+          "target_port": {
+           "required": true,
+           "type": "number"
+          },
+          "target_protocol": {
+           "required": true,
+           "type": "string"
+          }
+         },
+         "block_types": {
+          "cdn": {
+           "block": {
+            "attributes": {
+             "is_enabled": {
+              "optional": true,
+              "type": "bool"
+             }
+            }
+           },
+           "max_items": 1,
+           "nesting_mode": "list"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "healthcheck": {
+        "block": {
+         "attributes": {
+          "check_interval_seconds": {
+           "optional": true,
+           "type": "number"
+          },
+          "healthy_threshold": {
+           "optional": true,
+           "type": "number"
+          },
+          "path": {
+           "optional": true,
+           "type": "string"
+          },
+          "port": {
+           "required": true,
+           "type": "number"
+          },
+          "protocol": {
+           "required": true,
+           "type": "string"
+          },
+          "response_timeout_seconds": {
+           "optional": true,
+           "type": "number"
+          },
+          "unhealthy_threshold": {
+           "optional": true,
+           "type": "number"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "sticky_sessions": {
+        "block": {
+         "attributes": {
+          "cookie_name": {
+           "optional": true,
+           "type": "string"
+          },
+          "cookie_ttl_seconds": {
+           "optional": true,
+           "type": "number"
+          },
+          "type": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       }
+      }
+     },
+     "version": 1
+    },
+    "digitalocean_record": {
+     "block": {
+      "attributes": {
+       "domain": {
+        "required": true,
+        "type": "string"
+       },
+       "flags": {
+        "optional": true,
+        "type": "number"
+       },
+       "fqdn": {
+        "computed": true,
+        "type": "string"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "port": {
+        "optional": true,
+        "type": "number"
+       },
+       "priority": {
+        "optional": true,
+        "type": "number"
+       },
+       "tag": {
+        "optional": true,
+        "type": "string"
+       },
+       "ttl": {
+        "computed": true,
+        "optional": true,
+        "type": "number"
+       },
+       "type": {
+        "required": true,
+        "type": "string"
+       },
+       "value": {
+        "required": true,
+        "type": "string"
+       },
+       "weight": {
+        "optional": true,
+        "type": "number"
+       }
+      }
+     },
+     "version": 0
+    },
+    "digitalocean_reserved_ip": {
+     "block": {
+      "attributes": {
+       "droplet_id": {
+        "optional": true,
+        "type": "number"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "ip_address": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "region": {
+        "required": true,
+        "type": "string"
+       },
+       "urn": {
+        "computed": true,
+        "type": "string"
+       }
+      }
+     },
+     "version": 0
+    },
+    "digitalocean_ssh_key": {
+     "block": {
+      "attributes": {
+       "fingerprint": {
+        "computed": true,
+        "type": "string"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "public_key": {
+        "required": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "timeouts": {
+        "block": {
+         "attributes": {
+          "create": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        },
+        "nesting_mode": "single"
+       }
+      }
+     },
+     "version": 0
+    },
+    "digitalocean_volume": {
+     "block": {
+      "attributes": {
+       "description": {
+        "optional": true,
+        "type": "string"
+       },
+       "droplet_ids": {
+        "computed": true,
+        "type": [
+         "set",
+         "number"
+        ]
+       },
+       "filesystem_label": {
+        "computed": true,
+        "type": "string"
+       },
+       "filesystem_type": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "initial_filesystem_label": {
+        "optional": true,
+        "type": "string"
+       },
+       "initial_filesystem_type": {
+        "optional": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "region": {
+        "required": true,
+        "type": "string"
+       },
+       "size": {
+        "required": true,
+        "type": "number"
+       },
+       "snapshot_id": {
+        "optional": true,
+        "type": "string"
+       },
+       "tags": {
+        "optional": true,
+        "type": [
+         "set",
+         "string"
+        ]
+       },
+       "urn": {
+        "computed": true,
+        "type": "string"
+       }
+      }
+     },
+     "version": 0
+    },
+    "digitalocean_vpc": {
+     "block": {
+      "attributes": {
+       "created_at": {
+        "computed": true,
+        "type": "string"
+       },
+       "default": {
+        "computed": true,
+        "type": "bool"
+       },
+       "description": {
+        "optional": true,
+        "type": "string"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "ip_range": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "region": {
+        "required": true,
+        "type": "string"
+       },
+       "urn": {
+        "computed": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "timeouts": {
+        "block": {
+         "attributes": {
+          "delete": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        },
+        "nesting_mode": "single"
+       }
+      }
+     },
+     "version": 0
+    }
+   }
+  }
+ }
+}

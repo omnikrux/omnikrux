@@ -25,6 +25,8 @@ def why(provider: str, exc: Exception) -> tuple[str, str | None]:
         if exc.status == 403 or (exc.code or "").startswith("AccessDenied"):
             if provider == "aws":
                 return "the AWS login needs pricing:GetProducts", None
+            if provider == "digitalocean":
+                return "the DigitalOcean token needs droplet:read", None
             return "the login may not read the price list", None
     return "the price list could not be reached", None
 
