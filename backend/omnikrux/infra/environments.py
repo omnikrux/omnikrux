@@ -591,6 +591,7 @@ async def add_environment(body: NewEnvironment, request: Request, session: Sessi
     regions = {r["region"] for r in account.regions or []}
     if body.region and regions and body.region not in regions:
         raise fail(422, "invalid", f"This account has no region {body.region}.")
+    not_state(body.service)
     await name_free(session, body.service, body.name)
     record = await begin(request, "infra_environment_add", "environment",
                          f"{body.service}/{body.name}", {})  # fmt: skip
@@ -614,6 +615,16 @@ async def add_environment(body: NewEnvironment, request: Request, session: Sessi
         ) from None
     await finish(request, record, True)
     return await environment_out(request, session, environment)
+
+
+def not_state(service: str) -> None:
+    """State environments come only from Places, which finds them by service and name."""
+    from omnikrux.infra.places import STATE_SERVICE  # here: places imports this module
+
+    if service == STATE_SERVICE:
+        raise fail(
+            422, "reserved", "That service is kept for state buckets. Set one up from Places."
+        )
 
 
 async def name_free(session, service: str, name: str) -> None:
@@ -935,6 +946,7 @@ async def keep_snapshot(snapshot_id: str, request: Request, session: Session) ->
 
 @router.post("/environments/adopt", status_code=201)
 async def adopt(body: Adopt, request: Request, response: Response, session: Session) -> dict:
+    not_state(body.service)
     group = await session.get(Group, (body.service, body.environment))
     if group is None or group.status != "suggested":
         raise fail(404, "not_found", "This group isn't waiting to be adopted.")

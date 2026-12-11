@@ -123,6 +123,20 @@ async def test_a_protected_environment_wants_its_name_to_unprotect_or_remove(api
     assert actions(api.hub)[-1] == ("infra_environment_remove", "succeeded")
 
 
+async def test_no_one_creates_or_adopts_a_state_environment(api):
+    """Places finds a state bucket's environment by service and name, so only Places makes one."""
+    admin = token(("admin", None))
+    body = {"service": "omnikrux-state", "name": "main", "account_id": "az1"}
+    for path in (f"{V1}/environments", "/api/infra/environments"):
+        answer = await api.client.post(path, json=body, headers=admin)
+        assert answer.status_code == 422 and code(answer) == "reserved", path
+    answer = await api.client.post(
+        "/api/infra/environments/adopt", json={"service": "omnikrux-state"}, headers=admin
+    )
+    assert answer.status_code == 422 and code(answer) == "reserved"
+    assert (await api.client.get(f"{V1}/environments", headers=admin)).json() == []
+
+
 async def test_its_schema_lists_only_the_v1_routes(api):
     schema = (await api.client.get(f"{V1}/openapi.json", headers=OPERATOR)).json()
     assert schema["paths"] and all(p.startswith(V1 + "/") for p in schema["paths"])
