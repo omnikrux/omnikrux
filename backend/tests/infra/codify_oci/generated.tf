@@ -91,6 +91,7 @@ resource "oci_core_instance" "web" {
     service = "shop"
   }
   metadata = {
+    app_init            = "DB_HOST=orders;DB_PASS=0racleSeeded7731"
     ssh_authorized_keys = "ssh-ed25519 AAAAC3Nz shop"
     user_data           = "0racleSeeded7731"
   }

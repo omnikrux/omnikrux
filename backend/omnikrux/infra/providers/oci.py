@@ -213,7 +213,7 @@ async def collect(ctx: Ctx) -> Collected:
     if denied and refused_regions == len(regions):
         raise denied
     out = list(seen.values())
-    names = {tenancy: "root"} | {f.native_id: f.name for f in out if f.type == "Compartment"}
+    names = {tenancy: "root"} | _compartments(out)
     for f in out:
         f.cells["compartment"] = names.get(f.scope, f.scope)
     refused: dict[tuple[str, str], str] = {}  # (type, region) to the compartment that refused it
@@ -281,16 +281,35 @@ async def _documents(ctx, out: list[Found], names: dict, refused: dict) -> tuple
         buckets = [b for b in out if b.type == "Bucket" and b.region == region]
         try:
             ns = await _send(ctx, "GET", f"{base}/n/", "read the Object Storage namespace")
-            for b in buckets:
-                url = f"{base}/n/{quote(str(ns), safe='')}/b/{quote(b.name, safe='')}"
-                docs[b.native_id] = {"namespace": ns} | await _send(
-                    ctx, "GET", url, f"read bucket {b.name}"
-                )
         except CloudError as exc:
             if exc.status not in _DENIED:
                 raise
             refused.setdefault(("Bucket", region), names.get(buckets[0].scope, buckets[0].scope))
+            continue
+        for b in buckets:  # one bucket it may not read hides only that one
+            url = f"{base}/n/{quote(str(ns), safe='')}/b/{quote(b.name, safe='')}"
+            try:
+                doc = await _send(ctx, "GET", url, f"read bucket {b.name}")
+            except CloudError as exc:
+                if exc.status not in _DENIED:
+                    raise
+                refused.setdefault(("Bucket", region), names.get(b.scope, b.scope))
+                continue
+            docs[b.native_id] = {"namespace": ns} | doc
     return docs, attachments, known
+
+
+def _compartments(out: list[Found]) -> dict[str, str]:
+    """Compartment OCID to its name; a name two compartments share gets its path, such as
+    shop/dev, since a name is unique only among siblings."""
+    plain = {f.native_id: (f.name, f.scope) for f in out if f.type == "Compartment"}
+    taken = Counter(name for name, _ in plain.values())
+
+    def path(ocid: str, depth: int = 0) -> str:
+        name, parent = plain[ocid]
+        return name if parent not in plain or depth > 6 else f"{path(parent, depth + 1)}/{name}"
+
+    return {c: path(c) if taken[name] > 1 else name for c, (name, _) in plain.items()}
 
 
 def _typed(t: str, doc: dict) -> tuple[dict, dict]:

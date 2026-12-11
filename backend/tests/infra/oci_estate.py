@@ -104,6 +104,8 @@ def estate(cloud) -> None:
         "ipAddresses": [{"ipAddress": "130.61.0.2"}],
         "listeners": {"https": {"protocol": "HTTP", "port": 443}}},
         "iaas/20170115/loadBalancers", SHOP, "ACTIVE")  # fmt: skip
+    # a bucket gone between the search and its read: only that one is not read in full
+    add("Bucket", ocid("bucket", "gone"), "gone", PROD_C, state="ACTIVE")
     for bucket, name, access, tags in ((ASSETS, "shop-assets", "ObjectRead", SHOP),
                                        (LOGS, "shop-logs", "NoPublicAccess", SHOP),
                                        (STATE, "tf-state", "NoPublicAccess",

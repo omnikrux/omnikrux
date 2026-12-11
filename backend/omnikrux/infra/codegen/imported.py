@@ -230,6 +230,9 @@ def name_of(text: str, used: set[str]) -> str:
     return name
 
 
+DROPPED = "\x00"  # a line taken out, kept in place so the lines after it keep their index
+
+
 @dataclass
 class Item:
     """One argument as OpenTofu wrote it (all its lines), or a nested block and its items."""
@@ -240,7 +243,7 @@ class Item:
 
     def text(self) -> list[str]:
         if self.items is None:
-            return self.lines
+            return [line for line in self.lines if line != DROPPED]
         head = self.lines[0]
         pad = head[: len(head) - len(head.lstrip())]
         return [head, *(line for item in self.items for line in item.text()), f"{pad}}}"]
@@ -384,6 +387,14 @@ def secrets(items: list[Item], tf: str = "") -> list[Found]:
     """Values named like a secret, and every other line that holds one of their values. `tf`
     is the resource type, for the names one provider adds."""
     named = OCI_SECRET_NAME if tf.startswith("oci_") else SECRET_NAME
+    oracle = tf.startswith("oci_")
+
+    def secret(top: str, key: str) -> bool:
+        # an Oracle instance's metadata values are all hidden at scan, but its SSH keys and OKE's
+        if oracle and top in ("metadata", "extended_metadata") and key != top:
+            return key != "ssh_authorized_keys" and not key.startswith("oke-")
+        return bool(named.search(key))
+
     spots: list[tuple[str, str, Item, int, str, str]] = []  # path, label, item, line, key, value
     texts: list[Found] = []  # a heredoc named like a secret: its whole text, never moveable
 
@@ -404,7 +415,7 @@ def secrets(items: list[Item], tf: str = "") -> list[Found]:
                     closer, text = opened.group(1), []
                     key = item.name if index == 0 else line.partition("=")[0].strip().strip('"')
                 elif closer is not None and line.strip() == closer:
-                    if named.search(key) and "".join(text).strip():
+                    if secret(item.name, key) and "".join(text).strip():
                         place = (
                             (here, shown)
                             if key == item.name
@@ -427,7 +438,7 @@ def secrets(items: list[Item], tf: str = "") -> list[Found]:
                     spots.append((here, shown, item, index, "", line))
 
     walk(items, "", "")
-    values = {value for _, _, _, _, key, value in spots if key and value and named.search(key)}
+    values = {v for _, _, item, _, key, v in spots if key and v and secret(item.name, key)}
     found = []
     for path, label, item, index, key, value in spots:
         held = [v for v in values if v in value]
@@ -458,7 +469,7 @@ def drop_line(found: Found) -> None:
     if index == 0:
         item.lines.clear()
     else:
-        del item.lines[index]
+        item.lines[index] = DROPPED
 
 
 def references(items: list[Item], refs: dict[str, str]) -> list[Item]:

@@ -137,11 +137,12 @@ async def test_oracle_code_imports_plans_nothing_and_asks_about_the_secrets(
     assert sorted((q["kind"], q["label"]) for q in questions) == [
         ("never_returned", "admin_password"),  # the autonomous database and the MySQL system
         ("never_returned", "admin_password"),
+        ("returned_secret", "metadata.app_init"),  # every metadata value but the SSH keys
         ("returned_secret", "metadata.user_data"),
     ], questions
     never = [q for q in questions if q["kind"] == "never_returned"]
-    user_data = next(q for q in questions if q["kind"] == "returned_secret")
-    assert user_data["choices"][0]["id"] == "keep"  # a value it can move out
+    secrets = [q for q in questions if q["kind"] == "returned_secret"]
+    assert all(q["choices"][0]["id"] == "keep" for q in secrets)  # values it can move out
 
     overview = await call(infra, "GET", "/overview")
     found = [(await call(infra, "GET", f"/resources/{rules.resource_id('oci1', f.native_id)}"))
@@ -152,13 +153,16 @@ async def test_oracle_code_imports_plans_nothing_and_asks_about_the_secrets(
     assert overview["code"]["needs_you"] == 3
     assert overview["code"]["in_code"] == len(ESTATE) - 3
 
-    await call(infra, "POST", f"/questions/{user_data['id']}",
-               {"choice": "ignore", "reason": "Set by the image pipeline"})  # fmt: skip
+    for q in secrets:
+        await call(infra, "POST", f"/questions/{q['id']}",
+                   {"choice": "ignore", "reason": "Set by the image pipeline"})  # fmt: skip
     for q in never:
         await call(infra, "POST", f"/questions/{q['id']}", {"choice": "generate"})
     await written(infra)
     code = await code_of(infra)
-    assert 'resource "oci_core_instance"' in code and not re.search(r"(?m)^\s*user_data\s*=", code)
+    assert 'resource "oci_core_instance"' in code and not re.search(
+        r"(?m)^\s*(user_data|app_init)\s*=", code
+    )
     assert re.search(r"ignore_changes\s*=\s*\[[^]]*metadata", code)
     assert len(re.findall(r"admin_password\s*=\s*var\.\w+", code)) == 2
     # the subnets live in the network compartment's state: the databases look them up

@@ -4,7 +4,7 @@ import pytest
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.providers import oci
-from omnikrux.infra.providers.base import Stored
+from omnikrux.infra.providers.base import Found, Stored
 from tests.infra.test_providers_fakes import FakeHttp, make_ctx
 
 CREDS = {"kind": "oci", "tenancy": "ocid1.tenancy.x", "regions": ["eu-frankfurt-1", "uk-london-1"]}
@@ -98,3 +98,15 @@ async def test_security_list_detail_and_bucket_public():
     )
     assert got.facts == {"public": True}
     assert (await oci.detail(make_ctx(CREDS, http), Stored("n", "n", "NetworkLoadBalancer", "lb", "c", "eu-frankfurt-1"))).rich is False  # fmt: skip
+
+
+def test_compartments_that_share_a_name_are_told_apart_by_their_path():
+    from omnikrux.infra.providers.oci import _compartments
+
+    def comp(ocid, name, parent):
+        return Found(ocid, name, "Compartment", "other", parent, None, None, {})
+
+    out = [comp("c.shop", "shop", "t"), comp("c.data", "data", "t"),
+           comp("c.sd", "dev", "c.shop"), comp("c.dd", "dev", "c.data")]  # fmt: skip
+    assert _compartments(out) == {"c.shop": "shop", "c.data": "data", "c.sd": "shop/dev",
+                                  "c.dd": "data/dev"}  # fmt: skip
