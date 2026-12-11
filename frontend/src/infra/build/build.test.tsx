@@ -103,6 +103,16 @@ describe("environments", () => {
     await waitFor(() => expect(location.hash).toBe("#/infra/build/e1"));
     expect(sent("POST", "/api/infra/environments/adopt")[1].body).toEqual({ service: "shop", environment: "prod", include: ["r1"] });
   });
+  it("adopts Oracle resources", async () => {
+    routes["POST /api/infra/environments/adopt"] = body => body.preview
+      ? [200, { resources: [{ id: "r1", name: "web-1", type: "Instance", provider: "oci", include: true, reason: null, pickable: true }] }]
+      : [200, { environment: env, plan: current }];
+    open("#/infra/build");
+    fireEvent.click(await screen.findByRole("button", { name: "Adopt shop prod" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Adopt 1 resource" }));
+    await waitFor(() => expect(location.hash).toBe("#/infra/build/e1"));
+    expect(screen.queryByText(/later step/)).toBeNull();
+  });
 });
 
 describe("editor", () => {
@@ -140,10 +150,19 @@ describe("editor", () => {
     expect(await screen.findByText(/nothing safe to plan/)).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(0);
   });
-  it("offers no plan for Oracle and says why", async () => {
+  it("offers plan and put back for Oracle like any cloud", async () => {
+    env = environment({ definitions: [{ ...def("orders-net", "network"), provider: "oci", adopted_from: "r1" }] });
+    routes["GET /api/infra/environments/e1/drift"] = () => [200, { items: [{ key: "orders-net", field: "cidr", written: "10.0.0.0/16", live: "10.1.0.0/16", missing: false }], checked_at: iso() }];
+    open("#/infra/build/e1");
+    expect(await screen.findByRole("button", { name: "Review plan" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));
+    expect(screen.getByRole("button", { name: "Put it back" })).toBeTruthy();
+    expect(screen.queryByText(/later step/)).toBeNull();
+  });
+  it("does not offer a plan for a new Oracle resource and says why", async () => {
     env = environment({ definitions: [{ ...def("orders-net", "network"), provider: "oci" }] });
     open("#/infra/build/e1");
-    expect(await screen.findByText(/Oracle Cloud changes come in a later step/)).toBeTruthy();
+    expect(await screen.findByText(/cannot plan a new Oracle Cloud resource yet/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Review plan" })).toBeNull();
   });
   it("never sends a failed older list over a newer one", async () => {
