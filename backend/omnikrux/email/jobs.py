@@ -65,16 +65,17 @@ class Jobs:
                 update(JobRow).where(JobRow.state == "running").values(state="pending")
             )
             rows = (await session.scalars(select(JobRow).where(JobRow.state == "sending"))).all()
-            stopped = [(row.due_at, row.tz) for row in rows]
+            stopped = [(row.due_at, row.tz, row.account_id) for row in rows]
             for row in rows:  # it may have been sent: never risk a second copy
                 row.state = "unsure"
-        for due, tz in stopped:
+        for due, tz, account in stopped:
             try:
                 await self._say(
                     f"Not sent for sure: a scheduled mail due at {clock_text(due, tz)} "
                     "was being sent when the console stopped. Check your Sent folder.",
                     level="warning",
                     link=SCHEDULED_LINK,
+                    account=account,
                 )
             except Exception:  # noqa: BLE001
                 log.warning("The notice of an interrupted send could not be given")
@@ -332,8 +333,8 @@ class Jobs:
             rows = await session.scalars(
                 select(JobRow).where(JobRow.state == "pending", JobRow.due_at <= self.state.now())
             )
-            ids = [(row.id, row.kind) for row in rows]
-        for job_id, kind in ids:
+            ids = [(row.id, row.kind, row.account_id) for row in rows]
+        for job_id, kind, account in ids:
             job = await self._claim(job_id, ("pending",))
             if job is None:
                 continue
@@ -352,6 +353,7 @@ class Jobs:
                     "Open Email to see it.",
                     level="warning",
                     link=SCHEDULED_LINK,
+                    account=account,
                 )
                 continue
             self._fails.pop(job_id, None)
@@ -361,7 +363,12 @@ class Jobs:
         at = clock_text(job.due_at, job.tz)
         if late > LATE_LIMIT:
             await self._set(job.id, "missed")
-            await self._say(f"Not sent: it was due at {at}", level="warning", link=SCHEDULED_LINK)
+            await self._say(
+                f"Not sent: it was due at {at}",
+                level="warning",
+                link=SCHEDULED_LINK,
+                account=job.account_id,
+            )
             return
         await self._set(job.id, "sending")
         try:
@@ -375,6 +382,7 @@ class Jobs:
                 f"Not sent: the mail due at {at} has no recipient",
                 level="warning",
                 link=SCHEDULED_LINK,
+                account=job.account_id,
             )
             return
         except (MailSendError, ProviderError, AccountProblem) as error:
@@ -384,11 +392,15 @@ class Jobs:
                     f"Not sent: the draft of the mail due at {at} is gone",
                     level="warning",
                     link=SCHEDULED_LINK,
+                    account=job.account_id,
                 )
             elif getattr(error, "code", "") in ("auth_failed", "rejected", *GIVE_UP):
                 await self._set(job.id, "missed")
                 await self._say(
-                    f"Not sent: it was due at {at}", level="warning", link=SCHEDULED_LINK
+                    f"Not sent: it was due at {at}",
+                    level="warning",
+                    link=SCHEDULED_LINK,
+                    account=job.account_id,
                 )
             else:  # the hub or the server is down: try again next tick
                 await self._set(job.id, "pending")
@@ -405,6 +417,7 @@ class Jobs:
                     f"Sent late: a scheduled mail from {address}, due at {at}",
                     link=SCHEDULED_LINK,
                     late=True,
+                    account=job.account_id,
                 )
             except Exception:  # noqa: BLE001
                 log.warning("The late notice of a sent mail could not be given")
@@ -427,6 +440,7 @@ class Jobs:
                 "Open Email to try again.",
                 level="warning",
                 link="/email?view=snoozed",
+                account=job.account_id,
             )
             return
         await self._drop(job.id)

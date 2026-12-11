@@ -11,7 +11,8 @@ import json
 from dataclasses import asdict, dataclass, field, fields
 
 from fastapi import HTTPException
-from starlette.requests import HTTPConnection
+from starlette.requests import HTTPConnection, Request
+from starlette.routing import compile_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 HEADER = "x-omnikrux-identity"
@@ -161,6 +162,27 @@ def require(
     if not can(identity, app, role, cluster=cluster, namespace=namespace, environment=environment):
         raise forbidden(app, role, where)
     return identity
+
+
+def role_check(
+    app: str, *, reads: frozenset[str] = frozenset(), admin: frozenset[str] = frozenset()
+):
+    """A router dependency for an app with the plain role table: Viewer reads (GET, and the
+    route paths in `reads`), Admin changes the app's settings (`admin`), Operator does the rest.
+    Paths are route templates, as declared ("/api/email/templates/{template_id}")."""
+
+    # matched against the request path: a nested router's route only knows its own part
+    reads_at = [compile_path(p)[0] for p in reads]
+    admin_at = [compile_path(p)[0] for p in admin]
+
+    def check(request: Request) -> Identity:
+        path = request.scope["path"]
+        if request.method in ("GET", "HEAD") or any(r.fullmatch(path) for r in reads_at):
+            return require(request, app, "viewer")
+        needed = "admin" if any(r.fullmatch(path) for r in admin_at) else "operator"
+        return require(request, app, needed)
+
+    return check
 
 
 @dataclass(frozen=True)

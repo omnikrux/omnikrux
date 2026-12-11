@@ -9,6 +9,7 @@ from omnikrux.config import Settings
 from omnikrux.email.app import create_app
 from omnikrux.email.providers import DEFAULT_ENDPOINTS
 from tests.email.fakehub import KEY, FakeHub
+from tests.signin import as_person
 
 
 class Clock:
@@ -44,7 +45,7 @@ async def fake_hub():
 @pytest.fixture
 def start_email(tmp_path, fake_hub, clock):
     """`async with start_email(endpoints=...) as client`: the app with its lifespan run; the
-    client carries the join key, `client.email` is the app."""
+    client carries the join key and a signed-in Email admin, `client.email` is the app."""
 
     @asynccontextmanager
     async def start(endpoints=DEFAULT_ENDPOINTS, now=clock, name="email"):
@@ -61,7 +62,7 @@ def start_email(tmp_path, fake_hub, clock):
             httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://testserver",
-                headers={"x-omnikrux-join-key": KEY},
+                headers={"x-omnikrux-join-key": KEY, **as_person("email")},
             ) as client,
         ):
             client.email = app

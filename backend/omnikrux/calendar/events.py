@@ -37,6 +37,7 @@ from omnikrux.calendar.providers import (
 )
 from omnikrux.calendar.web import Session, fail
 from omnikrux.calendar.zones import get_zone
+from omnikrux.security.identity import Identity, identity_of
 
 MAX_DAYS = 62
 FRESH = timedelta(seconds=30)
@@ -167,8 +168,9 @@ class EventsService:
     def provider(self, account: dict) -> Provider:
         return provider_for(account, self.accounts, self._http, self._endpoints)
 
-    async def account_named(self, account_id: str) -> dict:
-        for account in await self.accounts.list():
+    async def account_named(self, account_id: str, person: Identity | None = None) -> dict:
+        """`person`: the signed-in caller, who must be allowed to use the account."""
+        for account in await self.accounts.list(person):
             if account["id"] == account_id:
                 return account
         raise ProviderError("not_found", "This account is no longer connected to OmniKrux.")
@@ -182,12 +184,14 @@ class EventsService:
                 return info
         raise ProviderError("not_found", "This calendar is no longer available.")
 
-    def guests_seen(self, query: str) -> list[dict]:
+    def guests_seen(self, query: str, accounts: set[str]) -> list[dict]:
         """Addresses on the events kept now that match, the most frequent first. A series counts
-        once. Only what the person's own calendars hold: there is no address book."""
+        once. Only what the person's own calendars (`accounts`) hold: there is no address book."""
         query = query.strip().lower()
         seen: dict[str, set[str]] = {}
-        for chunk in self._chunks.values():
+        for (aid, _, _), chunk in self._chunks.items():
+            if aid not in accounts:
+                continue
             for event in chunk.events:
                 for guest in event.get("guests") or []:
                     address = guest["address"].lower()
@@ -456,8 +460,8 @@ class EventsService:
             self._sync(account, around(months))
         return calendars, events
 
-    async def range(self, start: datetime, end: datetime) -> dict:
-        accounts = await self.accounts.list()
+    async def range(self, start: datetime, end: datetime, person: Identity | None = None) -> dict:
+        accounts = await self.accounts.list(person)
         parts = await asyncio.gather(*(self._account(a, start, end) for a in accounts))
         return {
             "calendars": [c for calendars, _ in parts for c in calendars],
@@ -523,7 +527,7 @@ async def list_events(start: datetime, end: datetime, request: Request) -> dict:
     if end - start > timedelta(days=MAX_DAYS):
         raise fail(422, "range_too_long", f"Choose at most {MAX_DAYS} days at a time.")
     try:
-        return await request.app.state.events.range(start, end)
+        return await request.app.state.events.range(start, end, identity_of(request))
     except ProviderError as exc:
         raise refused(exc) from None
 
@@ -533,8 +537,8 @@ async def one_event(account_id: str, calendar_id: str, event_id: str, request: R
     """One event with the rule of its series, for the edit form."""
     service: EventsService = request.app.state.events
     try:
-        provider = service.provider(await service.account_named(account_id))
-        event = await provider.get_event(calendar_id, event_id, with_rule=True)
+        account = await service.account_named(account_id, identity_of(request))
+        event = await service.provider(account).get_event(calendar_id, event_id, with_rule=True)
     except ProviderError as exc:
         raise refused(exc) from None
     if event is None:
@@ -548,7 +552,7 @@ async def _change(
     """Look up the account and calendar, write the audit record, make the change, finish it."""
     service: EventsService = request.app.state.events
     try:
-        account = await service.account_named(account_id)
+        account = await service.account_named(account_id, identity_of(request))
         provider = service.provider(account)
         info = await service.calendar(provider, account_id, calendar_id)
         if invites and not info.invites:
@@ -700,7 +704,12 @@ async def answer_event(body: AnswerIn, request: Request) -> dict:
 
 @router.post("/guests/suggest")
 async def suggest_guests(body: SuggestIn, request: Request) -> dict:
-    return {"guests": request.app.state.events.guests_seen(body.query)}
+    service: EventsService = request.app.state.events
+    try:
+        mine = {a["id"] for a in await service.accounts.list(identity_of(request))}
+    except ProviderError as exc:
+        raise refused(exc) from None
+    return {"guests": service.guests_seen(body.query, mine)}
 
 
 @router.post("/events/delete", status_code=204)

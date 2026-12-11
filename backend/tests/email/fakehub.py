@@ -9,6 +9,8 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
+from omnikrux.security.identity import HEADER, Identity
+
 KEY = "k" * 40
 
 
@@ -19,6 +21,9 @@ def expires_in(minutes: int = 30) -> str:
 class FakeHub:
     def __init__(self) -> None:
         self.accounts: list[dict] = []
+        # per account id: the people who may use it; an account not here is everyone's
+        self.reach: dict[str, set[str]] = {}
+        self.list_persons: list[str | None] = []  # who each account list was asked for
         # per account id: an answer, or (status, detail) for an error; or a dict by need
         self.credentials: dict[str, dict | tuple[int, dict]] = {}
         self.credential_calls: list[tuple[str, str]] = []
@@ -45,8 +50,17 @@ class FakeHub:
             return await call_next(request)
 
         @app.get("/internal/accounts")
-        async def accounts(app: str = "email") -> dict:
-            return {"accounts": fake.accounts}
+        async def accounts(request: Request, app: str = "email") -> dict:
+            header = request.headers.get(HEADER)
+            person = Identity.decode(header).id if header else None
+            fake.list_persons.append(person)
+            return {
+                "accounts": [
+                    a
+                    for a in fake.accounts
+                    if person is None or person in fake.reach.get(a["id"], {person})
+                ]
+            }
 
         @app.post("/internal/accounts/{account_id}/credentials")
         async def credentials(account_id: str, body: dict) -> dict:

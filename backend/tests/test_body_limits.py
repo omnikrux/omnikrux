@@ -6,9 +6,10 @@ import pytest
 from omnikrux.config import Settings
 from omnikrux.email.app import create_app as create_email
 from omnikrux.monitoring.app import create_app as create_monitoring
+from tests.signin import as_person
 
 KEY = "k" * 40
-HEADERS = {"x-omnikrux-join-key": KEY}
+HEADERS = {"x-omnikrux-join-key": KEY} | as_person("email", "operator")
 
 
 def client(make, tmp_path) -> httpx.AsyncClient:

@@ -116,7 +116,9 @@ async def test_hub_down_at_due_keeps_trying_then_missed(app, clock, fake_hub):
     await jobs.run_due()
     clock.t = NINE + timedelta(minutes=30)
     await jobs.run_due()
+    fake_hub.down = False  # the list asks the hub whose accounts these are
     assert (await listed(app))[0]["state"] == "pending"
+    fake_hub.down = True
     clock.t = NINE + timedelta(minutes=61)
     await jobs.run_due()
     fake_hub.down = False

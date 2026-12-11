@@ -47,6 +47,7 @@ class Pending:
     account_id: str | None
     verifier: str
     started: float
+    person: str = ""  # who started it: the account becomes theirs
 
 
 def _challenge(verifier: str) -> str:
@@ -69,6 +70,7 @@ class SignIns:
         redirect_url: str,
         account_id: str | None,
         client_id: str,
+        person: str = "",
     ) -> str:
         now = self._clock()
         self._pending = {
@@ -79,7 +81,9 @@ class SignIns:
         state = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
         needs = tuple(needs)
-        self._pending[state] = Pending(provider, needs, redirect_url, account_id, verifier, now)
+        self._pending[state] = Pending(
+            provider, needs, redirect_url, account_id, verifier, now, person
+        )
         params = {
             "client_id": client_id,
             "response_type": "code",

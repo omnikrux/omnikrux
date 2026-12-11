@@ -28,6 +28,8 @@ from omnikrux.hub.apps import CLUSTER_APPS, AppDirectory, Heartbeat, HeartbeatRe
 from omnikrux.joinkey import caller
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable
+from omnikrux.security.identity import HEADER as IDENTITY_HEADER
+from omnikrux.security.identity import Identity
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/internal", include_in_schema=False)
@@ -396,9 +398,21 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
         body = json.loads(raw) if raw else None
     except ValueError:
         raise _relay_error(400, "bad_relay_body", "The call body is not JSON.") from None
+    # the person the calling app acts for goes along, so the other app answers only for them;
+    # rebuilt from the hub's records, as the calling app only knows its own grants
+    extra = None
+    if person := request.headers.get(IDENTITY_HEADER):
+        try:
+            named = Identity.decode(person)
+        except (ValueError, TypeError, KeyError):
+            named = None
+        who = named and await request.app.state.people.by_id(named)
+        if who is None:
+            raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
+        extra = {IDENTITY_HEADER: who.for_app(app_id).encode()}
     try:
         status, answer = await directory.relay(
-            app, request.method, f"/internal/{path}", body, RELAY_SECONDS
+            app, request.method, f"/internal/{path}", body, RELAY_SECONDS, extra
         )
     except (aiohttp.ClientError, TimeoutError, ValueError):  # ValueError: not JSON back
         raise _relay_error(503, "app_not_responding", f"{app.title} is not responding.") from None

@@ -78,6 +78,7 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
             {q.data.choices.map((c) => <option key={`${c.account_id}|${c.calendar_id}`} value={`${c.account_id}|${c.calendar_id}`}>{c.name} ({c.account})</option>)}
           </select>
         </div>
+        {q.data.chosen_elsewhere && <p>Invites now go to a calendar in an account you can't use. Choosing one here replaces it.</p>}
         {q.data.unavailable.length > 0 && <p role="status">Could not reach {q.data.unavailable.join(", ")}, so its calendars are not listed. <button type="button" className={styles.linkBtn} onClick={() => void q.refetch()}>Retry</button></p>}
         {q.data.choices.length === 0 && q.data.unavailable.length === 0 && (q.data.connected === 0
           ? <p>No CalDAV calendar is connected yet. {link("Connect one in Accounts", "mail-accounts")}.</p>

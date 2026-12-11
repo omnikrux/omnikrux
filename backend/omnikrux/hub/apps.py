@@ -352,14 +352,20 @@ class AppDirectory:
             return await response.json()
 
     async def relay(
-        self, app: RegisteredApp, method: str, path: str, body: Any, timeout: float
+        self,
+        app: RegisteredApp,
+        method: str,
+        path: str,
+        body: Any,
+        timeout: float,
+        extra: dict[str, str] | None = None,
     ) -> tuple[int, Any]:
         """One call for another app: its status and JSON body, whatever they are."""
         async with self.http().request(
             method,
             app.base_url + path,
             json=body,
-            headers=self.headers(app.id),
+            headers=self.headers(app.id) | (extra or {}),
             timeout=aiohttp.ClientTimeout(total=timeout),
             allow_redirects=False,
         ) as response:
