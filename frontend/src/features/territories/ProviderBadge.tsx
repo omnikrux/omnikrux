@@ -11,6 +11,7 @@ export const PROVIDER_CODE: Record<BadgeProvider, string> = {
   onprem: "K8S",
   hetzner: "HZ",
   digitalocean: "DO",
+  cloudflare: "CF",
 };
 
 const PROVIDER_NAME: Record<BadgeProvider, string> = {
@@ -22,15 +23,16 @@ const PROVIDER_NAME: Record<BadgeProvider, string> = {
   onprem: "Kubernetes (on-premises or other)",
   hetzner: "Hetzner",
   digitalocean: "DigitalOcean",
+  cloudflare: "Cloudflare",
 };
 
 /** Falls back to the generic K8S identity for anything the backend did not classify. */
 export function knownProvider(p: string): Provider {
-  return p !== "hetzner" && p !== "digitalocean" && p in PROVIDER_CODE ? (p as Provider) : "onprem";
+  return p !== "hetzner" && p !== "digitalocean" && p !== "cloudflare" && p in PROVIDER_CODE ? (p as Provider) : "onprem";
 }
 
 /** Like knownProvider, but also for a cloud login, which has no cluster. */
-export const badgeProvider = (p: string): BadgeProvider => p === "hetzner" || p === "digitalocean" ? p : knownProvider(p);
+export const badgeProvider = (p: string): BadgeProvider => p === "hetzner" || p === "digitalocean" || p === "cloudflare" ? p : knownProvider(p);
 
 export function ProviderBadge({ provider, large = false }: { provider: BadgeProvider; large?: boolean }) {
   const p = badgeProvider(provider);

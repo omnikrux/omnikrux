@@ -1228,3 +1228,24 @@ it("connects a DigitalOcean team with a token, and takes a Spaces key only whole
   expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "digitalocean", source: "entered", project: "shop",
     token: "t".repeat(64), spaces_access_key: "DO00KEY", spaces_secret_key: "spaces-secret" });
 });
+
+it("connects a Cloudflare account with its ID and a token, naming the permissions", async () => {
+  const post = vi.fn((_path: string, _init: RequestInit) => json({ detail: "Credentials refused." }, 422));
+  serve({ write: post });
+  show();
+  const user = userEvent.setup();
+  const form = await openConnect(user);
+  await user.selectOptions(form.getByRole("combobox", { name: "Provider" }), form.getByRole("option", { name: "Cloudflare account" }));
+  expect(form.queryByRole("radio")).toBeNull();
+  expect(form.getByText(/Zone Read, DNS Read/)).toBeTruthy();
+  fireEvent.change(form.getByLabelText("Account ID", { exact: false }), { target: { value: "nope" } });
+  fireEvent.change(form.getByLabelText("API token", { exact: false }), { target: { value: "t".repeat(40) } });
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(form.getByText(/32 letters and digits/)).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
+  const id = "0123456789abcdef0123456789abcdef";
+  fireEvent.change(form.getByLabelText("Account ID", { exact: false }), { target: { value: id } });
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(await form.findByText("Credentials refused.")).toBeTruthy();
+  expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "cloudflare", source: "entered", project: id, token: "t".repeat(40) });
+});
