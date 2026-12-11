@@ -159,6 +159,13 @@ describe("canvas", () => {
     expect(screen.getByLabelText(/subnet-a, subnet/)).toBeTruthy();
   });
 
+  it("names no rule on a path that is reachable", async () => {
+    show({ ...blocked, verdict: "reachable" });
+    await screen.findByText("Peering to another account is not drawn.");
+    await waitFor(() => expect(document.querySelector('[data-state="path"]')).toBeTruthy());
+    expect(document.querySelector("svg")?.textContent).not.toContain("No rule in db-sg");
+  });
+
   it("draws the blocked hop in red and the rest of the path in green", async () => {
     const container = document.body;
     show(blocked);
@@ -166,6 +173,7 @@ describe("canvas", () => {
     await waitFor(() => expect(container.querySelector('[data-state="bad"]')).toBeTruthy());
     expect(container.querySelector('[data-state="bad"]')?.getAttribute("aria-label")).toMatch(/db-sg/);
     expect(container.querySelector('path[data-tone="bad"]')).toBeTruthy();
+    expect(container.querySelector("svg")?.textContent).toContain("No rule in db-sg allows TCP 5432");
     expect(container.querySelector('[data-state="path"]')?.getAttribute("aria-label")).toMatch(/web-1/);
   });
 });

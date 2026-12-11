@@ -181,14 +181,21 @@ async def health(resource_id: str, request: Request, session: Session) -> dict:
 # ---------------------------------------------------------------- access
 
 
+REACH_BUCKET = {
+    True: "Anyone on the internet can reach it.",
+    False: "Not public. Only identities under Who can act on it can reach it.",
+    None: "OmniKrux isn't sure whether it is public.",
+}
+
+
 @router.get("/resources/{resource_id}/access")
 async def access(resource_id: str, request: Request, session: Session) -> dict:
     v = await view(request, session)
     row = await _resource(session, v, resource_id)
     stored = _stored(row)
-    ends, grants = await _settled(
-        _ask(request, v, row, "endpoint", stored), _ask(request, v, row, "access", stored)
-    )
+    bucket = row.kind == "bucket"  # no network path: the scan's own public fact answers
+    reads = [] if bucket else [_ask(request, v, row, "endpoint", stored)]
+    *ends, grants = await _settled(*reads, _ask(request, v, row, "access", stored))
 
     async def reach_shape(got: list[net.End]) -> dict:
         lines: list[dict] = []
@@ -204,8 +211,17 @@ async def access(resource_id: str, request: Request, session: Session) -> dict:
         ]
         return {"grants": shown, "total": len(got.grants), "notes": got.notes}
 
+    if bucket:
+        public = row.facts.get("public")
+        if row.provider == "azure" and public:
+            public = None  # Azure only says a container may be made public, not that one is
+        note = REACH_BUCKET.get(public, REACH_BUCKET[None])
+        reach = {"lines": [], "note": note, "fetched_at": iso(row.last_seen), "error": None}
+    else:
+        key = f"reach:{row.id}"
+        reach = await _kept(request, session, key, ends[0], reach_shape, {"lines": []})
     return {
-        "reach": await _kept(request, session, f"reach:{row.id}", ends, reach_shape, {"lines": []}),
+        "reach": reach,
         "act": await _kept(request, session, f"act:{row.id}", grants, act_shape,
                            {"grants": [], "total": 0, "notes": []}),
     }  # fmt: skip

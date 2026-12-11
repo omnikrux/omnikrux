@@ -778,6 +778,14 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
     elif low == "microsoft.storage/storageaccounts":
         if isinstance(pick(raw, "properties.allowBlobPublicAccess"), bool):
             facts["public"] = raw["properties"]["allowBlobPublicAccess"]
+        url = f"{ctx.endpoints.url('azure_arm')}{found.native_id}/blobServices/default"
+        try:
+            blob = await _send(ctx, "GET", f"{url}?api-version={API[low]}", f"read {found.name}")
+        except CloudError:
+            pass  # refused, or an account without blobs: no cell, never "off"
+        else:
+            on = pick(blob, "properties.isVersioningEnabled") is True
+            fields.append(("Versioning", "on" if on else "off"))
     elif low == "microsoft.web/certificates" and pick(raw, "properties.expirationDate"):
         facts["expires"] = raw["properties"]["expirationDate"]
     return Detail(fields, sections, facts)

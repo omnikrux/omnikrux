@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from sqlalchemy import select
@@ -88,6 +89,7 @@ class FakeTofu:
         self.gate: asyncio.Event | None = None
 
     def __call__(self, **kw) -> "FakeRun":
+        self.on_line = kw.get("on_line")
         return FakeRun(self, kw["files"], kw.get("lock_file"), kw.get("state"))
 
 
@@ -556,3 +558,20 @@ async def test_writing_again_plans_nothing_and_says_so_also_when_resources_are_g
     assert gone["message"] == "Out of date: 2 resources no longer exist."
     [shown] = (await call(infra, "GET", "/codify"))["run"]["states"]
     assert shown["gone"] == 2
+
+
+async def test_a_failure_without_a_reason_keeps_opentofus_last_lines(infra, fake):
+    infra.hub.lend["aws1"] = {"access_key_id": "AK", "secret_access_key": "long-fake-secret"}
+    states = await accepted(infra)
+
+    async def init(run):
+        for number in range(20):
+            fake.on_line(f"line {number}")
+        fake.on_line(f"refused {run.env['AWS_SECRET_ACCESS_KEY']}")
+        raise TofuFailed("OpenTofu stopped with an error. The output says why.")
+
+    with mock.patch.object(FakeRun, "init", init):
+        got = await codify(infra, [states["foundation-network"]])
+    message = got["states"][0]["message"].splitlines()
+    assert message[0] == "OpenTofu stopped with an error. It said:"
+    assert message[1:] == [f"line {number}" for number in range(13, 20)] + ["refused (secret)"]
