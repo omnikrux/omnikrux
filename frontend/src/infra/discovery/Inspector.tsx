@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
+import { useCan } from "../../api/useCan";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import { ago, providerOf, RELATION, useDetail, type Resource } from "../api";
 import ResourceCode from "../code/ResourceCode";
@@ -47,6 +48,8 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
   id: string; now: Date; row?: Row; tileLooks?: Row["looks"]; extra?: ReactNode; onOpen(id: string): void; onClose(): void; onCheckPath(r: Resource): void; onCanvas(r: Resource): void;
 }) {
   const [tab, setTab] = useState<Tab>("details");
+  const viewer = useCan("infra", "viewer");
+  const operator = useCan("infra", "operator");
   const root = useRef<HTMLElement>(null);
   const q = useInspected(id);
   useEffect(() => { root.current?.focus(); }, []);
@@ -87,7 +90,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             <div className={styles.badges}>
               {own && <Own status={own.status} />}
               {r.status && <Coded status={r.status} />}
-              {r.status === "needs_you" && <a className={`${base.btn} ${base.btnSm}`} href="#/infra/code" onClick={onClose}>Answer its question</a>}
+              {viewer && r.status === "needs_you" && <a className={`${base.btn} ${base.btnSm}`} href="#/infra/code" onClick={onClose}>Answer its question</a>}
               <Looks looks={looks} />
               {["vm", "database", "lb"].includes(r.kind ?? "") && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCheckPath(r)}>Check a path</button>}
               {r.kind === "network" && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCanvas(r)}>Canvas</button>}
@@ -96,7 +99,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             </div>
           </>
         )}
-        {r?.status === "not_yet" && own?.status === "codable" && <Adopt id={r.id} name={r.name} account={r.account_id} onDone={onClose} />}
+        {operator && r?.status === "not_yet" && own?.status === "codable" && <Adopt id={r.id} name={r.name} account={r.account_id} onDone={onClose} />}
         {r?.exception_reason && <p className={base.alert}><span><b>Exception.</b> {r.exception_reason}</span></p>}
         {extra}
       </div>

@@ -5,6 +5,7 @@
 // live in this page's state only: never a TanStack cache, a URL, the tab's state or the browser's
 // storage (preview and commit are plain calls). Unsaved work holds the tab through the app's leave
 // check, by its title only.
+import { useCan } from "../../api/useCan";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
@@ -69,6 +70,7 @@ function whenHeadingShows(tabId: string, own: HTMLElement | null, then: (heading
 }
 
 export default function ImportPage({ view, tabId, nav, openInNewTab }: MonitoringPageProps) {
+  const admin = useCan("monitoring", "admin");
   const client = useQueryClient();
   const { enqueue } = useToolReviews();
   const tree = useMonitoringTree();
@@ -280,14 +282,14 @@ export default function ImportPage({ view, tabId, nav, openInNewTab }: Monitorin
   /** A group export's new group: its name made unique, and the projects the export named. */
   const newGroup = useMemo<NewGroupIn | null>(() => {
     const bundle = state?.preview.bundle;
-    if (!bundle || bundle.kind !== "group" || !state?.preview.target_kinds.includes("group")) return null;
+    if (!admin || !bundle || bundle.kind !== "group" || !state?.preview.target_kinds.includes("group")) return null;
     const taken = new Set((tree.data?.groups ?? []).map((g) => g.name));
     const named = new Set(bundle.projects);
     return {
       name: freeTitle(bundle.name || "Imported group", taken),
       project_ids: (tree.data?.projects ?? []).filter((p) => named.has(p.name)).map((p) => p.id),
     };
-  }, [state?.preview, tree.data]);
+  }, [admin, state?.preview, tree.data]);
 
   // Only a review whose preview was made for this input and this place, and checked fine.
   const current = review !== null && !review.stale && sameTarget(review.sent, sentOf(review.state.target));

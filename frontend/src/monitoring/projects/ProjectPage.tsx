@@ -1,3 +1,4 @@
+import { useCan } from "../../api/useCan";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useClusters } from "../../api/useClusters";
@@ -78,6 +79,7 @@ const originOf = (filter: string, origin: FilterOrigin): FilterOrigin => (filter
 function LinkRow({ project, link, health, onUnlinked, onAct }: {
   project: ProjectOut; link: LinkOut; health: HealthOut; onUnlinked(link: LinkOut): void; onAct(): void;
 }) {
+  const admin = useCan("monitoring", "admin");
   const client = useQueryClient();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -192,7 +194,7 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
             <i className={s.pip} aria-hidden="true" />{stateWords(health, link.source_type)}{age ? ` · ${age}` : ""}
           </span>
         </div>
-        <div className={s.filterLine}>
+        {!admin ? <p className={s.muted}>{link.filter ? `Filter: ${link.filter}` : "No filter"}</p> : <div className={s.filterLine}>
           <FilterField value={value} origin={draft === null ? link.filter_origin : "user"} reason={null} forName={link.source_name}
             check={isQueryable(link.source_type) ? { sourceId: link.source_id, sourceName: link.source_name } : undefined} onNothing={setNothing}
             onChange={(v) => { setDraft(v); setSaved(false); forgetCheck(); }} />
@@ -200,9 +202,9 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
             aria-disabled={!dirty || invalid || saving || undefined} onClick={() => void save()}>
             {saving ? "Saving…" : "Save filter"}
           </button>
-        </div>
+        </div>}
         {mayMixClusters(project, link) && <p className={s.warn}>{mixedLinkWords(link.source_name)}</p>}
-        <div className={s.rowActions}>
+        {admin && <div className={s.rowActions}>
           {isQueryable(link.source_type) && (
             <button type="button" className={s.quiet} aria-label={`Check data for ${link.source_name}`}
               aria-disabled={check === "busy" || undefined} onClick={() => void runCheck()}>
@@ -211,7 +213,7 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
           )}
           <button type="button" className={s.quiet} aria-label={`Unlink ${link.source_name}`}
             ref={unlinkButton} aria-disabled={unlinking || undefined} onClick={() => void askUnlink()}>Unlink</button>
-        </div>
+        </div>}
         {saved && !dirty && <p className={s.ok} role="status">Filter saved.</p>}
         {/* One honest answer: while the filter's own line says nothing matches, no count says otherwise. */}
         {check && check !== "busy" && !(nothing && check.ok && !check.warn) && (
@@ -361,6 +363,8 @@ export default function ProjectPage(props: MonitoringPageProps) {
 }
 
 function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: MonitoringPageProps) {
+  const operator = useCan("monitoring", "operator");
+  const admin = useCan("monitoring", "admin");
   const id = view.page === "project" ? view.id : "";
   const client = useQueryClient();
   const projectQuery = useProject(id);
@@ -543,7 +547,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
   return (
     <section className={s.page} aria-labelledby="monitoring-project-title">
       <header className={s.head}>
-        <EditableName key={project.id} name={project.name} titleId="monitoring-project-title" dot={projectDot(project)} onRename={rename} />
+        <EditableName key={project.id} name={project.name} titleId="monitoring-project-title" dot={projectDot(project)} onRename={admin ? rename : undefined} />
         <p className={s.sub}>{kindLine(project, clusterName)}</p>
         {clusterGone && <p className={s.warn}>Cluster no longer connected</p>}
       </header>
@@ -573,7 +577,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
 
       <section aria-labelledby="monitoring-project-sources" className={s.section}>
         <h2 id="monitoring-project-sources" ref={sourcesHeading} tabIndex={-1} className={s.heading}>Sources</h2>
-        {project.links.length === 0 && <p className={s.muted}>No sources yet. Use an existing one or add one by hand.</p>}
+        {project.links.length === 0 && <p className={s.muted}>No sources yet.{admin ? " Use an existing one or add one by hand." : ""}</p>}
         {project.links.length > 0 && (
           <ul className={s.list}>
             {sortLinks(project.links).map((l) => (
@@ -589,7 +593,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
             <button ref={undoButton} type="button" className={s.quiet} onClick={() => void undoUnlink()}>Undo</button>
           </p>
         )}
-        {adding === null ? (
+        {!admin ? null : adding === null ? (
           <div className={s.addRow}>
             <button ref={addExisting} type="button" className={s.secondary} onClick={() => { settle(); setAdding("existing"); }}>Use an existing source</button>
             <button ref={addHand} type="button" className={s.secondary} onClick={() => { settle(); setAdding("hand"); }}>Add a source by hand</button>
@@ -607,13 +611,13 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
         <ProjectTools clusterId={project.cluster_id} clusterName={clusterName ?? project.cluster_id} nav={nav} openInNewTab={openInNewTab} />
       )}
 
-      {(project.kind === "docker" || project.kind === "servers") && <ProjectGenerate project={project} />}
+      {admin && (project.kind === "docker" || project.kind === "servers") && <ProjectGenerate project={project} />}
 
       <section aria-labelledby="monitoring-project-dashboards" className={s.section}>
         <div className={s.headRow}>
           <h2 id="monitoring-project-dashboards" className={s.heading}>Dashboards</h2>
           <ExportButton kind="project" id={project.id} label="Export project" name={project.name} />
-          <ImportButton onOpen={(e) => open({ page: "import", target: { kind: "project", id: project.id } }, e)} />
+          {operator && <ImportButton onOpen={(e) => open({ page: "import", target: { kind: "project", id: project.id } }, e)} />}
         </div>
         <ProjectDashboardsSlot project={project} tabId={tabId} nav={nav} openInNewTab={openInNewTab} downCluster={downCluster} />
       </section>
@@ -631,9 +635,9 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
         )}
       </section>
 
-      <footer className={s.foot}>
+      {admin && <footer className={s.foot}>
         <button ref={deleteButton} type="button" className={s.dangerQuiet} onClick={() => void askDelete()}>Delete project…</button>
-      </footer>
+      </footer>}
 
       {review && (
         <ProjectDeleteReview review={review} busy={reviewBusy} error={reviewError} clusterName={clusterName} restoreFocusTo={deleteButton}

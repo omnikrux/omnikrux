@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { failure } from "../../api/http";
+import { useCan } from "../../api/useCan";
 import { useNow } from "../../hooks/useNow";
 import { ago, providerOf } from "../api";
 import { Failed, Skeleton } from "../discovery/parts";
@@ -20,12 +21,14 @@ function Table({ title, rows, currency }: { title: string; rows: Named[]; curren
 
 /** Where an AWS account keeps its cost export. OmniKrux never creates the export. */
 function Source({ a }: { a: SpendAccount }) {
+  const operator = useCan("infra", "operator");
   const invalidate = useInvalidateSpend();
   const [bucket, setBucket] = useState(a.aws?.bucket ?? "");
   const [prefix, setPrefix] = useState(a.aws?.prefix ?? "");
   const [region, setRegion] = useState(a.aws?.region ?? "");
   const save = useMutation({ mutationFn: () => saveSource(a.id, { bucket: bucket.trim(), prefix: prefix.trim(), region: region.trim() }), onSuccess: invalidate });
   const submit = (e: FormEvent) => { e.preventDefault(); save.mutate(); };
+  if (!operator) return null;
   return (
     <form className={styles.setup} onSubmit={submit}>
       <label><span>S3 bucket</span><input className={shared.field} value={bucket} required onChange={e => setBucket(e.target.value)} /></label>
@@ -64,6 +67,7 @@ function Account({ a, now }: { a: SpendAccount; now: Date }) {
 
 /** `#/infra/spend`: what each account really spent, from its own billing data. */
 export default function Spend() {
+  const operator = useCan("infra", "operator");
   const now = useNow(30_000);
   const q = useSpend();
   const invalidate = useInvalidateSpend();
@@ -74,7 +78,7 @@ export default function Spend() {
     <div className={styles.page}>
       <div className={styles.bar}>
         <h2 className={styles.heading}>Spend</h2>
-        <button type="button" className={shared.btn} aria-disabled={busy} onClick={() => { if (!busy) refresh.mutate(); }}>{busy ? "Reading…" : "Refresh"}</button>
+        {operator && <button type="button" className={shared.btn} aria-disabled={busy} onClick={() => { if (!busy) refresh.mutate(); }}>{busy ? "Reading…" : "Refresh"}</button>}
       </div>
       <p className={`${shared.hint} ${styles.note}`}>What your clouds billed you, read from their own billing data: Azure Cost Management, Oracle's Usage API and the cost export in your own AWS bucket. Last 30 days and this month so far. It is read once a day, never from a paid API.</p>
       {q.isPending && <Skeleton what="the spend" />}

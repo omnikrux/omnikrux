@@ -3,6 +3,7 @@
 // tool that isn't in step with it, the query, the chart against its threshold, and what happened
 // recently. States are as the server last read them, with the time they were checked.
 
+import { useCan } from "../../../api/useCan";
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
@@ -264,6 +265,7 @@ export interface RuleDetailsProps {
 }
 
 export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape, afterDelete, onEdit, onSilence, id }: RuleDetailsProps) {
+  const operator = useCan("monitoring", "operator");
   const client = useQueryClient();
   const reviews = useToolReviews();
   const projects = useProjects();
@@ -328,7 +330,7 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
       setWorking(null);
     }
   };
-  const fixButton = (t: TargetOut, p: ToolProblem) => (
+  const fixButton = (t: TargetOut, p: ToolProblem) => operator && (
     <button type="button" className={s.barButton} aria-disabled={working !== null || undefined}
       onClick={() => void fix(t, p.tool)}>
       {p.action === "review" ? "Review" : "Retry"}
@@ -374,7 +376,7 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
       <div className={s.detailsHead}>
         <h2 id={`${id}-name`} ref={headingRef} tabIndex={-1} className={s.ruleName}>{rule.name}</h2>
         {wherePlaces(rule).map((w) => <span key={w} className={s.where}>{w}</span>)}
-        <div className={s.detailsActions}>
+        {operator && <div className={s.detailsActions}>
           <button type="button" className={s.button} aria-keyshortcuts="s" aria-disabled={onSilence ? undefined : true}
             title={onSilence ? undefined : NOTHING_TO_SILENCE} onClick={onSilence}>Silence</button>
           {rule.origin === "panel" && rule.panel ? (
@@ -386,7 +388,7 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
             <button type="button" className={s.button} onClick={onEdit}>Edit rule</button>
           )}
           <MoreActions items={items} buttonRef={more} />
-        </div>
+        </div>}
       </div>
       {notes.map((n) => <p key={n} className={s.quiet}>{n}</p>)}
       {notice && <p className={s.quiet} role="status">{notice}</p>}

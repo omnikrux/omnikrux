@@ -22,7 +22,7 @@ export interface Summary extends Score {
 export interface Finding {
   id: string; rule: string; title: string; why: string; fix: string; category: string; severity: Severity; status: Status;
   resource_id: string; resource_name: string; resource_type: string; provider: Provider; region: string | null;
-  environment_id: string | null; environment_name: string | null;
+  environment_id: string | null; environment_name: string | null; environment_service?: string | null;
   found_at: string; dismissed_by: string | null; dismissed_at: string | null; reason: string | null;
   fixable?: boolean;
 }

@@ -4,6 +4,7 @@
 // others. A silence asked for from a rule (or Home) opens the form prefilled. Rows are read again
 // every 30 seconds.
 
+import { useCan } from "../../../api/useCan";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
@@ -51,6 +52,7 @@ interface RowProps {
 }
 
 function SilenceRow({ x, now, onExpire, onRemove, removing }: RowProps) {
+  const operator = useCan("monitoring", "operator");
   const state = stateWords(x, now);
   const over = state === "Expired";
   const left = (Date.parse(x.ends_at) - now) / 1000;
@@ -70,7 +72,7 @@ function SilenceRow({ x, now, onExpire, onRemove, removing }: RowProps) {
         {whereWords(x)}
         {x.affects !== null && !over && <> · Silences {plural(x.affects)} now</>}
       </p>
-      {!over && (
+      {operator && !over && (
         <div className={s.side}>
           <button type="button" className={s.small} aria-label={`Expire… ${x.matchers}`}
             onClick={(e) => onExpire(x, e.currentTarget)}>
@@ -79,7 +81,7 @@ function SilenceRow({ x, now, onExpire, onRemove, removing }: RowProps) {
         </div>
       )}
       {/* An Alertmanager keeps (and drops) its own expired silences. */}
-      {over && x.where.kind === "omnikrux" && (
+      {operator && over && x.where.kind === "omnikrux" && (
         <div className={s.side}>
           <button type="button" className={s.small} aria-label={`Remove ${x.matchers}`} aria-disabled={removing?.busy || undefined}
             onClick={() => onRemove(x)}>
@@ -102,6 +104,7 @@ export interface SilencesTabProps {
 }
 
 export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: SilencesTabProps) {
+  const operator = useCan("monitoring", "operator");
   const client = useQueryClient();
   const query = useQuery<SilencesOut, AlertRequestError>({
     queryKey: alertsKeys.silences, queryFn: ({ signal }) => listSilences(signal), refetchInterval: REFETCH_MS, retry: false,
@@ -244,7 +247,7 @@ export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: S
       <div className={s.head}>
         <h2 className={s.headTitle}>Silences</h2>
         <span className={s.spacer} />
-        <button ref={newRef} type="button" className={s.secondary} onClick={openNew} aria-disabled={form !== null || undefined}>New silence</button>
+        {operator && <button ref={newRef} type="button" className={s.secondary} onClick={openNew} aria-disabled={form !== null || undefined}>New silence</button>}
       </div>
       {note && <p className={s.notice} role="status">{note}</p>}
       {data && data.problems.length > 0 && (
@@ -252,7 +255,7 @@ export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: S
           {data.problems.map((p) => <li key={`${p.source_id}:${p.source_name}`} className={s.problem}>{p.source_name}: {p.message}</li>)}
         </ul>
       )}
-      {form && <SilenceForm key={form.key} prefill={form.prefill} onDone={closeForm} leaveRef={leaveRef} tabId={tabId} problems={data?.problems} />}
+      {operator && form && <SilenceForm key={form.key} prefill={form.prefill} onDone={closeForm} leaveRef={leaveRef} tabId={tabId} problems={data?.problems} />}
       {stale && (
         <p className={s.problem} role="status">
           Couldn't refresh the silences. {failure(query.error, "try again")}

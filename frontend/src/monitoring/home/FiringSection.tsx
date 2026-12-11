@@ -2,6 +2,7 @@
 // one quiet line, plus a warn line for rules that can't be checked. An overview that can't be read
 // says so and shows no counts; a refresh that fails keeps the last good read and says how old it is.
 
+import { useCan } from "../../api/useCan";
 import { failure } from "../../api/http";
 import { useAlertOverview, type FiringOut, type OverviewOut } from "../alerts/api";
 import { staleStateWords } from "../alerts/page/words";
@@ -26,6 +27,7 @@ interface Props {
 }
 
 function FiringRow({ row, project, onOpen }: { row: FiringOut; project: ProjectOut | undefined; onOpen: Props["onOpen"] }) {
+  const operator = useCan("monitoring", "operator");
   const rule: MonitoringView = { page: "alerts", rule: row.rule_id };
   return (
     <li className={s.firingRow} data-severity={row.severity}>
@@ -38,10 +40,10 @@ function FiringRow({ row, project, onOpen }: { row: FiringOut; project: ProjectO
       {row.instances > 0 && row.silenced >= row.instances && <span className={s.chip} data-quiet="">Silenced</span>}
       <span className={s.chip} data-quiet="">{row.where}</span>
       <span className={s.firingActions}>
-        <button type="button" className={s.small} aria-label={`Silence ${row.rule_name}`}
+        {operator && <button type="button" className={s.small} aria-label={`Silence ${row.rule_name}`}
           onClick={(e) => onOpen({ page: "alerts", tab: "silences", silence: { rule: row.rule_id, target: row.target_id } }, e.ctrlKey || e.metaKey)}>
           Silence
-        </button>
+        </button>}
         <button type="button" className={s.small} aria-label={`Open ${row.rule_name}`}
           onClick={(e) => onOpen(rule, e.ctrlKey || e.metaKey)}>Open</button>
       </span>
