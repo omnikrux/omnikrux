@@ -1,6 +1,7 @@
 """The engine's pure parts: reading a plan (with its secrets hidden), secrets, credentials per
 cloud and the Azure CLI stand-in. No OpenTofu and no cloud needed."""
 
+import base64
 import json
 import subprocess
 import sys
@@ -209,9 +210,9 @@ async def test_credentials_per_cloud(tmp_path):
     assert failed.value.message == "The login expired."
 
 
-def az(tmp_path, *args):
+def az(tmp_path, *args, lent_token="AT"):
     token = tmp_path / "token.json"
-    lent = {"token": "AT", "tenant_id": "t", "subscription_id": "s",
+    lent = {"token": lent_token, "tenant_id": "t", "subscription_id": "s",
             "expires_at": "2026-12-07T11:00:00+00:00"}  # fmt: skip
     token.write_text(json.dumps(lent))
     return subprocess.run(
@@ -236,10 +237,30 @@ def test_the_azure_cli_stand_in_answers_a_resource_manager_token(tmp_path):
     )
     assert done.returncode == 0, done.stderr
     assert json.loads(az(tmp_path, "account", "show", "-o=json").stdout)["id"] == "s"
+    assert [a["id"] for a in json.loads(az(tmp_path, "account", "list", "-o=json").stdout)] == ["s"]
     assert json.loads(az(tmp_path, "version", "-o=json").stdout)["azure-cli"]
     refused = az(tmp_path, "account", "get-access-token", "--resource=https://storage.azure.com/")
     assert refused.returncode == 1 and "Resource Manager" in refused.stderr
     assert az(tmp_path, "login").returncode == 1
+
+
+def test_azurerm_gets_the_lent_claims_for_graph_never_a_graph_token(tmp_path):
+    """azurerm 5.x asks for a Microsoft Graph token only to read its tenant and object id."""
+
+    def part(value) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    arm = f"{part({'alg': 'RS256'})}.{part({'aud': 'https://management.azure.com', 'tid': 't', 'oid': 'o'})}.SIGNATURE"
+    graph = "--scope=https://graph.microsoft.com/.default"
+    done = az(tmp_path, "account", "get-access-token", graph, lent_token=arm)
+    assert done.returncode == 0, done.stderr
+    head, claims, signature = json.loads(done.stdout)["accessToken"].split(".")
+    assert json.loads(base64.urlsafe_b64decode(head + "=="))["alg"] == "none" and signature == ""
+    claims = json.loads(base64.urlsafe_b64decode(claims + "=="))
+    assert claims == {"aud": "https://graph.microsoft.com", "tid": "t", "oid": "o"}
+    assert "SIGNATURE" not in done.stdout  # the lent token itself never goes to Graph
+    refused = az(tmp_path, "account", "get-access-token", graph)  # not a token it can read
+    assert refused.returncode == 1 and "AT" not in refused.stderr
 
 
 def test_a_run_writes_only_tf_files(tmp_path):
