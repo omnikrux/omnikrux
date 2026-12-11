@@ -275,6 +275,8 @@ def _digitalocean(type_, r, f, rules, read):
     core, extras = {}, {"name": r["name"]}
     if type_ == "vm":
         core = {"size": f.get("Size"), "image": f.get("Image")}
+        if f.get("Image"):
+            extras["image"] = f["Image"]
     elif type_ == "disk":
         core = {"size_gb": _number(f.get("Size (GiB)")), "disk_type": f.get("Format")}
     elif type_ == "network":
@@ -282,6 +284,8 @@ def _digitalocean(type_, r, f, rules, read):
     elif type_ == "firewall":
         core = {"rules": rules}
     elif type_ == "database":
+        if f.get("Nodes"):
+            extras["node_count"] = _number(f["Nodes"])
         engine = {"pg": "postgres", "mysql": "mysql"}.get(f.get("Engine"))
         if read and engine is None:
             raise Unsupported(f"OmniKrux does not manage {f.get('Engine')} databases yet.")

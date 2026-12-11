@@ -466,4 +466,10 @@ def test_digitalocean_types():
     environment = digitalocean_environment()
     for d in environment["definitions"]:
         assert codegen.validate(d) == [], d["key"]
-    check_golden("digitalocean", codegen.render(environment))
+    files = codegen.render(environment)
+    check_golden("digitalocean", files)
+    # a firewall's tags would pick droplets, and a database with no trusted sources answers anyone
+    wall = files["main.tf"].split('resource "digitalocean_firewall"')[1].split("\nresource ")[0]
+    assert "tags" not in wall and "digitalocean_database_firewall" in files["main.tf"]
+    alone = next(d for d in environment["definitions"] if d["key"] == "db") | {"links": []}
+    assert [p["field"] for p in codegen.validate(alone)] == ["links"]

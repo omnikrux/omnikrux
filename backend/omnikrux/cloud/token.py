@@ -56,7 +56,12 @@ class TokenAdapter:
             "GET",
             self._base + path,
             cloud=self._cloud,
-            action="check the API token",
+            action="check the API token"
+            + (
+                " (it needs droplet:read, block_storage:read, vpc:read and firewall:read)"
+                if self.provider == "digitalocean"
+                else ""
+            ),
             headers={"Authorization": f"Bearer {account.secret['token']}"},
         )
 

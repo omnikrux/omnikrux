@@ -5,6 +5,7 @@ import json
 from contextlib import asynccontextmanager
 
 from omnikrux.infra import rules
+from omnikrux.infra.providers.digitalocean import tags_of
 from tests.fakecloud import DO_TOKEN
 from tests.infra.digitalocean_estate import DB, FW, LB, SECRET, estate, lend
 
@@ -87,3 +88,8 @@ async def test_the_team_is_graded(tmp_path, fake_cloud):
     assert ("unattached-disk", "leftover") in got
     assert ("cert-expiring", "shop-cert") in got
     assert ("no-env-tag", "leftover") in got
+
+
+def test_tags_that_share_a_word_are_all_kept():
+    tags = tags_of({"tags": ["role:web", "role:api", "blue"]})
+    assert tags == {"role": "web", "role:api": "", "blue": ""}

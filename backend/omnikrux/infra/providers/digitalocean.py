@@ -85,8 +85,12 @@ def _region(doc: dict) -> str | None:
 
 def tags_of(doc: dict) -> dict[str, str]:
     """DigitalOcean tags are plain words; `service:shop` is how a pair is written."""
-    tags = doc.get("tags") or []
-    return {k: v for k, _, v in (str(t).partition(":") for t in tags)}
+    out: dict[str, str] = {}
+    for tag in map(str, doc.get("tags") or []):
+        key, _, value = tag.partition(":")
+        # `role:web` beside `role:api`: the second stays whole, so no tag is lost when written back
+        out[tag if key in out else key] = "" if key in out else value
+    return out
 
 
 def _span(ports: object) -> tuple[int, int]:
@@ -448,6 +452,7 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
             [
                 ("Size", "size_slug"),
                 ("Plan", "size"),
+                ("Nodes", "num_nodes"),
                 ("Region", "region.slug"),
                 ("Image", "image.slug"),
                 ("Engine", "engine"),

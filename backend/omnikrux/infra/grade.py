@@ -285,7 +285,7 @@ G = gcp.C
 GBUCKET = "storage.googleapis.com/Bucket"
 NO_LABELS = {gcp.FIREWALL, gcp.NETWORK, gcp.SUBNET, G + "SslCertificate", "hcloud:subnet",
              "do:vpc", "do:domain", "do:record", "do:certificate", "do:uploaded_certificate",
-             "do:load_balancer", "spaces:bucket"}  # fmt: skip
+             "do:load_balancer", "do:firewall", "spaces:bucket"}  # fmt: skip
 
 
 def _tidy(s: Seen) -> bool:

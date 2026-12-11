@@ -85,6 +85,9 @@ _ADOPTED_EXTRAS = {
     ("oci", "load_balancer"): ("subnet_ids",),
     ("oci", "certificate"): ("certificate_config",),
     ("oci", "kubernetes"): ("vcn_id",),
+    ("digitalocean", "vm"): ("image",),
+    ("digitalocean", "database"): ("node_count",),
+    ("digitalocean", "kubernetes"): ("node_pool",),
 }
 _FROM_A_LINK = {"subnet_id", "subnet_ids", "vcn_id", "network", "vpc_config"}
 
@@ -323,9 +326,6 @@ def _digitalocean(type_: str, core: dict, problems: list) -> None:
         problems.append(("core.subnets", "A DigitalOcean VPC has no subnets."))
     if type_ == "database" and core.get("backups_days") is not None:
         problems.append(("core.backups_days", "DigitalOcean keeps 7 days of backups; leave empty."))
-    if type_ == "database" and core.get("public") is False:
-        said = "A database here keeps a public host name; limit it with trusted sources."
-        problems.append(("core.public", said))
     if type_ == "bucket" and core.get("encryption") is False:
         problems.append(("core.encryption", "Spaces always encrypts what it holds."))
 
@@ -458,6 +458,10 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
         alone = core.get("public_ip") is False and "network" not in kinds
         if (provider, type_) == ("hetzner", "vm") and alone:
             problems.append(("links", "Without a public address, connect this to a network."))
+        unlimited = "network" not in kinds and not core.get("public")
+        if (provider, type_) == ("digitalocean", "database") and unlimited:
+            said = "Connect this to a network, so only its addresses may connect."
+            problems.append(("links", said))
         if provider in _NEEDS_NETWORK.get(type_, ()) and "network" not in kinds:
             problems.append(("links", "Connect this to a network."))
         needed = _NEW_EXTRAS.get((provider, type_), ())

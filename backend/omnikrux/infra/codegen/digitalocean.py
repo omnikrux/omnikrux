@@ -40,12 +40,12 @@ def vm(o: One) -> None:
     o.resource("digitalocean_droplet", {
         "name": o.new(o.name()),
         "size": o.core.get("size"),
-        "image": o.new(o.core.get("image")),
+        "image": o.new(o.core.get("image")),  # an adopted one: extras, never changed
         "region": _where(o),
         "vpc_uuid": _vpc(o),
         "tags": _tags(o),
-    }, extras=True, ignore=("ssh_keys", "user_data"),
-        keep=("image", "vpc_uuid", "tags"))  # fmt: skip
+    }, extras=True, ignore=("ssh_keys", "user_data", *(["image"] if o.adopted else [])),
+        keep=("vpc_uuid", "tags"))  # fmt: skip
 
 
 def disk(o: One) -> None:
@@ -104,14 +104,16 @@ def firewall(o: One) -> None:
     o.resource("digitalocean_firewall", {
         "name": o.new(o.name()),
         "droplet_ids": None if o.adopted else droplets or None,
-        "tags": _tags(o),
+        # no tags of our own: here they pick the droplets a firewall covers
         **{name: listed or None for name, listed in rules.items()},
-    }, extras=True, keep=("droplet_ids", "tags"))  # fmt: skip
+    }, extras=True, keep=("droplet_ids", "tags", "inbound_rule", "outbound_rule"))  # fmt: skip
 
 
 def database(o: One) -> None:
+    if o.linked("firewall", "firewall"):
+        raise Broken(f"{o.key}: a DigitalOcean firewall covers droplets only")
     size = o.core.get("storage_gb")
-    o.resource("digitalocean_database_cluster", {
+    ref = o.resource("digitalocean_database_cluster", {
         "name": o.new(o.name()),
         "engine": _ENGINES.get(o.core.get("engine")),
         "version": o.core.get("version"),
@@ -123,6 +125,13 @@ def database(o: One) -> None:
         "tags": _tags(o),
     }, extras=True, keep=("node_count", "private_network_uuid", "tags",
                           "storage_size_mib"))  # fmt: skip
+    # without trusted sources the whole internet may try the password
+    network = o.network()
+    if network and not o.adopted and not o.core.get("public"):
+        o.resource("digitalocean_database_firewall", {
+            "cluster_id": Ref(f"{ref}.id"),
+            "rule": [{"type": "ip_addr", "value": _id("digitalocean_vpc", network, "ip_range")}],
+        })  # fmt: skip
 
 
 def bucket(o: One) -> None:
@@ -130,8 +139,7 @@ def bucket(o: One) -> None:
     o.resource("digitalocean_spaces_bucket", {
         "name": o.new(o.name()),
         "region": _where(o),
-        "acl": o.new("public-read" if public else "private") if public is None or o.adopted
-        else ("public-read" if public else "private"),
+        "acl": o.new("private") if public is None else "public-read" if public else "private",
         "versioning": None if versioning is None else [{"enabled": versioning}],
     }, extras=True, keep=("acl",))  # fmt: skip
 
@@ -183,7 +191,7 @@ def load_balancer(o: One) -> None:
         "vpc_uuid": _vpc(o),
         "droplet_ids": None if o.adopted else droplets or None,
         "forwarding_rule": rules or None,
-    }, extras=True, keep=("size_unit", "vpc_uuid", "droplet_ids"))  # fmt: skip
+    }, extras=True, keep=("size_unit", "vpc_uuid", "droplet_ids", "forwarding_rule"))  # fmt: skip
 
 
 def certificate(o: One) -> None:

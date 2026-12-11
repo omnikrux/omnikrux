@@ -11,7 +11,6 @@ resource "digitalocean_firewall" "web_fw" {
   provider    = digitalocean.fra1_acc12345
   name        = "shop-staging-web-fw"
   droplet_ids = [digitalocean_droplet.web.id]
-  tags        = ["service:shop", "environment:staging", "managed-by:omnikrux"]
 
   inbound_rule {
     protocol         = "tcp"
@@ -71,6 +70,16 @@ resource "digitalocean_database_cluster" "db" {
   storage_size_mib     = "10240"
   private_network_uuid = digitalocean_vpc.net.id
   tags                 = ["service:shop", "environment:staging", "managed-by:omnikrux"]
+}
+
+resource "digitalocean_database_firewall" "db" {
+  provider   = digitalocean.fra1_acc12345
+  cluster_id = digitalocean_database_cluster.db.id
+
+  rule {
+    type  = "ip_addr"
+    value = digitalocean_vpc.net.ip_range
+  }
 }
 
 resource "digitalocean_spaces_bucket" "files" {
