@@ -69,6 +69,8 @@ async def cloud_env(
             }
             if lent.get("session_token"):
                 env["AWS_SESSION_TOKEN"] = lent["session_token"]
+        elif provider == "hetzner":
+            env["HCLOUD_TOKEN"] = lent["token"]
         elif provider == "gcp":
             env["GOOGLE_OAUTH_ACCESS_TOKEN"] = lent["token"]
             if lent.get("project"):

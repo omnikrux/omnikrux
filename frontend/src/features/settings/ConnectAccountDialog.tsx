@@ -31,6 +31,7 @@ export function accountInput(provider: CloudProvider, source: Source, form: Form
       return source === "cli" ? { provider, source, project_id }
         : { provider, source, project_id, service_account_key: secret };
     }
+    case "hetzner": return { provider, source: "entered", project: field("project"), token: secret.trim() };
     case "oci": {
       const regions = parseRegions();
       return source === "cli" ? { provider, source, profile: field("profile"), regions }
@@ -80,6 +81,7 @@ export function AccountFields({ provider, source, login, keysOnly }: { provider:
       {cli ? <LoginChoice label="Profile" name="profile" login={login} /> : <TextField label="Access key ID" name="access_key_id" />}
       {!keysOnly && cli && <AwsRegions required={false} />}
     </>;
+    case "hetzner": return keysOnly ? null : <TextField label="Project name" name="project"><small>As the Hetzner Console shows it. A token does not name its project.</small></TextField>;
     case "oci": return <>
       {cli ? <LoginChoice label="Profile" name="profile" login={login} defaultValue="DEFAULT" /> : <>
         <TextField label="Tenancy OCID" name="tenancy_ocid" />
@@ -95,6 +97,8 @@ export function AccountFields({ provider, source, login, keysOnly }: { provider:
 export const REGION = { aws: /^[a-z]{2}(-[a-z]+)+-\d+$/, oci: /^[a-z]{2}-[a-z]+-\d+$/ };
 
 export function inputProblem(body: AccountIn): string | null {
+  if (body.source === "entered" && body.provider === "hetzner" && (body.token.length < 16 || body.token.length > 256))
+    return "That is not a whole API token. Copy it again from the Hetzner Console.";
   if (body.source === "workload" || (body.provider !== "aws" && body.provider !== "oci")) return null;
   const { provider } = body;
   const bad = body.regions?.find(region => !REGION[provider].test(region));
@@ -104,7 +108,8 @@ export function inputProblem(body: AccountIn): string | null {
   return null;
 }
 
-export const SECRET_LABEL = { azure: "Client secret", aws: "Secret access key", gcp: "Service account key JSON", oci: "Private key (PEM)" };
+export const SECRET_LABEL = { azure: "Client secret", aws: "Secret access key", gcp: "Service account key JSON", oci: "Private key (PEM)", hetzner: "API token" };
+export const TOKEN_HINT = "In the Hetzner Console, open the project, then Security, API tokens. A Read token is enough to scan. Applying changes needs Read & Write.";
 const KEY_FILES = { gcp: ".json,application/json", oci: ".pem,.key" };
 // A service-account JSON or a PEM key is a few KB; anything far larger isn't a key.
 const MAX_KEY_BYTES = 64 * 1024;
@@ -227,7 +232,7 @@ export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; 
             {Object.entries(CLOUD_PROVIDERS).map(([value, option]) => <option key={value} value={value}>{option.account}</option>)}
           </select>
         </label>
-        <fieldset className={s.source}>
+        {provider !== "hetzner" && <fieldset className={s.source}>
           <legend>Sign in with</legend>
           <label>
             <input type="radio" name="source" checked={source === "cli"} disabled={!cliAvailable}
@@ -239,7 +244,7 @@ export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; 
             <input type="radio" name="source" checked={source === "entered"} onChange={() => { setError(null); setSource("entered"); }} />
             Enter credentials
           </label>
-        </fieldset>
+        </fieldset>}
         <AccountFields key={`${provider}/${source}`} provider={provider} source={source} login={login} />
         {source === "entered" && <>
           {provider === "gcp" || provider === "oci"
@@ -251,6 +256,7 @@ export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; 
             : <label className={s.field}>
               {SECRET_LABEL[provider]}
               <input type="password" value={secret} onChange={event => { setSource("entered"); setSecret(event.currentTarget.value); }} required autoComplete="off" />
+              {provider === "hetzner" && <small>{TOKEN_HINT}</small>}
             </label>}
           {provider === "aws" && <AwsRegions required />}
           {provider === "oci" && <label className={s.field}>

@@ -50,6 +50,8 @@ WAIT = timedelta(minutes=10)
 EDIT = "_edit"
 GOING = ("planning", "waiting", "applying")
 STOPPED = "OmniKrux stopped during this run. Plan again to see where things stand."
+HETZNER_WRITE = "Changes need a Hetzner API token with Read & Write."
+_FORBIDDEN = re.compile(r"forbidden|insufficient permission", re.IGNORECASE)
 ONE_ACCOUNT = "An environment uses one account per cloud for now."
 _VARIABLE = re.compile(r'variable\s+"([A-Za-z0-9_]+)"\s*\{')
 _SENSITIVE = re.compile(r"\bsensitive\s*=\s*true\b")
@@ -57,6 +59,13 @@ _SCOPE = re.compile(r'\bdescription\s*=\s*"scope:([^"]+)"')
 SCOPE_ENV = {"azure": "ARM_SUBSCRIPTION_ID", "gcp": "GOOGLE_PROJECT", "oci": "OMNIKRUX_OCI_TENANCY"}
 
 log = logging.getLogger(__name__)
+
+
+def _hetzner_refusal(failed: TofuFailed) -> TofuFailed:
+    """A Read token scans and plans, so the first refusal is the apply: say what it needs."""
+    if not _FORBIDDEN.search(failed.message):
+        return failed
+    return TofuFailed(f"{failed.message}\n{HETZNER_WRITE}", failed.key, failed.code)
 
 
 class Busy(Exception):
@@ -384,7 +393,7 @@ class Runs:
             }
 
             held = self.state.box.decrypt(environment.state) if environment.state else None
-            oci = False
+            oci = hetzner = False
 
             async def keep(state: bytes) -> None:
                 environment.state = self.state.box.encrypt(state)
@@ -395,6 +404,7 @@ class Runs:
                     run.on_state = keep
                     await self._env(run, plan, environment, write=True)
                     oci = "OCI_AUTH" in run.env
+                    hetzner = "HCLOUD_TOKEN" in run.env
                     async with self.init_lock:
                         await run.init()
                     for final in plan.finals or []:
@@ -432,6 +442,8 @@ class Runs:
                 failed = exc
                 if oci and self.state.clock() - began >= OCI_SESSION:  # the output keeps the cause
                     failed = TofuFailed(OCI_EXPIRED, code="session_expired")
+                elif hetzner:
+                    failed = _hetzner_refusal(failed)
                 outcome, message = "failed", failed.message
                 plan.status, plan.error = "failed", _error(failed)
             except asyncio.CancelledError:

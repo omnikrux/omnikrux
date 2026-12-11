@@ -5,4 +5,6 @@ export const CLOUD_PROVIDERS = {
   aws: { cloud: "AWS", account: "AWS account", cli: "AWS CLI", kube: "eks" },
   gcp: { cloud: "Google Cloud", account: "Google Cloud project", cli: "gcloud", kube: "gke" },
   oci: { cloud: "Oracle Cloud", account: "Oracle Cloud tenancy", cli: "OCI CLI", kube: "oke" },
+  // an API token is its only login: no CLI, and no Kubernetes service
+  hetzner: { cloud: "Hetzner", account: "Hetzner project", cli: "", kube: "hetzner" },
 } satisfies Record<CloudProvider, { cloud: string; account: string; cli: string; kube: CloudKubeProvider }>;
