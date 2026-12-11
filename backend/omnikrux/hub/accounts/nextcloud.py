@@ -50,6 +50,7 @@ class Waiting:
     account_id: str | None
     started: float
     last_poll: float = float("-inf")
+    person: str = ""  # who started it: the account becomes theirs
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 

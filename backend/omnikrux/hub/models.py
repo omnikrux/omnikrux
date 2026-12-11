@@ -65,6 +65,10 @@ class AccountRecord(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # The person who connected it (a hub_users id); none is the break-glass administrator.
+    owner_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # [{"kind": "user" | "group", "id": user id or group name}]: who else may use it
+    shared_with: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
 
 class ChannelRecord(Base):
@@ -92,6 +96,8 @@ class NoticeRecord(Base):
     level: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # About a personal account: shown only to the people who may use it
+    account_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class UserRecord(Base):

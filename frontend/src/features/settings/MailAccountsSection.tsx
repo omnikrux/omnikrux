@@ -14,6 +14,7 @@ import { Drawer } from "./Drawer";
 import { domainOf, guessByDomain, guessByMx, PROVIDERS, type Guess, type MailProvider } from "./mailProviders";
 import { NextcloudSignIn } from "./NextcloudSignIn";
 import { PasswordAccountForm } from "./PasswordAccountForm";
+import { ShareDrawer } from "./ShareDrawer";
 import { isSet, ProviderGuide } from "./ProviderGuide";
 import settings from "./SettingsView.module.css";
 import s from "./HubSettings.module.css";
@@ -35,6 +36,7 @@ const ERRORS: Record<string, string> = {
   no_address: "The provider did not share an email address. Nothing was connected.",
   wrong_account: "You signed in as a different mailbox. Sign in again with the account on the card.",
   audit_unavailable: "The audit log is not available, so nothing was connected. Try again.",
+  account_taken: "Someone else already connected this account. Ask them to share it with you.",
 };
 export const returnError = (code: string) => ERRORS[code] ?? "Sign-in did not finish. Nothing was connected.";
 const apps = (list: AppRef[]) => list.map(a => a.title).join(" and ");
@@ -43,7 +45,7 @@ type Panel = { kind: "picker" } | { kind: "nextcloud"; again?: NextcloudStart } 
 
 const domain = (url?: string) => { try { return url ? new URL(url).hostname.split(".").slice(-2).join(".") : ""; } catch { return ""; } };
 /** Whether a mailbox and a calendar came from one connect to a named provider (the only way one app password saves both). */
-const oneConnect = (mail: Account, cal: Account) => cal.provider === "caldav" && cal.signin === "password"
+const oneConnect = (mail: Account, cal: Account) => cal.provider === "caldav" && cal.signin === "password" && mail.mine === cal.mine && mail.owner === cal.owner
   && mail.address.toLowerCase() === cal.address.toLowerCase()
   && PROVIDERS.some(p => !!p.caldav && p.imap.host === mail.server?.imap?.host && domain(p.caldav) === domain(cal.server?.caldav?.url));
 
@@ -89,8 +91,8 @@ function RemoveDialog({ accounts, onClose, onRemoved, onChanged }: { accounts: A
   </DialogShell>, document.body);
 }
 
-function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, focus }: {
-  account: Account; also?: Account; now: Date; onSignIn: () => void; onEdit: () => void; onRemove: () => void; onRenamed: () => void; focus: boolean;
+function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, onShare, focus }: {
+  account: Account; also?: Account; now: Date; onSignIn: () => void; onEdit: () => void; onRemove: () => void; onRenamed: () => void; onShare: () => void; focus: boolean;
 }) {
   const ref = useRef<HTMLLIElement>(null);
   const [renaming, setRenaming] = useState(false);
@@ -104,6 +106,7 @@ function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, focus
   const needs = both.flatMap(a => a.needs), usedBy = uniq(both.flatMap(a => a.used_by)), missing = both.flatMap(a => a.missing);
   const email = needs.some(n => n.startsWith("mail")), calendar = needs.includes("calendar");
   const password = (account.provider === "imap" || account.provider === "caldav") && account.signin !== "nextcloud";
+  const shared = account.shared_with?.length ?? 0;
   const lastUsed = both.map(a => a.last_used_at).filter((x): x is string => !!x).sort().pop();
 
   async function rename(e: React.FormEvent) {
@@ -120,6 +123,7 @@ function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, focus
       <span className={s.tg}><span>Calendar</span>{both.some(a => a.provider !== "imap") ? <span className={s.sm}>{calendar ? "In use" : "Available"}</span> : <span className={s.sm}>Not offered</span>}</span>
     </div>
     <span className={s.sm}>{kind.name}. {HOW[account.signin] ?? HOW.password}. {usedBy.length ? `Used by ${apps(usedBy)}. ` : ""}{lastUsed ? `Last used ${formatAgo(lastUsed, now)}.` : ""}</span>
+    <span className={s.sm}>{account.mine ? (shared ? `Yours. Shared with ${shared === 1 ? "one person or group" : `${shared} people or groups`}.` : "Yours. Only you can use it.") : `Shared with you by ${account.owner || "its owner"}.`}</span>
     {shown.last_error && shown.state !== "connected" && <p className={s.err}>{shown.last_error}</p>}
     {missing.map(m => <p key={m.id} className={s.note}>{m.title} cannot use this account yet. Sign in again to allow it.</p>)}
     {renaming && <form className={s.inline} onSubmit={rename}>
@@ -130,10 +134,13 @@ function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, focus
     {error && <p className={s.err} role="alert">{error}</p>}
     <div className={s.foot}>
       <span className={`${s.chip} ${tone}`}>{stateText}</span>
-      {(shown.state === "sign_in_expired" || missing.length > 0 || account.signin === "nextcloud") && <button type="button" className={s.primary} onClick={onSignIn}>Sign in again</button>}
-      {password && <button type="button" className={s.btn} onClick={onEdit}>Edit connection</button>}
-      <button type="button" className={s.btn} onClick={() => setRenaming(true)}>Rename</button>
-      <button type="button" className={s.btn} aria-label={`Remove ${account.address}`} onClick={onRemove}>Remove</button>
+      {account.mine && <>
+        {(shown.state === "sign_in_expired" || missing.length > 0 || account.signin === "nextcloud") && <button type="button" className={s.primary} onClick={onSignIn}>Sign in again</button>}
+        {password && <button type="button" className={s.btn} onClick={onEdit}>Edit connection</button>}
+        <button type="button" className={s.btn} onClick={() => setRenaming(true)}>Rename</button>
+        <button type="button" className={s.btn} aria-label={`Share ${account.address}`} onClick={onShare}>Share</button>
+        <button type="button" className={s.btn} aria-label={`Remove ${account.address}`} onClick={onRemove}>Remove</button>
+      </>}
     </div>
   </li>;
 }
@@ -174,6 +181,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
   const oauth = useQuery({ queryKey: ["hub", "oauth-clients"], queryFn: getOauthClients, retry: false });
   const [panel, setPanel] = useState<Panel | null>(null);
   const [removing, setRemoving] = useState<Account[] | null>(null);
+  const [sharing, setSharing] = useState<Account[] | null>(null);
   const [outcome, setOutcome] = useState<{ forgotten_by: AppRef[]; unanswered: AppRef[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(ret?.error ? returnError(ret.error) : null);
   const refresh = () => {
@@ -234,7 +242,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
       {grouped(list).map(([a, also]) => <Card key={a.id} account={a} also={also} now={now} focus={ret?.connected === a.id || ret?.connected === also?.id}
         onSignIn={() => a.provider === "microsoft" || a.provider === "google" ? void signIn(a.provider, a.id) : void reconnect(a, also)}
         onEdit={() => show(edit(a, also))}
-        onRemove={() => setRemoving(also ? [a, also] : [a])} onRenamed={() => void refresh()} />)}
+        onRemove={() => setRemoving(also ? [a, also] : [a])} onRenamed={() => void refresh()} onShare={() => setSharing(also ? [a, also] : [a])} />)}
     </ul>}
 
     {panel?.kind === "picker" && <Drawer title="Connect an account" hint="Where does the mailbox or calendar live?" onClose={() => setPanel(null)}>
@@ -270,6 +278,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     {panel?.kind === "password" && <Drawer onBack={back ? () => setPanel({ kind: "picker" }) : undefined} title={panel.prefill ? `Edit connection: ${panel.prefill.address}` : panel.provider?.name ?? (panel.mode === "imap" ? "IMAP and SMTP" : "CalDAV")} hint={panel.provider?.bridge ? "Connects through Proton Mail Bridge." : "Use an app password from your provider."} onClose={() => setPanel(null)}>
       <PasswordAccountForm key={panel.provider?.id ?? panel.mode} mode={panel.mode} prefill={panel.prefill} provider={panel.provider} address={panel.address} calendarUrl={panel.calendarUrl} onSaved={() => void refresh()} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
+    {sharing && <ShareDrawer accounts={sharing} onClose={() => setSharing(null)} onChanged={() => void refresh()} />}
     {removing && <RemoveDialog accounts={removing} onClose={() => setRemoving(null)} onChanged={() => void refresh()} onRemoved={r => { setOutcome(r); void refresh(); }} />}
   </section>;
 }

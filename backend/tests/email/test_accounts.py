@@ -79,7 +79,13 @@ async def test_notify_sends_no_content(accounts, fake_hub):
         "level": "info",
         "channels": None,
         "late": False,
+        "account": None,
+        "bell_only": False,
     }
+    # about one account: only its users see it, so never the shared default channel
+    await accounts.notify("Sent late", link=None, account="acc_1")
+    assert fake_hub.notices[1]["account"] == "acc_1"
+    assert fake_hub.notices[1]["bell_only"] is True
 
 
 async def test_notify_swallows_failure(accounts, fake_hub):

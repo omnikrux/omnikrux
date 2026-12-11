@@ -17,6 +17,7 @@ from omnikrux.calendar.events import refused
 from omnikrux.calendar.models import Setting
 from omnikrux.calendar.providers import ProviderError, oversized_zone, rule_never_matches
 from omnikrux.calendar.web import Session, fail
+from omnikrux.security.identity import can, identity_of
 
 KEY = "invite_calendar"
 MAX_ICS = 1_000_000
@@ -43,13 +44,17 @@ async def forget(state, account_id: str) -> None:
 
 
 async def target(request: Request, session):
-    """The chosen calendar's provider, or 409 when none is (or its account is gone)."""
+    """The chosen calendar's provider, or 409 when none is (or its account is gone, or the
+    caller may not use it or may not add events there: an invite never lands in someone else's
+    calendar)."""
     found = await chosen(session)
-    if found is None:
+    who = identity_of(request)
+    if found is None or (who is not None and not can(who, "calendar", "operator")):
         raise fail(409, "no_invite_calendar", NONE_CHOSEN)
     service = request.app.state.events
     try:
-        provider = service.provider(await service.account_named(found["account_id"]))
+        account = await service.account_named(found["account_id"], who)
+        provider = service.provider(account)
     except ProviderError:
         raise fail(409, "no_invite_calendar", NONE_CHOSEN) from None
     return found, provider
@@ -243,7 +248,8 @@ async def read_choice(request: Request, session: Session) -> dict:
     """The choice, and the CalDAV calendars to choose from (an account that can't answer is
     left out and named in `unavailable`)."""
     service = request.app.state.events
-    accounts = [a for a in await service.accounts.list() if a["provider"] == "caldav"]
+    mine = await service.accounts.list(identity_of(request))
+    accounts = [a for a in mine if a["provider"] == "caldav"]
 
     async def listed(account: dict) -> list | None:
         try:
@@ -264,8 +270,11 @@ async def read_choice(request: Request, session: Session) -> dict:
             {"account_id": account["id"], "calendar_id": i.id, "name": i.name, "account": label}
             for i in infos
         ]
+    current = await chosen(session)
+    elsewhere = current is not None and current["account_id"] not in {a["id"] for a in mine}
     return {
-        "current": await chosen(session),
+        "current": None if elsewhere else current,  # someone else's calendar stays theirs
+        "chosen_elsewhere": elsewhere,
         "choices": choices,
         "unavailable": unavailable,
         "connected": len(accounts),
@@ -284,7 +293,7 @@ async def put_choice(body: ChoiceIn, request: Request, session: Session) -> dict
     if body.account_id and body.calendar_id:
         service = request.app.state.events
         try:
-            account = await service.account_named(body.account_id)
+            account = await service.account_named(body.account_id, identity_of(request))
             if account["provider"] != "caldav":
                 raise fail(422, "not_caldav", "Invites can only be added to a CalDAV calendar.")
             name = await service.calendar_name(

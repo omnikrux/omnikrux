@@ -175,7 +175,7 @@ def create_app(
         app.state.apps = apps
         app.state.notices = notices
         app.state.accounts = AccountService(
-            AccountStore(sessionmaker, box), outside, directory, notices
+            AccountStore(sessionmaker, box), outside, directory, notices, people
         )
         app.state.notifier = Notifier(
             ChannelStore(sessionmaker, box), notices, app.state.accounts, audit, outside

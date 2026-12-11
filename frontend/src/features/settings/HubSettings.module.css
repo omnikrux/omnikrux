@@ -8,7 +8,7 @@
 .who { min-width: 0; overflow-wrap: anywhere; }
 .who strong { display: block; font-size: 14px; }
 .who span, .sm { color: var(--ink-2); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; list-style: none; margin: 0; padding: 0; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--okx-radius-pill); background: var(--okx-surface-3); color: var(--okx-text-muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .ok { background: var(--okx-success-bg); color: var(--okx-success); }

@@ -16,6 +16,7 @@ from omnikrux.calendar.providers import Endpoints
 from omnikrux.config import Settings
 from tests.calendar.fakehub import FakeHub
 from tests.hub.split import KEY, bind, serving
+from tests.signin import as_person
 
 NOW = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
 
@@ -62,7 +63,9 @@ async def start_cal(
         await asyncio.sleep(0.02)
     base = f"http://127.0.0.1:{port}"
     client = httpx.AsyncClient(
-        base_url=base, headers={"X-OmniKrux-Join-Key": KEY, "Origin": base}, timeout=30
+        base_url=base,
+        headers={"X-OmniKrux-Join-Key": KEY, "Origin": base, **as_person("calendar")},
+        timeout=30,
     )
     stack.push_async_callback(client.aclose)
     app.state.clock = lambda: NOW

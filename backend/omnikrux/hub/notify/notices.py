@@ -1,6 +1,7 @@
 """The notices list behind the bell: every notify lands here, whatever its channels."""
 
 import time
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
@@ -25,8 +26,15 @@ class Notices:
         self._sessionmaker = sessionmaker
 
     async def add(
-        self, app: str, title: str, when: str | None, link: str | None, level: str
+        self,
+        app: str,
+        title: str,
+        when: str | None,
+        link: str | None,
+        level: str,
+        account_id: str | None = None,
     ) -> int:
+        """`account_id`: about that personal account, so only the people who may use it see it."""
         # Notices can be removed and SQLite would hand the newest id out again, which browsers
         # would take for one they already announced. The clock keeps ids from repeating.
         next_id = select(
@@ -41,6 +49,7 @@ class Notices:
                 link=link,
                 level=level,
                 created_at=datetime.now(UTC),
+                account_id=account_id,
             )
             session.add(row)
             await session.flush()
@@ -58,8 +67,19 @@ class Notices:
             await session.commit()
             return row.id
 
-    async def list(self, after: int | None = None, limit: int = PAGE) -> list[dict]:
+    async def list(
+        self,
+        after: int | None = None,
+        limit: int = PAGE,
+        accounts: Collection[str] | None = None,
+    ) -> list[dict]:
+        """`accounts`: the personal accounts the reader may use; notices about others are left
+        out. None leaves none out."""
         query = select(NoticeRecord).order_by(NoticeRecord.id.desc()).limit(min(limit, PAGE))
+        if accounts is not None:
+            query = query.where(
+                NoticeRecord.account_id.is_(None) | NoticeRecord.account_id.in_(list(accounts))
+            )
         if after is not None:
             query = query.where(NoticeRecord.id > after)
         expired = datetime.now(UTC) - timedelta(days=READ_DAYS)

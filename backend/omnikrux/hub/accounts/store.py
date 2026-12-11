@@ -4,7 +4,7 @@ except through `secret` and `client`."""
 
 import json
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, select
@@ -14,9 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from omnikrux.hub.accounts.oauth import TokenSet
 from omnikrux.hub.accounts.providers import ordered
 from omnikrux.hub.models import AccountRecord, OAuthClientRecord
+from omnikrux.hub.people.store import Person
 from omnikrux.security.secrets import SecretBox
 
 State = str  # "connected" | "sign_in_expired" | "unreachable"
+
+
+class AccountTaken(Exception):
+    """Someone else already connected this address."""
 
 
 @dataclass
@@ -33,6 +38,19 @@ class Account:
     server: dict | None
     last_used_at: datetime | None
     last_error: str | None
+    owner_id: str | None = None  # none: the break-glass administrator
+    shared_with: list[dict] = field(default_factory=list)
+
+    def owned_by(self, person: Person) -> bool:
+        return self.owner_id == person.owner_key
+
+    def usable_by(self, person: Person) -> bool:
+        """The owner, and the people and groups it is shared with, may use it."""
+        return self.owned_by(person) or any(
+            (s["kind"] == "user" and s["id"] == person.id)
+            or (s["kind"] == "group" and s["id"] in person.groups)
+            for s in self.shared_with
+        )
 
 
 def _aware(value: datetime | None) -> datetime | None:
@@ -51,6 +69,8 @@ def _account(row: AccountRecord) -> Account:
         server=row.server,
         last_used_at=_aware(row.last_used_at),
         last_error=row.last_error,
+        owner_id=row.owner_id,
+        shared_with=list(row.shared_with or []),
     )
 
 
@@ -114,9 +134,11 @@ class AccountStore:
         name: str | None = None,
         server: dict | None = None,
         merge_secret: bool = False,
+        owner: str | None = None,
     ) -> Account:
         """The same provider and address is one account: it is updated, never duplicated. Its
-        needs are the latest grant's, so a sign-in that grants less takes the rest away."""
+        needs are the latest grant's, so a sign-in that grants less takes the rest away. Only its
+        owner (`owner`, a `Person.owner_key`) connects it again: anyone else gets AccountTaken."""
         for attempt in range(2):
             async with self._sessionmaker() as session:
                 row = await self._row(session, provider, address)
@@ -129,8 +151,12 @@ class AccountStore:
                         used_by=[],
                         needs=[],
                         created_at=datetime.now(UTC),
+                        owner_id=owner,
+                        shared_with=[],
                     )
                     session.add(row)
+                elif row.owner_id != owner:
+                    raise AccountTaken(address)
                 elif merge_secret:
                     secret = json.loads(self._box.decrypt(row.secret_enc)) | secret
                 row.needs = ordered(needs)
@@ -150,12 +176,17 @@ class AccountStore:
         raise AssertionError("unreachable")
 
     async def upsert_oauth(
-        self, provider: str, address: str, needs: list[str], tokens: TokenSet
+        self,
+        provider: str,
+        address: str,
+        needs: list[str],
+        tokens: TokenSet,
+        owner: str | None = None,
     ) -> Account:
         """A new account needs a refresh token; an existing one keeps its own when the provider
         sends none."""
         secret = {"refresh_token": tokens.refresh_token} if tokens.refresh_token else {}
-        return await self._upsert(provider, address, needs, secret, merge_secret=True)
+        return await self._upsert(provider, address, needs, secret, merge_secret=True, owner=owner)
 
     async def upsert_password(
         self,
@@ -166,9 +197,12 @@ class AccountStore:
         server: dict,
         name: str | None,
         cert_sha256: str | None = None,
+        owner: str | None = None,
     ) -> Account:
         secret = {"password": password} | ({"cert_sha256": cert_sha256} if cert_sha256 else {})
-        return await self._upsert(provider, address, needs, secret, name=name, server=server)
+        return await self._upsert(
+            provider, address, needs, secret, name=name, server=server, owner=owner
+        )
 
     async def get(self, account_id: str) -> Account | None:
         async with self._sessionmaker() as session:
@@ -213,6 +247,18 @@ class AccountStore:
             if row is None:
                 raise KeyError(account_id)
             row.name = name
+            await session.commit()
+            return _account(row)
+
+    async def set_people(self, account_id: str, **values) -> Account:
+        """Sets who may use it: `shared_with`, or `owner_id` (a `Person.owner_key`)."""
+        assert set(values) <= {"shared_with", "owner_id"}
+        async with self._sessionmaker() as session:
+            row = await session.get(AccountRecord, account_id)
+            if row is None:
+                raise KeyError(account_id)
+            for key, value in values.items():
+                setattr(row, key, value)
             await session.commit()
             return _account(row)
 
