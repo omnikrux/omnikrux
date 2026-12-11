@@ -157,11 +157,13 @@ def test_notify_comes_from_the_caller(hub):
 def test_an_address_that_showed_a_join_key_is_refused_on_the_public_port(tmp_path):
     """X36 SA-1: an app container must not use the public port as admin."""
     from tests.hub.conftest import INTERNAL, HubClient
+    from tests.signin import sign_in
 
     settings = Settings(data_dir=tmp_path, kubeconfig="", in_container=False, **HUB_KEYS)
     app = create_app(settings, internal_port=8081)
     headers = {"x-omnikrux-join-key": KEYS["email"]}
     with HubClient(app, client=("172.20.0.5", 4000)) as from_app:
+        sign_in(from_app)
         assert from_app.get("/api/clusters").status_code == 200  # not known yet
         assert (
             from_app.post(
@@ -174,4 +176,5 @@ def test_an_address_that_showed_a_join_key_is_refused_on_the_public_port(tmp_pat
         assert refused.json() == {"detail": "Apps use the internal port."}
     for browser in ("172.20.0.1", "127.0.0.1"):
         with HubClient(app, client=(browser, 4000)) as other:
+            sign_in(other)
             assert other.get("/api/clusters").status_code == 200

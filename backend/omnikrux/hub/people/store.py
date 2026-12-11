@@ -1,0 +1,491 @@
+"""People, their sessions and grants, service tokens and the sign-in settings, in the hub's database."""
+
+import base64
+import json
+import uuid
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from omnikrux.hub import KNOWN_APPS
+from omnikrux.hub.apps import utcnow
+from omnikrux.hub.models import GrantRecord, HubSetting, SessionRecord, TokenRecord, UserRecord
+from omnikrux.hub.people.credentials import TOKEN_PREFIX, digest, new_secret, new_token
+from omnikrux.security.identity import HUB_APP, SCOPE_FIELDS, Grant, Identity, can
+from omnikrux.security.secrets import SecretBox
+
+LOCAL_ISSUER = "local"  # the break-glass administrator's issuer
+SSO_KEY = "sso"
+TIMEOUTS_KEY = "session_timeouts"
+DEFAULT_TIMEOUTS = {"idle_minutes": 60, "absolute_hours": 12}
+SEEN_EVERY = timedelta(seconds=60)  # last-seen writes, at most once a minute per session
+# The break-glass administrator is Admin everywhere, so an emergency sign-in sees everything.
+BREAK_GLASS_GRANTS = tuple(Grant("admin", app) for app in (HUB_APP, *KNOWN_APPS))
+
+
+def aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def grant_of(row: GrantRecord) -> Grant:
+    scope = row.scope or {}
+    return Grant(row.role, row.app, **{k: scope[k] for k in SCOPE_FIELDS if k in scope})
+
+
+def grant_out(row: GrantRecord) -> dict[str, Any]:
+    return {"id": row.id, "subject_kind": row.subject_kind, "subject": row.subject} | grant_of(
+        row
+    ).out()
+
+
+def user_out(user: UserRecord) -> dict[str, Any]:
+    return {
+        "id": user.id,
+        "kind": user.kind,
+        "name": user.name,
+        "email": user.email,
+        "username": user.subject if user.kind == "break_glass" else None,
+        "groups": list(user.groups or []),
+        "last_seen_at": aware(user.last_seen_at).isoformat() if user.last_seen_at else None,
+    }
+
+
+def token_out(row: TokenRecord, grants: Iterable[GrantRecord]) -> dict[str, Any]:
+    def when(value: datetime | None) -> str | None:
+        return aware(value).isoformat() if value else None
+
+    return {
+        "id": row.id,
+        "name": row.name,
+        "created_by": row.created_by,
+        "created_at": when(row.created_at),
+        "expires_at": when(row.expires_at),
+        "revoked_at": when(row.revoked_at),
+        "last_used_at": when(row.last_used_at),
+        "grants": [grant_out(g) for g in grants],
+    }
+
+
+def identity_of_user(
+    user: UserRecord, method: str, grants: tuple[Grant, ...], credential: tuple[str, str] | None
+) -> Identity:
+    if user.kind == "break_glass":
+        return Identity(
+            "user",
+            user.id,
+            user.name,
+            f"{user.subject} (break-glass)",
+            "break_glass",
+            BREAK_GLASS_GRANTS,
+            None,
+            credential,
+        )
+    return Identity(
+        "user",
+        user.id,
+        user.name or user.email or user.subject,
+        # Without a verified email the name is free text at many providers: add the subject.
+        user.email or f"{user.name or user.subject} (sso {user.subject})",
+        method,
+        grants,
+        user.email,
+        credential,
+    )
+
+
+class People:
+    def __init__(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        box: SecretBox,
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._sessionmaker = sessionmaker
+        self._box = box
+        self._clock = clock
+        self._claimed = False
+        self._timeouts: dict[str, int] | None = None
+
+    # The install and its break-glass administrator
+
+    async def claimed(self) -> bool:
+        """Someone took the install over with the setup code (a break-glass account exists)."""
+        if not self._claimed:
+            self._claimed = await self.break_glass() is not None
+        return self._claimed
+
+    async def break_glass(self) -> UserRecord | None:
+        async with self._sessionmaker() as session:
+            return await session.scalar(
+                select(UserRecord).where(UserRecord.kind == "break_glass").limit(1)
+            )
+
+    async def create_break_glass(
+        self, username: str, password_hash: str, totp_key: str, step: int
+    ) -> UserRecord:
+        user = UserRecord(
+            id=uuid.uuid4().hex,
+            kind="break_glass",
+            issuer=LOCAL_ISSUER,
+            subject=username,
+            email=None,
+            name=username,
+            groups=[],
+            password_hash=password_hash,
+            totp_enc=self._box.encrypt(totp_key.encode()),
+            totp_step=step,
+            created_at=self._clock(),
+        )
+        async with self._sessionmaker() as session:
+            session.add(user)
+            await session.commit()
+        self._claimed = True
+        return user
+
+    async def reset_break_glass(self, password_hash: str, totp_key: str, step: int) -> UserRecord:
+        """New password and authenticator key; every break-glass session ends."""
+        async with self._sessionmaker() as session:
+            user = await session.scalar(select(UserRecord).where(UserRecord.kind == "break_glass"))
+            if user is None:
+                raise LookupError("no break-glass account")
+            user.password_hash = password_hash
+            user.totp_enc = self._box.encrypt(totp_key.encode())
+            user.totp_step = step
+            await session.execute(delete(SessionRecord).where(SessionRecord.user_id == user.id))
+            await session.execute(
+                update(TokenRecord)
+                .where(TokenRecord.created_by_id == user.id, TokenRecord.revoked_at.is_(None))
+                .values(revoked_at=self._clock())
+            )
+            await session.commit()
+            return user
+
+    def totp_key(self, user: UserRecord) -> str:
+        assert user.totp_enc is not None
+        return self._box.decrypt(user.totp_enc).decode()
+
+    async def use_step(self, user_id: str, step: int) -> bool:
+        """Takes the authenticator step once: a code seen before (or an older one) is refused."""
+        async with self._sessionmaker() as session:
+            done = await session.execute(
+                update(UserRecord)
+                .where(UserRecord.id == user_id, UserRecord.totp_step < step)
+                .values(totp_step=step)
+            )
+            await session.commit()
+        return done.rowcount == 1
+
+    # Single sign-on people
+
+    async def sso_user(
+        self, issuer: str, subject: str, email: str | None, name: str, groups: list[str]
+    ) -> UserRecord:
+        """The person this provider account belongs to, made on first sign-in; their name, email
+        and groups follow the provider each time."""
+        async with self._sessionmaker() as session:
+            user = await session.scalar(
+                select(UserRecord).where(UserRecord.issuer == issuer, UserRecord.subject == subject)
+            )
+            if user is None:
+                user = UserRecord(
+                    id=uuid.uuid4().hex,
+                    kind="sso",
+                    issuer=issuer,
+                    subject=subject,
+                    totp_step=0,
+                    created_at=self._clock(),
+                )
+                session.add(user)
+            user.email, user.name, user.groups = email, name, groups
+            await session.commit()
+            return user
+
+    async def users(self) -> list[dict[str, Any]]:
+        async with self._sessionmaker() as session:
+            rows = await session.scalars(select(UserRecord).order_by(UserRecord.name))
+            return [user_out(u) for u in rows]
+
+    # Sessions
+
+    async def timeouts(self) -> dict[str, int]:
+        if self._timeouts is None:
+            async with self._sessionmaker() as session:
+                row = await session.get(HubSetting, TIMEOUTS_KEY)
+            self._timeouts = DEFAULT_TIMEOUTS | (json.loads(row.value) if row else {})
+        return self._timeouts
+
+    async def save_timeouts(self, idle_minutes: int, absolute_hours: int) -> dict[str, int]:
+        value = {"idle_minutes": idle_minutes, "absolute_hours": absolute_hours}
+        async with self._sessionmaker() as session:
+            await session.merge(HubSetting(key=TIMEOUTS_KEY, value=json.dumps(value)))
+            await session.commit()
+        self._timeouts = value
+        return value
+
+    async def start_session(self, user_id: str, method: str) -> str:
+        """A new session; the secret goes in the cookie, only its digest is kept."""
+        secret = new_secret()
+        now = self._clock()
+        async with self._sessionmaker() as session:
+            session.add(
+                SessionRecord(
+                    id=digest(secret),
+                    user_id=user_id,
+                    method=method,
+                    created_at=now,
+                    last_seen_at=now,
+                )
+            )
+            await session.execute(
+                update(UserRecord).where(UserRecord.id == user_id).values(last_seen_at=now)
+            )
+            await session.commit()
+        return secret
+
+    async def session_identity(self, secret: str) -> Identity | None:
+        return await self.session_by_key(digest(secret), touch=True)
+
+    async def session_by_key(self, key: str, *, touch: bool = False) -> Identity | None:
+        """The session's person with their grants as they are now, or None when it ended or
+        timed out (a timed-out session is removed)."""
+        limits = await self.timeouts()
+        async with self._sessionmaker() as session:
+            row = await session.get(SessionRecord, key)
+            if row is None:
+                return None
+            now = self._clock()
+            seen = aware(row.last_seen_at)
+            user = await session.get(UserRecord, row.user_id)
+            if (
+                user is None
+                or now - seen > timedelta(minutes=limits["idle_minutes"])
+                or now - aware(row.created_at) > timedelta(hours=limits["absolute_hours"])
+            ):
+                await session.delete(row)
+                await session.commit()
+                return None
+            if touch and now - seen > SEEN_EVERY:
+                row.last_seen_at = user.last_seen_at = now
+                await session.commit()
+            grants = await self._grants(session, user)
+            return identity_of_user(user, row.method, grants, ("session", key))
+
+    async def end_session(self, key: str) -> None:
+        async with self._sessionmaker() as session:
+            await session.execute(delete(SessionRecord).where(SessionRecord.id == key))
+            await session.commit()
+
+    async def _grants(
+        self, session: AsyncSession, user: UserRecord, *, groups: bool = True
+    ) -> tuple[Grant, ...]:
+        rows = await session.scalars(
+            select(GrantRecord).where(
+                or_(
+                    and_(GrantRecord.subject_kind == "user", GrantRecord.subject == user.id),
+                    and_(
+                        GrantRecord.subject_kind == "group",
+                        GrantRecord.subject.in_(list(user.groups or []) if groups else []),
+                    ),
+                )
+            )
+        )
+        return tuple(grant_of(r) for r in rows)
+
+    # Grants
+
+    async def grants(self) -> list[dict[str, Any]]:
+        async with self._sessionmaker() as session:
+            rows = await session.scalars(
+                select(GrantRecord)
+                .where(GrantRecord.subject_kind != "token")
+                .order_by(GrantRecord.created_at)
+            )
+            return [grant_out(r) for r in rows]
+
+    async def add_grant(self, subject_kind: str, subject: str, grant: Grant) -> dict[str, Any]:
+        row = GrantRecord(
+            id=uuid.uuid4().hex,
+            subject_kind=subject_kind,
+            subject=subject,
+            role=grant.role,
+            app=grant.app,
+            scope=grant.out()["scope"],
+            created_at=self._clock(),
+        )
+        async with self._sessionmaker() as session:
+            session.add(row)
+            await session.commit()
+        return grant_out(row)
+
+    async def remove_grant(self, grant_id: str) -> dict[str, Any] | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(GrantRecord, grant_id)
+            if row is None or row.subject_kind == "token":
+                return None
+            out = grant_out(row)
+            await session.delete(row)
+            await session.commit()
+            return out
+
+    # Service tokens
+
+    async def create_token(
+        self, name: str, maker: Identity, expires_at: datetime, grants: list[Grant]
+    ) -> tuple[str, dict[str, Any]]:
+        secret = new_token()
+        now = self._clock()
+        row = TokenRecord(
+            id=uuid.uuid4().hex,
+            name=name,
+            hash=digest(secret),
+            created_by=maker.actor,
+            created_by_id=maker.id,
+            created_at=now,
+            expires_at=expires_at,
+        )
+        rows = [
+            GrantRecord(
+                id=uuid.uuid4().hex,
+                subject_kind="token",
+                subject=row.id,
+                role=g.role,
+                app=g.app,
+                scope=g.out()["scope"],
+                created_at=now,
+            )
+            for g in grants
+        ]
+        async with self._sessionmaker() as session:
+            session.add_all([row, *rows])
+            await session.commit()
+        return secret, token_out(row, rows)
+
+    async def tokens(self) -> list[dict[str, Any]]:
+        async with self._sessionmaker() as session:
+            rows = list(await session.scalars(select(TokenRecord).order_by(TokenRecord.created_at)))
+            grants = list(
+                await session.scalars(
+                    select(GrantRecord).where(GrantRecord.subject_kind == "token")
+                )
+            )
+        return [token_out(t, [g for g in grants if g.subject == t.id]) for t in rows]
+
+    async def revoke_token(self, token_id: str) -> str | None:
+        """The token's name, or None when there is no such live token."""
+        async with self._sessionmaker() as session:
+            row = await session.get(TokenRecord, token_id)
+            if row is None or row.revoked_at is not None:
+                return None
+            row.revoked_at = self._clock()
+            await session.commit()
+            return row.name
+
+    async def token_identity(self, secret: str) -> Identity | None:
+        if not secret.startswith(TOKEN_PREFIX):
+            return None
+        async with self._sessionmaker() as session:
+            row = await session.scalar(
+                select(TokenRecord).where(TokenRecord.hash == digest(secret))
+            )
+            if row is None:
+                return None
+            identity = await self._token(session, row, touch=True)
+            await session.commit()
+            return identity
+
+    async def token_by_id(self, token_id: str) -> Identity | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(TokenRecord, token_id)
+            return None if row is None else await self._token(session, row, touch=False)
+
+    async def _token(
+        self, session: AsyncSession, row: TokenRecord, *, touch: bool
+    ) -> Identity | None:
+        now = self._clock()
+        if row.revoked_at is not None or aware(row.expires_at) <= now:
+            return None
+        if touch and (row.last_used_at is None or now - aware(row.last_used_at) > SEEN_EVERY):
+            row.last_used_at = now
+        maker = await session.get(UserRecord, row.created_by_id)
+        if maker is None:
+            return None
+        # Groups are refreshed only at sign-in; someone who stopped signing in may have left
+        # them, so their group grants stop counting for their tokens.
+        # shortcut: groups may be up to two session lengths old, read them from the provider
+        # (SCIM or Graph) when a customer needs removal to take effect at once.
+        hours = (await self.timeouts())["absolute_hours"]
+        fresh = maker.last_seen_at is not None and now - aware(maker.last_seen_at) <= timedelta(
+            hours=hours
+        )
+        held = identity_of_user(
+            maker, "sso", await self._grants(session, maker, groups=fresh), None
+        )
+        grants = await session.scalars(
+            select(GrantRecord).where(
+                GrantRecord.subject_kind == "token", GrantRecord.subject == row.id
+            )
+        )
+        # Only what the maker still holds: a token never outlasts its maker's access.
+        kept = [
+            g
+            for g in map(grant_of, grants)
+            if can(
+                held,
+                g.app,
+                g.role,
+                cluster=g.cluster,
+                namespace=g.namespace,
+                environment=g.environment,
+            )
+        ]
+        return Identity(
+            "token",
+            row.id,
+            row.name,
+            f"token {row.name}",
+            "token",
+            tuple(kept),
+            None,
+            ("token", row.id),
+        )
+
+    async def by_credential(self, credential: tuple[str, str]) -> Identity | None:
+        kind, key = credential
+        return await (self.session_by_key(key) if kind == "session" else self.token_by_id(key))
+
+    # Single sign-on settings
+
+    async def sso(self) -> dict[str, Any] | None:
+        """The provider (no secret), or None when single sign-on is not set up."""
+        async with self._sessionmaker() as session:
+            row = await session.get(HubSetting, SSO_KEY)
+        if row is None:
+            return None
+        config = json.loads(row.value)
+        config.pop("client_secret_enc", None)
+        return config
+
+    async def sso_secret(self) -> str | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(HubSetting, SSO_KEY)
+        enc = json.loads(row.value).get("client_secret_enc") if row else None
+        return self._box.decrypt(base64.b64decode(enc)).decode() if enc else None
+
+    async def save_sso(self, config: dict[str, Any] | None, secret: str | None) -> None:
+        """`secret` None keeps the saved one; `config` None turns single sign-on off."""
+        async with self._sessionmaker() as session:
+            if config is None:
+                await session.execute(delete(HubSetting).where(HubSetting.key == SSO_KEY))
+            else:
+                old = await session.get(HubSetting, SSO_KEY)
+                enc = (
+                    base64.b64encode(self._box.encrypt(secret.encode())).decode()
+                    if secret
+                    else (json.loads(old.value).get("client_secret_enc") if old else None)
+                )
+                value = config | {"client_secret_enc": enc}
+                await session.merge(HubSetting(key=SSO_KEY, value=json.dumps(value)))
+            await session.commit()

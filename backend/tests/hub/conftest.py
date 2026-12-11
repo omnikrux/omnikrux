@@ -16,6 +16,7 @@ from omnikrux.hub import APP_PREFIXES
 from omnikrux.hub.main import create_app
 from omnikrux.joinkey import HEADER
 from tests.hub.split import HUB_KEYS, KEYS
+from tests.signin import sign_in
 
 DEFAULT = object()
 INTERNAL = "http://hub:8081"
@@ -103,11 +104,24 @@ def token_answer(
     return httpx.Response(200, json=body)
 
 
-@pytest.fixture
-def hub(tmp_path):
+def _hub(tmp_path, signed_in: bool):
     settings = Settings(data_dir=tmp_path, kubeconfig="", in_container=False, **HUB_KEYS)
     outside = FakeOutside()
     client = httpx.AsyncClient(transport=httpx.MockTransport(outside.handle))
     with HubClient(create_app(settings, internal_port=8081, outside_http=client)) as test_client:
         test_client.outside = outside
+        if signed_in:
+            sign_in(test_client)
         yield test_client
+
+
+@pytest.fixture
+def hub(tmp_path):
+    """Signed in as the break-glass administrator."""
+    yield from _hub(tmp_path, signed_in=True)
+
+
+@pytest.fixture
+def fresh_hub(tmp_path):
+    """Just installed: not set up, nobody signed in."""
+    yield from _hub(tmp_path, signed_in=False)

@@ -43,6 +43,13 @@ from omnikrux.hub.notify.notices import Notices
 from omnikrux.hub.notify.notifier import Notifier
 from omnikrux.hub.notify.routes import internal as notify_internal
 from omnikrux.hub.notify.routes import router as notify_router
+from omnikrux.hub.people.credentials import new_setup_code
+from omnikrux.hub.people.gate import SignInGate
+from omnikrux.hub.people.oidc import Oidc
+from omnikrux.hub.people.routes import Failures
+from omnikrux.hub.people.routes import router as people_router
+from omnikrux.hub.people.store import People
+from omnikrux.hub.people.streams import Streams
 from omnikrux.hub.proxy import CONNECT_SECONDS
 from omnikrux.hub.proxy import router as proxy_router
 from omnikrux.hub.startup import import_kubeconfig_files, mark_interrupted
@@ -142,6 +149,22 @@ def create_app(
         await audit.start_chain()
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
         keeper = keep_audit(audit, lambda: keep_days(settings, sessionmaker))
+        people = People(sessionmaker, box)
+        app.state.people = people
+        app.state.oidc = Oidc(outside)
+        app.state.streams = streams = Streams(people)
+        app.state.failures = Failures()
+        app.state.setup_lock = asyncio.Lock()
+        app.state.setup_code = None
+        if not await people.claimed():
+            # A new code at every start until someone claims the install; it lives only here.
+            app.state.setup_code = new_setup_code()
+            log.warning(
+                "OmniKrux is not set up. Setup code: %s (enter it in the browser to create "
+                "the first administrator)",
+                app.state.setup_code,
+            )
+        checker = asyncio.create_task(streams.run())
         app.state.engine = engine
         app.state.sessionmaker = sessionmaker
         app.state.registry = registry
@@ -170,6 +193,9 @@ def create_app(
             discovery.start()
             yield
         finally:
+            checker.cancel()
+            await asyncio.gather(checker, return_exceptions=True)
+            await streams.close()
             keeper.cancel()
             await asyncio.gather(keeper, return_exceptions=True)
             await discovery.close()
@@ -188,6 +214,7 @@ def create_app(
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
     app.add_middleware(CrossOriginWriteGuard)
     app.add_middleware(BodyLimitGuard)
+    app.add_middleware(SignInGate)  # inside the trusted-host check, before any body is read
     # shortcut: addresses are learned from the first join-key call, so right after a restart an
     # app address is not yet refused on the public port; resolve the service names at start.
     app_addresses: set[str] = set()
@@ -210,6 +237,7 @@ def create_app(
         SecurityHeaders, static_dir=settings.static_dir
     )  # on every answer, refusals included
     app.include_router(internal_router)
+    app.include_router(people_router)
     app.include_router(accounts_internal)
     app.include_router(notify_internal)
     app.include_router(hub_router)

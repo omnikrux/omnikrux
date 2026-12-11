@@ -30,6 +30,7 @@ export function TopBar({
   clusters,
   forwards,
   bell,
+  account,
   onAudit,
   auditOpen = false,
   onPalette, onHelp, appName, nav, onAppSettings,
@@ -44,6 +45,8 @@ export function TopBar({
   forwards?: ReactNode;
   /** The notices bell. */
   bell?: ReactNode;
+  /** Who is signed in, with the way to sign out. */
+  account?: ReactNode;
   /** Opens the audit log view; without it there is no button. */
   onAudit?: () => void;
   auditOpen?: boolean;
@@ -120,6 +123,7 @@ export function TopBar({
         )}
         {onAppSettings && <button type="button" className="okx-btn okx-btn--ghost okx-btn--sm" aria-label={`${appName} settings`} onClick={onAppSettings}>Settings</button>}
         {bell}
+        {account}
       </div>
     </header>
   );

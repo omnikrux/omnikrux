@@ -4,6 +4,9 @@ export function wsUrl(path: string, params: URLSearchParams): string {
   return `${proto}//${window.location.host}${path}?${params.toString()}`;
 }
 
+/** Fired when the hub closes a socket because the sign-in changed (4401 signed out, 4403 no access, 4503 setup needed). */
+export const SESSION_CLOSED = "omnikrux:session-closed";
+
 /** What the server's socket refused, for the words of a refusal. */
 export type SocketRequest = "shell" | "log";
 
@@ -28,5 +31,5 @@ export function refusalWords(code: number, request: SocketRequest): string | nul
 
 /** Whether opening the socket again could help after it closed with `code`. */
 export function canRetryAfterClose(code: number): boolean {
-  return code !== 1008 && code !== 4403;
+  return code !== 1008 && code !== 4401 && code !== 4403 && code !== 4503;
 }
