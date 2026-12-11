@@ -39,9 +39,9 @@ async def test_audit_route_lists_filters_and_pages(http):
     r = await client.get("/api/audit")
     assert r.status_code == 200
     body = r.json()
-    assert [rec["id"] for rec in body["records"]] == [third, second, first]
+    assert [rec["id"] for rec in body["records"]] == [third, second, first, 1]  # 1: chain started
     assert body["next_before"] is None
-    oldest = body["records"][-1]
+    oldest = body["records"][-2]
     assert set(oldest) == {
         "id",
         "app",
@@ -59,10 +59,12 @@ async def test_audit_route_lists_filters_and_pages(http):
         "message",
         "diff",
         "details",
+        "chained",
     }
     assert oldest["outcome"] == "succeeded" and oldest["cluster_name"] == "c1"
     assert oldest["details"] == {"summary": ["Scale from 1 to 2 replicas."]}
     assert oldest["started_at"].endswith(("Z", "+00:00"))  # ISO, in UTC
+    assert oldest["chained"] is True
 
     r = await client.get("/api/audit", params={"cluster": "c1", "action": "shell"})
     assert [rec["id"] for rec in r.json()["records"]] == [third]
@@ -72,7 +74,7 @@ async def test_audit_route_lists_filters_and_pages(http):
     assert [rec["id"] for rec in r.json()["records"]] == [third, second]
     assert r.json()["next_before"] == second
     r = await client.get("/api/audit", params={"limit": 2, "before": second})
-    assert [rec["id"] for rec in r.json()["records"]] == [first]
+    assert [rec["id"] for rec in r.json()["records"]] == [first, 1]
 
 
 @pytest.mark.parametrize("limit", [0, 501])
@@ -122,7 +124,11 @@ async def test_audit_api_reports_app(http):
     await audit.begin(entry())
     await audit.begin_app(AppAuditEntry("local", "monitoring", "source_add", "source", "Prom"))
     rows = (await client.get("/api/audit")).json()["records"]
-    assert [(r["app"], r["cluster_id"]) for r in rows] == [("monitoring", ""), ("kubernetes", "c1")]
+    assert [(r["app"], r["cluster_id"]) for r in rows] == [
+        ("monitoring", ""),
+        ("kubernetes", "c1"),
+        ("hub", ""),  # chain started
+    ]
 
 
 async def test_audit_size_says_how_much_is_kept_and_for_how_long(http):
@@ -132,7 +138,8 @@ async def test_audit_size_says_how_much_is_kept_and_for_how_long(http):
     r = await client.get("/api/audit/size")
     assert r.status_code == 200
     body = r.json()
-    assert body["records"] == 1 and body["bytes"] > 0 and body["keep_days"] == 0
+    assert body["records"] == 2 and body["bytes"] > 0
+    assert (body["keep_days"], body["keep_source"]) == (400, "default")
 
 
 async def test_audit_clusters_lists_clusters_known_only_by_records(http):
@@ -149,8 +156,8 @@ async def test_audit_clusters_lists_clusters_known_only_by_records(http):
 async def test_size_is_cached(http, monkeypatch):
     client, audit = http
     await audit.begin(entry())
-    assert (await client.get("/api/audit/size")).json()["records"] == 1
-    await audit.begin(entry())
-    assert (await client.get("/api/audit/size")).json()["records"] == 1  # still the kept answer
-    monkeypatch.setattr("omnikrux.audit.store.SIZE_CACHE_SECONDS", 0)
     assert (await client.get("/api/audit/size")).json()["records"] == 2
+    await audit.begin(entry())
+    assert (await client.get("/api/audit/size")).json()["records"] == 2  # still the kept answer
+    monkeypatch.setattr("omnikrux.audit.store.SIZE_CACHE_SECONDS", 0)
+    assert (await client.get("/api/audit/size")).json()["records"] == 3

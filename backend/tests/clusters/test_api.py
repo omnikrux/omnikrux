@@ -55,7 +55,7 @@ def test_delete_cluster_audited_and_refused_without_audit(app_with_kubeconfig, m
     assert client.get("/api/clusters").json() == [cluster]
     assert client.delete(path).status_code == 204
     assert client.delete(path).status_code == 404
-    [record] = client.get("/api/audit").json()["records"]
+    [record] = client.get("/api/audit?action=cluster_remove").json()["records"]
     assert record["action"] == "cluster_remove" and record["outcome"] == "succeeded"
     assert record["cluster_id"] == cluster["id"] and record["name"] == cluster["name"]
     assert record["kind"] == "clusters" and record["cluster_name"] == cluster["name"]
