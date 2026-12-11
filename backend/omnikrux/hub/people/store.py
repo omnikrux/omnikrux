@@ -504,6 +504,18 @@ class People:
         kind, key = credential
         return await (self.session_by_key(key) if kind == "session" else self.token_by_id(key))
 
+    def ref_of(self, credential: tuple[str, str]) -> str:
+        """The credential sealed for an app to hand back (`Identity.ref`); only the hub opens it."""
+        return self._box.encrypt(json.dumps(credential).encode()).decode()
+
+    async def by_ref(self, ref: str) -> Identity | None:
+        """The caller behind an app's `ref` as they are now, or None (signed out, or not a ref)."""
+        try:
+            kind, key = json.loads(self._box.decrypt(ref.encode()))
+        except Exception:  # noqa: BLE001 (forged, garbled or from another key: no one)
+            return None
+        return await self.by_credential((kind, key))
+
     # Single sign-on settings
 
     async def sso(self) -> dict[str, Any] | None:

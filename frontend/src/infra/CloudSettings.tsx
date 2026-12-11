@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, postJson, putJson } from "../api/http";
+import { useCan } from "../api/useCan";
 import { useNow } from "../hooks/useNow";
 import { useCloudAccounts } from "../api/useCloud";
 import { ago, PROVIDERS } from "./api";
@@ -30,6 +31,13 @@ export function nextText(s: DriftSettings, now: Date): string {
 
 /** Cloud's tab in Settings: how often OmniKrux compares each environment with the cloud. */
 export function CloudSettings() {
+  // Everything here is about whole accounts, so a grant for one environment reads none of it.
+  return useCan("infra", "viewer") ? <AllSettings /> : <p className={shared.hint}>Your access is for single environments, so Cloud has no settings for you.</p>;
+}
+
+function AllSettings() {
+  const operator = useCan("infra", "operator");
+  const admin = useCan("infra", "admin");
   const client = useQueryClient();
   const now = useNow(30_000);
   const q = useQuery({ queryKey: DRIFT_KEY, queryFn: () => getJson<DriftSettings>(DRIFT_URL), refetchInterval: d => d.state.data?.checking ? 5_000 : 30_000 });
@@ -50,15 +58,15 @@ export function CloudSettings() {
     {q.isError && <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span></p>}
     {s && <>
       <label htmlFor="cloud-drift-every" style={{ display: "block", fontWeight: 600, margin: "12px 0 4px" }}>Check</label>
-      <select id="cloud-drift-every" className={shared.field} style={{ maxWidth: 240 }} value={s.hours}
+      <select id="cloud-drift-every" className={shared.field} style={{ maxWidth: 240 }} value={s.hours} disabled={!admin}
         onChange={e => void save(() => putJson<DriftSettings>(DRIFT_URL, { hours: Number(e.target.value) }), "Saved")}>
         {EVERY.map(o => <option key={o.hours} value={o.hours}>{o.label}</option>)}
       </select>
       <p>{none ? "No environments to check yet. Make one in Build." : `${s.checked_at ? `Last check ${ago(s.checked_at, now)}.` : "Not checked yet."} ${nextText(s, now)}`}</p>
       {/* aria-disabled keeps the focus on the button while a check runs. */}
-      <button type="button" className={shared.btn} aria-disabled={s.checking || none} onClick={() => { if (!s.checking && !none) void save(() => postJson<DriftSettings>("/api/infra/drift/check"), ""); }}>Check now</button>
+      {operator && <button type="button" className={shared.btn} aria-disabled={s.checking || none} onClick={() => { if (!s.checking && !none) void save(() => postJson<DriftSettings>("/api/infra/drift/check"), ""); }}>Check now</button>}
       <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600, margin: "20px 0 4px" }}>
-        <input type="checkbox" checked={s.watch} onChange={e => void save(() => putJson<DriftSettings>(DRIFT_URL, { watch: e.target.checked }), "Saved")} />
+        <input type="checkbox" checked={s.watch} disabled={!admin} onChange={e => void save(() => putJson<DriftSettings>(DRIFT_URL, { watch: e.target.checked }), "Saved")} />
         Watch the activity log for changes
       </label>
       <p className={shared.hint} style={{ margin: 0 }}>Every 5 minutes OmniKrux reads the changes made in AWS CloudTrail and the Azure Activity Log, and checks only the environments they touch.</p>
@@ -74,6 +82,7 @@ export function CloudSettings() {
 
 /** The kinds of change that never ask for a decision. */
 function ExpectedChanges() {
+  const operator = useCan("infra", "operator");
   const client = useQueryClient();
   const q = useRules();
   const [note, setNote] = useState("");
@@ -93,11 +102,11 @@ function ExpectedChanges() {
     {q.isError && <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><button type="button" className={shared.btn} onClick={() => void q.refetch()}>Try again</button></p>}
     {rules && rules.length === 0 && <p className={shared.hint}>No rules. Add one from a card on the Drift page.</p>}
     {rules && rules.length > 0 && <div className={shared.scrollX}><table className={shared.table}>
-      <thead><tr><th scope="col">Cloud</th><th scope="col">Resource type</th><th scope="col">Field</th><th scope="col">Added</th><th scope="col"><span className={shared.sr}>Remove</span></th></tr></thead>
+      <thead><tr><th scope="col">Cloud</th><th scope="col">Resource type</th><th scope="col">Field</th><th scope="col">Added</th>{operator && <th scope="col"><span className={shared.sr}>Remove</span></th>}</tr></thead>
       <tbody>{rules.map(r => <tr key={r.id}>
         <td>{PROVIDERS.find(p => p.id === r.provider)?.label ?? r.provider}</td><td className={shared.wrap}>{r.resource_type}</td><td className={shared.wrap}>{r.field}</td>
         <td>{r.source === "builtin" ? "Built in" : `${r.created_by ?? "Someone"}, ${new Date(r.created_at).toLocaleDateString()}`}</td>
-        <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} style={{ whiteSpace: "nowrap" }} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r.id)}>Remove</button></td>
+        {operator && <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} style={{ whiteSpace: "nowrap" }} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r.id)}>Remove</button></td>}
       </tr>)}</tbody>
     </table></div>}
     <p role="status">{note}</p>

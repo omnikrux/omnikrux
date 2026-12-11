@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCan } from "../../api/useCan";
 import { failure } from "../../api/http";
 import { answerMany, changeAnswer, storedSecretName, useAnswered, useChange, type Answer, type Answered, type Question } from "./codify";
 import { num, plural } from "./parts";
@@ -77,6 +78,7 @@ export const groupKey = (q: Question) => `${q.kind}|${q.choices.map(c => c.id).j
 export function GroupCard({ qs, states, onOpen, onAnswered }: { qs: Question[]; states: Record<string, string>; onOpen(id: string): void; onAnswered(said: string): void }) {
   const [f, setF] = useState(() => initial(qs[0]));
   const [left, setLeft] = useState<string[]>([]);
+  const operator = useCan("infra", "operator");
   const ticked = qs.filter(q => !left.includes(q.id));
   const answer = toAnswer(qs[0], f);
   const job = useChange(async (a: Answer) => {
@@ -93,21 +95,21 @@ export function GroupCard({ qs, states, onOpen, onAnswered }: { qs: Question[]; 
         {qs.map(q => (
           <li key={q.id}>
             <label>
-              <input type="checkbox" checked={!left.includes(q.id)} disabled={job.isPending} onChange={e => setLeft(l => (e.target.checked ? l.filter(x => x !== q.id) : [...l, q.id]))} />
+              <input type="checkbox" checked={!left.includes(q.id)} disabled={job.isPending || !operator} onChange={e => setLeft(l => (e.target.checked ? l.filter(x => x !== q.id) : [...l, q.id]))} />
               <span>{q.name ?? q.resource_id}</span><small>{states[q.state_id] ?? q.state_id}</small>
             </label>
             <button type="button" className={`${base.link} ${shared.inlineLink}`} onClick={() => onOpen(q.resource_id)} aria-label={`Open ${q.name ?? q.resource_id}`}>Open</button>
           </li>
         ))}
       </ul>
-      <fieldset disabled={job.isPending}>
+      <fieldset disabled={job.isPending || !operator}>
         <legend className={base.sr}>Your answer for all ticked resources</legend>
         <AnswerFields q={qs[0]} id={`g-${qs[0].id}`} value={f} set={setF} />
       </fieldset>
       {job.isError && <Alert error={job.error} />}
-      <button type="submit" className={`${base.btn} ${base.btnPrimary}`} disabled={!answer || !ticked.length || job.isPending} title="Each resource is checked as if answered alone. If its state is being written now, the answer is used right after.">
+      {operator && <button type="submit" className={`${base.btn} ${base.btnPrimary}`} disabled={!answer || !ticked.length || job.isPending} title="Each resource is checked as if answered alone. If its state is being written now, the answer is used right after.">
         {job.isPending ? "Saving…" : `Answer ${ticked.length === qs.length ? "all " : ""}${num(ticked.length)}`}
-      </button>
+      </button>}
     </form>
   );
 }
@@ -141,6 +143,7 @@ function ChangeForm({ a, onDone, onCancel }: { a: Answered; onDone(said: string)
 export function AnsweredList({ states, running, onOpen, onAnswered }: { states: Record<string, string>; running: boolean; onOpen(id: string): void; onAnswered(said: string): void }) {
   const answered = useAnswered();
   const [editing, setEditing] = useState<string | null>(null);
+  const operator = useCan("infra", "operator");
   const items = answered.data ?? [];
   // Cancel brings the "Change" button back; the focus goes to it.
   const cancel = (id: string) => { setEditing(null); setTimeout(() => document.querySelector<HTMLElement>(`[data-change="${id}"]`)?.focus(), 0); };
@@ -162,7 +165,7 @@ export function AnsweredList({ states, running, onOpen, onAnswered }: { states: 
                     {`, ${a.label}: `}<strong>{a.answer.label}</strong>
                     {a.answer.secret_id && !a.secrets.some(s => s.id === a.answer.secret_id) ? ", secret removed" : a.answer.secret_name && `, secret ${a.answer.secret_name}`}{a.answer.reason && `, ${a.answer.reason}`}
                   </span>
-                  {a.changeable && editing !== a.id && (
+                  {operator && a.changeable && editing !== a.id && (
                     <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={running} title={running ? "A run is going. Change an answer when it ends." : undefined} aria-label={`Change the answer for ${a.name ?? a.resource_id}`} data-change={a.id} onClick={() => setEditing(a.id)}>Change</button>
                   )}
                   {editing === a.id && <ChangeForm a={a} onCancel={() => cancel(a.id)} onDone={said => { setEditing(null); onAnswered(said); }} />}

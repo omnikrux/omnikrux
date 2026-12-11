@@ -15,12 +15,16 @@ from tests.hub.test_split import call, heartbeat
 FORGED = Identity("user", "x", "Mallory", "mallory", "sso", (Grant("admin", "email"),)).encode()
 
 
-def echo_app() -> FastAPI:
+# A path each app may claim (the hub refuses a heartbeat for another app's paths).
+PREFIX = {"email": "/api/email", "kubernetes": "/api/port-forwards"}
+
+
+def echo_app(app_id: str = "email") -> FastAPI:
     """An app that answers with what the hub told it and the headers it got."""
     app = FastAPI()
-    secure_app(app, Settings(join_key=KEYS["email"], in_container=False))
+    secure_app(app, Settings(join_key=KEYS[app_id], in_container=False))
 
-    @app.get("/api/email/who")
+    @app.get(f"{PREFIX[app_id]}/who")
     async def who(request: Request) -> dict:
         identity = identity_of(request)
         return {
@@ -28,9 +32,10 @@ def echo_app() -> FastAPI:
             "grants": [g.out() for g in identity.grants] if identity else None,
             "cookie": request.headers.get("cookie"),
             "authorization": request.headers.get("authorization"),
+            "ref": identity.ref if identity else None,
         }
 
-    @app.websocket("/api/email/stream")
+    @app.websocket(f"{PREFIX[app_id]}/stream")
     async def stream(websocket: WebSocket) -> None:
         await websocket.accept()
         await websocket.send_json({"actor": actor_of(websocket)})
@@ -39,14 +44,14 @@ def echo_app() -> FastAPI:
     return app
 
 
-async def with_echo(s, stack_sock):
+async def with_echo(s, stack_sock, app_id: str = "email"):
     port = stack_sock.getsockname()[1]
-    beat = heartbeat("email", f"http://127.0.0.1:{port}", prefixes=["/api/email"])
+    beat = heartbeat(app_id, f"http://127.0.0.1:{port}", prefixes=[PREFIX[app_id]])
     status, body = await call(
         "POST",
         f"{s.internal}/internal/apps/heartbeat",
         json=beat,
-        headers={"x-omnikrux-join-key": KEYS["email"]},
+        headers={"x-omnikrux-join-key": KEYS[app_id]},
     )
     assert status == 200, body
 
@@ -64,6 +69,7 @@ async def test_the_app_hears_the_signed_in_caller_and_never_the_browser(tmp_path
         assert body["actor"] == "admin (break-glass)"
         assert body["grants"] == [{"role": "admin", "app": "email", "scope": None}]
         assert body["cookie"] is None and body["authorization"] is None
+        assert body["ref"] is None  # only the Kubernetes app owns raw listeners it must check
 
         # Straight to the app with a forged identity: no join key, no answer.
         port = sock.getsockname()[1]
@@ -96,3 +102,36 @@ async def test_a_grant_removal_or_sign_out_closes_open_streams(tmp_path):
                 assert status == 204  # the sign-out checks the streams at once
                 closed = await ws.receive(timeout=10)
                 assert closed.type == aiohttp.WSMsgType.CLOSE and closed.data == 4401
+
+
+async def test_an_app_asks_the_hub_whether_a_caller_may_still_use_what_they_opened(tmp_path):
+    sock = bind()
+    async with split(tmp_path, apps=()) as s, serving(echo_app("kubernetes"), [sock]):
+        await with_echo(s, sock, "kubernetes")
+        people = s.hub.state.people
+        user = await people.sso_user("https://idp.example", "u2", "bo@example.com", "Bo", [])
+        grant = await people.add_grant("user", user.id, Grant("viewer", "kubernetes"))
+        cookie = {"Cookie": f"{SESSION_COOKIE}={await people.start_session(user.id, 'sso')}"}
+        status, body = await call("GET", f"{s.public}/api/port-forwards/who", headers=cookie)
+        assert status == 200, body
+        ref = body["ref"]
+        assert ref and "bo@example.com" not in ref  # sealed by the hub, opaque to the app
+
+        async def check(*refs, key=KEYS["kubernetes"]):
+            return await call(
+                "POST",
+                f"{s.internal}/internal/people/check",
+                json={"refs": list(refs)},
+                headers={"x-omnikrux-join-key": key},
+            )
+
+        status, body = await check(ref, "forged")
+        assert status == 200, body
+        viewer = {"role": "viewer", "app": "kubernetes", "cluster": None, "namespace": None}
+        assert body["grants"] == {ref: [viewer | {"environment": None}], "forged": None}
+
+        await people.remove_grant(grant["id"])
+        assert (await check(ref))[1]["grants"] == {ref: []}
+        await call("POST", f"{s.public}/api/hub/signout", headers=cookie)
+        assert (await check(ref))[1]["grants"] == {ref: None}
+        assert (await check(ref, key="wrong"))[0] == 401

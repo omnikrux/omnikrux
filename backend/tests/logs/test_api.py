@@ -38,6 +38,7 @@ class FakeWebSocket:
 
     def __init__(self, app=None, hold: asyncio.Event | None = None):
         self.app = app
+        self.scope: dict = {}
         self.headers = {"host": "testserver"}
         self.sent: list[dict] = []
         self.closed: tuple[int, str | None] | None = None

@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
+import { useCan } from "../../api/useCan";
 import type { ResourceOut } from "../api";
 import type { CodeStatus } from "./parts";
 
@@ -68,10 +69,10 @@ export const useColumns = (type: string | undefined) => useQuery({
   queryFn: () => getJson<TypeRows>(`${BASE}/inventory/${encodeURIComponent(type!)}?limit=1`),
 });
 export const useInspected = (id: string) => useQuery({ queryKey: ["infra", "resource", id], queryFn: () => getJson<Inspected>(`${BASE}/resources/${encodeURIComponent(id)}`), refetchInterval: 60_000 });
-export const useCoverage = (account: string) => useQuery({ queryKey: ["infra", "coverage", account], queryFn: () => getJson<Coverage>(`${BASE}/coverage${query({ account })}`), refetchInterval: 60_000 });
+export const useCoverage = (account: string) => useQuery({ queryKey: ["infra", "coverage", account], queryFn: () => getJson<Coverage>(`${BASE}/coverage${query({ account })}`), refetchInterval: 60_000, enabled: useCan("infra", "viewer") });
 /** The brief: every 2 seconds while a scan runs. */
 export const useScan = (account: string) => useQuery({
-  queryKey: ["infra", "scan", account], queryFn: () => getJson<Scan>(`${BASE}/scan${query({ account })}`),
+  queryKey: ["infra", "scan", account], queryFn: () => getJson<Scan>(`${BASE}/scan${query({ account })}`), enabled: useCan("infra", "viewer"),
   refetchInterval: q => (q.state.data?.running ? 2_000 : 15_000),
 });
 export const useMap = (account: string) => useQuery({ queryKey: ["infra", "map", account], queryFn: () => getJson<MapOut>(`${BASE}/map${query({ account })}`), refetchInterval: 60_000 });

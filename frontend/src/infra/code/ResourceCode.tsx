@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useCanChange } from "../roles";
 import { useQuery } from "@tanstack/react-query";
 import { failure, getJson } from "../../api/http";
 import type { Environment } from "../build/api";
@@ -32,7 +33,7 @@ function Problem({ error, onReload }: { error: unknown; onReload(): void }) {
     : <p className={shared.alert} data-tone="bad" role="alert">{failure(error)}</p>;
 }
 
-function Form({ envId, data, reload }: { envId: string; data: Fields; reload(): void }) {
+function Form({ envId, data, can, reload }: { envId: string; data: Fields; can: boolean; reload(): void }) {
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -63,7 +64,7 @@ function Form({ envId, data, reload }: { envId: string; data: Fields; reload(): 
           <div key={f.name} className={styles.field}>
             <label htmlFor={id}><code>{f.name}</code></label>
             {f.sensitive ? <p id={id} className={shared.hint}>Sensitive, so the value is not shown.</p>
-              : !f.editable ? <p id={id} className={styles.fixed}>{f.kind === "block" ? "A nested block" : asText(f) || "Not set"}</p>
+              : !f.editable || !can ? <p id={id} className={styles.fixed}>{f.kind === "block" ? "A nested block" : asText(f) || "Not set"}</p>
               : f.kind === "bool" ? <select {...input} onChange={e => change(e.target.value)}>{text !== "true" && text !== "false" && <option value="">Not set</option>}<option value="true">true</option><option value="false">false</option></select>
               : f.kind === "list" || f.kind === "map" ? <textarea {...input} rows={Math.min(8, text.split("\n").length)} spellCheck={false} onChange={e => change(e.target.value)} />
               : <input {...input} inputMode={f.kind === "number" ? "decimal" : undefined} spellCheck={false} onChange={e => change(e.target.value)} />}
@@ -73,24 +74,24 @@ function Form({ envId, data, reload }: { envId: string; data: Fields; reload(): 
         );
       })}
       <Problem error={error} onReload={reload} />
-      <div className={styles.row}>
+      {can && <div className={styles.row}>
         <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={!dirty || busy}>{busy ? "Planning…" : "Save as a plan"}</button>
         <span className={shared.hint}>Nothing changes until you apply the plan.</span>
-      </div>
+      </div>}
     </form>
   );
 }
 
-function FieldsView({ envId, address }: { envId: string; address: string }) {
+function FieldsView({ envId, address, can }: { envId: string; address: string; can: boolean }) {
   const q = useFields(envId, address);
   const [round, setRound] = useState(0);
   if (q.isPending) return <Skeleton what="the fields" />;
   if (!q.data) return <Failed error={q.error} kept={false} retry={() => void q.refetch()} />;
-  return <Form key={round} envId={envId} data={q.data} reload={() => void q.refetch().then(() => setRound(r => r + 1))} />;
+  return <Form key={round} envId={envId} can={can} data={q.data} reload={() => void q.refetch().then(() => setRound(r => r + 1))} />;
 }
 
 /** The resource's own block as text: the same edit, made as lines. */
-function Block({ envId, address }: { envId: string; address: string }) {
+function Block({ envId, address, can }: { envId: string; address: string; can: boolean }) {
   const q = useCode(envId);
   const [typed, setTyped] = useState<{ text: string; version: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -118,13 +119,13 @@ function Block({ envId, address }: { envId: string; address: string }) {
   return (
     <div className={styles.resource} onKeyDown={saveKey(plan)}>
       <p className={shared.hint}>{found.f.name}, from line {from + 1}</p>
-      <div className={styles.block}><CodeText label={`Code of ${address}`} text={typed?.text ?? block} readOnly={!code.editable || busy} onChange={text => { setError(null); setTyped({ text, version: typed?.version ?? code.version }); }} /></div>
+      <div className={styles.block}><CodeText label={`Code of ${address}`} text={typed?.text ?? block} readOnly={!code.editable || !can || busy} onChange={text => { setError(null); setTyped({ text, version: typed?.version ?? code.version }); }} /></div>
       {!code.editable && code.why_not && <p className={shared.hint}>{code.why_not}</p>}
       {changed
         ? <p className={shared.alert} data-tone="warn" role="alert"><span><b>Someone else changed this code.</b></span><button type="button" className={shared.btn} onClick={reload}>Reload</button></p>
         : <Problem error={error} onReload={reload} />}
       <div className={styles.row}>
-        {code.editable && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={!dirty || changed || busy} onClick={plan}>{busy ? "Planning…" : "Make plan"}</button>}
+        {can && code.editable && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={!dirty || changed || busy} onClick={plan}>{busy ? "Planning…" : "Make plan"}</button>}
         <a href={`#/infra/build/${encodeURIComponent(envId)}`}>Open all files</a>
       </div>
     </div>
@@ -137,6 +138,7 @@ export default function ResourceCode({ environmentId, resourceId }: { environmen
     queryKey: ["infra", "environment", environmentId, "members"], gcTime: 0,
     queryFn: () => getJson<Environment>(`/api/infra/environments/${encodeURIComponent(environmentId)}`),
   });
+  const can = useCanChange(q.data);
   const global = useMode();
   const [own, setOwn] = useState<Mode | null>(null);
   // Both ways of editing stay once opened, so switching keeps what was typed.
@@ -148,8 +150,8 @@ export default function ResourceCode({ environmentId, resourceId }: { environmen
   return (
     <section className={styles.resource}>
       <div className={styles.row}><h3>Written code</h3><ModeToggle value={mode} onChange={setOwn} label="Edit this resource as" /></div>
-      {seen.includes("code") && <div hidden={mode !== "code"}><Block envId={environmentId} address={address} /></div>}
-      {seen.includes("interactive") && <div hidden={mode !== "interactive"}><FieldsView envId={environmentId} address={address} /></div>}
+      {seen.includes("code") && <div hidden={mode !== "code"}><Block envId={environmentId} address={address} can={can} /></div>}
+      {seen.includes("interactive") && <div hidden={mode !== "interactive"}><FieldsView envId={environmentId} address={address} can={can} /></div>}
     </section>
   );
 }

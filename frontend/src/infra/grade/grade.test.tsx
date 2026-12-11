@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
 import { pulledBy } from "./Grade";
+import { grantsFixture } from "../../test/grants";
 import type { Finding, Summary } from "./api";
 
 const summary = (over: Partial<Summary> = {}): Summary => ({
@@ -54,6 +55,15 @@ describe("grade", () => {
     await screen.findByText("Dismissed: SSH is open to the internet on web-sg");
     expect(calls.find(c => c.method === "POST")).toMatchObject({ url: "/api/infra/grade/findings/f1/dismiss", body: { reason: "jump host" } });
     await screen.findByText("No findings. 40 rules passed across 12 resources.");
+  });
+
+  it("offers an operator of a state-bucket environment no Dismiss or Fix", async () => {
+    grantsFixture.current = [{ app: "infra", role: "operator", scope: {} }];
+    items = [{ ...finding, environment_service: "omnikrux-state", fixable: true }];
+    open();
+    const card = within((await screen.findByRole("heading", { name: "SSH is open to the internet" })).closest("li")!);
+    expect(card.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(card.queryByRole("button", { name: /^Fix/ })).toBeNull();
   });
 
   it("asks for a state's findings when the state is chosen", async () => {

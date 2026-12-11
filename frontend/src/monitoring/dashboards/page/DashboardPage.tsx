@@ -12,6 +12,7 @@
 // draft edit, which Undo or Discard takes back, and whose save tells the server which version it took.
 // When every panel that ran answered unreachable, one banner says so above the panels (which then
 // name only their state) and auto-refresh waits until Try again, a new range or value, or an answer.
+import { useCan } from "../../../api/useCan";
 import { clockText } from "../../clockText";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -175,6 +176,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     },
   });
   const editing = editor.state.mode === "edit" ? editor.state : null;
+  const operator = useCan("monitoring", "operator");
   // In edit mode the page shows the draft; the saved document otherwise.
   const spec = editing ? editing.draft : dashboard.spec;
   const ctx = useDashboardContext(view, spec, dashboard.owner_kind, dashboard.owner_id);
@@ -203,7 +205,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
 
   // A draft left behind (a reload, Browser Back, Keep draft and leave) is offered back when the
   // page opens without a live session; not while another tab has unsaved changes to this dashboard.
-  const offer = useDraftOffer(dashboard.id, !ready && editor.state.mode === "view"
+  const offer = useDraftOffer(dashboard.id, operator && !ready && editor.state.mode === "view"
     && ![...editSessions.values()].some((x) => x.mode === "edit" && x.dashboardId === dashboard.id && hasUnsavedWork(x)));
   // Editing replaces the offer: the stored draft became the session's, or new changes replace it.
   const { dismiss: dismissOffer } = offer;
@@ -222,6 +224,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
    * False: another tab of this window edits it, and the page says so.
    */
   const startEditing = (offered: StoredDraft | null): boolean => {
+    if (!operator) return false;
     const other = editingTab();
     setElsewhere(other);
     if (other) return false;
@@ -911,7 +914,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   };
   const copyAction: MenuAction = { label: "Copy dashboard…", onSelect: () => setAsking("copy") };
   const exportAction: MenuAction = { label: "Export as JSON", onSelect: () => { setUpdatedText(null); exporter.run("dashboard", dashboard.id, dashboard.title); } };
-  const actions: MenuAction[] = ready ? [copyAction, exportAction] : [
+  const actions: MenuAction[] = !operator ? [exportAction] : ready ? [copyAction, exportAction] : [
     { label: "Rename…", onSelect: rename },
     copyAction,
     exportAction,
@@ -955,7 +958,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
             // In edit mode the interval is part of the draft, so Save keeps it with the dashboard.
             if (editor.state.mode === "edit") editor.dispatch({ type: "setDashboard", key: "refresh", update: (d) => ({ ...d, refresh: r }) });
           }} />}
-        editRef={editButton} onEdit={copyToEdit.busy ? undefined : edit} moreRef={moreButton} actions={actions}
+        editRef={editButton} canEdit={operator} onEdit={copyToEdit.busy ? undefined : edit} moreRef={moreButton} actions={actions}
         badge={editing ? <EditingPill /> : undefined}
         titleField={editing ? { value: editing.draft.title, onChange: retitle, inputRef: titleInput, problem: titleProblem } : undefined}
         afterTitle={offer.draft && !editing
@@ -970,7 +973,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
           : undefined} />
       {reread && <RereadNotice failed={reread} buttonRef={rereadRetry} />}
       {ctx.sourcesDown && <SourcesDownBanner problem={ctx.sourcesDown.problem} onRetry={ctx.refreshNow} buttonRef={downRetry} />}
-      {readyNoteShown && newer && (
+      {operator && readyNoteShown && newer && (
         <ReadyUpdateNote title={newer.title} blocked={newer.blocked} applied={updateApplied} refused={updateRefused}
           onUpdate={updateToNewer} onLater={notNow} noteRef={readyNote} />
       )}
@@ -1061,8 +1064,8 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
             </RailLayout>
           </>
         )}
-        {tab === "json" && (ready
-          ? <ReadyMadeJson spec={dashboard.spec} onCopy={copyToEdit.busy ? undefined : edit} />
+        {tab === "json" && (ready || !operator
+          ? <ReadyMadeJson spec={dashboard.spec} canCopy={operator} onCopy={copyToEdit.busy ? undefined : edit} />
           : <JsonTab dashboard={dashboard} editing={editing} dispatch={editor.dispatch} onStartEditing={() => !askForDraft() && startEditing(null)}
               onSave={save} lastSaved={editor.lastSaved} discardRef={discardButton} problemFocus={editor.jsonRefusals}
               saving={editor.saving} flushRef={flushJson} />)}

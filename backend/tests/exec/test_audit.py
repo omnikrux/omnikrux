@@ -273,7 +273,7 @@ async def test_exec_not_allowed(app, fake_api, fake_channel, monkeypatch):
 
     assert ws.sent == [{"type": "error", "message": "Not allowed to open a shell here."}]
     assert ws.closed == (4403, None)
-    assert calls == [("local", "shell", app[1], "demo", "pods", "web-a")]
+    assert [c[2:] for c in calls] == [("shell", app[1], "demo", "pods", "web-a")]
     assert fake_channel.stdin == [] and await records(app) == []
 
 

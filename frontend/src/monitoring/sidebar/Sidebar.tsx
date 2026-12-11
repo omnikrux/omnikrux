@@ -1,3 +1,4 @@
+import { useCan } from "../../api/useCan";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import k from "../../features/chrome/key.module.css";
 import { loudFiring } from "../alerts/api";
@@ -78,6 +79,8 @@ const ICONS: Record<"home" | "explore" | "alerts" | "sources", ReactNode> = {
 };
 
 export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeave, owner, onNewDashboard, findInput, drawer }: Props) {
+  const operator = useCan("monitoring", "operator");
+  const admin = useCan("monitoring", "admin");
   const counts = useFreshOverview()?.counts;
   const firing = counts ? loudFiring(counts) : 0;
   const [expanded, setExpanded] = useState(readExpanded);
@@ -224,15 +227,15 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
       <div key={row.key} role="none" className={s.sectionWrap}>
         <div className={s.section} data-row-kind="section" data-row-label={row.label}>
           <span>{row.label}</span>
-          <button type="button" className={s.plus} aria-label={groups ? "New group" : "New project"}
+          {admin && <button type="button" className={s.plus} aria-label={groups ? "New group" : "New project"}
             title={groups ? "New group" : "New project"}
             onClick={(e) => {
               // Setup opens with the keyboard on its step's heading (the group form on its name field).
               if (!groups) focusHeadingOnArrival("setup");
               onOpen(groups ? { page: "newGroup" } : { page: "setup" }, ctrl(e));
-            }}>+</button>
+            }}>+</button>}
         </div>
-        {tree && empty && <p className={s.emptyLine}>{groups ? "Combine projects into a group with +" : "No projects yet"}</p>}
+        {tree && empty && <p className={s.emptyLine}>{!groups ? "No projects yet" : admin ? "Combine projects into a group with +" : "No groups yet"}</p>}
       </div>
     );
   };
@@ -279,7 +282,7 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
           <svg className={s.readyIcon} viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 7.4 4.6 10.5 6 7.4 7.4 6 10.5 4.6 7.4 1.5 6 4.6 4.6Z" /></svg>
         )}
         {row.kind === "shortcut" && <span className={s.arrow} aria-hidden="true">↗</span>}
-        {plusFor && (
+        {operator && plusFor && (
           // Pointer only (tabIndex -1): from the keyboard, N does the same from anywhere.
           <button type="button" tabIndex={-1} className={s.rowPlus} aria-label={`New dashboard in ${plusFor.name}`}
             title={`New dashboard in ${plusFor.name}`}
@@ -336,9 +339,9 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
           </div>
         ) : <p className={s.emptyLine} role="status">Loading projects…</p>}
       </div>
-      <NewDashboardBar owner={owner} loaded={tree !== undefined} hasProjects={(tree?.projects.length ?? 0) > 0}
+      {operator && <NewDashboardBar owner={owner} loaded={tree !== undefined} hasProjects={(tree?.projects.length ?? 0) > 0}
         onNew={(from) => onNewDashboard(owner, from)}
-        onImport={(newTab) => onOpen({ page: "import", ...(owner ? { target: { kind: owner.kind, id: owner.id } } : {}) }, newTab)} />
+        onImport={(newTab) => onOpen({ page: "import", ...(owner ? { target: { kind: owner.kind, id: owner.id } } : {}) }, newTab)} />}
     </nav>
   );
 }

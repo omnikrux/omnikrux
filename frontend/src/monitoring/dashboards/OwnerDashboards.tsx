@@ -1,5 +1,6 @@
 // The Dashboards section of a project or group page: New dashboard, the owner's saved dashboards
 // (title, panels, when saved), and for a project its ready-made views with Copy to edit.
+import { useCan } from "../../api/useCan";
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { failure } from "../../api/http";
 import type { MonitoringPageProps } from "../MonitoringApp";
@@ -78,6 +79,7 @@ function ReadyMadeViews({ projectId, readyMade, opener, onOpen, downCluster, man
   const byDownCluster = (text: string) => downCluster !== null && text.includes(`Can't reach ${downCluster}, so `);
   const ready = useReadyMade(projectId);
   const copy = useCopyToEdit(opener);
+  const operator = useCan("monitoring", "operator");
   if (!readyMade) return <p className={s.muted}>{NO_READY}</p>;
   if (ready.isError) return <p className={s.bad} role="alert">{failure(ready.error, "reload the page")}</p>;
   if (!ready.data?.length) return null;
@@ -99,10 +101,10 @@ function ReadyMadeViews({ projectId, readyMade, opener, onOpen, downCluster, man
                   : !r.checked && r.check_message && <p className={s.readyNote}>{r.check_message}</p>}
                 {copy.error?.from === r.id && <p className={s.bad} role="alert">{copy.error.text}</p>}
               </div>
-              <button type="button" className={s.copy} aria-label={`Copy to edit ${r.title}`} aria-disabled={copy.busy !== null || undefined}
+              {operator && <button type="button" className={s.copy} aria-label={`Copy to edit ${r.title}`} aria-disabled={copy.busy !== null || undefined}
                 onClick={() => copy.copy(r.id, projectId)}>
                 {busy ? "Copying…" : "Copy to edit"}
-              </button>
+              </button>}
             </li>
           );
         })}
@@ -124,6 +126,7 @@ export function OwnerDashboards({ owner, tabId, nav, openInNewTab, readyMade = f
   /** The project links two or more Prometheus or Loki sources: each ready-made view says which one it reads. */
   manySources?: boolean;
 }) {
+  const operator = useCan("monitoring", "operator");
   const list = useOwnerDashboards(owner);
   const [creating, setCreating] = useState(false);
   const newButton = useRef<HTMLButtonElement>(null);
@@ -136,11 +139,11 @@ export function OwnerDashboards({ owner, tabId, nav, openInNewTab, readyMade = f
 
   return (
     <div className={s.owner}>
-      <div className={s.bar}>
+      {operator && <div className={s.bar}>
         <button ref={newButton} type="button" className={s.primary} aria-label={`New dashboard for ${owner.name}`} onClick={() => setCreating(true)}>
           <span className={s.plus} aria-hidden="true">+</span>New dashboard
         </button>
-      </div>
+      </div>}
       {list.isPending && <p className={s.muted} role="status">Loading dashboards…</p>}
       {list.isError && (
         <div className={s.problem} role="alert">
@@ -148,7 +151,7 @@ export function OwnerDashboards({ owner, tabId, nav, openInNewTab, readyMade = f
           <button type="button" className={s.secondary} onClick={() => void list.refetch()}>Try again</button>
         </div>
       )}
-      {list.data && list.data.length === 0 && <p className={s.muted}>{EMPTY[owner.kind]}</p>}
+      {list.data && list.data.length === 0 && <p className={s.muted}>{operator ? EMPTY[owner.kind] : "No dashboards yet."}</p>}
       {list.data && list.data.length > 0 && (
         <ul className={s.list} aria-label={`Dashboards of ${owner.name}`}>
           {list.data.map((d) => <DashboardRow key={d.id} d={d} onOpen={open} />)}
