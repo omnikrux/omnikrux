@@ -21,7 +21,7 @@ from omnikrux.infra.models import (
     SplitMember,
     SplitState,
 )
-from omnikrux.infra.providers import aws_debug, azure_debug, gcp_debug
+from omnikrux.infra.providers import aws_debug, azure_debug, gcp_debug, oci_debug
 from tests.infra.conftest import NOW
 from tests.infra.test_providers_fakes import FakeHttp, make_ctx
 
@@ -167,6 +167,27 @@ async def test_a_gcp_admin_activity_write_checks_the_environment_holding_it(infr
     t.logs["gcp"].events = [(NOW, ["projects/p1/zones/europe-west1/clusters/k/nodePools/np"])]
     await t.state.watcher.tick()
     assert t.checked == ["g", "k"]
+
+
+async def test_an_oci_audit_write_checks_the_environment_holding_it(infra):
+    """`o` holds an instance and a bucket (by namespace and name) in its state."""
+    t = await setup(infra)
+    infra.hub.accounts.append({"id": "oci1", "provider": "oci", "name": "Shop", "scope": "ten"})
+    t.logs["oci"] = Log()
+    comp, vm = "ocid1.compartment.oc1..app", "ocid1.instance.oc1..web"
+    async with t.state.sessionmaker() as session:
+        session.add_all([
+            Environment(id="o", service="shop", name="o", account_ids=["oci1"], definitions=[],
+                        code={"main.tf": "#"}, created_at=NOW,
+                        state=t.state.box.encrypt(json.dumps(held(vm, "n/ns1/b/shop-logs")).encode())),
+            Resource(id="r3", account_id="oci1", provider="oci", native_id=vm, name="web",
+                     type="Instance", scope=comp, region="eu-frankfurt-1", first_seen=NOW,
+                     last_seen=NOW),
+        ])  # fmt: skip
+        await session.commit()
+    t.logs["oci"].events = [(NOW - timedelta(minutes=1), ["ocid1.bucket.oc1..b", "shop-logs"])]
+    await t.state.watcher.tick()
+    assert t.checked == ["o"] and t.logs["oci"].asked[0][1] == [("eu-frankfurt-1", comp)]
 
 
 async def test_writes_during_its_own_apply_are_not_drift(infra):
@@ -351,6 +372,41 @@ async def test_admin_activity_writes_skip_reads_failures_and_say_when_cut():
             make_ctx({"kind": "bearer", "token": "tok"}, denied), ["p1"], since, NOW
         )
     assert caught.value.message == "Grant Logs Viewer (roles/logging.viewer) on project p1."
+
+
+async def test_audit_writes_skip_reads_failures_name_buckets_and_say_when_cut(monkeypatch):
+    since, comp = datetime(2026, 12, 7, 9, 45, tzinfo=UTC), "ocid1.compartment.oc1..app"
+    url = f"https://audit.eu-frankfurt-1.oraclecloud.com/20190901/auditEvents?compartmentId={comp}"
+    span = "&startTime=2026-12-07T09:45:00Z&endTime=2026-12-07T10:00:00Z"
+
+    def event(rid, action="POST", status="200", name=None):
+        return {"eventTime": "2026-12-07T09:50:00.123Z",
+                "data": {"resourceId": rid, "resourceName": name, "request": {"action": action},
+                         "response": {"status": status}}}  # fmt: skip
+
+    class Http(FakeHttp):  # OCI lists come back whole, with the next page token
+        async def array_page(self, method, url, *, cloud, action, headers=None):
+            answer = await self._answer(method, url, headers, None)
+            return answer if isinstance(answer, tuple) else (answer, None)
+
+    creds = {"kind": "oci", "tenancy": "ocid1.tenancy.oc1..ten", "regions": ["eu-frankfurt-1"]}
+    http = Http({
+        url + span: ([event("ocid1.instance.oc1..web"), event("ocid1.instance.oc1..web", "GET"),
+                      event("ocid1.instance.oc1..db", status="409"),
+                      event("ocid1.bucket.oc1..b", "PUT", name="shop-logs")], "p2"),
+        f"{url}{span}&page=p2": ([event("ocid1.vcn.oc1..v", "DELETE")], None),
+    })  # fmt: skip
+    got, cut = await oci_debug.writes(make_ctx(creds, http), [("eu-frankfurt-1", comp)], since, NOW)
+    assert [n for _, n in got] == [["ocid1.instance.oc1..web"],
+                                   ["ocid1.bucket.oc1..b", "shop-logs"], ["ocid1.vcn.oc1..v"]]  # fmt: skip
+    assert not cut and got[0][0].tzinfo is not None
+    monkeypatch.setattr(oci_debug, "AUDIT_PAGES", 1)
+    got, cut = await oci_debug.writes(make_ctx(creds, http), [("eu-frankfurt-1", comp)], since, NOW)
+    assert cut and len(got) == 2
+    denied = Http({url + span: CloudError("no", status=403)})
+    with pytest.raises(CloudError) as caught:
+        await oci_debug.writes(make_ctx(creds, denied), [("eu-frankfurt-1", comp)], since, NOW)
+    assert caught.value.message == f"Grant 'read audit-events' in compartment {comp}."
 
 
 def test_an_event_names_what_holds_it():

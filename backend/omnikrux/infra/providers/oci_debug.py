@@ -301,6 +301,34 @@ async def history(ctx: Ctx, found: Stored, cursor: str | None) -> History:
     return History(sorted(events, key=lambda e: e.at, reverse=True), nxt, WINDOW)
 
 
+async def writes(
+    ctx: Ctx, places: list[tuple[str, str]], since: datetime, until: datetime
+) -> tuple[list[tuple[datetime, list[str]]], bool]:
+    """The drift watcher's read (L29c): the successful write events of each (region, compartment)
+    from Audit, as (when, [resourceId]), and whether a place had more than AUDIT_PAGES pages."""
+    found, cut = [], False
+    for region, comp in places:
+        base = (f"{ctx.endpoints.url('oci_audit', region)}/20190901/auditEvents?compartmentId={comp}"
+                f"&startTime={since:%Y-%m-%dT%H:%M:%SZ}&endTime={until:%Y-%m-%dT%H:%M:%SZ}")  # fmt: skip
+        url, grant = base, _grant("audit-events", comp)
+        for _ in range(AUDIT_PAGES):
+            rows, token = await _page(ctx, url, grant)
+            for e in rows:
+                at, rid = parse_time(e.get("eventTime")), pick(e, "data.resourceId")
+                status = str(pick(e, "data.response.status") or "")
+                action = str(pick(e, "data.request.action") or "").upper()
+                if at and rid and action not in ("GET", "HEAD") and not (status.isdigit() and int(status) >= 400):  # fmt: skip
+                    # a bucket's state id is n/<namespace>/b/<name>, so its name is sent as well
+                    name = pick(e, "data.resourceName") if rid.startswith("ocid1.bucket") else None
+                    found.append((at, [rid, name] if name else [rid]))
+            if not token:
+                break
+            url = _next(base, token)
+        else:
+            cut = True
+    return found, cut
+
+
 # ---------------------------------------------------------------- health
 
 _OK = {"RUNNING", "AVAILABLE", "ACTIVE", "OK"}

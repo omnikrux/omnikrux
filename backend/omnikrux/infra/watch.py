@@ -162,6 +162,8 @@ class Watcher:
             }
             names = held[environment_id] | {short(n) for n in held[environment_id] if n.startswith("arn:")}  # fmt: skip
             names |= {n.split("/", 3)[3] for n in names if n.startswith("//") and n.count("/") > 2}  # fmt: skip
+            # an OCI bucket is held as n/<namespace>/b/<name>; its Audit events name it
+            names |= {n.rsplit("/", 1)[1] for n in names if n.startswith("n/") and "/b/" in n}
             for account_id in accounts:
                 for name in names:
                     index.setdefault(account_id, {}).setdefault(name, set()).add(environment_id)
