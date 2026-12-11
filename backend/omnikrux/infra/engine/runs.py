@@ -54,7 +54,7 @@ ONE_ACCOUNT = "An environment uses one account per cloud for now."
 _VARIABLE = re.compile(r'variable\s+"([A-Za-z0-9_]+)"\s*\{')
 _SENSITIVE = re.compile(r"\bsensitive\s*=\s*true\b")
 _SCOPE = re.compile(r'\bdescription\s*=\s*"scope:([^"]+)"')
-SCOPE_ENV = {"azure": "ARM_SUBSCRIPTION_ID", "gcp": "GOOGLE_PROJECT"}
+SCOPE_ENV = {"azure": "ARM_SUBSCRIPTION_ID", "gcp": "GOOGLE_PROJECT", "oci": "OMNIKRUX_OCI_TENANCY"}
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ def sensitive_variables(files: dict[str, str]) -> list[str]:
 
 def scope_variables(files: dict[str, str]) -> dict[str, str]:
     """Variable name to account id, for blocks described `scope:<account id>` (the account's
-    Azure subscription or Google project, passed from the lent credentials)."""
+    Azure subscription, Google project or Oracle tenancy, passed from the lent credentials)."""
     found = {}
     for name, body in _variables(files):
         described = _SCOPE.search(body)

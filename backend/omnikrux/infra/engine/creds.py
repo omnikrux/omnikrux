@@ -133,4 +133,6 @@ def _oci(lent: dict, folder: Path) -> dict[str, str]:
         "OCI_AUTH": "SecurityToken",
         "OCI_CONFIG_FILE_PROFILE": "DEFAULT",
         "OCI_REGION": region,
+        # not read by the provider: the root compartment a new resource goes in (runs.SCOPE_ENV)
+        "OMNIKRUX_OCI_TENANCY": tenancy,
     }

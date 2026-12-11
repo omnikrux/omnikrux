@@ -264,3 +264,19 @@ async def test_an_oracle_bucket_without_the_key_fails_before_opentofu(oracle):
     plan = await ended(oracle, answer.json()["id"])
     assert plan["status"] == "failed" and NO_STATE_KEY in repr(plan), plan
     assert not FakeRun.seen and oracle.minted == []
+
+
+async def test_a_new_oracle_resource_plans_in_the_tenancy_compartment(oracle):
+    """Write the code leaves a new resource's compartment to `scope_<account>`: the run sets it."""
+    new = MAIN.replace('"ocid1.compartment.oc1..prod"', "var.scope_oci1") + (
+        'variable "scope_oci1" {\n  type        = string\n  description = "scope:oci1"\n}\n'
+    )
+    client = oracle.client
+    got = (await client.get("/api/infra/environments/env1/code")).json()
+    answer = await client.post("/api/infra/environments/env1/code/plan", json={
+        "files": [{"name": "main.tf", "text": new}], "version": got["version"]})  # fmt: skip
+    assert answer.status_code == 201, answer.text
+    plan = await ended(oracle, answer.json()["id"])
+    assert plan["status"] == "ready", repr(plan)
+    [seen] = FakeRun.seen
+    assert seen["env"]["TF_VAR_scope_oci1"] == TENANCY
