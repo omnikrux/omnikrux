@@ -50,7 +50,7 @@ async def reset(settings: Settings, ask: Callable[[str], str], say: Callable[[st
             AppAuditEntry(
                 actor="shell in the hub container",
                 app="hub",
-                action="break_glass_reset",  # type: ignore[arg-type]
+                action="break_glass_reset",
                 kind="Sign-in",
                 name=user.subject,
             )
@@ -61,7 +61,9 @@ async def reset(settings: Settings, ask: Callable[[str], str], say: Callable[[st
             await audit.finish(record, "failed", f"Couldn't save it ({type(exc).__name__}).")
             raise
         await audit.finish(record, "succeeded")
-        say("Done. The old password and key no longer work, and its sessions ended.")
+        say(
+            "Done. The old password and key no longer work, and its sessions and service tokens ended."
+        )
         return 0
     finally:
         await engine.dispose()

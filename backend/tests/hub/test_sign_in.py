@@ -252,6 +252,12 @@ def test_single_sign_on_refuses_a_bad_answer(hub, issuer, claims, error):
     assert ("sign_in", "failed") in audited(hub)
 
 
+def test_failed_single_sign_ons_cannot_flood_the_audit_trail(hub, issuer):
+    for _ in range(7):
+        sso_sign_in(hub, issuer, sub="u1", email="ana@example.com", nonce="other")
+    assert audited(hub).count(("sign_in", "failed")) == 5
+
+
 def test_a_sign_in_started_in_another_browser_is_refused(hub, issuer):
     started = hub.get("/api/hub/signin/sso", follow_redirects=False)
     state = parse_qs(urlsplit(started.headers["location"]).query)["state"][0]
@@ -305,6 +311,17 @@ def test_an_auditor_reads_the_trail_but_cannot_change_how_long_it_is_kept(hub):
     assert hub.get("/api/audit", headers=bearer).status_code == 200
     refused = hub.put("/api/audit/keep", headers=bearer, json={"days": 1})
     assert refused.status_code == 403 and refused.json()["detail"]["code"] == "forbidden"
+    export = "/api/audit/export?start=2026-01-01&end=2026-12-31"
+    assert hub.get(export, headers=bearer).status_code == 200
+    records = hub.run(hub.app.state.audit.list()).records
+    assert any(r.action == "audit_export" and r.actor == "token ci" for r in records)
+
+    sign_in(hub)
+    _, viewer = make_token(hub, {"role": "viewer", "app": HUB_APP})
+    hub.cookies.clear()
+    for path in ("/api/audit", "/api/audit/chain", export):
+        answer = hub.get(path, headers={"Authorization": f"Bearer {viewer}"})
+        assert answer.status_code == 403, path
 
 
 def test_a_token_never_holds_more_than_its_maker(hub):
@@ -325,6 +342,21 @@ def test_a_token_never_holds_more_than_its_maker(hub):
     # The maker loses the grant: the token loses it too.
     hub.run(people.remove_grant(viewer["id"]))
     assert hub.get("/api/hub/me", headers=bearer).json()["grants"] == []
+
+
+def test_a_token_stops_using_group_grants_once_its_maker_stops_signing_in(hub):
+    people = hub.app.state.people
+    user = hub.run(people.sso_user(ISSUER, "u3", "cy@example.com", "Cy", ["ops"]))
+    hub.run(people.add_grant("user", user.id, Grant("admin", "omnikrux")))
+    hub.run(people.add_grant("group", "ops", Grant("viewer", "kubernetes")))
+    hub.cookies.set(SESSION_COOKIE, hub.run(people.start_session(user.id, "sso")))
+    _, token = make_token(hub, {"role": "viewer", "app": "kubernetes"})
+    hub.cookies.clear()
+    bearer = {"Authorization": f"Bearer {token}"}
+    assert hub.get("/api/clusters", headers=bearer).status_code == 200
+    # Cy left: the provider's groups are no longer refreshed, so they stop counting.
+    people._clock = lambda: datetime.now(UTC) + timedelta(hours=13)
+    assert hub.get("/api/clusters", headers=bearer).json()["detail"]["code"] == "no_access"
 
 
 def test_grants_check_their_scope_rules(hub):
@@ -365,6 +397,7 @@ def test_identity_travels_encoded_and_round_trips():
 
 
 def test_the_reset_command_replaces_password_and_key_and_is_audited(hub):
+    _, token = make_token(hub, {"role": "admin", "app": "kubernetes"})
 
     said: list[str] = []
     answers = iter([STRONG, STRONG])
@@ -379,6 +412,9 @@ def test_the_reset_command_replaces_password_and_key_and_is_audited(hub):
     user = hub.run(hub.app.state.people.break_glass())
     assert password_matches(STRONG, user.password_hash)
     assert hub.get("/api/hub/me").json()["user"] is None  # its sessions ended
+    hub.cookies.clear()
+    stolen = hub.get("/api/clusters", headers={"Authorization": f"Bearer {token}"})
+    assert stolen.json()["detail"]["code"] == "signed_out"  # and its tokens
     assert ("break_glass_reset", "succeeded") in audited(hub)
 
 

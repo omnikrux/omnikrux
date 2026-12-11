@@ -8,7 +8,7 @@ import binascii
 import logging
 import re
 import time
-from collections import defaultdict, deque
+from collections import deque
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any, Literal
@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, no_audit_message
+from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, no_audit_message
 from omnikrux.hub import KNOWN_APPS
 from omnikrux.hub.address import public_address, remember_origin
 from omnikrux.hub.api import audited_change
@@ -62,6 +62,7 @@ PROVIDERS = {
 }
 FAILURES_KEPT = 15 * 60
 MAX_FAILURES = 5  # per address (and user name, for break-glass) in 15 minutes
+MAX_ADDRESS_FAILURES = 20  # break-glass per address over every user name it tries
 MAX_TOKEN_DAYS = 366
 
 
@@ -77,25 +78,35 @@ class Failures:
     """Wrong passwords, codes and setup codes per address, to slow guessing."""
 
     def __init__(self) -> None:
-        self._seen: dict[str, deque[float]] = defaultdict(deque)
+        self._seen: dict[str, deque[float]] = {}
         # One password check at a time: each scrypt check takes 32 MB, and one at a time keeps
         # the try count exact under a burst. Break-glass is rare, so the wait never matters.
         self.one_at_a_time = asyncio.Lock()
 
     def _recent(self, key: str) -> deque[float]:
-        seen = self._seen[key]
+        seen = self._seen.get(key, deque())
         while seen and time.monotonic() - seen[0] > FAILURES_KEPT:
             seen.popleft()
         return seen
 
-    def check(self, address: str) -> None:
-        if len(self._recent(address)) >= MAX_FAILURES:
+    def under(self, key: str, limit: int = MAX_FAILURES) -> bool:
+        return len(self._recent(key)) < limit
+
+    def check(self, key: str, limit: int = MAX_FAILURES) -> None:
+        if not self.under(key, limit):
             raise _fail(
                 429, "too_many_tries", "Too many wrong tries. Wait 15 minutes and try again."
             )
 
-    def add(self, address: str) -> None:
-        self._recent(address).append(time.monotonic())
+    def add(self, *keys: str) -> None:
+        now = time.monotonic()
+        # Forget keys with no recent failure, so a new user name per try cannot grow this.
+        for old in [
+            k for k, seen in self._seen.items() if not seen or now - seen[-1] > FAILURES_KEPT
+        ]:
+            del self._seen[old]
+        for key in keys:
+            self._seen.setdefault(key, deque()).append(now)
 
 
 def _address(request: Request) -> str:
@@ -115,13 +126,13 @@ def _set_session(response: Response, request: Request, secret: str) -> None:
 
 
 @asynccontextmanager
-async def _recorded(request: Request, actor: str, action: str, name: str):
+async def _recorded(request: Request, actor: str, action: Action, name: str):
     """An audited change made by someone not signed in yet: 503 before it when the log can't be
     written, failed when it raises."""
     audit = request.app.state.audit
     try:
         record = await audit.begin_app(
-            AppAuditEntry(actor=actor, app="hub", action=action, kind="Sign-in", name=name)  # type: ignore[arg-type]
+            AppAuditEntry(actor=actor, app="hub", action=action, kind="Sign-in", name=name)
         )
     except AuditUnavailable as exc:
         raise _fail(503, "audit_unavailable", no_audit_message(exc)) from None
@@ -136,7 +147,7 @@ async def _recorded(request: Request, actor: str, action: str, name: str):
 async def _event(
     request: Request,
     actor: str,
-    action: str,
+    action: Action,
     name: str | None,
     outcome: Literal["succeeded", "failed"],
     message: str | None = None,
@@ -149,7 +160,7 @@ async def _event(
             AppAuditEntry(
                 actor=actor,
                 app="hub",
-                action=action,  # type: ignore[arg-type]
+                action=action,
                 kind="Sign-in",
                 name=name,
                 details=details,
@@ -296,8 +307,12 @@ async def sign_in_break_glass(
     key = f"{address}|{username}"
     user = await people.break_glass()
     known = user is not None and user.subject == username
-    # The try count is read inside the lock, so a parallel burst cannot pass it all at once.
+    # Checked before the line forms, so one guesser cannot keep the real admin waiting, and
+    # again inside the lock, so a parallel burst cannot pass it all at once.
+    state.failures.check(address, MAX_ADDRESS_FAILURES)
+    state.failures.check(key)
     async with state.failures.one_at_a_time:
+        state.failures.check(address, MAX_ADDRESS_FAILURES)
         state.failures.check(key)
         ok = await asyncio.to_thread(
             password_matches, body.password, user.password_hash if known and user else None
@@ -305,7 +320,7 @@ async def sign_in_break_glass(
         step = totp_step(people.totp_key(user), body.code) if ok and user else None
         failed = step is None or user is None or not await people.use_step(user.id, step)
         if failed:
-            state.failures.add(key)
+            state.failures.add(key, address)
     if failed:
         await _event(
             request,
@@ -404,9 +419,13 @@ async def sign_in_callback(
         person = person_of(claims, config.get("allowed_domain"), config["provider"])
     except OidcError as exc:
         log.info("A single sign-on attempt failed: %s", exc.message)
-        await _event(
-            request, "single sign-on", "sign_in", None, "failed", exc.message, {"method": "sso"}
-        )
+        # Recorded up to the try limit per address, so a script cannot flood the audit trail.
+        flood_key = f"sso|{_address(request)}"
+        if request.app.state.failures.under(flood_key):
+            await _event(
+                request, "single sign-on", "sign_in", None, "failed", exc.message, {"method": "sso"}
+            )
+        request.app.state.failures.add(flood_key)
         response = _back_to_sign_in(exc.message)
         response.delete_cookie(SIGNIN_COOKIE, path="/api/hub/signin/")
         return response

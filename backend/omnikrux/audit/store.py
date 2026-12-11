@@ -166,6 +166,15 @@ Action = Literal[
     "audit_prune",
     "audit_export",
     "audit_keep_change",
+    "sign_in",
+    "setup_claim",
+    "break_glass_reset",
+    "grant_add",
+    "grant_remove",
+    "token_create",
+    "token_revoke",
+    "sso_change",
+    "session_settings_change",
 ]
 App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "hub"]
 ANY_APP = "*"

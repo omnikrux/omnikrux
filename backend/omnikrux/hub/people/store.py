@@ -87,7 +87,8 @@ def identity_of_user(
         "user",
         user.id,
         user.name or user.email or user.subject,
-        user.email or user.name or user.subject,
+        # Without a verified email the name is free text at many providers: add the subject.
+        user.email or f"{user.name or user.subject} (sso {user.subject})",
         method,
         grants,
         user.email,
@@ -154,6 +155,11 @@ class People:
             user.totp_enc = self._box.encrypt(totp_key.encode())
             user.totp_step = step
             await session.execute(delete(SessionRecord).where(SessionRecord.user_id == user.id))
+            await session.execute(
+                update(TokenRecord)
+                .where(TokenRecord.created_by_id == user.id, TokenRecord.revoked_at.is_(None))
+                .values(revoked_at=self._clock())
+            )
             await session.commit()
             return user
 
@@ -272,14 +278,16 @@ class People:
             await session.execute(delete(SessionRecord).where(SessionRecord.id == key))
             await session.commit()
 
-    async def _grants(self, session: AsyncSession, user: UserRecord) -> tuple[Grant, ...]:
+    async def _grants(
+        self, session: AsyncSession, user: UserRecord, *, groups: bool = True
+    ) -> tuple[Grant, ...]:
         rows = await session.scalars(
             select(GrantRecord).where(
                 or_(
                     and_(GrantRecord.subject_kind == "user", GrantRecord.subject == user.id),
                     and_(
                         GrantRecord.subject_kind == "group",
-                        GrantRecord.subject.in_(list(user.groups or [])),
+                        GrantRecord.subject.in_(list(user.groups or []) if groups else []),
                     ),
                 )
             )
@@ -404,7 +412,17 @@ class People:
         maker = await session.get(UserRecord, row.created_by_id)
         if maker is None:
             return None
-        held = identity_of_user(maker, "sso", await self._grants(session, maker), None)
+        # Groups are refreshed only at sign-in; someone who stopped signing in may have left
+        # them, so their group grants stop counting for their tokens.
+        # shortcut: groups may be up to two session lengths old, read them from the provider
+        # (SCIM or Graph) when a customer needs removal to take effect at once.
+        hours = (await self.timeouts())["absolute_hours"]
+        fresh = maker.last_seen_at is not None and now - aware(maker.last_seen_at) <= timedelta(
+            hours=hours
+        )
+        held = identity_of_user(
+            maker, "sso", await self._grants(session, maker, groups=fresh), None
+        )
         grants = await session.scalars(
             select(GrantRecord).where(
                 GrantRecord.subject_kind == "token", GrantRecord.subject == row.id

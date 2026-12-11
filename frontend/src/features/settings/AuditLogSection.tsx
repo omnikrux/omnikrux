@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { failure, getJson, putJson } from "../../api/http";
+import { failure, getJson, HttpError, putJson } from "../../api/http";
+import { useMe } from "../../api/session";
 import { formatMemory } from "../metrics/format";
 import s from "./CloudSettings.module.css";
 import hub from "./HubSettings.module.css";
@@ -30,6 +31,9 @@ export function AuditLogSection() {
   const [busy, setBusy] = useState(false);
   // Lowering retention deletes records on the next clean up, so the first Save only asks.
   const [confirm, setConfirm] = useState<number | null>(null);
+  const me = useMe().data;
+  // Retention is the hub admin's; the hub refuses anyone else, so others see no form.
+  const admin = !me?.user || me.grants.some(g => g.app === "omnikrux" && g.role === "admin");
   const fromEnv = data?.keep_source === "environment";
   const keepForever = forever ?? data?.keep_days === 0;
   const days = typed ?? String(data && data.keep_days > 0 ? data.keep_days : 400);
@@ -55,6 +59,8 @@ export function AuditLogSection() {
     } catch (err) { setError(failure(err)); } finally { setBusy(false); }
   }
 
+  // Without Auditor on OmniKrux the hub refuses the log; the card is not theirs to see.
+  if (size.error instanceof HttpError && size.error.status === 403) return null;
   return <section className={settings.section} id="audit-log" aria-labelledby="audit-log-heading">
     <div className={settings.sh}><h2 id="audit-log-heading">Audit log</h2></div>
     {size.isPending && <p className={s.muted}>Loading the audit log size…</p>}
@@ -66,7 +72,7 @@ export function AuditLogSection() {
         {fromEnv && " Set by OMNIKRUX_AUDIT_KEEP_DAYS in the environment, so it cannot be changed here."}
       </span>
     </div></div>}
-    {data && !fromEnv && <form noValidate onSubmit={save} onChange={() => { setError(null); setConfirm(null); }} className={`${settings.group} ${settings.formCard} ${hub.inline}`}>
+    {data && !fromEnv && admin && <form noValidate onSubmit={save} onChange={() => { setError(null); setConfirm(null); }} className={`${settings.group} ${settings.formCard} ${hub.inline}`}>
       <fieldset className={hub.keep}>
         <legend>Keep finished records</legend>
         <label><input type="radio" name={`${id}-keep`} checked={!keepForever} onChange={() => { setForever(false); setSaved(false); }} /><span>For</span>
