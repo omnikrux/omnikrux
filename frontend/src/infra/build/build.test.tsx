@@ -822,7 +822,7 @@ describe("Graph", () => {
 });
 
 describe("copy and rebuild", () => {
-  const preview = { fields: [{ key: "web", type: "vm", path: "size", label: "Size", value: null, from: "t3.medium", options: ["Standard_B2s"] }], not_carried: [{ key: "db", what: "native settings", reason: "They are named differently on another cloud." }], unresolved: ["web: Size"], moving: true };
+  const preview = { fields: [{ key: "web", type: "vm", path: "size", label: "Size", value: null, from: "t3.medium", options: ["Standard_B2s"] }, { key: "web", type: "vm", path: "image", label: "Image", value: null, from: null, options: [] }], not_carried: [{ key: "db", what: "native settings", reason: "They are named differently on another cloud." }], unresolved: ["web: Size"], moving: true };
 
   it("lists what is not carried over and keeps the copy shut until every size is picked", async () => {
     routes["POST /api/infra/environments/e1/copy/preview"] = () => [200, preview];
@@ -832,6 +832,7 @@ describe("copy and rebuild", () => {
     fireEvent.change(within(dialog).getByLabelText("New name"), { target: { value: "staging" } });
     fireEvent.change(within(dialog).getByLabelText("Region"), { target: { value: "eu-west-2" } });
     expect(await within(dialog).findByText("No equivalent size, pick one")).toBeTruthy();
+    expect(within(dialog).getByLabelText("web image").tagName).toBe("INPUT");
     expect(within(dialog).getByRole("region", { name: "Not carried over" })).toBeTruthy();
     expect((within(dialog).getByRole("button", { name: "Copy and review plan" }) as HTMLButtonElement).disabled).toBe(true);
   });

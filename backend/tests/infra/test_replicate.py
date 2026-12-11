@@ -191,6 +191,30 @@ async def test_gone_resources_offer_rebuild_and_remove_the_state(build):  # noqa
     assert (await client.delete(url)).status_code == 204  # Remove the state
 
 
+@needs_tofu
+async def test_a_region_the_scan_failed_on_is_unknown_not_gone(build):  # noqa: F811
+    client = build.client
+    env = await new_env(client)
+    url = f"/api/infra/environments/{env['id']}"
+    north = vm("web-2", size="Standard_B2s", image="i") | {"region": "northeurope"}
+    await define(client, env["id"], [vm("web-1", size="Standard_B2s", image="i"), north])
+    assert (await applied(client, await planned(client, env["id"])))["status"] == "applied"
+
+    build.app.state.clock = lambda: NOW + timedelta(minutes=15)
+    build.readers["azure"].resources = []
+    build.readers["azure"].coverage = [{"service": "vm", "region": "northeurope",
+                                        "status": "failed", "count": 0, "action": None,
+                                        "message": "timed out"}]  # fmt: skip
+    await build.synced()
+    got = (await client.get(url)).json()
+    assert got["vanished"] == ["web-1"] and not got["all_vanished"] and not got["removable"]
+    moved = await client.post(f"{url}/rebuild", json={"region": "swedencentral"})
+    assert moved.status_code == 409 and moved.json()["detail"]["code"] == "still_there"
+    assert "northeurope" in moved.json()["detail"]["message"]
+    after = (await client.get(url)).json()
+    assert after["last_apply_at"] is not None  # nothing was forgotten
+
+
 def test_a_move_to_digitalocean_maps_sizes_and_drops_what_it_sets_itself():
     made = convert(
         [aws_web(disk_gb=40, public_ip=False)],

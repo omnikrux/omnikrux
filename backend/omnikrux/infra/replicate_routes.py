@@ -27,6 +27,7 @@ from omnikrux.infra.environments import (
     plan_out,
     problems_of,
     state_of,
+    unread_regions,
     vanished,
 )
 from omnikrux.infra.models import Account, Environment, Resource, SplitMember
@@ -210,6 +211,21 @@ async def rebuild_preview(
     return tidy(made, [])
 
 
+async def still_there(session, environment: Environment) -> str:
+    """Why a move cannot start: what runs, and the places the scan did not read."""
+    unread = await unread_regions(session, environment)
+    held = {(d["account_id"], d.get("region")) for d in environment.applied or []}
+    regions = sorted({f"{r}: {why}" for (a, r), why in unread.items() if (a, r) in held})
+    text = "Part of this environment still runs where it is. Use Copy to build it somewhere else."
+    if regions:
+        text = (
+            "Some places were not read, so what is in them is not known to be gone ("
+            + "; ".join(regions)
+            + "). Fix the scan, or use Copy to build it somewhere else."
+        )
+    return text
+
+
 def _moves(environment: Environment, body: RebuildBody) -> bool:
     return bool(body.region and body.region != environment.region) or bool(
         body.account_id and body.account_id not in environment.account_ids
@@ -235,8 +251,7 @@ async def rebuild(
                    "nothing to rebuild.")  # fmt: skip
     everything = set(gone) == set(managed_ids(state_of(request, environment)))
     if moving and not everything:
-        raise fail(409, "still_there", "Part of this environment still runs where it is. "
-                   "Use Copy to build it somewhere else.")  # fmt: skip
+        raise fail(409, "still_there", await still_there(session, environment))
     if moving:
         target, made = await elsewhere(request, session, environment, body)
         if made.unresolved:

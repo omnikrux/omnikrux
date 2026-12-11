@@ -22,6 +22,7 @@ from omnikrux.infra.engine.runs import EDIT, ONE_ACCOUNT, WAIT, Busy
 from omnikrux.infra.engine.tofu import key_of
 from omnikrux.infra.models import (
     Account,
+    Coverage,
     Detail,
     Drift,
     Environment,
@@ -419,14 +420,34 @@ async def live_definition(request: Request, session, row: Resource, since=None) 
     )
 
 
+async def unread_regions(session, environment: Environment) -> dict[tuple[str, str], str]:
+    """(account id, region) the last scan did not read, with why: a region switched off, or a
+    service there that was denied, not enabled or failed. What lives there is unknown, not gone."""
+    out: dict[tuple[str, str], str] = {}
+    for account_id in environment.account_ids or []:
+        account = await session.get(Account, account_id)
+        for r in (account.regions if account else None) or []:
+            if not r.get("enabled", True):
+                out[(account_id, r["region"])] = "the region is switched off for this account"
+        for c in await session.scalars(
+            select(Coverage).where(Coverage.account_id == account_id, Coverage.status != "read")
+        ):
+            out.setdefault((account_id, c.region), f"{c.service} could not be read ({c.status})")
+    return out
+
+
 async def missing_keys(request: Request, session, environment: Environment, rows=None) -> set[str]:
-    """Applied definitions whose resource a sync after the apply no longer found."""
+    """Applied definitions whose resource a sync after the apply no longer found, in a place the
+    scan really read: a resource in a region it skipped or failed on is unknown, never gone."""
     rows = await live_rows(request, session, environment) if rows is None else rows
     since = environment.last_apply_at
     ids = managed_ids(state_of(request, environment))
+    unread = await unread_regions(session, environment)
     out = set()
     for key, definition in {d["key"]: d for d in environment.applied or []}.items():
         if key in rows or not (ids.get(key) or definition.get("adopted_from")):
+            continue
+        if (definition["account_id"], definition.get("region")) in unread:
             continue
         # shortcut: a read that failed keeps the rows it saw, so only a type the reader never
         # lists could show as missing; every type Build writes is read today

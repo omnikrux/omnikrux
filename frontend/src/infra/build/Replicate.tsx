@@ -42,7 +42,7 @@ function Parameters({ preview, picks, pick, busy }: { preview: ReplicaPreview; p
         return (
           <div key={id} className={styles.fl} data-changed={f.from !== null || undefined}>
             <label htmlFor={id}>{f.key} {f.label.toLowerCase()}</label>
-            {f.options ? (
+            {f.options?.length ? (
               <select id={id} className={shared.field} value={String(mine ?? f.value ?? "")} onChange={e => pick(f.key, f.path, e.target.value)}>
                 {missing && <option value="">No equivalent size, pick one</option>}
                 {f.options.map(o => <option key={o} value={o}>{o}</option>)}
