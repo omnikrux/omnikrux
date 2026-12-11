@@ -10,7 +10,7 @@ import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
 const KEY = String.raw`[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?`;
-const NAMES: Record<string, string> = { aws: "AWS", azure: "Azure", gcp: "Google Cloud", oci: "Oracle Cloud", hetzner: "Hetzner" };
+const NAMES: Record<string, string> = { aws: "AWS", azure: "Azure", gcp: "Google Cloud", oci: "Oracle Cloud", hetzner: "Hetzner", digitalocean: "DigitalOcean" };
 
 /** Picks, the preview they give and the call that asks for it again after a short pause. */
 function usePreview(ask: (picks: Picks) => Promise<ReplicaPreview>, deps: unknown[]) {

@@ -10,40 +10,76 @@ from dataclasses import dataclass, field
 from omnikrux.infra.codegen.check import _TAKES_FIREWALL
 
 CLOUD_NAMES = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud", "oci": "Oracle Cloud",
-               "hetzner": "Hetzner"}  # fmt: skip
+               "hetzner": "Hetzner", "digitalocean": "DigitalOcean"}  # fmt: skip
 # Hetzner sells six of the ten types (see codegen.check)
 HETZNER = ("vm", "disk", "network", "firewall", "load_balancer", "certificate")
 # images are only the same across regions where the cloud shares them
 IMAGES_BY_REGION = ("aws", "oci")
 
-# nearest size by step, smallest first: aws, azure, gcp, oci, hetzner
+# nearest size by step, smallest first: aws, azure, gcp, oci, hetzner, digitalocean
 # shortcut: a fixed list of common sizes (an unlisted size asks the user to pick), grow it as
 # clouds change; Oracle's flexible shapes have one name, so every step maps to it
 _VM = [
-    ("t3.micro", "Standard_B1s", "e2-micro", "VM.Standard.E4.Flex", "cx22"),
-    ("t3.small", "Standard_B1ms", "e2-small", "VM.Standard.E4.Flex", "cx22"),
-    ("t3.medium", "Standard_B2s", "e2-medium", "VM.Standard.E4.Flex", "cx32"),
-    ("m6i.large", "Standard_D2s_v5", "n2-standard-2", "VM.Standard.E4.Flex", "cx42"),
-    ("m6i.xlarge", "Standard_D4s_v5", "n2-standard-4", "VM.Standard.E4.Flex", "cx52"),
+    ("t3.micro", "Standard_B1s", "e2-micro", "VM.Standard.E4.Flex", "cx22", "s-1vcpu-1gb"),
+    ("t3.small", "Standard_B1ms", "e2-small", "VM.Standard.E4.Flex", "cx22", "s-1vcpu-2gb"),
+    ("t3.medium", "Standard_B2s", "e2-medium", "VM.Standard.E4.Flex", "cx32", "s-2vcpu-4gb"),
+    ("m6i.large", "Standard_D2s_v5", "n2-standard-2", "VM.Standard.E4.Flex", "cx42", "s-4vcpu-8gb"),
+    (
+        "m6i.xlarge",
+        "Standard_D4s_v5",
+        "n2-standard-4",
+        "VM.Standard.E4.Flex",
+        "cx52",
+        "s-8vcpu-16gb",
+    ),
 ]
 _DB = [
-    ("db.t3.micro", "B_Standard_B1ms", "db-f1-micro", "MySQL.VM.Standard.E4.1.8GB", None),
-    ("db.t3.small", "B_Standard_B2s", "db-g1-small", "MySQL.VM.Standard.E4.1.8GB", None),
-    ("db.t4g.medium", "GP_Standard_D2s_v3", "db-custom-1-3840", "MySQL.VM.Standard.E4.1.8GB", None),
-    ("db.m6g.large", "GP_Standard_D4s_v3", "db-custom-2-7680", "MySQL.VM.Standard.E4.2.32GB", None),
+    (
+        "db.t3.micro",
+        "B_Standard_B1ms",
+        "db-f1-micro",
+        "MySQL.VM.Standard.E4.1.8GB",
+        None,
+        "db-s-1vcpu-1gb",
+    ),
+    (
+        "db.t3.small",
+        "B_Standard_B2s",
+        "db-g1-small",
+        "MySQL.VM.Standard.E4.1.8GB",
+        None,
+        "db-s-1vcpu-2gb",
+    ),
+    (
+        "db.t4g.medium",
+        "GP_Standard_D2s_v3",
+        "db-custom-1-3840",
+        "MySQL.VM.Standard.E4.1.8GB",
+        None,
+        "db-s-2vcpu-4gb",
+    ),
+    (
+        "db.m6g.large",
+        "GP_Standard_D4s_v3",
+        "db-custom-2-7680",
+        "MySQL.VM.Standard.E4.2.32GB",
+        None,
+        "db-s-4vcpu-8gb",
+    ),
     (
         "db.m6g.xlarge",
         "GP_Standard_D8s_v3",
         "db-custom-4-15360",
         "MySQL.VM.Standard.E4.4.64GB",
         None,
+        "db-s-8vcpu-32gb",
     ),
 ]
 _DISK = {"aws": "gp3", "azure": "Premium_LRS", "gcp": "pd-balanced", "oci": "balanced",
-         "hetzner": "ext4"}  # fmt: skip
+         "hetzner": "ext4", "digitalocean": "ext4"}  # fmt: skip
 _ALIASES = {"VM.Standard.A1.Flex": 2, "t3.nano": 0, "t3.large": 3, "cpx21": 2, "cax11": 1,
             "cx11": 0, "cpx11": 1}  # fmt: skip
-_CLOUDS = ("aws", "azure", "gcp", "oci", "hetzner")
+_CLOUDS = ("aws", "azure", "gcp", "oci", "hetzner", "digitalocean")
 _MIDDLE = 2  # a size with a nameless step (Oracle's flexible shape) reads back as medium
 
 
@@ -199,6 +235,20 @@ def convert(definitions: list[dict], target: dict, overrides: dict | None = None
             core["disk_type"] = _DISK[to]  # every cloud needs one; the general purpose SSD
             out.not_carried.append({"key": d["key"], "what": "disk type",
                                     "reason": f"Disk types differ between clouds. Set to {_DISK[to]}."})  # fmt: skip
+        if to == "digitalocean":
+            # a droplet's disk comes with its size, a VPC has no subnets, Spaces always encrypts
+            for what, path in (("system disk", "disk_gb"), ("backups", "backups_days")):
+                if kind in ("vm", "database") and core.pop(path, None) is not None:
+                    out.not_carried.append({"key": d["key"], "what": what,
+                                            "reason": "DigitalOcean sets this itself."})  # fmt: skip
+            if kind == "network" and core.get("subnets"):
+                core["subnets"] = []
+                out.not_carried.append({"key": d["key"], "what": "subnets",
+                                        "reason": "A DigitalOcean VPC has no subnets."})  # fmt: skip
+            if kind == "vm" and core.get("public_ip") is False:
+                del core["public_ip"]
+            if kind == "bucket" and core.get("encryption") is False:
+                del core["encryption"]
         if cross and to == "azure" and kind == "load_balancer" and core.get("scheme") != "tcp":
             core["scheme"] = "tcp"  # Azure's load balancer here works on TCP only
             for x in core.get("listeners") or []:

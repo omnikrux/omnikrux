@@ -157,6 +157,9 @@ async def test_copy_refuses_a_failing_account_and_missing_picks_before_making_an
     assert gone.status_code == 404
     listed = (await client.get("/api/infra/environments")).json()["environments"]
     assert [e["name"] for e in listed] == ["dev"]
+    where = f"/api/infra/environments/{env['id']}/rebuild/preview"
+    elsewhere = await client.post(where, json={"region": "northeurope"})
+    assert elsewhere.status_code == 200 and elsewhere.json()["unresolved"] == []
 
 
 @needs_tofu
@@ -183,3 +186,14 @@ async def test_gone_resources_offer_rebuild_and_remove_the_state(build):  # noqa
     cancel = await client.post(f"/api/infra/plans/{plan['id']}/cancel")
     assert cancel.status_code == 200
     assert (await client.delete(url)).status_code == 204  # Remove the state
+
+
+def test_a_move_to_digitalocean_maps_sizes_and_drops_what_it_sets_itself():
+    made = convert(
+        [aws_web(disk_gb=40, public_ip=False)],
+        {"provider": "digitalocean", "account_id": "do1", "region": "fra1"},
+    )
+    web = made.definitions[0]
+    assert web["core"]["size"] == "s-2vcpu-4gb" and "disk_gb" not in web["core"]
+    assert "public_ip" not in web["core"] and web["region"] == "fra1"
+    assert {"system disk"} <= {n["what"] for n in made.not_carried}
