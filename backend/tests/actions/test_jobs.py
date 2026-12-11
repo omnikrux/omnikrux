@@ -180,7 +180,7 @@ async def test_jobs_cancelled_on_shutdown_marked_in_audit(tmp_path, monkeypatch)
     # The next start finds the record finished, not left open.
     again = create_app(settings)
     async with again.router.lifespan_context(again):
-        [record] = (await again.state.audit.list()).records
+        [record] = (await again.state.audit.list(action="drain")).records
     assert (record.action, record.outcome) == ("drain", "failed")
     assert record.message == "The console stopped during the drain."
 

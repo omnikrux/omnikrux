@@ -78,7 +78,8 @@ def start(app, ws, name: str, namespace: str = "demo", **params) -> asyncio.Task
 
 
 async def records(app) -> list:
-    return (await app[0].state.audit.list()).records
+    # Leaves out the chain's own start record, which every new database has.
+    return [r for r in (await app[0].state.audit.list()).records if r.action != "audit_chain_start"]
 
 
 async def wait_for_record(app) -> None:

@@ -492,7 +492,7 @@ const fileSettings: SettingsInfo = { encryption: { source: "file", path: "/data/
 
 function serve({ accounts = [], clusters = [], settings = envSettings, auditSize = { records: 1234, bytes: 3 * 1024 ** 2, keep_days: 0 }, write }: {
   accounts?: CloudAccount[];
-  auditSize?: { records: number; bytes: number; keep_days: number };
+  auditSize?: { records: number; bytes: number; keep_days: number; keep_source?: string };
   clusters?: Cluster[] | (() => Response | Promise<Response>);
   settings?: SettingsInfo;
   write?: (path: string, init: RequestInit) => Response | Promise<Response>;
@@ -1001,12 +1001,49 @@ it.each([
 });
 
 it.each([
-  [0, /1,234 records, about 3 Mi of text\. Kept for ever\. Set OMNIKRUX_AUDIT_KEEP_DAYS/],
+  [0, /1,234 records, about 3 Mi of text\. Records are kept for ever\./],
   [365, /Finished records older than 365 days are deleted once a day/],
 ] as const)("the audit log section shows its size and how long it keeps records %#", async (keep_days, copy) => {
   serve({ auditSize: { records: 1234, bytes: 3 * 1024 ** 2, keep_days } });
   render(<SettingsView kinds={KINDS.kinds} />);
   await waitFor(() => expect(within(document.getElementById("audit-log")!).getByText(copy)).toBeTruthy());
+});
+
+it("audit retention set in the environment is shown and cannot be changed here", async () => {
+  serve({ auditSize: { records: 2, bytes: 100, keep_days: 120, keep_source: "environment" } });
+  render(<SettingsView kinds={KINDS.kinds} />);
+  const section = within(document.getElementById("audit-log")!);
+  await waitFor(() => expect(section.getByText(/Set by OMNIKRUX_AUDIT_KEEP_DAYS in the environment/)).toBeTruthy());
+  expect(section.queryByRole("button", { name: "Save retention" })).toBeNull();
+});
+
+it("saves audit retention: at least 90 days or for ever", async () => {
+  const user = userEvent.setup();
+  const put = vi.fn((_path: string, init: RequestInit) => {
+    const { days } = readBody(init) as { days: number };
+    return json({ records: 3, bytes: 100, keep_days: days, keep_source: "settings" });
+  });
+  serve({ auditSize: { records: 2, bytes: 100, keep_days: 400, keep_source: "default" }, write: put });
+  render(<SettingsView kinds={KINDS.kinds} />);
+  const section = within(document.getElementById("audit-log")!);
+  const field = await section.findByRole("spinbutton", { name: "Days to keep finished records" });
+  expect((field as HTMLInputElement).value).toBe("400");
+  fireEvent.change(field, { target: { value: "30" } });
+  await user.click(section.getByRole("button", { name: "Save retention" }));
+  expect(section.getByRole("alert").textContent).toBe("Keep records for at least 90 days, or for ever.");
+  expect(put).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: "90" } });
+  await user.click(section.getByRole("button", { name: "Save retention" }));
+  // Lowering retention deletes records, so the first Save only asks.
+  expect(section.getByText(/older than 90 days will be deleted at the next clean up/)).toBeTruthy();
+  expect(put).not.toHaveBeenCalled();
+  await user.click(section.getByRole("button", { name: "Delete older records and save" }));
+  await waitFor(() => expect(section.getByText(/older than 90 days are deleted/)).toBeTruthy());
+  expect(put.mock.calls[0][0]).toBe("/api/audit/keep");
+  await user.click(section.getByRole("radio", { name: "For ever" }));
+  await user.click(section.getByRole("button", { name: "Save retention" }));
+  await waitFor(() => expect(readBody(put.mock.calls[1][1])).toEqual({ days: 0 }));
+  expect(await section.findByText(/Records are kept for ever/)).toBeTruthy();
 });
 
 it("names a bad region before sending, and keeps the typed secret", async () => {

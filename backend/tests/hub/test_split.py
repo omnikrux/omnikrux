@@ -212,9 +212,11 @@ async def test_audit_goes_through_the_hub_and_refuses_without_it(tmp_path):
         record = await audit.begin_app(entry)
         assert await audit.finish(record, "succeeded")
         _, body = await get(f"{s.public}/api/audit")
-        assert [(r["kind"], r["name"], r["outcome"]) for r in body["records"]] == [
-            ("Source", "prom", "succeeded")
-        ]
+        assert [
+            (r["kind"], r["name"], r["outcome"])
+            for r in body["records"]
+            if r["action"] != "audit_chain_start"
+        ] == [("Source", "prom", "succeeded")]
         await hub.close()
     gone = HubClient("http://127.0.0.1:9", KEY)
     with pytest.raises(AuditUnavailable):
@@ -250,7 +252,9 @@ async def test_finishing_an_audit_record_is_tried_again_after_a_hub_hiccup(tmp_p
         assert await audit.finish(record, "succeeded")
         assert len(calls) == 2
         _, body = await get(f"{s.public}/api/audit")
-        assert [r["outcome"] for r in body["records"]] == ["succeeded"]
+        assert [r["outcome"] for r in body["records"] if r["action"] != "audit_chain_start"] == [
+            "succeeded"
+        ]
         await hub.close()
 
 

@@ -50,7 +50,15 @@ def test_address_change_is_audited(hub):
         from sqlalchemy import select
 
         async with hub.app.state.sessionmaker() as session:
-            return (await session.execute(select(AuditRecord))).scalars().all()
+            return (
+                (
+                    await session.execute(
+                        select(AuditRecord).where(AuditRecord.action == "address_change")
+                    )
+                )
+                .scalars()
+                .all()
+            )
 
     [row] = hub.run(rows())
     assert (row.action, row.app, row.outcome) == ("address_change", "hub", "succeeded")

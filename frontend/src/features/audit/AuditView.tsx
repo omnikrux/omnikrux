@@ -12,7 +12,7 @@ import { ProviderBadge, badgeProvider } from "../territories/ProviderBadge";
 import { Status } from "../territories/Status";
 import { formatAgo } from "../territories/model";
 import { ACTION_GROUPS, changeOf, diffKind, messageOf, outcomeOf, recordActionLabel, whatOf } from "./labels";
-import { auditQueryKey, useAudit, type AuditFilters } from "./useAudit";
+import { auditExportUrl, auditQueryKey, useAudit, useAuditChain, type AuditFilters, type ExportFormat } from "./useAudit";
 import pc from "../territories/provider.module.css";
 import s from "./AuditView.module.css";
 
@@ -40,6 +40,10 @@ type Item = { type: "row"; record: AuditRecord } | { type: "detail"; record: Aud
 
 const TIME = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const FULL = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+const DAY = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** Apps with no cluster show their own name in Where. */
+const APP_NAMES: Record<string, string> = { monitoring: "Monitoring", infra: "Cloud", hub: "OmniKrux" };
 
 function localTime(at: string | null, format: Intl.DateTimeFormat): string {
   if (!at) return "—";
@@ -89,8 +93,7 @@ const AuditRow = memo(function AuditRow({
   const outcome = outcomeOf(record.outcome, record.message);
   const message = messageOf(record);
   const provider = badgeProvider(record.provider);
-  // Apps with no cluster show their own name in Where.
-  const app = record.app === "monitoring" ? "Monitoring" : record.app === "infra" ? "Cloud" : null;
+  const app = APP_NAMES[record.app] ?? null;
   return (
     <div
       role="row"
@@ -141,11 +144,11 @@ function Detail({ record }: { record: AuditRecord }) {
   const details = record.details && Object.keys(record.details).length > 0 ? JSON.stringify(record.details, null, 2) : null;
   const message = messageOf(record);
   return (
-    <div className={`${s.detail} ${record.app === "monitoring" || record.app === "infra" ? s.monitoring : pc[badgeProvider(record.provider)]}`}>
+    <div className={`${s.detail} ${APP_NAMES[record.app] ? s.monitoring : pc[badgeProvider(record.provider)]}`}>
       <p className={s.when2}>
         Started {localTime(record.started_at, FULL)}
         {record.finished_at ? `, finished ${localTime(record.finished_at, FULL)}` : ", not finished"}
-        {`. Record ${record.id}.`}
+        {record.chained ? `. Record ${record.id}.` : `. Record ${record.id}, before the chain: written before tamper evidence started, so the chain check does not cover it.`}
       </p>
       {message && <p className={s.fullMessage}>{message}</p>}
       {shown.length > 0 ? (
@@ -166,6 +169,65 @@ function Detail({ record }: { record: AuditRecord }) {
       )}
       {record.app === "infra" && record.kind === "environment" && <BuildLink record={record} />}
       {details && <pre className={s.json} aria-label="Details">{details}</pre>}
+    </div>
+  );
+}
+
+/** "Chain intact, checked 2m ago" or where it first breaks, from the hub's check of every hash. */
+function ChainLine({ now }: { now: Date }) {
+  const chain = useAuditChain();
+  if (chain.isPending) return <span className={s.chain}>Checking the chain…</span>;
+  if (chain.isError) return <span className={s.chain}><Status label="Chain not checked" cls="warn" /><span className={s.checked}>{failure(chain.error)}</span></span>;
+  const c = chain.data;
+  const checked = `checked ${formatAgo(c.checked_at, now)}`;
+  if (c.intact) return <span className={s.chain}><Status label="Chain intact" cls="ok" /><span className={s.checked}>{checked}</span></span>;
+  const at = c.broken_at ? `, ${localTime(c.broken_at, DAY)}` : "";
+  return <span className={s.chain} title={checked}><Status label={`Chain broken at record ${c.broken_id?.toLocaleString() ?? "unknown"}${at}`} cls="bad" /></span>;
+}
+
+/** A date range and a format; the link downloads every record of those days from the hub. */
+function ExportPanel({ id }: { id: string }) {
+  const client = useQueryClient();
+  const today = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
+  const [start, setStart] = useState(`${today.slice(0, 8)}01`);
+  const [end, setEnd] = useState(today);
+  const [format, setFormat] = useState<ExportFormat>("csv");
+  const ready = start !== "" && end !== "" && start <= end;
+  return (
+    <div id={id} className={s.exportPanel} role="group" aria-label="Export the audit log">
+      <label className={s.field}>
+        <span className={s.lbl}>From</span>
+        <input type="date" value={start} max={end || undefined} required onChange={(e) => setStart(e.target.value)} />
+      </label>
+      <label className={s.field}>
+        <span className={s.lbl}>To</span>
+        <input type="date" value={end} min={start || undefined} required onChange={(e) => setEnd(e.target.value)} />
+      </label>
+      <label className={s.field}>
+        <span className={s.lbl}>Format</span>
+        <select value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)}>
+          <option value="csv">CSV</option>
+          <option value="json">JSON</option>
+        </select>
+      </label>
+      {ready ? (
+        <a
+          className={`${s.btn} ${s.link}`}
+          href={auditExportUrl(start, end, format)}
+          download
+          // The export is itself a record; show it once the hub has written it.
+          onClick={() => setTimeout(() => void client.invalidateQueries({ queryKey: ["audit"] }), 1500)}
+        >
+          {`Download ${format.toUpperCase()}`}
+        </a>
+      ) : (
+        <button type="button" className={s.btn} disabled>{`Download ${format.toUpperCase()}`}</button>
+      )}
+      <span className={s.count}>
+        {ready
+          ? "Every record started on these days (UTC dates), with the chain check and the hashes to verify it offline."
+          : "Pick a start date on or before the end date."}
+      </span>
     </div>
   );
 }
@@ -217,6 +279,7 @@ export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFil
   const scrollRef = useRef<HTMLDivElement>(null);
   const getGuideRect = useCallback(() => scrollRef.current?.getBoundingClientRect() ?? null, []);
   const focusPending = useRef(false);
+  const [exporting, setExporting] = useState(false);
 
   function changeOutcome(outcome: AuditFilters["outcome"]) {
     if (outcome === filters.outcome) return;
@@ -376,6 +439,13 @@ export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFil
             Failed only
           </button>
         </div>
+        <div className={s.proof}>
+          <ChainLine now={now} />
+          <button type="button" className={s.btn} aria-expanded={exporting} aria-controls="audit-export" onClick={() => setExporting((v) => !v)}>
+            Export
+          </button>
+        </div>
+        {exporting && <ExportPanel id="audit-export" />}
         <div className={s.filters}>
           <label className={s.field}>
             <span className={s.lbl}>Cluster</span>
