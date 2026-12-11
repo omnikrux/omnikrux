@@ -28,6 +28,8 @@ export function AuditLogSection() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Lowering retention deletes records on the next clean up, so the first Save only asks.
+  const [confirm, setConfirm] = useState<number | null>(null);
   const fromEnv = data?.keep_source === "environment";
   const keepForever = forever ?? data?.keep_days === 0;
   const days = typed ?? String(data && data.keep_days > 0 ? data.keep_days : 400);
@@ -40,10 +42,15 @@ export function AuditLogSection() {
       setError(`Keep records for at least ${KEEP_MIN} days, or for ever.`);
       return;
     }
+    const current = data?.keep_days ?? 0;
+    if (n > 0 && (current === 0 || n < current) && confirm !== n) {
+      setConfirm(n);
+      return;
+    }
     setBusy(true);
     try {
       client.setQueryData(["audit-size"], await putJson<AuditSize>("/api/audit/keep", { days: n }));
-      setForever(null); setTyped(null); setSaved(true);
+      setForever(null); setTyped(null); setConfirm(null); setSaved(true);
       void client.invalidateQueries({ queryKey: ["audit"] }); // the change is itself a record
     } catch (err) { setError(failure(err)); } finally { setBusy(false); }
   }
@@ -59,7 +66,7 @@ export function AuditLogSection() {
         {fromEnv && " Set by OMNIKRUX_AUDIT_KEEP_DAYS in the environment, so it cannot be changed here."}
       </span>
     </div></div>}
-    {data && !fromEnv && <form noValidate onSubmit={save} onChange={() => setError(null)} className={`${settings.group} ${settings.formCard} ${hub.inline}`}>
+    {data && !fromEnv && <form noValidate onSubmit={save} onChange={() => { setError(null); setConfirm(null); }} className={`${settings.group} ${settings.formCard} ${hub.inline}`}>
       <fieldset className={hub.keep}>
         <legend>Keep finished records</legend>
         <label><input type="radio" name={`${id}-keep`} checked={!keepForever} onChange={() => { setForever(false); setSaved(false); }} /><span>For</span>
@@ -77,7 +84,8 @@ export function AuditLogSection() {
         <label><input type="radio" name={`${id}-keep`} checked={keepForever} onChange={() => { setForever(true); setSaved(false); }} /><span>For ever</span></label>
         <small>{`At least ${KEEP_MIN} days. Open records are never deleted, and each clean up leaves a checkpoint so the chain still checks.`}</small>
       </fieldset>
-      <button type="submit" className={hub.primary} disabled={busy}>{busy ? "Saving…" : "Save retention"}</button>
+      {confirm !== null && <p className={hub.err} role="status">{`Finished records older than ${confirm} days will be deleted at the next clean up. This cannot be undone.`}</p>}
+      <button type="submit" className={hub.primary} disabled={busy}>{busy ? "Saving…" : confirm !== null ? `Delete older records and save` : "Save retention"}</button>
     </form>}
     {error && <p className={hub.err} role="alert">{error}</p>}
     {saved && !error && <p className={hub.sm} role="status">Retention saved.</p>}

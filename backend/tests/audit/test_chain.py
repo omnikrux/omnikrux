@@ -327,3 +327,91 @@ async def test_the_migration_keeps_every_record(tmp_path):
         assert await conn.run_sync(columns) == before
         assert (await conn.execute(text("SELECT action FROM audit"))).scalar_one() == "scale"
     await engine.dispose()
+
+
+async def test_records_written_during_a_check_never_read_as_a_break(tmp_path, monkeypatch):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    url = Settings(data_dir=tmp_path, kubeconfig="", in_container=False).db_url
+    engines = [make_engine(url), make_engine(url)]
+    await init_db(engines[0])
+    checker, writer = (AuditLog(make_sessionmaker(e), registry=None) for e in engines)  # type: ignore[arg-type]
+    await write(checker, 2)
+    get, fired = AsyncSession.get, []
+
+    async def get_then_write(self, *args, **kwargs):
+        found = await get(self, *args, **kwargs)
+        if not fired:  # right after the check reads the head, another process writes
+            fired.append(True)
+            await write(writer, 1)
+        return found
+
+    monkeypatch.setattr(AsyncSession, "get", get_then_write)
+    assert (await checker.check()).intact
+    monkeypatch.undo()
+    assert (await checker.check()).intact
+    for engine in engines:
+        await engine.dispose()
+
+
+async def test_a_prune_cut_short_never_reads_as_a_break(chain, monkeypatch):
+    audit, _ = chain
+    monkeypatch.setattr(
+        "omnikrux.audit.store._now", lambda: datetime.now(UTC) - timedelta(days=200)
+    )
+    await write(audit, 4)
+    monkeypatch.undo()
+    await write(audit, 1)
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    commit, commits = AsyncSession.commit, []
+
+    async def commit_once(self):
+        commits.append(True)
+        if len(commits) > 2:  # the checkpoint, then one batch of deletes: then the hub stops
+            raise RuntimeError("stopped")
+        await commit(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", commit_once)
+    with pytest.raises(RuntimeError):
+        await audit.prune(datetime.now(UTC) - timedelta(days=90), batch=1)
+    monkeypatch.undo()
+    assert (await audit.check()).intact
+    assert await audit.prune(datetime.now(UTC) - timedelta(days=90)) > 0
+    assert (await audit.check()).intact
+
+
+async def test_a_record_open_in_the_chain_cannot_be_finished_by_hand(chain):
+    audit, engine = chain
+    open_id = await audit.begin_app(change())
+    await sql(engine, update(AuditRecord).where(AuditRecord.id == open_id).values(message="Done."))
+    assert (await audit.check()).broken_id == open_id
+
+
+async def test_removing_the_head_row_breaks_the_check(chain):
+    audit, engine = chain
+    await write(audit, 2)
+    await sql(engine, text("DELETE FROM audit_chain_head"))
+    assert not (await audit.check()).intact
+
+
+async def test_a_range_ending_with_a_removed_record_is_not_intact(chain, monkeypatch):
+    audit, engine = chain
+    day = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    for offset in (0, 0, 1):  # two records on 1 Dec, one on 2 Dec
+        monkeypatch.setattr("omnikrux.audit.store._now", lambda o=offset: day + timedelta(days=o))
+        ids = await write(audit, 1)
+    monkeypatch.undo()
+    first_day = (day.replace(hour=0), day.replace(hour=0) + timedelta(days=1))
+    status = await audit.check()
+    assert await audit.range_intact(status, *first_day)
+    last_of_first_day = ids[0] - 1
+    await sql(engine, delete(AuditRecord).where(AuditRecord.id == last_of_first_day))
+    status = await audit.check()
+    assert status.broken_id == ids[0]  # the break shows on 2 Dec, at the record after the gap
+    assert not await audit.range_intact(status, *first_day)
+    before = (
+        day - timedelta(days=5),
+        day - timedelta(days=4),
+    )  # empty, and every later event checks
+    assert await audit.range_intact(status, *before)

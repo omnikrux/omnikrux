@@ -1034,6 +1034,10 @@ it("saves audit retention: at least 90 days or for ever", async () => {
   expect(put).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: "90" } });
   await user.click(section.getByRole("button", { name: "Save retention" }));
+  // Lowering retention deletes records, so the first Save only asks.
+  expect(section.getByText(/older than 90 days will be deleted at the next clean up/)).toBeTruthy();
+  expect(put).not.toHaveBeenCalled();
+  await user.click(section.getByRole("button", { name: "Delete older records and save" }));
   await waitFor(() => expect(section.getByText(/older than 90 days are deleted/)).toBeTruthy());
   expect(put.mock.calls[0][0]).toBe("/api/audit/keep");
   await user.click(section.getByRole("radio", { name: "For ever" }));

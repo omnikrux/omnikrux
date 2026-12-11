@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
-from sqlalchemy import and_, case, delete, func, not_, or_, select, union_all, update
+from sqlalchemy import and_, case, delete, func, not_, or_, select, text, tuple_, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.requests import HTTPConnection
 
@@ -354,6 +354,7 @@ class ChainStatus(BaseModel):
     broken_id: int | None = None  # the record where the chain breaks
     broken_at: datetime | None = None  # when that record started
     checked_at: datetime
+    good_through: int | None = None  # on a break: the last event position the check verified
 
 
 class ClusterLookup(Protocol):
@@ -414,6 +415,7 @@ class AuditLog:
         self._size_cache: tuple[float, dict[str, int]] | None = None
         self._chain_cache: tuple[float, ChainStatus] | None = None
         self._lock = asyncio.Lock()  # this process's writers queue here, not in SQLite
+        self._check_lock = asyncio.Lock()  # one chain check at a time
         self.wake = asyncio.Event()  # set: the keeper prunes now
 
     def prune_soon(self) -> None:
@@ -720,7 +722,11 @@ class AuditLog:
             return cut
 
         cut = await self._write(plan)
-        old = select(AuditRecord.id).where(prunable, or_(high.is_(None), high <= cut))
+        old = (
+            select(AuditRecord.id)
+            .where(prunable, or_(high.is_(None), high <= cut))
+            .order_by(AuditRecord.id)
+        )
         total = 0
         while True:
             async with self._sessionmaker() as session:
@@ -736,48 +742,59 @@ class AuditLog:
 
     async def chain_status(self) -> ChainStatus:
         """The last check, if it is newer than CHAIN_CACHE_SECONDS; a new one otherwise."""
-        cached = self._chain_cache
-        if cached and time.monotonic() - cached[0] < CHAIN_CACHE_SECONDS:
-            return cached[1]
-        return await self.check()
+        async with self._check_lock:
+            cached = self._chain_cache
+            if cached and time.monotonic() - cached[0] < CHAIN_CACHE_SECONDS:
+                return cached[1]
+            return await self._check()
 
     async def check(self) -> ChainStatus:
-        """Walk the whole chain: every event follows the one before it, every record still
-        matches its hashes, and the newest event is the head's. Reports the first break."""
+        """A fresh check of the whole chain."""
+        async with self._check_lock:
+            return await self._check()
+
+    async def _check(self) -> ChainStatus:
+        """Walk the chain from the newest checkpoint on: every event follows the one before it,
+        every record still matches its hashes, and the newest event is the head's. Reports the
+        first break. Records below the newest checkpoint are being pruned: only their hashes are
+        checked, so a prune cut short (or still running) never reads as a break."""
         breaks: list[tuple[int, datetime | None]] = []
+        good: int | None = None
+        r = AuditRecord
         async with self._sessionmaker() as session:
+            # One snapshot for every read below: records written meanwhile are not half seen.
+            await session.execute(text("BEGIN"))
             head = await session.get(ChainHead, 1)
-            checkpoints = {}
-            for text in await session.scalars(
-                select(AuditRecord.details).where(
-                    AuditRecord.action == "audit_prune", AuditRecord.hash.is_not(None)
-                )
+            checkpoints: dict[int, str] = {}
+            for seq, raw in await session.execute(
+                select(r.seq, r.details).where(r.action == "audit_prune", r.seq.is_not(None))
             ):
-                found = json.loads(text or "{}")
-                checkpoints[found.get("removed_through")] = found.get("last_hash")
-            r = AuditRecord
+                found = json.loads(raw or "{}")
+                through = found.get("removed_through")
+                # Only a checkpoint inside the walked stretch counts: a forged one cannot fit.
+                if isinstance(through, int) and seq > through:
+                    checkpoints[through] = found.get("last_hash")
+            start = max(checkpoints, default=0)
             events = union_all(
-                select(r.seq.label("pos"), r.prev, r.hash, r.id, r.started_at).where(
-                    r.seq.is_not(None)
-                ),
+                select(r.seq.label("pos"), r.prev, r.hash, r.id, r.started_at).where(r.seq > start),
                 select(r.end_seq, r.end_prev, r.end_hash, r.id, r.started_at).where(
-                    r.end_seq.is_not(None)
+                    r.end_seq > start
                 ),
             ).order_by("pos")
-            last: tuple[int, str, int, datetime] | None = None
-            async for pos, prev, digest, record_id, started in await session.stream(events):
-                if last is None:
-                    expected = (pos, GENESIS if pos == 1 else checkpoints.get(pos - 1))
-                else:
-                    expected = (last[0] + 1, last[1])
-                if (pos, prev) != expected:
+            at, digest = start, checkpoints[start] if start else GENESIS
+            newest: tuple[int, datetime] | None = None
+            async for pos, prev, this, record_id, started in await session.stream(events):
+                if (pos, prev) != (at + 1, digest):
                     breaks.append((record_id, started))
+                    good = at
                     break
-                last = (pos, digest, record_id, started)
+                at, digest, newest = pos, this, (record_id, started)
             else:
-                ends = (last[0], last[1]) if last else (0, GENESIS)
-                if head is not None and ends != (head.seq, head.hash):  # newest records removed
-                    breaks.append((last[2], last[3]) if last else (head.start_id or 0, None))
+                tail = None if head is None else (head.seq, head.hash)
+                if tail != (at, digest) and (tail is not None or newest is not None):
+                    # The newest records were removed, or the head row was.
+                    breaks.append(newest or ((head.start_id or 0) if head else 0, None))
+                    good = at
             start_id = head.start_id if head else None
             after = 0
             while not breaks or after < breaks[0][0]:
@@ -786,45 +803,59 @@ class AuditLog:
                 ).all()
                 if not rows:
                     break
-                bad = next((row for row in rows if not _matches(row, start_id)), None)
+                bad = await asyncio.to_thread(_first_bad, rows, start_id)  # hashing is CPU
                 if bad is not None:
                     breaks.append((bad.id, bad.started_at))
+                    first = bad.seq or bad.end_seq
+                    # Rows after a bad one were not checked: nothing past it counts as good.
+                    cap = first - 1 if first else 0
+                    good = cap if good is None else min(good, cap)
                     break
                 after = rows[-1].id
                 session.expunge_all()  # keeps memory flat on a big log
-        first = min(breaks, key=lambda b: b[0], default=None)
+        first_break = min(breaks, key=lambda b: b[0], default=None)
         status = ChainStatus(
-            intact=first is None,
-            broken_id=first[0] if first else None,
-            broken_at=_utc(first[1]) if first else None,
+            intact=first_break is None,
+            broken_id=first_break[0] if first_break else None,
+            broken_at=_utc(first_break[1]) if first_break else None,
             checked_at=_now(),
+            good_through=good if first_break else None,
         )
         self._chain_cache = (time.monotonic(), status)
         return status
 
+    async def range_intact(self, status: ChainStatus, start: datetime, end: datetime) -> bool:
+        """Whether every record started in [start, end) is in the stretch the check verified:
+        all of its events, and the begin of a record started later, so none at its end is gone."""
+        if status.intact:
+            return True
+        if status.good_through is None:
+            return False
+        r = AuditRecord
+        async with self._sessionmaker() as session:
+            need = await session.scalar(
+                select(func.max(func.coalesce(r.end_seq, r.seq))).where(
+                    r.started_at >= start, r.started_at < end
+                )
+            )
+            past = await session.scalar(select(func.min(r.seq)).where(r.started_at >= end))
+        return past is not None and max(past, need or 0) <= status.good_through
+
     async def export(self, start: datetime, end: datetime) -> AsyncIterator[dict[str, Any]]:
         """Every record started in [start, end), oldest first, as `fields` gives it; read in
         batches, each its own short read."""
-        after = 0
+        r = AuditRecord
+        query = select(r).where(r.started_at >= start, r.started_at < end)
+        last: tuple[datetime, int] | None = None
         while True:
+            page = query if last is None else query.where(tuple_(r.started_at, r.id) > last)
             async with self._sessionmaker() as session:
-                rows = (
-                    await session.scalars(
-                        select(AuditRecord)
-                        .where(
-                            AuditRecord.id > after,
-                            AuditRecord.started_at >= start,
-                            AuditRecord.started_at < end,
-                        )
-                        .order_by(AuditRecord.id)
-                        .limit(500)
-                    )
-                ).all()
+                rows = (await session.scalars(page.order_by(r.started_at, r.id).limit(500))).all()
             for row in rows:
                 yield fields(row)
             if len(rows) < 500:
                 return
-            after = rows[-1].id
+            last = (rows[-1].started_at, rows[-1].id)  # keyset on the started_at index
 
     async def clusters(self) -> Sequence[dict[str, str]]:
         """Every cluster any record names (removed ones too), by its newest recorded name."""
@@ -897,8 +928,14 @@ def _matches(row: AuditRecord, start_id: int | None) -> bool:
         begun = not in_chain
     else:
         begun = begin_hash(values) == row.hash
-    if row.end_seq is None:
-        ended = row.outcome == STARTED or not in_chain
+    if row.end_seq is None:  # open: nothing about how it ended may be there yet
+        ended = not in_chain or (
+            row.outcome == STARTED and row.message is None and row.finished_at is None
+        )
     else:
         ended = row.outcome != STARTED and end_hash(values) == row.end_hash
     return begun and ended
+
+
+def _first_bad(rows: Sequence[AuditRecord], start_id: int | None) -> AuditRecord | None:
+    return next((row for row in rows if not _matches(row, start_id)), None)

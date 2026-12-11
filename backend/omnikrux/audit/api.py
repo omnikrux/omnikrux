@@ -153,6 +153,10 @@ async def audit_export(
     with the hashes and whether the chain is intact. The export is itself recorded."""
     if end < start:
         raise HTTPException(status_code=422, detail="The end date is before the start date.")
+    if end >= date.max:
+        raise HTTPException(status_code=422, detail="The end date is too far ahead.")
+    since = datetime.combine(start, time(), UTC)
+    until = datetime.combine(end + timedelta(days=1), time(), UTC)
     audit: AuditLog = request.app.state.audit
     try:
         record = await audit.begin_app(
@@ -169,20 +173,15 @@ async def audit_export(
         raise HTTPException(
             status_code=503, detail={"code": "audit_unavailable", "message": no_audit_message(exc)}
         ) from None
-    since = datetime.combine(start, time(), UTC)
-    until = datetime.combine(end + timedelta(days=1), time(), UTC)
-    try:
-        status = await audit.check()
-    except Exception as exc:
-        await audit.finish(record, "failed", f"Couldn't check the chain ({type(exc).__name__}).")
-        raise _unreadable("chain", exc) from exc
-    # A break after the range leaves every record in it checked.
-    in_range = status.intact or (status.broken_at is not None and status.broken_at >= until)
-    chain = status.model_dump(mode="json") | {"range_intact": in_range}
 
     async def body() -> AsyncIterator[str]:
         count, outcome = 0, "failed"
-        try:
+        try:  # everything after the record began, so it is always finished
+            status = await audit.check()  # fresh: an auditor gets today's answer
+            in_range = await audit.range_intact(status, since, until)
+            chain = status.model_dump(mode="json", exclude={"good_through"}) | {
+                "range_intact": in_range
+            }
             if format == "json":
                 head = {"start": str(start), "end": str(end), "chain": chain}
                 yield json.dumps(head | {"how_to_check": HOW_TO_CHECK})[:-1] + ', "records": ['
