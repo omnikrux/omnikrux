@@ -2,11 +2,19 @@ import asyncio
 import logging
 import re
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+)
 
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import AuditEntry, AuditUnavailable, actor_of, no_audit_message
@@ -163,12 +171,34 @@ class _HetznerIn(_AccountInput):
     token: Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
 
 
+class _DigitalOceanIn(_AccountInput):
+    provider: Literal["digitalocean"]
+    source: Literal["entered"]
+    project: str = Field(pattern=r"^[A-Za-z0-9 _.-]{1,64}$")
+    token: Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
+    # Spaces (buckets) takes its own key pair: a personal access token cannot read them
+    spaces_access_key: (
+        Annotated[SecretStr, Field(min_length=8, max_length=128), AfterValidator(_printable)] | None
+    ) = None
+    spaces_secret_key: (
+        Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
+        | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _both_spaces_keys(self) -> Self:
+        if (self.spaces_access_key is None) != (self.spaces_secret_key is None):
+            raise ValueError("A Spaces key needs both its access key and its secret key.")
+        return self
+
+
 AccountIn = Annotated[
     Annotated[_AzureCliIn | _AzureEnteredIn | _AzureWorkloadIn, Field(discriminator="source")]
     | Annotated[_AwsCliIn | _AwsEnteredIn | _AwsWorkloadIn, Field(discriminator="source")]
     | Annotated[_GcpCliIn | _GcpEnteredIn | _GcpWorkloadIn, Field(discriminator="source")]
     | Annotated[_OciCliIn | _OciEnteredIn | _OciWorkloadIn, Field(discriminator="source")]
-    | _HetznerIn,
+    | _HetznerIn
+    | _DigitalOceanIn,
     Field(discriminator="provider"),
 ]
 

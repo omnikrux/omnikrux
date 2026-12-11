@@ -30,7 +30,7 @@ function ReplaceKeys({ account, onDone }: { account: CloudAccount; onDone: () =>
     const body = accountInput(provider, "entered", new FormData(event.currentTarget), secret, passphrase);
     // The regions are the account's own, edited above, not part of the keys.
     const keys = (body.source === "entered" && (body.provider === "aws" || body.provider === "oci") ? { ...body, regions: account.regions }
-      : provider === "hetzner" ? { ...body, project: account.scope } : body) as AccountIn;
+      : provider === "hetzner" || provider === "digitalocean" ? { ...body, project: account.scope } : body) as AccountIn;
     const problem = inputProblem(keys);
     if (problem) return setError(problem);
     clear();
@@ -55,12 +55,13 @@ function ReplaceKeys({ account, onDone }: { account: CloudAccount; onDone: () =>
         : <label className={s.field}>
           {SECRET_LABEL[provider]}
           <input type="password" value={secret} onChange={event => setSecret(event.currentTarget.value)} required autoComplete="off" />
-          {provider === "hetzner" && <small>{TOKEN_HINT}</small>}
+          {TOKEN_HINT[provider] && <small>{TOKEN_HINT[provider]}</small>}
         </label>}
       {provider === "oci" && <label className={s.field}>
         Passphrase (optional)
         <input type="password" value={passphrase} onChange={event => setPassphrase(event.currentTarget.value)} autoComplete="off" />
       </label>}
+      {provider === "digitalocean" && <p className={s.muted}>This replaces the Spaces key too: enter it again, or buckets are no longer read.</p>}
       <p className={s.muted}>The new keys are checked first. If the check fails, the current keys stay. Environments, states and snapshots stay linked to this account.</p>
     </fieldset>
     {error && <p className={dialog.error} role="alert">{error}</p>}

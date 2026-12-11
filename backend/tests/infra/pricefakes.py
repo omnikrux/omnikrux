@@ -126,6 +126,11 @@ class Lists:
                     for description, units, nanos in _GCP.get(service, [])
                 ]
             }  # fmt: skip
+        if cloud == "DigitalOcean":
+            self._check("digitalocean", "digitalocean")
+            assert headers == {"Authorization": "Bearer dop"} and "/sizes?" in url
+            return {"sizes": [{"slug": "s-2vcpu-4gb", "price_monthly": 24.0},
+                              {"slug": "free-one", "price_monthly": 0}]}  # fmt: skip
         self._check("oci", "oci")
         return {
             "items": [

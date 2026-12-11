@@ -81,3 +81,38 @@ async def test_a_token_from_another_project_never_replaces_and_one_project_conne
     assert (await client.put(keys, json=ENTERED | {"token": "s" * 64})).status_code == 200
     twice = await client.post("/api/cloud/accounts", json=ENTERED | {"token": "s" * 64})
     assert twice.status_code == 409 and "already connected" in twice.text, twice.text
+
+
+async def test_digitalocean_checks_the_token_and_takes_spaces_keys_in_pairs(
+    cloud_http,  # noqa: F811
+    fake_cloud,  # noqa: F811
+):
+    from tests.fakecloud import DO_TOKEN
+
+    http = CloudHttp()
+    adapter = TokenAdapter("digitalocean", http, fake_cloud.endpoints())
+    account = AccountConfig(
+        "a", "digitalocean", "entered", "", {"project": "shop"}, {"token": DO_TOKEN}
+    )
+    try:
+        assert (await adapter.verify(account)).scope == "shop"
+    finally:
+        await http.close()
+
+    client, _, fakes = cloud_http
+    entered = {
+        "provider": "digitalocean",
+        "source": "entered",
+        "project": "shop",
+        "token": DO_TOKEN,
+    }
+    half = await client.post(
+        "/api/cloud/accounts", json=entered | {"spaces_access_key": "DO00SPACESKEY"}
+    )
+    assert half.status_code == 422 and DO_TOKEN not in half.text
+    pair = {"spaces_access_key": "DO00SPACESKEY", "spaces_secret_key": "s" * 43}
+    answer = await client.post("/api/cloud/accounts", json=entered | pair)
+    assert answer.status_code == 201, answer.text
+    assert DO_TOKEN not in answer.text and "s" * 43 not in answer.text
+    secret = fakes["digitalocean"].verify.await_args.args[0].secret
+    assert secret == {"token": DO_TOKEN} | pair
