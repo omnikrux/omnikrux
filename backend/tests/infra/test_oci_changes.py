@@ -173,19 +173,37 @@ async def test_an_oracle_code_edit_plans_and_applies_and_the_api_key_stays_in_th
     assert body and all(line not in shown for line in body)
 
 
-async def test_a_session_that_runs_out_during_a_long_apply_says_so(oracle, monkeypatch):
+@pytest.mark.parametrize(("minutes", "expired"), [(61, True), (5, False)])
+async def test_a_session_that_runs_out_during_a_long_apply_says_so(
+    oracle, monkeypatch, minutes, expired
+):
     plan = await planned(oracle)
     state = oracle.app.state.runs.state
 
     async def late_failure(run, planfile):
-        monkeypatch.setattr(state, "clock", lambda: NOW + timedelta(minutes=61))
-        raise TofuFailed("Error: 401-NotAuthenticated", code="tofu")
+        monkeypatch.setattr(state, "clock", lambda: NOW + timedelta(minutes=minutes))
+        raise TofuFailed("The bucket name is taken.", code="tofu")
 
     monkeypatch.setattr(FakeRun, "apply", late_failure)
     await oracle.client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
     failed = await ended(oracle, plan["id"])
     assert failed["status"] == "failed"
-    assert OCI_EXPIRED in repr(failed), failed
+    assert (OCI_EXPIRED in repr(failed)) is expired, failed
+    assert ("The bucket name is taken." in repr(failed)) is not expired, failed
+
+
+async def test_a_removed_login_never_runs_without_one(oracle):
+    async with oracle.app.state.sessionmaker() as db:
+        await db.delete(await db.get(Account, "oci1"))
+        await db.commit()
+    client = oracle.client
+    got = (await client.get("/api/infra/environments/env1/code")).json()
+    answer = await client.post("/api/infra/environments/env1/code/plan", json={
+        "files": [{"name": "main.tf", "text": MAIN.replace('"shop-assets"', '"shop-media"')}],
+        "version": got["version"]})  # fmt: skip
+    plan = await ended(oracle, answer.json()["id"])
+    assert plan["status"] == "failed" and "login was removed" in repr(plan), plan
+    assert not FakeRun.seen
 
 
 async def test_a_login_the_cloud_will_not_mint_for_says_what_to_check(oracle, fake_cloud):

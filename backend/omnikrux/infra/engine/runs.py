@@ -219,6 +219,8 @@ class Runs:
                     )
                 )
             accounts = dict(rows.all())
+            if set(environment.account_ids) - set(accounts):  # never a run with no login
+                raise TofuFailed("This cloud login was removed.", code="cloud_login")
         logins = await self.writers(accounts) if write else accounts
         run.env |= await cloud_env(self.state.hub_cloud, logins, run.folder)
         if environment.place:
