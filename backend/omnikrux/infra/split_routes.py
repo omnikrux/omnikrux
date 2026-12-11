@@ -104,7 +104,8 @@ async def _states_of_account(session, state, account: dict, taken: set, several:
     ))  # fmt: skip
     items = [split.Item(r.id, r.native_id, r.name, r.type, r.region, r.service, r.environment,
                         (r.cells or {}).get("resource_group")
-                        or (r.cells or {}).get("project"))
+                        or (r.cells or {}).get("project")
+                        or (r.cells or {}).get("compartment"))
              for r in rows]  # fmt: skip
     docs = dict(
         (await session.execute(

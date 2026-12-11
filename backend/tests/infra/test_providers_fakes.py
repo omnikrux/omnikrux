@@ -35,6 +35,14 @@ class FakeHttp:
         answer = await self._answer(method, url, headers, data)
         return answer if isinstance(answer, tuple) else (answer, None)
 
+    async def array_page(self, method, url, *, cloud, action, headers=None, **_):
+        """An OCI list call; a list route nobody scripted answers an empty page."""
+        if url not in self.routes:
+            self.calls.append((method, url, headers or {}, None))
+            return [], None
+        answer = await self._answer(method, url, headers, None)
+        return answer if isinstance(answer, tuple) else (answer, None)
+
     async def text(self, method, url, *, cloud, action, headers=None, data=None, **_):
         answer = await self._answer(method, url, headers, data)
         return answer if isinstance(answer, str) else json.dumps(answer)
