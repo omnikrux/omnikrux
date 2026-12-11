@@ -58,6 +58,7 @@ func (*omnikrux) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{func() resource.Resource { return &environment{} }}
 }
 
+// shortcut: no omnikrux_template data source, there is no templates API on main (L36 not merged); add it when L36 lands.
 func (*omnikrux) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		func() datasource.DataSource { return &accountSource{} },
