@@ -18,7 +18,6 @@ from sqlalchemy.exc import IntegrityError
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import catalog, history, rules
-from omnikrux.infra.engine.creds import NOT_YET
 from omnikrux.infra.engine.runs import EDIT, ONE_ACCOUNT, WAIT, Busy
 from omnikrux.infra.engine.tofu import key_of
 from omnikrux.infra.models import (
@@ -493,10 +492,6 @@ async def make_plan(
             first = problems[0]
             where = f"{first['key']}: " if first["key"] else ""
             raise fail(422, "invalid", f"Fix the definitions first. {where}{first['message']}")
-        if any(
-            d["provider"] == "oci" for d in environment.definitions + (environment.applied or [])
-        ):
-            raise fail(422, "not_yet", NOT_YET)
         in_state = managed_ids(state_of(request, environment))
         imports = {}
         for definition in environment.definitions:

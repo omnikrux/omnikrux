@@ -301,6 +301,7 @@ def run_env(folder: Path, cache: Path) -> dict[str, str]:
     return env | {
         "HOME": str(folder),
         "APPDATA": str(folder),
+        "TF_HOME_OVERRIDE": str(folder),  # the oci provider reads the OS home, not HOME
         "TF_IN_AUTOMATION": "1",
         "TF_INPUT": "0",
         "TF_PLUGIN_CACHE_DIR": str(cache),

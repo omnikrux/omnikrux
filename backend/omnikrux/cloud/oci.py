@@ -42,6 +42,13 @@ from omnikrux.cloud.types import (
 from omnikrux.kube.tokens import BearerToken, TokenFetch, utcnow
 
 OKE_TOKEN_SECONDS = 240
+# OCI's longest user session token made with an API key (GenerateUserSecurityToken: 5 to 60).
+SESSION_MINUTES = 60
+_SESSION_REFUSED = (
+    "Oracle Cloud would not make a session token for changes with this login. Check that its "
+    "API key is still active on the user in the Oracle Cloud console, and that the tenancy's "
+    "sign-on policy allows API keys for that user. Nothing was changed."
+)
 _CLOUD = "Oracle Cloud"
 _CLI = "OCI CLI"
 _LOGIN = "oci setup config"
@@ -526,6 +533,62 @@ class OciAdapter(PartialDiscoveryAdapter):
         if found is None or not (method == "GET" or (method == "POST" and search)):
             raise CloudError(_SIGN_REFUSED)
         return signer.sign(method, url, {}, body)
+
+    async def session(self, account: AccountConfig) -> dict:
+        """A session token for one Cloud run, bound to a key pair made for that run only: the
+        login's API key signs the request and never leaves the hub."""
+        tenancy, signer, regions = await asyncio.to_thread(self._login, account)
+        key = await asyncio.to_thread(
+            rsa.generate_private_key, public_exponent=65537, key_size=2048
+        )
+        public = key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        url = f"{self._base('oci_auth', regions[0])}/v1/token/upst/actions/GenerateUpst"
+        body = json.dumps(
+            {"publicKey": public.decode(), "sessionExpirationInMinutes": SESSION_MINUTES}
+        ).encode()
+        try:
+            answer = await self._http.json(
+                "POST",
+                URL(url, encoded=True),
+                cloud=_CLOUD,
+                action="make a session token for changes",
+                headers=signer.sign("POST", url, {}, body),
+                data=body,
+            )
+        except CloudError as error:
+            if error.status in (401, 403, 404):
+                raise CloudError(_SESSION_REFUSED, status=error.status) from None
+            raise
+        token = answer.get("token")
+        if (
+            not isinstance(token, str)
+            or not token
+            or not token.isascii()
+            or not token.isprintable()
+        ):
+            raise CloudError(
+                "Oracle Cloud sent an unreadable session token. Try again in a minute."
+            )
+        der = key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        return {
+            "kind": "oci_session",
+            "token": token,
+            "private_key": key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            ).decode(),
+            "fingerprint": ":".join(
+                f"{b:02x}" for b in hashlib.md5(der, usedforsecurity=False).digest()
+            ),
+            "tenancy": tenancy,
+            "region": regions[0],
+            "expires_at": (utcnow() + timedelta(minutes=SESSION_MINUTES)).isoformat(),
+        }
 
     async def _discover(self, account: AccountConfig, result: DiscoveryResult) -> None:
         tenancy, signer, regions = self._login(account)

@@ -21,6 +21,12 @@ def login(hub):
         async def sign(self, config, method, url, body):
             return {"authorization": "Signature x"}
 
+        async def session(self, config):
+            lent.append(config.id)
+            if config.scope == "refused":
+                raise CloudError("Oracle Cloud would not make a session token.", status=404)
+            return {"kind": "oci_session", "token": "upst"}
+
     adapters = hub.app.state.cloud.adapters
     saved = dict(adapters)
     adapters.update(aws=Adapter(), oci=Adapter())
@@ -36,6 +42,7 @@ def test_other_apps_never_get_cloud_credentials(hub, login, app):
         ("GET", "/internal/cloud/accounts", None),
         ("POST", f"/internal/cloud/accounts/{account.id}/credentials", None),
         ("POST", f"/internal/cloud/accounts/{account.id}/sign", {"method": "GET", "url": "x"}),
+        ("POST", f"/internal/cloud/accounts/{account.id}/session", None),
     ):
         answer = hub.internal(method, path, app=app, json=body)
         assert answer.status_code == 403, path
@@ -81,3 +88,23 @@ def test_sign_is_oracle_only(hub, login):
         "POST", f"/internal/cloud/accounts/{account.id}/sign", app="infra", json=wrong
     )
     assert answer.status_code == 422
+
+
+def test_session_is_oracle_only_and_says_when_refused(hub, login):
+    account, lent = login
+    path = f"/internal/cloud/accounts/{account.id}/session"
+    answer = hub.internal("POST", path, app="infra")
+    assert answer.status_code == 400 and answer.json()["detail"]["code"] == "not_oci"
+    store = hub.app.state.cloud.store
+    tenancy = "ocid1.tenancy.oc1..aaa"
+    oracle = hub.run(store.create("oci", "entered", tenancy, "Oracle", "user", {}, None))
+    answer = hub.internal("POST", f"/internal/cloud/accounts/{oracle.id}/session", app="infra")
+    assert answer.status_code == 200 and answer.json()["token"] == "upst"
+    refused = hub.run(store.create("oci", "entered", "refused", "Old", "user", {}, None))
+    answer = hub.internal("POST", f"/internal/cloud/accounts/{refused.id}/session", app="infra")
+    assert answer.status_code == 409
+    assert answer.json()["detail"]["code"] == "cloud_login"
+    assert "session token" in answer.json()["detail"]["message"]
+    assert lent == [oracle.id, refused.id]  # the AWS login never reached an adapter
+    answer = hub.internal("POST", "/internal/cloud/accounts/nope/session", app="infra")
+    assert answer.json()["detail"]["code"] == "unknown_account"
