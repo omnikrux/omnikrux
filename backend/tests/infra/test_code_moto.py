@@ -139,6 +139,7 @@ async def test_a_state_bucket_plan_applies_private_versioned_and_encrypted_in_mo
 ):
     async with aws_app(tmp_path, fake_aws) as cloud:
         cloud.app.state.runs.tofu = TOFU
+        await cloud.synced(seconds=120)  # the scan records the account
         body = {"name": "acme-states", "region": "us-east-1"}
         answer = await cloud.client.post("/api/infra/accounts/aws1/state-bucket/plan", json=body)
         assert answer.status_code == 201, answer.text

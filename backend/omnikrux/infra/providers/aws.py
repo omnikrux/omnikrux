@@ -1089,7 +1089,8 @@ async def _bucket(ctx, keys, region, name, label):
     block = (await tolerant("get_public_access_block")).get("PublicAccessBlockConfiguration") or {}
     status = (await tolerant("get_bucket_policy_status")).get("PolicyStatus") or {}
     facts = {"public": None}  # read, and still unknown unless one of these says
-    if block and all(block.values()):  # a full block overrides a public policy or ACL
+    # these two close a public ACL or policy; the other two only stop new public grants
+    if block.get("IgnorePublicAcls") and block.get("RestrictPublicBuckets"):
         facts["public"] = False
     elif "IsPublic" in status:
         facts["public"] = bool(status["IsPublic"])
