@@ -26,6 +26,7 @@ from omnikrux.calendar.providers import ProviderError, as_utc
 from omnikrux.calendar.status import add_dropped, iso
 from omnikrux.calendar.web import Session, fail, new_id
 from omnikrux.calendar.zones import get_zone, local_to_utc
+from omnikrux.security.identity import identity_of
 
 log = logging.getLogger(__name__)
 TICK_SECONDS = 30
@@ -208,12 +209,25 @@ def when_of(r: Reminder, target: Target, zone: ZoneInfo) -> datetime:
 router = APIRouter()
 
 
+async def in_reach(request: Request, kind: str, key: str) -> None:
+    """An event's reminder only for a person who may use the event's account."""
+    if kind == "event":
+        try:
+            await request.app.state.events.account_named(
+                key.partition("/")[0], identity_of(request)
+            )
+        except ProviderError as exc:
+            raise fail(404 if exc.code == "not_found" else 502, exc.code, exc.message) from None
+
+
 @router.get("/reminders")
 async def read_reminder(
+    request: Request,
     session: Session,
     target_kind: Annotated[str, Query(pattern="^(task|event|window)$")],
     target_key: Annotated[str, Query(min_length=1, max_length=600)],
 ) -> dict | None:
+    await in_reach(request, target_kind, target_key)
     return reminder_out(await reminder_of(session, target_kind, target_key))
 
 
@@ -243,6 +257,7 @@ async def check_task_reminder(body: CheckIn, request: Request, session: Session)
 @router.put("/reminders")
 async def put_reminder(body: PutIn, request: Request, session: Session) -> dict | None:
     state = request.app.state
+    await in_reach(request, body.target_kind, body.target_key)
     target = await resolve(state, session, body.target_kind, body.target_key)
     existing = await reminder_of(session, body.target_kind, body.target_key)
     if existing is not None and existing.state == "sending":
@@ -523,6 +538,8 @@ class Scheduler:
             "channels": r.channels,
             "late": late,
         }
+        if r.target_kind == "event":  # in the bell only for people who may use the account
+            body["account"] = r.target_key.partition("/")[0]
         try:
             answer = await state.hub.call("POST", "/internal/notify", body)
         except HubUnreachable as exc:

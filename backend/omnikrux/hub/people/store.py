@@ -4,6 +4,7 @@ import base64
 import json
 import uuid
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -94,6 +95,21 @@ def identity_of_user(
         user.email,
         credential,
     )
+
+
+@dataclass(frozen=True)
+class Person:
+    """Whose personal things (mail and calendar accounts) a caller may use: a person, or the
+    maker of a service token."""
+
+    id: str
+    groups: frozenset[str]
+    break_glass: bool
+
+    @property
+    def owner_key(self) -> str | None:
+        """How an account records this person as its owner: none for the break-glass admin."""
+        return None if self.break_glass else self.id
 
 
 class People:
@@ -416,10 +432,7 @@ class People:
         # them, so their group grants stop counting for their tokens.
         # shortcut: groups may be up to two session lengths old, read them from the provider
         # (SCIM or Graph) when a customer needs removal to take effect at once.
-        hours = (await self.timeouts())["absolute_hours"]
-        fresh = maker.last_seen_at is not None and now - aware(maker.last_seen_at) <= timedelta(
-            hours=hours
-        )
+        fresh = await self._fresh(maker)
         held = identity_of_user(
             maker, "sso", await self._grants(session, maker, groups=fresh), None
         )
@@ -451,6 +464,30 @@ class People:
             None,
             ("token", row.id),
         )
+
+    async def _fresh(self, user: UserRecord) -> bool:
+        """Signed in within one session length: their groups still count for their tokens."""
+        hours = (await self.timeouts())["absolute_hours"]
+        seen = user.last_seen_at
+        return seen is not None and self._clock() - aware(seen) <= timedelta(hours=hours)
+
+    async def person_of(self, identity: Identity | None) -> Person | None:
+        """The person behind a signed-in caller; a token stands for its maker, with the maker's
+        groups only while they still sign in."""
+        if identity is None:
+            return None
+        async with self._sessionmaker() as session:
+            fresh = True
+            if identity.kind == "token":
+                token = await session.get(TokenRecord, identity.id)
+                user = token and await session.get(UserRecord, token.created_by_id)
+                fresh = user is not None and await self._fresh(user)
+            else:
+                user = await session.get(UserRecord, identity.id)
+        if user is None:
+            return None
+        groups = frozenset(user.groups or []) if fresh else frozenset()
+        return Person(user.id, groups, user.kind == "break_glass")
 
     async def by_credential(self, credential: tuple[str, str]) -> Identity | None:
         kind, key = credential

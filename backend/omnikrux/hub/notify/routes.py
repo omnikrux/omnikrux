@@ -54,8 +54,11 @@ async def _valid(
     except ChannelInvalid as exc:
         raise fail(422, exc.code, exc.message) from None
     if kind == "email":
-        account = await request.app.state.accounts.store.get(clean["account_id"])
-        if account is None or "mail.send" not in account.needs:
+        accounts = request.app.state.accounts
+        account = await accounts.store.get(clean["account_id"])
+        person = await accounts.person(request)
+        # only an account the person may use: sending from it is using it
+        if account is None or not account.usable_by(person) or "mail.send" not in account.needs:
             raise fail(422, "bad_account", "Pick a connected account that can send mail.")
     return name, clean, secret
 
@@ -167,7 +170,8 @@ async def test_channel(channel_id: str, request: Request) -> dict[str, Any]:
 
 @router.get("/api/hub/notices")
 async def list_notices(request: Request, after: Annotated[int | None, Query(ge=0)] = None):
-    return {"notices": await _notifier(request).notices.list(after=after)}
+    mine = [a.id for a in await request.app.state.accounts.usable(request)]
+    return {"notices": await _notifier(request).notices.list(after=after, accounts=mine)}
 
 
 @router.post("/api/hub/notices/read-all", status_code=204)
@@ -207,6 +211,7 @@ class NotifyIn(BaseModel):
     channels: list[Annotated[str, Field(max_length=40)]] | None = Field(default=None, max_length=20)
     late: bool = False
     bell_only: bool = False
+    account: str | None = Field(default=None, max_length=100)  # a personal account's notice
 
 
 @internal.get("/channels")
@@ -231,7 +236,15 @@ async def notify(body: NotifyIn, request: Request) -> dict[str, Any]:
         )
     when = body.when if body.when is None or body.when.tzinfo else body.when.replace(tzinfo=UTC)
     req = NotifyRequest(
-        app, body.title, when, body.link, body.level, body.channels, body.late, body.bell_only
+        app,
+        body.title,
+        when,
+        body.link,
+        body.level,
+        body.channels,
+        body.late,
+        body.bell_only,
+        body.account,
     )
     return await _notifier(request).notify(
         req, base=await public_address(request.app.state), actor=app

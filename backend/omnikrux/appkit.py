@@ -33,7 +33,8 @@ from omnikrux.kube.tokens import (
     ClusterUnavailable,
     TokenSource,
 )
-from omnikrux.security.identity import IdentityFromHub
+from omnikrux.security.identity import HEADER as IDENTITY_HEADER
+from omnikrux.security.identity import Identity, IdentityFromHub
 from omnikrux.validation import validation_error
 from omnikrux.web_security import CrossOriginWriteGuard
 
@@ -64,7 +65,14 @@ class HubClient:
         self._join_key = join_key
         self._http: aiohttp.ClientSession | None = None
 
-    async def call(self, method: str, path: str, body: Any = None) -> Any:
+    async def call(
+        self, method: str, path: str, body: Any = None, *, person: Identity | None = None
+    ) -> Any:
+        """`person`: the signed-in caller this call is for, so the hub answers only what they may
+        use (their accounts); none is the app's own background work."""
+        headers = {HEADER: self._join_key}
+        if person is not None:
+            headers[IDENTITY_HEADER] = person.encode()
         if self._http is None:
             self._http = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
         try:
@@ -72,7 +80,7 @@ class HubClient:
                 method,
                 self._url + path,
                 json=body,
-                headers={HEADER: self._join_key},
+                headers=headers,
                 timeout=aiohttp.ClientTimeout(total=HUB_CALL_SECONDS),
                 allow_redirects=False,
             ) as response:

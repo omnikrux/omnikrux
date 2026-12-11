@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from omnikrux.hub.people.credentials import hash_password, new_totp_key
 from omnikrux.hub.people.gate import SESSION_COOKIE
+from omnikrux.security.identity import HEADER, Grant, Identity
 
 USERNAME = "admin"
 PASSWORD = "a long test password"
@@ -51,3 +52,11 @@ class SignedIn:
                 cookie = f"{SESSION_COOKIE}={self.secret}".encode()
                 scope = {**scope, "headers": [*scope["headers"], (b"cookie", cookie)]}
         await self.app(scope, receive, send)
+
+
+def as_person(app: str, role: str | None = "admin", person: str = "u-ada") -> dict[str, str]:
+    """For an app's own tests: the identity header the hub adds for a signed-in person with
+    `role` on `app` (none: signed in with no grant there)."""
+    grants = (Grant(role, app),) if role else ()
+    who = Identity("user", person, person, person, "sso", grants)
+    return {HEADER: who.encode()}

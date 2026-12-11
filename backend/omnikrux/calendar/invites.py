@@ -17,6 +17,7 @@ from omnikrux.calendar.events import refused
 from omnikrux.calendar.models import Setting
 from omnikrux.calendar.providers import ProviderError, oversized_zone, rule_never_matches
 from omnikrux.calendar.web import Session, fail
+from omnikrux.security.identity import identity_of
 
 KEY = "invite_calendar"
 MAX_ICS = 1_000_000
@@ -243,7 +244,8 @@ async def read_choice(request: Request, session: Session) -> dict:
     """The choice, and the CalDAV calendars to choose from (an account that can't answer is
     left out and named in `unavailable`)."""
     service = request.app.state.events
-    accounts = [a for a in await service.accounts.list() if a["provider"] == "caldav"]
+    mine = await service.accounts.list(identity_of(request))
+    accounts = [a for a in mine if a["provider"] == "caldav"]
 
     async def listed(account: dict) -> list | None:
         try:
@@ -284,7 +286,7 @@ async def put_choice(body: ChoiceIn, request: Request, session: Session) -> dict
     if body.account_id and body.calendar_id:
         service = request.app.state.events
         try:
-            account = await service.account_named(body.account_id)
+            account = await service.account_named(body.account_id, identity_of(request))
             if account["provider"] != "caldav":
                 raise fail(422, "not_caldav", "Invites can only be added to a CalDAV calendar.")
             name = await service.calendar_name(

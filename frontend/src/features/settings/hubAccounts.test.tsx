@@ -14,7 +14,7 @@ const client = (provider: "microsoft" | "google", over: Partial<OauthClient> = {
   ({ provider, client_id: null, secret_set: false, redirect_url: `https://omnikrux.example.org/api/hub/accounts/oauth/${provider}/callback`, ...over });
 const account = (over: Partial<Account> = {}): Account => ({
   id: "acc_1", provider: "microsoft", address: "anna@contoso.example", name: "Microsoft 365", state: "connected",
-  needs: ["mail.read", "mail.send"], missing: [], used_by: [{ id: "email", title: "Email" }], last_used_at: null, last_error: null, server: null, signin: "microsoft", ...over,
+  needs: ["mail.read", "mail.send"], missing: [], used_by: [{ id: "email", title: "Email" }], last_used_at: null, last_error: null, server: null, signin: "microsoft", mine: true, owner: "Anna", shared_with: [], ...over,
 });
 const list = (accounts: Account[], clients = [client("microsoft"), client("google")]) => ({
   "GET /accounts": { accounts }, "GET /oauth-clients": clients,
@@ -324,4 +324,43 @@ it("Edit connection on a CalDAV account is an edit: URL and user filled in, a Sa
   expect((form.getByLabelText(/^User name/) as HTMLInputElement).value).toBe("ana");
   expect((form.getByLabelText("App password") as HTMLInputElement).value).toBe("");
   expect(form.getByRole("button", { name: "Save" })).toBeTruthy();
+});
+
+it("an account shared with you says by whom and offers none of the owner's buttons", async () => {
+  fakeHub(list([account({ mine: false, owner: "Bo", shared_with: null, state: "sign_in_expired" })]));
+  wrap(<MailAccountsSection />);
+  const card = await screen.findByRole("listitem", { name: /anna@contoso.example/ });
+  expect(within(card).getByText("Shared with you by Bo.")).toBeTruthy();
+  expect(within(card).queryByRole("button")).toBeNull();
+});
+
+it("the owner shares with a person and a group, then hands the account over", async () => {
+  const f = fakeHub({
+    ...list([account()]),
+    "GET /accounts/people": { users: [{ id: "u-anna", name: "Anna" }, { id: "u-bo", name: "Bo" }], groups: ["ops"] },
+    "PUT /accounts/acc_1/shares": (b: unknown) => b,
+    "PUT /accounts/acc_1/owner": (b: unknown) => b,
+  });
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  const card = await screen.findByRole("listitem", { name: /anna@contoso.example/ });
+  expect(within(card).getByText("Yours. Only you can use it.")).toBeTruthy();
+  await user.click(within(card).getByRole("button", { name: "Share anna@contoso.example" }));
+  const drawer = await screen.findByRole("dialog", { name: /Share anna@contoso.example/ });
+  const pick = within(drawer).getByLabelText("Add a person or group");
+  await waitFor(() => expect(within(pick).getAllByRole("option").length).toBe(3)); // Anna owns it: not offered
+  await user.selectOptions(pick, "user:u-bo");
+  await user.selectOptions(pick, "group:ops");
+  await user.click(within(drawer).getByRole("button", { name: "Save sharing" }));
+  await waitFor(() => expect(calls(f, "PUT /accounts/acc_1/shares")).toHaveLength(1));
+  expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/shares")[0][1]!.body))).toEqual({ shared_with: [{ kind: "user", id: "u-bo" }, { kind: "group", id: "ops" }] });
+
+  await user.click(within(card).getByRole("button", { name: "Share anna@contoso.example" }));
+  const again = await screen.findByRole("dialog", { name: /Share anna@contoso.example/ });
+  await waitFor(() => expect(within(within(again).getByLabelText(/Hand over to/)).getAllByRole("option").length).toBe(2));
+  await user.selectOptions(within(again).getByLabelText(/Hand over to/), "u-bo");
+  await user.click(within(again).getByRole("button", { name: "Hand over" }));
+  await user.click(within(again).getByRole("button", { name: "Hand over to Bo" }));
+  await waitFor(() => expect(calls(f, "PUT /accounts/acc_1/owner")).toHaveLength(1));
+  expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/owner")[0][1]!.body))).toEqual({ user_id: "u-bo" });
 });

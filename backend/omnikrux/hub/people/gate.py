@@ -51,6 +51,10 @@ SETTINGS_READS = (
 # shortcut: notices are read and cleared hub-wide, not per person; make them per person with X43.
 ANYONE_WRITES = (re.compile(r"/api/hub/notices(/.*)?"), re.compile(r"/api/clusters/[^/]+/retry"))
 SIGNED_IN = ("", "")
+# Mail and calendar accounts are personal: anyone with a grant on OmniKrux, Email or Calendar
+# manages their own (the routes check who owns each). The OAuth app registrations stay Admin.
+ACCOUNTS = ("accounts", "viewer")
+ACCOUNT_APPS = frozenset({HUB_APP, "email", "calendar"})
 
 
 def _under(path: str, prefix: str) -> bool:
@@ -68,6 +72,12 @@ def needs(method: str, path: str, directory: AppDirectory) -> tuple[str, str]:
     owner = directory.owner(path)
     if owner is not None:
         return owner.id, "viewer"
+    if (
+        _under(path, "/api/hub/accounts")
+        or path == "/api/hub/oauth/callback"
+        or (path == "/api/hub/oauth-clients" and method not in WRITE_METHODS)
+    ):
+        return ACCOUNTS
     if _under(path, "/api/audit") and method not in WRITE_METHODS:  # retention is the admin's
         # shortcut: one Auditor on OmniKrux reads every app's trail; per-app auditors with X44.
         return HUB_APP, "auditor"
@@ -140,7 +150,9 @@ class SignInGate:
         app, role = needs(scope.get("method", "GET"), path, state.directory)
         # Any scope will do here: finer checks inside an app are the app's (hub grants have none).
         allowed = (app, role) == SIGNED_IN or any(
-            g.app == app and role in SATISFIES[g.role] for g in identity.grants
+            (g.app in ACCOUNT_APPS if app == ACCOUNTS[0] else g.app == app)
+            and role in SATISFIES[g.role]
+            for g in identity.grants
         )
         if not allowed:
             await _refuse(scope, receive, send, 403, forbidden(app, role).detail, 4403)

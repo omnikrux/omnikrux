@@ -15,7 +15,14 @@ export interface Account {
   server: null | { username: string; imap?: Endpoint; smtp?: Endpoint; caldav?: { url: string }; pinned?: boolean };
   /** How the account signs in: shown on its card. */
   signin: "microsoft" | "google" | "nextcloud" | "password";
+  /** Whether the caller owns it: only the owner changes, shares or removes it. */
+  mine: boolean;
+  owner: string;
+  /** Who else may use it; only the owner is told (null for the others). */
+  shared_with: Share[] | null;
 }
+export interface Share { kind: "user" | "group"; id: string }
+export interface AccountPeople { users: { id: string; name: string }[]; groups: string[] }
 export interface NextcloudStart { sign_in_id: string; login_url: string }
 export type NextcloudStatus =
   | { status: "waiting" | "expired" | "cancelled"; message: string | null }
@@ -82,6 +89,9 @@ export const nextcloudStart = (server: string) => call<NextcloudStart>("POST", "
 export const nextcloudStatus = (id: string) => call<NextcloudStatus>("GET", `/accounts/nextcloud/${encodeURIComponent(id)}`);
 export const nextcloudCancel = (id: string) => call<unknown>("DELETE", `/accounts/nextcloud/${encodeURIComponent(id)}`);
 export const removeAccount = (id: string) => call<{ forgotten_by: AppRef[]; unanswered: AppRef[] }>("DELETE", `/accounts/${encodeURIComponent(id)}`);
+export const getAccountPeople = () => call<AccountPeople>("GET", "/accounts/people");
+export const putShares = (id: string, shared_with: Share[]) => call<Account>("PUT", `/accounts/${encodeURIComponent(id)}/shares`, { shared_with });
+export const handOverAccount = (id: string, user_id: string) => call<Account>("PUT", `/accounts/${encodeURIComponent(id)}/owner`, { user_id });
 export const getChannels = () => call<{ channels: Channel[]; default_id: string }>("GET", "/channels").then(r => { if (!Array.isArray(r?.channels)) throw new Error("The hub's channels came back in a form this page does not know."); return r; });
 export const addChannel = (body: ChannelBody) => call<Channel>("POST", "/channels", body);
 export const patchChannel = (id: string, body: Partial<Pick<ChannelBody, "name" | "settings" | "secrets">>) => call<Channel>("PATCH", `/channels/${encodeURIComponent(id)}`, body);
