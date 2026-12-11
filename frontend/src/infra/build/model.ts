@@ -51,13 +51,13 @@ export const typeOf = (id: string) => TYPES.find(t => t.id === id);
 
 // Hetzner sells six of the ten, and a server's disk comes with its type.
 const HETZNER: DefType[] = ["network", "firewall", "vm", "disk", "load_balancer", "certificate"];
-// A DigitalOcean droplet's disk comes with its size too.
+// A DigitalOcean droplet's disk comes with its size, and it always has a public address.
 const FEWER: Record<string, DefType[]> = {
   hetzner: HETZNER,
   digitalocean: [...HETZNER, "database", "bucket", "dns_zone", "kubernetes"],
 };
 export const typesFor = (provider: string | undefined) => !FEWER[provider ?? ""] ? TYPES
-  : TYPES.filter(t => FEWER[provider!].includes(t.id)).map(t => ({ ...t, fields: t.fields.filter(f => f.name !== "disk_gb") }));
+  : TYPES.filter(t => FEWER[provider!].includes(t.id)).map(t => ({ ...t, fields: t.fields.filter(f => f.name !== "disk_gb" && !(provider === "digitalocean" && f.name === "public_ip")) }));
 
 export const labelOf = (id: string) => typeOf(id)?.label ?? id;
 /** The field a problem path such as "core.rules[0].port" belongs to. */

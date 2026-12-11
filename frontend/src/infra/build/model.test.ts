@@ -11,5 +11,7 @@ it("offers Hetzner only the six types it sells, with no system disk on a server"
 
 it("offers DigitalOcean all ten types, with no system disk on a droplet", () => {
   expect(typesFor("digitalocean")).toHaveLength(10);
+  expect(typesFor("digitalocean").find(t => t.id === "vm")!.fields.map(f => f.name)).not.toContain("public_ip");
+  expect(typesFor("hetzner").find(t => t.id === "vm")!.fields.map(f => f.name)).toContain("public_ip");
   expect(typesFor("digitalocean").find(t => t.id === "vm")!.fields.map(f => f.name)).not.toContain("disk_gb");
 });
