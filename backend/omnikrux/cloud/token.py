@@ -74,6 +74,10 @@ class TokenAdapter:
     async def fingerprint(self, account: AccountConfig) -> set[str]:
         """What this token's project owns. Empty for a project with nothing in it yet."""
         # shortcut: the first page of each list, enough to share an id with the same project
+        if (
+            self.provider == "cloudflare"
+        ):  # the account id is its identity; a token can reach several
+            return set()
         found = set()
         for what in self._owned:
             page = await self._get(account, f"/{what}?per_page=50")

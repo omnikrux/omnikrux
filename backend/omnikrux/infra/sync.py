@@ -273,6 +273,7 @@ class Syncer:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
             kept = [r.id for r in old.values() if r.native_id not in seen
                     and ((r.type.split(":")[0], r.region) in collected.unread
+                         or (r.type, r.region) in collected.unread
                          # buckets carry a region but are listed by one global read
                          or (r.type == "s3:bucket" and ("s3", None) in collected.unread)
                          or (r.type == "spaces:bucket" and ("spaces", None) in collected.unread)

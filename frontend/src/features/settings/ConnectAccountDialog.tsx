@@ -37,7 +37,7 @@ export function accountInput(provider: CloudProvider, source: Source, form: Form
       return { provider, source: "entered", project: field("project"), token: secret.trim(),
         ...(spaces_access_key ? { spaces_access_key } : {}), ...(spaces_secret_key ? { spaces_secret_key } : {}) };
     }
-    case "cloudflare": return { provider, source: "entered", project: field("project").trim(), token: secret.trim() };
+    case "cloudflare": return { provider, source: "entered", project: field("project").trim().toLowerCase(), token: secret.trim() };
     case "oci": {
       const regions = parseRegions();
       return source === "cli" ? { provider, source, profile: field("profile"), regions }

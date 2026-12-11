@@ -196,7 +196,7 @@ class _CloudflareIn(_AccountInput):
     provider: Literal["cloudflare"]
     source: Literal["entered"]
     # the account id (32 hex digits): the token cannot name its account, and the scan needs it
-    project: str = Field(pattern=r"^[0-9a-fA-F]{32}$")
+    project: str = Field(pattern=r"^[0-9a-f]{32}$")
     token: Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
 
 

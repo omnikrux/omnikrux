@@ -1037,7 +1037,12 @@ class FakeCloudflare:
         if parts[0] == "accounts" and parts[2:] == ["audit_logs"]:
             return self._page(request, self.audit)
         if parts[0] == "accounts" and parts[2:] == ["r2", "buckets"]:
-            return _cf_ok({"buckets": self.buckets})
+            start = int(request.query.get("cursor", 0))
+            size = min(int(request.query.get("per_page", 20)), self.page_size)
+            more = start + size < len(self.buckets)
+            return web.json_response({"success": True, "errors": [], "result":
+                {"buckets": self.buckets[start : start + size]},
+                "result_info": {"cursor": str(start + size)} if more else {}})  # fmt: skip
         if parts[0] == "accounts" and parts[2:3] == ["r2"] and parts[-2:-1] == ["domains"]:
             table = self.managed if parts[-1] == "managed" else self.custom
             return _cf_ok(table.get(parts[4], {} if parts[-1] == "managed" else {"domains": []}))

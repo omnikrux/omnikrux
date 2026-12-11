@@ -90,7 +90,10 @@ def _record(zone: Found, doc: dict) -> Found:
 
 def _pack(zone: Found, doc: dict) -> Found:
     universal = doc.get("type") == "universal"
-    expires = max((c.get("expires_on") or "" for c in doc.get("certificates") or []), default="")
+    # the earliest date: one certificate of a pack expiring is what the warning is for
+    expires = min(
+        (c["expires_on"] for c in doc.get("certificates") or [] if c.get("expires_on")), default=""
+    )
     hosts = doc.get("hosts") or []
     found = Found(
         native_id=f"{zone.native_id}/certificate_packs/{doc['id']}",
@@ -162,8 +165,10 @@ async def collect(ctx: Ctx) -> Collected:
             if exc.status not in (401, 403):
                 raise
             denied["cf:certificate"] = f"a token with {READ_CERTS}"
-    if denied:
-        unread.add(("cf", "global"))
+    # a denied read keeps only its own rows, never the zones that were read
+    unread |= {(t, "global") for t in denied} | (
+        {("cf:universal_certificate", "global")} if "cf:certificate" in denied else set()
+    )
     for service, count in (("cf:record", records), ("cf:certificate", packs)):
         covered(service, count, "denied" if service in denied else "read", denied.get(service))
     ctx.phase("Reading R2 buckets")
@@ -174,8 +179,16 @@ async def collect(ctx: Ctx) -> Collected:
 async def _buckets(ctx: Ctx, account: str, covered, unread: set) -> list[Found]:
     ctx.step("r2:bucket", "global", "reading", None)
     try:
-        reply = await _get(ctx, f"accounts/{account}/r2/buckets", "R2 buckets", READ_R2)
-        listed = (reply.get("result") or {}).get("buckets") or []
+        listed, cursor = [], ""
+        for _ in range(PAGES):
+            reply = await _get(
+                ctx, f"accounts/{account}/r2/buckets?per_page=1000{cursor}", "R2 buckets", READ_R2
+            )
+            listed += (reply.get("result") or {}).get("buckets") or []
+            after = (reply.get("result_info") or {}).get("cursor")
+            if not after:
+                break
+            cursor = f"&cursor={after}"
         out = [await _bucket(ctx, account, b) for b in listed]
     except CloudError as exc:
         if exc.status not in (401, 403):

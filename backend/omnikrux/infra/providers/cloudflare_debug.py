@@ -38,7 +38,7 @@ async def writes(
                 names = [rid, f"zones/{rid}", f"zones/{zone}/records/{rid}",
                          f"zones/{zone}/certificate_packs/{rid}"]  # fmt: skip
                 found.append((at, names + ([zone, f"zones/{zone}"] if zone else [])))
-            if page >= ((reply.get("result_info") or {}).get("total_pages") or 1):
+            if len(reply.get("result") or []) < PER_PAGE:  # the log may not say how many pages
                 break
         else:
             cut = True
