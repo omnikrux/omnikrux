@@ -84,6 +84,9 @@ p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
 .planHead { display: flex; align-items: center; gap: 8px; padding: 14px 18px 0; }
 .planHead h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
 .planSum { margin: 0; padding: 4px 18px 10px; border-bottom: 1px solid var(--okx-border); color: var(--okx-text-muted); }
+.planCost { margin: 0; padding: 10px 18px; border-bottom: 1px solid var(--okx-border); font-variant-numeric: tabular-nums; }
+.planCost small, .envCost small { display: block; margin: 0; }
+.envCost { margin: 0; padding: 0 15px; font-variant-numeric: tabular-nums; }
 .planSide > p[role="alert"] { margin: 8px 18px; }
 .change { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; padding: 9px 18px; border-bottom: 1px solid var(--okx-border); overflow-wrap: anywhere; }
 .change > span:first-child { font: 700 15px var(--okx-font-code); color: var(--okx-success); }

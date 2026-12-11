@@ -1,0 +1,32 @@
+import { shortDay } from "../api";
+import type { Cost, CostLine } from "./api";
+import shared from "../Infra.module.css";
+
+const money = (n: number) => `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** "+$41.61", "-$12.00", "$0": a change needs its sign. */
+export const signed = (n: number) => (Math.abs(n) < 0.005 ? "$0" : `${n > 0 ? "+" : "-"}${money(n)}`);
+/** One environment's month, short enough for a card. Nothing to say gives null. */
+export const about = (c: Cost) => c.monthly_usd !== null ? `About ${money(c.monthly_usd)}/mo${c.usage_based ? " plus usage" : ""}`
+  : c.reason ? `No price: ${c.reason}` : c.usage_based ? "Billed by use" : null;
+
+const Enable = ({ link }: { link: string | null }) => link ? <> <a href={link} target="_blank" rel="noreferrer">Turn the API on</a></> : null;
+
+/** The short line that goes next to every total: which prices, and what they leave out. */
+export function CostNote({ listedAt, unpriced = 0 }: { listedAt: string | null; unpriced?: number }) {
+  return <>{unpriced > 0 && `Leaves out ${unpriced} ${unpriced === 1 ? "resource" : "resources"} with no price. `}On demand list prices in USD{listedAt && ` from ${shortDay(listedAt)}`}, before discounts.</>;
+}
+
+export function CostHead({ cost, change }: { cost: Cost; change?: boolean }) {
+  const text = change && cost.monthly_usd !== null ? `Monthly change: ${signed(cost.monthly_usd)}${cost.usage_based ? " plus usage" : ""} (estimate)` : about(cost);
+  if (!text) return null;
+  return <><b>{text}</b><Enable link={cost.link} />{cost.monthly_usd !== null && <small className={shared.hint}><CostNote listedAt={cost.listed_at} unpriced={cost.unpriced} /></small>}</>;
+}
+
+export function lineText(l: CostLine) {
+  if (l.reason) return `No price: ${l.reason}`;
+  const usage = `plus usage${l.unit ? ` at ${l.unit}` : ""}`;
+  const text = l.monthly_usd === null ? (l.usage_based ? usage : "") : `${signed(l.monthly_usd)}/mo${l.usage_based ? ` ${usage}` : ""}`;
+  return text && `${text}${l.note ? `, ${l.note}` : ""}`;
+}
+
+export const LineCost = ({ line }: { line: CostLine }) => <small>{lineText(line)}<Enable link={line.link} /></small>;

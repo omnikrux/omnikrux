@@ -5,7 +5,8 @@ import { useNow } from "../../hooks/useNow";
 import { ago, type Overview } from "../api";
 import { Lock, Mark } from "../Landing";
 import { plural } from "../discovery/parts";
-import { adopt, adoptPreview, createEnvironment, goneText, useAccountRegions, useEnvironments, type AdoptRow, type EnvStatus, type Environment } from "./api";
+import { adopt, adoptPreview, createEnvironment, goneText, useAccountRegions, useCosts, useEnvironments, type AdoptRow, type EnvStatus, type Environment, type EnvironmentCost } from "./api";
+import { about, CostNote } from "./Cost";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
@@ -33,6 +34,10 @@ function statusLine(e: Environment, now: Date): [string, string] {
   if (e.status === "drift" && e.drift?.status === "drifted" && e.drift.found_at) lines.drift = `Drifted, found ${ago(e.drift.found_at, now)}`;
   if (e.status === "in_sync" && e.drift?.status === "failed") return [`Applied ${when}`, "info"];
   return [lines[e.status] ?? e.status, STATUS[e.status]?.[1] ?? "info"];
+}
+function CardCost({ cost }: { cost?: EnvironmentCost }) {
+  const text = cost && about(cost);
+  return text ? <small>{text}{cost.monthly_usd !== null && cost.unpriced > 0 && `, ${cost.unpriced} left out`}</small> : null;
 }
 const protectedMark = <span role="img" aria-label="Protected"><Lock /></span>;
 const open = (id: string) => { location.hash = `#/infra/build/${encodeURIComponent(id)}`; };
@@ -153,6 +158,8 @@ export default function Environments({ o }: { o: Overview }) {
   const now = useNow(30_000);
   const client = useQueryClient();
   const q = useEnvironments();
+  const costs = useCosts().data?.environments ?? [];
+  const priced = costs.filter(c => c.monthly_usd !== null);
   const [creating, setCreating] = useState(false);
   const [adopting, setAdopting] = useState<{ service: string; environment: string } | null>(null);
   useEffect(() => { void client.invalidateQueries({ queryKey: ["infra", "environments"] }); }, [client]);
@@ -180,6 +187,7 @@ export default function Environments({ o }: { o: Overview }) {
                   <a key={e.id} className={styles.card} href={`#/infra/build/${encodeURIComponent(e.id)}`}>
                     <b>{e.name}{e.protected && protectedMark}</b>
                     <small data-tone={statusLine(e, now)[1]}>{statusLine(e, now)[0]}</small>
+                    <CardCost cost={costs.find(c => c.id === e.id)} />
                     {e.account_ids.length > 0 && !o.accounts.some(a => e.account_ids.includes(a.id)) && <small data-tone="warn">login removed</small>}
                     {e.drift?.status === "failed" && <small data-tone="warn">Could not check {ago(e.drift.checked_at, now)}</small>}
                     {snapshotCount(e) > 0 && <small>{snapshotCount(e)} final {snapshotCount(e) === 1 ? "snapshot" : "snapshots"}</small>}
@@ -197,6 +205,7 @@ export default function Environments({ o }: { o: Overview }) {
           ))}
         </>
       )}
+      {priced.length > 0 && <p className={shared.hint}><CostNote listedAt={priced.map(c => c.listed_at).filter(Boolean).sort()[0] ?? null} /></p>}
       {creating && <NewEnvironment o={o} services={services} onClose={() => setCreating(false)} />}
       {adopting && <Adopt key={`${adopting.service}/${adopting.environment}`} {...adopting} onClose={() => setAdopting(null)} />}
     </>

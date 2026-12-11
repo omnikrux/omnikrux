@@ -3,6 +3,7 @@ stay in the hub, which lends short-lived credentials per call (`hub.py`)."""
 
 import asyncio
 import os
+from collections import defaultdict
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
@@ -85,6 +86,8 @@ def create_app(
         state.codify = Codify(state)
         await state.codify.recover()
         state.snapshots_lock = asyncio.Lock()
+        state.price_locks = defaultdict(asyncio.Lock)  # one read of a price list at a time
+        state.size_misses = {}  # resource id -> when its size could not be read
         state.git_locks, state.place_tasks, state.git_protocols = {}, set(), "https"
         state.sync_loop = sync_loop
         state.drift_asked, state.drift_round, state.drift_wake = False, False, asyncio.Event()

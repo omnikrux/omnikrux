@@ -121,6 +121,12 @@ class CloudEndpoints:
     aws_backup: str = "https://backup.{region}.amazonaws.com"
     aws_resourcegroupstaggingapi: str = "https://tagging.{region}.amazonaws.com"
 
+    # Cloud cost (L35): the free public price lists.
+    aws_pricing: str = "https://api.pricing.{region}.amazonaws.com"
+    azure_prices: str = "https://prices.azure.com"
+    gcp_billing: str = "https://cloudbilling.googleapis.com"
+    oci_prices: str = "https://apexapps.oracle.com"
+
     def url(self, name: str, region: str | None = None) -> str:
         if name not in _ENDPOINT_NAMES:
             raise ValueError("Unknown cloud endpoint.")

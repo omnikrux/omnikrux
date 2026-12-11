@@ -116,6 +116,30 @@ describe("environments", () => {
 });
 
 describe("editor", () => {
+  it("shows what each change costs a month and the total", async () => {
+    current = plan();
+    env = environment({ plan_id: "p1" });
+    const cost = { monthly_usd: -12.41, unpriced: 0, reason: null, link: null, usage_based: false, listed_at: "2026-12-11T00:00:00Z" };
+    routes["GET /api/infra/plans/p1/cost"] = () => [200, { cost: { ...cost, lines: [{ address: "orders-db", monthly_usd: -12.41, reason: null, usage_based: false, unit: null, note: null, link: null }] } }];
+    routes["GET /api/infra/environments/e1/cost"] = () => [200, { cost: { ...cost, monthly_usd: 1234.5, unpriced: 2 } }];
+    open("#/infra/build/e1");
+    expect(await screen.findByText("About $1,234.50/mo")).toBeTruthy();
+    expect(screen.getByText(/Leaves out 2 resources.*list prices in USD from 11 Dec/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Last plan" }));
+    expect(await screen.findByText("Monthly change: -$12.41 (estimate)")).toBeTruthy();
+    expect(screen.getByText("-$12.41/mo")).toBeTruthy();
+  });
+
+  it("says why there is no price and still offers the apply", async () => {
+    env = environment({ plan_id: "p1" });
+    const why = { monthly_usd: null, reason: "the AWS login needs pricing:GetProducts", usage_based: false, link: null };
+    routes["GET /api/infra/plans/p1/cost"] = () => [200, { cost: { ...why, unpriced: 1, listed_at: null, lines: [{ ...why, address: "orders-db", unit: null, note: null }] } }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Last plan" }));
+    expect(await screen.findAllByText("No price: the AWS login needs pricing:GetProducts")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Apply 1 change" })).toBeTruthy();
+  });
+
   it("says once why several blocks need attention", async () => {
     env = environment({ problems: [{ key: "orders-net", field: "region", message: "This region is off." }, { key: "orders-db", field: "region", message: "This region is off." }] });
     open("#/infra/build/e1");
