@@ -337,7 +337,7 @@ it("an account shared with you says by whom and offers none of the owner's butto
 it("the owner shares with a person and a group, then hands the account over", async () => {
   const f = fakeHub({
     ...list([account()]),
-    "GET /accounts/people": { users: [{ id: "u-anna", name: "Anna" }, { id: "u-bo", name: "Bo" }], groups: ["ops"] },
+    "GET /accounts/people": { users: [{ id: "u-anna", name: "Anna" }, { id: "u-bo", name: "Bo" }], groups: ["ops"], me: "u-anna" },
     "PUT /accounts/acc_1/shares": (b: unknown) => b,
     "PUT /accounts/acc_1/owner": (b: unknown) => b,
   });
@@ -350,7 +350,10 @@ it("the owner shares with a person and a group, then hands the account over", as
   const pick = within(drawer).getByLabelText("Add a person or group");
   await waitFor(() => expect(within(pick).getAllByRole("option").length).toBe(3)); // Anna owns it: not offered
   await user.selectOptions(pick, "user:u-bo");
+  expect(within(drawer).queryByRole("list", { name: "Shared with" })).toBeNull(); // picking alone adds nobody
+  await user.click(within(drawer).getByRole("button", { name: "Add" }));
   await user.selectOptions(pick, "group:ops");
+  await user.click(within(drawer).getByRole("button", { name: "Add" }));
   await user.click(within(drawer).getByRole("button", { name: "Save sharing" }));
   await waitFor(() => expect(calls(f, "PUT /accounts/acc_1/shares")).toHaveLength(1));
   expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/shares")[0][1]!.body))).toEqual({ shared_with: [{ kind: "user", id: "u-bo" }, { kind: "group", id: "ops" }] });
@@ -360,6 +363,7 @@ it("the owner shares with a person and a group, then hands the account over", as
   await waitFor(() => expect(within(within(again).getByLabelText(/Hand over to/)).getAllByRole("option").length).toBe(2));
   await user.selectOptions(within(again).getByLabelText(/Hand over to/), "u-bo");
   await user.click(within(again).getByRole("button", { name: "Hand over" }));
+  expect(document.activeElement).toBe(within(again).getByRole("button", { name: "Hand over to Bo" }));
   await user.click(within(again).getByRole("button", { name: "Hand over to Bo" }));
   await waitFor(() => expect(calls(f, "PUT /accounts/acc_1/owner")).toHaveLength(1));
   expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/owner")[0][1]!.body))).toEqual({ user_id: "u-bo" });

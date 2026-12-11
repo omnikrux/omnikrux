@@ -1,12 +1,15 @@
 """X45: mail and calendar accounts are personal. The owner sees and lends them; others only once
 shared; accounts from before sign-in belong to the break-glass administrator."""
 
+from urllib.parse import parse_qs, urlsplit
+
 from omnikrux.hub.people.gate import SESSION_COOKIE
 from omnikrux.joinkey import HEADER as KEY_HEADER
 from omnikrux.security.identity import HEADER, Grant, Identity
-from tests.hub.conftest import INTERNAL
+from tests.hub.conftest import GOOGLE_TOKEN, INTERNAL, token_answer
 from tests.hub.split import KEYS
 from tests.hub.test_accounts_api import _caldav
+from tests.hub.test_nextcloud import Cloud, _start, _status
 
 ISSUER = "https://idp.example"
 EMAIL_VIEWER = Grant("viewer", "email")
@@ -99,6 +102,7 @@ def test_a_group_share_follows_the_groups_from_single_sign_on(hub):
     assert picker["groups"] == ["ops"]
     assert {u["name"] for u in picker["users"]} >= {"ana", "cy"}
     assert set(picker["users"][0]) == {"id", "name"}  # no emails for the picker
+    assert picker["me"] == ana.id
 
 
 def test_older_accounts_belong_to_the_administrator_who_hands_them_over(hub):
@@ -114,6 +118,37 @@ def test_older_accounts_belong_to_the_administrator_who_hands_them_over(hub):
     _as(hub, ana)
     assert _listed(hub) == [old]
     assert hub.put(f"/api/hub/accounts/{old}/owner", json={"user_id": "x"}).status_code == 422
+
+
+def test_an_account_goes_only_to_someone_who_can_open_accounts(hub):
+    old = _caldav(hub)["id"]
+    kay = _person(hub, "kay", grant=Grant("viewer", "kubernetes"))
+    picker = hub.get("/api/hub/accounts/people").json()
+    assert kay.id not in {u["id"] for u in picker["users"]}
+    refused = hub.put(f"/api/hub/accounts/{old}/owner", json={"user_id": kay.id})
+    assert refused.status_code == 422
+    assert hub.run(hub.app.state.accounts.store.get(old)).owner_id is None
+
+
+def test_a_sign_in_started_by_one_person_cannot_be_finished_by_another(hub):
+    hub.put("/api/hub/oauth-clients/google", json={"client_id": "cid", "client_secret": "cs"})
+    hub.outside.on("POST", GOOGLE_TOKEN, lambda request: token_answer(refresh="rt-1"))
+    ana, bo = _person(hub, "ana"), _person(hub, "bo")
+    _as(hub, ana)
+    start = hub.post("/api/hub/accounts/oauth/start", json={"provider": "google"}).json()
+    state = parse_qs(urlsplit(start["authorize_url"]).query)["state"][0]
+    cloud = Cloud(hub)
+    sid = _start(hub).json()["sign_in_id"]
+    _as(hub, bo)
+    back = hub.get(
+        "/api/hub/oauth/callback", params={"state": state, "code": "c"}, follow_redirects=False
+    )
+    assert "sign_in_failed" in back.headers["location"]
+    cloud.grant = True
+    assert _status(hub, sid)["status"] == "expired"
+    assert _listed(hub) == []
+    _as(hub, ana)
+    assert _listed(hub) == []
 
 
 def test_someone_else_cannot_connect_an_address_already_connected(hub):

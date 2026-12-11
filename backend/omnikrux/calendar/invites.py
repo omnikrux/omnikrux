@@ -44,13 +44,15 @@ async def forget(state, account_id: str) -> None:
 
 
 async def target(request: Request, session):
-    """The chosen calendar's provider, or 409 when none is (or its account is gone)."""
+    """The chosen calendar's provider, or 409 when none is (or its account is gone, or the
+    caller may not use it: an invite never lands in someone else's calendar)."""
     found = await chosen(session)
     if found is None:
         raise fail(409, "no_invite_calendar", NONE_CHOSEN)
     service = request.app.state.events
     try:
-        provider = service.provider(await service.account_named(found["account_id"]))
+        account = await service.account_named(found["account_id"], identity_of(request))
+        provider = service.provider(account)
     except ProviderError:
         raise fail(409, "no_invite_calendar", NONE_CHOSEN) from None
     return found, provider

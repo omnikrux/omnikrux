@@ -22,7 +22,7 @@ export interface Account {
   shared_with: Share[] | null;
 }
 export interface Share { kind: "user" | "group"; id: string }
-export interface AccountPeople { users: { id: string; name: string }[]; groups: string[] }
+export interface AccountPeople { users: { id: string; name: string }[]; groups: string[]; me: string }
 export interface NextcloudStart { sign_in_id: string; login_url: string }
 export type NextcloudStatus =
   | { status: "waiting" | "expired" | "cancelled"; message: string | null }

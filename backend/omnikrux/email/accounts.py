@@ -124,7 +124,8 @@ class HubAccounts:
         late: bool = False,
         account: str | None = None,
     ) -> None:
-        """`account`: the notice is about this account, so only its users see it in the hub."""
+        """`account`: the notice is about this account, so only its users see it, in the bell
+        only: the default channel may be read by people who may not use the account."""
         body = {
             "app": "email",
             "title": title,
@@ -134,6 +135,7 @@ class HubAccounts:
             "channels": None,
             "late": late,
             "account": account,
+            "bell_only": account is not None,
         }
         try:
             await self._hub.call("POST", "/internal/notify", body)

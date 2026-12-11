@@ -5,6 +5,7 @@ import pytest_asyncio
 from caldav import DAVClient
 
 from tests.calendar.radicale_server import radicale
+from tests.signin import as_person
 
 ME = "ops@northwind.example.com"
 
@@ -256,3 +257,17 @@ async def test_one_changed_occurrence_keeps_the_series_it_belongs_to(dav):
     assert (await dav.add(again)).status_code == 201  # the same occurrence changes again
     (text,) = dav.stored()
     assert text.count("BEGIN:VEVENT") == 2 and "Moved twice" in text
+
+
+async def test_an_invite_never_lands_in_a_calendar_the_person_may_not_use(dav):
+    assert (await dav.choose(dav.url)).status_code == 200
+    dav.cal.hub.reach["acc_d"] = {"u-ana"}  # the chosen calendar is Ana's alone
+    body = {"ics": invite(), "answer": "accepted", "account_address": ME}
+    bo = as_person("calendar", "operator", "u-bo")
+    refused = await dav.cal.client.post("/internal/invites", json=body, headers=bo)
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "no_invite_calendar")
+    assert dav.stored() == []
+    ana = as_person("calendar", "operator", "u-ana")
+    assert (
+        await dav.cal.client.post("/internal/invites", json=body, headers=ana)
+    ).status_code == 201

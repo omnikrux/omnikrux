@@ -1268,6 +1268,7 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
             "POST",
             "invites/cancel",
             {"uid": invite["uid"], "organizer": organizer},
+            identity_of(request),
         )
         in_calendar = outcome not in ("ok", "gone")
     calendar = None
@@ -1278,6 +1279,7 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
             invites.calendar_bytes(message),
             body.answer,
             account["address"],
+            identity_of(request),
         )
     if body.answer != "decline":
         in_calendar = (
@@ -1340,6 +1342,7 @@ async def remove_from_calendar(body: RemoveIn, request: Request) -> dict:
         "POST",
         "invites/cancel",
         {"uid": body.uid, "organizer": body.organizer},
+        identity_of(request),
     )
     if outcome in ("ok", "gone"):
         async with request.app.state.sessionmaker() as session, session.begin():

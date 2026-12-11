@@ -35,6 +35,7 @@ from omnikrux.hub.accounts.service import AccountService, LendError
 from omnikrux.hub.accounts.store import Account, AccountTaken
 from omnikrux.hub.address import is_local, public_address, remember_origin
 from omnikrux.hub.api import audited, audited_change
+from omnikrux.hub.people.gate import ACCOUNT_APPS
 from omnikrux.joinkey import caller
 
 log = logging.getLogger(__name__)
@@ -608,17 +609,36 @@ async def list_accounts(request: Request) -> dict[str, Any]:
     return {"accounts": [out(a) for a in await service.usable(request)]}
 
 
+async def _takers(service) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(people who can open Settings, Accounts, every grant). Only they can be handed an
+    account: anyone else could never see, share or remove it again."""
+    users, grants = await service.people.users(), await service.people.grants()
+    reach = [g for g in grants if g["app"] in ACCOUNT_APPS]
+    takers = [
+        u
+        for u in users
+        if u["kind"] == "break_glass"
+        or any(
+            (g["subject_kind"] == "user" and g["subject"] == u["id"])
+            or (g["subject_kind"] == "group" and g["subject"] in u["groups"])
+            for g in reach
+        )
+    ]
+    return takers, grants
+
+
 @router.get("/api/hub/accounts/people")
 async def account_people(request: Request) -> dict[str, Any]:
     """Who an account can be shared with or handed to: people and the SSO groups seen so far."""
+    takers, grants = await _takers(_service(request))
     users = await _service(request).people.users()
-    grants = await _service(request).people.grants()
     groups = {g for u in users for g in u["groups"]} | {
         g["subject"] for g in grants if g["subject_kind"] == "group"
     }
     return {
-        "users": [{"id": u["id"], "name": u["name"]} for u in users],
+        "users": [{"id": u["id"], "name": u["name"]} for u in takers],
         "groups": sorted(groups),
+        "me": (await _service(request).person(request)).id,
     }
 
 
@@ -657,9 +677,10 @@ async def hand_over_account(account_id: str, body: OwnerIn, request: Request) ->
     """Gives the account to another person: it leaves the caller's list unless shared back."""
     service = _service(request)
     account = await _account(request, account_id)
-    target = next((u for u in await service.people.users() if u["id"] == body.user_id), None)
+    takers, _ = await _takers(service)
+    target = next((u for u in takers if u["id"] == body.user_id), None)
     if target is None:
-        raise fail(422, "unknown_person", "That person isn't in OmniKrux.")
+        raise fail(422, "unknown_person", "That person can't open Accounts, so they can't take it.")
     owner = None if target["kind"] == "break_glass" else target["id"]
     async with audited_change(
         request, "account_owner", "Account", account.address, {"to": target["name"]}
