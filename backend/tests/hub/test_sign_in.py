@@ -20,7 +20,7 @@ from omnikrux.config import Settings
 from omnikrux.hub.main import create_app
 from omnikrux.hub.people.credentials import _code, password_matches
 from omnikrux.hub.people.gate import SESSION_COOKIE, SIGNIN_COOKIE
-from omnikrux.hub.people.reset import reset
+from omnikrux.hub.people.reset import main, reset
 from omnikrux.security.identity import Grant
 from tests.hub.conftest import HubClient
 from tests.hub.split import HUB_KEYS
@@ -371,3 +371,15 @@ def test_the_reset_command_replaces_password_and_key_and_is_audited(hub):
     assert password_matches(STRONG, user.password_hash)
     assert hub.get("/api/hub/me").json()["user"] is None  # its sessions ended
     assert ("break_glass_reset", "succeeded") in audited(hub)
+
+
+def test_the_reset_command_with_no_input_changes_nothing(hub):
+    before = hub.run(hub.app.state.people.break_glass()).password_hash
+    said: list[str] = []
+
+    def ask(prompt: str) -> str:
+        raise EOFError
+
+    assert main(hub.app.state.settings, ask, said.append) == 1
+    assert said == ["Cancelled. Nothing changed."]
+    assert hub.run(hub.app.state.people.break_glass()).password_hash == before
