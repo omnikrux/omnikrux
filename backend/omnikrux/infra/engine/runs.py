@@ -26,7 +26,14 @@ from omnikrux.infra.engine.creds import (
     cloud_env,
     same_cloud,
 )
-from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend, encryption
+from omnikrux.infra.engine.tofu import (
+    BACKEND,
+    Run,
+    TofuFailed,
+    backend,
+    compat_url,
+    encryption,
+)
 from omnikrux.infra.models import (
     Account,
     Detail,
@@ -222,7 +229,7 @@ class Runs:
             if set(environment.account_ids) - set(accounts):  # never a run with no login
                 raise TofuFailed("This cloud login was removed.", code="cloud_login")
         logins = await self.writers(accounts) if write else accounts
-        run.env |= await cloud_env(self.state.hub_cloud, logins, run.folder)
+        run.env |= await cloud_env(self.state.hub_cloud, logins, run.folder, environment.place)
         if environment.place:
             self.place_env(run, environment.place, environment.state_key)
         for name, account_id in scope_variables(plan.code).items():
@@ -258,8 +265,12 @@ class Runs:
 
     def place_env(self, run: Run, place: dict, key: bytes | None, *, migrate: bool = False) -> None:
         """The backend block and the state encryption of a state in a bucket."""
-        s3 = aws.local(self.state.endpoints, place.get("region") or "us-east-1")
-        run.write(BACKEND, backend(place, s3.get("endpoints", [{}])[0].get("s3")).encode())
+        if place["kind"] == "oci":
+            endpoint = compat_url(self.state.endpoints, place)
+        else:
+            s3 = aws.local(self.state.endpoints, place.get("region") or "us-east-1")
+            endpoint = s3.get("endpoints", [{}])[0].get("s3")
+        run.write(BACKEND, backend(place, endpoint).encode())
         passphrase = self.state.box.decrypt(key).decode() if key else ""
         run.env["TF_ENCRYPTION"] = encryption(passphrase, migrate=migrate)
 

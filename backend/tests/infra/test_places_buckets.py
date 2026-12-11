@@ -5,10 +5,14 @@ OmniKrux writes, and keeps only what OpenTofu's encryption would let it read bac
 import asyncio
 import json
 import re
+import tempfile
+from pathlib import Path
 
 import pytest
 
+from omnikrux.cloud.aws import AwsKeys
 from omnikrux.infra import places
+from omnikrux.infra.engine.creds import NO_STATE_KEY
 from omnikrux.infra.engine.tofu import TofuFailed
 from omnikrux.infra.models import Account, Environment, PlaceMove
 from tests.infra.conftest import NOW
@@ -30,6 +34,7 @@ class Bucket:
         self.folder = folder
         self.held: dict[str, tuple[str, bytes]] = {}
         self.envs: list[dict] = []
+        self.runs: list[BucketRun] = []
 
     def __call__(self, **_kw):
         return BucketRun(self)
@@ -37,7 +42,9 @@ class Bucket:
 
 class BucketRun:
     def __init__(self, bucket: Bucket) -> None:
-        self.bucket, self.env, self.files, self.folder = bucket, {}, {}, bucket.folder
+        self.bucket, self.env, self.files = bucket, {}, {}
+        self.folder = Path(tempfile.mkdtemp(dir=bucket.folder))  # each run its own, as Run makes
+        bucket.runs.append(self)
 
     def __enter__(self):
         return self
@@ -154,36 +161,66 @@ async def test_a_gcs_place_is_checked_and_reached_only_by_its_own_cloud(infra, c
     assert not to["ok"]  # a state there already, even one it cannot read, is never overwritten
 
 
-async def test_an_oci_state_moves_through_the_s3_compatible_endpoint(infra, cloud, monkeypatch):
-    """OCI runs say `not_yet` until the OCI plan and apply work lands, so its login is stubbed
-    the way the S3-compatible API takes it: a Customer Secret Key pair."""
+OCI_KEY = {"access_key_id": "ck0123456789abcdef", "secret_access_key": "sentinel+Oracle/Secret=1"}
 
-    async def env(_hub, accounts, _folder):
-        assert accounts == {"oci1": "oci"}
-        return {"AWS_ACCESS_KEY_ID": "ck", "AWS_SECRET_ACCESS_KEY": "cs"}
 
-    monkeypatch.setattr(places, "cloud_env", env)
+@pytest.fixture
+def oracle(infra, monkeypatch):
+    """The Oracle login lends a session token for the provider and a Customer Secret Key for the
+    s3 backend; S3 calls are recorded instead of sent."""
+
+    async def session(_account_id):
+        return {"tenancy": "ocid1.tenancy.oc1..shop", "region": "eu-frankfurt-1",
+                "fingerprint": "aa:bb", "token": "tok", "private_key": "pem"}  # fmt: skip
+
+    infra.hub.session = session
+    infra.hub.state_keys["oci1"] = OCI_KEY
+    next(a for a in infra.hub.accounts if a["id"] == "oci1")["has_state_key"] = True
+    calls: list[tuple] = []
+    monkeypatch.setattr(infra.app.state, "aws_call", lambda *a, **kw: calls.append((a, kw)))
+    return calls
+
+
+async def test_an_oci_state_moves_through_the_s3_compatible_endpoint(infra, cloud, oracle):
     target = {"kind": "oci", "namespace": "axns", "bucket": "states", "region": "eu-frankfurt-1"}
     got = await moved(infra, "oci", target)
     assert (got["status"], got["error"]) == ("done", None)
     assert got["to"]["namespace"] == "axns" and got["to"]["key"] == "oci/prod.tfstate"
     [backend] = cloud.held
+    compat = "https://axns.compat.objectstorage.eu-frankfurt-1.oraclecloud.com"
     assert 'backend "s3"' in backend and 'bucket = "states"' in backend
-    assert ('endpoints = { s3 = "https://axns.compat.objectstorage.eu-frankfurt-1.oraclecloud.com" }'
-            in backend and "use_path_style = true" in backend)  # fmt: skip
+    assert f'endpoints = {{ s3 = "{compat}" }}' in backend and "use_path_style = true" in backend
+    assert all(e["AWS_ACCESS_KEY_ID"] == OCI_KEY["access_key_id"] and
+               e["AWS_SECRET_ACCESS_KEY"] == OCI_KEY["secret_access_key"] for e in cloud.envs)  # fmt: skip
+    for run in cloud.runs:  # the key only in the environment: never in a file of the run
+        on_disk = [f.read_bytes() for f in run.folder.rglob("*") if f.is_file()]
+        assert on_disk and not any(OCI_KEY["secret_access_key"].encode() in b for b in on_disk)
+        assert not any(OCI_KEY["secret_access_key"] in text for text in run.files.values())
     got = await moved(infra, "oci", {"kind": "omnikrux"})
-    assert got["status"] == "done" and got["error"]["code"] == "old_copy_left"  # said, not hidden
+    assert (got["status"], got["error"]) == ("done", None)  # the old copy is removed
+    [(args, kw)] = oracle
+    assert args[:4] == ("s3", "delete_object", "remove the old state copy", "eu-frankfurt-1")
+    assert args[4].aws_s3 == compat
+    assert args[5] == AwsKeys(OCI_KEY["access_key_id"], OCI_KEY["secret_access_key"], None)
+    assert kw == {"Bucket": "states", "Key": "oci/prod.tfstate"}
     place, state = await held(infra, "oci")
     assert place is None and json.loads(infra.app.state.box.decrypt(state)) == STATE
     async with infra.app.state.sessionmaker() as session:
         assert (await session.get(PlaceMove, got["id"])).status == "done"
 
 
-async def test_without_the_stub_an_oci_move_says_not_yet(infra, cloud):
-    answer = await infra.client.post("/api/infra/environments/oci/place/plan", json={
-        "kind": "oci", "namespace": "axns", "bucket": "states", "region": "eu-frankfurt-1"})  # fmt: skip
-    to = next(c for c in answer.json()["checks"] if c["name"] == "to")
-    assert not to["ok"] and cloud.held == {}
+async def test_without_a_customer_secret_key_an_oracle_bucket_is_refused(infra, cloud, oracle):
+    next(a for a in infra.hub.accounts if a["id"] == "oci1")["has_state_key"] = False
+    target = {"kind": "oci", "namespace": "axns", "bucket": "states", "region": "eu-frankfurt-1"}
+    answer = await infra.client.post("/api/infra/environments/oci/place/plan", json=target)
+    assert answer.status_code == 422
+    assert answer.json()["detail"] == {"code": "no_state_key", "message": NO_STATE_KEY}
+    assert cloud.held == {} and cloud.runs == []
+    # A state already there whose key was removed since: the run fails before OpenTofu starts.
+    infra.hub.state_keys.clear()
+    with pytest.raises(TofuFailed) as failed:
+        await places.cloud_env(infra.app.state.hub_cloud, {"oci1": "oci"}, Path("."), target)
+    assert (failed.value.message, failed.value.code) == (NO_STATE_KEY, "no_state_key")
 
 
 async def test_a_state_bucket_plan_for_google_cloud_and_oci(infra, cloud, monkeypatch):

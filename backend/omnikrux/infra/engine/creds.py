@@ -19,6 +19,17 @@ OCI_EXPIRED = (
     "The Oracle Cloud session token for this run lasts one hour and ran out before the apply "
     "finished. What was applied before that is kept in the state. Plan again to finish the rest."
 )
+NO_STATE_KEY = (
+    "This environment keeps its state in an Oracle bucket. Add a Customer Secret Key to the "
+    "Oracle account in Settings."
+)
+# shortcut: AWS_ACCESS_KEY_ID would be both the AWS login and the Oracle bucket's key, so an
+# environment with both clouds keeps its state elsewhere; lift once the s3 backend takes the key
+# another way than the environment or a file
+AWS_AND_OCI = (
+    "This environment uses AWS too, and its state can't be in an Oracle bucket then. Keep it in "
+    "OmniKrux or in an AWS bucket."
+)
 OTHER_ACCOUNT = (
     "The login set for changes is not for the same cloud account as the one scans read with. "
     "Nothing was changed. Open Cloud settings and use the same login as scans."
@@ -32,9 +43,14 @@ def same_cloud(own: dict | None, other: dict | None) -> bool:
     return (own["provider"], own["scope"]) == (other["provider"], other.get("scope"))
 
 
-async def cloud_env(hub, accounts: dict[str, str], folder: Path) -> dict[str, str]:
-    """`accounts` maps account id to provider, one account per provider."""
+async def cloud_env(
+    hub, accounts: dict[str, str], folder: Path, place: dict | None = None
+) -> dict[str, str]:
+    """`accounts` maps account id to provider, one account per provider; `place` is where the
+    state lives (None: OmniKrux)."""
     env: dict[str, str] = {}
+    if place and place["kind"] == "oci":  # first: a missing key fails before any other login
+        env |= await oci_state_env(hub, accounts)
     for account_id, provider in accounts.items():
         try:
             if provider == "oci":  # the API key stays in the hub: a session token for this run
@@ -68,6 +84,26 @@ async def cloud_env(hub, accounts: dict[str, str], folder: Path) -> dict[str, st
                 "PATH": f"{BIN}{os.pathsep}{os.environ.get('PATH', '')}",
             }
     return env
+
+
+async def oci_state_env(hub, accounts: dict[str, str]) -> dict[str, str]:
+    """The Customer Secret Key of the run's Oracle login, as the s3 backend reads it from the
+    environment: never written to a file or the backend block."""
+    if "aws" in accounts.values():
+        raise TofuFailed(AWS_AND_OCI, code="invalid")
+    login = next((a for a, p in accounts.items() if p == "oci"), None)
+    if login is None:
+        raise TofuFailed(NO_STATE_KEY, code="no_state_key")
+    try:
+        key = await hub.state_key(login)
+    except CloudError as exc:
+        if exc.code in ("no_state_key", "unknown_account"):
+            raise TofuFailed(NO_STATE_KEY, code="no_state_key") from None
+        raise TofuFailed(exc.message, code=exc.code or "cloud_login") from None
+    return {
+        "AWS_ACCESS_KEY_ID": key["access_key_id"],
+        "AWS_SECRET_ACCESS_KEY": key["secret_access_key"],
+    }
 
 
 def _oci(lent: dict, folder: Path) -> dict[str, str]:

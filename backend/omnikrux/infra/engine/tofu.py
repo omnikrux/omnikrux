@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Self
 
+from omnikrux.cloud.endpoints import CloudEndpoints
+
 PLAN_SECONDS = 20 * 60
 SHOW_SECONDS = 5 * 60
 # shortcut: one apply has the hub's one-hour credentials, longer applies fail; refresh mid-run later
@@ -261,7 +263,7 @@ def backend(place: dict, s3_endpoint: str | None = None) -> str:
     elif place["kind"] == "gcs":  # the token comes as GOOGLE_OAUTH_ACCESS_TOKEN, never written
         lines = [f"bucket = {q(place['bucket'])}", f"prefix = {q(place['key'])}"]
     elif place["kind"] == "oci":  # OpenTofu has no OCI backend: the S3-compatible endpoint
-        url = f"https://{place['namespace']}.compat.objectstorage.{place['region']}.oraclecloud.com"
+        url = s3_endpoint or compat_url(CloudEndpoints(), place)
         # shortcut: no use_lockfile, OmniKrux's own runs are one at a time per environment
         # (runs.claim); add it once OCI's S3 API is checked to honour conditional writes
         lines = [
@@ -280,6 +282,11 @@ def backend(place: dict, s3_endpoint: str | None = None) -> str:
     body = "".join(f"    {line}\n" for line in lines)
     kind = "s3" if place["kind"] == "oci" else place["kind"]
     return f'terraform {{\n  backend "{kind}" {{\n{body}  }}\n}}\n'
+
+
+def compat_url(endpoints: CloudEndpoints, place: dict) -> str:
+    """OCI's S3-compatible endpoint of an Oracle bucket, by its namespace and region."""
+    return endpoints.url("oci_s3", place["region"]).replace("{namespace}", place["namespace"])
 
 
 def encryption(passphrase: str, *, migrate: bool = False) -> str:
