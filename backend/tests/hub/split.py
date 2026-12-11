@@ -16,6 +16,7 @@ from omnikrux.hub.main import create_app as create_hub
 from omnikrux.infra.app import create_app as create_infra
 from omnikrux.kubernetes.main import create_app as create_kubernetes
 from omnikrux.monitoring.app import create_app as create_monitoring
+from tests.signin import SignedIn, session_for
 
 # Each app's own join key, as the hub knows them (OMNIKRUX_JOIN_KEY_<APP>).
 KEYS = {
@@ -59,10 +60,18 @@ class Split:
     internal: str
     apps: dict[str, str] = field(default_factory=dict)
     servers: dict[str, uvicorn.Server] = field(default_factory=dict)
+    session: str | None = None  # the signed-in browser's session secret
 
 
 @asynccontextmanager
-async def split(tmp_path, kubeconfig: dict | None = None, apps=("kubernetes", "monitoring")):
+async def split(
+    tmp_path,
+    kubeconfig: dict | None = None,
+    apps=("kubernetes", "monitoring"),
+    signed_in: bool = True,
+):
+    """`signed_in`: requests to the public port without a cookie or bearer carry the session
+    of a break-glass administrator, like a signed-in browser."""
     async with AsyncExitStack() as stack:
         config = ""
         if kubeconfig is not None:
@@ -75,8 +84,11 @@ async def split(tmp_path, kubeconfig: dict | None = None, apps=("kubernetes", "m
             data_dir=tmp_path / "hub", kubeconfig=config, in_container=False, **HUB_KEYS
         )
         hub = create_hub(hub_settings, internal_port=internal.getsockname()[1])
-        await stack.enter_async_context(serving(hub, [public, internal]))
+        browser = SignedIn(hub, public.getsockname()[1])
+        await stack.enter_async_context(serving(browser, [public, internal]))
         out = Split(hub, f"http://127.0.0.1:{public.getsockname()[1]}", hub_url)
+        if signed_in:
+            out.session = browser.secret = await session_for(hub.state.people)
         makers = {
             "kubernetes": create_kubernetes,
             "monitoring": create_monitoring,

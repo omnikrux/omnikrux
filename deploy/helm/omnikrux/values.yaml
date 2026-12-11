@@ -13,8 +13,8 @@ existingJoinKeySecret: ""
 
 # Only the hub reaches the apps, and only the apps reach the hub's internal port. The hub's
 # web port takes no in-cluster traffic unless you list its sources here (NetworkPolicy `from`
-# entries, for example your ingress controller's namespace). There is no login: put
-# authentication in front of anything you list.
+# entries, for example your ingress controller's namespace). Use HTTPS for anything you
+# list: sign-in cookies and tokens must not cross the network in the clear.
 networkPolicy:
   enabled: true
   hubIngressFrom: []

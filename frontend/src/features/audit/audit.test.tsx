@@ -102,7 +102,7 @@ describe("audit view", () => {
     expect(await screen.findByText("The plan: 1 to add, 2 to change.")).toBeTruthy();
     expect((await screen.findByRole("link", { name: "Open shop/dev in Build" })).getAttribute("href")).toBe("#/infra/build/e1");
     const groups = Array.from(screen.getByRole("combobox", { name: "Action" }).querySelectorAll("optgroup"), g => g.label);
-    expect(groups).toEqual(["Kubernetes", "Cloud accounts", "Monitoring", "Email", "Calendar", "Console", "Cloud"]);
+    expect(groups).toEqual(["Kubernetes", "Cloud accounts", "Monitoring", "Email", "Calendar", "Console", "Sign-in", "Cloud"]);
     expect(ACTION_GROUPS.at(-1)!.actions.every(([a]) => a.startsWith("infra_"))).toBe(true);
   });
 

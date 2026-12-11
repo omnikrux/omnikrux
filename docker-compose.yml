@@ -7,8 +7,9 @@
 #   docker compose --profile infra up -d        the hub and Cloud only
 # Needs one join key per app in a .env file next to this one (see the README):
 # OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL, _CALENDAR and _INFRA, each different.
-# Only the hub's port is published; the apps are reached through it. It has no login: keep
-# it on 127.0.0.1, or put authentication in front of it.
+# Only the hub's port is published; the apps are reached through it. At first start the hub
+# logs a setup code (docker compose logs hub) that creates the first administrator in the
+# browser. Keep it on 127.0.0.1, or use HTTPS in front of it for any other address.
 # Each app has its own network with the hub, so apps never reach each other.
 
 # Every container: the image's non-root user, a read-only root filesystem (only /data and /tmp

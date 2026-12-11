@@ -12,7 +12,7 @@ OmniKrux is in early alpha. Fixes go into `main` and the next release of each ap
 
 ## Known limits (by design, for now)
 
-- OmniKrux has no login yet. Anyone who can reach its port can see and change every cluster in the mounted kubeconfig, so the documented commands publish it on `127.0.0.1` only. Exposing it to a network is not supported.
+- Sign-in guards the hub, but roles inside each app are not checked yet: anyone with any grant on an app (even Viewer) can change things in it. Give app access only to people you trust with changes, and use HTTPS for any address other than localhost.
 - Importing a kubeconfig runs its `exec` credential command on every connection. Import only kubeconfigs you trust.
 - A node shell starts a privileged pod on the node you choose.
 

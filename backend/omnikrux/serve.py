@@ -44,9 +44,9 @@ def serve(app: FastAPI, ports: list[int]) -> None:
     host = listen_host(os.environ)
     if not is_loopback(host):
         log.warning(
-            "OmniKrux listens on %s, port %s. It has no login: anyone who can reach these "
-            "ports controls it. Keep them private (publish them only on 127.0.0.1, or put a "
-            "firewall and a login in front).",
+            "OmniKrux listens on %s, port %s. Anyone who can reach these ports can try to sign "
+            "in. Publish only the hub's public port, and use HTTPS for any address other than "
+            "localhost.",
             host,
             ", ".join(map(str, ports)),
         )
