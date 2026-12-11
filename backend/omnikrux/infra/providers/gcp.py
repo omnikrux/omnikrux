@@ -344,8 +344,8 @@ async def collect(ctx: Ctx) -> Collected:
             for f in out[mark:]:
                 if f.kind == "bucket" and f.native_id in public:
                     f.facts["public"] = f.cells["public"] = True
-                elif f.kind == "bucket":
-                    f.cells["public"] = f.facts.get("public", False)
+                elif f.kind == "bucket":  # no public grant: the grade passes it
+                    f.cells["public"] = f.facts.setdefault("public", False)
         except CloudError as exc:
             if exc.code == "SERVICE_DISABLED":
                 del out[mark:]
@@ -463,7 +463,13 @@ def _own(found: list[Found]) -> None:
 # On top of `base.redact`, which the sync runs on every document: metadata values (startup
 # scripts and whatever else a VM is handed), container environment values, client keys.
 
-_PLAIN = {"created-by", "instance-template", "enable-oslogin", "block-project-ssh-keys"}
+_PLAIN = {
+    "created-by",
+    "instance-template",
+    "enable-oslogin",
+    "block-project-ssh-keys",
+    "serial-port-enable",
+}
 _ENV = {"env", "envvariables"}
 _KEYS = {"clientkey", "clientcertificate"}
 

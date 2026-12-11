@@ -13,7 +13,7 @@ from omnikrux.infra.code_edit import DROP, accepted, blocks, find, fmt_error, li
 from omnikrux.infra.environments import version_of
 from omnikrux.infra.models import Drift, Environment, Plan, Secret, SplitMember, SplitState
 from tests.infra.conftest import NOW
-from tests.infra.grade_estate import aws
+from tests.infra.grade_estate import GBUCKET, aws, gcp, oci
 
 AWS = {"id": "aws1", "provider": "aws", "name": "Acme", "scope": "111122223333"}
 MAIN = """# the shop's buckets
@@ -379,6 +379,70 @@ async def test_a_public_bucket_finding_is_fixed_by_a_plan_that_blocks_public_acc
     assert again.status_code == 409 and again.json()["detail"]["code"] == "no_code_fix"
     assert not [f for f in (await written.client.get("/api/infra/grade/findings")).json()["items"]
                 if f["fixable"]]  # fmt: skip
+
+
+NAMELESS = {"owner": "platform", "env": "dev"}  # no service tag: its Fix is tested too
+GOOGLE_BUCKET = 'resource "google_storage_bucket" "logs" {\n  name     = "shop-public"\n  location = "EU"\n  labels = {\n    owner = "ops"\n  }\n}\n'
+OCI_BUCKET = (
+    'resource "oci_objectstorage_bucket" "logs" {\n  name           = "shop-public"\n'
+    '  namespace      = "acme"\n  compartment_id = "ocid1.compartment.oc1..shop"\n'
+    '  access_type    = "ObjectRead"\n  freeform_tags  = { owner = "ops" }\n}\n'
+)
+
+
+@pytest.mark.parametrize("account, found, code, fixed", [
+    ({"id": "gcp1", "provider": "gcp", "name": "Shop", "scope": "p1"},
+     gcp("shop-public", GBUCKET, facts={"public": True}, tags=NAMELESS), GOOGLE_BUCKET,
+     ('public_access_prevention = "enforced"', 'labels = { owner = "ops" "service" = "shop" }')),
+    ({"id": "oci1", "provider": "oci", "name": "Shop", "scope": "ocid1.tenancy.oc1..shop"},
+     oci("shop-public", "Bucket", facts={"public": True}, tags=NAMELESS), OCI_BUCKET,
+     ('access_type = "NoPublicAccess"', '"service" = "shop"')),
+])  # fmt: skip
+async def test_a_public_google_or_oci_bucket_is_fixed_by_a_plan(infra, monkeypatch, account, found,
+                                                                  code, fixed):  # fmt: skip
+    """The same Fix as AWS: in place, written into the bucket's block. The OCI plan runs here
+    because the environment has no OCI definitions; with them it stays not_yet until OCI plans
+    are wired."""
+    infra.hub.accounts = [account]
+    infra.readers[account["provider"]].resources = [found]
+    await infra.synced(account["id"])
+    runs = infra.app.state.runs
+
+    async def no_env(run, plan, environment, write=False):
+        pass
+
+    async def same(runs, files):
+        return dict(files)
+
+    monkeypatch.setattr(runs, "_run", lambda plan, environment: FakeRun(CHANGE))
+    monkeypatch.setattr(runs, "_env", no_env)
+    monkeypatch.setattr(code_edit, "formatted", same)
+    rid = rules.resource_id(account["id"], found.native_id)
+    async with infra.app.state.sessionmaker() as session:
+        session.add(Environment(id="env1", service="shop", name="dev", account_ids=[account["id"]],
+                                definitions=[], code={"main.tf": code}, created_at=NOW))  # fmt: skip
+        session.add(SplitState(id="st1", account_id=account["id"], name="shop dev", kind="service",
+                               service="shop", environment="dev", reasons=[],
+                               environment_id="env1", created_at=NOW))  # fmt: skip
+        session.add(SplitMember(resource_id=rid, account_id=account["id"], state_id="st1",
+                                type=found.type, why="tags", address=code.split('"')[1] + ".logs"))  # fmt: skip
+        await session.commit()
+    findings = {
+        f["rule"]: f for f in (await infra.client.get("/api/infra/grade/findings")).json()["items"]
+    }
+    assert findings["public-storage"]["fixable"]
+    answer = await infra.client.post(
+        f"/api/infra/grade/findings/{findings['public-storage']['id']}/fix"
+    )
+    assert answer.status_code == 201, answer.text
+    main = (await ended(infra, answer.json()["plan"]["id"]))["code"]["main.tf"]
+    assert fixed[0] in " ".join(main.split()), main
+    tagged = await infra.client.post(
+        f"/api/infra/grade/findings/{findings['no-service-tag']['id']}/fix"
+    )
+    assert tagged.status_code == 201, tagged.text
+    main = (await ended(infra, tagged.json()["plan"]["id"]))["code"]["main.tf"]
+    assert fixed[1] in " ".join(main.split()), main
 
 
 def code_edit_fixes() -> set[str]:

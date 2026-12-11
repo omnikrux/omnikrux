@@ -20,6 +20,8 @@ from tests.infra.conftest import NOW
 from tests.infra.grade_estate import CASES, PROD, TAGGED, aws, estate
 
 AWS = {"id": "aws1", "provider": "aws", "name": "Acme", "scope": "111122223333"}
+GCP = {"id": "gcp1", "provider": "gcp", "name": "Shop", "scope": "p1"}
+OCI = {"id": "oci1", "provider": "oci", "name": "Shop", "scope": "ocid1.tenancy.oc1..shop"}
 
 
 async def _aws(infra, resources, coverage=(), seconds=5) -> None:
@@ -36,10 +38,11 @@ async def _findings(infra, **query) -> list[dict]:
 
 
 async def test_a_scan_grades_every_rule_on_the_estate(infra):
-    infra.hub.accounts = [AWS, {"id": "az1", "provider": "azure", "name": "Contoso", "scope": "t"}]
-    infra.readers["aws"].resources = estate("aws")
-    infra.readers["azure"].resources = estate("azure")
-    await infra.synced()
+    infra.hub.accounts = [AWS, {"id": "az1", "provider": "azure", "name": "Contoso", "scope": "t"},
+                          GCP, OCI]  # fmt: skip
+    for provider in ("aws", "azure", "gcp", "oci"):
+        infra.readers[provider].resources = estate(provider)
+    await infra.synced(seconds=30)
     fired = {(f["resource_name"], f["rule"]) for f in await _findings(infra)}
     for rule_id, pairs in CASES.items():
         for bad, good in pairs:
@@ -73,6 +76,20 @@ async def test_a_scan_grades_every_rule_on_the_estate(infra):
         "providers",
         "fixable",
     }
+
+
+@pytest.mark.parametrize("account", [GCP, OCI])
+async def test_google_and_oracle_accounts_get_a_letter(infra, account):
+    infra.hub.accounts = [account]
+    infra.readers[account["provider"]].resources = estate(account["provider"])
+    await infra.synced(account["id"])
+    body = (await infra.client.get("/api/infra/grade")).json()
+    assert body["letter"] in "BCDF" and 0 < body["score"] < 100  # every failing case: not an A
+    assert body["checked"] == len(
+        [r for r in grade.RULES.values() if account["provider"] in r.providers]
+    )
+    found = [f for f in await _findings(infra) if f["rule"] == "public-storage"]
+    assert [f["provider"] for f in found] == [account["provider"]]
 
 
 async def test_tagging_resolves_the_finding_on_the_next_scan(infra):

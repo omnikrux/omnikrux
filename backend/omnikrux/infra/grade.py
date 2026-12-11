@@ -3,6 +3,7 @@ state and resource, and the findings a person can dismiss. A rule whose input th
 read is not checked, never passed; grading runs at the end of each scan and never fails it."""
 
 import logging
+import re
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -29,6 +30,7 @@ from omnikrux.infra.models import (
     SplitState,
     utc,
 )
+from omnikrux.infra.providers import gcp
 from omnikrux.infra.providers.base import pick
 from omnikrux.infra.routes import Session, fail, iso, view
 
@@ -101,6 +103,17 @@ def _all_ports(s: Seen) -> bool | None:
                  or any(r.get("CidrIpv6") == "::/0" for r in p.get("Ipv6Ranges") or []))
             for p in perms
         )  # fmt: skip
+    if s.r.provider == "gcp":  # a disabled or egress rule lets nothing in
+        return (not s.p.get("disabled") and s.p.get("direction", "INGRESS") == "INGRESS"
+                and bool({"0.0.0.0/0", "::/0"} & set(s.p.get("sourceRanges") or []))
+                and any(str(r.get("IPProtocol")).lower() == "all"
+                        or str(r.get("IPProtocol")).lower() == "tcp" and not r.get("ports")
+                        for r in s.p.get("allowed") or []))  # fmt: skip
+    if s.r.provider == "oci":
+        return any(r.get("source") in ("0.0.0.0/0", "::/0")
+                   and (str(r.get("protocol")) == "all"
+                        or str(r.get("protocol")) == "6" and not pick(r, "tcpOptions.destinationPortRange"))
+                   for r in s.p.get("ingressSecurityRules") or [])  # fmt: skip
     first = (
         None  # the first inbound rule by priority that speaks for the whole internet and all ports
     )
@@ -126,6 +139,16 @@ def _api_open(s: Seen) -> bool | None:
         )
     if not s.read:
         return None
+    if s.r.provider == "gcp":
+        if s.get("privateClusterConfig.enablePrivateEndpoint") is True:
+            return False
+        blocks = [
+            b.get("cidrBlock") for b in s.get("masterAuthorizedNetworksConfig.cidrBlocks") or []
+        ]
+        return s.get("masterAuthorizedNetworksConfig.enabled") is not True or "0.0.0.0/0" in blocks
+    if s.r.provider == "oci":  # a network security group on the endpoint limits who reaches it
+        public = s.get("endpointConfig.isPublicIpEnabled") or s.get("endpoints.publicEndpoint")
+        return bool(public) and not s.get("endpointConfig.nsgIds")
     private = s.get("apiServerAccessProfile.enablePrivateCluster") is True
     return not private and not s.get("apiServerAccessProfile.authorizedIPRanges")
 
@@ -159,6 +182,8 @@ def _idle_ip(s: Seen) -> bool | None:
         return None if s.r.state is None else s.r.state == "unattached"
     if not s.read:
         return None
+    if s.r.provider == "gcp":  # an unused internal address is free
+        return s.get("status") == "RESERVED" and s.get("addressType") in (None, "EXTERNAL")
     return not s.get("ipConfiguration") and not s.get("natGateway")
 
 
@@ -191,76 +216,132 @@ def _short_backups(s: Seen) -> bool | None:
     return None if days is None else days < 7
 
 
+def _sql_open(s: Seen) -> bool | None:
+    if s.get("settings.ipConfiguration.ipv4Enabled") is None:
+        return None
+    nets = s.get("settings.ipConfiguration.authorizedNetworks") or []
+    return s.get("settings.ipConfiguration.ipv4Enabled") is True and any(
+        n.get("value") in ("0.0.0.0/0", "::/0") for n in nets
+    )
+
+
+def _sql_plain(s: Seen) -> bool | None:
+    mode = s.get("settings.ipConfiguration.sslMode")
+    if mode:
+        return mode == "ALLOW_UNENCRYPTED_AND_ENCRYPTED"
+    return off(s.get("settings.ipConfiguration.requireSsl"))
+
+
+def _default_account(s: Seen) -> bool | None:
+    if not s.read:
+        return None
+    return any(str(a.get("email", "")).endswith("-compute@developer.gserviceaccount.com")
+               and "https://www.googleapis.com/auth/cloud-platform" in (a.get("scopes") or [])
+               for a in s.get("serviceAccounts") or [])  # fmt: skip
+
+
+def _serial_port(s: Seen) -> bool | None:
+    if not s.read:
+        return None
+    return any(i.get("key") == "serial-port-enable" and str(i.get("value")).lower() in ("true", "1")
+               for i in s.get("metadata.items") or [])  # fmt: skip
+
+
+def _auto_upgrade_off(s: Seen) -> bool | None:
+    pools = s.get("nodePools")
+    return None if not pools else any(pick(p, "management.autoUpgrade") is not True for p in pools)
+
+
+def _oci_ha(s: Seen) -> bool | None:
+    if s.r.type == "DbSystem":
+        nodes = s.get("nodeCount")
+        return None if nodes is None else nodes < 2
+    return off(s.get("isHighlyAvailable"))
+
+
+def _unset(path: str) -> Callable[[Seen], bool | None]:
+    """Fires when a read document leaves a switch off: the API leaves a false one out."""
+    return lambda s: None if not s.read else s.get(path) is not True
+
+
 VM = "microsoft.compute/virtualmachines"
 NSG = "microsoft.network/networksecuritygroups"
 STORAGE = "microsoft.storage/storageaccounts"
 FLEX = ("microsoft.dbforpostgresql/flexibleservers", "microsoft.dbformysql/flexibleservers")
 BOTH = ("aws", "azure")
+ALL = ("aws", "azure", "gcp", "oci")
+G = gcp.C
+GBUCKET = "storage.googleapis.com/Bucket"
+NO_LABELS = {gcp.FIREWALL, gcp.NETWORK, gcp.SUBNET, G + "SslCertificate"}  # Google takes none
 
 
 def _tidy(s: Seen) -> bool:
-    return s.r.kind is not None and s.r.ownership != "cloud_made"
+    return s.r.kind is not None and s.r.ownership != "cloud_made" and s.r.type not in NO_LABELS
 
 
 RULES: dict[str, Rule] = {r.id: r for r in (
     # Read by the overview's needs-a-look too (rules.looks): one rule, two places.
-    Rule("open-admin-ports", "Admin ports open to the internet", "security", "high", BOTH,
-         ("ec2:security-group", NSG), "ec2",
+    Rule("open-admin-ports", "Admin ports open to the internet", "security", "high", ALL,
+         ("ec2:security-group", NSG, gcp.FIREWALL, "SecurityList"), "ec2",
          "SSH, RDP or a database port answers anyone on the internet; scanners try these ports all day.",
          "Allow these ports only from your own addresses or a VPN, or reach the machines through a bastion.",
          lambda s: s.look("open_admin_ports") if "open_ports" in s.r.facts else None),
-    Rule("all-ports-open", "Every port open to the internet", "security", "high", BOTH,
-         ("ec2:security-group", NSG), "ec2",
+    Rule("all-ports-open", "Every port open to the internet", "security", "high", ALL,
+         ("ec2:security-group", NSG, gcp.FIREWALL, "SecurityList"), "ec2",
          "Inbound traffic on every port is allowed from anywhere, so any service listening is exposed.",
          "Replace the allow-all rule with rules for the ports the service really needs.",
          _all_ports),
-    Rule("public-storage", "Storage open to the internet", "security", "high", BOTH,
-         ("s3:bucket", STORAGE), "s3",
+    Rule("public-storage", "Storage open to the internet", "security", "high", ALL,
+         ("s3:bucket", STORAGE, GBUCKET, "Bucket"), "s3",
          "What is in it can be read without signing in (on Azure: any container in it can be made public).",
-         "Turn on Block Public Access (AWS) or turn off blob public access (Azure), then share through signed links.",
+         "Block public access (Block Public Access on AWS, blob public access off on Azure, public access "
+         "prevention on Google Cloud, No public access on OCI), then share through signed links.",
          lambda s: None if not isinstance(s.r.facts.get("public"), bool) else s.r.facts["public"],
          unread="Bucket access is read when its detail is opened in the Inspector."),
-    Rule("unattached-disk", "Disk attached to nothing", "cost", "medium", BOTH,
-         ("ec2:volume", "microsoft.compute/disks"), "ec2",
+    Rule("unattached-disk", "Disk attached to nothing", "cost", "medium", ALL,
+         ("ec2:volume", "microsoft.compute/disks", gcp.DISK, "Volume", "BootVolume"), "ec2",
          "A disk nobody uses still costs its full size every month.",
          "Snapshot it if the data matters, then delete the disk.",
          lambda s: None if s.r.state is None else s.look("unattached_disks")),
-    Rule("stopped-vm-disks", "Stopped VM still holds disks", "cost", "low", BOTH,
-         ("ec2:instance", VM), "ec2",
+    Rule("stopped-vm-disks", "Stopped VM still holds disks", "cost", "low", ALL,
+         ("ec2:instance", VM, gcp.VM, "Instance"), "ec2",
          "A stopped VM costs nothing to run but its disks are still billed.",
          "Delete the VM and its disks if it is no longer needed, or keep a snapshot instead.",
          lambda s: None if s.r.state is None else s.look("stopped_vms")),
-    Rule("cert-expiring", "Certificate expires within 30 days", "reliability", "high", BOTH,
-         ("acm:certificate", "microsoft.web/certificates", "microsoft.keyvault/vaults/certificates"),
+    Rule("cert-expiring", "Certificate expires within 30 days", "reliability", "high",
+         ("aws", "azure", "gcp"),
+         ("acm:certificate", "microsoft.web/certificates", "microsoft.keyvault/vaults/certificates",
+          "certificatemanager.googleapis.com/Certificate", G + "SslCertificate"),
          "acm",
          "When it expires, browsers and clients refuse the connection.",
          "Renew the certificate, or turn on automatic renewal and check its validation still works.",
          lambda s: s.look("certs_expiring") if s.r.facts.get("expires") else None,
          unread="The certificate's expiry date was not in the scan."),
-    Rule("kubernetes-api-open", "Kubernetes API open to the whole internet", "security", "high", BOTH,
-         ("eks:cluster", "microsoft.containerservice/managedclusters"), "eks",
+    Rule("kubernetes-api-open", "Kubernetes API open to the whole internet", "security", "high", ALL,
+         ("eks:cluster", "microsoft.containerservice/managedclusters", gcp.GKE, "ClustersCluster"), "eks",
          "The cluster's control plane answers anyone; a leaked token or a flaw is one step from your workloads.",
          "Limit the API to your own address ranges, or make the endpoint private.",
          _api_open),
-    Rule("no-owner-tag", "No owner tag", "tidiness", "low", BOTH, (), "",
+    Rule("no-owner-tag", "No owner tag", "tidiness", "low", ALL, (), "",
          "Nobody can tell who to ask before changing or deleting it.",
          "Add an owner (or team) tag.",
          lambda s: s.look("no_owner"), _tidy),
-    Rule("no-service-tag", "No service tag", "tidiness", "low", BOTH, (), "",
+    Rule("no-service-tag", "No service tag", "tidiness", "low", ALL, (), "",
          "It can't be grouped with the service it belongs to, so it is hard to keep as code.",
          "Add a service (or app) tag.",
          lambda s: s.r.service is None, _tidy),
-    Rule("no-env-tag", "No environment tag", "tidiness", "low", BOTH, (), "",
+    Rule("no-env-tag", "No environment tag", "tidiness", "low", ALL, (), "",
          "Nobody can tell whether it is production, so it is easy to change the wrong thing.",
          "Add an env tag such as dev, staging or prod.",
          lambda s: s.r.environment is None, _tidy),
-    Rule("old-snapshot", "Snapshot older than 90 days", "cost", "low", BOTH,
-         ("ec2:snapshot", "microsoft.compute/snapshots"), "ec2",
+    Rule("old-snapshot", "Snapshot older than 90 days", "cost", "low", ALL,
+         ("ec2:snapshot", "microsoft.compute/snapshots", G + "Snapshot", "VolumeBackup",
+          "BootVolumeBackup"), "ec2",
          "Old snapshots are rarely restored but are billed every month.",
          "Delete it, or keep old copies with a backup plan that expires them.",
          lambda s: s.older(OLD_DAYS), unread="The snapshot's creation time was not in the scan."),
-    Rule("idle-ip", "Public IP address attached to nothing", "cost", "low", BOTH,
-         ("ec2:elastic-ip", "microsoft.network/publicipaddresses"), "ec2",
+    Rule("idle-ip", "Public IP address attached to nothing", "cost", "low", ("aws", "azure", "gcp"),
+         ("ec2:elastic-ip", "microsoft.network/publicipaddresses", G + "Address"), "ec2",
          "A reserved public address that is not in use is billed by the hour.",
          "Release the address if nothing needs it.",
          _idle_ip),
@@ -363,6 +444,97 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "Who did what on the cluster leaves no trace.",
          "Turn on at least the api and audit control plane logs.",
          _eks_logs),
+    # Google Cloud
+    Rule("gcp-sql-open", "Database open to the whole internet", "security", "high", ("gcp",),
+         (gcp.SQL,), "",
+         "The database has a public address that lets every address connect: only its password stands in the way.",
+         "Remove 0.0.0.0/0 from its authorized networks and connect through the Cloud SQL Auth Proxy or a private IP.",
+         _sql_open),
+    Rule("gcp-sql-public-ip", "Database has a public address", "security", "medium", ("gcp",),
+         (gcp.SQL,), "",
+         "A public address puts the database one authorized network away from the internet.",
+         "Give it a private IP and turn off the public one.",
+         lambda s: on(s.get("settings.ipConfiguration.ipv4Enabled"))),
+    Rule("gcp-sql-no-backups", "Database backups turned off", "reliability", "high", ("gcp",),
+         (gcp.SQL,), "",
+         "If the data is lost or damaged there is no copy to restore.",
+         "Turn on automated backups and point-in-time recovery.",
+         lambda s: off(s.get("settings.backupConfiguration.enabled"))),
+    Rule("gcp-sql-plain", "Database accepts unencrypted connections", "security", "medium", ("gcp",),
+         (gcp.SQL,), "",
+         "Passwords and data can cross the network in plain text.",
+         "Set the SSL mode to allow only encrypted connections.",
+         _sql_plain),
+    Rule("gcp-sql-zonal", "Production database in one zone", "reliability", "medium", ("gcp",),
+         (gcp.SQL,), "",
+         "When its zone fails, the database is down until the zone comes back.",
+         "Set its availability to Regional (high availability).",
+         lambda s: None if not s.get("settings.availabilityType")
+         else s.get("settings.availabilityType") == "ZONAL",
+         lambda s: s.prod),
+    Rule("gcp-sql-deletion-protection", "Production database can be deleted in one step", "reliability",
+         "medium", ("gcp",), (gcp.SQL,), "",
+         "One wrong click or command deletes the instance and its automated backups.",
+         "Turn on deletion protection.",
+         _unset("settings.deletionProtectionEnabled"), lambda s: s.prod),
+    Rule("gcp-bucket-object-acls", "Bucket access set object by object", "security", "low", ("gcp",),
+         (GBUCKET,), "",
+         "Object ACLs can make one file public without anything showing on the bucket.",
+         "Turn on uniform bucket-level access, so only IAM decides who reads it.",
+         lambda s: off(s.get("iamConfiguration.uniformBucketLevelAccess.enabled"))),
+    Rule("gcp-vm-default-account", "VM runs as the default account with full access", "security", "high",
+         ("gcp",), (gcp.VM,), "",
+         "The Compute Engine default account usually holds Editor on the project, and the cloud-platform "
+         "scope lets any process on the VM use all of it.",
+         "Give the VM its own service account with only the roles it needs.",
+         _default_account),
+    Rule("gcp-vm-serial-port", "VM serial console reachable", "security", "medium", ("gcp",),
+         (gcp.VM,), "",
+         "Anyone with the right role can type into the VM's console, past its firewall and SSH keys.",
+         "Remove the serial-port-enable metadata key or set it to false.",
+         _serial_port),
+    Rule("gcp-gke-legacy-abac", "Cluster uses legacy authorization", "security", "high", ("gcp",),
+         (gcp.GKE,), "",
+         "Legacy ABAC grants wide rights outside Kubernetes RBAC, so roles do not limit what workloads can do.",
+         "Turn off legacy authorization and use RBAC.",
+         lambda s: None if not s.read else s.get("legacyAbac.enabled") is True),
+    Rule("gcp-gke-auto-upgrade", "Node pool skips automatic upgrades", "security", "low", ("gcp",),
+         (gcp.GKE,), "",
+         "Nodes stay on old versions with known flaws until someone upgrades them by hand.",
+         "Turn on auto-upgrade for every node pool.",
+         _auto_upgrade_off),
+    # Oracle Cloud
+    Rule("oci-adb-public", "Database open to the whole internet", "security", "high", ("oci",),
+         ("AutonomousDatabase",), "",
+         "The database has a public endpoint and no access list, so every address can try to sign in.",
+         "Give it a private endpoint, or limit it to your own addresses with an access control list.",
+         lambda s: None if not s.read else not s.get("privateEndpoint") and not s.get("subnetId")
+         and not s.get("whitelistedIps")),
+    Rule("oci-mysql-no-backups", "Database backups turned off", "reliability", "high", ("oci",),
+         ("MysqlDbSystem",), "",
+         "If the data is lost or damaged there is no copy to restore.",
+         "Turn on automatic backups in the DB system's backup policy.",
+         lambda s: off(s.get("backupPolicy.isEnabled"))),
+    Rule("oci-db-no-ha", "Production database without high availability", "reliability", "medium",
+         ("oci",), ("MysqlDbSystem", "DbSystem"), "",
+         "When its host or fault domain fails, the database is down until it is rebuilt.",
+         "Turn on high availability (MySQL HeatWave) or run two nodes (Base Database).",
+         _oci_ha, lambda s: s.prod),
+    Rule("oci-mysql-deletion-protection", "Production database can be deleted in one step", "reliability",
+         "medium", ("oci",), ("MysqlDbSystem",), "",
+         "One wrong click or command deletes the DB system.",
+         "Turn on delete protection in its deletion policy.",
+         lambda s: off(s.get("deletionPolicy.isDeleteProtected")), lambda s: s.prod),
+    Rule("oci-vm-legacy-metadata", "VM answers the old metadata endpoint", "security", "medium", ("oci",),
+         ("Instance",), "",
+         "The legacy v1 metadata endpoint needs no header, so a forged request on the VM can read its credentials.",
+         "Turn off the legacy metadata endpoints in the instance options.",
+         lambda s: off(s.get("instanceOptions.areLegacyImdsEndpointsDisabled"))),
+    Rule("oci-vm-transit-encryption", "VM volumes not encrypted in transit", "security", "low", ("oci",),
+         ("Instance",), "",
+         "Traffic between the VM and its block volumes crosses the network unencrypted.",
+         "Turn on in-transit encryption for its paravirtualized volumes.",
+         lambda s: off(s.get("launchOptions.isPvEncryptionInTransitEnabled"))),
     # Azure
     Rule("azure-storage-http", "Storage accepts plain HTTP", "security", "medium", ("azure",),
          (STORAGE,), "",
@@ -448,7 +620,10 @@ def _gaps(provider: str, rows: list[Coverage]) -> list[dict]:
             if c.service != "resource-graph":
                 continue
             needs = [r.id for r in RULES.values() if "azure" in r.providers]
-        elif provider != "aws":  # no checks read Google or Oracle yet, so nothing is missed
+        elif provider in ("gcp", "oci"):  # one search lists every type; a type's own read its rules
+            needs = [r.id for r in RULES.values() if provider in r.providers
+                     and (c.service in ("cloud-asset", "resource-search") or c.service in r.types)]  # fmt: skip
+        elif provider != "aws":
             continue
         else:
             needs = [r.id for r in RULES.values()
@@ -562,14 +737,17 @@ def _set(**values) -> Callable:
 
 
 def _tag(name: str, column: str) -> Callable:
-    """The state's service or environment name added to the block's `tags`, when it holds them
-    as a literal map."""
+    """The state's service or environment name added to the block's `tags` (Google: `labels`,
+    OCI: `freeform_tags`), when it holds them as a literal map."""
 
     def fix(code, address, state):
-        if not getattr(state, column):
+        value = getattr(state, column)
+        if not value:
             raise ValueError("no value to tag with")
-        return code_edit.with_fields(code, address, {"tags": {name: getattr(state, column)}},
-                                     merge=True)  # fmt: skip
+        field = {"google": "labels", "oci": "freeform_tags"}.get(address.split("_")[0], "tags")
+        if field == "labels" and not re.fullmatch(r"[a-z0-9_-]{1,63}", value):
+            raise ValueError("Google labels take lower-case letters, digits, _ and - only")
+        return code_edit.with_fields(code, address, {field: {name: value}}, merge=True)
 
     return fix
 
@@ -589,6 +767,8 @@ FIXES: dict[str, dict[str, Callable]] = {
     "public-storage": {
         "aws_s3_bucket": _s3_public_access,
         "azurerm_storage_account": _set(allow_nested_items_to_be_public=False),
+        "google_storage_bucket": _set(public_access_prevention="enforced"),
+        "oci_objectstorage_bucket": _set(access_type="NoPublicAccess"),
     },
     "aws-rds-deletion-protection": {"aws_db_instance": _set(deletion_protection=True)},
     "aws-rds-minor-upgrade": {"aws_db_instance": _set(auto_minor_version_upgrade=True)},
