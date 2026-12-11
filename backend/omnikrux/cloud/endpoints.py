@@ -94,6 +94,8 @@ class CloudEndpoints:
     oci_objectstorage: str = "https://objectstorage.{region}.oraclecloud.com"
     oci_dns: str = "https://dns.{region}.oci.oraclecloud.com"
     oci_certificates: str = "https://certificatesmanagement.{region}.oci.oraclecloud.com"
+    # Cloud changes (L30): the Identity data plane mints a session token for one run.
+    oci_auth: str = "https://auth.{region}.oraclecloud.com"
     # Cloud discovery (L9): the full AWS scan, list and describe reads only.
     aws_lambda: str = "https://lambda.{region}.amazonaws.com"
     aws_ecs: str = "https://ecs.{region}.amazonaws.com"

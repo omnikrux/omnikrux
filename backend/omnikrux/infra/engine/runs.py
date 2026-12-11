@@ -19,7 +19,13 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra import history, snapshots
 from omnikrux.infra.codegen import aws
 from omnikrux.infra.engine.changes import changes, destructive, kept_values
-from omnikrux.infra.engine.creds import OTHER_ACCOUNT, cloud_env, same_cloud
+from omnikrux.infra.engine.creds import (
+    OCI_EXPIRED,
+    OCI_SESSION,
+    OTHER_ACCOUNT,
+    cloud_env,
+    same_cloud,
+)
 from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend, encryption
 from omnikrux.infra.models import (
     Account,
@@ -205,10 +211,14 @@ class Runs:
         self, run: Run, plan: Plan, environment: Environment, *, write: bool = False
     ) -> None:
         accounts = accounts_of(plan.definitions, environment.applied)
-        if environment.code and not accounts:
-            # shortcut: code written from the cloud is AWS only (L11), read the provider from
-            # the code once Write the code reaches another cloud
-            accounts = dict.fromkeys(environment.account_ids, "aws")
+        if environment.code and not accounts:  # code written from the cloud: no definitions
+            async with self.state.sessionmaker() as session:
+                rows = await session.execute(
+                    select(Account.id, Account.provider).where(
+                        Account.id.in_(environment.account_ids)
+                    )
+                )
+            accounts = dict(rows.all())
         logins = await self.writers(accounts) if write else accounts
         run.env |= await cloud_env(self.state.hub_cloud, logins, run.folder)
         if environment.place:
@@ -361,6 +371,7 @@ class Runs:
             }
 
             held = self.state.box.decrypt(environment.state) if environment.state else None
+            oci = False
 
             async def keep(state: bytes) -> None:
                 environment.state = self.state.box.encrypt(state)
@@ -370,6 +381,7 @@ class Runs:
                 with self._run(plan, environment) as run:
                     run.on_state = keep
                     await self._env(run, plan, environment, write=True)
+                    oci = "OCI_AUTH" in run.env
                     async with self.init_lock:
                         await run.init()
                     for final in plan.finals or []:
@@ -404,8 +416,11 @@ class Runs:
                     )
                 )
             except TofuFailed as exc:
-                outcome, message = "failed", exc.message
-                plan.status, plan.error = "failed", _error(exc)
+                failed = exc
+                if oci and self.state.clock() - began >= OCI_SESSION:  # the output keeps the cause
+                    failed = TofuFailed(OCI_EXPIRED, code="session_expired")
+                outcome, message = "failed", failed.message
+                plan.status, plan.error = "failed", _error(failed)
             except asyncio.CancelledError:
                 outcome, message = "failed", STOPPED
                 plan.status, plan.error = "failed", {"code": "stopped", "message": STOPPED}
