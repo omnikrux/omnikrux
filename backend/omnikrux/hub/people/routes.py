@@ -11,11 +11,12 @@ import time
 from collections import deque
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from html import escape
 from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, no_audit_message
@@ -352,8 +353,22 @@ async def _redirect_uri(request: Request) -> str:
     return (await public_address(request.app.state, request)) + CALLBACK
 
 
+def _test_page(title: str, lines: list[str]) -> HTMLResponse:
+    """The answer of a test sign-in, in the tab it opened in. Provider text is escaped."""
+    body = "".join(f"<p>{escape(line)}</p>" for line in lines)
+    response = HTMLResponse(
+        f'<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="dark light">'
+        f"<title>{escape(title)}</title><h1>{escape(title)}</h1>{body}"
+        "<p>You can close this tab.</p>"
+    )
+    response.delete_cookie(SIGNIN_COOKIE, path="/api/hub/signin/")
+    return response
+
+
 @router.get("/api/hub/signin/sso")
-async def sign_in_sso(request: Request, next: str | None = None) -> Response:
+async def sign_in_sso(request: Request, next: str | None = None, test: bool = False) -> Response:
+    if test:  # open like all of sign-in, so the test checks its caller itself
+        require(request, HUB_APP, "admin")
     remember_origin(request)
     people = _people(request)
     config = await people.sso()
@@ -361,7 +376,7 @@ async def sign_in_sso(request: Request, next: str | None = None) -> Response:
         return _back_to_sign_in("Single sign-on is not set up. Use break-glass sign-in.")
     try:
         url, state = await request.app.state.oidc.begin(
-            config["issuer"], config["client_id"], await _redirect_uri(request), next
+            config["issuer"], config["client_id"], await _redirect_uri(request), next, test=test
         )
     except OidcError as exc:
         return _back_to_sign_in(exc.message)
@@ -419,6 +434,8 @@ async def sign_in_callback(
         person = person_of(claims, config.get("allowed_domain"), config["provider"])
     except OidcError as exc:
         log.info("A single sign-on attempt failed: %s", exc.message)
+        if flow.test:
+            return _test_page("The test sign-in failed", [exc.message])
         # Recorded up to the try limit per address, so a script cannot flood the audit trail.
         flood_key = f"sso|{_address(request)}"
         if request.app.state.failures.under(flood_key):
@@ -429,6 +446,16 @@ async def sign_in_callback(
         response = _back_to_sign_in(exc.message)
         response.delete_cookie(SIGNIN_COOKIE, path="/api/hub/signin/")
         return response
+    if flow.test:
+        return _test_page(
+            "Single sign-on works",
+            [
+                f"Name: {person.name}",
+                f"Email: {person.email or 'none sent'}",
+                f"Groups: {', '.join(person.groups) or 'none sent'}",
+                "Nothing changed: you are still signed in as before.",
+            ],
+        )
     user = await people.sso_user(
         config["issuer"], person.subject, person.email, person.name, person.groups
     )

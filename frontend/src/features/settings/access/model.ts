@@ -1,0 +1,96 @@
+/** People, roles and tokens: the hub's shapes and the rules that turn grants into chips and back. */
+import type { Role, Scope } from "../../../api/session";
+
+export type Spec = { role: Role; app: string } & Scope;
+export type Held = { role: Role; app: string; scope: Scope | null };
+export type SubjectKind = "user" | "group";
+export type GrantRow = Held & { id: string; subject_kind: SubjectKind; subject: string };
+export type Person = { id: string; kind: "sso" | "break_glass"; name: string; email: string | null; username?: string | null; groups: string[]; last_seen_at: string | null };
+export type People = { users: Person[]; grants: GrantRow[] };
+
+export const APPS: Record<string, string> = { omnikrux: "OmniKrux", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud" };
+/** One chip or one drawer choice for the same role everywhere: it is stored as one grant per app. */
+export const ALL_APPS = "*";
+
+export const ROLES: { id: Role; name: string; words: string }[] = [
+  { id: "admin", name: "Admin", words: "Everything in the app, including who has access" },
+  { id: "operator", name: "Operator", words: "Look and act: restart, scale, apply, acknowledge" },
+  { id: "viewer", name: "Viewer", words: "Look only" },
+  { id: "auditor", name: "Auditor", words: "Look only, plus the audit log and evidence export" },
+  { id: "member", name: "Member", words: "Only their own Compliance tasks. Compliance is not installed." },
+];
+export const roleName = (role: Role) => ROLES.find(r => r.id === role)?.name ?? role;
+
+/** Cluster and environment ids in words. */
+export type Names = { cluster(id: string): string; environment(id: string): string };
+
+export function scopeWords(app: string, scope: Scope | null, names: Names): string {
+  if (app === ALL_APPS) return "all apps";
+  const title = APPS[app] ?? app;
+  if (app === "kubernetes") return `${title}, ${scope?.cluster ? names.cluster(scope.cluster) + (scope.namespace ? ` / ${scope.namespace}` : "") : "all clusters"}`;
+  if (app === "infra" && scope?.environment) return `${title}, ${names.environment(scope.environment)}`;
+  return title;
+}
+
+export type Chip = { key: string; role: Role; app: string; scope: Scope | null; ids: string[] };
+
+const whole = (g: Held) => !g.scope?.cluster && !g.scope?.namespace && !g.scope?.environment;
+
+/** A role held unscoped on every app is one "all apps" chip; everything else is a chip per grant. */
+export function chips(grants: (Held & { id?: string })[]): Chip[] {
+  const out: Chip[] = [];
+  const merged = new Set<Held>();
+  for (const { id: role } of ROLES) {
+    const everywhere = Object.keys(APPS).map(app => grants.filter(g => g.role === role && g.app === app && whole(g)));
+    if (everywhere.some(found => found.length === 0)) continue;
+    const all = everywhere.flat();
+    all.forEach(g => merged.add(g));
+    out.push({ key: `all-${role}`, role, app: ALL_APPS, scope: null, ids: all.flatMap(g => g.id ?? []) });
+  }
+  grants.forEach((g, i) => { if (!merged.has(g)) out.push({ key: g.id ?? String(i), role: g.role, app: g.app, scope: g.scope, ids: g.id ? [g.id] : [] }); });
+  return out;
+}
+
+/** What the drawer holds. An empty list of clusters or environments means all of them. */
+export type Choice = { role: Role; app: string; clusters: string[]; onlySome: boolean; namespaces: string[]; environments: string[] };
+
+export const emptyChoice = (app = "kubernetes"): Choice => ({ role: "viewer", app, clusters: [], onlySome: false, namespaces: [], environments: [] });
+
+export const choiceOf = (chip: Chip): Choice => ({
+  ...emptyChoice(chip.app),
+  role: chip.role,
+  clusters: chip.scope?.cluster ? [chip.scope.cluster] : [],
+  onlySome: !!chip.scope?.namespace,
+  namespaces: chip.scope?.namespace ? [chip.scope.namespace] : [],
+  environments: chip.scope?.environment ? [chip.scope.environment] : [],
+});
+
+/** The grants a choice stands for. Empty while "Only some" has no namespace: never widen to all. */
+export function specs({ role, app, clusters, onlySome, namespaces, environments }: Choice): Spec[] {
+  if (app === ALL_APPS) return Object.keys(APPS).map(a => ({ role, app: a }));
+  if (app === "kubernetes" && clusters.length) {
+    if (clusters.length === 1 && onlySome) return namespaces.map(namespace => ({ role, app, cluster: clusters[0], namespace }));
+    return clusters.map(cluster => ({ role, app, cluster }));
+  }
+  if (app === "infra" && environments.length) return environments.map(environment => ({ role, app, environment }));
+  return [{ role, app }];
+}
+
+export const same = (g: Held, s: Spec) => g.role === s.role && g.app === s.app &&
+  (["cluster", "namespace", "environment"] as const).every(k => (g.scope?.[k] ?? null) === (s[k] ?? null));
+
+/** What saving a choice takes: new grants first, then the ones of the edited chip that it no longer names. */
+export function plan(held: GrantRow[], editing: string[], wanted: Spec[]): { add: Spec[]; remove: string[] } {
+  return {
+    add: wanted.filter(s => !held.some(g => same(g, s))),
+    remove: held.filter(g => editing.includes(g.id) && !wanted.some(s => same(g, s))).map(g => g.id),
+  };
+}
+
+/** The hub's own grant goes last: removing it first would take away the right to remove the rest. */
+export const removalOrder = (ids: string[], grants: GrantRow[]) => {
+  const hub = new Set(grants.filter(g => g.app === "omnikrux").map(g => g.id));
+  return [...ids].sort((x, y) => Number(hub.has(x)) - Number(hub.has(y)));
+};
+
+export const initials = (name: string) => name.split(/[\s\-_.@]+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "?";
