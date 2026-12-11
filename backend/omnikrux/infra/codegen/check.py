@@ -8,7 +8,7 @@ from omnikrux.infra.codegen import hetzner
 
 # a letter first and single hyphens, so `<key with _>__<suffix>` in the code reads back one way
 KEY = re.compile(r"(?=.{1,40}$)[a-z](-?[a-z0-9])*")
-PROVIDERS = ("aws", "azure", "gcp", "oci", "hetzner")
+PROVIDERS = ("aws", "azure", "gcp", "oci", "hetzner", "digitalocean")
 _BIG = ("aws", "azure", "gcp", "oci")  # the clouds with every neutral type
 _HETZNER = ("vm", "disk", "network", "firewall", "load_balancer", "certificate")
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
@@ -85,6 +85,9 @@ _ADOPTED_EXTRAS = {
     ("oci", "load_balancer"): ("subnet_ids",),
     ("oci", "certificate"): ("certificate_config",),
     ("oci", "kubernetes"): ("vcn_id",),
+    ("digitalocean", "vm"): ("image",),
+    ("digitalocean", "database"): ("node_count",),
+    ("digitalocean", "kubernetes"): ("node_pool",),
 }
 _FROM_A_LINK = {"subnet_id", "subnet_ids", "vcn_id", "network", "vpc_config"}
 
@@ -181,8 +184,9 @@ def _core(kind: str, value, field: str, provider: str, problems: list) -> None:
                 wrong(f".{i}.direction", "Choose in or out.")
             if r.get("protocol") not in ("tcp", "udp", "icmp", "all"):
                 wrong(f".{i}.protocol", "Choose tcp, udp, icmp or all.")
-            elif r["protocol"] == "all" and provider == "hetzner":
-                wrong(f".{i}.protocol", "Hetzner has no rule for all: add tcp, udp and icmp.")
+            elif r["protocol"] == "all" and provider in ("hetzner", "digitalocean"):
+                name = "Hetzner" if provider == "hetzner" else "DigitalOcean"
+                wrong(f".{i}.protocol", f"{name} has no rule for all: add tcp, udp and icmp.")
             ports = r.get("ports") or ""
             if ports and (r.get("protocol") not in ("tcp", "udp") or not _ports(ports)):
                 wrong(f".{i}.ports", "Use one port (443) or a range (8000-8100), for tcp or udp.")
@@ -192,7 +196,7 @@ def _core(kind: str, value, field: str, provider: str, problems: list) -> None:
                 wrong(f".{i}.peer", "Use an address range such as 10.0.0.0/16.")
             if r.get("action") not in ("allow", "deny"):
                 wrong(f".{i}.action", "Choose allow or deny.")
-            elif r["action"] == "deny" and provider in ("aws", "oci", "hetzner"):
+            elif r["action"] == "deny" and provider in ("aws", "oci", "hetzner", "digitalocean"):
                 wrong(f".{i}.action", "This cloud's firewall only has allow rules.")
     elif kind == "records":
         seen = set()
@@ -305,8 +309,25 @@ def _cloud(provider: str, type_: str, core: dict, problems: list) -> None:
         for x in core.get("listeners") or []:
             if str(x.get("protocol")).lower() not in fits:
                 problems.append(("core.listeners", f"Use {' or '.join(fits)} listeners here."))
+    if provider == "digitalocean":
+        _digitalocean(type_, core, problems)
     if (provider, type_) == ("oci", "database") and core.get("public"):
         problems.append(("core.public", "An Oracle database here has no public address."))
+
+
+def _digitalocean(type_: str, core: dict, problems: list) -> None:
+    if type_ == "vm" and core.get("disk_gb"):
+        problems.append(("core.disk_gb", "On DigitalOcean the disk comes with the droplet size."))
+    if type_ == "vm" and core.get("public_ip") is False:
+        problems.append(("core.public_ip", "A droplet here always has a public address."))
+    if type_ == "disk" and core.get("disk_type") not in ("ext4", "xfs", None):
+        problems.append(("core.disk_type", "Choose ext4 or xfs."))
+    if type_ == "network" and core.get("subnets"):
+        problems.append(("core.subnets", "A DigitalOcean VPC has no subnets."))
+    if type_ == "database" and core.get("backups_days") is not None:
+        problems.append(("core.backups_days", "DigitalOcean keeps 7 days of backups; leave empty."))
+    if type_ == "bucket" and core.get("encryption") is False:
+        problems.append(("core.encryption", "Spaces always encrypts what it holds."))
 
 
 # the names the Build form gives each field; a list's items are counted from 1
@@ -348,7 +369,7 @@ def _subnets(definition: dict, defs: dict, problems: list) -> None:
             continue
         listed = (network.get("core") or {}).get("subnets")
         listed = [s for s in listed if isinstance(s, dict)] if isinstance(listed, list) else []
-        if type_ == "vm" and not listed:
+        if type_ == "vm" and not listed and provider != "digitalocean":
             problems.append(("links", "That network has no subnet. Add one to it first."))
         elif type_ == "database" and provider == "aws":
             # a subnet without a zone takes turns, as codegen/aws.py writes them
@@ -373,7 +394,9 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
     if type_ not in CORE:
         problems.append(("type", "OmniKrux cannot build this type."))
     if provider not in PROVIDERS:
-        problems.append(("provider", "Choose AWS, Azure, Google Cloud, Oracle or Hetzner."))
+        problems.append(
+            ("provider", "Choose AWS, Azure, Google Cloud, Oracle, Hetzner or DigitalOcean.")
+        )
     if provider == "hetzner" and type_ in CORE and type_ not in _HETZNER:
         problems.append(("type", "Hetzner has no such block."))
     if not _text(definition.get("account_id")):
@@ -435,6 +458,10 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
         alone = core.get("public_ip") is False and "network" not in kinds
         if (provider, type_) == ("hetzner", "vm") and alone:
             problems.append(("links", "Without a public address, connect this to a network."))
+        unlimited = "network" not in kinds and not core.get("public")
+        if (provider, type_) == ("digitalocean", "database") and unlimited:
+            said = "Connect this to a network, so only its addresses may connect."
+            problems.append(("links", said))
         if provider in _NEEDS_NETWORK.get(type_, ()) and "network" not in kinds:
             problems.append(("links", "Connect this to a network."))
         needed = _NEW_EXTRAS.get((provider, type_), ())

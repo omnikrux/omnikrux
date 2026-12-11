@@ -19,7 +19,7 @@ OmniKrux is a web console for your infrastructure that runs on your own machine 
 | --- | --- |
 | **Kubernetes** | Every cluster and every kind, custom resources included. Live logs, shells, port-forwards, CPU and memory. Changes (edit, scale, restart, roll back, drain, delete) are shown as a diff first and run only after you confirm. |
 | **Monitoring** | Connects to the Prometheus and Loki you already run. Ready-made views, your own dashboards, Explore for metrics and logs, and alerts. Imports dashboards from a file or straight from Grafana. |
-| **Cloud accounts** | Connects Azure, AWS, Google Cloud, Oracle Cloud and Hetzner, and finds the Kubernetes clusters of the first four for you. |
+| **Cloud accounts** | Connects Azure, AWS, Google Cloud, Oracle Cloud, Hetzner and DigitalOcean, and finds the Kubernetes clusters of the first four for you. |
 | **Audit** | A record of every change, shell and secret reveal, with how it ended. |
 
 Everything works from the keyboard: `Ctrl K` opens commands, `:` jumps to a kind, `?` lists every shortcut.
@@ -92,7 +92,7 @@ The chart expects the three images in a registry your cluster can pull from (set
 | [Getting started](https://omnikrux.com/docs/user/getting-started) | Run OmniKrux, connect your clusters and look around. |
 | [Kubernetes](https://omnikrux.com/docs/user/kubernetes) | Browse, troubleshoot and change things safely. |
 | [Monitoring](https://omnikrux.com/docs/user/monitoring/) | Set up projects and sources, build dashboards, explore, alert, import from Grafana. |
-| [Cloud accounts](https://omnikrux.com/docs/user/cloud) | Connect Azure, AWS, Google Cloud, Oracle Cloud or Hetzner. |
+| [Cloud accounts](https://omnikrux.com/docs/user/cloud) | Connect Azure, AWS, Google Cloud, Oracle Cloud, Hetzner or DigitalOcean. |
 | [Audit and Settings](https://omnikrux.com/docs/user/audit-and-settings) | Read the audit log and manage clusters, accounts and preferences. |
 
 Working on the code? Start with [developer setup](https://omnikrux.com/docs/developer/setup), then [testing](https://omnikrux.com/docs/developer/testing) and [architecture](https://omnikrux.com/docs/developer/architecture). All guides are listed in [omnikrux.com/docs](https://omnikrux.com/docs/).

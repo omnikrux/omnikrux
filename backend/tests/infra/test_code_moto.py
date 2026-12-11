@@ -43,7 +43,7 @@ async def edited(client, url: str, body: dict) -> dict:
     answer = await client.post(url, json=body)
     assert answer.status_code == 201, answer.text
     plan = await ended(client, answer.json()["id"])
-    assert plan["status"] == "ready", plan
+    assert plan["status"] == "ready", plan["error"]
     return plan
 
 
@@ -121,7 +121,7 @@ async def test_written_code_edits_fields_and_a_grade_fix_apply_against_moto(tmp_
         answer = await client.post(f"/api/infra/grade/findings/{public['id']}/fix")
         assert answer.status_code == 201, answer.text
         plan = await ended(client, answer.json()["plan"]["id"])
-        assert plan["status"] == "ready", plan
+        assert plan["status"] == "ready", plan["error"]
         await applied(client, plan)
         block = aws(cloud, "s3", "get_public_access_block", Bucket=BUCKET)
         assert all(block["PublicAccessBlockConfiguration"].values()), block

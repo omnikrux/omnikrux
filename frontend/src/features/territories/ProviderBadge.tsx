@@ -10,6 +10,7 @@ export const PROVIDER_CODE: Record<BadgeProvider, string> = {
   kind: "KIND",
   onprem: "K8S",
   hetzner: "HZ",
+  digitalocean: "DO",
 };
 
 const PROVIDER_NAME: Record<BadgeProvider, string> = {
@@ -20,15 +21,16 @@ const PROVIDER_NAME: Record<BadgeProvider, string> = {
   kind: "kind (local Kubernetes)",
   onprem: "Kubernetes (on-premises or other)",
   hetzner: "Hetzner",
+  digitalocean: "DigitalOcean",
 };
 
 /** Falls back to the generic K8S identity for anything the backend did not classify. */
 export function knownProvider(p: string): Provider {
-  return p !== "hetzner" && p in PROVIDER_CODE ? (p as Provider) : "onprem";
+  return p !== "hetzner" && p !== "digitalocean" && p in PROVIDER_CODE ? (p as Provider) : "onprem";
 }
 
 /** Like knownProvider, but also for a cloud login, which has no cluster. */
-export const badgeProvider = (p: string): BadgeProvider => p === "hetzner" ? p : knownProvider(p);
+export const badgeProvider = (p: string): BadgeProvider => p === "hetzner" || p === "digitalocean" ? p : knownProvider(p);
 
 export function ProviderBadge({ provider, large = false }: { provider: BadgeProvider; large?: boolean }) {
   const p = badgeProvider(provider);

@@ -83,4 +83,5 @@ def make_adapters(
         "gcp": GcpAdapter(http, endpoints, dirs.gcloud),
         "oci": OciAdapter(http, endpoints, dirs.oci),
         "hetzner": TokenAdapter("hetzner", http, endpoints),
+        "digitalocean": TokenAdapter("digitalocean", http, endpoints),
     }

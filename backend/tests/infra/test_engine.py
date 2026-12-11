@@ -294,6 +294,11 @@ def test_a_run_writes_only_tf_files(tmp_path):
         pass
 
 
+def test_a_run_writes_the_code_byte_for_byte(tmp_path):
+    with Run("tofu", tmp_path, {"main.tf": "a\r\nb\n"}) as run:
+        assert run.read("main.tf") == b"a\r\nb\n"
+
+
 def test_helpers_for_drift_and_adopt():
     state = {"resources": [
         {"mode": "managed", "type": "aws_instance", "name": "web",

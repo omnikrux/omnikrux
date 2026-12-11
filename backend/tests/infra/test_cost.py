@@ -227,6 +227,34 @@ def test_kubernetes_counts_the_control_plane_and_the_fewest_nodes():
     assert aws.items == [("eks", 730), ("ec2:t3.medium", 730)]
 
 
+async def test_digitalocean_sizes_price_droplets_and_nodes_and_the_rest_says_why(priced):
+    priced.hub.accounts.append(
+        {"id": "do1", "provider": "digitalocean", "name": "do", "scope": "t"}
+    )
+    priced.hub.lend["do1"] = {"kind": "api_token", "token": "dop"}
+
+    def one(key, type_, **core):
+        return {"key": key, "type": type_, "provider": "digitalocean", "account_id": "do1",
+                "region": "fra1", "core": core, "extras": {}, "links": []}  # fmt: skip
+
+    pools = [{"size": "s-2vcpu-4gb", "min": 2}]
+    estate = [one("vm", "vm", size="s-2vcpu-4gb"), one("odd", "vm", size="s-nothing"),
+              one("k", "kubernetes", node_pools=pools), one("db", "database", engine="pg"),
+              one("v", "disk", size_gb=10), one("z", "dns_zone"), one("n", "network")]  # fmt: skip
+    lines, _ = await estimate(priced.app.state, {"do1": {"id": "do1", "provider": "digitalocean"}},
+                              estate)  # fmt: skip
+    by = {x["address"]: x for x in lines}
+    assert (by["vm"]["monthly_usd"], by["k"]["monthly_usd"]) == (24.0, 48.0)
+    assert by["odd"]["monthly_usd"] is None and by["odd"]["reason"] == "not in the price list"
+    assert "no database prices" in by["db"]["reason"] and "no volume prices" in by["v"]["reason"]
+    assert (by["z"]["usage_based"], by["n"]["monthly_usd"]) == (False, 0)
+    priced.lists.refused = {"digitalocean"}
+    priced.app.state.clock = lambda: NOW + timedelta(days=3)
+    refused, _ = await estimate(priced.app.state, {"do1": {"id": "do1", "provider": "digitalocean"}},
+                                estate[1:2])  # fmt: skip
+    assert refused[0]["reason"] == "the DigitalOcean token needs droplet:read"
+
+
 def accounts() -> dict:
     return {a: {"id": a, "provider": p} for a, p in ACCOUNTS}
 
