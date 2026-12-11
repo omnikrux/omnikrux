@@ -483,7 +483,7 @@ async def test_count_of_reads_remaining_item_count(monkeypatch, answer, expected
         return answer
 
     monkeypatch.setattr(resources_api, "_get_json", fake_get)
-    spec = SimpleNamespace(label_selector=None, list_path=lambda: "/api/v1/pods")
+    spec = SimpleNamespace(label_selector=None, list_path=lambda namespace=None: "/api/v1/pods")
     assert await resources_api._count_of(None, spec) == expected
 
 

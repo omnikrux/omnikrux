@@ -54,6 +54,7 @@ from omnikrux.resources.kinds import (
     target_problem,
 )
 from omnikrux.resources.yaml_out import dump_yaml, is_secret_resource
+from omnikrux.security.identity import identity_of, scopes
 
 log = logging.getLogger(__name__)
 
@@ -131,6 +132,8 @@ async def _owner_selector(api: ApiClient, namespace: str, owner: dict) -> str | 
 async def describe(
     cluster_id: str, namespace: str, name: str, request: Request, expected_uid: str | None = None
 ) -> PodDescribe:
+    await authz.require_read(request, cluster_id, namespace)
+
     async def events_of(api: ApiClient, uid: str) -> dict | Exception:
         try:
             return await read_json(
@@ -202,6 +205,9 @@ async def _target(
     request: Request, cluster_id: str, kind_key: str, name: str, namespace: str
 ) -> tuple[KindSpec, str | None, str]:
     """The kind's spec, the namespace (None for a cluster-scoped kind) and "ns/name" for words."""
+    await authz.require_read(
+        request, cluster_id, name if kind_key == "namespaces" else namespace or None
+    )
     spec = await _kind_spec(request, cluster_id, kind_key)
     ns = namespace or None
     if (problem := target_problem(spec, name, ns)) is not None:
@@ -301,6 +307,8 @@ async def revisions(cluster_id: str, namespace: str, name: str, request: Request
 
 @router.get("/pods/{namespace}/{name}/yaml")
 async def pod_yaml(cluster_id: str, namespace: str, name: str, request: Request) -> dict[str, str]:
+    await authz.require_read(request, cluster_id, namespace)
+
     async def run(api: ApiClient) -> dict[str, str]:
         pod = await read_pod(api, namespace, name, timeout=REQUEST_TIMEOUT)
         (pod.get("metadata") or {}).pop("managedFields", None)
@@ -336,7 +344,8 @@ async def _begin_audit(
         raise HTTPException(status_code=404, detail="Unknown cluster") from exc
     try:
         await authz.authorize(
-            entry.actor,
+            identity_of(request),
+            request.app.state.registry,
             entry.action,
             entry.cluster_id,
             None if object_kind == "nodes" else entry.namespace,
@@ -344,7 +353,7 @@ async def _begin_audit(
             object_name,
         )
     except NotAllowed as exc:
-        raise HTTPException(status_code=403, detail=exc.message) from exc
+        raise exc.http() from exc
     try:
         return await request.app.state.audit.begin(entry)
     except AuditUnavailable as exc:
@@ -496,14 +505,14 @@ async def reveal_secret(
 MAX_COUNTED_KINDS = 20
 
 
-async def _count_of(api: ApiClient, spec: KindSpec) -> int | None:
+async def _count_of(api: ApiClient, spec: KindSpec, namespace: str | None = None) -> int | None:
     """How many objects of the kind the cluster holds: one item is read and the server says how
     many remain. None when it doesn't say (a label selector turns that off): never a guess."""
     query = (
         ("limit", "1"),
         *((("labelSelector", spec.label_selector),) if spec.label_selector else ()),
     )
-    found = await _get_json(api, spec.list_path(), query)
+    found = await _get_json(api, spec.list_path(namespace), query)
     meta = found.get("metadata") or {}
     items = len(found.get("items") or [])
     if isinstance(meta.get("remainingItemCount"), int):
@@ -516,6 +525,12 @@ async def kind_counts(cluster_id: str, request: Request, kinds: str) -> dict[str
     """How many objects each named kind has on this cluster, for the kind tabs. A kind the cluster
     doesn't serve, or whose count can't be read, is null."""
     keys = list(dict.fromkeys(k for k in kinds.split(",") if k))[:MAX_COUNTED_KINDS]
+    identity = identity_of(request)
+    names = None  # the namespaces to count in, when the caller sees only some
+    if not authz.sees(identity, cluster_id, None):
+        if not (seen := scopes(identity, authz.APP)).sees_cluster(cluster_id):
+            raise HTTPException(status_code=404, detail=authz.UNKNOWN_CLUSTER)
+        names = sorted(seen.clusters[cluster_id] or ())
     try:
         served = (await request.app.state.catalog.cluster(cluster_id)).specs
     except KeyError as exc:
@@ -526,10 +541,13 @@ async def kind_counts(cluster_id: str, request: Request, kinds: str) -> dict[str
 
     async def run(api: ApiClient) -> dict[str, int | None]:
         async def one(spec: KindSpec | None) -> int | None:
-            if spec is None:
+            if spec is None or (names is not None and not spec.namespaced):
                 return None
             try:
-                return await _count_of(api, spec)
+                if names is None:
+                    return await _count_of(api, spec)
+                counts = await asyncio.gather(*(_count_of(api, spec, ns) for ns in names))
+                return None if None in counts else sum(counts)
             except Exception:  # noqa: BLE001 (forbidden or failing: no count for this kind)
                 return None
 
