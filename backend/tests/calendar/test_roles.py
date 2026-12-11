@@ -26,3 +26,23 @@ async def test_events_of_an_account_not_shared_with_you_are_not_shown(cal_two): 
     seen = lambda body: {e["key"].split("/")[0] for e in body["events"]}
     assert seen((await cal_two.client.get(RANGE, headers=ana)).json()) == {"acc_g", "acc_m"}
     assert seen((await cal_two.client.get(RANGE, headers=bo)).json()) == {"acc_m"}
+
+
+async def test_notes_on_an_event_follow_its_account(cal_two):  # noqa: F811
+    cal_two.hub.reach["acc_g"] = {"u-ana"}
+    key = "acc_g/ops/standup_20261202T093000Z"
+    ana, bo = as_person("calendar", "operator", "u-ana"), as_person("calendar", "operator", "u-bo")
+    note = {"kind": "event", "key": key, "text": "Ana's private note"}
+    assert (
+        await cal_two.client.put("/api/calendar/notes", json=note, headers=ana)
+    ).status_code == 200
+    read = {"kind": "event", "key": key}
+    got = await cal_two.client.get("/api/calendar/notes", params=read, headers=ana)
+    assert got.json()["text"] == "Ana's private note"
+    assert (
+        await cal_two.client.get("/api/calendar/notes", params=read, headers=bo)
+    ).status_code == 404
+    overwrite = await cal_two.client.put(
+        "/api/calendar/notes", json=note | {"text": ""}, headers=bo
+    )
+    assert overwrite.status_code == 404

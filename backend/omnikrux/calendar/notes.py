@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.calendar.audit import run_audited
 from omnikrux.calendar.models import Note, now, utc
+from omnikrux.calendar.reminders import in_reach
 from omnikrux.calendar.status import add_dropped, iso
 from omnikrux.calendar.web import Session, fail, new_id
 
@@ -40,8 +41,9 @@ async def note_of(session: AsyncSession, kind: str, key: str) -> Note | None:
 
 
 @router.get("/notes")
-async def read_note(kind: Kind, key: str, session: Session) -> dict:
+async def read_note(kind: Kind, key: str, request: Request, session: Session) -> dict:
     checked(kind, key)
+    await in_reach(request, kind, key)
     note = await note_of(session, kind, key)
     return {"text": note.text if note else "", "updated_at": iso(note.updated_at) if note else None}
 
@@ -49,6 +51,7 @@ async def read_note(kind: Kind, key: str, session: Session) -> dict:
 @router.put("/notes")
 async def save_note(body: NoteIn, request: Request, session: Session) -> dict:
     checked(body.kind, body.key)
+    await in_reach(request, body.kind, body.key)
     note = await note_of(session, body.kind, body.key)
 
     async def work() -> dict:

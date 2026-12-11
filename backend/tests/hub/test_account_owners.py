@@ -12,10 +12,10 @@ from tests.hub.test_accounts_api import _caldav
 from tests.hub.test_nextcloud import Cloud, _start, _status
 
 ISSUER = "https://idp.example"
-EMAIL_VIEWER = Grant("viewer", "email")
+EMAIL_OPERATOR = Grant("operator", "email")
 
 
-def _person(hub, name, groups=(), grant=EMAIL_VIEWER):
+def _person(hub, name, groups=(), grant=EMAIL_OPERATOR):
     people = hub.app.state.people
     user = hub.run(people.sso_user(ISSUER, name, f"{name}@example.com", name, list(groups)))
     if grant:
@@ -123,10 +123,12 @@ def test_older_accounts_belong_to_the_administrator_who_hands_them_over(hub):
 def test_an_account_goes_only_to_someone_who_can_open_accounts(hub):
     old = _caldav(hub)["id"]
     kay = _person(hub, "kay", grant=Grant("viewer", "kubernetes"))
+    mel = _person(hub, "mel", grant=Grant("member", "email"))  # Member: nothing in Email
     picker = hub.get("/api/hub/accounts/people").json()
-    assert kay.id not in {u["id"] for u in picker["users"]}
-    refused = hub.put(f"/api/hub/accounts/{old}/owner", json={"user_id": kay.id})
-    assert refused.status_code == 422
+    assert {kay.id, mel.id}.isdisjoint({u["id"] for u in picker["users"]})
+    for who in (kay, mel):
+        refused = hub.put(f"/api/hub/accounts/{old}/owner", json={"user_id": who.id})
+        assert refused.status_code == 422
     assert hub.run(hub.app.state.accounts.store.get(old)).owner_id is None
 
 
@@ -144,6 +146,10 @@ def test_a_sign_in_started_by_one_person_cannot_be_finished_by_another(hub):
         "/api/hub/oauth/callback", params={"state": state, "code": "c"}, follow_redirects=False
     )
     assert "sign_in_failed" in back.headers["location"]
+    assert hub.delete(f"/api/hub/accounts/nextcloud/{sid}").status_code == 200  # not Bo's to end
+    _as(hub, ana)
+    assert _status(hub, sid)["status"] != "expired"
+    _as(hub, bo)
     cloud.grant = True
     assert _status(hub, sid)["status"] == "expired"
     assert _listed(hub) == []
@@ -179,6 +185,25 @@ def test_only_people_with_mail_or_calendar_or_console_grants_manage_accounts(hub
     assert hub.get("/api/hub/oauth-clients").status_code == 200
     change = hub.put("/api/hub/oauth-clients/google", json={"client_id": "x"})
     assert change.status_code == 403
+
+
+def test_reaching_out_to_a_server_takes_an_operator(hub):
+    """Connecting or testing an account opens a connection to any host: not for readers."""
+    probe = {"protocol": "imap", "server": {"host": "10.0.0.5", "port": 6443, "security": "none"}}
+    readers = [
+        _person(hub, "vic", grant=Grant("viewer", "email")),
+        _person(hub, "aud", grant=Grant("auditor", "omnikrux")),
+        _person(hub, "opo", grant=Grant("operator", "omnikrux")),
+    ]
+    for reader in readers:
+        _as(hub, reader)
+        assert hub.get("/api/hub/accounts").status_code == 200
+        for path in ("cert-fingerprint", "password/test", "password"):
+            answer = hub.post(f"/api/hub/accounts/{path}", json=probe)
+            assert answer.status_code == 403, (reader.name, path)
+        assert "Operator on Email or Calendar" in answer.json()["detail"]["message"]
+    _as(hub, _person(hub, "ops", grant=Grant("operator", "calendar")))
+    assert hub.post("/api/hub/accounts/cert-fingerprint", json=probe).status_code != 403
 
 
 def test_notices_about_an_account_reach_only_its_users(hub):

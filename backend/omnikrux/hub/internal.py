@@ -378,12 +378,18 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
         body = json.loads(raw) if raw else None
     except ValueError:
         raise _relay_error(400, "bad_relay_body", "The call body is not JSON.") from None
-    # the person the calling app acts for goes along, so the other app answers only for them
-    person = request.headers.get(IDENTITY_HEADER)
-    try:
-        extra = {IDENTITY_HEADER: Identity.decode(person).encode()} if person else None
-    except (ValueError, TypeError, KeyError):
-        raise _relay_error(400, "bad_identity", "The caller's identity can't be read.") from None
+    # the person the calling app acts for goes along, so the other app answers only for them;
+    # rebuilt from the hub's records, as the calling app only knows its own grants
+    extra = None
+    if person := request.headers.get(IDENTITY_HEADER):
+        try:
+            named = Identity.decode(person)
+        except (ValueError, TypeError, KeyError):
+            named = None
+        who = named and await request.app.state.people.by_id(named)
+        if who is None:
+            raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
+        extra = {IDENTITY_HEADER: who.for_app(app_id).encode()}
     try:
         status, answer = await directory.relay(
             app, request.method, f"/internal/{path}", body, RELAY_SECONDS, extra

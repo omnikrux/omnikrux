@@ -489,6 +489,17 @@ class People:
         groups = frozenset(user.groups or []) if fresh else frozenset()
         return Person(user.id, groups, user.kind == "break_glass")
 
+    async def by_id(self, identity: Identity) -> Identity | None:
+        """The caller an app named, with their grants as they are now (an app is only told its
+        own grants), or None when they are gone."""
+        if identity.kind == "token":
+            return await self.token_by_id(identity.id)
+        async with self._sessionmaker() as session:
+            user = await session.get(UserRecord, identity.id)
+            if user is None:
+                return None
+            return identity_of_user(user, identity.method, await self._grants(session, user), None)
+
     async def by_credential(self, credential: tuple[str, str]) -> Identity | None:
         kind, key = credential
         return await (self.session_by_key(key) if kind == "session" else self.token_by_id(key))

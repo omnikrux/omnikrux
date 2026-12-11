@@ -133,15 +133,26 @@ async def test_relay_passes_the_person_along(tmp_path):
         return JSONResponse({}, status_code=201)
 
     sock = bind()
-    who = Identity("user", "u-ana", "Ana", "u-ana", "sso", (Grant("operator", "email"),))
     async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        people = s.hub.state.people
+        user = await people.sso_user("https://idp.example", "u1", "ana@example.com", "Ana", [])
+        await people.add_grant("user", user.id, Grant("operator", "email"))
+        await people.add_grant("user", user.id, Grant("viewer", "calendar"))
+        # what Email was told: only its own grants
+        told = Identity(
+            "user", user.id, "Ana", "ana@example.com", "sso", (Grant("admin", "email"),)
+        )
         await register(s, "calendar", f"http://127.0.0.1:{sock.getsockname()[1]}")
         url = URL(f"{s.internal}/internal/relay/calendar/invites", encoded=True)
-        sent = {HEADER: KEYS["email"], IDENTITY_HEADER: who.encode()}
+        sent = {HEADER: KEYS["email"], IDENTITY_HEADER: told.encode()}
         assert (await call("POST", url, json={}, headers=sent))[0] == 201
         assert (await call("POST", url, json={}, headers={HEADER: KEYS["email"]}))[0] == 201
-        assert [Identity.decode(got[0]), got[1]] == [who, None]  # background work: no person
-        bad = {HEADER: KEYS["email"], IDENTITY_HEADER: "not-an-identity"}
-        status, body = await call("POST", url, json={}, headers=bad)
-        assert (status, body["detail"]["code"]) == (400, "bad_identity")
+        # Calendar hears the person's own Calendar grants, from the hub's records, not Email's word
+        assert Identity.decode(got[0]).grants == (Grant("viewer", "calendar"),)
+        assert got[1] is None  # background work: no person
+        gone = Identity("user", "u-gone", "Gone", "gone", "sso", ())
+        for bad in ("not-an-identity", gone.encode()):
+            headers = {HEADER: KEYS["email"], IDENTITY_HEADER: bad}
+            status, body = await call("POST", url, json={}, headers=headers)
+            assert (status, body["detail"]["code"]) == (400, "bad_identity")
         assert len(got) == 2

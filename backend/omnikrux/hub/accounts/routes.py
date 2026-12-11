@@ -35,7 +35,7 @@ from omnikrux.hub.accounts.service import AccountService, LendError
 from omnikrux.hub.accounts.store import Account, AccountTaken
 from omnikrux.hub.address import is_local, public_address, remember_origin
 from omnikrux.hub.api import audited, audited_change
-from omnikrux.hub.people.gate import ACCOUNT_APPS
+from omnikrux.hub.people.gate import opens_accounts
 from omnikrux.joinkey import caller
 
 log = logging.getLogger(__name__)
@@ -496,7 +496,10 @@ async def nextcloud_status(sign_in_id: Annotated[str, Field(max_length=100)], re
 
 @router.delete("/api/hub/accounts/nextcloud/{sign_in_id}")
 async def nextcloud_cancel(sign_in_id: Annotated[str, Field(max_length=100)], request: Request):
-    _service(request).nextcloud.drop(sign_in_id)
+    service = _service(request)
+    waiting = service.nextcloud.get(sign_in_id)
+    if waiting is not None and waiting.person == (await service.person(request)).id:
+        service.nextcloud.drop(sign_in_id)
     return {"status": "cancelled"}
 
 
@@ -613,7 +616,7 @@ async def _takers(service) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(people who can open Settings, Accounts, every grant). Only they can be handed an
     account: anyone else could never see, share or remove it again."""
     users, grants = await service.people.users(), await service.people.grants()
-    reach = [g for g in grants if g["app"] in ACCOUNT_APPS]
+    reach = [g for g in grants if opens_accounts(g["app"], g["role"], "viewer")]
     takers = [
         u
         for u in users

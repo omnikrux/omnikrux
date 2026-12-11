@@ -536,6 +536,7 @@ class Scheduler:
             "link": target.link,
             "level": "info",
             "channels": r.channels,
+            "bell_only": r.channels == [],  # every channel unticked: not even the default one
             "late": late,
         }
         if r.target_kind == "event":  # in the bell only for people who may use the account

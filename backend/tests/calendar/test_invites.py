@@ -267,7 +267,15 @@ async def test_an_invite_never_lands_in_a_calendar_the_person_may_not_use(dav):
     refused = await dav.cal.client.post("/internal/invites", json=body, headers=bo)
     assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "no_invite_calendar")
     assert dav.stored() == []
+    reader = as_person("calendar", "viewer", "u-ana")  # Ana's calendar, but Ana only reads
+    refused = await dav.cal.client.post("/internal/invites", json=body, headers=reader)
+    assert refused.json()["detail"]["code"] == "no_invite_calendar" and dav.stored() == []
     ana = as_person("calendar", "operator", "u-ana")
     assert (
         await dav.cal.client.post("/internal/invites", json=body, headers=ana)
     ).status_code == 201
+    # Bo's settings never show which of Ana's calendars was chosen
+    seen = (await dav.cal.client.get("/api/calendar/invite-calendar", headers=bo)).json()
+    assert (seen["current"], seen["chosen_elsewhere"]) == (None, True)
+    seen = (await dav.cal.client.get("/api/calendar/invite-calendar", headers=ana)).json()
+    assert seen["current"]["account_id"] == "acc_d" and not seen["chosen_elsewhere"]

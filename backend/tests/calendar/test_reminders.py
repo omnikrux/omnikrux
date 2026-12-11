@@ -57,13 +57,22 @@ async def test_due_reminder_sends_title_only_and_is_marked_sent(cal):
     assert answer.json()["fire_at"] == "2026-12-03T09:00:00Z"
     await fire(cal)
     (notice,) = cal.hub.notices
-    assert set(notice) == {"app", "title", "when", "link", "level", "channels", "late"}
+    assert set(notice) == {"app", "title", "when", "link", "level", "channels", "bell_only", "late"}
     assert notice["title"] == "Renew cert" and notice["late"] is False
+    assert notice["bell_only"] is False  # no channels picked: the default one
     assert notice["link"] == f"/#/calendar/task/{t['id']}"
     assert NOTES not in str(notice)
     assert (await stored(cal, t["id"]))["state"] == "sent"
     await fire(cal, 1)
     assert len(cal.hub.notices) == 1
+
+
+async def test_a_reminder_with_every_channel_unticked_stays_in_the_bell(cal):
+    t = await task(cal, due_date="2026-12-04")
+    when = {"when": "day_before", "time": "09:00", "channels": []}
+    assert (await remind(cal, "task", t["id"], when)).status_code == 200
+    await fire(cal)
+    assert cal.hub.notices[0]["bell_only"] is True
 
 
 async def test_missed_reminder_goes_out_late(cal):
