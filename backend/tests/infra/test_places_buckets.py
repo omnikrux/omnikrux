@@ -139,6 +139,24 @@ async def test_a_gcp_state_moves_to_a_gcs_bucket_encrypted_and_back(infra, cloud
     assert method == "DELETE" and headers["Authorization"] == "Bearer tok"
 
 
+async def test_the_empty_state_gcs_writes_on_a_first_read_is_removed_by_the_check(
+    infra, cloud, monkeypatch
+):
+    # real OpenTofu's gcs backend writes an empty state when a new key is first read (L32)
+    read = BucketRun.pull
+
+    async def pull(self):
+        return await read(self) or json.dumps({"version": 4, "lineage": "new"}).encode()
+
+    monkeypatch.setattr(BucketRun, "pull", pull)
+    url = "https://storage.googleapis.com/storage/v1/b/shop-states/o/gcp%2Fprod%2Fdefault.tfstate"
+    infra.app.state.http = http = Http({url: ""})
+    answer = await infra.client.post("/api/infra/environments/gcp/place/plan",
+                                     json={"kind": "gcs", "bucket": "shop-states"})  # fmt: skip
+    assert all(c["ok"] for c in answer.json()["checks"]), answer.json()["checks"]
+    assert [(m, u) for m, u, _h, _b in http.calls] == [("DELETE", url)]
+
+
 async def test_a_gcs_place_is_checked_and_reached_only_by_its_own_cloud(infra, cloud):
     for bad in ({"kind": "gcs"}, {"kind": "gcs", "bucket": "Bad Name"},
                 {"kind": "gcs", "bucket": "ok-name", "key": "../up"}):  # fmt: skip

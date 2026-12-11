@@ -786,6 +786,14 @@ async def _check(state, name, environment, accounts, place, *, empty=False) -> d
             "ok": False,
             "message": exc.message.replace("The output says why.", hint),
         }
+    if empty and found and not json.loads(found).get("resources"):
+        # the gcs and azurerm backends write an empty state when a key is first read, and only
+        # that write opens with a fresh key: remove it, or the move can't write there (L32)
+        try:
+            await _remove_old(state, accounts, place)
+        except CloudError as exc:
+            return {"name": name, "ok": False, "message": exc.message}
+        found = None
     if empty and not _empty(found):
         return {"name": name, "ok": False, "message": "A state is already at this key."}
     return {"name": name, "ok": True, "message": "Reached with the write login."}
