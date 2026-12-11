@@ -305,6 +305,9 @@ export const TerritoryTable = memo(function TerritoryTable({
     const ref = { clusterId: row.cluster_id, uid: row.uid };
     // Another row (by a key, a row menu or the palette) would take the selection from the edit.
     if (rowKey(row.cluster_id, row.uid) !== selectedKey && keepUnsavedEdit()) return;
+    // The palette (in the startup bundle) lists every action: without Operator a shell or a change
+    // opens the details instead, where its disabled button says why.
+    if ((action === "shell" || action in TOOL_LABEL) && denied(row.cluster_id, row.namespace) !== null) action = "details";
     switch (action) {
       case "details":
         if (from === "key") toggle(row);

@@ -2,7 +2,6 @@ import { registerDialogRoot } from "../chrome/dialogLifecycle";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Cluster, KindInfo, ResourceRow } from "../../api/types";
 import { rowActions, type RowAction } from "../actions/tools";
-import { useOperatorDenied } from "../actions/access";
 import { useStartAction } from "../actions/useActions";
 import { capsOf, pageKey, pressed } from "../chrome/shortcuts";
 import { usePinnedKinds } from "../settings/pinnedKinds";
@@ -130,7 +129,6 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const canChange = useStartAction() !== null;
-  const denied = useOperatorDenied();
 
   const commands = useMemo(() => {
     const selected = selection && {
@@ -142,11 +140,10 @@ export function CommandPalette({
         logs: true,
         shell: true,
         workloadLogs: true,
-        operator: denied(selection.row.cluster_id, selection.row.namespace) === null,
       }),
     };
     return buildCommands({ pinned, kinds: kinds ?? NO_KINDS, onKind, selected, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml });
-  }, [pinned, kinds, selection, canChange, denied, onKind, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml]);
+  }, [pinned, kinds, selection, canChange, onKind, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml]);
 
   const split = splitQuery(query);
   const kindsOnly = mode === "kinds" || split.kindsOnly;
