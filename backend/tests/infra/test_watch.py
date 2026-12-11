@@ -183,11 +183,26 @@ async def test_an_oci_audit_write_checks_the_environment_holding_it(infra):
             Resource(id="r3", account_id="oci1", provider="oci", native_id=vm, name="web",
                      type="Instance", scope=comp, region="eu-frankfurt-1", first_seen=NOW,
                      last_seen=NOW),
+            Resource(id="r4", account_id="oci1", provider="oci", native_id=comp, name="app",
+                     type="Compartment", scope="ten", region=None, first_seen=NOW, last_seen=NOW),
         ])  # fmt: skip
         await session.commit()
     t.logs["oci"].events = [(NOW - timedelta(minutes=1), ["ocid1.bucket.oc1..b", "shop-logs"])]
     await t.state.watcher.tick()
     assert t.checked == ["o"] and t.logs["oci"].asked[0][1] == [("eu-frankfurt-1", comp)]
+
+
+async def test_a_gcp_account_with_no_project_scanned_is_a_watch_problem_not_quiet(infra):
+    t = await setup(infra)
+    infra.hub.accounts.append({"id": "gcp1", "provider": "gcp", "name": "Shop", "scope": "p1"})
+    t.logs["gcp"] = Log()
+    async with t.state.sessionmaker() as session:
+        session.add(Environment(id="g", service="shop", name="g", account_ids=["gcp1"],
+                                definitions=[], code={"main.tf": "#"}, created_at=NOW,
+                                state=t.state.box.encrypt(json.dumps(held("shop-assets")).encode())))  # fmt: skip
+        await session.commit()
+    await t.state.watcher.tick()
+    assert t.logs["gcp"].asked == [] and t.state.watcher.problems["gcp1"] == watch.NO_PLACE
 
 
 async def test_writes_during_its_own_apply_are_not_drift(infra):

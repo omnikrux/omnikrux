@@ -342,7 +342,12 @@ async def collect(ctx: Ctx) -> Collected:
             )
             public = {r.get("resource") for r in policies}
             for f in out[mark:]:
-                if f.kind == "bucket" and f.native_id in public:
+                # an enforced bucket stays private whatever its IAM grants (the public Fix)
+                if (
+                    f.kind == "bucket"
+                    and f.native_id in public
+                    and f.facts.get("public") is not False
+                ):
                     f.facts["public"] = f.cells["public"] = True
                 elif f.kind == "bucket":  # no public grant: the grade passes it
                     f.cells["public"] = f.facts.setdefault("public", False)

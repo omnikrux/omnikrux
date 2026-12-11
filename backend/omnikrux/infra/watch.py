@@ -31,6 +31,7 @@ INTERVAL = timedelta(minutes=5)
 SKEW = timedelta(seconds=30)  # between the cloud's clock and the app's, around an apply
 UNREADABLE = "OmniKrux couldn't read this activity log."
 NO_REGION = "This account scans no region, so its activity log is not read."
+NO_PLACE = "No project or compartment of this account has been scanned yet, so its log is not read."
 
 log = logging.getLogger(__name__)
 
@@ -90,6 +91,8 @@ class Watcher:
                 .where(Resource.provider.in_(("gcp", "oci")))
                 .distinct()
             ):
+                if not scope or (provider == "oci" and not region):
+                    continue  # OCI identity resources (compartments, users) have no region
                 place = scope if provider == "gcp" else (region, scope)
                 places.setdefault(account_id, set()).add(place)
             await session.commit()
@@ -104,6 +107,9 @@ class Watcher:
                 scopes = sorted({n.split("/")[2] for n in held if n.startswith("/subscriptions/")})
             elif account["provider"] in ("gcp", "oci"):
                 scopes = sorted(places.get(account["id"], ()))
+                if not scopes:  # a missing read is never "no drift"
+                    problems[account["id"]] = NO_PLACE
+                    continue
             else:
                 # shortcut: CloudTrail keeps global events (IAM, Route 53) in us-east-1, read
                 # only when the account scans it; the full check catches the rest

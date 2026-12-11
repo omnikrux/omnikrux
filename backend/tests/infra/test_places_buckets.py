@@ -184,3 +184,31 @@ async def test_without_the_stub_an_oci_move_says_not_yet(infra, cloud):
         "kind": "oci", "namespace": "axns", "bucket": "states", "region": "eu-frankfurt-1"})  # fmt: skip
     to = next(c for c in answer.json()["checks"] if c["name"] == "to")
     assert not to["ok"] and cloud.held == {}
+
+
+async def test_a_state_bucket_plan_for_google_cloud_and_oci(infra, cloud, monkeypatch):
+    from tests.infra.test_code_edit import CHANGE, FakeRun
+
+    runs = infra.app.state.runs
+
+    async def no_env(run, plan, environment, write=False):
+        pass
+
+    monkeypatch.setattr(runs, "_run", lambda plan, environment: FakeRun(CHANGE))
+    monkeypatch.setattr(runs, "_env", no_env)
+    body = {"name": "shop-states", "region": "europe-west1"}
+    answer = await infra.client.post("/api/infra/accounts/gcp1/state-bucket/plan", json=body)
+    assert answer.status_code == 201, answer.text
+    assert answer.json()["place"] == {"kind": "gcs", "bucket": "shop-states"}
+    async with infra.app.state.sessionmaker() as session:
+        [d] = (await session.get(Environment, answer.json()["environment_id"])).definitions
+    assert (d["provider"], d["type"], d["extras"]) == ("gcp", "bucket", {"name": "shop-states"})
+    assert d["core"] == {"public": False, "versioning": True, "encryption": True}
+
+    body = {"name": "shop-states", "region": "eu-frankfurt-1"}
+    answer = await infra.client.post("/api/infra/accounts/oci1/state-bucket/plan", json=body)
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "invalid_place"
+    answer = await infra.client.post("/api/infra/accounts/oci1/state-bucket/plan",
+                                     json=body | {"namespace": "axns"})  # fmt: skip
+    # OCI plans wait for the Oracle Cloud plan and apply work
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "not_yet", answer.text

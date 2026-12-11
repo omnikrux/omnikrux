@@ -63,7 +63,7 @@ IN_CODE = ("OmniKrux can't write this value into the code field by field. Put it
 # Azure application ids of its portal and CLI, as an Activity Log event's claims name them
 AZURE_APPS = {"c44b4083-3bb0-49c1-b47d-974e53cbdf3c": "the Azure portal",
               "04b07795-8ddb-461a-bbee-02f9e1bf7b46": "the Azure CLI"}  # fmt: skip
-READ_ONLY = ("get", "list", "describe", "lookup", "head")
+READ_ONLY = ("get", "list", "describe", "lookup", "head", "aggregatedlist", "testiampermissions")
 
 router = APIRouter()
 

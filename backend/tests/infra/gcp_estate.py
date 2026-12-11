@@ -96,6 +96,7 @@ def estate(cloud) -> None:
     add(PROD, "storage.googleapis.com/Bucket", "//storage.googleapis.com/shop-logs",
         {"name": "shop-logs", "iamConfiguration": {"publicAccessPrevention": "enforced"}},
         location="us", labels=SHOP)  # fmt: skip
+    g.public.add("//storage.googleapis.com/shop-logs")  # granted, but enforced keeps it private
     add(PROD, "container.googleapis.com/Cluster", GKE, {
         "name": "shop-gke", "currentMasterVersion": "1.31.2-gke.100", "currentNodeCount": 3,
         "network": f"projects/{HOST}/global/networks/shared-vpc",
