@@ -6,10 +6,11 @@ token never reaches code or disk; no real Hetzner project answered it."""
 import asyncio
 import json
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from tests.fakecloud import HETZNER_TOKEN
-from tests.infra.hetzner_estate import SECRET
+from tests.infra.hetzner_estate import SECRET, estate
 from tests.infra.test_codify import RECORDED, FakeTofu, call, code_of, codify, stored, written
 from tests.infra.test_hetzner_scan import hetzner_app
 
@@ -36,10 +37,9 @@ CLOUD = {  # import id to what the provider reads for it
 }
 
 
-async def test_hetzner_code_imports_and_plans_nothing(tmp_path, fake_cloud):
-    from tests.infra.hetzner_estate import estate
-
-    assert not set(HETZNER) & set(RECORDED)
+@asynccontextmanager
+async def written_hetzner(tmp_path, fake_cloud):
+    """The scanned project, split, accepted and written as code."""
     estate(fake_cloud)
     async with hetzner_app(tmp_path, fake_cloud) as it:
         tofu = FakeTofu(CLOUD, HETZNER, SCHEMA)
@@ -51,7 +51,12 @@ async def test_hetzner_code_imports_and_plans_nothing(tmp_path, fake_cloud):
         run = await codify(it, split["states"])
         assert run["status"] == "done", run
         await written(it)
+        yield it, tofu, run
 
+
+async def test_hetzner_code_imports_and_plans_nothing(tmp_path, fake_cloud):
+    assert not set(HETZNER) & set(RECORDED)
+    async with written_hetzner(tmp_path, fake_cloud) as (it, tofu, run):
         code = await code_of(it)
         assert 'provider "hcloud"' in code and '"hetznercloud/hcloud"' in code
         for tf in {a.split(".")[0] for a in CLOUD.values()} - {"hcloud_server"}:

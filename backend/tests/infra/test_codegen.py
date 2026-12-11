@@ -155,7 +155,7 @@ def hetzner_environment():
                 {"cidr": "10.0.0.0/16", "subnets": [{"name": "front", "cidr": "10.0.1.0/24"}]}),
             one("web-fw", "firewall", {"rules": rules}),
             one("web", "vm",
-                {"size": "cx22", "image": "ubuntu-24.04", "disk_gb": 40, "public_ip": True},
+                {"size": "cx22", "image": "ubuntu-24.04", "public_ip": True},
                 ("net", "network"), ("web-fw", "firewall")),
             one("data", "disk", {"size_gb": 100, "disk_type": "ext4"}, ("web", "attach")),
             one("cert", "certificate", {"domains": ["shop.example.com"]}),
@@ -169,8 +169,6 @@ def hetzner_environment():
 def test_hetzner_types():
     environment = hetzner_environment()
     for d in environment["definitions"]:
-        # a disk_gb on a server is its type's, never written
-        d["core"].pop("disk_gb", None)
         assert codegen.validate(d) == [], d["key"]
     check_golden("hetzner", codegen.render(environment))
 
