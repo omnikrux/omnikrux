@@ -12,6 +12,7 @@ import logging
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from urllib.parse import quote
 
 from sqlalchemy import delete, select
 
@@ -30,6 +31,7 @@ GOOGLE = (
     "so OmniKrux does not read it."
 )
 LATER = "Spend for this cloud comes with a later release."
+MAX_EXPORT_TEXT = 3_000_000_000
 MAX_EXPORT_BYTES = 300 * 1024 * 1024
 # shortcut: Azure and Oracle group by the tag keys "service" and "environment" only (one key per
 # query); AWS reads every tag the landing knows. Upgrade when users tag with app= or env=.
@@ -109,7 +111,7 @@ async def oci(ctx, source, start: date, end: date):
             body["groupByTag"] = [{"key": key}]
         token = None
         while True:
-            url = base + (f"?page={token}" if token else "")
+            url = base + (f"?page={quote(token)}" if token else "")
             page, token = await _page(ctx, "POST", url, "read the costs", json.dumps(body).encode())
             for item in page.get("items") or []:
                 tag = next(
@@ -159,7 +161,11 @@ def _read_export(
     text = io.TextIOWrapper(
         gzip.GzipFile(fileobj=io.BytesIO(data)) if gz else io.BytesIO(data), encoding="utf-8"
     )
+    seen = 0
     for line in csv.DictReader(text):
+        seen += sum(map(len, line.values()))
+        if seen > MAX_EXPORT_TEXT:  # a gzip file can hold ten times its size
+            raise CloudError("The cost export is larger than OmniKrux reads once unpacked.")
         low = {k.lower(): v for k, v in line.items() if k}
         when = low.get("line_item_usage_start_date") or low.get("lineitem/usagestartdate") or ""
         cost = low.get("line_item_unblended_cost") or low.get("lineitem/unblendedcost")
@@ -186,7 +192,7 @@ async def aws(ctx, source, start: date, end: date):
     if not source.bucket:
         raise CloudError("Say which S3 bucket holds the cost export.")
     _, keys = await _keys(ctx)
-    wanted = {start.strftime("%Y-%m"), end.strftime("%Y-%m")}
+    wanted = {(start + timedelta(days=i)).strftime("%Y-%m") for i in range((end - start).days + 1)}
     listed, token = [], None
     while True:
         asked = {"Bucket": source.bucket, "Prefix": source.prefix or ""} | (
@@ -270,6 +276,8 @@ async def sync(state, account: dict) -> None:
         else:
             source.error, source.fetched_at, source.currency = None, now, currency
             rows = {k: v for k, v in rows.items() if start.isoformat() <= k[0] <= end.isoformat()}
+        if source.error:
+            source.fetched_at = None  # a failed source shows its reason, never an old date
         await session.execute(delete(Spend).where(Spend.account_id == account["id"]))
         if source.error is None:
             session.add_all(
@@ -286,7 +294,11 @@ def refresh(state, accounts: list[dict]) -> list[str]:
         if account["provider"] in SUPPORTED and account["id"] not in state.spend_tasks:
             task = asyncio.create_task(sync(state, account))
             state.spend_tasks[account["id"]] = task
-            task.add_done_callback(lambda _t, i=account["id"]: state.spend_tasks.pop(i, None))
+            task.add_done_callback(
+                lambda t, i=account["id"]: (
+                    state.spend_tasks.get(i) is t and state.spend_tasks.pop(i)
+                )
+            )
             started.append(account["id"])
     return started
 

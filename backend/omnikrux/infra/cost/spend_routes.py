@@ -173,5 +173,7 @@ async def spend_aws(account_id: str, body: AwsSource, request: Request, session:
     )  # what was read is from another place
     await session.execute(delete(Spend).where(Spend.account_id == account_id))
     await session.commit()
+    if running := state.spend_tasks.pop(account_id, None):
+        running.cancel()  # it reads the old place
     spend.refresh(state, [account])
     return {"saved": True}

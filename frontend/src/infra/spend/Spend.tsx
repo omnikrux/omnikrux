@@ -80,7 +80,7 @@ export default function Spend() {
       {q.isPending && <Skeleton what="the spend" />}
       {q.isError && <Failed error={q.error} kept={!!d} retry={() => void q.refetch()} />}
       {refresh.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(refresh.error)}</p>}
-      {d && <>
+      {d && !q.isError && <>
         {d.totals.length > 0 && <ul className={`${shared.plain} ${styles.totals}`} aria-label="Totals">
           {d.totals.map(t => <li key={t.currency} className={`${shared.island} ${styles.total}`}>
             <span className={styles.big}>{money(t.last30, t.currency)}</span><small>last 30 days, {t.currency}</small>

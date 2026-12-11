@@ -72,7 +72,7 @@ class Bills:
             raise CloudError("Access denied.", status=403, code="NotAuthorized")
         body = json.loads(data)
         key = (body.get("groupByTag") or [{}])[0].get("key")
-        tag = lambda v: [{"key": key, "namespace": "", "value": v}]  # noqa: E731
+        tag = lambda v: [{"key": key, "namespace": "", "value": v}]
         items = {None: [("2026-12-01T00:00:00Z", 20.0, None)], "service": [("2026-12-01T00:00:00Z", 20.0, "db")],
                  "environment": [("2026-12-01T00:00:00Z", 12.0, "dev"), ("2026-12-01T00:00:00Z", 8.0, None)]}[key]  # fmt: skip
         out = [
@@ -212,3 +212,35 @@ async def test_aws_without_csv_files_says_how_to_export(billed):
     await asyncio.gather(*billed.app.state.spend_tasks.values())
     aws = (await refresh(billed))["aws1"]
     assert aws["state"] == "failed" and "CSV" in aws["message"]
+
+
+async def test_aws_early_march_still_reads_february(billed):
+    billed.app.state.clock = lambda: datetime(
+        2027, 3, 1, 10, tzinfo=UTC
+    )  # the window starts on 29 January
+    read = []
+
+    def calls(service, op, action, region, endpoints, keys, **params):
+        if op == "list_objects_v2":
+            key = "cur/exp/data/BILLING_PERIOD=2027-02/x.csv.gz"
+            return {
+                "Contents": [
+                    {"Key": key, "LastModified": datetime(2027, 3, 1, tzinfo=UTC), "Size": 10}
+                ]
+            }
+        read.append(params["Key"])
+        return {
+            "Body": io.BytesIO(
+                gzip.compress(
+                    b"line_item_usage_start_date,line_item_unblended_cost,line_item_currency_code\n"
+                )
+            )
+        }
+
+    billed.app.state.aws_call = calls
+    await billed.client.put(
+        "/api/infra/spend/accounts/aws1/aws",
+        json={"bucket": "bills", "prefix": "cur", "region": "eu-west-1"},
+    )
+    await asyncio.gather(*billed.app.state.spend_tasks.values())
+    assert read == ["cur/exp/data/BILLING_PERIOD=2027-02/x.csv.gz"]
