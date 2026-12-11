@@ -16,7 +16,14 @@ from omnikrux.infra import catalog
 LEFT_OUT = ("left_out",)
 NO_HOME = ("no_home",)
 CAP = 300  # a state above this is offered a split by type
-SPLITTABLE = {"aws", "azure", "gcp", "oci"}  # the providers step 2 can split
+SPLITTABLE = {
+    "aws",
+    "azure",
+    "digitalocean",
+    "gcp",
+    "hetzner",
+    "oci",
+}  # the providers step 2 can split
 
 # the parts of one VPC that stay together
 _PLUMBING = {
@@ -70,6 +77,23 @@ _OCI_SHARED = {
     "DynamicGroup": "identity",
     "Policy": "identity",
 }
+# Hetzner foundations: what several services of one project share
+_HCLOUD_SHARED = {
+    "hcloud:network": "network",
+    "hcloud:subnet": "network",
+    "hcloud:firewall": "network",
+    "hcloud:ssh_key": "identity",
+    "hcloud:certificate": "dns",
+}
+# DigitalOcean foundations, the same way
+_DO_SHARED = {
+    "do:vpc": "network",
+    "do:firewall": "network",
+    "do:ssh_key": "identity",
+    "do:certificate": "dns",
+    "do:domain": "dns",
+    "do:record": "dns",
+}
 _GCP_REGION = re.compile(r"[a-z]+-[a-z]+\d+")  # us-central1; not global, us, eu or nam4
 _CLOUD_ID = re.compile(r"[a-z]+(?:-[a-z]+)?-[0-9a-f]{8,17}")  # vpc-0ab..., tgw-attach-0ab...
 
@@ -106,7 +130,7 @@ def _naming(home: tuple, form: str, refs, names: dict[str, str], sure: bool = Tr
 
 def family(type_: str) -> str | None:
     """The foundation a resource of this type goes to when many states use it. AWS and Azure type
-    strings never collide (`service:type`, `microsoft.*/type`, `*.googleapis.com/Type`, bare
+    strings never collide (`service:type`, `hcloud:type`, `microsoft.*/type`, `*.googleapis.com/Type`, bare
     `Type` for Oracle), so one lookup covers them all."""
     return (
         _GLOBAL.get(type_.split(":")[0])
@@ -114,6 +138,8 @@ def family(type_: str) -> str | None:
         or _AZ_SHARED.get(type_)
         or _GCP_SHARED.get(type_)
         or _OCI_SHARED.get(type_)
+        or _HCLOUD_SHARED.get(type_)
+        or _DO_SHARED.get(type_)
     )
 
 

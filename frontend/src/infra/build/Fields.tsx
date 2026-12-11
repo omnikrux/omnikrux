@@ -5,7 +5,7 @@ type Field = Change["fields"][number];
 const set = (f: Field) => f.before !== null && f.before !== undefined || f.after !== null && f.after !== undefined;
 /** Noise: provider copies of the tags, and values nobody set or knows yet. A real value being taken away is not noise. */
 const quiet = (f: Field) => /(^|\.)tags_all(\.|$)/.test(f.name) || show(f.after) === "(known after apply)" || show(f.after) === "nothing" && show(f.before) === "nothing";
-const shortName = (name: string) => name.replace(/^(aws|azurerm|google|oci)_[a-z0-9_]+\.[^.]+\./, "");
+const shortName = (name: string) => name.replace(/^(aws|azurerm|google|oci|hcloud|digitalocean)_[a-z0-9_]+\.[^.]+\./, "");
 
 const text = (f: Field) => (f.before === null ? show(f.after) : f.after === null ? `${show(f.before)} to nothing` : `${show(f.before)} to ${show(f.after)}`);
 

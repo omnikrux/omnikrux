@@ -13,7 +13,7 @@ import zlib
 from dataclasses import dataclass, field
 
 from omnikrux.infra import catalog
-from omnikrux.infra.codegen import aws, azure, gcp, oci
+from omnikrux.infra.codegen import aws, azure, digitalocean, gcp, hetzner, oci
 from omnikrux.infra.codegen.hcl import block, quote
 
 
@@ -31,6 +31,14 @@ def _arm(native: str) -> str:
 
 def _asset(native: str) -> str:
     return gcp.import_id("", native)  # `projects/p/zones/z/instances/web`, a bucket's name
+
+
+def _hid(native: str) -> str:
+    return hetzner.import_id("", native)
+
+
+def _did(native: str) -> str:
+    return digitalocean.import_id("", native)
 
 
 def _ocid(native: str) -> str:
@@ -112,6 +120,27 @@ TYPES = {
     "Bucket": ("oci_objectstorage_bucket", _ocid),
     "ClustersCluster": ("oci_containerengine_cluster", _ocid),
     "CustomerDnsZone": ("oci_dns_zone", _ocid),
+    # Hetzner: the number, see hetzner.import_id
+    **{f"hcloud:{ours}": (tf, _hid) for ours, tf in (
+        ("server", "hcloud_server"), ("volume", "hcloud_volume"), ("network", "hcloud_network"),
+        ("subnet", "hcloud_network_subnet"), ("firewall", "hcloud_firewall"),
+        ("load_balancer", "hcloud_load_balancer"),
+        ("lb_service", "hcloud_load_balancer_service"),
+        ("lb_target", "hcloud_load_balancer_target"),
+        ("certificate", "hcloud_managed_certificate"), ("ssh_key", "hcloud_ssh_key"),
+        ("floating_ip", "hcloud_floating_ip"), ("primary_ip", "hcloud_primary_ip"),
+        ("placement_group", "hcloud_placement_group"),
+    )},
+    # DigitalOcean: see digitalocean.import_id. An uploaded certificate is not here: its private
+    # key is never given back.
+    **{f"do:{ours}": (f"digitalocean_{tf}", _did) for ours, tf in (
+        ("droplet", "droplet"), ("volume", "volume"), ("vpc", "vpc"), ("firewall", "firewall"),
+        ("database", "database_cluster"), ("domain", "domain"), ("record", "record"),
+        ("load_balancer", "loadbalancer"), ("certificate", "certificate"),
+        ("kubernetes", "kubernetes_cluster"), ("ssh_key", "ssh_key"),
+        ("reserved_ip", "reserved_ip"),
+    )},
+    "spaces:bucket": ("digitalocean_spaces_bucket", _did),
 }  # fmt: skip
 
 # Arguments a reader wants to see even where the provider would fill them in by itself.
@@ -141,6 +170,21 @@ OCI_KEEP = {
     "mysql_version", "shape_name", "data_storage_size_in_gb", "namespace", "access_type",
     "storage_tier", "versioning", "kubernetes_version", "zone_type", "security_list_ids",
     "route_table_id", "prohibit_public_ip_on_vnic",
+}  # fmt: skip
+# Hetzner: what each resource is and where it lives.
+HCLOUD_KEEP = {
+    "name", "labels", "server_type", "image", "location", "ip_range", "network_zone", "type",
+    "size", "format", "server_id", "load_balancer_id", "load_balancer_type", "protocol",
+    "listen_port", "destination_port", "network_id", "rule", "apply_to", "domain_names",
+    "public_key", "assignee_type", "assignee_id", "auto_delete", "home_location",
+    "use_private_ip", "label_selector", "ip",
+}  # fmt: skip
+# DigitalOcean: what each resource is and where it lives.
+DO_KEEP = {
+    "name", "region", "size", "image", "tags", "vpc_uuid", "private_network_uuid", "ip_range",
+    "engine", "version", "node_count", "storage_size_mib", "droplet_ids", "droplet_id",
+    "type", "value", "domain", "ttl", "priority", "domains", "public_key", "acl",
+    "initial_filesystem_type", "size_unit", "ip_address",
 }  # fmt: skip
 # Never written, also when a plan differs on them: OpenTofu writes both sides of a pair that
 # conflict, or a value the provider then refuses (recorded with hashicorp/aws 6.73.0).
@@ -344,6 +388,8 @@ def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item
     attrs, blocks = schema.get("attributes", {}), schema.get("block_types", {})
     keep = KEEP | GOOGLE_KEEP if type_.startswith("google_") else KEEP
     keep = keep | OCI_KEEP if type_.startswith("oci_") else keep
+    keep = keep | HCLOUD_KEEP if type_.startswith("hcloud_") else keep
+    keep = keep | DO_KEEP if type_.startswith("digitalocean_") else keep
     out = []
     for item in items:
         if item.name in DROP.get(type_, ()):
@@ -390,7 +436,8 @@ class Found:
 def secrets(items: list[Item], tf: str = "") -> list[Found]:
     """Values named like a secret, and every other line that holds one of their values. `tf`
     is the resource type, for the names one provider adds."""
-    named = OCI_SECRET_NAME if tf.startswith("oci_") else SECRET_NAME
+    # `user_data` is cloud-init, which can hold anything
+    named = OCI_SECRET_NAME if tf.startswith(("oci_", "hcloud_", "digitalocean_")) else SECRET_NAME
     oracle = tf.startswith("oci_")
 
     def secret(top: str, key: str) -> bool:
@@ -582,12 +629,12 @@ class Piece:
         have = {item.name for item in self.items}
         missed = set()
         for name in sorted(names - have):
-            item = next((i for i in self.generated if i.name == name), None)
-            if item is None or name in DROP.get(self.tf, ()):
+            found = [i for i in self.generated if i.name == name]  # a block can repeat
+            if not found or name in DROP.get(self.tf, ()):
                 missed.add(name)
                 continue
             block_schema = schema.get("block_types", {}).get(name, {}).get("block", {})
-            self.items.append(copy.deepcopy(full(self.tf, item, block_schema)))
+            self.items += [copy.deepcopy(full(self.tf, i, block_schema)) for i in found]
         return missed
 
 
@@ -630,6 +677,15 @@ def providers(provider: str, region: str, endpoints) -> str:
             + "\n"
             + block('provider "oci"', oci.provider(region, None))
         )
+    if provider == "hetzner":
+        required = {"required_providers": [
+            {"hcloud": {"source": hetzner.SOURCE, "version": hetzner.VERSION}}]}  # fmt: skip
+        return block("terraform", required) + "\n" + block('provider "hcloud"', {})
+    if provider == "digitalocean":
+        required = {"required_providers": [
+            {"digitalocean": {"source": digitalocean.SOURCE,
+                              "version": digitalocean.VERSION}}]}  # fmt: skip
+        return block("terraform", required) + "\n" + block('provider "digitalocean"', {})
     settings = aws.provider(region, None)
     if endpoints is not None:
         settings |= aws.local(endpoints, settings["region"])
@@ -642,7 +698,9 @@ def import_block(piece: Piece, region: str) -> str:
     by the full ARM path (it starts with `/`), Google by its `projects/...` path and Oracle by the
     OCID (or a bucket's path), which already name the place, so no suffix."""
     wanted = piece.import_id
-    named = wanted.startswith("/") or piece.tf.startswith(("google_", "oci_"))
+    named = wanted.startswith("/") or piece.tf.startswith(
+        ("google_", "oci_", "hcloud_", "digitalocean_")
+    )
     if piece.region and piece.region not in (region, "global") and not named:
         wanted += f"@{piece.region}"
     return f"import {{\n  to = {piece.address}\n  id = {quote(wanted)}\n}}\n"

@@ -28,8 +28,13 @@ from omnikrux.infra.codegen import imported
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.tofu import run_env
 from omnikrux.infra.models import Environment
-from tests.infra import test_codify_azure, test_codify_gcp, test_codify_oci
-from tests.infra.test_codegen import CLOUDS, everything
+from tests.infra import test_codify_azure, test_codify_gcp, test_codify_hetzner, test_codify_oci
+from tests.infra.test_codegen import (
+    CLOUDS,
+    digitalocean_environment,
+    everything,
+    hetzner_environment,
+)
 from tests.infra.test_environments import TOFU
 
 pytestmark = pytest.mark.skipif(TOFU is None, reason="OpenTofu is not installed")
@@ -197,6 +202,36 @@ async def test_every_type_interactive_mode_writes_validates(cloud, tmp_path):
     files = codegen.render(everything(cloud))
     await asyncio.to_thread(validate, files, tmp_path / "written")
     await asyncio.to_thread(validate, fixed(files), tmp_path / "fixed")
+
+
+async def test_hetzner_write_the_code_validates(tmp_path, fake_cloud):
+    async with test_codify_hetzner.written_hetzner(tmp_path, fake_cloud) as (it, tofu, _run):
+        async with it.app.state.sessionmaker() as session:
+            codes = [e.code for e in await session.scalars(select(Environment)) if e.code]
+        await checked(codes, tofu.applied, tmp_path)
+
+
+async def test_every_hetzner_type_validates_and_its_ids_import(tmp_path):
+    files = codegen.render(hetzner_environment())
+    await checked([files], [], tmp_path)
+    # one import id per type, as Write the code builds them
+    ids = {"hcloud_server": "1", "hcloud_volume": "2", "hcloud_network": "3",
+           "hcloud_network_subnet": "3-10.0.1.0/24", "hcloud_firewall": "4",
+           "hcloud_load_balancer": "5", "hcloud_load_balancer_service": "5__443",
+           "hcloud_load_balancer_target": "5__server__1",
+           "hcloud_load_balancer_network": "5-3",
+           "hcloud_managed_certificate": "6", "hcloud_uploaded_certificate": "7",
+           "hcloud_volume_attachment": "2"}  # fmt: skip
+    head = imported.providers("hetzner", "fsn1", None)
+    blocks = "".join(f'import {{\n  to = {tf}.r\n  id = "{id_}"\n}}\n' for tf, id_ in ids.items())
+    token = "t" * 64  # the provider only checks the length before it asks
+    await asyncio.to_thread(
+        imports_reach_the_read, head + blocks, tmp_path / "ids", login("hetzner", {"token": token})
+    )
+
+
+async def test_every_digitalocean_type_validates(tmp_path):
+    await checked([codegen.render(digitalocean_environment())], [], tmp_path)
 
 
 async def test_google_write_the_code_validates_and_its_ids_import(infra, tmp_path):

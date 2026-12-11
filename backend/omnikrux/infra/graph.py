@@ -28,13 +28,14 @@ BY_TYPE = (
         r"aws_(lb|alb|elb|api_gateway|apigatewayv2|cloudfront)(_|$)"
         r"|azurerm_(lb|application_gateway|cdn|frontdoor|api_management)(_|$)"
         r"|google_compute_(global_)?(forwarding_rule|url_map|target_)"
-        r"|oci_(load_balancer|apigateway)_")),
+        r"|oci_(load_balancer|apigateway)_|hcloud_load_balancer|digitalocean_loadbalancer")),
     ("running", re.compile(
         r"aws_(instance|spot_instance_request|autoscaling_group|lambda_function|ecs_|eks_)"
         r"|azurerm_(linux_|windows_)?(virtual_machine|function_app|web_app)"
         r"|azurerm_(kubernetes_cluster|container_(app|group))"
         r"|google_(compute_instance|container_(cluster|node_pool)|cloudfunctions|cloud_run)"
-        r"|oci_(core_instance|containerengine|functions)")),
+        r"|oci_(core_instance|containerengine|functions)|hcloud_server"
+        r"|digitalocean_(droplet(_autoscale)?|kubernetes|app)(_|$)")),
     ("network", re.compile(
         r"aws_(vpc|subnet|security_group|iam_|route|internet_gateway|nat_gateway|eip"
         r"|egress_only|network_)"
@@ -43,7 +44,9 @@ BY_TYPE = (
         r"|google_(compute_(network|subnetwork|firewall|router|address|global_address)"
         r"|dns_|service_account|project_iam)"
         r"|oci_(core_(vcn|subnet|network_security|route_table|internet_gateway|nat_gateway"
-        r"|security_list)|dns_|identity_)")),
+        r"|security_list)|dns_|identity_)"
+        r"|hcloud_(network|firewall|floating_ip|primary_ip|ssh_key|placement_group)"
+        r"|digitalocean_(vpc|firewall|domain|record|reserved_ip|ssh_key|certificate)(_|$)")),
 )  # fmt: skip
 
 

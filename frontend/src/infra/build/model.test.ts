@@ -1,0 +1,17 @@
+import { expect, it } from "vitest";
+import { typeLabel, typesFor, TYPES } from "./model";
+
+it("offers Hetzner only the six types it sells, with no system disk on a server", () => {
+  expect(typesFor("hetzner").map(t => t.id).sort()).toEqual(["certificate", "disk", "firewall", "load_balancer", "network", "vm"]);
+  expect(typesFor("hetzner").find(t => t.id === "vm")!.fields.map(f => f.name)).not.toContain("disk_gb");
+  expect(typesFor("aws")).toBe(TYPES);
+  expect(typeLabel("hcloud_server")).toBe(typeLabel("aws_instance"));
+  expect(typeLabel("hcloud_network")).toBe(typeLabel("aws_vpc"));
+});
+
+it("offers DigitalOcean all ten types, with no system disk on a droplet", () => {
+  expect(typesFor("digitalocean")).toHaveLength(10);
+  expect(typesFor("digitalocean").find(t => t.id === "vm")!.fields.map(f => f.name)).not.toContain("public_ip");
+  expect(typesFor("hetzner").find(t => t.id === "vm")!.fields.map(f => f.name)).toContain("public_ip");
+  expect(typesFor("digitalocean").find(t => t.id === "vm")!.fields.map(f => f.name)).not.toContain("disk_gb");
+});

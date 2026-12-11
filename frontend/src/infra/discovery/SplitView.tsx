@@ -344,7 +344,7 @@ export default function SplitView(view: ViewProps) {
   const code = useOverview().data?.code;
   const start = useMutation({ mutationFn: propose, onSettled: () => client.invalidateQueries({ queryKey: ["infra", "split"] }) });
   const split = q.data;
-  const scanned = view.accounts.some(a => a.provider === "aws" && a.updated_at) || !!split?.scan_read_at;
+  const scanned = view.accounts.some(a => a.updated_at) || !!split?.scan_read_at;
   const again = (label: string) => <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={start.isPending} onClick={() => start.mutate()}>{label}</button>;
   const ready = split?.status === "ready" || split?.status === "out_of_date";
   // The pressed button goes away while the split runs; the progress takes the focus.
@@ -366,7 +366,7 @@ export default function SplitView(view: ViewProps) {
           {!scanned ? (
             <>
               <h2>Scan first</h2>
-              <p>The split is made from what a scan found, and no AWS account has been scanned yet. Only AWS can be split for now.</p>
+              <p>The split is made from what a scan found, and no cloud account has been scanned yet.</p>
               <a className={base.btn} href="#/infra/scan">Open the scan</a>
             </>
           ) : code && code.total > 0 && code.not_yet === 0 ? (

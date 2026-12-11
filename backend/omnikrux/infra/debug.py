@@ -39,7 +39,8 @@ MAX_NETWORKS = (
 ENDS = ("vm", "database", "lb")
 FRAMES = ("network", "subnet", "gateway", "peer")  # what stays drawn when a canvas is grouped
 LOOSE = "loose"  # the block holding what sits in no network
-CLOUDS = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud", "oci": "Oracle Cloud"}
+CLOUDS = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud", "oci": "Oracle Cloud",
+          "hetzner": "Hetzner", "digitalocean": "DigitalOcean"}  # fmt: skip
 SAW = {"appeared": "OmniKrux saw it appear", "disappeared": "OmniKrux saw it disappear"}
 
 router = APIRouter(prefix="/api/infra", dependencies=[Depends(refuse_cross_origin)])
@@ -61,8 +62,11 @@ async def _ask(request: Request, v: View, row: Resource, what: str, *args: Any) 
     Unsupported when the read does not apply to this kind of resource."""
     state = request.app.state
     account = next(a for a in v.listed if a["id"] == row.account_id)
+    reader = state.debuggers.get(row.provider)
+    if reader is None:
+        raise Unsupported(f"OmniKrux can't read logs or metrics from {CLOUDS[row.provider]} yet.")
     try:
-        call = getattr(state.debuggers[row.provider], what)
+        call = getattr(reader, what)
         return await asyncio.wait_for(call(state.syncer.ctx(account), *args), READ_SECONDS)
     except (Unsupported, Failed):
         raise

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { failure, HttpError } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago } from "../api";
-import { applyPlan, cancelPlan, chooseDrift, getPlan, planOutput, startPlan, type Action, type Environment, type Plan } from "./api";
+import { applyPlan, cancelPlan, chooseDrift, getPlan, planOutput, startPlan, usePlanCost, type Action, type Environment, type Plan } from "./api";
 import BuildCanvas from "./BuildCanvas";
 import { plural } from "../discovery/parts";
+import { CostHead, LineCost } from "./Cost";
 import { Fields } from "./Fields";
 import { counts, destructive, labelOf, real, typeLabel } from "./model";
 import shared from "../Infra.module.css";
@@ -59,6 +60,9 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
 }) {
   const now = useNow(30_000);
   const { plan, lines, error, take } = usePlan(planId);
+  const price = usePlanCost(planId, plan?.status);
+  const cost = price.data?.cost;
+  const costs = new Map(cost?.lines?.map(l => [l.address, l]));
   const [typed, setTyped] = useState("");
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -122,6 +126,11 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
           {plan?.status === "planning" && <><span className={shared.spin} aria-hidden="true" /> Planning. This can take a minute.</>}
           {plan && plan.status !== "planning" && `${summary()} Planned ${ago(plan.created_at, now)}.`}
         </p>
+        {changes.length > 0 && (cost || price.isFetching || price.isError) && (
+          <p className={styles.planCost} role="status">
+            {cost ? <CostHead cost={cost} change /> : price.isError ? `No price: ${failure(price.error)}` : "Getting prices"}
+          </p>
+        )}
         {changes.length > 0 && <p className={`${shared.hint} ${styles.planNote}`}>One block can be several cloud resources, so the log may count more.</p>}
         {code && plan?.status === "ready" && changes.length === 0 && !env.gone && <p className={`${shared.hint} ${styles.planNote}`}>Lines in the log that say drift detected can be values the cloud sets by itself. Nothing needs to change.</p>}
         {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
@@ -134,6 +143,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
                 {c.action === "delete" || c.action === "replace" ? <small className={styles.bad}>{c.action === "delete" ? "It will be destroyed." : "It will be destroyed and made again."}</small> : null}
                 <Fields fields={c.fields} destroyed={c.action === "delete"} />
                 {c.note && <small>{c.note}</small>}
+                {costs.has(c.key) && <LineCost line={costs.get(c.key)!} />}
                 {adopting && c.fields.length > 0 && plan?.status === "ready" && (
                   <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={sending} onClick={() => keepLive(c.key)}>Accept into code</button>
                 )}

@@ -62,6 +62,10 @@ class CloudEndpoints:
     aws_sso: str = "https://portal.sso.{region}.amazonaws.com"
     gcp_oauth: str = "https://oauth2.googleapis.com/token"
     gcp_container: str = "https://container.googleapis.com"
+    digitalocean_api: str = "https://api.digitalocean.com/v2"
+    # Spaces speaks the S3 protocol, one host per region
+    digitalocean_spaces: str = "https://{region}.digitaloceanspaces.com"
+    hetzner_api: str = "https://api.hetzner.cloud/v1"
     oci_identity: str = "https://identity.{region}.oci.oraclecloud.com"
     oci_containerengine: str = "https://containerengine.{region}.oci.oraclecloud.com"
     oci_cluster_request: str = "https://containerengine.{region}.oraclecloud.com"
@@ -119,6 +123,12 @@ class CloudEndpoints:
     aws_efs: str = "https://elasticfilesystem.{region}.amazonaws.com"
     aws_backup: str = "https://backup.{region}.amazonaws.com"
     aws_resourcegroupstaggingapi: str = "https://tagging.{region}.amazonaws.com"
+
+    # Cloud cost (L35): the free public price lists.
+    aws_pricing: str = "https://api.pricing.{region}.amazonaws.com"
+    azure_prices: str = "https://prices.azure.com"
+    gcp_billing: str = "https://cloudbilling.googleapis.com"
+    oci_prices: str = "https://apexapps.oracle.com"
 
     def url(self, name: str, region: str | None = None) -> str:
         if name not in _ENDPOINT_NAMES:

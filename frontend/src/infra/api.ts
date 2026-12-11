@@ -2,10 +2,11 @@ import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { getJson, postJson } from "../api/http";
 import type { CodeStatus } from "./discovery/parts";
 
-export type Provider = "aws" | "azure" | "gcp" | "oci";
+export type Provider = "aws" | "azure" | "gcp" | "oci" | "hetzner" | "digitalocean";
 export const PROVIDERS: { id: Provider; label: string; mark: string }[] = [
   { id: "aws", label: "AWS", mark: "AWS" }, { id: "azure", label: "Azure", mark: "AZ" },
   { id: "gcp", label: "Google Cloud", mark: "GC" }, { id: "oci", label: "Oracle", mark: "OC" },
+  { id: "hetzner", label: "Hetzner", mark: "HZ" }, { id: "digitalocean", label: "DigitalOcean", mark: "DO" },
 ];
 export const providerOf = (id: string) => PROVIDERS.find(p => p.id === id) ?? { id, label: id, mark: id.slice(0, 2).toUpperCase() };
 

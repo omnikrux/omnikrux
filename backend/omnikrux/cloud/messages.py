@@ -33,6 +33,8 @@ CHECK_FAILED = "Couldn't check the cloud account. Check the login, then try agai
 CHECK_TIMED_OUT = "The cloud account check didn't finish within 60 s. Try again in a minute."
 ACCOUNT_KINDS = {
     "azure": "Azure subscription",
+    "hetzner": "Hetzner project",
+    "digitalocean": "DigitalOcean team",
     "aws": "AWS account",
     "gcp": "Google Cloud project",
     "oci": "Oracle Cloud tenancy",

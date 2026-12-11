@@ -62,7 +62,7 @@ class ProviderAdapter(Protocol):
     def token_fetch(self, account: AccountConfig, ref: CloudClusterRef) -> TokenFetch: ...
 
     async def lend(self, account: AccountConfig) -> dict:
-        """Short-lived credentials for the Cloud app (never a long-lived secret)."""
+        """Credentials for one run of the Cloud app: short-lived, except for token clouds."""
         ...
 
     def forget(self, account_id: str) -> None: ...
@@ -75,10 +75,13 @@ def make_adapters(
     from omnikrux.cloud.azure import AzureAdapter
     from omnikrux.cloud.gcp import GcpAdapter
     from omnikrux.cloud.oci import OciAdapter
+    from omnikrux.cloud.token import TokenAdapter
 
     return {
         "azure": AzureAdapter(http, endpoints, dirs.azure),
         "aws": AwsAdapter(endpoints, dirs.aws),
         "gcp": GcpAdapter(http, endpoints, dirs.gcloud),
         "oci": OciAdapter(http, endpoints, dirs.oci),
+        "hetzner": TokenAdapter("hetzner", http, endpoints),
+        "digitalocean": TokenAdapter("digitalocean", http, endpoints),
     }

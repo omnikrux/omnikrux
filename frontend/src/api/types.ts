@@ -1,4 +1,6 @@
 export type Provider = "aks" | "eks" | "gke" | "oke" | "kind" | "onprem";
+// a cloud login's badge: Hetzner and DigitalOcean find no clusters, so they are not cluster Providers
+export type BadgeProvider = Provider | "hetzner" | "digitalocean";
 export type Environment = "production" | "development" | "unknown";
 /** `absent`: the cluster doesn't serve the watched kind (its message says so); says nothing about the cluster. */
 export type ClusterState = "unknown" | "syncing" | "ready" | "error" | "absent";
@@ -38,8 +40,8 @@ export interface CloudLink {
   resource_id: string;
 }
 
-export type CloudProvider = "azure" | "aws" | "gcp" | "oci";
-export type CloudKubeProvider = Extract<Provider, "aks" | "eks" | "gke" | "oke">;
+export type CloudProvider = "azure" | "aws" | "gcp" | "oci" | "hetzner" | "digitalocean";
+export type CloudKubeProvider = Extract<Provider, "aks" | "eks" | "gke" | "oke"> | "hetzner" | "digitalocean";
 
 export interface CloudAccount {
   id: string;
@@ -104,6 +106,8 @@ export type AccountIn =
   | { provider: "aws"; source: "entered"; access_key_id: string; secret_access_key: string; regions: string[] }
   | { provider: "gcp"; source: "cli"; project_id: string }
   | { provider: "gcp"; source: "entered"; project_id: string; service_account_key: string }
+  | { provider: "hetzner"; source: "entered"; project: string; token: string }
+  | { provider: "digitalocean"; source: "entered"; project: string; token: string; spaces_access_key?: string; spaces_secret_key?: string }
   | { provider: "oci"; source: "cli"; profile?: string; regions?: string[] }
   | { provider: "oci"; source: "entered"; tenancy_ocid: string; user_ocid: string; fingerprint: string; private_key: string; passphrase?: string; regions: string[] };
 

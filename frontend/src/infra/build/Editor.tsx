@@ -3,17 +3,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure, getJson } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, type Account } from "../api";
-import { chooseDrift, countsText, goneText, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, useHistory, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
+import { chooseDrift, countsText, goneText, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, useEnvironmentCost, useHistory, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
 import BuildCanvas, { DRAG_TYPE } from "./BuildCanvas";
 import Form from "./Form";
 import Graph from "./Graph";
+import { CostHead } from "./Cost";
 import PlanView from "./PlanView";
 import Pushed from "../places/Pushed";
 import WhereItLives from "../places/WhereItLives";
 import FinalSnapshots from "./Snapshots";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import History, { historyItemId } from "./History";
-import { blank, changedLines, connect, nextKey, remove, rename, show, singular, topField, TYPES, typeOf } from "./model";
+import { blank, changedLines, connect, nextKey, remove, rename, show, singular, topField, typeOf, typesFor } from "./model";
 import { StatusBadge } from "./Environments";
 import { plural } from "../discovery/parts";
 import { useSplit } from "../discovery/split";
@@ -204,7 +205,8 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
     timer.current = setTimeout(() => void flush(), 500);
   };
   const add = (type: DefType, onKey: string | null) => {
-    const t = typeOf(type)!;
+    const t = typesFor(account!.provider).find(x => x.id === type);
+    if (!t) return;
     const key = nextKey(defs, t.slug, env.service);
     const def: Definition = { key, type, provider: account!.provider, account_id: account!.id, region: env.region, core: blank(t.fields), extras: {}, links: [], adopted_from: null };
     const next = [...defs, def];
@@ -256,6 +258,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
   const agreed = check?.status === "in_sync" && driftCount === 0 && !(drift.data?.checked_at && drift.data.checked_at > check.checked_at);
   const removeHint = env.stop_managing ? "OmniKrux forgets the code, the state and the answers of this environment. Every cloud resource stays untouched."
     : env.from_cloud ? "OmniKrux forgets the code and its history. Every resource stays in the cloud." : "Its history goes with it.";
+  const cost = useEnvironmentCost(env.id).data?.cost;
   const openCheck = check && <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => void onOpenCheck(check.history_id)}>Open the check</button>;
 
   return (
@@ -293,6 +296,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
         {!planId && !env.from_cloud && !from && defs.length === 0 && !env.last_apply_at && account && <span className={shared.hint}>Add a resource to plan.</span>}
         {!planId && <button ref={reviewButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || applying || lost || (!env.from_cloud && defs.length === 0 && !env.last_apply_at)} onClick={review}>{env.from_cloud ? "Check against the cloud" : "Review plan"}</button>}
       </section>
+      {!planId && cost && <p className={styles.envCost}><CostHead cost={cost} /></p>}
       {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
       {!planId && lost && <p className={shared.alert} data-tone="warn"><span>The cloud login of this environment is not available, so {env.from_cloud ? "it cannot be checked against the cloud" : "its blocks cannot be planned"}. <a href="#/settings/kubernetes">Add the login in Settings</a></span></p>}
@@ -329,7 +333,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
           <>
             <div className={styles.mid}>
               <section className={`${shared.island} ${styles.palette}`} aria-label="Add a resource">
-                {TYPES.map(t => (
+                {typesFor(account?.provider).map(t => (
                   <button key={t.id} type="button" draggable={!!account && !applying} disabled={!account || applying} onDragStart={e => e.dataTransfer.setData(DRAG_TYPE, t.id)} onClick={() => add(t.id, null)}>{t.label}</button>
                 ))}
               </section>

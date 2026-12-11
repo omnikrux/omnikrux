@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, insert, select
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.cloud.messages import no_answer
+from omnikrux.cloud.token import TOKEN_CLOUDS
 from omnikrux.infra import rules
 from omnikrux.infra.models import (
     Account,
@@ -39,8 +40,11 @@ GRANT = {
     "aws": "Grant ReadOnlyAccess (or ViewOnlyAccess) to this AWS login.",
     "gcp": "Grant Viewer on the projects this login should see.",
     "oci": "Allow this user to inspect all-resources in the tenancy.",
+    "hetzner": "Use an API token of this project; Read is enough to scan, changes need Read & Write.",
+    "digitalocean": "Give the token the scope named above; scanning needs read scopes, changes need create, update and delete too.",
 }
 SIGN_IN = "Sign in again in Settings, Kubernetes, Cloud accounts."
+NEW_TOKEN = "Replace the API token in Settings, Kubernetes, Cloud accounts."
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +65,8 @@ def failure(exc: CloudError | None, provider: str) -> dict:
             "fix": "Check the network, then Refresh.",
         }
     if status == 401 or code == "cloud_login":
-        return {"code": "expired_login", "message": exc.message, "fix": SIGN_IN}
+        fix = NEW_TOKEN if provider in TOKEN_CLOUDS else SIGN_IN
+        return {"code": "expired_login", "message": exc.message, "fix": fix}
     if status == 403:
         return {"code": "no_permission", "message": exc.message, "fix": GRANT.get(provider, "")}
     if status in (429, 503):
@@ -269,6 +274,7 @@ class Syncer:
                     and ((r.type.split(":")[0], r.region) in collected.unread
                          # buckets carry a region but are listed by one global read
                          or (r.type == "s3:bucket" and ("s3", None) in collected.unread)
+                         or (r.type == "spaces:bucket" and ("spaces", None) in collected.unread)
                          or r.scope in collected.unread_scopes)]  # fmt: skip
             for r in old.values():  # a read that failed this time keeps what it saw before
                 if r.id in kept:

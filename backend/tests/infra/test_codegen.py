@@ -130,6 +130,49 @@ def check_golden(folder, files):
         assert text == (where / name).read_text(encoding="utf-8"), f"{folder}/{name}"
 
 
+def hetzner_environment():
+    def one(key, type_, core, *links, **more):
+        return make("oci", key, type_, core, *links, **more) | {
+            "provider": "hetzner",
+            "region": "fsn1",
+            "extras": {},
+        }
+
+    rules = [
+        {"direction": "in", "protocol": "tcp", "ports": "443", "peer": "0.0.0.0/0",
+         "action": "allow"},
+        {"direction": "in", "protocol": "tcp", "ports": "443", "peer": "::/0", "action": "allow"},
+        {"direction": "in", "protocol": "tcp", "ports": "8000-8100", "peer": "net",
+         "action": "allow"},
+        {"direction": "out", "protocol": "icmp", "ports": "", "peer": "0.0.0.0/0",
+         "action": "allow"},
+    ]  # fmt: skip
+    return {
+        "service": "shop",
+        "name": "staging",
+        "definitions": [
+            one("net", "network",
+                {"cidr": "10.0.0.0/16", "subnets": [{"name": "front", "cidr": "10.0.1.0/24"}]}),
+            one("web-fw", "firewall", {"rules": rules}),
+            one("web", "vm",
+                {"size": "cx22", "image": "ubuntu-24.04", "public_ip": True},
+                ("net", "network"), ("web-fw", "firewall")),
+            one("data", "disk", {"size_gb": 100, "disk_type": "ext4"}, ("web", "attach")),
+            one("cert", "certificate", {"domains": ["shop.example.com"]}),
+            one("front", "load_balancer",
+                {"scheme": "http", "listeners": [{"port": 443, "protocol": "https", "certificate_key": "cert"}]},
+                ("net", "network"), ("web", "target")),
+        ],
+    }  # fmt: skip
+
+
+def test_hetzner_types():
+    environment = hetzner_environment()
+    for d in environment["definitions"]:
+        assert codegen.validate(d) == [], d["key"]
+    check_golden("hetzner", codegen.render(environment))
+
+
 @pytest.mark.parametrize("cloud", CLOUDS)
 def test_all_ten_types(cloud):
     environment = everything(cloud)
@@ -368,3 +411,65 @@ def test_a_network_without_the_subnets_needed_is_a_problem(subnets, expected):
     if len(subnets) == 2:  # a Local Zone is a zone of its own, not another "a"
         listed[1]["zone"] = "eu-west-1-bos-1a"
         assert codegen.validate(db, defs) == []
+
+
+def digitalocean_environment():
+    def one(key, type_, core, *links, **more):
+        return make("oci", key, type_, core, *links, **more) | {
+            "provider": "digitalocean",
+            "region": "fra1",
+            "extras": {},
+        }
+
+    rules = [
+        {"direction": "in", "protocol": "tcp", "ports": "443", "peer": "0.0.0.0/0",
+         "action": "allow"},
+        {"direction": "in", "protocol": "tcp", "ports": "443", "peer": "::/0", "action": "allow"},
+        {"direction": "in", "protocol": "tcp", "ports": "8000-8100", "peer": "net",
+         "action": "allow"},
+        {"direction": "out", "protocol": "icmp", "ports": "", "peer": "0.0.0.0/0",
+         "action": "allow"},
+    ]  # fmt: skip
+    return {
+        "service": "shop",
+        "name": "staging",
+        "definitions": [
+            one("net", "network", {"cidr": "10.10.0.0/20"}),
+            one("web-fw", "firewall", {"rules": rules}),
+            one("web", "vm", {"size": "s-1vcpu-1gb", "image": "ubuntu-24-04-x64"},
+                ("net", "network"), ("web-fw", "firewall")),
+            one("data", "disk", {"size_gb": 100, "disk_type": "ext4"}, ("web", "attach")),
+            one("db", "database",
+                {"engine": "postgres", "version": "16", "size": "db-s-1vcpu-1gb",
+                 "storage_gb": 10}, ("net", "network")),
+            one("files", "bucket", {"public": False, "versioning": True}),
+            one("zone", "dns_zone",
+                {"domain": "shop.example.com",
+                 "records": [{"name": "www", "type": "A", "values": ["203.0.113.7"], "ttl": 3600},
+                             {"name": "@", "type": "MX", "values": ["10 mail.example.com."],
+                              "ttl": 3600}]}),
+            one("cert", "certificate", {"domains": ["shop.example.com"]}),
+            one("front", "load_balancer",
+                {"scheme": "http",
+                 "listeners": [{"port": 443, "protocol": "https", "certificate_key": "cert"}]},
+                ("net", "network"), ("web", "target")),
+            one("kube", "kubernetes",
+                {"version": "1.31.1-do.0",
+                 "node_pools": [{"name": "main", "size": "s-2vcpu-4gb", "min": 2, "max": 2},
+                                {"name": "burst", "size": "s-2vcpu-4gb", "min": 1, "max": 3}]},
+                ("net", "network")),
+        ],
+    }  # fmt: skip
+
+
+def test_digitalocean_types():
+    environment = digitalocean_environment()
+    for d in environment["definitions"]:
+        assert codegen.validate(d) == [], d["key"]
+    files = codegen.render(environment)
+    check_golden("digitalocean", files)
+    # a firewall's tags would pick droplets, and a database with no trusted sources answers anyone
+    wall = files["main.tf"].split('resource "digitalocean_firewall"')[1].split("\nresource ")[0]
+    assert "tags" not in wall and "digitalocean_database_firewall" in files["main.tf"]
+    alone = next(d for d in environment["definitions"] if d["key"] == "db") | {"links": []}
+    assert [p["field"] for p in codegen.validate(alone)] == ["links"]

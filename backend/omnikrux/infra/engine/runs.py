@@ -50,6 +50,16 @@ WAIT = timedelta(minutes=10)
 EDIT = "_edit"
 GOING = ("planning", "waiting", "applying")
 STOPPED = "OmniKrux stopped during this run. Plan again to see where things stand."
+HETZNER_WRITE = "Changes need a Hetzner API token with Read & Write."
+DO_WRITE = (
+    "Changes need a DigitalOcean token with create, update and delete scopes for what they touch."
+)
+_DO_SCOPES = {"droplet": "droplet", "volume": "block_storage", "vpc": "vpc", "firewall": "firewall",
+              "database": "database", "domain": "domain", "record": "domain",
+              "loadbalancer": "load_balancer", "certificate": "certificate",
+              "kubernetes": "kubernetes"}  # fmt: skip
+_DO_REFUSED = re.compile(r"digitalocean_([a-z]+)")
+_FORBIDDEN = re.compile(r"forbidden|insufficient permission|not authorized", re.IGNORECASE)
 ONE_ACCOUNT = "An environment uses one account per cloud for now."
 _VARIABLE = re.compile(r'variable\s+"([A-Za-z0-9_]+)"\s*\{')
 _SENSITIVE = re.compile(r"\bsensitive\s*=\s*true\b")
@@ -57,6 +67,16 @@ _SCOPE = re.compile(r'\bdescription\s*=\s*"scope:([^"]+)"')
 SCOPE_ENV = {"azure": "ARM_SUBSCRIPTION_ID", "gcp": "GOOGLE_PROJECT", "oci": "OMNIKRUX_OCI_TENANCY"}
 
 log = logging.getLogger(__name__)
+
+
+def _token_refusal(failed: TofuFailed, needs: str) -> TofuFailed:
+    """A read-only token scans and plans, so the first refusal is the apply: say what it needs."""
+    if not _FORBIDDEN.search(failed.message):
+        return failed
+    found = _DO_REFUSED.search(failed.message) if needs == DO_WRITE else None
+    if found and (scope := _DO_SCOPES.get(found[1])):
+        needs = f"The DigitalOcean token needs the {scope}:create, update and delete scopes."
+    return TofuFailed(f"{failed.message}\n{needs}", failed.key, failed.code)
 
 
 class Busy(Exception):
@@ -385,6 +405,7 @@ class Runs:
 
             held = self.state.box.decrypt(environment.state) if environment.state else None
             oci = False
+            needs = ""  # what a token cloud asks of the token, said when a change is refused
 
             async def keep(state: bytes) -> None:
                 environment.state = self.state.box.encrypt(state)
@@ -395,6 +416,9 @@ class Runs:
                     run.on_state = keep
                     await self._env(run, plan, environment, write=True)
                     oci = "OCI_AUTH" in run.env
+                    needs = HETZNER_WRITE if "HCLOUD_TOKEN" in run.env else ""
+                    if "DIGITALOCEAN_TOKEN" in run.env:
+                        needs = DO_WRITE
                     async with self.init_lock:
                         await run.init()
                     for final in plan.finals or []:
@@ -432,6 +456,8 @@ class Runs:
                 failed = exc
                 if oci and self.state.clock() - began >= OCI_SESSION:  # the output keeps the cause
                     failed = TofuFailed(OCI_EXPIRED, code="session_expired")
+                elif needs:
+                    failed = _token_refusal(failed, needs)
                 outcome, message = "failed", failed.message
                 plan.status, plan.error = "failed", _error(failed)
             except asyncio.CancelledError:

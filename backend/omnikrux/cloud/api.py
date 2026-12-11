@@ -2,11 +2,19 @@ import asyncio
 import logging
 import re
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+)
 
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import AuditEntry, AuditUnavailable, actor_of, no_audit_message
@@ -15,6 +23,7 @@ from omnikrux.cloud.endpoints import InvalidClusterEndpoint
 from omnikrux.cloud.http import CloudError
 from omnikrux.cloud.models import DiscoverySnapshot, DiscoveryState
 from omnikrux.cloud.store import AccountExists, CloudAccount, Discovered
+from omnikrux.cloud.token import TOKEN_CLOUDS
 from omnikrux.cloud.types import (
     AWS_REGION,
     GCP_PROJECT,
@@ -27,6 +36,7 @@ from omnikrux.cloud.types import (
     CloudClusterRef,
     CloudProvider,
     CredentialSourceKind,
+    TokenCloud,
 )
 from omnikrux.clusters.api import ClusterOut, NodePoolOut, cluster_out
 from omnikrux.clusters.models import Environment, Provider
@@ -51,6 +61,13 @@ Ocid = Annotated[str, _whole(OCI_OCID)]
 OciRegion = Annotated[str, _whole(OCI_REGION)]
 Profile = Annotated[str, _whole(PROFILE_NAME)]
 DiscoveryId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
+def _printable(value: SecretStr) -> SecretStr:
+    text = value.get_secret_value()  # it becomes an environment variable of each run
+    if not (text.isascii() and text.isprintable()) or " " in text:
+        raise ValueError("The secret takes letters, digits and symbols, without spaces.")
+    return value
 
 
 class _AccountInput(BaseModel):
@@ -147,11 +164,41 @@ class _OciWorkloadIn(_OciIn, _WorkloadIn):
     pass
 
 
+class _HetznerIn(_AccountInput):
+    provider: Literal["hetzner"]
+    source: Literal["entered"]
+    project: str = Field(pattern=r"^[A-Za-z0-9 _.-]{1,64}$")
+    token: Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
+
+
+class _DigitalOceanIn(_AccountInput):
+    provider: Literal["digitalocean"]
+    source: Literal["entered"]
+    project: str = Field(pattern=r"^[A-Za-z0-9 _.-]{1,64}$")
+    token: Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
+    # Spaces (buckets) takes its own key pair: a personal access token cannot read them
+    spaces_access_key: (
+        Annotated[SecretStr, Field(min_length=8, max_length=128), AfterValidator(_printable)] | None
+    ) = None
+    spaces_secret_key: (
+        Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
+        | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _both_spaces_keys(self) -> Self:
+        if (self.spaces_access_key is None) != (self.spaces_secret_key is None):
+            raise ValueError("A Spaces key needs both its access key and its secret key.")
+        return self
+
+
 AccountIn = Annotated[
     Annotated[_AzureCliIn | _AzureEnteredIn | _AzureWorkloadIn, Field(discriminator="source")]
     | Annotated[_AwsCliIn | _AwsEnteredIn | _AwsWorkloadIn, Field(discriminator="source")]
     | Annotated[_GcpCliIn | _GcpEnteredIn | _GcpWorkloadIn, Field(discriminator="source")]
-    | Annotated[_OciCliIn | _OciEnteredIn | _OciWorkloadIn, Field(discriminator="source")],
+    | Annotated[_OciCliIn | _OciEnteredIn | _OciWorkloadIn, Field(discriminator="source")]
+    | _HetznerIn
+    | _DigitalOceanIn,
     Field(discriminator="provider"),
 ]
 
@@ -205,7 +252,7 @@ class CountsOut(BaseModel):
 class CloudAccountOut(BaseModel):
     id: str
     provider: CloudProvider
-    kube_provider: Provider
+    kube_provider: Provider | TokenCloud
     name: str
     source: CredentialSourceKind
     scope: str
@@ -333,7 +380,11 @@ async def get_settings(request: Request) -> SettingsOut:
 @router.get("/cloud/logins")
 async def list_logins(request: Request) -> list[CliLoginOut]:
     logins = await asyncio.gather(
-        *(adapter.cli_login() for adapter in request.app.state.cloud.adapters.values())
+        *(
+            adapter.cli_login()
+            for provider, adapter in request.app.state.cloud.adapters.items()
+            if provider not in TOKEN_CLOUDS
+        )
     )
     return [
         CliLoginOut(
@@ -345,6 +396,22 @@ async def list_logins(request: Request) -> list[CliLoginOut]:
         )
         for login in logins
     ]
+
+
+async def _fingerprint(cloud, account: AccountConfig) -> set[str]:
+    try:
+        return await cloud.adapters[account.provider].fingerprint(account)
+    except CloudError as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from None
+
+
+async def _known_ids(cloud, account_id: str) -> set[str]:
+    """What a stored token cloud account owns: asked now, or as last seen if its token is dead."""
+    config = await cloud.store.config(account_id)
+    try:
+        return await cloud.adapters[config.provider].fingerprint(config)
+    except CloudError:
+        return set(config.settings.get("seen", []))
 
 
 @router.get("/cloud/accounts")
@@ -369,6 +436,16 @@ async def connect_account(body: AccountIn, request: Request) -> CloudAccountOut:
     except Exception as exc:  # noqa: BLE001 (only curated provider diagnostics are public)
         log.warning("Could not verify the cloud account (%s)", type(exc).__name__)
         raise HTTPException(status_code=422, detail=messages.CHECK_FAILED) from None
+    if account.provider in TOKEN_CLOUDS:
+        # a token names no project: two names for one project would manage a resource twice
+        seen = await _fingerprint(cloud, account)
+        for other in await cloud.store.list():
+            if other.provider == account.provider and seen & await _known_ids(cloud, other.id):
+                kind = messages.ACCOUNT_KINDS[account.provider]
+                raise HTTPException(
+                    status_code=409, detail=messages.already_connected(kind, other.name)
+                )
+        account.settings["seen"] = sorted(seen)
     try:
         record = await audit.begin(
             AuditEntry(
@@ -509,6 +586,12 @@ async def replace_keys(account_id: str, body: AccountIn, request: Request) -> Cl
         raise HTTPException(status_code=422, detail=messages.CHECK_FAILED) from None
     if identity.scope != account.scope:
         raise HTTPException(status_code=422, detail=messages.KEYS_OTHER_ACCOUNT)
+    if account.provider in TOKEN_CLOUDS:  # the typed name proves nothing: compare what it owns
+        known = await _known_ids(cloud, account.id)
+        seen = await _fingerprint(cloud, new)
+        if known and not known & seen:
+            raise HTTPException(status_code=422, detail=messages.KEYS_OTHER_ACCOUNT)
+        new.settings["seen"] = sorted(seen)
     record = await _begin_audit(
         request, "cloud_account_keys", account, {"principal": identity.principal}
     )
@@ -521,13 +604,6 @@ async def replace_keys(account_id: str, body: AccountIn, request: Request) -> Cl
         secret=new.secret,
         principal=identity.principal,
     )
-
-
-def _printable(value: SecretStr) -> SecretStr:
-    text = value.get_secret_value()  # it becomes an environment variable of each run
-    if not (text.isascii() and text.isprintable()) or " " in text:
-        raise ValueError("The secret takes letters, digits and symbols, without spaces.")
-    return value
 
 
 class StateKeyIn(BaseModel):

@@ -227,6 +227,40 @@ _OCI = {
     "Alarm": ("Alarms", "Monitoring"),
 }
 TYPES |= _OCI
+TYPES |= {
+    "hcloud:server": ("Servers", "Compute"),
+    "hcloud:image": ("Snapshots and backups", "Compute"),
+    "hcloud:placement_group": ("Placement groups", "Compute"),
+    "hcloud:ssh_key": ("SSH keys", "Security and identity"),
+    "hcloud:volume": ("Volumes", "Storage"),
+    "hcloud:network": ("Networks", "Networking"),
+    "hcloud:subnet": ("Subnets", "Networking"),
+    "hcloud:firewall": ("Firewalls", "Networking"),
+    "hcloud:floating_ip": ("Floating IPs", "Networking"),
+    "hcloud:primary_ip": ("Primary IPs", "Networking"),
+    "hcloud:load_balancer": ("Load balancers", "Networking"),
+    "hcloud:lb_service": ("Load balancer services", "Networking"),
+    "hcloud:lb_target": ("Load balancer targets", "Networking"),
+    "hcloud:certificate": ("Certificates", "Security and identity"),
+    "hcloud:uploaded_certificate": ("Uploaded certificates", "Security and identity"),
+}
+TYPES |= {
+    "do:droplet": ("Droplets", "Compute"),
+    "do:kubernetes": ("Kubernetes clusters", "Compute"),
+    "do:snapshot": ("Snapshots", "Compute"),
+    "do:ssh_key": ("SSH keys", "Security and identity"),
+    "do:volume": ("Volumes", "Storage"),
+    "spaces:bucket": ("Spaces buckets", "Storage"),
+    "do:database": ("Database clusters", "Databases"),
+    "do:vpc": ("VPC networks", "Networking"),
+    "do:firewall": ("Firewalls", "Networking"),
+    "do:reserved_ip": ("Reserved IPs", "Networking"),
+    "do:load_balancer": ("Load balancers", "Networking"),
+    "do:domain": ("Domains", "Networking"),
+    "do:record": ("DNS records", "Networking"),
+    "do:certificate": ("Certificates", "Security and identity"),
+    "do:uploaded_certificate": ("Uploaded certificates", "Security and identity"),
+}
 
 GENERIC = [("name", "Name"), ("native_id", "Id or ARN"), ("region", "Region"),
            ("account", "Account"), ("tags", "Tags"), ("created", "Created"), ("state", "State")]  # fmt: skip
@@ -363,6 +397,36 @@ _ORACLE = {
     "ClustersCluster": COLUMNS["eks:cluster"][:4],
 }  # fmt: skip
 COLUMNS |= {type_: [*cols, _COMPARTMENT] for type_, cols in _ORACLE.items()}
+
+
+# Hetzner Cloud: one project per account, so no column says which
+COLUMNS |= {
+    "hcloud:server": COLUMNS["ec2:instance"],
+    "hcloud:volume": [("name", "Name"), ("state", "State"), ("size", "Size (GiB)"),
+                      ("volume_type", "Format"), ("zone", "Location"),
+                      ("attached_to", "Attached to")],
+    "hcloud:firewall": _AZURE["network/networksecuritygroups"],
+    "hcloud:load_balancer": _BALANCER,
+    "hcloud:certificate": _CERTIFICATE,
+}  # fmt: skip
+
+
+# DigitalOcean: one team per account, so no column says which
+COLUMNS |= {
+    "do:droplet": COLUMNS["ec2:instance"],
+    "do:volume": COLUMNS["hcloud:volume"],
+    "do:firewall": _AZURE["network/networksecuritygroups"],
+    "do:load_balancer": _BALANCER,
+    "do:certificate": _CERTIFICATE,
+    "do:database": [
+        ("name", "Name"),
+        ("state", "State"),
+        ("engine", "Engine"),
+        ("class", "Size"),
+        ("storage", "Storage (GiB)"),
+    ],
+    "spaces:bucket": COLUMNS["s3:bucket"],
+}
 
 
 def label(type_: str) -> str:

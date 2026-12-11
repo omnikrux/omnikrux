@@ -912,6 +912,86 @@ class FakeOci:
         return web.json_response({"code": "NotAuthorizedOrNotFound"}, status=404)
 
 
+_HETZNER = re.compile(r"/hetzner/v1/(?P<what>[a-z_]+)(?:/(?P<ident>\d+))?")
+HETZNER_TOKEN = "hetzner-test-token-HcLd7731seeded".ljust(64, "x")
+
+
+class FakeHetzner:
+    """The Cloud API's reads: lists in pages and single objects, behind one project token."""
+
+    def __init__(self):
+        self.tokens = {HETZNER_TOKEN}
+        self.lists: dict[str, list[dict]] = {}
+        self.page_size = 50
+
+    def response(self, request, match) -> web.Response:
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        if token not in self.tokens:
+            return _hetzner_error(401, "unauthorized")
+        what, ident = match["what"], match["ident"]
+        items = self.lists.get(what, [])
+        if ident:
+            one = next((item for item in items if item["id"] == int(ident)), None)
+            if one is None:
+                return _hetzner_error(404, "not_found")
+            return web.json_response({what.removesuffix("s"): one})
+        page, size = int(request.query.get("page", 1)), self.page_size
+        return web.json_response(
+            {
+                what: items[(page - 1) * size : page * size],
+                "meta": {
+                    "pagination": {"next_page": page + 1 if len(items) > page * size else None}
+                },
+            }
+        )
+
+
+def _hetzner_error(status: int, code: str) -> web.Response:
+    return web.json_response({"error": {"code": code, "message": code}}, status=status)
+
+
+_DO = re.compile(r"/digitalocean/v2/(?P<path>.+)")
+DO_TOKEN = "dop_v1_" + "seededDoTestToken7731".ljust(57, "x")
+
+
+class FakeDigitalOcean:
+    """The API's reads: lists in pages and single objects, behind one personal access token."""
+
+    def __init__(self):
+        self.tokens = {DO_TOKEN}
+        self.lists: dict[str, list[dict]] = {}  # by the path asked: "droplets", "account/keys"
+        self.forbidden: set[str] = set()  # paths the token has no scope for
+        self.page_size = 200
+
+    def response(self, request, match) -> web.Response:
+        if request.headers.get("Authorization", "").removeprefix("Bearer ") not in self.tokens:
+            return _do_error(401, "Unauthorized")
+        path = match["path"]
+        if any(path == p or path.startswith(f"{p}/") for p in self.forbidden):
+            return _do_error(403, "You are not authorized to perform this operation")
+        key = {"kubernetes/clusters": "kubernetes_clusters", "account/keys": "ssh_keys"}
+        if path in self.lists or path.count("/") == 0:
+            items = self.lists.get(path, [])
+            page, size = int(request.query.get("page", 1)), self.page_size
+            name = key.get(path, "domain_records" if path.endswith("/records") else path)
+            if path.endswith("/records"):
+                name = "domain_records"
+            more = {"pages": {"next": "more"}} if len(items) > page * size else {}
+            return web.json_response({name: items[(page - 1) * size : page * size], "links": more})
+        if path in key or path.endswith("/records"):
+            name = key.get(path, "domain_records")
+            return web.json_response({name: [], "links": {}})
+        parent, _, ident = path.rpartition("/")
+        for item in self.lists.get(parent, []):
+            if ident in (str(item.get("id")), item.get("ip"), item.get("name")):
+                return web.json_response({parent.rsplit("/", 1)[-1].removesuffix("s"): item})
+        return _do_error(404, "not_found")
+
+
+def _do_error(status: int, message: str) -> web.Response:
+    return web.json_response({"id": message.lower(), "message": message}, status=status)
+
+
 class FakeCloud:
     def __init__(self):
         self.url = ""
@@ -927,6 +1007,8 @@ class FakeCloud:
         self.aws = FakeAws()
         self.gcp = FakeGcp()
         self.oci = FakeOci()
+        self.hetzner = FakeHetzner()
+        self.digitalocean = FakeDigitalOcean()
 
     def endpoints(self) -> CloudEndpoints:
         # The Cloud app's endpoints are not served here; they still point at this machine
@@ -946,6 +1028,8 @@ class FakeCloud:
                 "aws_sso": self.url,
                 "gcp_oauth": f"{self.url}{_GCP_TOKEN_PATH}",
                 "gcp_container": self.url,
+                "hetzner_api": f"{self.url}/hetzner/v1",
+                "digitalocean_api": f"{self.url}/digitalocean/v2",
                 "oci_identity": f"{self.url}/oci/identity/{{region}}",
                 "oci_containerengine": f"{self.url}/oci/containerengine/{{region}}",
                 "oci_cluster_request": f"{self.url}/oci/cluster-request/{{region}}",
@@ -960,6 +1044,8 @@ class FakeCloud:
             if not _aws_read_only(request)
             and not _gcp_read_only(request)
             and not _oci_read_only(request)
+            and not (request.method == "GET" and _HETZNER.fullmatch(request.path))
+            and not (request.method == "GET" and _DO.fullmatch(request.path))
             # a session token changes nothing in the estate
             and not (request.method == "POST" and _OCI_UPST.fullmatch(request.path))
             and not any(
@@ -1006,6 +1092,10 @@ class FakeCloud:
         for pattern, (status, message) in self.fail.items():
             if re.search(pattern, request.path):
                 return _arm_error(status, "FakeFailure", message)
+        if request.method == "GET" and (hetzner := _HETZNER.fullmatch(request.path)):
+            return self.hetzner.response(request, hetzner)
+        if request.method == "GET" and (ocean := _DO.fullmatch(request.path)):
+            return self.digitalocean.response(request, ocean)
         if oci_route is not None:
             route, match = oci_route
             return self.oci.response(route, match, request)

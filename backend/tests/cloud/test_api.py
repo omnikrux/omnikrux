@@ -69,6 +69,7 @@ async def cloud_http(tmp_settings, monkeypatch, request):
                 return_value=CliLoginInfo(provider, "/test/login", "missing", None, [])
             ),
             forget=Mock(),
+            fingerprint=AsyncMock(return_value=set()),
         )
         for provider in KUBE_PROVIDER
     }
@@ -280,10 +281,15 @@ async def test_settings_and_logins_carry_no_secrets(cloud_http):
         assert key_file.read_text() not in settings.text
     logins = await client.get("/api/cloud/logins")
     assert logins.status_code == 200
-    assert {login["provider"] for login in logins.json()} == set(fakes)
+    assert {login["provider"] for login in logins.json()} == set(fakes) - {
+        "hetzner",
+        "digitalocean",
+    }  # token only
     assert all(login["state"] == "missing" and login["note"] is None for login in logins.json())
     for adapter in fakes.values():
-        adapter.cli_login.assert_awaited_once()
+        assert adapter.cli_login.await_count == (
+            adapter.provider not in ("hetzner", "digitalocean")
+        )
 
 
 async def test_account_secret_never_echoed_or_logged(cloud_http, caplog):

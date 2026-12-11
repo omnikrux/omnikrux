@@ -49,7 +49,15 @@ SECURITY = ("public", "ingress", "egress", "cidr", "encrypt", "kms", "policy", "
 FIELDED = ("update", "replace", "import")  # changes whose fields are each a decision
 CLOSED = ("resolved", "accepted")  # rows a check no longer matches
 OPEN_PLAN = ("planning", "ready", "waiting", "applying")
-PREFIXES = {"aws_": "aws", "azurerm_": "azure", "azapi_": "azure", "google_": "gcp", "oci_": "oci"}
+PREFIXES = {
+    "aws_": "aws",
+    "azurerm_": "azure",
+    "azapi_": "azure",
+    "google_": "gcp",
+    "hcloud_": "hetzner",
+    "digitalocean_": "digitalocean",
+    "oci_": "oci",
+}
 PAGES = 5  # activity-log pages read to reach back to the change
 LATE = timedelta(minutes=15)  # how late CloudTrail may deliver an event
 NO_EVENT = ("No activity-log event explains this change. It may be older than 90 days, or "

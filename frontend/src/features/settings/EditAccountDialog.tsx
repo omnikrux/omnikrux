@@ -6,7 +6,7 @@ import type { AccountIn, CloudAccount } from "../../api/types";
 import { editAccount, replaceKeys, setStateKey } from "../../api/useCloud";
 import { DialogShell } from "../dock/ConfirmDialog";
 import dialog from "../dock/ConfirmDialog.module.css";
-import { AccountFields, accountInput, inputProblem, KeyField, REGION, SECRET_LABEL, type LoadedKey } from "./ConnectAccountDialog";
+import { AccountFields, accountInput, inputProblem, KeyField, REGION, SECRET_LABEL, TOKEN_HINT, type LoadedKey } from "./ConnectAccountDialog";
 import { CLOUD_PROVIDERS } from "./cloudProviders";
 import s from "./CloudSettings.module.css";
 
@@ -29,7 +29,8 @@ function ReplaceKeys({ account, onDone }: { account: CloudAccount; onDone: () =>
     if (busy) return;
     const body = accountInput(provider, "entered", new FormData(event.currentTarget), secret, passphrase);
     // The regions are the account's own, edited above, not part of the keys.
-    const keys = (body.source === "entered" && (body.provider === "aws" || body.provider === "oci") ? { ...body, regions: account.regions } : body) as AccountIn;
+    const keys = (body.source === "entered" && (body.provider === "aws" || body.provider === "oci") ? { ...body, regions: account.regions }
+      : provider === "hetzner" || provider === "digitalocean" ? { ...body, project: account.scope } : body) as AccountIn;
     const problem = inputProblem(keys);
     if (problem) return setError(problem);
     clear();
@@ -54,11 +55,13 @@ function ReplaceKeys({ account, onDone }: { account: CloudAccount; onDone: () =>
         : <label className={s.field}>
           {SECRET_LABEL[provider]}
           <input type="password" value={secret} onChange={event => setSecret(event.currentTarget.value)} required autoComplete="off" />
+          {TOKEN_HINT[provider] && <small>{TOKEN_HINT[provider]}</small>}
         </label>}
       {provider === "oci" && <label className={s.field}>
         Passphrase (optional)
         <input type="password" value={passphrase} onChange={event => setPassphrase(event.currentTarget.value)} autoComplete="off" />
       </label>}
+      {provider === "digitalocean" && <p className={s.muted}>This replaces the Spaces key too: enter it again, or buckets are no longer read.</p>}
       <p className={s.muted}>The new keys are checked first. If the check fails, the current keys stay. Environments, states and snapshots stay linked to this account.</p>
     </fieldset>
     {error && <p className={dialog.error} role="alert">{error}</p>}

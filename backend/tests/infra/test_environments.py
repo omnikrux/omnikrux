@@ -29,6 +29,7 @@ from omnikrux.infra.models import (
 )
 from omnikrux.infra.providers.base import Detail
 from tests.infra.conftest import NOW, found
+from tests.infra.pricefakes import Lists
 
 TOFU = shutil.which(os.environ.get("OMNIKRUX_TOFU") or "tofu")
 pytestmark = pytest.mark.skipif(TOFU is None, reason="OpenTofu is not installed")
@@ -785,3 +786,16 @@ async def test_a_destroy_forgets_its_arn_only(build):
         owners = {"prod": ("aws1", "aws")}
         await _forget_destroyed(session, json.dumps(held).encode(), environment, owners, None)
         assert sorted(await session.scalars(select(Resource.id))) == sorted(kept)
+
+
+async def test_a_plan_applies_while_the_price_list_is_down(build):
+    client, lists = build.client, Lists()
+    lists.down = True
+    build.app.state.http.json = lists.json
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web", size="Standard_B2s")])
+    plan = await planned(client, env["id"])
+    cost = (await client.get(f"/api/infra/plans/{plan['id']}/cost")).json()["cost"]
+    assert cost["monthly_usd"] is None
+    assert cost["reason"] == "the price list could not be reached"
+    await applied(client, plan)

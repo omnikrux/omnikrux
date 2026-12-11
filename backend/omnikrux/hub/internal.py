@@ -165,8 +165,9 @@ def _cloud_refused(exc: CloudError) -> HTTPException:
 
 @router.post("/cloud/accounts/{account_id}/credentials")
 async def cloud_credentials(account_id: str, request: Request) -> dict[str, Any]:
-    """Short-lived credentials for one cloud login (an hour at most, or OCI's tenancy and regions
-    with `sign` for each request). The app keeps them in memory only; never logged."""
+    """Credentials for one cloud login: short-lived (an hour at most), OCI's tenancy and regions
+    with `sign` for each request, or a token cloud's own API token, which the app keeps for a few
+    minutes. The app keeps them in memory only; never logged."""
     _cloud_app(request)
     account = await _cloud_config(request, account_id)
     try:

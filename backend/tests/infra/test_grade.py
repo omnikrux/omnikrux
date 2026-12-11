@@ -39,8 +39,10 @@ async def _findings(infra, **query) -> list[dict]:
 
 async def test_a_scan_grades_every_rule_on_the_estate(infra):
     infra.hub.accounts = [AWS, {"id": "az1", "provider": "azure", "name": "Contoso", "scope": "t"},
-                          GCP, OCI]  # fmt: skip
-    for provider in ("aws", "azure", "gcp", "oci"):
+                          GCP, OCI,
+                          {"id": "hz1", "provider": "hetzner", "name": "Shop", "scope": "Shop"},
+                          {"id": "d1", "provider": "digitalocean", "name": "Shop", "scope": "Shop"}]  # fmt: skip
+    for provider in ("aws", "azure", "digitalocean", "gcp", "hetzner", "oci"):
         infra.readers[provider].resources = estate(provider)
     await infra.synced(seconds=30)
     fired = {(f["resource_name"], f["rule"]) for f in await _findings(infra)}
