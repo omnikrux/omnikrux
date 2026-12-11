@@ -18,6 +18,7 @@ from omnikrux.clusters.registry import (
     ClusterInfo,
     Source,
 )
+from omnikrux.hub.apps import CLUSTER_APPS
 from omnikrux.security.identity import HUB_APP, can, identity_of, scopes
 
 router = APIRouter(prefix="/api/clusters")
@@ -117,10 +118,10 @@ def cluster_out(
 async def list_clusters(request: Request) -> list[ClusterOut]:
     infos = await request.app.state.registry.list()
     identity = identity_of(request)
-    # Settings readers see every cluster; anyone else only the clusters their Kubernetes grants reach.
+    # Settings readers see every cluster; anyone else only those a cluster app's grants reach.
     if identity is not None and not can(identity, HUB_APP, "viewer"):
-        seen = scopes(identity, "kubernetes")
-        infos = [info for info in infos if seen.sees_cluster(info.id)]
+        seen = [scopes(identity, app) for app in CLUSTER_APPS]
+        infos = [info for info in infos if any(s.sees_cluster(info.id) for s in seen)]
     account_names = {}
     if any(info.source == SOURCE_CLOUD for info in infos):
         account_names = {

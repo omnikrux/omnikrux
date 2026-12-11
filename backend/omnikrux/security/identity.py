@@ -8,7 +8,7 @@ JSON) next to the join key, after dropping any copy the browser sent; the app's
 
 import base64
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
 from fastapi import HTTPException
 from starlette.requests import HTTPConnection
@@ -98,7 +98,8 @@ class Identity:
     def decode(cls, value: str) -> "Identity":
         body = json.loads(base64.urlsafe_b64decode(value.encode()))
         grants = tuple(Grant(**g) for g in body.pop("grants"))
-        return cls(**body, grants=grants)
+        known = {f.name for f in fields(cls)}  # a newer hub may send fields this app predates
+        return cls(**{k: v for k, v in body.items() if k in known}, grants=grants)
 
 
 def identity_of(conn: HTTPConnection) -> Identity | None:

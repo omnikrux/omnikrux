@@ -110,7 +110,7 @@ def _forward_headers(
     headers.append((HEADER, key))
     if identity is not None:
         told = identity.for_app(app.id)
-        if identity.credential is not None:
+        if identity.credential is not None and app.id == "kubernetes":  # its port-forwards
             told = replace(told, ref=conn.app.state.people.ref_of(identity.credential))
         headers.append((IDENTITY_HEADER, told.encode()))
     return headers

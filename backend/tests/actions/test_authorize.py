@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from omnikrux.actions import authz
+from omnikrux.metrics.models import ClusterMetrics, NodeSize, Usage
 from omnikrux.security.identity import SCOPE_KEY, Grant, Identity, scopes
 from omnikrux.watch.api import _visible
 from tests.actions.clusters import records, target
@@ -145,21 +146,61 @@ async def test_namespace_viewer_sees_only_that_namespace(env):
         ({"type": "cluster_status", "cluster_id": "a", "state": "ok"}, "same"),
         ({"type": "upsert", "cluster_id": "a", "row": {"namespace": "x", "uid": "1"}}, None),
         ({"type": "upsert", "cluster_id": "a", "row": {"namespace": "demo", "uid": "1"}}, "same"),
-        ({"type": "delete", "cluster_id": "a", "uid": "1"}, "same"),
+        ({"type": "delete", "cluster_id": "a", "uid": "1"}, None),  # never sent: says nothing
     ],
 )
 def test_watch_messages_follow_the_scope(msg, out):
     viewer = person(Grant("viewer", "kubernetes", "a", "demo"))
     seen = scopes(viewer, "kubernetes")
-    assert _visible(msg, viewer, seen, "pods") == (msg if out == "same" else None)
+    assert _visible(msg, viewer, seen, "pods", set()) == (msg if out == "same" else None)
+
+
+def test_watch_delete_goes_only_for_a_row_that_was_sent():
+    viewer = person(Grant("viewer", "kubernetes", "a", "demo"))
+    seen, sent = scopes(viewer, "kubernetes"), set()
+    upsert = {"type": "upsert", "cluster_id": "a", "row": {"namespace": "demo", "uid": "1"}}
+    delete = {"type": "delete", "cluster_id": "a", "uid": "1"}
+    assert _visible(upsert, viewer, seen, "pods", sent) == upsert
+    assert _visible(delete, viewer, seen, "pods", sent) == delete
+    assert _visible(delete, viewer, seen, "pods", sent) is None  # once
 
 
 def test_watch_snapshot_keeps_only_seen_rows():
     viewer = person(Grant("viewer", "kubernetes", "a", "demo"))
     rows = [{"namespace": "demo", "uid": "1"}, {"namespace": "x", "uid": "2"}]
     msg = {"type": "snapshot", "cluster_id": "a", "rows": rows, "part": 0, "last": True}
-    out = _visible(msg, viewer, scopes(viewer, "kubernetes"), "pods")
+    out = _visible(msg, viewer, scopes(viewer, "kubernetes"), "pods", set())
     assert out == msg | {"rows": rows[:1]}
     namespaces = [{"namespace": None, "name": "demo"}, {"namespace": None, "name": "x"}]
-    out = _visible(msg | {"rows": namespaces}, viewer, scopes(viewer, "kubernetes"), "namespaces")
+    out = _visible(
+        msg | {"rows": namespaces}, viewer, scopes(viewer, "kubernetes"), "namespaces", set()
+    )
     assert out["rows"] == namespaces[:1]
+
+
+async def test_namespace_viewer_gets_only_its_namespaces_usage(env, monkeypatch):
+    dev_a = env.ids["dev-a"]
+    use = Usage(cpu_m=1, memory_b=1, at="t", window_s=1.0, stale=False)
+    found = ClusterMetrics(
+        state="ok",
+        items={"demo/web": use, "other/db": use},
+        nodes={"n1": NodeSize(cpu_m=1, memory_b=1)},
+    )
+
+    async def get(cluster_id, kind):
+        return found
+
+    monkeypatch.setattr(env.app.state.metrics, "get", get)
+    async with as_caller(env, person(Grant("viewer", "kubernetes", dev_a, "demo"))) as client:
+        pods = (await client.get("/api/metrics/pods")).json()["clusters"]
+        nodes = (await client.get("/api/metrics/nodes")).json()["clusters"]
+    assert list(pods) == [dev_a]
+    assert list(pods[dev_a]["items"]) == ["demo/web"] and pods[dev_a]["nodes"] == {}
+    assert nodes == {}  # node usage needs the whole cluster
+
+
+async def test_a_monitoring_only_person_still_gets_the_clusters(env):
+    async with as_caller(env, person(Grant("operator", "monitoring"))) as client:
+        assert len((await client.get("/api/clusters")).json()) == len(env.ids)
+    async with as_caller(env, person(Grant("viewer", "email"))) as client:
+        assert (await client.get("/api/clusters")).json() == []

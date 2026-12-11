@@ -57,25 +57,36 @@ async def watch(websocket: WebSocket, kind: str) -> None:
         await sub.close()
 
 
-def _visible(msg: dict, identity: Identity, seen: Scopes, kind_key: str) -> dict | None:
+def _visible(
+    msg: dict, identity: Identity, seen: Scopes, kind_key: str, sent: set[str]
+) -> dict | None:
     """The message as this caller may see it: nothing from a cluster they can't see, rows only
-    in namespaces they see. A delete carries only an uid, so it goes as it is."""
+    in namespaces they see. A delete carries only an uid: it goes only for a row they were sent
+    (`sent`, kept up to date here), so it never tells of objects elsewhere."""
     cluster_id = msg["cluster_id"]
     if not seen.sees_cluster(cluster_id):
         return None
     if msg["type"] == "snapshot":
         rows = [r for r in msg["rows"] if authz.sees_row(identity, cluster_id, kind_key, r)]
+        sent.update(r["uid"] for r in rows if r.get("uid"))
         return {**msg, "rows": rows}
-    if msg["type"] == "upsert" and not authz.sees_row(identity, cluster_id, kind_key, msg["row"]):
-        return None
+    if msg["type"] == "upsert":
+        if not authz.sees_row(identity, cluster_id, kind_key, msg["row"]):
+            return None
+        sent.add(msg["row"].get("uid"))
+    if msg["type"] == "delete":
+        if msg["uid"] not in sent:
+            return None
+        sent.discard(msg["uid"])
     return msg
 
 
 async def _send_all(websocket: WebSocket, sub: Subscription, identity: Identity | None) -> None:
     seen = scopes(identity, authz.APP)
     everything = identity is None or seen.all
+    sent: set[str] = set()
     async for msg in sub:
-        if not everything and (msg := _visible(msg, identity, seen, sub.kind_key)) is None:
+        if not everything and (msg := _visible(msg, identity, seen, sub.kind_key, sent)) is None:
             continue
         await websocket.send_text(msg.text() if isinstance(msg, Message) else json.dumps(msg))
 
