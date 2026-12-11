@@ -136,8 +136,9 @@ def loopback_only(request, monkeypatch):
         pytest.fail(f"The test tried to reach the network outside loopback: {violations}")
 
 
-# The developer's own settings never reach a test; the opt-in live suite keeps its variables.
-KEPT_SETTINGS = ("OMNIKRUX_ALLOWED_HOSTS", "OMNIKRUX_LIVE_")
+# The developer's own settings never reach a test; the opt-in live suite keeps its variables,
+# and the provider cache saves a download per real OpenTofu test.
+KEPT_SETTINGS = ("OMNIKRUX_ALLOWED_HOSTS", "OMNIKRUX_LIVE_", "OMNIKRUX_TOFU_CACHE")
 
 
 @pytest.fixture(autouse=True)

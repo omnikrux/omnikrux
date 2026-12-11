@@ -4,8 +4,10 @@ AWS on this machine) and back, encrypted there. Needs OpenTofu, git and moto; no
 # ruff: noqa: F811 (imported fixtures)
 
 import asyncio
+import io
 import json
 import shutil
+import zipfile
 
 import pytest
 
@@ -54,6 +56,10 @@ async def moved(client, env_id: str, place: dict) -> dict:
             return got
         await asyncio.sleep(0.1)
     raise AssertionError("a move never ended")
+
+
+def unchanged(plan: dict) -> bool:
+    return bool(plan["changes"]) and {c["action"] for c in plan["changes"]} == {"none"}
 
 
 def held(state, environment: Environment) -> str:
@@ -112,8 +118,14 @@ async def test_a_push_waits_as_a_plan_and_the_state_moves_to_a_bucket_and_back(t
         assert b"world" not in body and "encrypted_data" in json.loads(body)
         place = (await client.get(f"/api/infra/environments/{env_id}/place")).json()
         assert (place["kind"], place["bucket"], place["encrypted"]) == ("s3", "states", True)
+        answer = await client.get(f"/api/infra/environments/{env_id}/code/archive")
+        assert answer.status_code == 200, answer.text
+        archive = zipfile.ZipFile(io.BytesIO(answer.content))
+        assert archive.namelist() == ["shop/dev/backend.tf", "shop/dev/main.tf"]
+        assert '"states"' in archive.read("shop/dev/backend.tf").decode()
         await settled(cloud.app)
         assert '"states"' in git(repo, "show", "main:shop/dev/backend.tf")
+        assert unchanged(await plan_of(client, env_id))  # the bucket holds the same state
         answer = await client.post(f"/api/infra/environments/{env_id}/place/plan", json={
             "kind": "s3", "bucket": "states", "region": "us-east-1"})  # fmt: skip
         assert answer.status_code == 409  # it is there already
@@ -140,4 +152,6 @@ async def test_a_push_waits_as_a_plan_and_the_state_moves_to_a_bucket_and_back(t
             ("move", "done", "Moved the state into OmniKrux."),
             ("move", "done", "Moved the state to states."),
         ]
-        await applied(client, await plan_of(client, env_id))  # local state works again
+        plan = await plan_of(client, env_id)
+        assert unchanged(plan)  # back inside, the same state
+        await applied(client, plan)  # local state works again

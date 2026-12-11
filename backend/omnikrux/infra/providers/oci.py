@@ -1,10 +1,19 @@
-"""Oracle Cloud reader: Resource Search per region; every request is signed by the hub."""
+"""Oracle Cloud reader: Resource Search per region finds everything; a list per compartment
+reads the whole document of the common types, for typed columns and who owns what. Every request
+is signed by the hub."""
 
 import json
+from collections import Counter
+from typing import Any
 from urllib.parse import quote
 
 from omnikrux.cloud.http import CloudError
+from omnikrux.infra.providers.aws import ADMIN_PORTS
+from omnikrux.infra.providers.azure import _tags as _safe_tags
+from omnikrux.infra.providers.azure import _versions
 from omnikrux.infra.providers.base import (
+    HIDDEN,
+    HIDDEN_VALUES,
     Collected,
     Ctx,
     Detail,
@@ -13,6 +22,7 @@ from omnikrux.infra.providers.base import (
     backoff,
     fields_from,
     firewall_section,
+    owned_elsewhere,
     parse_time,
     pick,
     rule_row,
@@ -23,6 +33,7 @@ KIND = {
     "Volume": "disk",
     "BootVolume": "disk",
     "Vcn": "network",
+    "Subnet": "network",
     "SecurityList": "firewall",
     "NetworkSecurityGroup": "firewall",
     "DbSystem": "database",
@@ -68,6 +79,27 @@ _FIELDS = {
 }  # fmt: skip
 _CLOUD = "Oracle Cloud"
 _DENIED = (401, 403, 404)
+# type -> (endpoint, list path): read per region and compartment for the whole documents
+_LISTS = {
+    "Instance": ("oci_iaas", "/20160918/instances"),
+    "Volume": ("oci_iaas", "/20160918/volumes"),
+    "Vcn": ("oci_iaas", "/20160918/vcns"),
+    "Subnet": ("oci_iaas", "/20160918/subnets"),
+    "SecurityList": ("oci_iaas", "/20160918/securityLists"),
+    "NetworkSecurityGroup": ("oci_iaas", "/20160918/networkSecurityGroups"),
+    "DbSystem": ("oci_database", "/20160918/dbSystems"),
+    "AutonomousDatabase": ("oci_database", "/20160918/autonomousDatabases"),
+    "MysqlDbSystem": ("oci_mysql", "/20190415/dbSystems"),
+    "CustomerDnsZone": ("oci_dns", "/20180115/zones"),
+    "ClustersCluster": ("oci_containerengine", "/20180222/clusters"),
+    "LoadBalancer": ("oci_iaas", "/20170115/loadBalancers"),
+}
+# Identity lives in the home region, and Resource Search may list it from every region: kept once.
+_IDENTITY = {"Compartment", "User", "Group", "Policy", "DynamicGroup", "TagNamespace"}
+_BACKUPS = {"VolumeBackup", "BootVolumeBackup", "DbBackup", "AutonomousDatabaseBackup"}
+_GRANT = "Grant 'read all-resources' in compartment {} to this login's group."
+_TIERS = {0: "Lower cost", 10: "Balanced", 20: "Higher performance"}
+_ATTACHED = ("ATTACHING", "ATTACHED")
 
 
 async def _send(ctx, method, url, action, body: bytes = b"") -> object:
@@ -102,45 +134,372 @@ def _tags(item: dict) -> dict[str, str]:
     tags = {str(k): str(v) for k, v in (item.get("freeformTags") or {}).items()}
     for ns, keys in (item.get("definedTags") or {}).items():
         tags.update({f"{ns}.{k}": str(v) for k, v in (keys or {}).items()})
-    return tags
+    return _safe_tags(tags)  # a secret-sounding tag keeps its key, never its value
+
+
+async def _list(ctx, url: str, action: str) -> list[dict]:
+    """Every page of an OCI list: a JSON array, the next page's token in a header."""
+    out, page = [], None
+    while True:
+        here = url if page is None else f"{url}&page={quote(page, safe='')}"
+
+        async def go(here=here):
+            headers = await ctx.sign("GET", here, b"")
+            return await ctx.http.array_page(
+                "GET", here, cloud=_CLOUD, action=action, headers=headers
+            )
+
+        items, page = await backoff(ctx, go)
+        out += items
+        if not page:
+            return out
+
+
+async def _search(ctx, region: str, body: bytes, keep) -> None:
+    base = f"{ctx.endpoints.url('oci_query', region)}/20180409/resources?limit=1000"
+    url = base
+    while True:
+        reply, page = await _page(ctx, "POST", url, f"search resources in {region}", body)
+        for i in reply.get("items") or []:
+            keep(i)
+        if not page:
+            return
+        url = f"{base}&page={quote(page, safe='')}"
+
+
+def _found(i: dict, region: str | None, tenancy: str) -> Found:
+    t = i.get("resourceType") or ""
+    return Found(
+        i["identifier"], i.get("displayName") or i["identifier"], t, KIND.get(t),
+        i.get("compartmentId") or tenancy, None if t in _IDENTITY else region,
+        (i.get("lifecycleState") or "").lower() or None, _tags(i),
+        parse_time(i.get("timeCreated")),
+    )  # fmt: skip
 
 
 async def collect(ctx: Ctx) -> Collected:
     creds = await ctx.creds()
-    regions = creds["regions"]
+    tenancy, regions = creds["tenancy"], creds["regions"]
     body = json.dumps(
         {"type": "Structured", "query": "query all resources", "matchingContextType": "NONE"}
     ).encode()
-    out: list[Found] = []
+    seen: dict[str, Found] = {}
     problems: list[str] = []
+    coverage: list[dict] = []
     denied: CloudError | None = None
+    refused_regions = 0
     for region in regions:
         ctx.phase(f"Reading resources in {region}")
-        base = f"{ctx.endpoints.url('oci_query', region)}/20180409/resources?limit=1000"
-        url, page = base, None
-        while True:
+        ctx.step("resource-search", region, "reading", None)
+        row = {"service": "resource-search", "region": region, "status": "read", "count": 0,
+               "action": None, "message": None}  # fmt: skip
+
+        def keep(i, region=region, row=row):
+            row["count"] += 1
+            seen.setdefault(i["identifier"], _found(i, region, tenancy))
+
+        try:
+            await _search(ctx, region, body, keep)
+        except CloudError as exc:
+            if exc.status not in _DENIED:
+                raise
+            denied, refused_regions = exc, refused_regions + 1
+            message = f"Grant read access to this tenancy in {region}."
+            row |= {"status": "denied", "action": "read all-resources", "message": message}
+            problems.append(f"Region {region}: grant read access to this tenancy in {region}.")
+        ctx.step("resource-search", region, "done" if row["status"] == "read" else "denied",
+                 row["count"])  # fmt: skip
+        coverage.append(row)
+    if denied and refused_regions == len(regions):
+        raise denied
+    out = list(seen.values())
+    names = {tenancy: "root"} | _compartments(out)
+    for f in out:
+        f.cells["compartment"] = names.get(f.scope, f.scope)
+    refused: dict[tuple[str, str], str] = {}  # (type, region) to the compartment that refused it
+    docs, attachments, known = await _documents(ctx, out, names, refused)
+    for f in out:
+        if doc := docs.get(f.native_id):
+            facts, cells = _typed(f.type, doc)
+            f.facts |= facts
+            f.cells |= cells
+            f.props = _hide(doc)
+    _own(out, docs, attachments, known)
+    _versions([f for f in out if f.type == "ClustersCluster" and f.cells.get("version")])
+    for (t, region), name in sorted(refused.items()):
+        problems.append(f"{t} in {region}: OmniKrux could not read it in full. "
+                        f"{_GRANT.format(name)}")  # fmt: skip
+    for (t, region), n in sorted(Counter((f.type, f.region or "global") for f in out).items()):
+        row = {"service": t, "region": region, "status": "read", "count": n, "action": None,
+               "message": None}  # fmt: skip
+        if (t, region) in refused:
+            row |= {"status": "denied", "action": "read all-resources",
+                    "message": _GRANT.format(refused[(t, region)])}  # fmt: skip
+        coverage.append(row)
+    return Collected(out, len({f.scope for f in out}), [], problems, coverage=coverage)
+
+
+async def _documents(ctx, out: list[Found], names: dict, refused: dict) -> tuple[dict, list, bool]:
+    """The whole document of each listed type by OCID, the volume attachments and whether all of
+    them were read. A list the login may not read is noted in `refused` and the scan goes on
+    with what the search gave."""
+    docs: dict[str, dict] = {}
+    for region, comp, t in sorted({(f.region, f.scope, f.type) for f in out
+                                   if f.type in _LISTS and f.region}):  # fmt: skip
+        endpoint, path = _LISTS[t]
+        url = f"{ctx.endpoints.url(endpoint, region)}{path}?compartmentId={quote(comp, safe='')}"
+        try:
+            for d in await _list(ctx, url, f"read {t} in {names.get(comp, comp)}"):
+                docs[d.get("id")] = d
+        except CloudError as exc:
+            if exc.status not in _DENIED:
+                raise
+            refused.setdefault((t, region), names.get(comp, comp))
+    attachments: list[dict] = []
+    known = True
+    for region, comp in sorted({(f.region, f.scope) for f in out if f.type == "Instance"
+                                and f.region}):  # fmt: skip
+        base = f"{ctx.endpoints.url('oci_iaas', region)}/20160918/"
+        where = f"compartmentId={quote(comp, safe='')}"
+        zones = sorted({docs[f.native_id].get("availabilityDomain") or "" for f in out
+                        if f.type == "Instance" and f.native_id in docs
+                        and (f.region, f.scope) == (region, comp)} - {""})  # fmt: skip
+        try:
+            attachments += await _list(ctx, f"{base}volumeAttachments?{where}",
+                                       "read volume attachments")  # fmt: skip
+            for zone in zones:
+                attachments += await _list(
+                    ctx, f"{base}bootVolumeAttachments?availabilityDomain={quote(zone, safe='')}"
+                    f"&{where}", "read boot volume attachments")  # fmt: skip
+        except CloudError as exc:
+            if exc.status not in _DENIED:
+                raise
+            known = False
+            refused.setdefault(("Volume", region), names.get(comp, comp))
+    for region in sorted({f.region for f in out if f.type == "Bucket" and f.region}):
+        base = ctx.endpoints.url("oci_objectstorage", region)
+        buckets = [b for b in out if b.type == "Bucket" and b.region == region]
+        try:
+            ns = await _send(ctx, "GET", f"{base}/n/", "read the Object Storage namespace")
+        except CloudError as exc:
+            if exc.status not in _DENIED:
+                raise
+            refused.setdefault(("Bucket", region), names.get(buckets[0].scope, buckets[0].scope))
+            continue
+        for b in buckets:  # one bucket it may not read hides only that one
+            url = f"{base}/n/{quote(str(ns), safe='')}/b/{quote(b.name, safe='')}"
             try:
-                reply, page = await _page(ctx, "POST", url, f"search resources in {region}", body)
+                doc = await _send(ctx, "GET", url, f"read bucket {b.name}")
             except CloudError as exc:
                 if exc.status not in _DENIED:
                     raise
-                denied = exc
-                problems.append(f"Region {region}: grant read access to this tenancy in {region}.")
-                break
-            for i in reply.get("items") or []:
-                t = i.get("resourceType") or ""
-                out.append(Found(
-                    i["identifier"], i.get("displayName") or i["identifier"], t, KIND.get(t),
-                    i.get("compartmentId") or creds["tenancy"], region,
-                    (i.get("lifecycleState") or "").lower() or None, _tags(i),
-                    parse_time(i.get("timeCreated")),
-                ))  # fmt: skip
-            if not page:
-                break
-            url = f"{base}&page={quote(page, safe='')}"
-    if denied and len(problems) == len(regions):
-        raise denied
-    return Collected(out, len({f.scope for f in out}), [], problems)
+                refused.setdefault(("Bucket", region), names.get(b.scope, b.scope))
+                continue
+            docs[b.native_id] = {"namespace": ns} | doc
+    return docs, attachments, known
+
+
+def _compartments(out: list[Found]) -> dict[str, str]:
+    """Compartment OCID to its name; a name two compartments share gets its path, such as
+    shop/dev, since a name is unique only among siblings."""
+    plain = {f.native_id: (f.name, f.scope) for f in out if f.type == "Compartment"}
+    taken = Counter(name for name, _ in plain.values())
+
+    def path(ocid: str, depth: int = 0) -> str:
+        name, parent = plain[ocid]
+        return name if parent not in plain or depth > 6 else f"{path(parent, depth + 1)}/{name}"
+
+    return {c: path(c) if taken[name] > 1 else name for c, (name, _) in plain.items()}
+
+
+def _typed(t: str, doc: dict) -> tuple[dict, dict]:
+    """What the looks read and the typed columns of one resource, from its whole document."""
+    facts: dict[str, Any] = {}
+    cells: dict[str, Any] = {}
+    if t == "Instance":
+        cells = {"instance_type": doc.get("shape"), "zone": doc.get("availabilityDomain")}
+    elif t in ("Volume", "BootVolume"):
+        vpus = doc.get("vpusPerGB")
+        cells = {
+            "size": doc.get("sizeInGBs"),
+            "volume_type": None if vpus is None else _TIERS.get(vpus, f"{vpus} VPUs per GB"),
+            "encryption": "Customer key" if doc.get("kmsKeyId") else "Oracle key",
+            "zone": doc.get("availabilityDomain"),
+        }
+    elif t == "SecurityList":
+        facts["open_ports"] = _open_ports(doc)
+        inbound = [row[1] for row in _rules(doc) if row[0] == "In"]
+        more = f"; {len(inbound) - 5} more" if len(inbound) > 5 else ""
+        cells = {"inbound": "; ".join(inbound[:5]) + more or "none",
+                 "open_to_internet": ", ".join(map(str, facts["open_ports"]))}  # fmt: skip
+    elif t == "Bucket":
+        public = doc.get("publicAccessType", "NoPublicAccess") != "NoPublicAccess"
+        facts["public"] = public
+        # how the oci provider imports a bucket: by namespace and name, not by its OCID
+        cells = {"public": public, "path": f"n/{doc.get('namespace')}/b/{doc.get('name')}"}
+    elif t == "AutonomousDatabase":
+        gb = doc.get("dataStorageSizeInGBs") or (doc.get("dataStorageSizeInTBs") or 0) * 1024
+        cores = doc.get("computeCount") or doc.get("cpuCoreCount")
+        cells = {
+            "engine": " ".join(
+                filter(None, ("Autonomous", doc.get("dbWorkload"), doc.get("dbVersion")))
+            ),
+            "class": f"{cores} {doc.get('computeModel') or 'OCPU'}" if cores else None,
+            "storage": gb or None,
+            "endpoint": doc.get("privateEndpoint"),
+            "public": not doc.get("privateEndpoint") and not doc.get("subnetId"),
+        }
+    elif t == "MysqlDbSystem":
+        policy = doc.get("backupPolicy") or {}
+        days = policy.get("retentionInDays")
+        cells = {
+            "engine": f"MySQL {doc['mysqlVersion']}" if doc.get("mysqlVersion") else None,
+            "class": doc.get("shapeName"),
+            "multi_az": doc.get("isHighlyAvailable"),
+            "storage": doc.get("dataStorageSizeInGBs"),
+            "endpoint": pick(doc, "endpoints.0.ipAddress"),
+            "public": False,  # a MySQL DB system has only a private endpoint in its subnet
+            "backups": "off"
+            if policy.get("isEnabled") is False
+            else f"{days} days"
+            if days
+            else None,
+        }
+    elif t == "DbSystem":
+        cells = {
+            "engine": " ".join(
+                filter(None, ("Oracle", doc.get("version"), doc.get("databaseEdition")))
+            ),
+            "class": doc.get("shape"),
+            "multi_az": (doc.get("nodeCount") or 1) > 1,
+            "storage": doc.get("dataStorageSizeInGBs"),
+        }
+    elif t == "ClustersCluster":
+        cells = {
+            "version": doc.get("kubernetesVersion"),
+            "endpoint": "public" if pick(doc, "endpoints.publicEndpoint") else "private",
+        }
+    elif t == "LoadBalancer":
+        cells = {
+            "scheme": "internal" if doc.get("isPrivate") else "internet-facing",
+            "dns": ", ".join(
+                a["ipAddress"] for a in doc.get("ipAddresses") or [] if a.get("ipAddress")
+            )
+            or None,
+            "listeners": ", ".join(
+                f"{v.get('protocol')} {v.get('port')}"
+                for v in (doc.get("listeners") or {}).values()
+            )
+            or None,
+        }
+    return facts, {k: v for k, v in cells.items() if v is not None}
+
+
+def _open_ports(doc: dict) -> list[int]:
+    """The admin ports an ingress rule opens to the whole internet. A stateless rule counts too.
+    shortcut: a security list alone, the subnet's other lists and NSGs are not weighed together;
+    weigh them when the path check's layers are shared with the scan."""
+    rules = [
+        r for r in doc.get("ingressSecurityRules") or []
+        if r.get("source") in ("0.0.0.0/0", "::/0") and str(r.get("protocol")) in ("6", "all")
+    ]  # fmt: skip
+
+    def covers(r: dict, port: int) -> bool:
+        span = (r.get("tcpOptions") or {}).get("destinationPortRange")
+        return not span or span.get("min", 0) <= port <= span.get("max", 65535)
+
+    return [p for p in ADMIN_PORTS if any(covers(r, p) for r in rules)]
+
+
+# ---------------------------------------------------------------- ownership
+
+
+def _own(found: list[Found], docs: dict, attachments: list[dict], known: bool) -> None:
+    """Who owns each resource. `known`: every volume attachment was read, so a volume that is in
+    none is attached to nothing."""
+    by_id = {f.native_id: f for f in found}
+    boot = {a.get("bootVolumeId"): a.get("instanceId") for a in attachments
+            if a.get("bootVolumeId") and a.get("lifecycleState") in _ATTACHED}  # fmt: skip
+    volumes = {a.get("volumeId"): a.get("instanceId") for a in attachments
+               if a.get("volumeId") and a.get("lifecycleState") in _ATTACHED}  # fmt: skip
+    clusters = {f.native_id: f for f in found if f.type == "ClustersCluster"}
+    used_by: dict[str, list[str]] = {}
+    for f in found:
+        if f.type == "Subnet":
+            for sl in (docs.get(f.native_id) or {}).get("securityListIds") or []:
+                used_by.setdefault(sl, []).append(f.name)
+
+    def made(f: Found, reason: str, parent: Found | None = None) -> None:
+        f.ownership, f.reason = "cloud_made", reason
+        if parent is not None:
+            f.parent = parent.native_id
+
+    defaults = {}
+    for f in found:
+        doc = docs.get(f.native_id) or {}
+        if f.type == "Vcn":
+            for key, what in (("defaultSecurityListId", "default security list"),
+                              ("defaultRouteTableId", "default route table"),
+                              ("defaultDhcpOptionsId", "default DHCP options")):  # fmt: skip
+                if doc.get(key):
+                    defaults[doc[key]] = (f"The {what} OCI made with VCN {f.name}.", f)
+    for f in found:
+        doc = docs.get(f.native_id) or {}
+        meta = doc.get("metadata") or {}
+        if f.type == "SecurityList":
+            f.cells["attached_to"] = ", ".join(used_by.get(f.native_id, [])) or "nothing"
+        if f.native_id in volumes and (vm := by_id.get(volumes[f.native_id])):
+            f.parent = vm.native_id  # service, environment and owner come with it
+            f.cells["attached_to"] = vm.name
+        elif f.type == "Volume" and known and f.native_id not in volumes:
+            f.state, f.cells["attached_to"] = "unattached", "nothing"
+        if f.native_id in defaults:
+            made(f, *defaults[f.native_id])
+        elif f.native_id in boot and (vm := by_id.get(boot[f.native_id])):
+            f.cells["attached_to"] = vm.name
+            made(f, f"Boot volume of instance {vm.name}.", vm)
+        elif f.type == "BootVolume" and known and f.native_id not in boot:
+            f.state, f.cells["attached_to"] = "unattached", "nothing"
+        elif f.type == "Instance" and meta.get("oke-cluster-id"):
+            # shortcut: OKE marks its nodes with `oke-cluster-id` metadata, not yet checked
+            # against a real tenancy; check when a live OCI test runs
+            cluster = clusters.get(meta["oke-cluster-id"])
+            made(f, f"Node of OKE cluster {cluster.name}." if cluster else "Node of an OKE "
+                 "cluster.", cluster)  # fmt: skip
+        elif f.type in _BACKUPS:
+            made(f, "A backup is a point in time copy, so it is not written as code.")
+        if f.ownership is None and (why := owned_elsewhere(f.tags)):
+            f.ownership, f.reason = "elsewhere", why
+
+
+# ---------------------------------------------------------------- what is never kept
+#
+# On top of `base.redact`, which the sync runs on every document (it already hides `user_data`
+# and password keys): every other instance metadata value, extended metadata and a function's
+# configuration values.
+
+_PLAIN = {"ssh_authorized_keys"}  # a public key
+
+
+def _hide(doc: Any) -> Any:
+    if isinstance(doc, list):
+        return [_hide(v) for v in doc]
+    if not isinstance(doc, dict):
+        return doc
+    out = {}
+    for key, value in doc.items():
+        label = str(key).lower().replace("_", "")
+        if label == "metadata" and isinstance(value, dict):
+            value = {k: v if k in _PLAIN or str(k).startswith("oke-") else HIDDEN
+                     for k, v in value.items()}  # fmt: skip
+        elif label in ("extendedmetadata", "config") and isinstance(value, dict):
+            value = dict.fromkeys(value, HIDDEN)
+        elif label in HIDDEN_VALUES:
+            value = HIDDEN
+        else:
+            value = _hide(value)
+        out[key] = value
+    return out
 
 
 def _rules(raw: dict) -> list[list[str]]:

@@ -2,7 +2,9 @@
 compartment: an adopted one keeps its own, a new one takes the account's (the `scope` variable)."""
 
 import hashlib
+from dataclasses import fields
 
+from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra.codegen.base import Broken, One, ident, is_cidr, slug, span
 from omnikrux.infra.codegen.hcl import Ref
 
@@ -339,3 +341,15 @@ TYPES = {
 
 def import_id(type_: str, native_id: str) -> str:
     return native_id  # the OCID; buckets are handled by render (they import by name)
+
+
+def local_env(endpoints: CloudEndpoints) -> dict[str, str]:
+    """Nothing to set for the real Oracle Cloud.
+    shortcut: no local Oracle emulator is wired to the oci provider, so an override of what a plan
+    reads is refused instead of sending the login to the real cloud; set the provider's endpoint
+    settings when one is chosen."""
+    changed = [f.name for f in fields(endpoints)
+               if f.name.startswith("oci_") and getattr(endpoints, f.name) != f.default]  # fmt: skip
+    if changed:
+        raise ValueError("Write the code can't point Oracle Cloud at a fake endpoint yet.")
+    return {}

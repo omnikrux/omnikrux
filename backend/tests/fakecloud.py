@@ -718,6 +718,18 @@ _OCI_READ_ONLY = (
     ("GET", _OCI_POOLS),
     ("POST", _OCI_KUBECONFIG),
 )
+# the Cloud app's reads: Resource Search (a POST that only reads) and the list and get calls
+_OCI_X = re.compile(rf"/oci/x/(?P<service>[a-z]+)/{_OCI_REGION}/(?P<rest>.+)")
+
+
+def _oci_read_only(request: CloudRequest) -> bool:
+    match = _OCI_X.fullmatch(request.path)
+    if match is None:
+        return False
+    search = match["service"] == "query" and match["rest"] == "20180409/resources"
+    return request.method == "GET" or (request.method == "POST" and search)
+
+
 _OCI_AUTH = re.compile(
     r'Signature algorithm="rsa-sha256",headers="([^"]+)",keyId="([^"]+)",'
     r'signature="([A-Za-z0-9+/=]+)",version="1"'
@@ -734,6 +746,16 @@ class FakeOci:
         self.clusters: dict[tuple[str, str], list[dict]] = {}
         self._servers: dict[str, str] = {}
         self._pools: dict[str, list[dict]] = {}
+        # the Cloud app's reads: search results per region, list documents per (region,
+        # "service/path"), buckets per (region, name), the regions that refuse search, the lists
+        # that refuse, and the signature the fake hub's /sign gives
+        self.search: dict[str, list[dict]] = {}
+        self.lists: dict[tuple[str, str], list[dict]] = {}
+        self.namespace = "shopns"
+        self.buckets: dict[tuple[str, str], dict] = {}
+        self.denied: set[str] = set()
+        self.refused: set[tuple[str, str]] = set()
+        self.readers: set[str] = {"Signature fake-hub"}
 
     def add_oke(
         self, region, name, *, server, compartment=None, public=True, pools=None, tags=None
@@ -821,6 +843,33 @@ class FakeOci:
             headers["opc-next-page"] = f"local+/=&{offset + 2}"
         return web.json_response(rows[offset : offset + 2], headers=headers)
 
+    def estate_response(self, request, match):
+        if request.headers.get("authorization") not in self.readers:
+            return web.json_response({"code": "NotAuthenticated"}, status=401)
+        region, service, rest = match["region"], match["service"], match["rest"]
+        missing = web.json_response({"code": "NotAuthorizedOrNotFound"}, status=404)
+        if service == "query" and rest == "20180409/resources" and request.method == "POST":
+            if region in self.denied:
+                return missing
+            rows, offset = self.search.get(region, []), 0
+            if page := request.query.get("page"):
+                offset = int(page.removeprefix("next/"))
+            more = offset + 5 < len(rows)  # small pages, so a scan follows them
+            headers = {"opc-next-page": f"next/{offset + 5}"} if more else {}
+            return web.json_response({"items": rows[offset : offset + 5]}, headers=headers)
+        if request.method != "GET" or (region, f"{service}/{rest}") in self.refused:
+            return missing
+        if service == "objectstorage":
+            if rest == "n/":
+                return web.json_response(self.namespace)
+            bucket = re.fullmatch(r"n/([^/]+)/b/([^/]+)", rest)
+            found = bucket and bucket[1] == self.namespace and self.buckets.get((region, bucket[2]))
+            return web.json_response(found) if found else missing
+        wanted = {k: v for k, v in request.query.items() if k not in ("page", "limit")}
+        rows = [d for d in self.lists.get((region, f"{service}/{rest}"), [])
+                if all(d.get(k) == v for k, v in wanted.items())]  # fmt: skip
+        return self._page(request, rows)
+
     def response(self, route, match, request):
         if route is _OCI_TENANCY and match["id"] == self.tenancy["id"]:
             return web.json_response(self.tenancy)
@@ -886,6 +935,7 @@ class FakeCloud:
             for request in self.requests
             if not _aws_read_only(request)
             and not _gcp_read_only(request)
+            and not _oci_read_only(request)
             and not any(
                 request.method == method and route.fullmatch(request.path)
                 for method, route in (*_READ_ONLY, *_OCI_READ_ONLY)
@@ -933,6 +983,8 @@ class FakeCloud:
         if oci_route is not None:
             route, match = oci_route
             return self.oci.response(route, match, request)
+        if estate := _OCI_X.fullmatch(request.path):
+            return self.oci.estate_response(request, estate)
         response = await self.aws.handle(request, body, payload)
         if response is not None:
             return response

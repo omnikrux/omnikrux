@@ -1,7 +1,7 @@
 """How one account splits into states. AWS: tags first, then the links between resources, then
 region. Azure: resource group first, then tags, then links, then region. Google Cloud: project
-first, then labels, then links, then region. What many states use
-goes to a foundation state. Pure: no I/O. An account is one provider, so a run never mixes two.
+first, then labels, then links, then region. Oracle Cloud: compartment first, then tags, then
+links, then region. What many states use goes to a foundation state. Pure: no I/O. An account is one provider, so a run never mixes two.
 
 A home is a tuple: ("service", service, env, region), ("foundation", family, region),
 ("env", environment id) for what an environment already holds, ("left_out",) or ("no_home",)."""
@@ -16,7 +16,7 @@ from omnikrux.infra import catalog
 LEFT_OUT = ("left_out",)
 NO_HOME = ("no_home",)
 CAP = 300  # a state above this is offered a split by type
-SPLITTABLE = {"aws", "azure", "gcp"}  # the providers step 2 can split (OCI slots in later)
+SPLITTABLE = {"aws", "azure", "gcp", "oci"}  # the providers step 2 can split
 
 # the parts of one VPC that stay together
 _PLUMBING = {
@@ -55,6 +55,21 @@ _GCP_SHARED = {
     "dns.googleapis.com/ManagedZone": "dns",
     "iam.googleapis.com/ServiceAccount": "identity",
 }
+# Oracle Cloud foundations: shared VCNs and their parts, DNS zones, identity grants
+_OCI_SHARED = {
+    "Vcn": "network",
+    "Subnet": "network",
+    "SecurityList": "network",
+    "NetworkSecurityGroup": "network",
+    "RouteTable": "network",
+    "InternetGateway": "network",
+    "NatGateway": "network",
+    "ServiceGateway": "network",
+    "Drg": "network",
+    "CustomerDnsZone": "dns",
+    "DynamicGroup": "identity",
+    "Policy": "identity",
+}
 _GCP_REGION = re.compile(r"[a-z]+-[a-z]+\d+")  # us-central1; not global, us, eu or nam4
 _CLOUD_ID = re.compile(r"[a-z]+(?:-[a-z]+)?-[0-9a-f]{8,17}")  # vpc-0ab..., tgw-attach-0ab...
 
@@ -68,7 +83,7 @@ class Item:
     region: str | None
     service: str | None  # from tags, as the scan read them
     environment: str | None
-    resource_group: str | None = None  # Azure's resource group, Google's project: the first signal
+    resource_group: str | None = None  # Azure's group, Google's project, Oracle's compartment
 
 
 @dataclass
@@ -91,13 +106,14 @@ def _naming(home: tuple, form: str, refs, names: dict[str, str], sure: bool = Tr
 
 def family(type_: str) -> str | None:
     """The foundation a resource of this type goes to when many states use it. AWS and Azure type
-    strings never collide (`service:type`, `microsoft.*/type`, `*.googleapis.com/Type`), so one
-    lookup covers them all."""
+    strings never collide (`service:type`, `microsoft.*/type`, `*.googleapis.com/Type`, bare
+    `Type` for Oracle), so one lookup covers them all."""
     return (
         _GLOBAL.get(type_.split(":")[0])
         or _SHARED.get(type_)
         or _AZ_SHARED.get(type_)
         or _GCP_SHARED.get(type_)
+        or _OCI_SHARED.get(type_)
     )
 
 
@@ -201,6 +217,12 @@ def propose(
             home = ("service", item.service or item.resource_group, item.environment, region)
             why = f"Project {item.resource_group}"
             why += f", label service={item.service}" if item.service else ""
+            out[item.id] = Placed(home, why)
+        elif item.resource_group and item.native_id.startswith("ocid1."):
+            # Oracle: the compartment is the grouping, service/env tags refine it when present
+            home = ("service", item.service or item.resource_group, item.environment, item.region)
+            why = f"Compartment {item.resource_group}"
+            why += f", tag service={item.service}" if item.service else ""
             out[item.id] = Placed(home, why)
         elif item.resource_group and item.type not in _AZ_PLUMBING:
             # Azure: the resource group is the grouping, service/env tags refine it when present

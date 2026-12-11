@@ -177,6 +177,56 @@ _GCP = {
     "monitoring.googleapis.com/AlertPolicy": ("Alert policies", "Monitoring"),
 }
 TYPES |= _GCP
+# Oracle Cloud resource types have no service prefix: Resource Search names them bare
+_OCI = {
+    "Instance": ("Compute instances", "Compute"),
+    "Image": ("Custom images", "Compute"),
+    "InstanceConfiguration": ("Instance configurations", "Compute"),
+    "InstancePool": ("Instance pools", "Compute"),
+    "ClustersCluster": ("OKE clusters", "Containers"),
+    "NodePool": ("OKE node pools", "Containers"),
+    "ContainerRepo": ("Container repositories", "Containers"),
+    "FunctionsApplication": ("Functions applications", "Serverless"),
+    "FunctionsFunction": ("Functions", "Serverless"),
+    "AutonomousDatabase": ("Autonomous Databases", "Databases"),
+    "DbSystem": ("DB systems", "Databases"),
+    "MysqlDbSystem": ("MySQL HeatWave DB systems", "Databases"),
+    "Bucket": ("Object Storage buckets", "Storage"),
+    "Volume": ("Block volumes", "Storage"),
+    "BootVolume": ("Boot volumes", "Storage"),
+    "VolumeBackup": ("Block volume backups", "Storage"),
+    "BootVolumeBackup": ("Boot volume backups", "Storage"),
+    "FileSystem": ("File systems", "Storage"),
+    "Vcn": ("VCNs", "Networking"),
+    "Subnet": ("Subnets", "Networking"),
+    "SecurityList": ("Security lists", "Networking"),
+    "NetworkSecurityGroup": ("Network security groups", "Networking"),
+    "RouteTable": ("Route tables", "Networking"),
+    "InternetGateway": ("Internet gateways", "Networking"),
+    "NatGateway": ("NAT gateways", "Networking"),
+    "ServiceGateway": ("Service gateways", "Networking"),
+    "Drg": ("Dynamic routing gateways", "Networking"),
+    "DHCPOptions": ("DHCP options", "Networking"),
+    "PublicIp": ("Reserved public IPs", "Networking"),
+    "LoadBalancer": ("Load balancers", "Networking"),
+    "NetworkLoadBalancer": ("Network load balancers", "Networking"),
+    "CustomerDnsZone": ("DNS zones", "Networking"),
+    "OnsTopic": ("Notification topics", "Messaging"),
+    "Stream": ("Streams", "Messaging"),
+    "Compartment": ("Compartments", "Security and identity"),
+    "User": ("Users", "Security and identity"),
+    "Group": ("Groups", "Security and identity"),
+    "DynamicGroup": ("Dynamic groups", "Security and identity"),
+    "Policy": ("Policies", "Security and identity"),
+    "TagNamespace": ("Tag namespaces", "Security and identity"),
+    "Vault": ("Vaults", "Security and identity"),
+    "Key": ("Vault keys", "Security and identity"),
+    "VaultSecret": ("Vault secrets", "Security and identity"),
+    "Certificate": ("Certificates", "Security and identity"),
+    "LogGroup": ("Log groups", "Monitoring"),
+    "Alarm": ("Alarms", "Monitoring"),
+}
+TYPES |= _OCI
 
 GENERIC = [("name", "Name"), ("native_id", "Id or ARN"), ("region", "Region"),
            ("account", "Account"), ("tags", "Tags"), ("created", "Created"), ("state", "State")]  # fmt: skip
@@ -297,6 +347,23 @@ _GOOGLE = {
 }  # fmt: skip
 COLUMNS |= {type_: [*cols, _PROJECT] for type_, cols in _GOOGLE.items()}
 
+# Oracle Cloud rows all say which compartment they are in
+_COMPARTMENT = ("compartment", "Compartment")
+_ORACLE = {
+    "Instance": [("name", "Name"), ("state", "State"), ("instance_type", "Shape"),
+                 ("zone", "Availability domain"), ("age", "Age"), ("owner", "Owner")],
+    "Volume": _AZURE["compute/disks"],
+    "BootVolume": _AZURE["compute/disks"],
+    "AutonomousDatabase": _FLEXIBLE,
+    "MysqlDbSystem": _FLEXIBLE,
+    "DbSystem": _FLEXIBLE,
+    "Bucket": COLUMNS["s3:bucket"],
+    "SecurityList": _AZURE["network/networksecuritygroups"],
+    "LoadBalancer": _BALANCER,
+    "ClustersCluster": COLUMNS["eks:cluster"][:4],
+}  # fmt: skip
+COLUMNS |= {type_: [*cols, _COMPARTMENT] for type_, cols in _ORACLE.items()}
+
 
 def label(type_: str) -> str:
     return TYPES.get(type_, (type_, "Other"))[0]
@@ -311,4 +378,6 @@ def columns(type_: str) -> list[tuple[str, str]]:
         return COLUMNS.get(type_, [*GENERIC, _RG])
     if ".googleapis.com/" in type_:
         return COLUMNS.get(type_, [*GENERIC, _PROJECT])
+    if type_[:1].isupper():  # only Oracle Cloud types start with a capital
+        return COLUMNS.get(type_, [*GENERIC, _COMPARTMENT])
     return COLUMNS.get(type_, GENERIC)
