@@ -9,6 +9,7 @@ from omnikrux.infra.providers.aws import KIND as AWS_KIND
 from omnikrux.infra.providers.azure import KIND as AZURE_KIND
 from omnikrux.infra.providers.base import Found, redact
 from omnikrux.infra.providers.gcp import KIND as GCP_KIND
+from omnikrux.infra.providers.hetzner import _LISTS as HETZNER_LISTS
 from omnikrux.infra.providers.oci import KIND as OCI_KIND
 from tests.infra.conftest import NOW
 
@@ -40,7 +41,15 @@ def oci(name, type_, props=None, *, state=None, tags=TAGGED, facts=None, created
                  dict(facts or {}), dict(props or {"displayName": name}))  # fmt: skip
 
 
+def hz(name, type_, props=None, *, state=None, tags=TAGGED, facts=None, created=None) -> Found:
+    return Found(f"{type_.split(':')[1]}s/{name}", name, type_, {**dict(HETZNER_LISTS.values()), "hcloud:uploaded_certificate": "certificate"}.get(type_),
+                 "Shop", "fsn1", state, dict(tags), created, [], dict(facts or {}),
+                 dict(props or {"name": name}))  # fmt: skip
+
+
 def provider_of(native_id: str) -> str:
+    if not native_id.startswith(("arn:", "/", "ocid1.")):
+        return "hetzner"
     return ("aws" if native_id.startswith("arn:") else "gcp" if native_id.startswith("//")
             else "oci" if native_id.startswith("ocid1.") else "azure")  # fmt: skip
 
@@ -610,6 +619,40 @@ for _rule, _pairs in {
     ],
 }.items():
     CASES.setdefault(_rule, []).extend(_pairs)
+
+
+def _open(*ports):
+    return {"rules": [{"direction": "in", "protocol": "tcp", "port": p,
+                       "source_ips": ["0.0.0.0/0"]} for p in ports]}  # fmt: skip
+
+
+# Hetzner's pairs of the rules it shares
+for _rule, _pair in {
+    "open-admin-ports": (hz("ssh", "hcloud:firewall", facts={"open_ports": [22]}),
+                         hz("web", "hcloud:firewall", facts={"open_ports": []})),
+    "all-ports-open": (hz("all", "hcloud:firewall", _open("any")),
+                       hz("https", "hcloud:firewall", _open("443"))),
+    "unattached-disk": (hz("loose", "hcloud:volume", state="unattached"),
+                        hz("used", "hcloud:volume", state="available")),
+    "cert-expiring": (
+        hz("soon", "hcloud:certificate", facts={"expires": (NOW + timedelta(days=3)).isoformat()}),
+        hz("later", "hcloud:uploaded_certificate",
+           facts={"expires": (NOW + timedelta(days=90)).isoformat()})),
+    "no-owner-tag": (hz("orphan", "hcloud:server", state="running",
+                        tags={"service": "shop", "env": "dev"}),
+                     hz("owned", "hcloud:server", state="running")),
+    "no-service-tag": (hz("nameless", "hcloud:server", state="running",
+                          tags={"owner": "platform", "env": "dev"}),
+                       hz("named", "hcloud:server", state="running")),
+    "no-env-tag": (hz("anywhere", "hcloud:volume", state="available",
+                      tags={"owner": "platform", "service": "shop"}),
+                   hz("somewhere", "hcloud:volume", state="available")),
+    "old-snapshot": (hz("old", "hcloud:image", created=OLD_ENOUGH),
+                     hz("new", "hcloud:image", created=NOW - timedelta(days=3))),
+    "idle-ip": (hz("idle", "hcloud:floating_ip", state="unattached"),
+                hz("used", "hcloud:primary_ip", state="assigned")),
+}.items():  # fmt: skip
+    CASES[_rule].append(_pair)
 
 
 def estate(provider: str) -> list[Found]:

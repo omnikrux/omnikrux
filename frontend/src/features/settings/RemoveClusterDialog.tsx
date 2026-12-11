@@ -2,7 +2,7 @@ import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
-import type { Cluster, Provider } from "../../api/types";
+import type { BadgeProvider, Cluster } from "../../api/types";
 import { removeCluster } from "../../api/useClusters";
 import { DialogShell } from "../dock/ConfirmDialog";
 import c from "../dock/ConfirmDialog.module.css";
@@ -11,7 +11,7 @@ import { ProviderBadge } from "../territories/ProviderBadge";
 import s from "./CloudSettings.module.css";
 
 export function SettingsRemovalDialog({ provider, title, children, onRemove, onClose, focusAfterRemoval }: {
-  provider: Provider; title: string; children: ReactNode; onRemove: () => Promise<void>; onClose: () => void;
+  provider: BadgeProvider; title: string; children: ReactNode; onRemove: () => Promise<void>; onClose: () => void;
   focusAfterRemoval: RefObject<HTMLElement | null>;
 }) {
   const id = useId();

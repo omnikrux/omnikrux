@@ -9,25 +9,28 @@ const rows = (name: string, label: string, fields: Field[]): Field => ({ name, l
 const list = (name: string, label: string): Field => ({ name, label, type: "list", start: [] });
 
 export interface Example { placeholder: string; values: string[]; hint: string }
-type Cloud = "aws" | "azure" | "gcp" | "oci";
+type Cloud = "aws" | "azure" | "gcp" | "oci" | "hetzner";
 // What each free text box takes, per cloud. shortcut: a fixed list, update it as the clouds move on.
 const per = (hint: Record<Cloud, string>, values: Record<Cloud, string[]>) => (p: string): Example => {
   const c = (p in values ? p : "aws") as Cloud;
   return { placeholder: values[c][0], values: values[c], hint: hint[c] };
 };
-const same = (text: string) => ({ aws: text, azure: text, gcp: text, oci: text });
+const same = (text: string) => ({ aws: text, azure: text, gcp: text, oci: text, hetzner: text });
 const engines = ["16", "17", "15", "8.4"], kube = ["1.33", "1.34", "1.32"];
-const EXAMPLES: Record<string, (provider: string) => Example> = {
-  "vm.size": per({ aws: "The instance type.", azure: "The VM size.", gcp: "The machine type.", oci: "The shape." },
-    { aws: ["t3.micro", "t3.small", "t3.medium", "m6i.large"], azure: ["Standard_B1s", "Standard_B2s", "Standard_D2s_v5"], gcp: ["e2-micro", "e2-small", "e2-medium", "n2-standard-2"], oci: ["VM.Standard.E4.Flex", "VM.Standard.A1.Flex"] }),
-  "vm.image": per({ aws: "An AMI id of this region.", azure: "Written publisher:offer:sku:version.", gcp: "An image family or name.", oci: "The OCID of the image." },
-    { aws: ["ami-0123456789abcdef0"], azure: ["Canonical:ubuntu-24_04-lts:server:latest"], gcp: ["debian-cloud/debian-12", "ubuntu-os-cloud/ubuntu-2404-lts-amd64"], oci: ["ocid1.image.oc1..example"] }),
-  "database.version": per(same("The major version, such as 16 for postgres or 8.4 for mysql."), { aws: engines, azure: engines, gcp: engines, oci: engines }),
-  "database.size": per({ aws: "The instance class.", azure: "The server size with its tier.", gcp: "The machine tier.", oci: "The shape." },
-    { aws: ["db.t3.micro", "db.t3.small", "db.t4g.medium", "db.m6g.large"], azure: ["B_Standard_B1ms", "B_Standard_B2s", "GP_Standard_D2s_v3"], gcp: ["db-f1-micro", "db-g1-small", "db-custom-2-7680"], oci: ["MySQL.VM.Standard.E4.1.8GB", "MySQL.VM.Standard.E4.2.32GB"] }),
-  "kubernetes.version": per(same("The Kubernetes minor version."), { aws: kube, azure: kube, gcp: kube, oci: ["v1.33.1", "v1.34.1", "v1.32.1"] }),
+const EXAMPLES: Record<string, (provider: string) => Example | undefined> = {
+  "vm.size": per({ aws: "The instance type.", azure: "The VM size.", gcp: "The machine type.", oci: "The shape.", hetzner: "The server type." },
+    { aws: ["t3.micro", "t3.small", "t3.medium", "m6i.large"], azure: ["Standard_B1s", "Standard_B2s", "Standard_D2s_v5"], gcp: ["e2-micro", "e2-small", "e2-medium", "n2-standard-2"], oci: ["VM.Standard.E4.Flex", "VM.Standard.A1.Flex"], hetzner: ["cx22", "cx32", "cpx21", "cax11"] }),
+  "vm.image": per({ aws: "An AMI id of this region.", azure: "Written publisher:offer:sku:version.", gcp: "An image family or name.", oci: "The OCID of the image.", hetzner: "An image name." },
+    { aws: ["ami-0123456789abcdef0"], azure: ["Canonical:ubuntu-24_04-lts:server:latest"], gcp: ["debian-cloud/debian-12", "ubuntu-os-cloud/ubuntu-2404-lts-amd64"], oci: ["ocid1.image.oc1..example"], hetzner: ["ubuntu-24.04", "debian-12"] }),
+  "disk.disk_type": provider => provider === "hetzner"
+    ? { placeholder: "ext4", values: ["ext4", "xfs"], hint: "The file system it is formatted with." }
+    : undefined,
+  "database.version": per(same("The major version, such as 16 for postgres or 8.4 for mysql."), { aws: engines, azure: engines, gcp: engines, oci: engines, hetzner: engines }),
+  "database.size": per({ aws: "The instance class.", azure: "The server size with its tier.", gcp: "The machine tier.", oci: "The shape.", hetzner: "" },
+    { aws: ["db.t3.micro", "db.t3.small", "db.t4g.medium", "db.m6g.large"], azure: ["B_Standard_B1ms", "B_Standard_B2s", "GP_Standard_D2s_v3"], gcp: ["db-f1-micro", "db-g1-small", "db-custom-2-7680"], oci: ["MySQL.VM.Standard.E4.1.8GB", "MySQL.VM.Standard.E4.2.32GB"], hetzner: [] }),
+  "kubernetes.version": per(same("The Kubernetes minor version."), { aws: kube, azure: kube, gcp: kube, oci: ["v1.33.1", "v1.34.1", "v1.32.1"], hetzner: [] }),
   "kubernetes.node_pools.size": per(same("The machine each node runs on."),
-    { aws: ["t3.medium", "m6i.large", "m6i.xlarge"], azure: ["Standard_D2s_v5", "Standard_D4s_v5"], gcp: ["e2-medium", "e2-standard-4"], oci: ["VM.Standard.E4.Flex", "VM.Standard.A1.Flex"] }),
+    { aws: ["t3.medium", "m6i.large", "m6i.xlarge"], azure: ["Standard_D2s_v5", "Standard_D4s_v5"], gcp: ["e2-medium", "e2-standard-4"], oci: ["VM.Standard.E4.Flex", "VM.Standard.A1.Flex"], hetzner: [] }),
 };
 export const exampleOf = (path: string, provider: string) => EXAMPLES[path]?.(provider);
 
@@ -46,6 +49,11 @@ export const TYPES: { id: DefType; label: string; slug: string; fields: Field[] 
 ];
 export const typeOf = (id: string) => TYPES.find(t => t.id === id);
 
+// Hetzner sells six of the ten, and a server's disk comes with its type.
+const HETZNER: DefType[] = ["network", "firewall", "vm", "disk", "load_balancer", "certificate"];
+export const typesFor = (provider: string | undefined) => provider !== "hetzner" ? TYPES
+  : TYPES.filter(t => HETZNER.includes(t.id)).map(t => ({ ...t, fields: t.fields.filter(f => f.name !== "disk_gb") }));
+
 export const labelOf = (id: string) => typeOf(id)?.label ?? id;
 /** The field a problem path such as "core.rules[0].port" belongs to. */
 export const topField = (field: string | null) => (field ?? "").replace(/^core./, "").split(/[.[]/)[0];
@@ -55,7 +63,7 @@ const RESOURCE_TYPES: [RegExp, DefType][] = [
   [/s3_bucket|storage_bucket|storage_account|storage_container/, "bucket"], [/db_instance|rds_|sql_|mysql|postgresql/, "database"],
   [/eks_|kubernetes_cluster|container_cluster|containerengine/, "kubernetes"], [/(_lb|_alb|loadbalancer|load_balancer|forwarding_rule)/, "load_balancer"],
   [/certificate|acm_/, "certificate"], [/route53|dns/, "dns_zone"], [/security_group|firewall/, "firewall"],
-  [/ebs_volume|_disk|_volume/, "disk"], [/aws_instance|virtual_machine|compute_instance|core_instance/, "vm"], [/vpc|virtual_network|compute_network|core_vcn|subnet/, "network"],
+  [/ebs_volume|_disk|_volume/, "disk"], [/aws_instance|hcloud_server$|virtual_machine|compute_instance|core_instance/, "vm"], [/vpc|virtual_network|compute_network|hcloud_network|core_vcn|subnet/, "network"],
 ];
 export const typeLabel = (type: string | undefined) => (type ? labelOf(RESOURCE_TYPES.find(([re]) => re.test(type))?.[1] ?? type) : "");
 /** The scan's group names are plural; a row of one resource is not. */
