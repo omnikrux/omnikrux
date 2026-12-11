@@ -244,6 +244,23 @@ TYPES |= {
     "hcloud:certificate": ("Certificates", "Security and identity"),
     "hcloud:uploaded_certificate": ("Uploaded certificates", "Security and identity"),
 }
+TYPES |= {
+    "do:droplet": ("Droplets", "Compute"),
+    "do:kubernetes": ("Kubernetes clusters", "Compute"),
+    "do:snapshot": ("Snapshots", "Compute"),
+    "do:ssh_key": ("SSH keys", "Security and identity"),
+    "do:volume": ("Volumes", "Storage"),
+    "spaces:bucket": ("Spaces buckets", "Storage"),
+    "do:database": ("Database clusters", "Databases"),
+    "do:vpc": ("VPC networks", "Networking"),
+    "do:firewall": ("Firewalls", "Networking"),
+    "do:reserved_ip": ("Reserved IPs", "Networking"),
+    "do:load_balancer": ("Load balancers", "Networking"),
+    "do:domain": ("Domains", "Networking"),
+    "do:record": ("DNS records", "Networking"),
+    "do:certificate": ("Certificates", "Security and identity"),
+    "do:uploaded_certificate": ("Uploaded certificates", "Security and identity"),
+}
 
 GENERIC = [("name", "Name"), ("native_id", "Id or ARN"), ("region", "Region"),
            ("account", "Account"), ("tags", "Tags"), ("created", "Created"), ("state", "State")]  # fmt: skip
@@ -392,6 +409,24 @@ COLUMNS |= {
     "hcloud:load_balancer": _BALANCER,
     "hcloud:certificate": _CERTIFICATE,
 }  # fmt: skip
+
+
+# DigitalOcean: one team per account, so no column says which
+COLUMNS |= {
+    "do:droplet": COLUMNS["ec2:instance"],
+    "do:volume": COLUMNS["hcloud:volume"],
+    "do:firewall": _AZURE["network/networksecuritygroups"],
+    "do:load_balancer": _BALANCER,
+    "do:certificate": _CERTIFICATE,
+    "do:database": [
+        ("name", "Name"),
+        ("state", "State"),
+        ("engine", "Engine"),
+        ("class", "Size"),
+        ("storage", "Storage (GiB)"),
+    ],
+    "spaces:bucket": COLUMNS["s3:bucket"],
+}
 
 
 def label(type_: str) -> str:

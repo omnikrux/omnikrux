@@ -5,7 +5,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 
 from omnikrux.actions.jobs import JobRunner
 from omnikrux.actions.pipeline import PlanStore
@@ -24,6 +24,7 @@ from omnikrux.config import Settings, load_settings
 from omnikrux.db import MONITORING_CHAIN, init_db, make_engine, make_sessionmaker
 from omnikrux.kube.connections import ClusterConnections
 from omnikrux.monitoring.projects.cluster_uses import cluster_uses
+from omnikrux.monitoring.roles import check_action_role
 from omnikrux.monitoring.router import router as monitoring_router
 from omnikrux.monitoring.services import build_services, close_all
 from omnikrux.resources.catalog import KindCatalog
@@ -124,7 +125,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
     secure_app(app, settings)
     app.include_router(internal)
     app.include_router(monitoring_router)
-    app.include_router(actions_router)
+    app.include_router(actions_router, dependencies=[Depends(check_action_role)])
     mount_ui(app, me.id, settings.static_dir)
     return app
 

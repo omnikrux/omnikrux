@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { deleteEmpty, getJson, postJson } from "../../api/http";
+import { useCan } from "../../api/useCan";
 import type { Provider } from "../api";
 import type { Plan } from "../build/api";
 
@@ -29,5 +30,5 @@ export function useDecisions(environment: string | null = null, expected = false
 }
 export const getSource = (id: string) => getJson<Source>(`${BASE}/decisions/${enc(id)}/source`);
 export const decide = (id: string, choice: Choice) => postJson<Decided>(`${BASE}/decisions/${enc(id)}`, { choice });
-export const useRules = () => useQuery({ queryKey: RULES_KEY, queryFn: () => getJson<{ items: Rule[] }>(`${BASE}/expected`) });
+export const useRules = () => useQuery({ queryKey: RULES_KEY, queryFn: () => getJson<{ items: Rule[] }>(`${BASE}/expected`), enabled: useCan("infra", "viewer") });
 export const removeRule = (id: string) => deleteEmpty(`${BASE}/expected/${enc(id)}`);

@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from kubernetes_asyncio.client import ApiClient
 from kubernetes_asyncio.client.exceptions import ApiException
 
+from omnikrux.actions import authz
 from omnikrux.kube.connections import kube_error_message
 from omnikrux.kube.http import call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
@@ -32,6 +33,7 @@ from omnikrux.metrics.models import (
     PodMetrics,
 )
 from omnikrux.resources.quantity import parse_bytes, parse_cpu_m
+from omnikrux.security.identity import identity_of, scopes
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +46,14 @@ STILL_READING = "This cluster is slow to answer. Its usage shows on the next ref
 @router.get("/api/metrics/{kind}")
 async def metrics(kind: Literal["pods", "nodes"], request: Request) -> MetricsOut:
     cache: MetricsCache = request.app.state.metrics
-    clusters = await request.app.state.registry.list()
+    identity = identity_of(request)
+    seen = scopes(identity, authz.APP)
+    # Pods show where any namespace is seen, nodes only on a cluster seen whole.
+    clusters = [
+        c
+        for c in await request.app.state.registry.list()
+        if authz.sees(identity, c.id, None) or (kind == "pods" and seen.sees_cluster(c.id))
+    ]
     tasks = {c.id: asyncio.create_task(cache.get(c.id, kind)) for c in clusters}
     # A slow cluster must not hold the others back: whoever is not ready in time is told so
     # (its fetch goes on in the cache and the next refresh has it).
@@ -53,7 +62,14 @@ async def metrics(kind: Literal["pods", "nodes"], request: Request) -> MetricsOu
     out: dict[str, ClusterMetrics] = {}
     for cid, task in tasks.items():
         if task.done() and not task.cancelled() and task.exception() is None:
-            out[cid] = task.result()
+            out[cid] = found = task.result()
+            if not authz.sees(identity, cid, None):  # only the namespaces seen, no node sizes
+                items = {
+                    k: v
+                    for k, v in found.items.items()
+                    if seen.sees_namespace(cid, k.split("/")[0])
+                }
+                out[cid] = found.model_copy(update={"items": items, "nodes": {}})
             continue
         if not task.done():
             task.cancel()  # the cache shields its own fetch from this
@@ -114,6 +130,8 @@ def _container_usage(name: str, usage: dict, spec: dict) -> ContainerUsage:
 
 @router.get("/api/clusters/{cluster_id}/pods/{namespace}/{name}/metrics")
 async def pod_metrics(cluster_id: str, namespace: str, name: str, request: Request) -> PodMetrics:
+    await authz.require_read(request, cluster_id, namespace)
+
     async def read(api: ApiClient) -> PodMetrics:
         pod = await call_json(
             api,
@@ -151,6 +169,8 @@ async def pod_metrics(cluster_id: str, namespace: str, name: str, request: Reque
 
 @router.get("/api/clusters/{cluster_id}/nodes/{name}/metrics")
 async def node_metrics(cluster_id: str, name: str, request: Request) -> NodeMetrics:
+    await authz.require_read(request, cluster_id, None)
+
     async def read(api: ApiClient) -> NodeMetrics:
         node = await call_json(
             api, "GET", f"/api/v1/nodes/{quote(name, safe='')}", timeout=REQUEST_TIMEOUT

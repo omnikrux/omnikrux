@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useOperatorDenied } from "../actions/access";
 import { failure, postJson } from "../../api/http";
 import type { RevealIn, RevealOut, SecretKey } from "../../api/types";
 import { capsOf, isEditable, pressed } from "../chrome/shortcuts";
@@ -50,6 +51,7 @@ export function SecretValues({
   focusFirst?: KeysAsk | null;
   onFocused?: () => void;
 }) {
+  const denied = useOperatorDenied()(clusterId, namespace);
   const [shown, setShown] = useState<ReadonlyMap<string, RevealOut>>(() => new Map());
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
@@ -124,7 +126,7 @@ export function SecretValues({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLLIElement>, key: string) => {
-    if (!canReveal || !pressed("reveal", e) || isEditable(e.target)) return;
+    if (!canReveal || denied !== null || !pressed("reveal", e) || isEditable(e.target)) return;
     e.preventDefault();
     // A held `x` repeats: only a fresh press reveals (the row's `x` has just focused this key).
     if (e.repeat) return;
@@ -164,7 +166,7 @@ export function SecretValues({
                       <button type="button" className={s.btn} onClick={() => hide(key)}>Hide</button>
                     </>
                   ) : (
-                    <button type="button" className={s.btn} disabled={busy.has(key)} onClick={() => void reveal(key)}>
+                    <button type="button" className={s.btn} disabled={busy.has(key) || denied !== null} title={denied ?? undefined} onClick={() => void reveal(key)}>
                       {busy.has(key) ? "Revealing…" : "Reveal"}
                       {!busy.has(key) && <span className={`${k.k} ${s.cap}`} aria-hidden="true">{capsOf("reveal")[0]}</span>}
                     </button>

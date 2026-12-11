@@ -16,7 +16,14 @@ from omnikrux.infra import catalog
 LEFT_OUT = ("left_out",)
 NO_HOME = ("no_home",)
 CAP = 300  # a state above this is offered a split by type
-SPLITTABLE = {"aws", "azure", "gcp", "hetzner", "oci"}  # the providers step 2 can split
+SPLITTABLE = {
+    "aws",
+    "azure",
+    "digitalocean",
+    "gcp",
+    "hetzner",
+    "oci",
+}  # the providers step 2 can split
 
 # the parts of one VPC that stay together
 _PLUMBING = {
@@ -78,6 +85,15 @@ _HCLOUD_SHARED = {
     "hcloud:ssh_key": "identity",
     "hcloud:certificate": "dns",
 }
+# DigitalOcean foundations, the same way
+_DO_SHARED = {
+    "do:vpc": "network",
+    "do:firewall": "network",
+    "do:ssh_key": "identity",
+    "do:certificate": "dns",
+    "do:domain": "dns",
+    "do:record": "dns",
+}
 _GCP_REGION = re.compile(r"[a-z]+-[a-z]+\d+")  # us-central1; not global, us, eu or nam4
 _CLOUD_ID = re.compile(r"[a-z]+(?:-[a-z]+)?-[0-9a-f]{8,17}")  # vpc-0ab..., tgw-attach-0ab...
 
@@ -123,6 +139,7 @@ def family(type_: str) -> str | None:
         or _GCP_SHARED.get(type_)
         or _OCI_SHARED.get(type_)
         or _HCLOUD_SHARED.get(type_)
+        or _DO_SHARED.get(type_)
     )
 
 

@@ -1,6 +1,7 @@
 // The Sources page's Grafana connections: one row each (where it is, how many dashboards came from
 // it) with Test, Edit and Remove; Connect a Grafana opens the form in a dialog. Removing asks first
 // and keeps the dashboards imported from it.
+import { useCan } from "../../api/useCan";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { failure } from "../../api/http";
 import { DialogShell } from "../../features/dock/ConfirmDialog";
@@ -15,6 +16,7 @@ type Editing = { kind: "new" } | { kind: "edit"; id: string } | null;
 export function GrafanaConnections({ tabId }: { tabId: string }) {
   const ids = useId();
   const connections = useGrafanaConnections();
+  const admin = useCan("monitoring", "admin");
   const remove = useDeleteGrafana();
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -82,7 +84,7 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
     <section className={s.section} aria-labelledby={`${ids}-h`}>
       <header className={s.head}>
         <h2 id={`${ids}-h`} ref={heading} tabIndex={-1} className={s.title}>Grafana connections</h2>
-        <button type="button" className={s.secondary} onClick={(e) => openForm({ kind: "new" }, e.currentTarget)}>Connect a Grafana</button>
+        {admin && <button type="button" className={s.secondary} onClick={(e) => openForm({ kind: "new" }, e.currentTarget)}>Connect a Grafana</button>}
       </header>
 
       {/* A status, not an alert: the Sources page's own failure is the one to hear first. */}
@@ -108,7 +110,7 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
                   <span className={s.where}>{rowWhere(g)}</span>
                 </div>
                 <span className={s.imported}>{importedWords(g.dashboards_imported)}</span>
-                <div className={s.buttons}>
+                {admin && <div className={s.buttons}>
                   <button type="button" className={s.quiet} aria-label={`Test ${g.name}`} aria-disabled={test === "busy" || undefined}
                     onClick={() => { if (test !== "busy") void runTest(g); }}>
                     {test === "busy" ? "Testing…" : "Test"}
@@ -116,7 +118,7 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
                   <button type="button" className={s.quiet} aria-label={`Edit ${g.name}`} onClick={(e) => openForm({ kind: "edit", id: g.id }, e.currentTarget)}>Edit</button>
                   <button type="button" className={s.quiet} aria-label={`Remove ${g.name}`}
                     onClick={(e) => { opener.current = e.currentTarget; setRemoveError(null); setRemoving(g); }}>Remove</button>
-                </div>
+                </div>}
                 {test && test !== "busy" && <p className={test.ok ? s.ok : s.bad} role="status">{test.text}</p>}
               </li>
             );

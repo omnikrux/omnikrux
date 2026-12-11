@@ -48,6 +48,12 @@ TYPES = {
         "hcloud:firewall": "firewall", "hcloud:load_balancer": "load_balancer",
         "hcloud:certificate": "certificate",
     },
+    "digitalocean": {
+        "do:droplet": "vm", "do:volume": "disk", "do:vpc": "network",
+        "do:firewall": "firewall", "do:database": "database", "spaces:bucket": "bucket",
+        "do:domain": "dns_zone", "do:load_balancer": "load_balancer",
+        "do:certificate": "certificate", "do:kubernetes": "kubernetes",
+    },
 }  # fmt: skip
 _RULE = re.compile(r"(Allow|Deny) (\S+)(?: (\d[\d, -]*?))? (?:from|to) (.+)")
 
@@ -265,13 +271,47 @@ def _hetzner(type_, r, f, rules, read):
     return core, extras
 
 
-_READERS = {"aws": _aws, "azure": _azure, "gcp": _gcp, "oci": _oci, "hetzner": _hetzner}
+def _digitalocean(type_, r, f, rules, read):
+    core, extras = {}, {"name": r["name"]}
+    if type_ == "vm":
+        core = {"size": f.get("Size"), "image": f.get("Image")}
+        if f.get("Image"):
+            extras["image"] = f["Image"]
+    elif type_ == "disk":
+        core = {"size_gb": _number(f.get("Size (GiB)")), "disk_type": f.get("Format")}
+    elif type_ == "network":
+        core = {"cidr": f.get("Address range")}
+    elif type_ == "firewall":
+        core = {"rules": rules}
+    elif type_ == "database":
+        if f.get("Nodes"):
+            extras["node_count"] = _number(f["Nodes"])
+        engine = {"pg": "postgres", "mysql": "mysql"}.get(f.get("Engine"))
+        if read and engine is None:
+            raise Unsupported(f"OmniKrux does not manage {f.get('Engine')} databases yet.")
+        size = _number(f.get("Storage (MiB)"))
+        core = {"engine": engine, "version": f.get("Version"), "size": f.get("Plan"),
+                "storage_gb": round(size / 1024) if size else None}  # fmt: skip
+    elif type_ == "bucket":
+        core = {"versioning": (r.get("facts") or {}).get("versioning")}
+    elif type_ == "dns_zone":
+        core = {"domain": r["name"]}
+    elif type_ == "certificate":
+        core = {"domains": _listed(f.get("Domains")) or None}
+    elif type_ == "kubernetes":
+        core = {"version": f.get("Version")}
+    return core, extras
+
+
+_READERS = {"aws": _aws, "azure": _azure, "gcp": _gcp, "oci": _oci, "hetzner": _hetzner,
+            "digitalocean": _digitalocean}  # fmt: skip
 _TAGS = {
     "aws": "tags",
     "azure": "tags",
     "gcp": "labels",
     "oci": "freeform_tags",
     "hetzner": "labels",
+    "digitalocean": "tags",
 }
 _NO_LABELS = ("network", "firewall", "database")  # Google keeps none on these main resources
 
@@ -305,6 +345,8 @@ def from_live(resource: dict, detail: dict | None) -> dict:
     if tags and not (provider == "gcp" and type_ in _NO_LABELS):
         name = "resource_labels" if provider == "gcp" and type_ == "kubernetes" else _TAGS[provider]
         extras[name] = tags
+        if provider == "digitalocean":  # plain words there: `service:shop`, or `web`
+            extras[name] = [f"{k}:{v}" if v else k for k, v in tags.items()]
     extras["_import_id"] = resource["native_id"]
     if provider != "aws":
         extras["_scope"] = resource.get("scope")

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -25,11 +26,16 @@ from sqlalchemy import select
 
 from omnikrux.infra import code_edit, codegen, grade
 from omnikrux.infra.codegen import imported
-from omnikrux.infra.engine.creds import cloud_env
+from omnikrux.infra.engine.creds import BIN, cloud_env
 from omnikrux.infra.engine.tofu import run_env
 from omnikrux.infra.models import Environment
 from tests.infra import test_codify_azure, test_codify_gcp, test_codify_hetzner, test_codify_oci
-from tests.infra.test_codegen import CLOUDS, everything, hetzner_environment
+from tests.infra.test_codegen import (
+    CLOUDS,
+    digitalocean_environment,
+    everything,
+    hetzner_environment,
+)
 from tests.infra.test_environments import TOFU
 
 pytestmark = pytest.mark.skipif(TOFU is None, reason="OpenTofu is not installed")
@@ -108,7 +114,18 @@ def login(provider: str, lent: dict):
         return lent
 
     hub = SimpleNamespace(drop=lambda _account_id: None, creds=lend, session=lend)
-    return lambda folder: cloud_env(hub, {"a1": provider}, folder)
+
+    async def env(folder):
+        got = await cloud_env(hub, {"a1": provider}, folder)
+        if provider == "azure" and os.name == "nt":
+            # Windows can't start the `az` stand-in (a shebang script) by name and would run
+            # this machine's own Azure CLI instead
+            shim = f'@"{sys.executable}" "{BIN / "az"}" %*\n'
+            (folder / "az.cmd").write_text(shim)
+            got["PATH"] = f"{folder}{os.pathsep}{got['PATH']}"
+        return got
+
+    return env
 
 
 @pytest.fixture
@@ -223,6 +240,10 @@ async def test_every_hetzner_type_validates_and_its_ids_import(tmp_path):
     await asyncio.to_thread(
         imports_reach_the_read, head + blocks, tmp_path / "ids", login("hetzner", {"token": token})
     )
+
+
+async def test_every_digitalocean_type_validates(tmp_path):
+    await checked([codegen.render(digitalocean_environment())], [], tmp_path)
 
 
 async def test_google_write_the_code_validates_and_its_ids_import(infra, tmp_path):

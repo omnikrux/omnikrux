@@ -14,9 +14,16 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.config import Settings
 from omnikrux.infra.app import create_app
 from omnikrux.infra.providers.base import Collected, Detail, Found
+from omnikrux.security.identity import HEADER, Grant, Identity
 from tests.hub.split import KEY, bind, serving
 
 NOW = datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
+
+
+def signed_in(*grants: tuple[str, str | None]) -> dict:
+    """The header the hub sends: these (role, environment id) grants on Cloud."""
+    held = tuple(Grant(role, "infra", environment=env) for role, env in grants)
+    return {HEADER: Identity("user", "u", "Tester", "tester", "sso", held).encode()}
 
 
 @dataclass
@@ -163,7 +170,8 @@ class Infra:
 @pytest_asyncio.fixture
 async def infra(tmp_path) -> AsyncIterator[Infra]:
     async with served(
-        tmp_path, {p: FakeReader() for p in ("aws", "azure", "gcp", "hetzner", "oci")}
+        tmp_path,
+        {p: FakeReader() for p in ("aws", "azure", "gcp", "hetzner", "oci", "digitalocean")},
     ) as it:
         yield it
 
@@ -192,7 +200,9 @@ async def served(tmp_path, readers: dict | None, **more) -> AsyncIterator[Infra]
         await stack.enter_async_context(serving(app, [sock]))
         base = f"http://127.0.0.1:{port}"
         client = httpx.AsyncClient(
-            base_url=base, headers={"X-OmniKrux-Join-Key": KEY, "Origin": base}, timeout=30
+            base_url=base,
+            headers={"X-OmniKrux-Join-Key": KEY, "Origin": base, **signed_in(("admin", None))},
+            timeout=30,
         )
         stack.push_async_callback(client.aclose)
         app.state.clock = lambda: NOW

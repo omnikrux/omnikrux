@@ -11,7 +11,7 @@ from pathlib import Path
 
 from omnikrux.infra.codegen.check import _cloud
 from omnikrux.infra.codegen.imported import Piece, parse
-from omnikrux.infra.engine.runs import _hetzner_refusal
+from omnikrux.infra.engine.runs import HETZNER_WRITE, _token_refusal
 from omnikrux.infra.engine.tofu import TofuFailed
 from tests.fakecloud import HETZNER_TOKEN
 from tests.infra.hetzner_estate import SECRET, estate
@@ -80,10 +80,12 @@ async def test_hetzner_code_imports_and_plans_nothing(tmp_path, fake_cloud):
 
 
 def test_a_read_only_token_refused_at_apply_says_which_token_changes_need():
-    refused = _hetzner_refusal(TofuFailed("insufficient permissions (forbidden)", "web", "tofu"))
+    refused = _token_refusal(
+        TofuFailed("insufficient permissions (forbidden)", "web", "tofu"), HETZNER_WRITE
+    )
     assert "Read & Write" in refused.message and (refused.key, refused.code) == ("web", "tofu")
     other = TofuFailed("server type not available")
-    assert _hetzner_refusal(other) is other
+    assert _token_refusal(other, HETZNER_WRITE) is other
 
 
 def test_a_hetzner_subnet_zone_is_checked():

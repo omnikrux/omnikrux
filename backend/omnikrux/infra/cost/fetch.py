@@ -267,7 +267,21 @@ async def oci(ctx: Ctx, region: str, keys: list[str]) -> dict[str, float | None]
     return found
 
 
-READERS = {"aws": aws, "azure": azure, "gcp": gcp, "oci": oci}
+async def digitalocean(ctx: Ctx, region: str, keys: list[str]) -> dict[str, float | None]:
+    """The sizes list of the DigitalOcean API: the login reads it, and it costs nothing."""
+    from omnikrux.infra.providers.digitalocean import _get
+
+    prices: dict[str, float | None] = {}
+    for page in range(1, _PAGES):
+        reply = await _get(ctx, f"sizes?per_page=200&page={page}", "the sizes", "droplet:read")
+        for size in reply.get("sizes") or []:
+            prices[f"do:{size['slug']}"] = size.get("price_monthly") or None
+        if not ((reply.get("links") or {}).get("pages") or {}).get("next"):
+            break
+    return {key: prices.get(key) for key in keys}
+
+
+READERS = {"aws": aws, "azure": azure, "gcp": gcp, "oci": oci, "digitalocean": digitalocean}
 
 
 async def read(provider: str, ctx: Ctx, region: str, keys: list[str]) -> dict[str, float | None]:

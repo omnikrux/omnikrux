@@ -6,6 +6,7 @@
 // fails says so and is never shown as current. New alert rule and Edit rule open the rule form in
 // the details' place; picking another rule or leaving asks first about a form with changes.
 
+import { useCan } from "../../../api/useCan";
 import {
   useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MutableRefObject, type RefObject,
 } from "react";
@@ -72,6 +73,7 @@ function useNarrow(): boolean {
 }
 
 export default function AlertsPage({ view, nav, tabId }: MonitoringPageProps) {
+  const operator = useCan("monitoring", "operator");
   const alerts: AlertsView = view.page === "alerts" ? view : { page: "alerts" };
   const tab: Tab = alerts.tab ?? "rules";
   const ids = useId();
@@ -207,13 +209,13 @@ export default function AlertsPage({ view, nav, tabId }: MonitoringPageProps) {
             );
           })}
         </div>
-        <button ref={newButton} type="button" className={s.primary}
+        {operator && <button ref={newButton} type="button" className={s.primary}
           onClick={() => {
             if (tab !== "rules") write({ tab: "rules" });
             setNewAsk((n) => (n ?? 0) + 1);
           }}>
           New alert rule
-        </button>
+        </button>}
       </header>
       <EngineNote overview={overview.data} error={overview.error} staleAt={overviewStaleAt} />
       <div id={`${ids}-panel`} role="tabpanel" aria-labelledby={`${ids}-tab-${tab}`} className={s.panel}>

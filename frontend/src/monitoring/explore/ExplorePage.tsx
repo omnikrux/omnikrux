@@ -8,6 +8,7 @@
 // A query never runs in the wrong language: when the source's language changes under a text, the
 // text is held (nothing runs, nothing is kept) until it changes or a source of its language is back.
 
+import { useCan } from "../../api/useCan";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failure } from "../../api/http";
@@ -86,6 +87,8 @@ interface ExploreProps extends MonitoringPageProps {
 }
 
 function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: ExploreProps) {
+  const operator = useCan("monitoring", "operator");
+  const admin = useCan("monitoring", "admin");
   const tree = useMonitoringTree();
   const recent = useMemo(() => readRecent(), []);
   const reduced = usePrefersReducedMotion();
@@ -540,7 +543,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const refusedNow = kind === "logs"
     ? linesCurrent && lines.status === "invalid"
     : state.shown === "invalid" && state.expr === expr;
-  const canAdd = source !== null && expr.trim() !== "" && runnable(expr) && !refusedNow && !holding;
+  const canAdd = operator && source !== null && expr.trim() !== "" && runnable(expr) && !refusedNow && !holding;
   const builderWrote = builderActive(builder) && !builder.detached;
   chipsNow.current = builderWrote
     ? { expr, chips: { metric: builder.metric, stream: builder.stream, split: builder.split, only: builder.only, ...(logsText ? { logs: logsText } : {}) } }
@@ -675,7 +678,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 onClose={(restore) => { setTimeOpen(false); if (restore) timeButton.current?.focus(); }}
                 onPick={(t) => { setTime(t); setTimeOpen(false); timeButton.current?.focus(); }} />
             )}
-            {working && (
+            {operator && working && (
               <button ref={addButton} type="button" className={s.add} aria-keyshortcuts="a" aria-disabled={canAdd ? undefined : "true"}
                 title={canAdd ? undefined : ADD_FIRST} onClick={() => openAdd.current()}>
                 Add to dashboard
@@ -717,7 +720,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
       {noProjects && (
         <div className={s.empty}>
           <p className={s.emptyText}>Explore reads the sources of a project. Set up a project first.</p>
-          <button type="button" className={s.primary} onClick={() => nav.navigate({ page: "setup" }, "push")}>Set up a project</button>
+          {admin && <button type="button" className={s.primary} onClick={() => nav.navigate({ page: "setup" }, "push")}>Set up a project</button>}
         </div>
       )}
 

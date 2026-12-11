@@ -213,7 +213,7 @@ async def test_reveal_needs_the_audit_and_permission(env, fake_api, monkeypatch)
     monkeypatch.setattr(authz, "authorize", refusing)
     r = await http.post(reveal_url(cluster_id), json={"key": "password"})
     assert r.status_code == 403 and r.json() == {"detail": "Not for you."}
-    assert calls == [("local", "secret_reveal", cluster_id, "demo", "secrets", "db")]
+    assert [c[2:] for c in calls] == [("secret_reveal", cluster_id, "demo", "secrets", "db")]
     monkeypatch.setattr(authz, "authorize", allowing)
 
     async with app.state.engine.begin() as conn:

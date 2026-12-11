@@ -56,6 +56,8 @@ def _compute(d: dict, size: str, nodes: float, out: Needs, shape: list | None = 
         out.items.append((f"ec2:{size}", hours))
     elif provider == "azure":
         out.items.append((f"vm:{size}", hours))
+    elif provider == "digitalocean":  # a size's monthly price covers its disk
+        out.items.append((f"do:{size}", nodes))
     elif provider == "gcp":
         family, cpus, ram = gcp_machine(size)
         out.items += [(f"core:{family}", cpus * hours), (f"ram:{family}", ram * hours)]
@@ -118,6 +120,8 @@ def _azure_disk(kind: str, gb: float) -> str:
 
 
 def _disk(provider: str, kind: str | None, gb: float, out: Needs) -> None:
+    if provider == "digitalocean":
+        raise NoPrice("DigitalOcean lists no volume prices through its API")
     if provider == "aws":
         kind = kind or "gp2"
         out.items.append((f"ebs:{kind}", gb))
@@ -142,6 +146,8 @@ def _vm(d: dict, core: dict, out: Needs) -> None:
     size = _need(core, "size", "the size")
     _compute(d, size, 1, out, (d.get("extras") or {}).get("shape_config"))
     gb = core.get("disk_gb")
+    if d["provider"] == "digitalocean":
+        return
     if not gb:
         out.note = "without the boot disk"
         return
@@ -156,6 +162,8 @@ def _disk_block(d: dict, core: dict, out: Needs) -> None:
 
 def _database(d: dict, core: dict, out: Needs) -> None:
     provider = d["provider"]
+    if provider == "digitalocean":
+        raise NoPrice("DigitalOcean lists no database prices through its API")
     engine, size = _need(core, "engine", "the engine"), _need(core, "size", "the size")
     gb = core.get("storage_gb")
     if provider == "aws":
@@ -208,6 +216,8 @@ def _kubernetes(d: dict, core: dict, out: Needs) -> None:
 
 def _load_balancer(d: dict, core: dict, out: Needs) -> None:
     provider = d["provider"]
+    if provider == "digitalocean":
+        raise NoPrice("DigitalOcean lists no load balancer prices through its API")
     http = core.get("scheme") == "http"
     out.usage = True
     if provider == "aws":
@@ -221,13 +231,15 @@ def _load_balancer(d: dict, core: dict, out: Needs) -> None:
 
 
 def _bucket(d: dict, core: dict, out: Needs) -> None:
+    if d["provider"] == "digitalocean":
+        raise NoPrice("DigitalOcean lists no Spaces prices through its API")
     out.usage = True
     out.unit = {"aws": "s3", "azure": "blob", "gcp": "gcs", "oci": "B91628"}[d["provider"]]
 
 
 def _dns_zone(d: dict, core: dict, out: Needs) -> None:
     # shortcut: no unit price for zones and queries, add one when someone asks
-    out.usage = True
+    out.usage = d["provider"] != "digitalocean"  # its DNS is free
 
 
 def _free(d: dict, core: dict, out: Needs) -> None:

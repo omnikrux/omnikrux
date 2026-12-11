@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
+import { useCan } from "../../api/useCan";
 import { useNow } from "../../hooks/useNow";
 import { ago, type Overview } from "../api";
 import { Lock, Mark } from "../Landing";
@@ -94,7 +95,7 @@ function NewEnvironment({ o, services, onClose }: { o: Overview; services: strin
         <label className={styles.fl}><span>Account</span><select className={shared.field} required value={v.account_id} onChange={set("account_id")}>{o.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
         <label className={styles.fl}><span>Region</span>{read.length
           ? <select className={shared.field} required value={v.region} onChange={set("region")}><option value="">Pick a region…</option>{read.map(r => <option key={r} value={r}>{r}</option>)}</select>
-          : <input className={shared.field} required placeholder={o.accounts.find(a => a.id === v.account_id)?.provider === "hetzner" ? "fsn1" : "eu-west-1"} value={v.region} onChange={set("region")} />}</label>
+          : <input className={shared.field} required placeholder={o.accounts.find(a => a.id === v.account_id)?.provider === "hetzner" ? "fsn1" : o.accounts.find(a => a.id === v.account_id)?.provider === "digitalocean" ? "fra1" : "eu-west-1"} value={v.region} onChange={set("region")} />}</label>
         <p className={shared.hint}>prod, production and names starting with prod- or production- start protected. Nothing is created in the cloud until you apply a plan.</p>
         {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
         <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || !v.account_id}>Create environment</button>
@@ -158,6 +159,7 @@ export default function Environments({ o }: { o: Overview }) {
   const now = useNow(30_000);
   const client = useQueryClient();
   const q = useEnvironments();
+  const operator = useCan("infra", "operator");
   const costs = useCosts().data?.environments ?? [];
   const priced = costs.filter(c => c.monthly_usd !== null);
   const [creating, setCreating] = useState(false);
@@ -175,7 +177,7 @@ export default function Environments({ o }: { o: Overview }) {
         <>
           <div className={styles.listHead}>
             <p>Create and change resources through plans. Every change is written as code and applied only after you confirm.</p>
-            {o.accounts.length > 0 && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} onClick={() => setCreating(true)}>New environment</button>}
+            {operator && o.accounts.length > 0 && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} onClick={() => setCreating(true)}>New environment</button>}
           </div>
           {o.accounts.length === 0 && <p className={shared.alert}><span>A new environment needs a cloud login. <a href="#/settings/kubernetes">Add a cloud account in Settings</a></span></p>}
           {services.length === 0 && o.accounts.length > 0 && <p className={shared.hint}>No environments yet. Make a new one, or tag resources with a service and an environment so they can be adopted.</p>}
@@ -197,7 +199,7 @@ export default function Environments({ o }: { o: Overview }) {
                   <div key={s.environment} className={`${styles.card} ${styles.suggested}`}>
                     <b>{s.environment || "No environment tag"}{o.grid.protected.includes(s.environment) && protectedMark}</b>
                     <small>Suggested, {s.resources} {s.resources === 1 ? "resource" : "resources"}, not managed</small>
-                    <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`Adopt ${service} ${s.environment}`.trim()} onClick={() => setAdopting(s)}>Adopt</button>
+                    {operator && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`Adopt ${service} ${s.environment}`.trim()} onClick={() => setAdopting(s)}>Adopt</button>}
                   </div>
                 ))}
               </div>

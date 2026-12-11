@@ -10,6 +10,7 @@ from omnikrux.monitoring.install.api import router as install_router
 from omnikrux.monitoring.projects.api import router as projects_router
 from omnikrux.monitoring.projects.cluster_uses import router as cluster_uses_router
 from omnikrux.monitoring.query.api import router as query_router
+from omnikrux.monitoring.roles import check_role
 from omnikrux.monitoring.sources.api import finding_router
 from omnikrux.monitoring.sources.api import router as sources_router
 from omnikrux.monitoring.transfer.api import router as transfer_router
@@ -18,7 +19,10 @@ from omnikrux.monitoring.transfer.update import router as update_router
 from omnikrux.monitoring.web import adopt as adopt_routes
 from omnikrux.monitoring.web import refuse_cross_origin
 
-router = APIRouter(prefix="/api/monitoring", dependencies=[Depends(refuse_cross_origin)])
+router = APIRouter(
+    prefix="/api/monitoring",
+    dependencies=[Depends(refuse_cross_origin), Depends(check_role)],
+)
 
 
 def adopt(feature: APIRouter, into: APIRouter = router) -> None:

@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import asdict
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert
@@ -19,16 +19,17 @@ from omnikrux.infra import net
 from omnikrux.infra.models import Change, Read, Resource
 from omnikrux.infra.providers.base import Access, Block, Canvas, Line, Stored, Unsupported
 from omnikrux.infra.routes import (
+    GUARDS,
     NO_ENV,
     Session,
     View,
     _resource,
     fail,
     iso,
-    refuse_cross_origin,
     view,
 )
 from omnikrux.infra.sync import failure
+from omnikrux.security.identity import identity_of, scopes
 
 READ_SECONDS = 30.0
 MAX_BLOCKS = 300
@@ -40,10 +41,10 @@ ENDS = ("vm", "database", "lb")
 FRAMES = ("network", "subnet", "gateway", "peer")  # what stays drawn when a canvas is grouped
 LOOSE = "loose"  # the block holding what sits in no network
 CLOUDS = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud", "oci": "Oracle Cloud",
-          "hetzner": "Hetzner"}  # fmt: skip
+          "hetzner": "Hetzner", "digitalocean": "DigitalOcean"}  # fmt: skip
 SAW = {"appeared": "OmniKrux saw it appear", "disappeared": "OmniKrux saw it disappear"}
 
-router = APIRouter(prefix="/api/infra", dependencies=[Depends(refuse_cross_origin)])
+router = APIRouter(prefix="/api/infra", dependencies=GUARDS)
 log = logging.getLogger(__name__)
 
 
@@ -96,7 +97,9 @@ async def _kept(request: Request, session: AsyncSession, key: str | None, got: A
     if isinstance(got, Unsupported):
         return base | {"note": str(got)}
     if isinstance(got, Failed):
-        saved = await session.get(Read, key) if key else None
+        # a kept answer may have been built by someone who sees every environment
+        whole = scopes(identity_of(request), "infra").all
+        saved = await session.get(Read, key) if key and whole else None
         if saved is None:
             return base | {"error": got.error}
         return base | saved.body | {"fetched_at": iso(saved.fetched_at), "error": got.error}

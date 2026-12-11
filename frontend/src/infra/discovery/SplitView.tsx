@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCan } from "../../api/useCan";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { ago, useOverview } from "../api";
@@ -73,6 +74,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
   const [renaming, setRenaming] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [undoing, setUndoing] = useState(false);
+  const operator = useCan("infra", "operator");
   const env = useEnvironments().data?.environments.find(e => e.id === state?.environment_id);
   // Build's Remove also works for code written from the cloud, but that would forget the code.
   const undoable = !!env?.removable && !env.from_cloud && !env.last_apply_at;
@@ -85,7 +87,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
   useEffect(() => { root.current?.focus(); }, []);
   const members = useMembers(id, split.made_at, q);
   const rows = members.data?.pages.flat() ?? [];
-  const fixed = locked || !!state?.accepted;
+  const fixed = !operator || locked || !!state?.accepted;
   // What is already in code stays in its environment.
   const movable = fixed ? [] : rows.filter(r => !r.status || r.status === "not_yet").map(r => r.resource_id);
   const chosen = picked.filter(p => movable.includes(p));
@@ -121,7 +123,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
             <Sure sure={state.sure} />
             {state.accepted && state.environment_id && <a className={`${base.btn} ${base.btnSm}`} href={`#/infra/build/${encodeURIComponent(state.environment_id)}`}>Open in Build</a>}
             {/* The same condition as Remove environment in Build: nothing applied yet. */}
-            {state.accepted && state.environment_id && undoable && !locked && (
+            {operator && state.accepted && state.environment_id && undoable && !locked && (
               <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={busy} onBlur={() => setUndoing(false)}
                 onClick={() => { if (!undoing) return setUndoing(true); setUndoing(false); act(() => undoAccept(id), () => say(`${title} is proposed again. Its environment was removed, nothing changed in the cloud.`)); }}>
                 {undoing ? "Press again to undo accept" : "Undo accept"}
@@ -140,7 +142,7 @@ function Panel({ id, split, locked, busy, hidden, refusal, act, say, onReset, on
           </div>
         )}
         {state && renaming && <NameForm start={state.name} label="New name" submit="Save name" busy={busy} onType={onReset} onCancel={() => { setRenaming(false); onReset(); root.current?.focus(); }} onName={name => act(() => rename(id, name), () => setRenaming(false))} />}
-        {state?.accepted && <p className={base.hint}>{locked ? "Accepted. Propose again before undoing the accept." : env && !undoable ? "Accepted. It cannot be undone here once code was written or something was applied. Remove the environment in Build." : "Accepted. Undo accept puts it back to proposed and removes its environment. Nothing changes in the cloud."}</p>}
+        {operator && state?.accepted && <p className={base.hint}>{locked ? "Accepted. Propose again before undoing the accept." : env && !undoable ? "Accepted. It cannot be undone here once code was written or something was applied. Remove the environment in Build." : "Accepted. Undo accept puts it back to proposed and removes its environment. Nothing changes in the cloud."}</p>}
         {!!state?.accepted && !!state.gone && <p className={base.hint}>{goneText(state.gone, " of this accepted state")}. To put new ones into a state with this name, remove {env ? `${env.service}/${env.name}` : "its environment"} in Build (nothing changes in the cloud), then Propose again.</p>}
         {refusal}
       </div>
@@ -220,6 +222,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
   useEffect(() => { if ((job.isSuccess || job.isError) && document.activeElement === document.body) list.current?.focus(); }, [job.isSuccess, job.isError, merging]);
   // The refusal shows where the action was taken, and goes when that place is left.
   const refusal = job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)}</span></p>;
+  const operator = useCan("infra", "operator");
   const locked = split.status === "out_of_date";
   const busy = job.isPending || locked;
   const states = [...split.states].sort((a, b) => a.name.localeCompare(b.name));
@@ -258,7 +261,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
                     <tr key={s.id} data-on={shown === s.id || undefined} data-tone={!s.accepted && s.sure === "less_sure" ? "warn" : undefined}>
                       <th scope="row">
                         <span className={styles.name}>
-                          <input type="checkbox" aria-label={`Select ${s.name}`} disabled={s.accepted || locked} checked={picked.includes(s.id) && !s.accepted}
+                          <input type="checkbox" aria-label={`Select ${s.name}`} disabled={!operator || s.accepted || locked} checked={picked.includes(s.id) && !s.accepted}
                             onChange={e => setPicked(p => (e.target.checked ? [...p, s.id] : p.filter(x => x !== s.id)))} />
                           <button type="button" aria-current={shown === s.id || undefined} onClick={() => openState(s.id)}>{s.name}</button>
                           {several && <span className={base.hint}>{s.account}</span>}
@@ -297,7 +300,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
             ) : (
               <>
                 <span><b>{plural(states.length, "state")}, {plural(total, "resource")}.</b> <span className={base.hint}>{!states.length ? "No states are proposed, the rows above say where everything is." : open.length ? `${num(open.length)} to accept. Accepting makes an environment in Build.` : "All accepted."} Nothing changes in the cloud.</span></span>
-                <span className={styles.buttons}>
+                {operator && <span className={styles.buttons}>
                   {chosen.length > 1 && <button type="button" className={base.btn} disabled={busy} onClick={() => setMerging(true)}>Merge {chosen.length} states</button>}
                   {chosen.length > 0 && <button type="button" className={base.btn} disabled={busy} onClick={() => act(() => accept({ state_ids: chosen.map(s => s.id) }), () => { setPicked([]); setSaid(accepted(chosen.length)); })}>Accept {chosen.length} selected</button>}
                   {open.length > 0 && (
@@ -308,7 +311,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
                   )}
                   {running ? <a className={base.btn} href="#/infra/code">Code is being written</a>
                     : writable.length > 0 && <button type="button" className={`${base.btn} ${open.length ? "" : base.btnPrimary}`} disabled={write.isPending || job.isPending} onClick={() => write.mutate(writable.map(s => s.id))}>Write the code for {plural(writable.length, "state")}</button>}
-                </span>
+                </span>}
               </>
             )}
           </div>
@@ -319,7 +322,7 @@ function Review({ split, view }: { split: Split; view: ViewProps }) {
             extra={view.openId === from.resource && (home || from.state in BUCKETS) && (
               <>
                 <p className={base.hint}>Now in {home?.name ?? BUCKETS[from.state as Bucket]}</p>
-                {!locked && from.movable && !home?.accepted && <MoveTo states={states} from={from.state} what="this resource" busy={busy} onMove={(to, n) => act(() => move({ resource_ids: [view.openId!] }, to, n), () => { setSaid(`Moved 1 resource to ${n ?? states.find(s => s.id === to)?.name ?? BUCKETS[to as Bucket]}.`); view.onClose(); })} />}
+                {operator && !locked && from.movable && !home?.accepted && <MoveTo states={states} from={from.state} what="this resource" busy={busy} onMove={(to, n) => act(() => move({ resource_ids: [view.openId!] }, to, n), () => { setSaid(`Moved 1 resource to ${n ?? states.find(s => s.id === to)?.name ?? BUCKETS[to as Bucket]}.`); view.onClose(); })} />}
                 {refusal}
               </>
             )} />
@@ -342,10 +345,11 @@ export default function SplitView(view: ViewProps) {
   const client = useQueryClient();
   const q = useSplit();
   const code = useOverview().data?.code;
+  const operator = useCan("infra", "operator");
   const start = useMutation({ mutationFn: propose, onSettled: () => client.invalidateQueries({ queryKey: ["infra", "split"] }) });
   const split = q.data;
   const scanned = view.accounts.some(a => a.updated_at) || !!split?.scan_read_at;
-  const again = (label: string) => <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={start.isPending} onClick={() => start.mutate()}>{label}</button>;
+  const again = (label: string) => operator && <button type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={start.isPending} onClick={() => start.mutate()}>{label}</button>;
   const ready = split?.status === "ready" || split?.status === "out_of_date";
   // The pressed button goes away while the split runs; the progress takes the focus.
   const progress = useRef<HTMLElement>(null);

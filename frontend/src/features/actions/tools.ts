@@ -80,6 +80,8 @@ export interface RowCan {
   logs: boolean;
   shell: boolean;
   workloadLogs: boolean;
+  /** Holds Operator where this row lives (shells, reveals and change tools need it); default yes. */
+  operator?: boolean;
 }
 
 /**
@@ -95,10 +97,11 @@ export function rowActions(kindKey: string, verbs: readonly string[], row: Resou
     if (keyed.has("pinLogs")) out.push("pinLogs");
     out.push("previousLogs");
   }
-  if (can.shell && keyed.has("shell")) out.push("shell");
+  const operator = can.operator !== false;
+  if (operator && can.shell && keyed.has("shell")) out.push("shell");
   if (can.workloadLogs && keyed.has("workloadLogs")) out.push("workloadLogs");
   // A Secret's keys (Ruling R38): its details open on them; revealing one is the next step.
   if (keyed.has("reveal")) out.push("reveal");
-  out.push(...toolsFor(kindKey, verbs, row).filter((t) => can.change || t === "portForward"));
+  if (operator) out.push(...toolsFor(kindKey, verbs, row).filter((t) => can.change || t === "portForward"));
   return out;
 }

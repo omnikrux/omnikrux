@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useCan } from "../../api/useCan";
 import type { Account, Resource } from "../api";
 import { useCoverage, useInventory, useTypeRows, type Inventory, type OwnStatus, type Row } from "./api";
 import { cellText, valueOf } from "./cells";
@@ -172,6 +173,7 @@ export default function InventoryView({ type, sort, dir, ...p }: ViewProps & { t
   useEffect(() => { setText(""); setQ(""); }, [type]);
   const inventory = useInventory(account, region);
   const coverage = useCoverage(account);
+  const viewer = useCan("infra", "viewer");
   const regions = [...new Set(coverage.data?.accounts.flatMap(a => a.regions.filter(r => r.enabled).map(r => r.region)) ?? [])].sort();
   const inv = inventory.data;
 
@@ -195,7 +197,7 @@ export default function InventoryView({ type, sort, dir, ...p }: ViewProps & { t
         <section className={`${base.island} ${base.empty}`}>
           <h2>{inv.scanning ? "The first scan is running" : inv.read_at ? region ? "Nothing found in this region" : "Nothing found in this account" : "Not read yet"}</h2>
           <p>{inv.scanning ? "Resources appear here as they are found." : "Coverage shows what was read, and what was refused."}</p>
-          <a className={base.btn} href={inv.scanning ? "#/infra/scan" : "#/infra/coverage"}>{inv.scanning ? "Watch the scan" : "Open coverage"}</a>
+          {viewer && <a className={base.btn} href={inv.scanning ? "#/infra/scan" : "#/infra/coverage"}>{inv.scanning ? "Watch the scan" : "Open coverage"}</a>}
         </section>
       )}
       {inv && inv.totals.resources > 0 && (
