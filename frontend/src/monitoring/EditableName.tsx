@@ -12,7 +12,8 @@ export function EditableName({ name, titleId, dot, onRename }: {
   titleId: string;
   /** A colour for the dot before the name, when the page has one. */
   dot?: string;
-  onRename(name: string): Promise<unknown>;
+  /** Absent: the name is only shown (no access to change it). */
+  onRename?(name: string): Promise<unknown>;
 }) {
   const id = useId();
   const title = useRef<HTMLHeadingElement>(null);
@@ -39,7 +40,7 @@ export function EditableName({ name, titleId, dot, onRename }: {
     setBusy(true);
     setError(null);
     try {
-      await onRename(next);
+      await onRename?.(next);
       setEditing(false);
     } catch (err) {
       setError(failure(err, "try again"));
@@ -58,7 +59,7 @@ export function EditableName({ name, titleId, dot, onRename }: {
       <div className={s.head}>
         {dot && <i className={s.dot} style={{ background: dot }} aria-hidden="true" />}
         <h1 id={titleId} ref={title} tabIndex={-1} className={s.title}>{name}</h1>
-        <button ref={rename} type="button" className={s.quiet} onClick={begin}>Rename</button>
+        {onRename && <button ref={rename} type="button" className={s.quiet} onClick={begin}>Rename</button>}
       </div>
     );
   }

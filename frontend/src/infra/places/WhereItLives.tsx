@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { useCan } from "../../api/useCan";
+import { STATE_SERVICE } from "../roles";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
@@ -29,7 +31,9 @@ export default function WhereItLives({ env, account }: { env: Environment; accou
 
 function CodeCard({ env }: { env: Environment }) {
   // The server commits to the repo of every account the environment uses.
-  const all = useQueries({ queries: env.account_ids.map(repoQuery) });
+  const viewer = useCan("infra", "viewer");
+  const admin = useCan("infra", "admin");
+  const all = useQueries({ queries: viewer ? env.account_ids.map(repoQuery) : [] });
   const now = useNow(30_000);
   const pending = all.some(q => q.isPending);
   const error = all.find(q => q.isError)?.error;
@@ -39,9 +43,9 @@ function CodeCard({ env }: { env: Environment }) {
       <h2>Code</h2>
       {pending && <p className={shared.hint} role="status">Loading…</p>}
       {error && <p className={shared.alert} data-tone="bad" role="alert">{failure(error)}</p>}
-      {!pending && !error && !repos.length && <>
+      {viewer && !pending && !error && !repos.length && <>
         <p className={styles.where}>Inside OmniKrux</p>
-        <p className={shared.hint}>To also keep it in your own Git, <a href="#/settings/infra">connect a repo in Settings</a>.</p>
+        {admin && <p className={shared.hint}>To also keep it in your own Git, <a href="#/settings/infra">connect a repo in Settings</a>.</p>}
       </>}
       {repos.length > 0 && <p className={styles.where}>In Git and inside OmniKrux</p>}
       {repos.map(repo => <Fragment key={`${repo.url} ${repo.branch} ${repo.folder}`}>
@@ -62,6 +66,8 @@ function CodeCard({ env }: { env: Environment }) {
 function StateCard({ env, account }: { env: Environment; account: Account | undefined }) {
   const client = useQueryClient();
   const q = usePlace(env.id);
+  const admin = useCan("infra", "admin", { environment: env.id });
+  const appAdmin = useCan("infra", "admin");
   const place = q.data;
   const [move, setMove] = useState<Move | null>(null);
   const [busy, setBusy] = useState(false);
@@ -107,10 +113,10 @@ function StateCard({ env, account }: { env: Environment; account: Account | unde
         {(move.status === "done" || move.status === "failed") && <div className={styles.buttons}><button type="button" className={shared.btn} onClick={() => setMove(null)}>Close</button></div>}
         {watched.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(watched.error)}</p>}
       </div>}
-      {place && !move && account && <MoveForm env={env} account={account} place={place} busy={busy} onPlan={plan} />}
+      {admin && place && !move && account && <MoveForm env={env} account={account} place={place} busy={busy} onPlan={plan} />}
       {bad && <p className={shared.alert} data-tone="bad" role="alert">{bad}</p>}
       {place && !move && !account && <p className={shared.hint}>The cloud login of this environment is not available, so its state cannot move.</p>}
-      {place && !move && account && env.service !== "omnikrux-state" && <NewBucket env={env} account={account} />}
+      {appAdmin && place && !move && account && env.service !== STATE_SERVICE && <NewBucket env={env} account={account} />}
     </section>
   );
 }

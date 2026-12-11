@@ -28,6 +28,7 @@ from omnikrux.infra.models import (
 )
 from omnikrux.infra.providers.base import Stored
 from omnikrux.infra.sync import failure
+from omnikrux.security.identity import identity_of, scopes
 from omnikrux.web_security import is_cross_origin
 
 STALE = timedelta(minutes=45)
@@ -54,7 +55,16 @@ async def db(request: Request) -> AsyncIterator[AsyncSession]:
 
 
 Session = Annotated[AsyncSession, Depends(db)]
-router = APIRouter(prefix="/api/infra", dependencies=[Depends(refuse_cross_origin)])
+
+
+async def check_role(request: Request, session: Session) -> None:
+    from omnikrux.infra import roles  # it builds on modules that build on these routes
+
+    await roles.check(request, session)
+
+
+GUARDS = [Depends(refuse_cross_origin), Depends(check_role)]
+router = APIRouter(prefix="/api/infra", dependencies=GUARDS)
 
 
 def iso(moment: datetime | None) -> str | None:
@@ -69,6 +79,7 @@ class View:
         self.syncer = state.syncer
         if listed is None:  # the hub is away: show what was synced before
             listed = [{"id": r.id, "provider": r.provider, "name": r.name} for r in rows.values()]
+        self.counts: dict[str, int] | None = None  # set when the caller sees only part
         self.listed = listed
         self.rows = rows
         self.ids = {a["id"] for a in listed}
@@ -103,7 +114,13 @@ class View:
             "updated_at": iso(updated),
             "tried_at": iso(row.tried_at if row else None),
             "current": listed["id"] in self.current,
-            "resources": row.resources if row else 0,
+            "resources": (
+                self.counts.get(listed["id"], 0)
+                if self.counts is not None
+                else row.resources
+                if row
+                else 0
+            ),
             "scopes": row.scopes if row else 0,
             "error": row.error if row else None,
             "notices": row.notices if row else [],
@@ -129,7 +146,13 @@ async def view(request: Request, session: AsyncSession, *, fresh: bool = False) 
     except CloudError:
         listed = None
     rows = {r.id: r for r in await session.scalars(select(Account))}
-    return View(listed, rows, state)
+    out = View(listed, rows, state)
+    if not scopes(identity_of(request), "infra").all:  # a count of what they see, not of all
+        counted = await session.execute(
+            select(Resource.account_id, func.count()).group_by(Resource.account_id)
+        )
+        out.counts = dict(counted.all())
+    return out
 
 
 async def _attention(session: AsyncSession, v: View, mine) -> list[dict]:

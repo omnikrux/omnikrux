@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCan } from "../../api/useCan";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
@@ -22,6 +23,7 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
   const [asking, setAsking] = useState<boolean | null>(null);
   const [reason, setReason] = useState("");
   const client = useQueryClient();
+  const operator = useCan("infra", "operator", f.environment_id ? { environment: f.environment_id } : undefined);
   const act = useMutation({
     mutationFn: () => (f.status === "dismissed" ? reopen(f.id) : dismiss(f.id, reason.trim())),
     onSuccess: () => onDone(`${f.status === "dismissed" ? "Reopened" : "Dismissed"}: ${f.title} on ${f.resource_name}`),
@@ -44,7 +46,7 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
       <p className={styles.fix}><b>Fix</b> {f.fix}</p>
       {f.status === "dismissed" && <p className={styles.note}>Dismissed{f.dismissed_by && ` by ${f.dismissed_by}`}{f.dismissed_at && ` on ${new Date(f.dismissed_at).toLocaleDateString()}`}: {f.reason}</p>}
       {f.status === "resolved" && <p className={styles.note}>Resolved: a later scan no longer found this.</p>}
-      {f.status === "open" && !asking && <div className={styles.acts}>{f.fixable && <FixButton id={f.id} title={f.title} />}<button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss</button></div>}
+      {operator && f.status === "open" && !asking && <div className={styles.acts}>{f.fixable && <FixButton id={f.id} title={f.title} environment={f.environment_id} />}<button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss</button></div>}
       {f.status === "open" && asking && (
         <form className={styles.acts} onSubmit={submit} onKeyDown={e => { if (e.key === "Escape") setAsking(false); }}>
           <label className={styles.reason}><span>Why is this fine?</span>
@@ -53,7 +55,7 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
           <button type="button" className={`${shared.btn} ${shared.btnGhost}`} onClick={() => setAsking(false)}>Cancel</button>
         </form>
       )}
-      {f.status === "dismissed" && <div className={styles.acts}><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={act.isPending} onClick={() => act.mutate()}>Reopen</button></div>}
+      {operator && f.status === "dismissed" && <div className={styles.acts}><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={act.isPending} onClick={() => act.mutate()}>Reopen</button></div>}
       {act.isError && <p className={`${shared.alert} ${styles.error}`} data-tone="bad" role="alert">{failure(act.error)}</p>}
     </li>
   );
@@ -90,6 +92,7 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
   const filtered = !!(environment || category || severity);
   const items = list.data?.items ?? [];
   const heading = <h2 className={styles.heading}>Grade</h2>;
+  const viewer = useCan("infra", "viewer");
 
   if (all.data && !all.data.graded_at) return (
     <div className={styles.page}>
@@ -97,7 +100,7 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
       <div className={`${shared.island} ${styles.empty}`}>
         {accounts.some(a => a.updated_at)
           ? <p>Not graded yet. The grade is worked out at the end of the next scan.</p>
-          : <p>Scan an account to grade it. <a href="#/infra/coverage">See what is connected</a></p>}
+          : <p>Scan an account to grade it. {viewer && <a href="#/infra/coverage">See what is connected</a>}</p>}
       </div>
     </div>
   );

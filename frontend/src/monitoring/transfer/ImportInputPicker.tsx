@@ -1,6 +1,7 @@
 // What to import from: a file (chosen or dropped; read in the browser, never stored), pasted JSON,
 // or dashboards of a Grafana (a saved connection, or one connected here). The three choices are
 // one radio group: one Tab stop, ↑/↓ (and ←/→) move and pick.
+import { useCan } from "../../api/useCan";
 import { useEffect, useId, useRef, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { grafanaDashboards, useGrafanaConnections, type GrafanaOut } from "./api";
 import { GrafanaDashboardList } from "./GrafanaDashboardList";
@@ -48,6 +49,7 @@ export function ImportInputPicker(p: ImportInputPickerProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const grafanaSelect = useRef<HTMLSelectElement>(null);
   const connections = useGrafanaConnections();
+  const admin = useCan("monitoring", "admin");
   const list = connections.data ?? [];
   const chosen: GrafanaOut | undefined = list.find((g) => g.id === p.grafanaId);
   // In Grafana mode, the first saved connection is picked until another is (never while a file or
@@ -126,7 +128,7 @@ export function ImportInputPicker(p: ImportInputPickerProps) {
             onChange={(e) => p.onGrafana(e.target.value)}>
             {p.grafanaId === "" && <option value="" disabled>{connections.isPending ? "Loading Grafana connections…" : "No Grafana connected"}</option>}
             {list.map((g) => <option key={g.id} value={g.id}>{connectionLabel(g)}</option>)}
-            <option value={CONNECTING}>Connect a Grafana…</option>
+            {admin && <option value={CONNECTING}>Connect a Grafana…</option>}
           </select>
           {p.grafanaId === CONNECTING && (
             <div className={s.connect}>

@@ -33,6 +33,7 @@ from omnikrux.infra.models import (
 from omnikrux.infra.providers import gcp
 from omnikrux.infra.providers.base import pick
 from omnikrux.infra.routes import Session, fail, iso, view
+from omnikrux.security.identity import identity_of, scopes
 
 log = logging.getLogger(__name__)
 
@@ -875,7 +876,11 @@ async def grade(
     ):
         raise fail(404, "not_found", "This resource is no longer in the inventory.")
 
+    everything = scopes(identity_of(request), "infra").all
+
     def keep(rid: str) -> bool:
+        if not everything and rid not in env_of:  # outside the caller's environments
+            return False
         return (environment is None or env_of.get(rid) == environment) and resource in (None, rid)
 
     grades = list(await session.scalars(select(Grade).where(Grade.account_id.in_(v.ids))))

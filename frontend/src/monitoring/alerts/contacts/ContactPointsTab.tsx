@@ -2,6 +2,7 @@
 // (never a secret), which rules use it and how the last delivery went, and offers Send a test,
 // Edit and Delete…. Add a contact point and Edit open the form on the page.
 
+import { useCan } from "../../../api/useCan";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
@@ -35,6 +36,7 @@ function lastWords(p: ContactPointOut, now: number, tested: boolean): { text: st
 }
 
 export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabId?: string }) {
+  const admin = useCan("monitoring", "admin");
   const refresh = useRefreshAfterContactPoint();
   const query = useQuery<ContactPointOut[], AlertRequestError>({
     queryKey: alertsKeys.contactPoints, queryFn: () => listContactPoints(), retry: false,
@@ -131,7 +133,7 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
                 {last && <> · <span className={s.last} data-failed={last.failed || undefined}>{last.text}</span></>}
               </p>
               {p.problem && <p className={s.stored} data-tone="warn">{p.problem}</p>}
-              <div className={s.buttons}>
+              {admin && <div className={s.buttons}>
                 <button type="button" className={s.small} aria-label={`Send a test to ${p.name}`} aria-disabled={t?.state === "sending" || undefined}
                   onClick={() => void test(p)}>
                   {t?.state === "sending" ? "Sending…" : "Send a test"}
@@ -150,7 +152,7 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
                   onClick={(e) => { restore.current = e.currentTarget; setDeleting(p); }}>
                   Delete…
                 </button>
-              </div>
+              </div>}
               <div role="status" className={s.test} data-ok={t?.state === "done" ? t.ok : undefined}>
                 {t?.state === "done" ? t.text : null}
               </div>
@@ -166,10 +168,10 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
       <div className={s.head}>
         <h2 className={s.headTitle}>Contact points</h2>
         <span className={s.spacer} />
-        <button ref={addRef} type="button" className={s.secondary} aria-disabled={open !== null || undefined}
+        {admin && <button ref={addRef} type="button" className={s.secondary} aria-disabled={open !== null || undefined}
           onClick={() => { if (open === null) setOpen({ mode: "new" }); }}>
           Add a contact point
-        </button>
+        </button>}
       </div>
       {open?.mode === "new" && <ContactPointForm leaveRef={leaveRef} tabId={tabId} onDone={() => close()} />}
       {body}

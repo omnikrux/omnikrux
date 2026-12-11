@@ -1,5 +1,6 @@
 // Where the imported dashboards go: one of the projects or groups the export can go into, or (for a
 // group export) a new group made with them. With nowhere to go, it points to setting up a project.
+import { useCan } from "../../api/useCan";
 import { useId, type Ref } from "react";
 import type { TreeOut } from "../api/types";
 import type { OwnerKind } from "../dashboards/schema";
@@ -30,6 +31,7 @@ function encode(t: ReviewTarget | null): string {
 }
 
 export function TargetPicker({ kinds, tree, value, onChange, newGroup, error, groupError, selectRef, groupNameRef, onSetUp, setUpRef }: TargetPickerProps) {
+  const admin = useCan("monitoring", "admin");
   const ids = useId();
   const projects = kinds.includes("project") ? (tree?.projects ?? []) : [];
   const groups = kinds.includes("group") ? (tree?.groups ?? []) : [];
@@ -37,7 +39,7 @@ export function TargetPicker({ kinds, tree, value, onChange, newGroup, error, gr
     return (
       <div className={s.setUp}>
         <p>{NO_PROJECT}</p>
-        <button ref={setUpRef} type="button" className={s.secondary} onClick={onSetUp}>Set up a project</button>
+        {admin && <button ref={setUpRef} type="button" className={s.secondary} onClick={onSetUp}>Set up a project</button>}
       </div>
     );
   }

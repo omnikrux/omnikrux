@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { grantsFixture } from "../test/grants";
 import InfraApp from "./InfraApp";
 
 const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
@@ -39,6 +40,28 @@ beforeEach(() => { envs = []; ov = overview(); detail = () => ({ fields: [], sec
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Cloud", () => {
+  it("shows a viewer no write buttons", async () => {
+    grantsFixture.current = [{ app: "infra", role: "viewer", scope: {} }];
+    show();
+    await screen.findByText("Services and environments");
+    expect(screen.queryByRole("button", { name: /Refresh/ })).toBeNull();
+    location.hash = "#/infra/build";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    await screen.findByRole("navigation", { name: "Cloud views" });
+    await waitFor(() => expect(screen.queryByText("Services and environments")).toBeNull());
+    expect(screen.queryByRole("button", { name: /New environment|Adopt/ })).toBeNull();
+  });
+
+  it("shows someone with access to one environment no account-wide views", async () => {
+    grantsFixture.current = [{ app: "infra", role: "operator", scope: { environment: "e1" } }];
+    show();
+    await screen.findByText("Services and environments");
+    const bar = within(screen.getByRole("navigation", { name: "Cloud views" }));
+    expect(bar.getByRole("link", { name: "Build" })).toBeTruthy();
+    for (const name of ["Coverage", "Split", "Write the code"]) expect(bar.queryByRole("link", { name })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Refresh/ })).toBeNull();
+  });
+
   it("explains itself and links to Settings when the hub has no cloud login", async () => {
     ov = overview({ has_logins: false, accounts: [] });
     show();

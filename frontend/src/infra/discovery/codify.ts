@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getJson, postJson } from "../../api/http";
+import { useCan } from "../../api/useCan";
 import { useEnvironments } from "../build/api";
 import type { SplitState } from "./split";
 
@@ -38,11 +39,11 @@ export function useWritable(states: SplitState[]) {
 
 /** The newest run, so a reload finds it again. */
 export const useRun = () => useQuery({
-  queryKey: ["infra", "codify"], queryFn: () => getJson<{ run: Run | null }>(`${BASE}/codify`).then(r => r.run),
+  queryKey: ["infra", "codify"], queryFn: () => getJson<{ run: Run | null }>(`${BASE}/codify`).then(r => r.run), enabled: useCan("infra", "viewer"),
   refetchInterval: q => (q.state.data?.status === "running" ? 2_000 : 30_000),
 });
 export const useQuestions = (running: boolean) => useQuery({
-  queryKey: ["infra", "questions"], queryFn: () => getJson<Question[]>(`${BASE}/questions`), refetchInterval: running ? 5_000 : 30_000,
+  queryKey: ["infra", "questions"], queryFn: () => getJson<Question[]>(`${BASE}/questions`), refetchInterval: running ? 5_000 : 30_000, enabled: useCan("infra", "viewer"),
 });
 
 /** Everything a run or an answer changes. */
@@ -92,4 +93,4 @@ export const answerMany = (question_ids: string[], answer: Answer) => postJson<M
 /** The name a hand-typed secret was stored under, from the answered list. */
 export const storedSecretName = (id: string) => getJson<Answered[]>(`${BASE}/questions-answered`).then(l => l.find(a => a.id === id)?.answer.secret_name ?? null).catch(() => null);
 export const changeAnswer = (id: string, answer: Answer) => postJson<unknown>(`${BASE}/questions/${enc(id)}/change`, answer);
-export const useAnswered = () => useQuery({ queryKey: ["infra", "questions", "answered"], queryFn: () => getJson<Answered[]>(`${BASE}/questions-answered`) });
+export const useAnswered = () => useQuery({ queryKey: ["infra", "questions", "answered"], queryFn: () => getJson<Answered[]>(`${BASE}/questions-answered`), enabled: useCan("infra", "viewer") });

@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { ago, daysLeft, providerOf, PROVIDERS, shortDay, type Account, type Attention as Row, type Overview, type Provider } from "./api";
 import { useEnvironments } from "./build/api";
+import { useCan } from "../api/useCan";
 import styles from "./Infra.module.css";
 
 export function Mark({ provider }: { provider: Provider }) {
@@ -69,11 +70,12 @@ export function Grid({ o, syncing, onSearch, onCanvas }: { o: Overview; syncing:
 
 function AccountRow({ a, now, busy, onRefresh }: { a: Account; now: Date; busy: boolean; onRefresh(id: string): void }) {
   const syncing = a.state === "syncing";
+  const operator = useCan("infra", "operator");
   return (
     <li className={styles.acct}>
       <div className={styles.acctTop}>
         <span><b>{a.name}</b> <small className={styles.hint}>{plural(a.resources, "resource")}</small></span>
-        <button type="button" className={`${styles.btn} ${styles.btnSm}`} disabled={syncing || busy} aria-label={`Refresh ${a.name}`} onClick={() => onRefresh(a.id)}>{syncing ? "Syncing" : "Refresh"}</button>
+        {operator && <button type="button" className={`${styles.btn} ${styles.btnSm}`} disabled={syncing || busy} aria-label={`Refresh ${a.name}`} onClick={() => onRefresh(a.id)}>{syncing ? "Syncing" : "Refresh"}</button>}
       </div>
       <small className={styles.hint} data-tone={a.current ? undefined : "warn"}>
         {syncing ? `Syncing: ${a.phase ?? "starting"}` : a.state === "never" ? "Not synced yet" : a.updated_at ? `Updated ${ago(a.updated_at, now)}` : "Never synced successfully"}
@@ -87,10 +89,11 @@ function AccountRow({ a, now, busy, onRefresh }: { a: Account; now: Date; busy: 
 }
 
 export function Clouds({ o, now, refreshing, onRefresh }: { o: Overview; now: Date; refreshing: boolean; onRefresh(id: string | null): void }) {
+  const operator = useCan("infra", "operator");
   return (
     <section className={`${styles.island} ${styles.tile} ${styles.clouds}`} aria-labelledby="infra-clouds">
       <h2 id="infra-clouds">Clouds <small>{plural(o.totals.resources, "resource")}</small>
-        <button type="button" className={`${styles.btn} ${styles.btnSm} ${styles.push}`} disabled={refreshing || o.accounts.every(a => a.state === "syncing")} onClick={() => onRefresh(null)}>Refresh all</button>
+        {operator && <button type="button" className={`${styles.btn} ${styles.btnSm} ${styles.push}`} disabled={refreshing || o.accounts.every(a => a.state === "syncing")} onClick={() => onRefresh(null)}>Refresh all</button>}
       </h2>
       {PROVIDERS.map(p => {
         const list = o.accounts.filter(a => a.provider === p.id);

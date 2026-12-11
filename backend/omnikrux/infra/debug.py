@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import asdict
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert
@@ -19,13 +19,13 @@ from omnikrux.infra import net
 from omnikrux.infra.models import Change, Read, Resource
 from omnikrux.infra.providers.base import Access, Block, Canvas, Line, Stored, Unsupported
 from omnikrux.infra.routes import (
+    GUARDS,
     NO_ENV,
     Session,
     View,
     _resource,
     fail,
     iso,
-    refuse_cross_origin,
     view,
 )
 from omnikrux.infra.sync import failure
@@ -42,7 +42,7 @@ LOOSE = "loose"  # the block holding what sits in no network
 CLOUDS = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud", "oci": "Oracle Cloud"}
 SAW = {"appeared": "OmniKrux saw it appear", "disappeared": "OmniKrux saw it disappear"}
 
-router = APIRouter(prefix="/api/infra", dependencies=[Depends(refuse_cross_origin)])
+router = APIRouter(prefix="/api/infra", dependencies=GUARDS)
 log = logging.getLogger(__name__)
 
 

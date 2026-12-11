@@ -6,6 +6,7 @@
 // otherwise (not while the window is hidden), and after the reviews it opened, but not after
 // unrelated Monitoring changes: its query lives outside the "monitoring" keys on purpose.
 
+import { useCan } from "../../api/useCan";
 import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSources } from "../api/hooks";
@@ -139,6 +140,7 @@ function Action({ label, gate, kind, lead, onClick }: {
 }
 
 export default function ToolsPage({ view, nav, openInNewTab }: MonitoringPageProps) {
+  const admin = useCan("monitoring", "admin");
   const clusterId = view.page === "tools" ? view.clusterId : "";
   const reviews = useInstallReviews();
   const clusters = useClusters().data;
@@ -221,7 +223,7 @@ export default function ToolsPage({ view, nav, openInNewTab }: MonitoringPagePro
           </li>
         ))}
       </ul>
-      {status.others.some((t) => !t.existing_source_id) && (
+      {admin && status.others.some((t) => !t.existing_source_id) && (
         <button type="button" className={s.secondary} onClick={() => nav.navigate({ page: "setup", clusterId }, "push")}>Use it in a project</button>
       )}
     </div>
@@ -231,9 +233,10 @@ export default function ToolsPage({ view, nav, openInNewTab }: MonitoringPagePro
   if (status?.problem && install !== null) body = <Recorded install={install} onSource={openSource} />;
   if (status && !status.problem) {
     body = install === null
-      ? <FreshInstall charts={status.tools.charts} gate={gate} onReview={runInstall} others={others} />
+      ? admin ? <FreshInstall charts={status.tools.charts} gate={gate} onReview={runInstall} others={others} />
+        : <><p className={s.note}>Nothing is installed here by OmniKrux. Installing needs the Admin role in Monitoring.</p>{others}</>
       : (
-        <Installed status={status} install={install} others={others} gate={gate}
+        <Installed admin={admin} status={status} install={install} others={others} gate={gate}
           takeFocus={Date.now() - reviewedAt.current < OWN_REVIEW_MS}
           closed={install.job_id !== null && closedJobs.includes(install.job_id)}
           onCloseProgress={() => {
@@ -366,7 +369,8 @@ function FreshInstall({ charts, gate, onReview, others }: {
 
 // --- With an install -------------------------------------------------------------------------
 
-function Installed({ status, install, others, gate, closed, takeFocus, onCloseProgress, onOutcome, onMissing, onAgain, onUninstall, onContacts, onSource }: {
+function Installed({ admin, status, install, others, gate, closed, takeFocus, onCloseProgress, onOutcome, onMissing, onAgain, onUninstall, onContacts, onSource }: {
+  admin: boolean;
   status: InstallStatusOut;
   install: InstallOut;
   others: ReactNode;
@@ -438,11 +442,11 @@ function Installed({ status, install, others, gate, closed, takeFocus, onClosePr
           {contacts.state === "needs_review" && "Changed since the last review"}
           {contacts.state === "failed" && `Couldn't be updated: ${contacts.message ?? "no reason was given."}`}
         </span>
-        {contacts.state === "needs_review" && <button type="button" className={s.secondary} onClick={onContacts}>Review</button>}
-        {contacts.state === "failed" && <button type="button" className={s.secondary} onClick={onContacts}>Try again</button>}
+        {admin && contacts.state === "needs_review" && <button type="button" className={s.secondary} onClick={onContacts}>Review</button>}
+        {admin && contacts.state === "failed" && <button type="button" className={s.secondary} onClick={onContacts}>Try again</button>}
       </div>
 
-      {!running && (
+      {admin && !running && (
         <div className={s.actions}>
           {missing && <Action label="Install what's missing…" gate={gate} kind="primary" onClick={onMissing} />}
           {install.update_available && <Action label="Update to the shipped versions…" gate={gate} kind={missing ? "secondary" : "primary"} onClick={onAgain} />}

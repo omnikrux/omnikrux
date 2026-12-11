@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { STATE_SERVICE } from "../roles";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, postJson } from "../../api/http";
+import { useCan } from "../../api/useCan";
 import { useNow } from "../../hooks/useNow";
 import { ago } from "../api";
 import { useEnvironments } from "../build/api";
@@ -84,8 +86,10 @@ function SourceLine({ d, now, seen }: { d: Decision; now: Date; seen: boolean })
   );
 }
 
-function Card({ d, now, checkedAt, fromCloud, onDone }: { d: Decision; now: Date; checkedAt: string | null; fromCloud: boolean; onDone(r: Decided): void }) {
+function Card({ d, now, checkedAt, fromCloud, service, onDone }: { d: Decision; now: Date; checkedAt: string | null; fromCloud: boolean; service?: string; onDone(r: Decided): void }) {
   const [ref, seen] = useSeen<HTMLLIElement>();
+  const operator = useCan("infra", service === STATE_SERVICE ? "admin" : "operator", { environment: d.environment_id });
+  const viewer = useCan("infra", "viewer");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const choose = (choice: Choice) => {
@@ -119,12 +123,12 @@ function Card({ d, now, checkedAt, fromCloud, onDone }: { d: Decision; now: Date
       </dl>
       <div className={styles.source}><SourceLine d={d} now={now} seen={seen} /></div>
       <div className={styles.acts}>
-        {buttons}
-        {!d.can_accept && fromCloud && <a className={shared.btn} href="#/infra/code">Write the code again to take the cloud's values</a>}
-        {d.suggestion && (hot || canAccept) && <span className={shared.hint}>
+        {operator && buttons}
+        {viewer && !d.can_accept && fromCloud && <a className={shared.btn} href="#/infra/code">Write the code again to take the cloud's values</a>}
+        {operator && d.suggestion && (hot || canAccept) && <span className={shared.hint}>
           {d.missing ? "Suggested: Put it back, it is gone from the cloud" : hot ? "Suggested: Put it back, a security setting" : "Suggested: Accept into code, not a security setting"}
         </span>}
-        {d.field && <button type="button" className={`${shared.btn} ${shared.btnGhost} ${shared.push}`} disabled={busy} onClick={() => choose("expect")}>Always expect this kind of change</button>}
+        {operator && d.field && <button type="button" className={`${shared.btn} ${shared.btnGhost} ${shared.push}`} disabled={busy} onClick={() => choose("expect")}>Always expect this kind of change</button>}
       </div>
       {error && <p className={`${shared.alert} ${styles.error}`} data-tone="bad" role="alert">{error}</p>}
     </li>
@@ -171,12 +175,14 @@ const environmentOf = (hash: string) => new URLSearchParams(hash.split("?")[1]).
 export default function Drift({ hash }: { hash: string }) {
   const now = useNow(30_000);
   const client = useQueryClient();
+  const viewer = useCan("infra", "viewer");
+  const operator = useCan("infra", "operator");
   const chosen = environmentOf(hash);
   const all = useDecisions();
   const q = useDecisions(chosen);
   const loaded = useEnvironments().data?.environments;
   const environments = loaded ?? [];
-  const settings = useQuery({ queryKey: DRIFT_KEY, queryFn: () => getJson<DriftSettings>(DRIFT_URL), refetchInterval: d => (d.state.data?.checking ? 5_000 : 60_000) });
+  const settings = useQuery({ queryKey: DRIFT_KEY, queryFn: () => getJson<DriftSettings>(DRIFT_URL), enabled: viewer, refetchInterval: d => (d.state.data?.checking ? 5_000 : 60_000) });
   const checking = settings.data?.checking ?? false;
   const [done, setDone] = useState<Done[]>([]);
   const [note, setNote] = useState<string | null>(null);
@@ -228,7 +234,7 @@ export default function Drift({ hash }: { hash: string }) {
           {failed.length > 0 && <p className={shared.alert} data-tone="warn"><span><b>Could not check</b> {names(failed)}, so changes there may be missing from this page.</span></p>}
           {items.length > 0 ? (
             <ul className={`${shared.plain} ${styles.cards}`}>
-              {items.map(d => <Card key={d.id} d={d} now={now} checkedAt={data.checked_at} fromCloud={!!environments.find(e => e.id === d.environment_id)?.from_cloud} onDone={onDone} />)}
+              {items.map(d => <Card key={d.id} d={d} now={now} checkedAt={data.checked_at} fromCloud={!!environments.find(e => e.id === d.environment_id)?.from_cloud} service={environments.find(e => e.id === d.environment_id)?.service} onDone={onDone} />)}
             </ul>
           ) : (
             <div className={`${shared.island} ${styles.empty}`}>
@@ -239,7 +245,7 @@ export default function Drift({ hash }: { hash: string }) {
                   : unchecked.length > 0 ? `Nothing to decide here, but Build still shows ${names(unchecked)} as drifted. A put-back plan changes nothing until you apply it.`
                   : failed.length > 0 ? `No drift in what could be checked, as of ${ago(data.checked_at, now)}.`
                   : `No drift. Every environment matches its code as of the last check (${ago(data.checked_at, now)}).`}</p>}
-              <button type="button" className={shared.btn} aria-disabled={checking} onClick={() => { if (!checking) checkNow(); }}>Check now</button>
+              {operator && <button type="button" className={shared.btn} aria-disabled={checking} onClick={() => { if (!checking) checkNow(); }}>Check now</button>}
               {checking && <p role="status">Checking every environment now.</p>}
               {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
             </div>

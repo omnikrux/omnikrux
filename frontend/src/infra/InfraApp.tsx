@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
+import { useCan } from "../api/useCan";
 import { useNow } from "../hooks/useNow";
 import { ago, daysLeft, PROVIDERS, refresh, SEARCH_LIMIT, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
 import { useEnvironments, type Environment } from "./build/api";
@@ -22,6 +23,8 @@ import { Attention, Changes, Clouds, Grid, Mark } from "./Landing";
 import ResourcePanel from "./ResourcePanel";
 import styles from "./Infra.module.css";
 
+/** Views about whole accounts: they need a grant that is not for one environment. */
+const ACCOUNT_VIEWS = new Set(["coverage", "scan", "split", "code"]);
 const SUGGEST = ["env=prod", "type:database", "state:stopped"];
 const LOOK_LABEL: Record<string, string> = {
   public_buckets: "Buckets open to the internet", stopped_vms: "Stopped VMs still holding disks", unattached_disks: "Disks attached to nothing", waste: "Stopped VMs and unused disks", no_owner: "Resources with no owner tag",
@@ -51,6 +54,8 @@ export default function InfraApp() {
   const [hash, setHash] = useState(() => location.hash);
   const client = useQueryClient();
   const overview = useOverview();
+  // A person with only environment grants has no account-wide views.
+  const viewer = useCan("infra", "viewer");
   const pending = useDecisions().data?.total ?? 0;
   const [text, setText] = useState("");
   const [look, setLook] = useState<string | null>(() => lookOf(location.hash));
@@ -108,10 +113,10 @@ export default function InfraApp() {
   // A first scan opens its live view once; leaving it is final.
   const firstScan = overview.data?.accounts.find(a => a.state === "syncing" && !a.updated_at && a.provider === "aws")?.id;
   useEffect(() => {
-    if (!firstScan || location.hash !== "#/infra" || sessionStorage.getItem(`okx.infra.scan.${firstScan}`)) return;
+    if (!viewer || !firstScan || location.hash !== "#/infra" || sessionStorage.getItem(`okx.infra.scan.${firstScan}`)) return;
     sessionStorage.setItem(`okx.infra.scan.${firstScan}`, "1");
     location.hash = "#/infra/scan";
-  }, [firstScan]);
+  }, [viewer, firstScan]);
 
   const open = (id: string) => {
     // A click on a result leaves the focus on the page itself, which is no place to come back to.
@@ -182,7 +187,7 @@ export default function InfraApp() {
   };
   const views = (
     <><nav ref={showCurrent} className={styles.views} aria-label="Cloud views">
-      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"], ["drift", "Drift"], ["grade", "Grade"]].map(([id, label]) =>
+      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"], ["drift", "Drift"], ["grade", "Grade"]].filter(([id]) => viewer || !ACCOUNT_VIEWS.has(id)).map(([id, label]) =>
         <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>
           {label}
           {id === "drift" && pending > 0 && <span className={styles.count}> {pending}<span className={styles.sr}> to decide</span></span>}
@@ -204,7 +209,9 @@ export default function InfraApp() {
       <header className={styles.top}><h1>Cloud</h1>{views}</header>
       {overview.isError && !o && <p className={styles.alert} data-tone="bad" role="alert"><span><b>Cloud could not be loaded.</b> {failure(overview.error)}</span><button type="button" className={styles.btn} onClick={() => void overview.refetch()}>Try again</button></p>}
       {overview.isPending && <p className={styles.hint} role="status">Loading Cloud…</p>}
-      {o && <Discovery view={view} now={now} accounts={o.accounts} onCheckPath={checkPath} onCanvas={showCanvas} />}
+      {o && (viewer || !ACCOUNT_VIEWS.has(view.name)
+        ? <Discovery view={view} now={now} accounts={o.accounts} onCheckPath={checkPath} onCanvas={showCanvas} />
+        : <p className={styles.hint}>Your access is for single environments, so this view is not available to you. <a href="#/infra/build">Open Build</a></p>)}
       {dialogs}
     </section>
   );
@@ -311,7 +318,7 @@ export default function InfraApp() {
         </div>
       ) : o && (
         <>
-        {o.code && <CodeBar code={o.code} now={now} />}
+        {viewer && o.code && <CodeBar code={o.code} now={now} />}
         <Attention o={o} now={now} onOpen={open} onLook={code => { setText(""); setDebounced(""); setLook(code); location.hash = `#/infra/look/${code}`; input.current?.focus(); }} />
         <div className={styles.grid}>
           <Grid o={o} syncing={syncing || unscanned} onSearch={run} onCanvas={(service, env) => setCanvas({ target: { service, env }, title: `${service}, ${env === "none" ? "no env tag" : env}` })} />

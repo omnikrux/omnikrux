@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCan } from "../../api/useCan";
 import { failure } from "../../api/http";
 import { ago } from "../api";
 import { answerQuestion, cancelRun, storedSecretName, useAdopted, useChange, useQuestions, useRun, useStartCode, useWritable, type Answer, type Question, type Run, type Step } from "./codify";
@@ -33,6 +34,7 @@ function Track({ step, changes }: { step: Step; changes: number | null }) {
 
 function Progress({ run, now, asking, asks, onJump, onCancel }: { run: Run; now: Date; asking: number; asks(stateId: string): boolean; onJump(stateId?: string): void; onCancel(): void }) {
   const cancel = useChange(async () => { await cancelRun(run.id); onCancel(); });
+  const operator = useCan("infra", "operator");
   const running = run.status === "running";
   const done = run.states.filter(s => s.step === "done").length;
   const stuck = run.states.filter(s => s.step === "needs_you").length;
@@ -47,7 +49,7 @@ function Progress({ run, now, asking, asks, onJump, onCancel }: { run: Run; now:
         <span>{num(done)} of {plural(run.states.length, "state")} done{stuck ? `, ${num(stuck)} ${stuck === 1 ? "needs" : "need"} you` : ""}{failed ? `, ${num(failed)} failed` : ""}</span>
         {asking > 0 && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onJump()}>{asking === 1 ? "1 question needs you" : `${num(asking)} questions need you`}</button>}
         <span className={base.hint}>{running ? "Started" : "Ended"} <time dateTime={at} title={new Date(at).toLocaleString()}>{ago(at, now)}</time></span>
-        {running && !run.cancel && <button type="button" className={`${base.btn} ${base.push}`} disabled={cancel.isPending} onClick={() => cancel.mutate(undefined)}>Cancel</button>}
+        {operator && running && !run.cancel && <button type="button" className={`${base.btn} ${base.push}`} disabled={cancel.isPending} onClick={() => cancel.mutate(undefined)}>Cancel</button>}
       </div>
       <p className={base.hint}>{running ? "Nothing changes in the cloud. You can leave this page, it goes on." : run.status === "cancelled" ? "What was finished is kept. Nothing changed in the cloud." : "Nothing changed in the cloud."}</p>
       {cancel.isError && <Alert error={cancel.error} />}
@@ -83,6 +85,7 @@ function Progress({ run, now, asking, asks, onJump, onCancel }: { run: Run; now:
 /** The answers come from the server, so a new kind of question needs no new screen. */
 function QuestionCard({ q, state, onOpen, onAnswered }: { q: Question; state: string; onOpen(id: string): void; onAnswered(said: string): void }) {
   const [f, setF] = useState(() => initial(q));
+  const operator = useCan("infra", "operator");
   const name = q.name ?? q.resource_id;
   const answer = toAnswer(q, f);
   // Told here and not after the refetch: by then this card is gone.
@@ -101,12 +104,12 @@ function QuestionCard({ q, state, onOpen, onAnswered }: { q: Question; state: st
         <button type="button" className={`${base.link} ${shared.inlineLink}`} onClick={() => onOpen(q.resource_id)}>{name}</button>{q.cluster ? `, node group of cluster ${q.cluster}` : q.type && `, ${q.type}`}{q.region && `, ${q.region}`}, in {state}
       </p>
       <p>{q.message}</p>
-      <fieldset disabled={job.isPending}>
+      <fieldset disabled={job.isPending || !operator}>
         <legend className={base.sr}>Your answer</legend>
         <AnswerFields q={q} id={q.id} value={f} set={setF} />
       </fieldset>
       {job.isError && <Alert error={job.error} />}
-      <button type="submit" className={`${base.btn} ${base.btnPrimary}`} disabled={!answer || job.isPending}>{job.isPending ? "Saving…" : "Answer and plan again"}</button>
+      {operator && <button type="submit" className={`${base.btn} ${base.btnPrimary}`} disabled={!answer || job.isPending}>{job.isPending ? "Saving…" : "Answer and plan again"}</button>}
     </form>
   );
 }
@@ -117,6 +120,7 @@ export default function CodeView(view: ViewProps) {
   const running = run.data?.status === "running";
   const questions = useQuestions(running);
   const start = useStartCode();
+  const operator = useCan("infra", "operator");
   // Picking a home for something nothing was written for waits behind what holds the code back.
   const open = [...(questions.data ?? [])].sort((a, b) => Number(a.kind === "two_states") - Number(b.kind === "two_states"));
   // Paged: a big account can still hold many questions at once.
@@ -164,13 +168,13 @@ export default function CodeView(view: ViewProps) {
     setWant((open[at + 1] ?? open.find(q => q.id !== id))?.id ?? "saved");
   };
 
-  const write = pending.length > 0 && !running && (
+  const write = operator && pending.length > 0 && !running && (
     <button ref={writeButton} type="button" className={`${base.btn} ${base.btnPrimary}`} disabled={start.isPending || chosen.length === 0} onClick={() => start.mutate(chosen.map(s => s.id))}>
       Write the code for {plural(chosen.length, "state")}
     </button>
   );
 
-  const picks = (
+  const picks = operator && (
     <ul className={styles.picks} aria-label="States to write">
       {pending.map(s => (
         <li key={s.id}>

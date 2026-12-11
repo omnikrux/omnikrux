@@ -1,3 +1,4 @@
+import { useCan } from "../../api/useCan";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
@@ -73,6 +74,7 @@ function EditProjects({ group, onDone }: { group: GroupOut; onDone(): void }) {
 const STALE_REVIEW = "Something changed since the review. Review it again.";
 
 export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted }: MonitoringPageProps) {
+  const admin = useCan("monitoring", "admin");
   const id = view.page === "group" ? view.id : "";
   const client = useQueryClient();
   const groups = useGroups();
@@ -172,7 +174,7 @@ export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted
   return (
     <section className={s.page} aria-labelledby="monitoring-group-title">
       <header className={s.head}>
-        <EditableName key={group.id} name={group.name} titleId="monitoring-group-title" onRename={rename} />
+        <EditableName key={group.id} name={group.name} titleId="monitoring-group-title" onRename={admin ? rename : undefined} />
         <p className={s.sub}>{members.length === 1 ? "1 project" : `${members.length} projects`}</p>
       </header>
 
@@ -195,7 +197,7 @@ export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted
             ))}
           </ul>
         )}
-        {editing ? <EditProjects group={group} onDone={() => setEditing(false)} /> : (
+        {editing ? <EditProjects group={group} onDone={() => setEditing(false)} /> : admin && (
           <button ref={editButton} type="button" className={s.secondary} onClick={() => setEditing(true)}>Edit projects</button>
         )}
       </section>
@@ -211,7 +213,7 @@ export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted
 
       <footer className={s.foot}>
         {pageError && <p className={s.bad} role="alert">{pageError}</p>}
-        <button ref={deleteButton} type="button" className={s.dangerQuiet} onClick={() => void askDelete()}>Delete group…</button>
+        {admin && <button ref={deleteButton} type="button" className={s.dangerQuiet} onClick={() => void askDelete()}>Delete group…</button>}
       </footer>
 
       {review && (

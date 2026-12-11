@@ -77,6 +77,8 @@ interface Props {
   ownerName: string;
   onOwner(e: MouseEvent<HTMLAnchorElement>): void;
   readyMade: boolean;
+  /** False: no access to change it, so no Edit or Copy to edit. */
+  canEdit?: boolean;
   tabs: DashboardTab[];
   tab: DashboardTab;
   tabIds: (tab: DashboardTab) => { tab: string; panel: string };
@@ -184,10 +186,10 @@ export function DashboardHeader(p: Props) {
       {p.editControls ?? (
         <>
           <CopyLink />
-          <button ref={p.editRef} type="button" className={s.edit} aria-keyshortcuts={p.readyMade ? undefined : "e"}
+          {p.canEdit !== false && <button ref={p.editRef} type="button" className={s.edit} aria-keyshortcuts={p.readyMade ? undefined : "e"}
             aria-disabled={p.onEdit ? undefined : true} onClick={() => p.onEdit?.()}>
             {p.readyMade ? "Copy to edit" : "Edit"}
-          </button>
+          </button>}
           <ActionsMenu actions={p.actions} buttonRef={p.moreRef} />
         </>
       )}

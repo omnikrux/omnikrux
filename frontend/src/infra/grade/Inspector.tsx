@@ -25,7 +25,7 @@ export default function GradeSection({ id, onClose }: { id: string; onClose(): v
             {open.data.items.map(f => (
               <li key={f.id} className={styles.line}>
                 <span className={shared.badge} data-tone={SEVERITY_TONE[f.severity]}>{f.severity}</span>
-                <span><b>{f.title}</b><small>{f.fix}</small>{f.fixable && <FixButton id={f.id} title={f.title} />}</span>
+                <span><b>{f.title}</b><small>{f.fix}</small>{f.fixable && <FixButton id={f.id} title={f.title} environment={f.environment_id} />}</span>
               </li>
             ))}
           </ul>
