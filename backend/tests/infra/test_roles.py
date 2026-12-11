@@ -6,7 +6,7 @@ import pytest_asyncio
 from fastapi.routing import APIRoute
 from sqlalchemy import select, update
 
-from omnikrux.infra import debug, roles
+from omnikrux.infra import api_v1, debug, roles
 from omnikrux.infra.models import Drift, Environment, Resource
 from omnikrux.infra.routes import router
 
@@ -16,18 +16,19 @@ WEB, DB = "/subs/sub/vms/web-stage", "/subs/sub/vms/db-prod"
 
 
 def all_routes() -> set[tuple[str, str]]:
-    """(method, path under /api/infra) of every Cloud UI route, subrouters included."""
+    """(method, path under /api/infra) of every Cloud route, subrouters and v1 (as `path_of` sees it) included."""
 
     def walk(routes, prefix=""):
         for route in routes:
             if isinstance(route, APIRoute):
                 yield from (
-                    (m, (prefix + route.path).removeprefix("/api/infra")) for m in route.methods
+                    (m, (prefix + route.path).removeprefix("/api/infra").removeprefix("/v1"))
+                    for m in route.methods
                 )
             else:
                 yield from walk(route.original_router.routes, prefix)
 
-    return set(walk([*router.routes, *debug.router.routes]))
+    return set(walk([*router.routes, *debug.router.routes, *api_v1.router.routes]))
 
 
 def test_the_tables_name_only_real_routes():

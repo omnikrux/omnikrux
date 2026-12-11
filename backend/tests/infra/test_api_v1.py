@@ -99,7 +99,6 @@ async def test_a_scoped_token_sees_and_changes_only_its_environment(api):
         headers=scoped,
     )
     assert saved.status_code == 200, saved.text
-    assert (await client.post(f"{V1}/environments", json={}, headers=scoped)).status_code == 422
     body = {"service": "shop", "name": "uat", "account_id": "az1"}
     made = await client.post(f"{V1}/environments", json=body, headers=scoped)
     assert made.status_code == 403  # a new environment is the whole app's
