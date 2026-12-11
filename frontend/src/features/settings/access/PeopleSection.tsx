@@ -1,0 +1,157 @@
+import { Fragment, useState } from "react";
+import { deleteEmpty, failure, postJson } from "../../../api/http";
+import s from "../SettingsView.module.css";
+import h from "../HubSettings.module.css";
+import a from "./Access.module.css";
+import { Drawer } from "../Drawer";
+import { usePeople, useReload, useScopes, useSso } from "./data";
+import { GrantChip, GrantPicker, Summary } from "./GrantPicker";
+import { ALL_APPS, chips, choiceOf, emptyChoice, initials, plan, scopeWords, specs, type Chip, type Choice, type GrantRow, type People, type Person, type SubjectKind } from "./model";
+
+type Row = { kind: SubjectKind; id: string; name: string; sub: string; grants: GrantRow[]; local?: boolean };
+type Editing = { subject: Row | null; chip: Chip | null };
+const VIEWS = [["all", "Everyone"], ["people", "People"], ["groups", "SSO groups"]] as const;
+
+const count = (n: number) => n === 1 ? "1 person signed in" : `${n} people signed in`;
+const removeGrant = (id: string) => deleteEmpty(`/api/hub/grants/${encodeURIComponent(id)}`);
+
+/** Groups, people and the local account as table rows. A person with only group access is listed under People. */
+function rows({ users, grants }: People) {
+  const of = (kind: SubjectKind, id: string) => grants.filter(g => g.subject_kind === kind && g.subject === id);
+  const sso = users.filter(u => u.kind === "sso");
+  const groups: Row[] = [...new Set(grants.filter(g => g.subject_kind === "group").map(g => g.subject))].sort()
+    .map(name => ({ kind: "group", id: name, name, sub: count(sso.filter(u => u.groups.includes(name)).length), grants: of("group", name) }));
+  const people: Row[] = sso.map((u): Row => {
+    const own = of("user", u.id);
+    const through = u.groups.filter(g => groups.some(r => r.id === g));
+    return { kind: "user", id: u.id, name: u.name, grants: own, sub: [u.email, through.length ? `Through groups: ${through.join(", ")}` : own.length ? null : "No access yet"].filter(Boolean).join(". ") };
+  }).sort((x, y) => x.name.localeCompare(y.name));
+  const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Break-glass, TOTP on, ${u.last_seen_at ? "used before" : "never used"}`, grants: [], local: true }));
+  return { groups, people, local };
+}
+
+export function PeopleSection({ admin }: { admin: boolean }) {
+  const people = usePeople();
+  const sso = useSso();
+  const scopes = useScopes();
+  const reload = useReload();
+  const [view, setView] = useState<(typeof VIEWS)[number][0]>("all");
+  const [find, setFind] = useState("");
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [more, setMore] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  if (people.isError) return <p role="alert" className={h.err}>People and grants could not be read. {failure(people.error)}</p>;
+  if (!people.data) return <p className={s.notice} role="status">Reading who has access…</p>;
+  const all = rows(people.data);
+  const match = (r: Row) => `${r.name} ${r.sub}`.toLowerCase().includes(find.trim().toLowerCase());
+  const label = sso.data?.label;
+  const sections = ([
+    [label ? `SSO groups, from ${label}` : "SSO groups", view === "people" ? [] : all.groups],
+    [view === "people" ? "People" : "People with their own grants", view === "groups" ? [] : view === "people" ? all.people : all.people.filter(r => r.grants.length > 0)],
+    ["Local account", view === "all" ? all.local : []],
+  ] as [string, Row[]][]).map(([title, list]) => [title, list.filter(match)] as const).filter(([, list]) => list.length > 0);
+
+  async function removeAll(row: Row) {
+    setMore(null);
+    if (!window.confirm(`Remove every grant of ${row.name}? Access through groups stays.`)) return;
+    setProblem(null);
+    try { for (const g of row.grants) await removeGrant(g.id); }
+    catch (e) { setProblem(failure(e)); }
+    await reload();
+  }
+
+  return <>
+    <div className={a.bar}>
+      <div className={a.seg} role="group" aria-label="Show">{VIEWS.map(([id, words]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{words}</button>)}</div>
+      <input className={a.find} aria-label="Find a person or group" placeholder="Find a person or group" value={find} onChange={e => setFind(e.target.value)} />
+      {admin && <button type="button" className={`${a.primary} ${s.push}`} onClick={() => setEditing({ subject: null, chip: null })}>Add grant</button>}
+    </div>
+    {problem && <p role="alert" className={h.err}>{problem}</p>}
+    <div className={a.tableCard}><table className={a.table}>
+      <thead><tr><th>Who</th><th>What they can do</th><th><span className={s.sr}>Actions</span></th></tr></thead>
+      <tbody>
+        {sections.length === 0 && <tr><td colSpan={3}>{find ? "Nobody matches." : view === "groups" ? "No group has a grant yet. Add one with the group's name as your provider sends it." : "Nobody here yet."}</td></tr>}
+        {sections.map(([title, list]) => <Fragment key={title}>
+          <tr className={a.sep}><td colSpan={3}>{title}</td></tr>
+          {list.map(row => <tr key={`${row.kind}-${row.id}`}>
+            <td><div className={a.who}><span className={a.avatar} data-kind={row.local ? "local" : row.kind}>{initials(row.name)}</span><div><b>{row.name}</b><small>{row.sub}</small></div></div></td>
+            <td><span className={a.grants}>
+              {row.local ? <GrantChip role="admin" words="all apps" /> : chips(row.grants).map(chip => <GrantChip key={chip.key} role={chip.role} words={scopeWords(chip.app, chip.scope, scopes.names)} onClick={admin ? () => setEditing({ subject: row, chip }) : undefined} />)}
+              {admin && !row.local && <button type="button" className={a.addGrant} aria-label={`Add grant for ${row.name}`} onClick={() => setEditing({ subject: row, chip: null })}>Add grant</button>}
+            </span></td>
+            <td className={a.last}>{admin && row.grants.length > 0 && (more === `${row.kind}-${row.id}`
+              ? <button type="button" onClick={() => void removeAll(row)} onBlur={() => setMore(null)} autoFocus>Remove all grants</button>
+              : <button type="button" aria-label={`More for ${row.name}`} aria-expanded={false} onClick={() => setMore(`${row.kind}-${row.id}`)}>…</button>)}</td>
+          </tr>)}
+        </Fragment>)}
+      </tbody>
+    </table></div>
+    <p className={h.sm}>A person gets every grant of their groups plus their own.{admin && " Press a grant to edit it."}</p>
+    {editing && <GrantDrawer {...editing} data={people.data} scopes={scopes} onClose={() => setEditing(null)} />}
+  </>;
+}
+
+function GrantDrawer({ subject, chip, data, scopes, onClose }: Editing & { data: People; scopes: ReturnType<typeof useScopes>; onClose(): void }) {
+  const reload = useReload();
+  const [choice, setChoice] = useState<Choice>(() => chip ? choiceOf(chip) : emptyChoice());
+  const [kind, setKind] = useState<SubjectKind>("group");
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const sso: Person[] = data.users.filter(u => u.kind === "sso");
+  const who = subject ? { kind: subject.kind, id: subject.id, name: subject.name } : { kind, id: typed.trim(), name: kind === "user" ? sso.find(u => u.id === typed)?.name ?? "" : typed.trim() };
+  const wanted = specs(choice);
+  const knownGroups = [...new Set([...sso.flatMap(u => u.groups), ...data.grants.filter(g => g.subject_kind === "group").map(g => g.subject)])].sort();
+  const held = data.grants.filter(g => g.subject_kind === who.kind && g.subject === who.id);
+
+  async function apply(work: () => Promise<void>) {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await work();
+      await reload();
+      onClose();
+    } catch (e) {
+      setProblem(failure(e));
+      setBusy(false);
+      await reload(); // some of it may have been saved
+    }
+  }
+  const remove = async (ids: string[]) => { for (const id of ids) await removeGrant(id); };
+  const save = () => apply(async () => {
+    const todo = plan(held, chip?.ids ?? [], wanted);
+    for (const spec of todo.add) await postJson("/api/hub/grants", { subject_kind: who.kind, subject: who.id, ...spec });
+    await remove(todo.remove);
+  });
+
+  return <Drawer title={chip ? "Edit grant" : "Add grant"} onClose={onClose}>
+    <form className={a.form} onSubmit={e => { e.preventDefault(); void save(); }}>
+      {subject ? <div className={a.who}><span className={a.avatar} data-kind={subject.kind}>{initials(subject.name)}</span><div><b>{subject.name}</b><small>{subject.kind === "group" ? `SSO group, ${subject.sub}` : subject.sub}</small></div></div> : <>
+        <div className={a.pills} role="group" aria-label="Give it to">
+          {(["group", "user"] as const).map(k => <button key={k} type="button" className={a.pill} aria-pressed={kind === k} onClick={() => { setKind(k); setTyped(""); }}>{k === "group" ? "An SSO group" : "A person"}</button>)}
+        </div>
+        {kind === "group" ? <label className={h.field}>Group name
+          <input value={typed} onChange={e => setTyped(e.target.value)} list="access-groups" required />
+          <small>As your sign-in provider sends it.</small>
+          <datalist id="access-groups">{knownGroups.map(g => <option key={g} value={g} />)}</datalist>
+        </label> : <label className={h.field}>Person
+          <select value={typed} onChange={e => setTyped(e.target.value)} required>
+            <option value="">Choose someone</option>
+            {sso.map(u => <option key={u.id} value={u.id}>{u.email ? `${u.name} (${u.email})` : u.name}</option>)}
+          </select>
+          <small>People appear here after their first sign-in.</small>
+        </label>}
+      </>}
+      <GrantPicker value={choice} onChange={setChoice} scopes={scopes} />
+      <Summary subject={who.name} value={choice} scopes={scopes} />
+      {problem && <p role="alert" className={h.err}>{problem}</p>}
+      <div className={h.foot}>
+        {chip ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { if (window.confirm(`Remove this grant from ${who.name}${chip.app === ALL_APPS ? " on all apps" : ""}?`)) void apply(() => remove(chip.ids)); }}>Remove grant</button> : <span />}
+        <button type="button" className={h.btn} onClick={onClose}>Cancel</button>
+        <button type="submit" className={h.primary} disabled={busy || !who.id || wanted.length === 0}>{busy ? "Saving…" : "Save grant"}</button>
+      </div>
+    </form>
+  </Drawer>;
+}

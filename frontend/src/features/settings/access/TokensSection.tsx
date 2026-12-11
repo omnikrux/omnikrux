@@ -1,0 +1,92 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { deleteEmpty, failure, getJson, postJson } from "../../../api/http";
+import s from "../SettingsView.module.css";
+import h from "../HubSettings.module.css";
+import a from "./Access.module.css";
+import { clock } from "../ChannelsSection";
+import { Drawer } from "../Drawer";
+import { useReload, useScopes } from "./data";
+import { Chips, GrantPicker } from "./GrantPicker";
+import { emptyChoice, specs, type Choice, type Held } from "./model";
+
+type Token = { id: string; name: string; created_by: string; created_at: string; expires_at: string; revoked_at: string | null; last_used_at: string | null; grants: Held[] };
+
+const state = (t: Token) => t.revoked_at ? ["Revoked", h.bad] : new Date(t.expires_at).getTime() <= Date.now() ? ["Expired", h.warn] : ["Active", h.ok];
+
+export function TokensSection({ admin }: { admin: boolean }) {
+  const tokens = useQuery({ queryKey: ["access", "tokens"], queryFn: () => getJson<Token[]>("/api/hub/tokens"), retry: false });
+  const scopes = useScopes();
+  const reload = useReload();
+  const [creating, setCreating] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function revoke(t: Token) {
+    if (!window.confirm(`Revoke ${t.name}? Whatever uses it stops working at once.`)) return;
+    setProblem(null);
+    try { await deleteEmpty(`/api/hub/tokens/${encodeURIComponent(t.id)}`); } catch (e) { setProblem(failure(e)); }
+    await reload();
+  }
+
+  return <section aria-labelledby="tokens-heading" className={s.section}>
+    <div className={s.sh}><h2 id="tokens-heading">Service tokens</h2>{admin && <button type="button" className={s.push} onClick={() => setCreating(true)}>Create token</button>}</div>
+    {tokens.isError ? <p role="alert" className={h.err}>Service tokens could not be read. {failure(tokens.error)}</p>
+      : !tokens.data ? <p className={s.notice} role="status">Reading service tokens…</p>
+      : tokens.data.length === 0 ? <p className={s.notice}>No service tokens. Create one for a script or a pipeline that calls OmniKrux.</p>
+      : <ul className={s.group}>{tokens.data.map(t => {
+        const [words, tone] = state(t);
+        return <li key={t.id} className={s.line}>
+          <div className={s.lab}>{t.name}<small>Made by {t.created_by}. {words === "Expired" ? "Expired" : "Expires"} {clock(t.expires_at)}. {t.last_used_at ? `Last used ${clock(t.last_used_at)}.` : "Never used."}</small><Chips grants={t.grants} names={scopes.names} /></div>
+          <span className={`${h.chip} ${tone}`}>{words}</span>
+          {admin && words === "Active" && <button type="button" aria-label={`Revoke ${t.name}`} onClick={() => void revoke(t)}>Revoke</button>}
+        </li>;
+      })}</ul>}
+    {problem && <p role="alert" className={h.err}>{problem}</p>}
+    {creating && <CreateToken scopes={scopes} onClose={() => setCreating(false)} />}
+  </section>;
+}
+
+function CreateToken({ scopes, onClose }: { scopes: ReturnType<typeof useScopes>; onClose(): void }) {
+  const reload = useReload();
+  const [name, setName] = useState("");
+  const [days, setDays] = useState(90);
+  const [choices, setChoices] = useState<Choice[]>([emptyChoice()]);
+  const [busy, setBusy] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const grants = choices.map(specs);
+
+  async function create() {
+    setBusy(true);
+    setProblem(null);
+    try {
+      // The secret lives only in this drawer's state: it is not cached and cannot be read again.
+      setToken((await postJson<{ token: string }>("/api/hub/tokens", { name: name.trim(), expires_in_days: days, grants: grants.flat() })).token);
+      await reload();
+    } catch (e) { setProblem(failure(e)); }
+    setBusy(false);
+  }
+
+  if (token) return <Drawer key="shown" title="Copy the token now" hint="It is shown this once. If you lose it, revoke it and create another." onClose={onClose}>
+    <div className={a.form}>
+      <div className={h.copy}><input readOnly aria-label="Token" value={token} onFocus={e => e.target.select()} /><button type="button" className={h.btn} onClick={() => void navigator.clipboard?.writeText(token)}>Copy</button></div>
+      <p className={h.sm}>Send it as the header <span className={h.mono}>Authorization: Bearer</span> followed by the token.</p>
+      <div className={h.foot}><span /><button type="button" className={h.primary} onClick={onClose}>Done</button></div>
+    </div>
+  </Drawer>;
+
+  return <Drawer title="Create token" hint="A token can never do more than you can." onClose={onClose}>
+    <form className={a.form} onSubmit={e => { e.preventDefault(); void create(); }}>
+      <label className={h.field}>Name<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="deploy pipeline" /></label>
+      <label className={h.field}>Expires after<select value={days} onChange={e => setDays(Number(e.target.value))}>{[30, 90, 180, 366].map(d => <option key={d} value={d}>{d} days</option>)}</select></label>
+      {choices.map((choice, i) => <div key={i} className={a.form}>
+        <GrantPicker value={choice} scopes={scopes} label={choices.length > 1 ? ` of grant ${i + 1}` : ""} onChange={next => setChoices(choices.map((c, j) => j === i ? next : c))} />
+        {choices.length > 1 && <button type="button" className={h.btn} onClick={() => setChoices(choices.filter((_, j) => j !== i))}>Remove grant {i + 1}</button>}
+      </div>)}
+      <button type="button" className={h.btn} onClick={() => setChoices([...choices, emptyChoice()])}>Add another grant</button>
+      {problem && <p role="alert" className={h.err}>{problem}</p>}
+      <div className={h.foot}><span /><button type="button" className={h.btn} onClick={onClose}>Cancel</button>
+        <button type="submit" className={h.primary} disabled={busy || !name.trim() || grants.some(g => g.length === 0)}>{busy ? "Creating…" : "Create token"}</button></div>
+    </form>
+  </Drawer>;
+}

@@ -1,0 +1,95 @@
+import { useState } from "react";
+import { failure, putJson } from "../../../api/http";
+import h from "../HubSettings.module.css";
+import a from "./Access.module.css";
+import { clock } from "../ChannelsSection";
+import { Drawer } from "../Drawer";
+import { usePeople, useReload, useSso, type Sso } from "./data";
+
+const PROVIDERS = [["entra", "Microsoft Entra ID"], ["google", "Google Workspace"], ["okta", "Okta"], ["keycloak", "Keycloak"], ["authentik", "Authentik"], ["oidc", "Other OIDC"]] as const;
+const TEST_URL = "/api/hub/signin/sso?test=true";
+
+export function SsoCard({ admin }: { admin: boolean }) {
+  const sso = useSso();
+  const people = usePeople();
+  const [open, setOpen] = useState(false);
+  if (sso.isError) return <p role="alert" className={h.err}>Single sign-on could not be read. {failure(sso.error)}</p>;
+  if (!sso.data) return null;
+  const { configured, settings, provider, label } = sso.data;
+  const users = people.data?.users ?? [];
+  const members = users.filter(u => u.kind === "sso");
+  const latest = members.filter(u => u.last_seen_at).sort((x, y) => y.last_seen_at!.localeCompare(x.last_seen_at!))[0];
+  const breakGlass = users.find(u => u.kind === "break_glass");
+  const name = (provider === "oidc" ? label : PROVIDERS.find(p => p[0] === provider)?.[1]) || "Single sign-on";
+  return <div className={`${a.card} ${a.sso}`}>
+    <div className={a.who}>
+      <span className={a.avatar} data-kind="group">{configured ? name[0] : "?"}</span>
+      <div><b>{configured ? name : "Single sign-on is off"}</b><small>{configured ? settings?.issuer ?? "" : "Only the local account can sign in."}</small></div>
+      {configured && <span className={`${h.chip} ${h.ok}`}>Connected</span>}
+    </div>
+    <dl className={a.facts}>
+      {configured && <><div><dt>Last sign-in</dt><dd>{latest ? `${clock(latest.last_seen_at!)}, ${latest.name}` : "None yet"}</dd></div>
+        <div><dt>Groups seen</dt><dd>{new Set(members.flatMap(u => u.groups)).size}</dd></div></>}
+      {breakGlass && <div><dt>Break-glass admin</dt><dd>{breakGlass.username ?? breakGlass.name}, TOTP on</dd></div>}
+    </dl>
+    {admin && <div className={a.actions}>
+      {configured && <a className={h.btn} href={TEST_URL} target="_blank" rel="noopener">Test connection</a>}
+      <button type="button" onClick={() => setOpen(true)}>{configured ? "Edit" : "Set up single sign-on"}</button>
+    </div>}
+    {open && <SsoForm sso={sso.data} onClose={() => setOpen(false)} />}
+  </div>;
+}
+
+function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
+  const reload = useReload();
+  const saved = sso.settings;
+  const [provider, setProvider] = useState(saved?.provider ?? "entra");
+  const [issuer, setIssuer] = useState(saved?.issuer ?? "");
+  const [clientId, setClientId] = useState(saved?.client_id ?? "");
+  const [secret, setSecret] = useState("");
+  const [domain, setDomain] = useState(saved?.allowed_domain ?? "");
+  const [label, setLabel] = useState(saved?.label ?? "");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function put(body: object | null, after: () => void) {
+    setBusy(true);
+    setProblem(null);
+    setDone(false);
+    try {
+      await putJson("/api/hub/sso", body);
+      await reload();
+      after();
+    } catch (e) { setProblem(failure(e)); }
+    setBusy(false);
+  }
+  const save = () => put({
+    provider, issuer: issuer.trim(), client_id: clientId.trim(),
+    ...(secret ? { client_secret: secret } : {}),
+    ...(provider === "google" && domain.trim() ? { allowed_domain: domain.trim() } : {}),
+    ...(provider === "oidc" && label.trim() ? { label: label.trim() } : {}),
+  }, () => { setSecret(""); setDone(true); });
+
+  return <Drawer title="Single sign-on" hint="Register OmniKrux as a web application at your provider, then copy its details here." onClose={onClose}>
+    <form className={a.form} onChange={() => setDone(false)} onSubmit={e => { e.preventDefault(); void save(); }}>
+      <label className={h.field}>Callback URL to register at the provider
+        <span className={h.copy}><input readOnly value={sso.redirect_uri} /><button type="button" className={h.btn} onClick={() => void navigator.clipboard?.writeText(sso.redirect_uri)}>Copy</button></span>
+      </label>
+      <label className={h.field}>Provider<select value={provider} onChange={e => setProvider(e.target.value)}>{PROVIDERS.map(([id, words]) => <option key={id} value={id}>{words}</option>)}</select></label>
+      <label className={h.field}>Issuer<input className={h.mono} type="url" required placeholder="https://" value={issuer} onChange={e => setIssuer(e.target.value)} /></label>
+      <label className={h.field}>Client ID<input className={h.mono} required value={clientId} onChange={e => setClientId(e.target.value)} autoComplete="off" /></label>
+      <label className={h.field}>Client secret<input type="password" required={!saved} value={secret} onChange={e => setSecret(e.target.value)} autoComplete="new-password" />
+        {saved && <small>A secret is saved and is never shown. Leave empty to keep it.</small>}</label>
+      {provider === "google" && <label className={h.field}>Allowed domain<input value={domain} onChange={e => setDomain(e.target.value)} placeholder="example.com" /><small>Only accounts of this domain may sign in.</small></label>}
+      {provider === "oidc" && <label className={h.field}>Name on the sign-in button<input value={label} onChange={e => setLabel(e.target.value)} /></label>}
+      {problem && <p role="alert" className={h.err}>{problem}</p>}
+      {done && <p role="status" className={h.sm}>Saved. Test sign-in opens in a new tab and leaves you signed in as you are now.</p>}
+      <div className={h.foot}>
+        {saved ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { if (window.confirm("Turn single sign-on off? Only the local account will be able to sign in.")) void put(null, onClose); }}>Turn off</button> : <span />}
+        {saved && <a className={h.btn} href={TEST_URL} target="_blank" rel="noopener" title="Tests the saved settings">Test sign-in</a>}
+        <button type="submit" className={h.primary} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+      </div>
+    </form>
+  </Drawer>;
+}
