@@ -8,4 +8,5 @@ export const CLOUD_PROVIDERS = {
   // an API token is its only login: no CLI, and no Kubernetes service
   hetzner: { cloud: "Hetzner", account: "Hetzner project", cli: "", kube: "hetzner" },
   digitalocean: { cloud: "DigitalOcean", account: "DigitalOcean team", cli: "", kube: "digitalocean" },
+  cloudflare: { cloud: "Cloudflare", account: "Cloudflare account", cli: "", kube: "cloudflare" },
 } satisfies Record<CloudProvider, { cloud: string; account: string; cli: string; kube: CloudKubeProvider }>;

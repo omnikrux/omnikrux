@@ -6,7 +6,7 @@ import pytest_asyncio
 from fastapi.routing import APIRoute
 from sqlalchemy import select, update
 
-from omnikrux.infra import debug, roles
+from omnikrux.infra import api_v1, debug, roles
 from omnikrux.infra.models import Drift, Environment, Resource
 from omnikrux.infra.routes import router
 
@@ -16,18 +16,19 @@ WEB, DB = "/subs/sub/vms/web-stage", "/subs/sub/vms/db-prod"
 
 
 def all_routes() -> set[tuple[str, str]]:
-    """(method, path under /api/infra) of every Cloud UI route, subrouters included."""
+    """(method, path under /api/infra) of every Cloud route, subrouters and v1 (as `path_of` sees it) included."""
 
     def walk(routes, prefix=""):
         for route in routes:
             if isinstance(route, APIRoute):
                 yield from (
-                    (m, (prefix + route.path).removeprefix("/api/infra")) for m in route.methods
+                    (m, (prefix + route.path).removeprefix("/api/infra").removeprefix("/v1"))
+                    for m in route.methods
                 )
             else:
                 yield from walk(route.original_router.routes, prefix)
 
-    return set(walk([*router.routes, *debug.router.routes]))
+    return set(walk([*router.routes, *debug.router.routes, *api_v1.router.routes]))
 
 
 def test_the_tables_name_only_real_routes():
@@ -157,3 +158,39 @@ async def test_a_scoped_caller_sees_only_accounts_that_hold_what_they_see(two):
         assert ("Elsewhere" in body) is wanted, (grants, body)
     status, body = await get(two, "/grade", ("viewer", "stage"))
     assert status == 200 and "Elsewhere" not in body
+
+
+async def test_spend_is_read_by_viewers_changed_by_operators_and_never_shown_per_environment(
+    two, monkeypatch
+):
+    async def nothing(*_):
+        return {}, "USD"
+
+    monkeypatch.setattr(
+        "omnikrux.infra.cost.spend.READERS", {"azure": nothing, "oci": nothing, "aws": nothing}
+    )
+    assert (await get(two, "/spend", ("viewer", None)))[0] == 200
+    assert (await get(two, "/spend", ("viewer", "stage")))[0] == 403  # other environments' costs
+
+    async def send(method, path, *grants, **body):
+        return (
+            await two.client.request(
+                method, f"/api/infra{path}", headers=signed_in(*grants), json=body or None
+            )
+        ).status_code
+
+    assert await send("POST", "/spend/refresh", ("viewer", None)) == 403
+    assert await send("POST", "/spend/refresh", ("operator", "stage")) == 403
+    assert await send("POST", "/spend/refresh", ("operator", None)) == 202
+    aws = {"bucket": "bills", "region": "eu-west-1"}
+    assert await send("PUT", "/spend/accounts/az1/aws", ("viewer", None), **aws) == 403
+    assert await send("PUT", "/spend/accounts/az1/aws", ("operator", None), **aws) != 403
+
+
+async def test_an_environments_operator_cannot_copy_it_or_reach_another(two):
+    held = signed_in(("operator", "stage"), ("viewer", "prod"))
+    body = {"name": "copy", "account_id": "az1", "region": "northeurope"}
+    # a copy is a new environment, which belongs to the whole app; prod is only readable
+    for path in ("stage/copy", "prod/copy", "prod/copy/preview", "prod/rebuild"):
+        answer = await two.client.post(f"/api/infra/environments/{path}", headers=held, json=body)
+        assert answer.status_code == 403, path

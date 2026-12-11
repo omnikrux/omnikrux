@@ -54,10 +54,14 @@ SCOPED_READS = frozenset(
         "/drift/decisions/{decision_id}/source",
     ]
 )
+# v1 only (`api_v1.py`): the accounts that hold what the caller sees, and the schema
+SCOPED_READS |= {"/accounts", "/openapi.json"}
 VIEWER_WRITES = frozenset({"/paths"})  # a question, asked with a body
 OPERATOR_WRITES = frozenset(
     [
         "/refresh",
+        "/spend/refresh",
+        "/spend/accounts/{account_id}/aws",
         "/environments",
         "/environments/adopt",
         "/environments/{environment_id}",
@@ -65,6 +69,10 @@ OPERATOR_WRITES = frozenset(
         "/environments/{environment_id}/plans",
         "/environments/{environment_id}/drift/{key}",
         "/environments/{environment_id}/code/plan",
+        "/environments/{environment_id}/copy",
+        "/environments/{environment_id}/copy/preview",
+        "/environments/{environment_id}/rebuild",
+        "/environments/{environment_id}/rebuild/preview",
         "/environments/{environment_id}/resources/{address}/edit",
         "/plans/{plan_id}/apply",
         "/plans/{plan_id}/cancel",
@@ -164,7 +172,7 @@ async def _environments(session: AsyncSession, params: dict) -> set[str]:
 
 
 def path_of(request: Request) -> str:
-    return request.scope["route"].path.removeprefix(_API)
+    return request.scope["route"].path.removeprefix(_API).removeprefix("/v1")  # v1: same rules
 
 
 async def check(request: Request, session: AsyncSession) -> None:

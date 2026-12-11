@@ -9,6 +9,7 @@ import { noAlertmanager } from "./SilenceForm";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -285,10 +286,13 @@ describe("silences", () => {
   });
 
   it("expired silences are folded apart and can be removed", async () => {
+    // Pinned to midday so "an hour ago" is still today whatever the real time of day.
+    const noon = new Date(2026, 5, 10, 12, 0);
+    vi.useFakeTimers({ toFake: ["Date"], now: noon });
     const user = userEvent.setup();
-    const ended = silence({ id: "old", comment: "Last night", state: "expired", starts_at: ago(300), ends_at: ago(60), affects: null });
+    const ended = silence({ id: "old", comment: "Last night", state: "expired", starts_at: new Date(+noon - 300 * 60_000).toISOString(), ends_at: new Date(+noon - 60 * 60_000).toISOString(), affects: null });
     const theirs = silence({
-      id: "x1", comment: "Their window", state: "expired", starts_at: ago(300), ends_at: ago(30), affects: null,
+      id: "x1", comment: "Their window", state: "expired", starts_at: new Date(+noon - 300 * 60_000).toISOString(), ends_at: new Date(+noon - 30 * 60_000).toISOString(), affects: null,
       where: { kind: "alertmanager", source_id: "am1", source_name: "Alertmanager" },
     });
     const { api } = open({ silences: [silence(), ended, theirs] });

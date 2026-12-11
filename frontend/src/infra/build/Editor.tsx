@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useCanChange } from "../roles";
 import { useCan } from "../../api/useCan";
 import { useQueryClient } from "@tanstack/react-query";
@@ -22,6 +22,9 @@ import { plural } from "../discovery/parts";
 import { useSplit } from "../discovery/split";
 import CodeSpace from "../code/CodeSpace";
 import { setMode, useMode } from "../code/mode";
+
+const CopyPanel = lazy(() => import("./Replicate").then(m => ({ default: m.CopyPanel })));
+const RebuildPanel = lazy(() => import("./Replicate").then(m => ({ default: m.RebuildPanel })));
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
@@ -128,11 +131,12 @@ function DriftList({ drift, busy, onChoose }: { drift: Drift[]; busy: boolean; o
   );
 }
 
-function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun, onOpenCheck, onResource }: { env: Environment; plan?: string | null; first: boolean; returned: RefObject<boolean>; account: Account | undefined; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void>; onResource(id: string): void }) {
+function Workspace({ env, plan, first, returned, account, accounts, siblings, onEnv, onRun, onOpenCheck, onResource }: { env: Environment; plan?: string | null; first: boolean; returned: RefObject<boolean>; account: Account | undefined; accounts: Account[]; siblings: Environment[]; onEnv(e: Environment, reload?: boolean): void; onRun(): void; onOpenCheck(id: string): Promise<void>; onResource(id: string): void }) {
   const client = useQueryClient();
   const code = useMode() === "code";
   const can = useCanChange(env);
   const viewer = useCan("infra", "viewer");
+  const wholeApp = useCan("infra", "operator"); // a copy is a new environment, which belongs to the whole app
   const [defs, setDefs] = useState(env.definitions);
   const [selected, setSelected] = useState<string | null>(null);
   // The form is remounted when another block is picked, not when this one is renamed, so focus stays.
@@ -146,6 +150,8 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
   const [note, setNote] = useState<string | null>(null);
   const [acting, setActing] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [forgetting, setForgetting] = useState(false);
+  const [replica, setReplica] = useState<"copy" | "rebuild" | null>(null);
   // Arriving on a run that is waiting, applying or ready opens the plan. "Back to canvas" must stay on the canvas.
   const [planId, setPlanId] = useState<string | null>(() => plan ?? (first && ["plan_waiting", "planning", "waiting_delete", "applying"].includes(env.status) ? env.plan_id : null));
   // A plan the user opened takes the focus; one that was already there when the page loaded does not.
@@ -297,10 +303,20 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
             </button>
           </>
         )}
+        {!planId && !applying && wholeApp && <button type="button" className={shared.btn} onClick={() => setReplica("copy")}>Copy</button>}
         {!planId && env.plan_id && <button ref={lastPlan} type="button" className={shared.btn} onClick={() => openPlan(env.plan_id!)}>Last plan</button>}
         {can && !planId && !env.from_cloud && !from && defs.length === 0 && !env.last_apply_at && account && <span className={shared.hint}>Add a resource to plan.</span>}
         {can && !planId && <button ref={reviewButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || applying || lost || (!env.from_cloud && defs.length === 0 && !env.last_apply_at)} onClick={review}>{env.from_cloud ? "Check against the cloud" : "Review plan"}</button>}
       </section>
+      {!planId && !!env.vanished?.length && !env.from_cloud && (
+        <p className={`${shared.alert} ${styles.gone}`} data-tone="warn" role="status">
+          <span><b>{env.all_vanished ? "Everything it made is gone from the cloud." : `${plural(env.vanished.length, "resource")} of it ${env.vanished.length === 1 ? "is" : "are"} gone from the cloud.`}</b> Rebuild plans to create {env.all_vanished ? "them" : "what is missing"} again{env.all_vanished ? ", or remove the state to forget this environment" : ""}.</span>
+          <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={acting || applying || !can} onClick={() => setReplica("rebuild")}>Rebuild</button>
+          {env.all_vanished && <button type="button" className={`${shared.btn} ${shared.btnSm} ${forgetting ? styles.armed : shared.btnGhost}`} disabled={acting} onBlur={() => setForgetting(false)}
+            onClick={() => (forgetting ? act(async () => { await removeEnvironment(env.id); location.hash = "#/infra/build"; }) : setForgetting(true))}>{forgetting ? "Press again to remove the state" : "Remove the state"}</button>}
+        </p>
+      )}
+      {replica && <Suspense fallback={null}>{replica === "copy" ? <CopyPanel env={env} accounts={accounts} onClose={() => setReplica(null)} /> : <RebuildPanel env={env} accounts={accounts} onClose={() => setReplica(null)} />}</Suspense>}
       {!planId && cost && <p className={styles.envCost}><CostHead cost={cost} /></p>}
       {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
@@ -404,7 +420,7 @@ export default function Editor({ id, plan, accounts, environments, onResource }:
   const snapshots = environments.find(e => e.id === id)?.snapshots ?? env.snapshots ?? [];
   return (
     <>
-      <Workspace key={revision} plan={revision === 0 ? plan : null} first={revision === 0} returned={returned} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} onOpenCheck={openCheck} onResource={onResource} />
+      <Workspace key={revision} plan={revision === 0 ? plan : null} first={revision === 0} returned={returned} onRun={onRun} env={env} account={accounts.find(a => a.id === env.account_ids[0])} accounts={accounts} siblings={environments.filter(e => e.service === env.service)} onEnv={onEnv} onOpenCheck={openCheck} onResource={onResource} />
       <FinalSnapshots envId={id} rows={snapshots} canKeep={canKeep} />
       <History envId={id} open={openHistory} onOpen={setOpenHistory} jump={jump} onJumped={() => setJump(null)} />
     </>

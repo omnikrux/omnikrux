@@ -37,6 +37,7 @@ export function accountInput(provider: CloudProvider, source: Source, form: Form
       return { provider, source: "entered", project: field("project"), token: secret.trim(),
         ...(spaces_access_key ? { spaces_access_key } : {}), ...(spaces_secret_key ? { spaces_secret_key } : {}) };
     }
+    case "cloudflare": return { provider, source: "entered", project: field("project").trim().toLowerCase(), ...(field("name") && { name: field("name") }), token: secret.trim() };
     case "oci": {
       const regions = parseRegions();
       return source === "cli" ? { provider, source, profile: field("profile"), regions }
@@ -95,6 +96,10 @@ export function AccountFields({ provider, source, login, keysOnly }: { provider:
         <input type="password" name="spaces_secret_key" autoComplete="off" />
       </label>
     </>;
+    case "cloudflare": return keysOnly ? null : <>
+      <TextField label="Name" name="name" required={false}><small>What to call this account here, e.g. Shop. Without one it shows its ID.</small></TextField>
+      <TextField label="Account ID" name="project"><small>The 32 character ID from the Cloudflare dashboard, on the right of any zone's Overview page.</small></TextField>
+    </>;
     case "oci": return <>
       {cli ? <LoginChoice label="Profile" name="profile" login={login} defaultValue="DEFAULT" /> : <>
         <TextField label="Tenancy OCID" name="tenancy_ocid" />
@@ -116,6 +121,10 @@ export function inputProblem(body: AccountIn): string | null {
     if (body.token.length < 16 || body.token.length > 256) return "That is not a whole API token. Copy it again from DigitalOcean.";
     if (!body.spaces_access_key !== !body.spaces_secret_key) return "A Spaces key needs both its access key and its secret key.";
   }
+  if (body.source === "entered" && body.provider === "cloudflare") {
+    if (!/^[0-9a-f]{32}$/i.test(body.project)) return "A Cloudflare account ID is 32 letters and digits, as the dashboard shows it.";
+    if (body.token.length < 16 || body.token.length > 256) return "That is not a whole API token. Copy it again from Cloudflare.";
+  }
   if (body.source === "workload" || (body.provider !== "aws" && body.provider !== "oci")) return null;
   const { provider } = body;
   const bad = body.regions?.find(region => !REGION[provider].test(region));
@@ -125,10 +134,11 @@ export function inputProblem(body: AccountIn): string | null {
   return null;
 }
 
-export const SECRET_LABEL = { azure: "Client secret", aws: "Secret access key", gcp: "Service account key JSON", oci: "Private key (PEM)", hetzner: "API token", digitalocean: "Personal access token" };
+export const SECRET_LABEL = { azure: "Client secret", aws: "Secret access key", gcp: "Service account key JSON", oci: "Private key (PEM)", hetzner: "API token", digitalocean: "Personal access token", cloudflare: "API token" };
 export const TOKEN_HINT: Partial<Record<CloudProvider, string>> = {
   hetzner: "In the Hetzner Console, open the project, then Security, API tokens. A Read token is enough to scan. Applying changes needs Read & Write.",
   digitalocean: "In DigitalOcean, open API, then Tokens. Read scopes are enough to scan: droplet, block_storage, vpc, firewall, database, domain, load_balancer, certificate, kubernetes, ssh_key, reserved_ip and snapshot. Applying changes also needs create, update and delete for what they touch.",
+  cloudflare: "In Cloudflare, open My Profile, API Tokens, then Create Token. Read access is enough to scan: Zone Read, DNS Read, SSL and Certificates Read, Workers R2 Storage Read, and Account Settings Read for drift. Applying changes needs Zone Edit, DNS Edit, SSL and Certificates Edit and Workers R2 Storage Edit.",
 };
 const KEY_FILES = { gcp: ".json,application/json", oci: ".pem,.key" };
 // A service-account JSON or a PEM key is a few KB; anything far larger isn't a key.
@@ -252,7 +262,7 @@ export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; 
             {Object.entries(CLOUD_PROVIDERS).map(([value, option]) => <option key={value} value={value}>{option.account}</option>)}
           </select>
         </label>
-        {provider !== "hetzner" && provider !== "digitalocean" && <fieldset className={s.source}>
+        {provider !== "hetzner" && provider !== "digitalocean" && provider !== "cloudflare" && <fieldset className={s.source}>
           <legend>Sign in with</legend>
           <label>
             <input type="radio" name="source" checked={source === "cli"} disabled={!cliAvailable}

@@ -84,4 +84,5 @@ def make_adapters(
         "oci": OciAdapter(http, endpoints, dirs.oci),
         "hetzner": TokenAdapter("hetzner", http, endpoints),
         "digitalocean": TokenAdapter("digitalocean", http, endpoints),
+        "cloudflare": TokenAdapter("cloudflare", http, endpoints),
     }

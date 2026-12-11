@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
@@ -16,15 +16,16 @@ import { useDecisions } from "./drift/api";
 import Drift from "./drift/Drift";
 import { GRADE_KEY } from "./grade/api";
 import Grade from "./grade/Grade";
+const Spend = lazy(() => import("./spend/Spend"));
 import { GradeLink } from "./grade/parts";
-import { ScanFailed } from "./discovery/parts";
+import { ScanFailed, Skeleton } from "./discovery/parts";
 import PathCheck, { endsFor, type End } from "./PathCheck";
 import { Attention, Changes, Clouds, Grid, Mark } from "./Landing";
 import ResourcePanel from "./ResourcePanel";
 import styles from "./Infra.module.css";
 
 /** Views about whole accounts: they need a grant that is not for one environment. */
-const ACCOUNT_VIEWS = new Set(["coverage", "scan", "split", "code"]);
+const ACCOUNT_VIEWS = new Set(["coverage", "scan", "split", "code", "spend"]);
 const SUGGEST = ["env=prod", "type:database", "state:stopped"];
 const LOOK_LABEL: Record<string, string> = {
   public_buckets: "Buckets open to the internet", stopped_vms: "Stopped VMs still holding disks", unattached_disks: "Disks attached to nothing", waste: "Stopped VMs and unused disks", no_owner: "Resources with no owner tag",
@@ -32,6 +33,7 @@ const LOOK_LABEL: Record<string, string> = {
 };
 const resourceHash = (hash: string) => { const m = /^#\/infra\/resource\/([^/?]+)$/.exec(hash); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } };
 const onGrade = (hash: string) => hash === "#/infra/grade";
+const onSpend = (hash: string) => hash === "#/infra/spend";
 const lookOf = (hash: string) => /^#\/infra\/look\/(\w+)$/.exec(hash)?.[1] ?? null;
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
@@ -41,7 +43,7 @@ function EmptyState() {
   return (
     <section className={`${styles.island} ${styles.empty}`} aria-label="Cloud">
       <h1>Cloud</h1>
-      <p>See, search and debug everything you run in AWS, Azure, Google Cloud, Oracle, Hetzner and DigitalOcean in one place.</p>
+      <p>See, search and debug everything you run in AWS, Azure, Google Cloud, Oracle, Hetzner, DigitalOcean and Cloudflare in one place.</p>
       <p className={styles.hint}>OmniKrux reads your clouds with the accounts you add in Settings. Nothing in a cloud changes until you apply a plan.</p>
       <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/kubernetes">Add a cloud account in Settings</a>
       {!!held && <p><a href="#/infra/build">See your environments in Build</a></p>}
@@ -123,11 +125,11 @@ export default function InfraApp() {
     const el = document.activeElement as HTMLElement | null;
     // Only the first open: a link inside the panel is gone with the panel.
     if (!openId) opener.current = el?.matches('button, a, input, [role="button"]') ? el : input.current;
-    setOpenId(id); if (!viewOf(location.hash) && !onGrade(location.hash) && !buildHash(location.hash)) history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`);
+    setOpenId(id); if (!viewOf(location.hash) && !onGrade(location.hash) && !onSpend(location.hash) && !buildHash(location.hash)) history.replaceState(null, "", `#/infra/resource/${encodeURIComponent(id)}`);
   };
   const close = () => {
     setOpenId(null);
-    if (!viewOf(location.hash) && !onGrade(location.hash) && !buildHash(location.hash)) history.replaceState(null, "", look ? `#/infra/look/${look}` : "#/infra");
+    if (!viewOf(location.hash) && !onGrade(location.hash) && !onSpend(location.hash) && !buildHash(location.hash)) history.replaceState(null, "", look ? `#/infra/look/${look}` : "#/infra");
     const back = opener.current;
     setTimeout(() => (back?.isConnected ? back : input.current)?.focus(), 0);
   };
@@ -155,6 +157,7 @@ export default function InfraApp() {
   const building = buildHash(hash);
   const drifting = /^#\/infra\/drift(\?|$)/.test(hash);
   const grading = onGrade(hash);
+  const spending = onSpend(hash);
   // The view bar scrolls sideways when narrow: keep the current view in sight on load, on change, when the drift count
   // widens it and when it is resized (a page scrollbar appearing narrows it).
   const showCurrent = useCallback((nav: HTMLElement | null) => {
@@ -175,7 +178,7 @@ export default function InfraApp() {
   if (o && !o.has_logins && !building && !drifting) return <div className={styles.app}><EmptyState /></div>;
 
   const view = viewOf(hash);
-  const here = grading ? "grade" : drifting ? "drift" : building ? "build" : view ? view.name : "";
+  const here = spending ? "spend" : grading ? "grade" : drifting ? "drift" : building ? "build" : view ? view.name : "";
   // Code mode's home is an environment's folder, so switching on Overview or the list goes there.
   const switchMode = (mode: Mode) => {
     setMode(mode);
@@ -187,7 +190,7 @@ export default function InfraApp() {
   };
   const views = (
     <><nav ref={showCurrent} className={styles.views} aria-label="Cloud views">
-      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"], ["drift", "Drift"], ["grade", "Grade"]].filter(([id]) => viewer || !ACCOUNT_VIEWS.has(id)).map(([id, label]) =>
+      {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"], ["drift", "Drift"], ["grade", "Grade"], ["spend", "Spend"]].filter(([id]) => viewer || !ACCOUNT_VIEWS.has(id)).map(([id, label]) =>
         <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>
           {label}
           {id === "drift" && pending > 0 && <span className={styles.count}> {pending}<span className={styles.sr}> to decide</span></span>}
@@ -220,6 +223,13 @@ export default function InfraApp() {
       <header className={styles.top}><h1>Cloud</h1>{views}</header>
       {o?.accounts.filter(a => a.state === "failed" && a.error).map(a => <ScanFailed key={a.id} a={a} now={now} />)}
       <Drift hash={hash} />
+    </section>
+  );
+  if (spending) return (
+    <section className={styles.app} aria-label="Cloud">
+      <header className={styles.top}><h1>Cloud</h1>{views}</header>
+      <Suspense fallback={<Skeleton what="the spend" />}><Spend /></Suspense>
+      {dialogs}
     </section>
   );
   if (grading) return (

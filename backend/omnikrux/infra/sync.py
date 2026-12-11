@@ -26,6 +26,8 @@ from omnikrux.infra.models import (
     Group,
     Properties,
     Resource,
+    Spend,
+    SpendSource,
     utc,
 )
 from omnikrux.infra.providers.base import Collected, Ctx, Found, redact
@@ -42,6 +44,7 @@ GRANT = {
     "oci": "Allow this user to inspect all-resources in the tenancy.",
     "hetzner": "Use an API token of this project; Read is enough to scan, changes need Read & Write.",
     "digitalocean": "Give the token the scope named above; scanning needs read scopes, changes need create, update and delete too.",
+    "cloudflare": "Give the token the permission named above (Zone Read, DNS Read, SSL and Certificates Read, Workers R2 Storage Read); changes need the Edit permissions too.",
 }
 SIGN_IN = "Sign in again in Settings, Kubernetes, Cloud accounts."
 NEW_TOKEN = "Replace the API token in Settings, Kubernetes, Cloud accounts."
@@ -272,9 +275,11 @@ class Syncer:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
             kept = [r.id for r in old.values() if r.native_id not in seen
                     and ((r.type.split(":")[0], r.region) in collected.unread
+                         or (r.type, r.region) in collected.unread
                          # buckets carry a region but are listed by one global read
                          or (r.type == "s3:bucket" and ("s3", None) in collected.unread)
                          or (r.type == "spaces:bucket" and ("spaces", None) in collected.unread)
+                         or (r.type == "r2:bucket" and ("r2", None) in collected.unread)
                          or r.scope in collected.unread_scopes)]  # fmt: skip
             for r in old.values():  # a read that failed this time keeps what it saw before
                 if r.id in kept:
@@ -327,7 +332,16 @@ class Syncer:
 
             ids = select(Resource.id).where(Resource.account_id.in_(drop))
             await session.execute(delete(Detail).where(Detail.resource_id.in_(ids)))
-            for table in (Resource, Change, Properties, Coverage, Finding, Grade):
+            for table in (
+                Resource,
+                Change,
+                Properties,
+                Coverage,
+                Finding,
+                Grade,
+                Spend,
+                SpendSource,
+            ):
                 await session.execute(delete(table).where(table.account_id.in_(drop)))
             await session.execute(delete(Account).where(Account.id.in_(drop)))
             await forget_accounts(session, drop)

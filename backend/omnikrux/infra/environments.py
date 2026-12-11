@@ -22,6 +22,7 @@ from omnikrux.infra.engine.runs import EDIT, ONE_ACCOUNT, WAIT, Busy
 from omnikrux.infra.engine.tofu import key_of
 from omnikrux.infra.models import (
     Account,
+    Coverage,
     Detail,
     Drift,
     Environment,
@@ -46,7 +47,7 @@ TYPES = Literal[
     "vm", "disk", "network", "firewall", "database", "bucket", "dns_zone", "load_balancer",
     "certificate", "kubernetes",
 ]  # fmt: skip
-PROVIDERS = Literal["aws", "azure", "gcp", "hetzner", "oci", "digitalocean"]
+PROVIDERS = Literal["aws", "azure", "gcp", "hetzner", "oci", "digitalocean", "cloudflare"]
 MAX_DEFINITION = 64 * 1024
 OTHER_IAC = ("terraform", "opentofu", "pulumi", "cloudformation", "crossplane")
 OTHER_TOOL = (
@@ -256,6 +257,8 @@ async def environment_out(
     gone = (await gone_counts(session) if gone is None else gone).get(environment.id, 0)
     ids = managed_ids(state_of(request, environment))
     stop = not environment.code and only_adopted(environment, ids)
+    missing = await vanished(request, session, environment)
+    everything_gone = bool(missing) and set(missing) == set(ids)
     status, plan_id = await status_of(request, session, environment, gone)
     counts = dict(
         (
@@ -281,7 +284,10 @@ async def environment_out(
         "needs_you": counts.get("needs_you", 0),
         "gone": gone,
         # code from the cloud is only forgotten; definitions must destroy what they made first
-        "removable": bool(environment.code) or not ids or stop,
+        "removable": bool(environment.code) or not ids or stop or everything_gone,
+        # resources it made that are no longer in the cloud: Rebuild puts them back
+        "vanished": missing,
+        "all_vanished": everything_gone,
         # all it holds was adopted: removing it forgets the state and leaves the cloud as it is
         "stop_managing": stop,
         "secrets": [
@@ -364,6 +370,16 @@ async def status_of(
     return ("in_sync" if saved == done else "changed"), plan_id
 
 
+async def vanished(request: Request, session, environment: Environment) -> list[str]:
+    """Keys of the applied definitions whose resources were in the state and are gone from the
+    cloud: the offers Rebuild and Remove the state. Empty until a sync after the apply."""
+    applied = {d["key"] for d in environment.applied or []}
+    ids = {k for k in managed_ids(state_of(request, environment)) if k in applied}
+    if not ids or environment.code:
+        return []
+    return sorted(await missing_keys(request, session, environment) & ids)
+
+
 async def live_rows(request: Request, session, environment: Environment) -> dict[str, Resource]:
     """Definition key to the synced copy of its resource: by adoption, else by its state id."""
     ids = managed_ids(state_of(request, environment))
@@ -404,6 +420,43 @@ async def live_definition(request: Request, session, row: Resource, since=None) 
     )
 
 
+async def unread_regions(session, environment: Environment) -> dict[tuple[str, str], str]:
+    """(account id, region) the last scan did not read, with why: a region switched off, or a
+    service there that was denied, not enabled or failed. What lives there is unknown, not gone."""
+    out: dict[tuple[str, str], str] = {}
+    for account_id in environment.account_ids or []:
+        account = await session.get(Account, account_id)
+        for r in (account.regions if account else None) or []:
+            if not r.get("enabled", True):
+                out[(account_id, r["region"])] = "the region is switched off for this account"
+        for c in await session.scalars(
+            select(Coverage).where(Coverage.account_id == account_id, Coverage.status != "read")
+        ):
+            out.setdefault((account_id, c.region), f"{c.service} could not be read ({c.status})")
+    return out
+
+
+async def missing_keys(request: Request, session, environment: Environment, rows=None) -> set[str]:
+    """Applied definitions whose resource a sync after the apply no longer found, in a place the
+    scan really read: a resource in a region it skipped or failed on is unknown, never gone."""
+    rows = await live_rows(request, session, environment) if rows is None else rows
+    since = environment.last_apply_at
+    ids = managed_ids(state_of(request, environment))
+    unread = await unread_regions(session, environment)
+    out = set()
+    for key, definition in {d["key"]: d for d in environment.applied or []}.items():
+        if key in rows or not (ids.get(key) or definition.get("adopted_from")):
+            continue
+        if (definition["account_id"], definition.get("region")) in unread:
+            continue
+        # shortcut: a read that failed keeps the rows it saw, so only a type the reader never
+        # lists could show as missing; every type Build writes is read today
+        account = await session.get(Account, definition["account_id"])
+        if since and account and account.updated_at and utc(account.updated_at) > utc(since):
+            out.add(key)
+    return out
+
+
 async def drift_items(request: Request, session, environment: Environment) -> list[dict]:
     """Applied definitions against what the last sync saw. A resource not read since the apply
     says nothing yet; one a sync after the apply no longer found is `missing`."""
@@ -419,16 +472,10 @@ async def drift_items(request: Request, session, environment: Environment) -> li
         except ValueError:
             continue
         items += codegen(request).drift(applied[key], live)
-    ids = managed_ids(state_of(request, environment))
-    for key, definition in applied.items():
-        if key in rows or not (ids.get(key) or definition.get("adopted_from")):
-            continue
-        # shortcut: a read that failed keeps the rows it saw, so only a type the reader never
-        # lists could show as missing; every type Build writes is read today
-        account = await session.get(Account, definition["account_id"])
-        if since and account and account.updated_at and utc(account.updated_at) > utc(since):
-            items.append({"key": key, "field": None, "definition": None, "live": None,
-                          "missing": True})  # fmt: skip
+    items += [
+        {"key": k, "field": None, "definition": None, "live": None, "missing": True}
+        for k in await missing_keys(request, session, environment, rows)
+    ]
     return items
 
 
@@ -591,6 +638,7 @@ async def add_environment(body: NewEnvironment, request: Request, session: Sessi
     regions = {r["region"] for r in account.regions or []}
     if body.region and regions and body.region not in regions:
         raise fail(422, "invalid", f"This account has no region {body.region}.")
+    not_state(body.service)
     await name_free(session, body.service, body.name)
     record = await begin(request, "infra_environment_add", "environment",
                          f"{body.service}/{body.name}", {})  # fmt: skip
@@ -614,6 +662,16 @@ async def add_environment(body: NewEnvironment, request: Request, session: Sessi
         ) from None
     await finish(request, record, True)
     return await environment_out(request, session, environment)
+
+
+def not_state(service: str) -> None:
+    """State environments come only from Places, which finds them by service and name."""
+    from omnikrux.infra.places import STATE_SERVICE  # here: places imports this module
+
+    if service == STATE_SERVICE:
+        raise fail(
+            422, "reserved", "That service is kept for state buckets. Set one up from Places."
+        )
 
 
 async def name_free(session, service: str, name: str) -> None:
@@ -680,7 +738,12 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
     try:
         ids = {} if environment.code else managed_ids(state_of(request, environment))
         stop = only_adopted(environment, ids)
-        if ids and not stop:
+        gone = (
+            bool(ids)
+            and not stop
+            and set(await vanished(request, session, environment)) == set(ids)
+        )
+        if ids and not stop and not gone:
             raise fail(409, "has_resources",
                        "It still holds resources. Remove its definitions and apply first.")  # fmt: skip
         due = await session.scalar(
@@ -723,7 +786,7 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
             raise fail(409, "secret_used", f"{said} {verb} a secret of this environment. "
                        "Change their answers first.")  # fmt: skip
         record = await begin(request, "infra_environment_remove", "environment",
-                             label(environment), {"stop_managing": True} if stop else {})  # fmt: skip
+                             label(environment), {"stop_managing": True} if stop or gone else {})  # fmt: skip
         for question in answers:  # its secrets go with it: asked again when written again
             await session.delete(question)
         # the cloud keeps what is left, as resources of no environment
@@ -935,6 +998,7 @@ async def keep_snapshot(snapshot_id: str, request: Request, session: Session) ->
 
 @router.post("/environments/adopt", status_code=201)
 async def adopt(body: Adopt, request: Request, response: Response, session: Session) -> dict:
+    not_state(body.service)
     group = await session.get(Group, (body.service, body.environment))
     if group is None or group.status != "suggested":
         raise fail(404, "not_found", "This group isn't waiting to be adopted.")

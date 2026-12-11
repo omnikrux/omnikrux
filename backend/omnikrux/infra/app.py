@@ -26,9 +26,17 @@ from omnikrux.config import Settings, load_settings
 from omnikrux.db import INFRA_CHAIN, init_db, make_engine, make_sessionmaker
 from omnikrux.infra import debug, drift, places, snapshots
 from omnikrux.infra.codify import Codify
+from omnikrux.infra.cost import spend
 from omnikrux.infra.engine.runs import Runs
 from omnikrux.infra.hub import HubCloud
-from omnikrux.infra.providers import READERS, aws_debug, azure_debug, gcp_debug, oci_debug
+from omnikrux.infra.providers import (
+    READERS,
+    aws_debug,
+    azure_debug,
+    cloudflare_debug,
+    gcp_debug,
+    oci_debug,
+)
 from omnikrux.infra.routes import router
 from omnikrux.infra.split_routes import Job
 from omnikrux.infra.sync import Syncer
@@ -39,7 +47,13 @@ INFRA_VERSION = "0.1.0"
 PORT = 8086
 NEEDS_HUB = "0.2.0"
 PREFIXES = ["/api/infra"]
-DEBUGGERS = {"aws": aws_debug, "azure": azure_debug, "gcp": gcp_debug, "oci": oci_debug}
+DEBUGGERS = {
+    "aws": aws_debug,
+    "azure": azure_debug,
+    "cloudflare": cloudflare_debug,
+    "gcp": gcp_debug,
+    "oci": oci_debug,
+}
 
 
 def create_app(
@@ -87,6 +101,7 @@ def create_app(
         await state.codify.recover()
         state.snapshots_lock = asyncio.Lock()
         state.price_locks = defaultdict(asyncio.Lock)  # one read of a price list at a time
+        state.spend_tasks = {}  # account id -> its running read of billing data
         state.size_misses = {}  # resource id -> when its size could not be read
         state.git_locks, state.place_tasks, state.git_protocols = {}, set(), "https"
         state.sync_loop = sync_loop
@@ -97,6 +112,7 @@ def create_app(
         state.watcher = Watcher(state)
         watcher = asyncio.create_task(state.watcher.loop()) if sync_loop else None
         puller = asyncio.create_task(places.loop(state)) if sync_loop else None
+        spender = asyncio.create_task(spend.loop(state)) if sync_loop else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
@@ -109,6 +125,8 @@ def create_app(
                 checker,
                 watcher,
                 puller,
+                spender,
+                *state.spend_tasks.values(),
                 *state.place_tasks,
                 state.splitter.task,
                 *state.syncer.running.values(),

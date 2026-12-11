@@ -54,6 +54,7 @@ const HETZNER: DefType[] = ["network", "firewall", "vm", "disk", "load_balancer"
 // A DigitalOcean droplet's disk comes with its size, and it always has a public address.
 const FEWER: Record<string, DefType[]> = {
   hetzner: HETZNER,
+  cloudflare: ["dns_zone", "certificate"],
   digitalocean: [...HETZNER, "database", "bucket", "dns_zone", "kubernetes"],
 };
 export const typesFor = (provider: string | undefined) => !FEWER[provider ?? ""] ? TYPES
@@ -67,7 +68,7 @@ export const topField = (field: string | null) => (field ?? "").replace(/^core./
 const RESOURCE_TYPES: [RegExp, DefType][] = [
   [/s3_bucket|spaces_bucket|storage_bucket|storage_account|storage_container/, "bucket"], [/db_instance|database_cluster|rds_|sql_|mysql|postgresql/, "database"],
   [/eks_|kubernetes_cluster|container_cluster|containerengine/, "kubernetes"], [/(_lb|_alb|loadbalancer|load_balancer|forwarding_rule)/, "load_balancer"],
-  [/certificate|acm_/, "certificate"], [/route53|dns|digitalocean_(domain|record)/, "dns_zone"], [/security_group|firewall/, "firewall"],
+  [/certificate|acm_|cloudflare_certificate_pack/, "certificate"], [/route53|dns|digitalocean_(domain|record)|cloudflare_(zone|dns_record)/, "dns_zone"], [/security_group|firewall/, "firewall"],
   [/ebs_volume|_disk|_volume/, "disk"], [/aws_instance|hcloud_server$|droplet$|virtual_machine|compute_instance|core_instance/, "vm"], [/vpc|virtual_network|compute_network|hcloud_network|digitalocean_vpc|core_vcn|subnet/, "network"],
 ];
 export const typeLabel = (type: string | undefined) => (type ? labelOf(RESOURCE_TYPES.find(([re]) => re.test(type))?.[1] ?? type) : "");

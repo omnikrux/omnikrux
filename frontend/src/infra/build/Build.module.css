@@ -182,3 +182,9 @@ p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
 .skeleton i { width: 190px; height: 52px; border-radius: 14px; background: var(--okx-surface-2); animation: breathe 1.4s ease-in-out infinite alternate; }
 @keyframes breathe { to { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .skeleton i { animation: none; } }
+
+.replicaFields { display: grid; gap: 8px; margin: 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--okx-border); }
+.replicaFields legend { padding: 0 6px 0 0; font-size: 13px; font-weight: 600; color: var(--okx-text-muted); }
+.replicaFields .fl { grid-template-columns: 150px minmax(0, 1fr); }
+.gone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gone > span { flex: 1; min-width: 240px; }

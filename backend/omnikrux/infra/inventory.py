@@ -121,7 +121,8 @@ def _cell(key: str, r: Resource, v: View, now: datetime):
         return (now - utc(r.created_at)).days if r.created_at else None
     if key == "days_left":
         try:
-            return (utc(datetime.fromisoformat(r.facts["expires"])) - now).days
+            # calendar days in UTC, as the screens count them
+            return (utc(datetime.fromisoformat(r.facts["expires"])).date() - now.date()).days
         except (KeyError, TypeError, ValueError):
             return None
     return r.cells.get(key)

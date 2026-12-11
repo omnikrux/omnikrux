@@ -263,3 +263,9 @@ def accounts() -> dict:
 def test_hetzner_says_it_has_no_price_yet(kind):
     wanted = needs({"provider": "hetzner", "type": kind, "core": {}})
     assert (wanted.items, wanted.reason) == ([], "Hetzner prices are not read yet")
+
+
+@pytest.mark.parametrize("kind", ["dns_zone", "certificate"])
+def test_cloudflare_says_it_has_no_price(kind):
+    wanted = needs({"provider": "cloudflare", "type": kind, "core": {}})
+    assert (wanted.items, wanted.reason) == ([], "Cloudflare lists no prices through its API")

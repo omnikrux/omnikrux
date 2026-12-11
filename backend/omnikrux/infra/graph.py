@@ -46,7 +46,8 @@ BY_TYPE = (
         r"|oci_(core_(vcn|subnet|network_security|route_table|internet_gateway|nat_gateway"
         r"|security_list)|dns_|identity_)"
         r"|hcloud_(network|firewall|floating_ip|primary_ip|ssh_key|placement_group)"
-        r"|digitalocean_(vpc|firewall|domain|record|reserved_ip|ssh_key|certificate)(_|$)")),
+        r"|digitalocean_(vpc|firewall|domain|record|reserved_ip|ssh_key|certificate)(_|$)"
+        r"|cloudflare_(zone|dns_record|certificate_pack)(_|$)")),
 )  # fmt: skip
 
 

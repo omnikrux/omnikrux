@@ -32,6 +32,7 @@ from omnikrux.infra.models import Environment
 from tests.infra import test_codify_azure, test_codify_gcp, test_codify_hetzner, test_codify_oci
 from tests.infra.test_codegen import (
     CLOUDS,
+    cloudflare_environment,
     digitalocean_environment,
     everything,
     hetzner_environment,
@@ -242,6 +243,10 @@ async def test_every_hetzner_type_validates_and_its_ids_import(tmp_path):
     )
 
 
+async def test_every_cloudflare_type_validates(tmp_path):
+    await checked([codegen.render(cloudflare_environment())], [], tmp_path)
+
+
 async def test_every_digitalocean_type_validates(tmp_path):
     await checked([codegen.render(digitalocean_environment())], [], tmp_path)
 
@@ -357,3 +362,28 @@ async def checked(codes: list[dict[str, str]], applied: list[str], tmp_path) -> 
         await asyncio.to_thread(validate, fixed(code), tmp_path / f"env{n}-fixed")
     for n, text in enumerate(applied):  # with its import blocks
         await asyncio.to_thread(validate, {"main.tf": text}, tmp_path / f"import{n}")
+
+
+async def test_a_move_from_aws_to_azure_writes_valid_azure_code(tmp_path):
+    """Move AWS to Azure: the converted definitions, after the user's picks, are valid Azure code."""
+    from omnikrux.infra import replicate
+
+    source = everything("aws")
+    target = {"provider": "azure", "account_id": "az1", "region": "westeurope"}
+    first = replicate.convert(source["definitions"], target)
+    assert first.not_carried
+    picks: dict = {}
+    for field in first.unresolved:
+        value = {
+            "image": "Canonical:ubuntu-24_04-lts:server:latest",
+            "size": "B_Standard_B1ms" if field["type"] == "database" else "Standard_B2s",
+        }[field["path"]]
+        picks.setdefault(field["key"], {})[field["path"]] = value
+    made = replicate.convert(source["definitions"], target, picks)
+    assert not made.unresolved
+    from tests.infra.test_codegen import EXTRAS
+
+    for d in made.definitions:  # what Azure needs and the user fills in the editor
+        d["extras"] |= EXTRAS["azure"].get(d["type"], {})
+    files = codegen.render({**source, "definitions": made.definitions})
+    await asyncio.to_thread(validate, files, tmp_path / "moved")

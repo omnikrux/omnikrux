@@ -9,7 +9,7 @@ engine passes in: `password:<key>` or `scope:<account id>` (subscription, projec
 
 import hashlib
 
-from omnikrux.infra.codegen import aws, azure, digitalocean, gcp, hetzner, oci
+from omnikrux.infra.codegen import aws, azure, cloudflare, digitalocean, gcp, hetzner, oci
 from omnikrux.infra.codegen.base import Broken, Doc, One, ident
 from omnikrux.infra.codegen.check import field_label, validate
 from omnikrux.infra.codegen.hcl import Ref, block, quote
@@ -19,7 +19,8 @@ __all__ = ["Unsupported", "drift", "from_live", "render", "validate"]
 
 CLOUDS = {"aws": (aws, "aws"), "azure": (azure, "azurerm"), "gcp": (gcp, "google"),
           "oci": (oci, "oci"), "hetzner": (hetzner, "hcloud"),
-          "digitalocean": (digitalocean, "digitalocean")}  # fmt: skip
+          "digitalocean": (digitalocean, "digitalocean"),
+          "cloudflare": (cloudflare, "cloudflare")}  # fmt: skip
 HEADER = "# Written by OmniKrux. Plain OpenTofu: it is yours to read and to keep.\n"
 
 
@@ -107,6 +108,8 @@ def render(environment: dict) -> dict[str, str]:
         alias = _provider(doc, providers, d)
         if d["provider"] == "oci":
             d = d | {"_compartment": _scope(doc, d)}
+        if d["provider"] == "cloudflare":
+            d = d | {"_account": _scope(doc, d)}
         o = One(doc, d, alias)
         try:
             CLOUDS[d["provider"]][0].TYPES[d["type"]](o)

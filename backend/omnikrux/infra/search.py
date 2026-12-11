@@ -12,7 +12,7 @@ from omnikrux.infra.models import Account, Resource
 CLOUDS = {"aws": "aws", "amazon": "aws", "azure": "azure", "microsoft": "azure", "gcp": "gcp",
           "google": "gcp", "oci": "oci", "oracle": "oci",
           "hetzner": "hetzner",
-          "digitalocean": "digitalocean"}  # fmt: skip
+          "digitalocean": "digitalocean", "cloudflare": "cloudflare"}  # fmt: skip
 
 
 def _like(value: str) -> str:

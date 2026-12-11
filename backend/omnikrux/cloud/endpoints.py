@@ -65,6 +65,7 @@ class CloudEndpoints:
     digitalocean_api: str = "https://api.digitalocean.com/v2"
     # Spaces speaks the S3 protocol, one host per region
     digitalocean_spaces: str = "https://{region}.digitaloceanspaces.com"
+    cloudflare_api: str = "https://api.cloudflare.com/client/v4"
     hetzner_api: str = "https://api.hetzner.cloud/v1"
     oci_identity: str = "https://identity.{region}.oci.oraclecloud.com"
     oci_containerengine: str = "https://containerengine.{region}.oci.oraclecloud.com"
@@ -129,6 +130,8 @@ class CloudEndpoints:
     azure_prices: str = "https://prices.azure.com"
     gcp_billing: str = "https://cloudbilling.googleapis.com"
     oci_prices: str = "https://apexapps.oracle.com"
+    # Cloud spend (L35b): Oracle's free Usage API.
+    oci_usage: str = "https://usageapi.{region}.oci.oraclecloud.com"
 
     def url(self, name: str, region: str | None = None) -> str:
         if name not in _ENDPOINT_NAMES:
