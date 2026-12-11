@@ -115,4 +115,21 @@ describe("where it lives", () => {
     await waitFor(() => expect(location.hash).toBe("#/infra/build/s1?plan=p2"));
     expect(calls.filter(c => c.url.endsWith("/apply"))).toHaveLength(0);
   });
+  it("moves a Google Cloud state to a Cloud Storage bucket and an OCI one with its namespace", async () => {
+    const gcp = { ...account, provider: "gcp" } as Account;
+    routes["POST /api/infra/environments/e1/place/plan"] = [201, planned(true)];
+    show(<WhereItLives env={env} account={gcp} />);
+    fireEvent.click(await screen.findByText("Move it to a Cloud Storage bucket"));
+    expect(screen.getByPlaceholderText("orders/prod")).toBeTruthy();  // a prefix, not a file
+    fireEvent.change(screen.getAllByLabelText("Bucket name")[0], { target: { value: "states" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan the move" }));
+    await waitFor(() => expect(sent("POST", "/api/infra/environments/e1/place/plan")[0]?.body).toEqual({ kind: "gcs", bucket: "states" }));
+    cleanup();
+    show(<WhereItLives env={env} account={{ ...account, provider: "oci" } as Account} />);
+    fireEvent.click(await screen.findByText("Move it to an OCI Object Storage bucket"));
+    fireEvent.change(screen.getAllByLabelText("Object Storage namespace")[0], { target: { value: "axns" } });
+    fireEvent.change(screen.getAllByLabelText("Bucket name")[0], { target: { value: "states" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan the move" }));
+    await waitFor(() => expect(sent("POST", "/api/infra/environments/e1/place/plan")[1]?.body).toEqual({ kind: "oci", namespace: "axns", bucket: "states", region: "eu-west-1" }));
+  });
 });

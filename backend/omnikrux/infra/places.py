@@ -62,7 +62,10 @@ _STATE_KEY = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 _STORAGE = re.compile(r"^[a-z0-9]{3,24}$")
 _CONTAINER = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$")
 _GROUP = re.compile(r"^[A-Za-z0-9._()-]{1,90}$")
-PROVIDER_OF = {"s3": "aws", "azurerm": "azure"}
+_GCS = re.compile(r"^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$")
+_OCI_BUCKET = re.compile(r"^[A-Za-z0-9._-]{1,63}$")
+_NAMESPACE = re.compile(r"^[a-z0-9]{1,63}$")
+PROVIDER_OF = {"s3": "aws", "azurerm": "azure", "gcs": "gcp", "oci": "oci"}
 NO_AUDIT = "The audit log can't be written, so nothing was committed."
 
 
@@ -634,8 +637,9 @@ async def applied(state, session, environment: Environment, plan: Plan) -> None:
 
 
 class PlaceIn(BaseModel):
-    kind: Literal["omnikrux", "s3", "azurerm"]
+    kind: Literal["omnikrux", "s3", "azurerm", "gcs", "oci"]
     bucket: str | None = Field(default=None, max_length=63)
+    namespace: str | None = Field(default=None, max_length=63)  # OCI Object Storage
     key: str | None = Field(default=None, max_length=500)
     region: str | None = Field(default=None, max_length=40)
     storage_account: str | None = Field(default=None, max_length=24)
@@ -644,7 +648,8 @@ class PlaceIn(BaseModel):
 
 
 def place_out(place: dict | None) -> dict:
-    fields = ("bucket", "key", "region", "storage_account", "container", "resource_group")
+    fields = ("bucket", "key", "region", "storage_account", "container", "resource_group",
+              "namespace")  # fmt: skip
     place = place or {"kind": "omnikrux"}
     return {"kind": place["kind"]} | {f: place.get(f) for f in fields} | {"encrypted": True}
 
@@ -652,9 +657,23 @@ def place_out(place: dict | None) -> dict:
 def _checked_place(body: PlaceIn, environment: Environment) -> dict | None:
     if body.kind == "omnikrux":
         return None
-    key = body.key or f"{_safe(environment.service)}/{_safe(environment.name)}.tfstate"
+    key = f"{_safe(environment.service)}/{_safe(environment.name)}"
+    key = body.key or (key if body.kind == "gcs" else f"{key}.tfstate")  # gcs: a folder (prefix)
     if not _STATE_KEY.match(key) or ".." in key.split("/"):
         raise fail(422, "invalid_place", "The key takes letters, digits, `.`, `_`, `-` and `/`.")
+    if body.kind == "gcs":
+        if not (body.bucket and _GCS.match(body.bucket)):
+            raise fail(422, "invalid_place", "Give the bucket's name.")
+        return {"kind": "gcs", "bucket": body.bucket, "key": key}
+    if body.kind == "oci":
+        if not (body.namespace and _NAMESPACE.match(body.namespace)):
+            raise fail(422, "invalid_place", "Give the Object Storage namespace.")
+        if not (body.bucket and _OCI_BUCKET.match(body.bucket)):
+            raise fail(422, "invalid_place", "Give the bucket's name.")
+        if not (body.region and _REGION.match(body.region)):
+            raise fail(422, "invalid_place", "Give the bucket's region.")
+        return {"kind": "oci", "namespace": body.namespace, "bucket": body.bucket, "key": key,
+                "region": body.region}  # fmt: skip
     if body.kind == "s3":
         if not (body.bucket and _BUCKET.match(body.bucket)):
             raise fail(422, "invalid_place", "Give the bucket's name.")
@@ -910,6 +929,10 @@ async def _moved(state, session, move, started, outcome: str, said: str | None) 
 
 async def _remove_old(state, accounts: dict[str, str], place: dict) -> None:
     provider = PROVIDER_OF[place["kind"]]
+    if provider == "oci":
+        # shortcut: removing needs a signed OCI call with the API key the hub keeps, so the move
+        # says the old copy is left; remove it here once the hub lends OCI calls (L30)
+        raise CloudError("OCI removal is not wired yet.")
     account_id = next(a for a, p in accounts.items() if p == provider)
     login = next(iter(await state.runs.writers({account_id: provider})))
     lent = await state.hub_cloud.creds(login)
@@ -918,6 +941,14 @@ async def _remove_old(state, accounts: dict[str, str], place: dict) -> None:
         await asyncio.to_thread(
             state.aws_call, "s3", "delete_object", "remove the old state copy", place["region"],
             state.endpoints, keys, Bucket=place["bucket"], Key=place["key"],
+        )  # fmt: skip
+        return
+    if provider == "gcp":  # the gcs backend keeps the state at <prefix>/default.tfstate
+        name = quote(f"{place['key']}/default.tfstate", safe="")
+        await state.http.text(
+            "DELETE", f"{state.endpoints.url('gcp_storage')}/storage/v1/b/{place['bucket']}/o/{name}",
+            cloud="Google Cloud", action="remove the old state copy",
+            headers={"Authorization": f"Bearer {lent['token']}"},
         )  # fmt: skip
         return
     # shortcut: written from the Storage REST docs, not yet tried against a live Azure; check it
@@ -950,6 +981,7 @@ class StateBucket(BaseModel):
     name: str = Field(min_length=3, max_length=63)
     region: str = Field(min_length=1, max_length=40)
     storage_account: str | None = Field(default=None, max_length=24)  # Azure
+    namespace: str | None = Field(default=None, max_length=63)  # OCI
 
 
 @router.post("/accounts/{account_id}/state-bucket/plan", status_code=201)
@@ -957,8 +989,8 @@ async def plan_state_bucket(account_id: str, body: StateBucket, request: Request
     """A normal plan of a private, versioned, encrypted bucket in its own environment. Nothing
     is made until the user applies it (a bucket costs money)."""
     account = await _account_or_404(session, account_id)
-    if account.provider not in ("aws", "azure"):
-        raise fail(422, "not_yet", "State buckets come for AWS and Azure first.")
+    if account.provider not in ("aws", "azure", "gcp", "oci"):
+        raise fail(422, "not_yet", "State buckets come for AWS, Azure, Google Cloud and OCI.")
     if not (_BUCKET.match(body.name) and _REGION.match(body.region)):
         raise fail(
             422,
@@ -970,6 +1002,10 @@ async def plan_state_bucket(account_id: str, body: StateBucket, request: Request
         if not (body.storage_account and _STORAGE.match(body.storage_account)):
             raise fail(422, "invalid_place", "Give the storage account's name.")
         extras = {"name": body.storage_account}
+    elif account.provider in ("gcp", "oci"):
+        if account.provider == "oci" and not (body.namespace and _NAMESPACE.match(body.namespace)):
+            raise fail(422, "invalid_place", "Give the Object Storage namespace.")
+        extras = {"name": body.name}
     name = slug(body.name)
     environment = await session.scalar(
         select(Environment).where(Environment.service == STATE_SERVICE, Environment.name == name)
@@ -992,7 +1028,12 @@ async def plan_state_bucket(account_id: str, body: StateBucket, request: Request
     except Busy:
         raise fail(409, "run_going", RUN_GOING) from None
     place = {"kind": "s3", "bucket": body.name, "region": body.region}
-    if account.provider == "azure":
+    if account.provider == "gcp":
+        place = {"kind": "gcs", "bucket": body.name}
+    elif account.provider == "oci":
+        place = {"kind": "oci", "namespace": body.namespace, "bucket": body.name,
+                 "region": body.region}  # fmt: skip
+    elif account.provider == "azure":
         group = slug(f"{STATE_SERVICE}-{name}-{body.region}", 90)
         place = {"kind": "azurerm", "storage_account": body.storage_account, "container": "data",
                  "resource_group": group}  # fmt: skip
