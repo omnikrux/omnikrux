@@ -9,13 +9,13 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.hub.models import NoticeRecord, NoticeState
+from omnikrux.hub.people.gate import ACCOUNT_APPS
 from omnikrux.security.identity import HUB_APP, SATISFIES, Identity, can
 
 KEEP = 500
 PAGE = 100
 READ_DAYS = 30
 CHUNK = 200
-ACCOUNT_APPS = (HUB_APP, "email", "calendar")  # whose people see a hub notice about an account
 
 
 def iso(value: datetime | None) -> str | None:
@@ -25,7 +25,7 @@ def iso(value: datetime | None) -> str | None:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _sees(identity: Identity, row: NoticeRecord) -> bool:
+def _sees(identity: Identity, row: NoticeRecord, held: set[str]) -> bool:
     """At least Viewer on the notice's app, covering its scope. The hub's own notices belong to
     OmniKrux; those about an account are for the people of the apps that use accounts."""
     if row.app == "hub":
@@ -43,7 +43,7 @@ def _sees(identity: Identity, row: NoticeRecord) -> bool:
             environment=row.environment,
         )
         if scoped
-        else any(g.app == app and "viewer" in SATISFIES[g.role] for g in identity.grants)
+        else app in held
         for app in apps
     )
 
@@ -95,10 +95,11 @@ class Notices:
                 .offset(KEEP - 1)
                 .limit(1)
             ).scalar_subquery()
-            await session.execute(
+            capped = await session.execute(
                 delete(NoticeRecord).where(NoticeRecord.app == app, NoticeRecord.id < oldest_kept)
             )
-            await self._drop_orphans(session)
+            if capped.rowcount:
+                await self._drop_orphans(session)
             await session.commit()
             return row.id
 
@@ -116,15 +117,15 @@ class Notices:
         *,
         after: int | None = None,
         only: int | None = None,
-        limit: int = PAGE,
+        limit: int | None = PAGE,
     ) -> list[tuple[NoticeRecord, NoticeState | None]]:
-        """The newest `limit` notices this person may see and has not dismissed, with their own
+        """The newest `limit` notices (all of them when None) this person may see and has not dismissed, with their own
         state. Rows are fetched in chunks and checked one by one until the page is full, so
         paging stays right after the grant filter."""
         if identity is None:
             return []
         held = {g.app for g in identity.grants if "viewer" in SATISFIES[g.role]}
-        stored = (held - {HUB_APP}) | ({"hub"} if held & set(ACCOUNT_APPS) else set())
+        stored = (held - {HUB_APP}) | ({"hub"} if held & ACCOUNT_APPS else set())
         query = (
             select(NoticeRecord, NoticeState)
             .outerjoin(
@@ -147,10 +148,11 @@ class Notices:
             query = query.where(NoticeRecord.id == only)
         found: list[tuple[NoticeRecord, NoticeState | None]] = []
         below: int | None = None
-        while len(found) < limit:
+        while limit is None or len(found) < limit:
             page = query if below is None else query.where(NoticeRecord.id < below)
             rows = (await session.execute(page)).all()
-            found += [(n, s) for n, s in rows if _sees(identity, n)][: limit - len(found)]
+            found += [(n, s) for n, s in rows if _sees(identity, n, held)]
+            found = found if limit is None else found[:limit]
             if len(rows) < CHUNK:
                 break
             below = rows[-1][0].id
@@ -171,10 +173,11 @@ class Notices:
             read_by_someone = exists().where(
                 NoticeState.notice_id == NoticeRecord.id, NoticeState.read_at.is_not(None)
             )
-            await session.execute(
+            aged = await session.execute(
                 delete(NoticeRecord).where(NoticeRecord.created_at < expired, read_by_someone)
             )
-            await self._drop_orphans(session)
+            if aged.rowcount:
+                await self._drop_orphans(session)
             await session.commit()
             rows = await self._visible(
                 session, identity, accounts, after=after, limit=min(limit, PAGE)
@@ -196,13 +199,12 @@ class Notices:
     async def _set(
         self, session: AsyncSession, person: str, ids: Collection[int], **values
     ) -> None:
-        for notice_id in ids:
-            row = {"notice_id": notice_id, "person_id": person, **values}
-            await session.execute(
-                insert(NoticeState)
-                .values(**row)
-                .on_conflict_do_update(index_elements=["notice_id", "person_id"], set_=values)
-            )
+        rows = [{"notice_id": i, "person_id": person, "dismissed": False, **values} for i in ids]
+        await session.execute(
+            insert(NoticeState)
+            .values(rows)
+            .on_conflict_do_update(index_elements=["notice_id", "person_id"], set_=values)
+        )
 
     async def mark_read(
         self,
@@ -212,7 +214,7 @@ class Notices:
     ) -> None:
         """One notice, or all this person sees when `notice_id` is None; only their own state."""
         async with self._sessionmaker() as session:
-            rows = await self._visible(session, identity, accounts, only=notice_id, limit=KEEP * 20)
+            rows = await self._visible(session, identity, accounts, only=notice_id, limit=None)
             unread = [n.id for n, s in rows if s is None or s.read_at is None]
             if identity is not None and unread:
                 await self._set(session, identity.id, unread, read_at=datetime.now(UTC))
@@ -227,7 +229,7 @@ class Notices:
         """Hides one notice from this person, or every one they have read when `notice_id` is
         None. A notice they cannot see is left alone, as if it were already gone."""
         async with self._sessionmaker() as session:
-            rows = await self._visible(session, identity, accounts, only=notice_id, limit=KEEP * 20)
+            rows = await self._visible(session, identity, accounts, only=notice_id, limit=None)
             ids = [n.id for n, s in rows if notice_id is not None or (s and s.read_at)]
             if identity is not None and ids:
                 await self._set(session, identity.id, ids, dismissed=True)

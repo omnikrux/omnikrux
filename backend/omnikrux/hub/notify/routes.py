@@ -129,10 +129,7 @@ async def change_channel(channel_id: str, body: ChannelPatch, request: Request) 
     )
     async with audited_change(request, "channel_change", "Channel", name, {"kind": channel.kind}):
         by = await _maker(request, channel.kind)
-        moved = settings.get("account_id") != channel.settings.get("account_id")
-        changed = await _store(request).change(
-            channel_id, name, settings, secret, by if moved else None
-        )
+        changed = await _store(request).change(channel_id, name, settings, secret, by)
     return changed.out()
 
 

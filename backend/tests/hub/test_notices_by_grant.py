@@ -199,3 +199,24 @@ def test_the_migration_goes_up_and_down(tmp_path):
         assert "created_by" not in columns
         command.upgrade(config, "h0009")
     engine.dispose()
+
+
+def test_the_hubs_own_notices_go_to_omnikrux_and_account_notices_to_their_people(hub):
+    ana = _person(hub, "ana", Grant("viewer", "email"))
+    _person(hub, "bo", Grant("viewer", "email"))
+    kube = _person(hub, "kube", Grant("viewer", "kubernetes"))
+    omni = _person(hub, "omni", Grant("viewer", "omnikrux"))
+    store = hub.app.state.accounts.store
+    account = hub.run(
+        store.upsert_password("imap", "a@example.com", ["mail.send"], "pw", {}, None, owner=ana.id)
+    )
+    _add(hub, "hub", "Break-glass sign-in")
+    _add(hub, "hub", "Sign-in expired", account_id=account.id)
+    _as(hub, kube)
+    assert _titles(hub) == set()
+    _as(hub, omni)
+    assert _titles(hub) == {"Break-glass sign-in"}  # the account's notice is not theirs
+    _as(hub, ana)
+    assert _titles(hub) == {"Sign-in expired"}
+    _as(hub, _person(hub, "cal", Grant("viewer", "calendar")))
+    assert _titles(hub) == set()
