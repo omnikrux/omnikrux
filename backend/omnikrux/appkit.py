@@ -33,6 +33,7 @@ from omnikrux.kube.tokens import (
     ClusterUnavailable,
     TokenSource,
 )
+from omnikrux.security.identity import IdentityFromHub
 from omnikrux.validation import validation_error
 from omnikrux.web_security import CrossOriginWriteGuard
 
@@ -405,10 +406,11 @@ class BodyLimitGuard:
 
 
 def secure_app(app: FastAPI, settings: Settings) -> None:
-    """The gates every app has: the join key (only the hub calls an app) and same-origin writes
-    (the hub passes on the browser's Origin and Host)."""
+    """The gates every app has: the join key (only the hub calls an app), same-origin writes
+    (the hub passes on the browser's Origin and Host) and the caller the hub signed in."""
     assert settings.join_key, "an app needs the join key"
     app.add_exception_handler(RequestValidationError, validation_error)
+    app.add_middleware(IdentityFromHub)  # innermost: only after the join key matched
     app.add_middleware(CrossOriginWriteGuard)
     app.add_middleware(JoinKeyGuard, key=settings.join_key)
     app.add_middleware(BodyLimitGuard)

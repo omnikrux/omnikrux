@@ -4,12 +4,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from fastapi.testclient import TestClient
 
 from omnikrux.config import Settings
 from omnikrux.hub.main import create_app as create_hub
 from tests.clusters.test_kubeconfig import kc
 from tests.hub.split import HUB_KEYS
+from tests.signin import SignedInClient
 
 
 def create_app(settings: Settings):
@@ -29,10 +29,17 @@ def test_unreadable_kubeconfig_warns_and_startup_continues(tmp_path, monkeypatch
 
     monkeypatch.setattr(Path, "read_text", deny)
     app = create_app(Settings(data_dir=tmp_path, kubeconfig=str(path)))
-    with caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"), TestClient(app) as client:
+    with (
+        caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"),
+        SignedInClient(app) as client,
+    ):
         assert client.get("/api/health").json() == {"status": "ok"}
         assert client.get("/api/clusters").json() == []
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    warnings = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and r.name.endswith("startup")
+    ]
     assert len(warnings) == 1
     assert str(path) in warnings[0]
     assert "--user" in warnings[0]
@@ -44,12 +51,16 @@ def test_kubeconfig_that_is_not_utf8_warns_and_keeps_clusters(tmp_path, caplog):
     first.write_bytes(kc([("kind-c", "https://127.0.0.1:6445", None)]).encode("utf-16"))
     with (
         caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"),
-        TestClient(create_app(settings)) as client,
+        SignedInClient(create_app(settings)) as client,
     ):
         assert client.get("/api/health").json() == {"status": "ok"}
         names = sorted(c["name"] for c in client.get("/api/clusters").json())
     assert names == ["kind-a", "kind-b"]  # reconcile skipped
-    [warning] = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    [warning] = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and r.name.endswith("startup")
+    ]
     assert str(first) in warning and "UTF-8" in warning
 
 
@@ -61,7 +72,7 @@ def test_int_context_name_does_not_stop_startup(tmp_path):
         ),
         encoding="utf-8",
     )
-    with TestClient(create_app(Settings(data_dir=tmp_path, kubeconfig=str(path)))) as client:
+    with SignedInClient(create_app(Settings(data_dir=tmp_path, kubeconfig=str(path)))) as client:
         assert [c["name"] for c in client.get("/api/clusters").json()] == ["2024"]
 
 
@@ -82,14 +93,14 @@ def test_unexpected_error_in_one_file_skips_only_that_file(tmp_path, monkeypatch
     settings = Settings(data_dir=tmp_path, kubeconfig=os.pathsep.join([str(bad), str(good)]))
     with (
         caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"),
-        TestClient(create_app(settings)) as client,
+        SignedInClient(create_app(settings)) as client,
     ):
         assert [c["name"] for c in client.get("/api/clusters").json()] == ["kind-omnikrux-dev"]
     assert any(str(bad) in r.getMessage() and "KeyError" in r.getMessage() for r in caplog.records)
 
 
 def _names(settings: Settings) -> list[str]:
-    with TestClient(create_app(settings)) as client:
+    with SignedInClient(create_app(settings)) as client:
         return sorted(c["name"] for c in client.get("/api/clusters").json())
 
 
@@ -150,11 +161,15 @@ def test_first_file_wins_for_a_context_defined_twice(tmp_path, caplog):
         caplog.clear()
         with (
             caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"),
-            TestClient(create_app(settings)) as client,
+            SignedInClient(create_app(settings)) as client,
         ):
             servers = {c["name"]: c["server"] for c in client.get("/api/clusters").json()}
         assert servers == {"shared": "https://127.0.0.1:6443", "kind-b": "https://127.0.0.1:6444"}
-        [warning] = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        [warning] = [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno == logging.WARNING and r.name.endswith("startup")
+        ]
         assert "shared" in warning and str(first) in warning and str(second) in warning
 
 
@@ -198,7 +213,7 @@ def test_reconcile_error_does_not_stop_startup(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(ClusterRegistry, "reconcile_files", broken)
     with (
         caplog.at_level(logging.WARNING, logger="omnikrux.hub.startup"),
-        TestClient(create_app(settings)) as client,
+        SignedInClient(create_app(settings)) as client,
     ):
         assert client.get("/api/health").json() == {"status": "ok"}
         names = sorted(c["name"] for c in client.get("/api/clusters").json())
@@ -210,7 +225,7 @@ def test_startup_reconcile_forgets_removed_clusters_in_the_hub(tmp_path, monkeyp
     from omnikrux.hub.apps import RemoteApps
 
     first, _, settings = _two_files(tmp_path)
-    with TestClient(create_app(settings)) as client:
+    with SignedInClient(create_app(settings)) as client:
         gone = {c["id"] for c in client.get("/api/clusters").json() if c["name"] == "kind-a"}
     forgotten: list[str] = []
     real_forget = RemoteApps.forget

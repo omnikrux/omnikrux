@@ -1,9 +1,18 @@
 """The hub's own tables: registered apps, its settings, mail and calendar accounts, notification
-channels and notices."""
+channels, notices, and who may sign in (people, sessions, grants, service tokens)."""
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, LargeBinary, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from omnikrux.db import Base
@@ -83,3 +92,66 @@ class NoticeRecord(Base):
     level: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserRecord(Base):
+    """A person: signed in once through single sign-on, or the break-glass administrator."""
+
+    __tablename__ = "hub_users"
+    __table_args__ = (UniqueConstraint("issuer", "subject"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String)  # "sso" or "break_glass"
+    issuer: Mapped[str] = mapped_column(String)  # "local" for break-glass
+    subject: Mapped[str] = mapped_column(String)  # the provider's id, or the username
+    email: Mapped[str | None] = mapped_column(String, nullable=True)
+    name: Mapped[str] = mapped_column(String)
+    groups: Mapped[list] = mapped_column(JSON, default=list)
+    password_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    totp_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    totp_step: Mapped[int] = mapped_column(Integer, default=0)  # the last code used (no replay)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SessionRecord(Base):
+    """A signed-in browser; `id` is the SHA-256 of its cookie, never the cookie itself."""
+
+    __tablename__ = "hub_sessions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    method: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class GrantRecord(Base):
+    """A role on an app (and scope) for a user, a group or a service token."""
+
+    __tablename__ = "hub_grants"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    subject_kind: Mapped[str] = mapped_column(String)  # "user", "group" or "token"
+    subject: Mapped[str] = mapped_column(String, index=True)
+    role: Mapped[str] = mapped_column(String)
+    app: Mapped[str] = mapped_column(String)
+    scope: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class TokenRecord(Base):
+    """A service token; `hash` is the SHA-256 of the token, which is shown once."""
+
+    __tablename__ = "hub_tokens"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    hash: Mapped[str] = mapped_column(String, unique=True)
+    created_by: Mapped[str] = mapped_column(String)
+    # The maker's user id: a token is cut back to what its maker still holds, on every use.
+    created_by_id: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

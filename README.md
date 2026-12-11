@@ -11,7 +11,7 @@
 
 OmniKrux is a web console for your infrastructure that runs on your own machine or in a cluster. A small hub holds the shell, your clusters and the audit log, and each app (Kubernetes, Monitoring) runs in its own container next to it. Point it at your kubeconfig and cloud logins, and it shows every cluster in one place: what is running, what is failing, its logs and metrics, and safe ways to change it.
 
-> **Early alpha.** OmniKrux has no login yet, so run it on your own machine only (the commands below keep it on `127.0.0.1`).
+> **Early alpha.** Sign in with your single sign-on provider, or with the break-glass administrator created from the setup code in the log at first start. Roles inside each app are still coming: anyone with access to an app can change things in it, so give app access only to people you trust with it.
 
 ## What it does
 
