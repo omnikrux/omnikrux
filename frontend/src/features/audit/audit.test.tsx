@@ -4,7 +4,7 @@ import { useReducer } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { AuditRecord, Cluster } from "../../api/types";
+import type { AuditChain, AuditRecord, Cluster } from "../../api/types";
 import { AuditView } from "./AuditView";
 import { ACTION_GROUPS, outcomeOf, recordActionLabel, whatOf } from "./labels";
 import { fakeColumnLayout } from "../../test/layout";
@@ -38,13 +38,16 @@ const CLUSTERS = [cluster("c1", "prod-gke", "gke"), cluster("c2", "dev-aks", "ak
 const record = (id: number, over: Partial<AuditRecord> = {}): AuditRecord => ({
   id, started_at: "2026-11-07T10:00:00Z", finished_at: "2026-11-07T10:00:01Z", actor: "local", action: "scale", app: "kubernetes",
   cluster_id: "c1", cluster_name: "prod-gke", provider: "gke", namespace: "payments", kind: "deployments.apps",
-  name: `web-${id}`, outcome: "succeeded", message: "Scaled to 3 replicas.", diff: null, details: null, ...over,
+  name: `web-${id}`, outcome: "succeeded", message: "Scaled to 3 replicas.", diff: null, details: null, chained: true, ...over,
 });
 
-function serve(pages: (url: URL) => { records: AuditRecord[]; next_before: number | null }) {
+const INTACT: AuditChain = { intact: true, broken_id: null, broken_at: null, checked_at: new Date().toISOString() };
+
+function serve(pages: (url: URL) => { records: AuditRecord[]; next_before: number | null }, chain: AuditChain = INTACT) {
   const urls: URL[] = [];
   vi.stubGlobal("fetch", vi.fn((url: string) => {
     if (url === "/api/clusters") return json(CLUSTERS);
+    if (url === "/api/audit/chain") return json(chain);
     if (url === "/api/audit/clusters") return json([]);
     const u = new URL(url, "http://x");
     urls.push(u);
@@ -675,5 +678,50 @@ describe("cloud account edit label", () => {
     const label = recordActionLabel({ app: "kubernetes", action: "cloud_account_edit", details: { name: "New", regions: ["eu-west-1"] } });
     expect(label).toBe("Edited a cloud account (name, regions)");
     expect(recordActionLabel({ app: "kubernetes", action: "cloud_account_edit", details: { regions: ["x"] } })).toBe("Edited a cloud account (regions)");
+  });
+});
+
+describe("audit as proof", () => {
+  it("says the chain is intact and when it was checked", async () => {
+    serve(() => ({ records: [record(1)], next_before: null }));
+    show();
+    expect(await screen.findByText("Chain intact")).toBeTruthy();
+    expect(screen.getByText(/^checked .* ago$/)).toBeTruthy();
+  });
+
+  it("says where the chain breaks", async () => {
+    serve(() => ({ records: [record(1)], next_before: null }), { ...INTACT, intact: false, broken_id: 18204, broken_at: "2026-12-03T10:00:00Z" });
+    show();
+    expect(await screen.findByText(/^Chain broken at record 18,204, /)).toBeTruthy();
+  });
+
+  it("exports a date range as CSV or JSON from the hub", async () => {
+    serve(() => ({ records: [record(1)], next_before: null }));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+    const panel = within(screen.getByRole("group", { name: "Export the audit log" }));
+    fireEvent.change(panel.getByLabelText("From"), { target: { value: "2026-11-01" } });
+    fireEvent.change(panel.getByLabelText("To"), { target: { value: "2026-11-30" } });
+    expect(panel.getByRole("link", { name: "Download CSV" }).getAttribute("href")).toBe("/api/audit/export?start=2026-11-01&end=2026-11-30&format=csv");
+    fireEvent.change(panel.getByLabelText("Format"), { target: { value: "json" } });
+    expect(panel.getByRole("link", { name: "Download JSON" }).getAttribute("href")).toContain("format=json");
+    fireEvent.change(panel.getByLabelText("From"), { target: { value: "2026-12-01" } });
+    expect(panel.queryByRole("link")).toBeNull();
+    expect((panel.getByRole("button", { name: "Download JSON" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("marks records written before the chain, and names OmniKrux for its own records", async () => {
+    serve(() => ({
+      records: [
+        record(2, { app: "hub", action: "audit_chain_start", cluster_id: "", cluster_name: "", provider: "", namespace: null, kind: "Audit trail", name: null, message: "Tamper evidence started." }),
+        record(1, { chained: false }),
+      ],
+      next_before: null,
+    }));
+    show();
+    const row = await screen.findByRole("row", { name: /Started the audit chain/ });
+    expect(within(row).getByLabelText("OmniKrux")).toBeTruthy();
+    fireEvent.click(screen.getByText("web-1"));
+    expect(await screen.findByText(/Record 1, before the chain/)).toBeTruthy();
   });
 });

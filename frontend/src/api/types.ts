@@ -682,7 +682,7 @@ export interface AuditRecord {
   actor: string;
   action: AuditAction | string;
   /** Which app made the change; Monitoring entries have no cluster or provider. */
-  app: "kubernetes" | "monitoring" | "infra";
+  app: "kubernetes" | "monitoring" | "infra" | "hub";
   cluster_id: string;
   cluster_name: string;
   provider: string;
@@ -693,6 +693,16 @@ export interface AuditRecord {
   message: string | null;
   diff: string | null;
   details: Record<string, unknown> | null;
+  /** In the hash chain; false for records written before the chain started. */
+  chained: boolean;
+}
+
+/** Whether the audit hash chain checks out, and where it first breaks. */
+export interface AuditChain {
+  intact: boolean;
+  broken_id: number | null;
+  broken_at: string | null;
+  checked_at: string;
 }
 
 export interface AuditPage {

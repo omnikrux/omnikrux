@@ -61,6 +61,7 @@
 }
 
 .field select,
+.field input[type="date"],
 .search {
   box-sizing: border-box;
   height: 28px;
@@ -101,6 +102,55 @@
 .btn:disabled {
   color: var(--ink-3);
   cursor: default;
+}
+
+/* The chain verdict and Export sit at the end of the title row. */
+.proof {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+}
+
+.checked {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.exportPanel {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  background: var(--surf);
+}
+
+.exportPanel .count {
+  flex-basis: 100%;
+}
+
+.link {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .state {
