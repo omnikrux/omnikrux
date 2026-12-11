@@ -6,7 +6,6 @@ import { ago, type Overview } from "../api";
 import { Lock, Mark } from "../Landing";
 import { plural } from "../discovery/parts";
 import { adopt, adoptPreview, createEnvironment, goneText, useAccountRegions, useEnvironments, type AdoptRow, type EnvStatus, type Environment } from "./api";
-import { ORACLE_LATER } from "./model";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
@@ -107,7 +106,6 @@ function Adopt({ service, environment, onClose }: { service: string; environment
   useEffect(() => {
     adoptPreview(service, environment).then(r => { setRows(r.resources); setChosen(r.resources.filter(x => x.include).map(x => x.id)); }, err => setError(failure(err)));
   }, [service, environment]);
-  const oracle = rows?.some(r => r.provider === "oci" && chosen.includes(r.id)) ?? false;
   const optional = rows?.filter(r => r.pickable && !r.include) ?? [];
   const leftOut = rows?.filter(r => !r.pickable && !r.include) ?? [];
   const what = (r: AdoptRow) => <><Mark provider={r.provider} /><span><b>{r.name}</b><small>{r.type}</small>{r.reason && <small className={styles.warn}>{r.reason}</small>}</span></>;
@@ -146,8 +144,7 @@ function Adopt({ service, environment, onClose }: { service: string; environment
       )}
       {rows && <p><a href="#/infra/split">Open Split</a></p>}
       {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
-      {oracle && <p className={shared.hint}>{ORACLE_LATER} Adopting needs a plan, so a group with Oracle resources in it cannot be adopted yet.</p>}
-      {rows && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || oracle || chosen.length === 0} onClick={go}>{busy ? "Writing the definitions…" : `Adopt ${chosen.length} ${chosen.length === 1 ? "resource" : "resources"}`}</button>}
+      {rows && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || chosen.length === 0} onClick={go}>{busy ? "Writing the definitions…" : `Adopt ${chosen.length} ${chosen.length === 1 ? "resource" : "resources"}`}</button>}
     </Panel>
   );
 }
