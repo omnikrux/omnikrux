@@ -2,15 +2,17 @@
 """A stand-in for the Azure CLI inside one OpenTofu run. The azurerm provider asks `az` for a
 token; this answers with the short-lived Resource Manager token the hub lent for this run (the
 file `OMNIKRUX_AZ_TOKEN` names). It holds no login and answers nothing else.
-shortcut: written from the provider's Azure CLI authorizer, not yet tried against a live Azure;
-check it on the first real Azure apply."""
+Checked against the real azurerm 5.14.0 up to its first Resource Manager request (L32).
+shortcut: not yet tried against a live Azure; check it on the first real Azure apply."""
 
+import base64
 import json
 import os
 import sys
 from datetime import UTC, datetime, timedelta
 
 ARM = ("https://management.azure.com", "https://management.core.windows.net")
+GRAPH = "https://graph.microsoft.com"
 
 
 class Refused(Exception):
@@ -30,8 +32,8 @@ def answer(args: list[str], lent: dict) -> dict:
     words = [arg for arg in args if not arg.startswith("-")]
     if words[:1] == ["version"]:
         return {"azure-cli": "2.70.0", "azure-cli-core": "2.70.0", "extensions": {}}
-    if words[:2] == ["account", "show"]:
-        return {
+    if words[:2] in (["account", "show"], ["account", "list"]):
+        account = {
             "id": lent["subscription_id"],
             "name": lent["subscription_id"],
             "tenantId": lent["tenant_id"],
@@ -39,14 +41,19 @@ def answer(args: list[str], lent: dict) -> dict:
             "state": "Enabled",
             "user": {"name": "omnikrux", "type": "servicePrincipal"},
         }
+        return account if words[1] == "show" else [account]  # azurerm 5.x lists, then picks
     if words[:2] == ["account", "get-access-token"]:
         target = option(args, "--resource") or option(args, "--scope") or ARM[0]
-        if not target.removesuffix("/.default").rstrip("/").startswith(ARM):
+        audience = target.removesuffix("/.default").rstrip("/")
+        token = lent["token"]
+        if audience == GRAPH:  # azurerm reads its tenant and object id from a Graph token
+            token = claims_only(token)
+        elif not audience.startswith(ARM):
             raise Refused(f"OmniKrux lends an Azure Resource Manager token only, not one for {target}.")
         expires = lent.get("expires_at")
         until = datetime.fromisoformat(expires) if expires else datetime.now(UTC) + timedelta(minutes=5)
         return {
-            "accessToken": lent["token"],
+            "accessToken": token,
             "expiresOn": until.astimezone().strftime("%Y-%m-%d %H:%M:%S.%f"),
             "expires_on": int(until.timestamp()),
             "subscription": lent["subscription_id"],
@@ -54,6 +61,22 @@ def answer(args: list[str], lent: dict) -> dict:
             "tokenType": "Bearer",
         }
     raise Refused("OmniKrux answers only the Azure CLI calls OpenTofu needs for a token.")
+
+
+def claims_only(token: str) -> str:
+    """An unsigned token holding the lent token's claims, for Microsoft Graph's audience: enough
+    for azurerm to read who it is, refused by Graph itself, so no Graph access is lent."""
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+    except (IndexError, ValueError):
+        raise Refused("The lent Azure token can't be read for azurerm's sign-in check.") from None
+    if not isinstance(claims, dict):
+        raise Refused("The lent Azure token can't be read for azurerm's sign-in check.")
+
+    def part(value: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'none', 'typ': 'JWT'})}.{part(claims | {'aud': GRAPH})}."
 
 
 if __name__ == "__main__":
