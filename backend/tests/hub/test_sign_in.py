@@ -266,6 +266,36 @@ def test_a_sign_in_started_in_another_browser_is_refused(hub, issuer):
     assert "another%20browser" in back.headers["location"]
 
 
+def sso_test(hub, issuer, **claims) -> httpx.Response:
+    """The signed-in admin presses Test sign-in: same browser, same session."""
+    started = hub.get("/api/hub/signin/sso?test=true", follow_redirects=False)
+    assert started.status_code == 303, started.text
+    query = parse_qs(urlsplit(started.headers["location"]).query)
+    hub.cookies.set(SIGNIN_COOKIE, started.cookies[SIGNIN_COOKIE], path="/api/hub/signin/")
+    issuer.answers(nonce=claims.pop("nonce", query["nonce"][0]), **claims)
+    return hub.get(
+        f"/api/hub/signin/callback?code=the-code&state={query['state'][0]}",
+        follow_redirects=False,
+    )
+
+
+def test_a_test_sign_in_shows_the_person_and_changes_nothing(hub, issuer):
+    page = sso_test(hub, issuer, sub="u9", email="<b>@example.com", groups=["ops"])
+    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+    assert "&lt;b&gt;@example.com" in page.text and "ops" in page.text
+    assert SESSION_COOKIE not in page.headers.get("set-cookie", "")
+    assert hub.get("/api/hub/me").json()["user"]["method"] == "break_glass"
+    assert [u["kind"] for u in hub.get("/api/hub/people").json()["users"]] == ["break_glass"]
+
+    refused = sso_test(hub, issuer, sub="u9", nonce="other")
+    assert refused.status_code == 200 and "be verified" in refused.text
+
+
+def test_a_test_sign_in_is_the_admins_only(hub, issuer):
+    hub.cookies.clear()
+    assert hub.get("/api/hub/signin/sso?test=true", follow_redirects=False).status_code == 401
+
+
 # Service tokens
 
 

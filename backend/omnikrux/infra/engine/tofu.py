@@ -71,11 +71,12 @@ class Run:
         for name, text in self.files.items():
             if "/" in name or "\\" in name or not name.endswith(".tf"):
                 raise ValueError(f"unexpected file name {name!r}")
-            (self.folder / name).write_text(text, encoding="utf-8")
+            # bytes, not text mode: on Windows that adds a CR per save, which OpenTofu rejects
+            (self.folder / name).write_bytes(text.encode())
         if self.state:
             (self.folder / STATE).write_bytes(self.state)
         if self.lock_file:
-            (self.folder / LOCK).write_text(self.lock_file, encoding="utf-8")
+            (self.folder / LOCK).write_bytes(self.lock_file.encode())
         return self
 
     def __exit__(self, *_exc) -> None:
