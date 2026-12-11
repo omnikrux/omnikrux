@@ -149,6 +149,65 @@ async def test_the_source_reads_the_change_from_the_activity_log(infra):
         assert got["reason"].startswith(f"arn:aws:iam::1:user/bo made this change from {how}, ")
 
 
+async def test_gcp_and_oci_audit_events_explain_who_and_how(infra):
+    t = await setup(infra)
+    await checked(t, [SIZE])
+    row = (await listed(t))["items"][0]
+
+    def gcp(agent, method="v1.compute.instances.setMachineType"):
+        return {"protoPayload": {"methodName": method,
+                                 "requestMetadata": {"callerSuppliedUserAgent": agent}}}  # fmt: skip
+
+    def oci(identity, action="PUT", name="UpdateInstance"):
+        return {"data": {"eventName": name, "identity": identity, "request": {"action": action}}}
+
+    cases = (
+        (
+            "gcp",
+            gcp("Mozilla/5.0 (Windows NT 10.0)"),
+            gcp("x", "v1.compute.instances.get"),
+            "the Google Cloud console",
+        ),
+        (
+            "gcp",
+            gcp("google-cloud-sdk gcloud/502.0.0"),
+            gcp("x", "beta.compute.instances.list"),
+            "the gcloud CLI",
+        ),
+        (
+            "gcp",
+            gcp("Terraform/1.9 terraform-provider-google/8.12.0"),
+            gcp("x", "x.get"),
+            "Terraform",
+        ),
+        (
+            "oci",
+            oci({"consoleSessionId": "csid1"}),
+            oci({}, "GET", "GetInstance"),
+            "the OCI Console",
+        ),
+        (
+            "oci",
+            oci({"userAgent": "Oracle-PythonCLI/3.50.0"}),
+            oci({}, "HEAD", "HeadObject"),
+            "the OCI CLI",
+        ),
+        (
+            "oci",
+            oci({"userAgent": "Oracle-JavaSDK/3.40"}),
+            oci({}, "GET", "ListVnics"),
+            "an OCI SDK",
+        ),
+    )
+    for provider, write, read, how in cases:
+        t.reader.history_answer = History(
+            [Event(NOW - timedelta(minutes=1), "bot", "Read", None, read),
+             Event(NOW - timedelta(minutes=5), "ana@example.com", "Update", None, write)],
+            None, "90 days")  # fmt: skip
+        got = await source(t, row, provider=provider)
+        assert (got["status"], got["who"], got["how"]) == ("found", "ana@example.com", how)
+
+
 async def test_no_event_and_a_failed_read_say_so_and_a_failure_is_not_kept(infra):
     t = await setup(infra)
     await checked(t, [SIZE])

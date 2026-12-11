@@ -32,6 +32,8 @@ from omnikrux.infra.providers.base import (
 )
 
 WINDOW = "400 days"  # Admin Activity audit logs are kept 400 days
+WRITE_PAGES = 10  # Admin Activity pages of 100 the watcher reads per project and round
+READS = ("get", "list", "aggregatedlist", "testiampermissions")  # rare in Admin Activity
 GOOGLE_RANGES = ["35.191.0.0/16", "130.211.0.0/22"]  # Google's proxies and health checks
 NO_PATH = "A path check covers Compute Engine VMs, Cloud SQL databases and load balancers."
 # (role to grant, API to enable) for each read
@@ -354,6 +356,34 @@ async def history(ctx: Ctx, found: Stored, cursor: str | None) -> History:
         (_event(e) for e in reply.get("entries") or []), key=lambda e: e.at, reverse=True
     )
     return History(events, reply.get("nextPageToken"), WINDOW)
+
+
+async def writes(
+    ctx: Ctx, projects: list[str], since: datetime, until: datetime
+) -> tuple[list[tuple[datetime, list[str]]], bool]:
+    """The drift watcher's read (L29c): the successful Admin Activity entries of the projects, as
+    (when, [resourceName]), and whether a project had more than WRITE_PAGES pages."""
+    url, found, cut = f"{ctx.endpoints.url('gcp_logging')}/v2/entries:list", [], False
+    for p in projects:
+        body = {
+            "resourceNames": [f"projects/{p}"],
+            "filter": f'logName="projects/{p}/logs/cloudaudit.googleapis.com%2Factivity" '
+            f'AND timestamp>="{since:%Y-%m-%dT%H:%M:%SZ}" AND timestamp<="{until:%Y-%m-%dT%H:%M:%SZ}"',
+            "pageSize": 100,
+        }
+        for _ in range(WRITE_PAGES):
+            reply = await _read(ctx, url, LOGS, p, body=body)
+            for e in reply.get("entries") or []:
+                pp, at = e.get("protoPayload") or {}, parse_time(e.get("timestamp"))
+                method = str(pp.get("methodName") or "").rsplit(".", 1)[-1].lower()
+                if at and pp.get("resourceName") and not pick(pp, "status.code") and not method.startswith(READS):  # fmt: skip
+                    found.append((at, [pp["resourceName"]]))
+            if not reply.get("nextPageToken"):
+                break
+            body["pageToken"] = reply["nextPageToken"]
+        else:
+            cut = True
+    return found, cut
 
 
 # ---------------------------------------------------------------- health

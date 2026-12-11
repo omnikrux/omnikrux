@@ -115,11 +115,18 @@ function StateCard({ env, account }: { env: Environment; account: Account | unde
   );
 }
 
+const KIND: Record<string, Exclude<Place["kind"], "omnikrux">> = { aws: "s3", azure: "azurerm", gcp: "gcs", oci: "oci" };
+const TO: Record<Exclude<Place["kind"], "omnikrux">, string> = {
+  s3: "an S3 bucket", azurerm: "Azure storage", gcs: "a Cloud Storage bucket", oci: "an OCI Object Storage bucket",
+};
+
 function Where({ place }: { place: Place }) {
   return <>
     <p className={styles.where}>{placeName[place.kind]}</p>
     <dl className={styles.facts}>
       {place.kind === "s3" && <><dt>Bucket</dt><dd>{place.bucket}</dd><dt>Region</dt><dd>{place.region}</dd><dt>Key</dt><dd><code>{place.key}</code></dd></>}
+      {place.kind === "gcs" && <><dt>Bucket</dt><dd>{place.bucket}</dd><dt>Prefix</dt><dd><code>{place.key}</code></dd></>}
+      {place.kind === "oci" && <><dt>Namespace</dt><dd>{place.namespace}</dd><dt>Bucket</dt><dd>{place.bucket}</dd><dt>Region</dt><dd>{place.region}</dd><dt>Key</dt><dd><code>{place.key}</code></dd></>}
       {place.kind === "azurerm" && <><dt>Storage account</dt><dd>{place.storage_account}</dd><dt>Container</dt><dd>{place.container}</dd><dt>Resource group</dt><dd>{place.resource_group}</dd><dt>Key</dt><dd><code>{place.key}</code></dd></>}
       <dt>Encryption</dt><dd>Encrypted, the key stays in OmniKrux</dd>
     </dl>
@@ -127,9 +134,9 @@ function Where({ place }: { place: Place }) {
 }
 
 function MoveForm({ env, account, place, busy, onPlan }: { env: Environment; account: Account; place: Place; busy: boolean; onPlan(t: PlaceTarget): void }) {
-  const kind = account.provider === "aws" ? "s3" : account.provider === "azure" ? "azurerm" : null;
+  const kind = KIND[account.provider] ?? null;
   const offer = suggested(account.id);
-  const [f, setF] = useState({ bucket: "", region: env.region, storage_account: "", container: "data", resource_group: "", key: "" });
+  const [f, setF] = useState({ bucket: "", region: env.region, storage_account: "", container: "data", resource_group: "", namespace: "", key: "" });
   const field = (name: keyof typeof f, label: string, required = true, placeholder?: string) => (
     <label className={styles.fl}>{label}
       <input className={shared.field} required={required} value={f[name]} spellCheck={false} placeholder={placeholder} onChange={e => setF({ ...f, [name]: e.target.value })} />
@@ -139,18 +146,22 @@ function MoveForm({ env, account, place, busy, onPlan }: { env: Environment; acc
   if (!kind) return <p className={shared.hint}>Keeping state in a {providerOf(account.provider).label} bucket comes later.</p>;
   return (
     <details className={styles.more}>
-      <summary>Move it to {kind === "s3" ? "an S3 bucket" : "Azure storage"}</summary>
+      <summary>Move it to {TO[kind]}</summary>
       <form onSubmit={e => {
         e.preventDefault();
         const key = f.key.trim() ? { key: f.key.trim() } : {};
         onPlan(kind === "s3" ? { kind, bucket: f.bucket.trim(), region: f.region.trim(), ...key }
+          : kind === "gcs" ? { kind, bucket: f.bucket.trim(), ...key }
+          : kind === "oci" ? { kind, namespace: f.namespace.trim(), bucket: f.bucket.trim(), region: f.region.trim(), ...key }
           : { kind, storage_account: f.storage_account.trim(), container: f.container.trim(), resource_group: f.resource_group.trim(), ...key });
       }}>
-        {offer && offer.kind === kind && <button type="button" className={`${shared.btn} ${shared.btnSm} ${styles.wrapBtn}`} onClick={() => setF({ ...f, ...offer, key: f.key })}>Use the bucket you planned: {offer.kind === "s3" ? offer.bucket : offer.kind === "azurerm" ? offer.storage_account : ""}</button>}
+        {offer && offer.kind === kind && <button type="button" className={`${shared.btn} ${shared.btnSm} ${styles.wrapBtn}`} onClick={() => setF({ ...f, ...offer, key: f.key })}>Use the bucket you planned: {offer.kind === "azurerm" ? offer.storage_account : offer.bucket}</button>}
         <div className={styles.fields}>
           {kind === "s3" ? <>{field("bucket", "Bucket name")}{field("region", "Bucket region")}</>
+            : kind === "gcs" ? field("bucket", "Bucket name")
+            : kind === "oci" ? <>{field("namespace", "Object Storage namespace")}{field("bucket", "Bucket name")}{field("region", "Bucket region")}</>
             : <>{field("storage_account", "Storage account")}{field("container", "Container")}{field("resource_group", "Resource group")}</>}
-          {field("key", "Key (optional)", false, `${folderPart(env.service)}/${folderPart(env.name)}.tfstate`)}
+          {field("key", kind === "gcs" ? "Prefix (optional)" : "Key (optional)", false, `${folderPart(env.service)}/${folderPart(env.name)}${kind === "gcs" ? "" : ".tfstate"}`)}
         </div>
         <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy}>{busy ? "Checking…" : "Plan the move"}</button>
       </form>
@@ -161,18 +172,19 @@ function MoveForm({ env, account, place, busy, onPlan }: { env: Environment; acc
 /** A bucket is a resource the provider may bill, so the user is told, and only a plan is made. */
 function NewBucket({ env, account }: { env: Environment; account: Account }) {
   const client = useQueryClient();
-  const azure = account.provider === "azure";
+  const azure = account.provider === "azure", oci = account.provider === "oci";
   const [name, setName] = useState("");
   const [region, setRegion] = useState(env.region);
   const [storage, setStorage] = useState("");
+  const [namespace, setNamespace] = useState("");
   const [busy, setBusy] = useState(false);
   const [bad, setBad] = useState("");
-  if (account.provider !== "aws" && !azure) return null;
+  if (!KIND[account.provider]) return null;
   async function create() {
     setBusy(true);
     setBad("");
     try {
-      const r = await planStateBucket(account.id, { name: name.trim(), region: region.trim(), ...(azure ? { storage_account: storage.trim() } : {}) });
+      const r = await planStateBucket(account.id, { name: name.trim(), region: region.trim(), ...(azure ? { storage_account: storage.trim() } : {}), ...(oci ? { namespace: namespace.trim() } : {}) });
       try { sessionStorage.setItem(suggestKey(account.id), JSON.stringify(r.place)); } catch { /* the user can type it */ }
       void client.invalidateQueries({ queryKey: ["infra", "environments"] });
       location.hash = `#/infra/build/${encodeURIComponent(r.environment_id)}?plan=${encodeURIComponent(r.plan.id)}`;
@@ -195,6 +207,9 @@ function NewBucket({ env, account }: { env: Environment; account: Account }) {
           </label>
           {azure && <label className={styles.fl}>Storage account
             <input className={shared.field} required value={storage} spellCheck={false} onChange={e => setStorage(e.target.value)} />
+          </label>}
+          {oci && <label className={styles.fl}>Object Storage namespace
+            <input className={shared.field} required value={namespace} spellCheck={false} onChange={e => setNamespace(e.target.value)} />
           </label>}
         </div>
         <button type="submit" className={shared.btn} disabled={busy}>Plan the bucket</button>

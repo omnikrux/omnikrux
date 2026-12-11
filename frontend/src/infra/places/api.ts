@@ -9,11 +9,12 @@ export interface Repo {
 }
 export interface Incoming { sha: string; author: string; message: string; at: string; plan_id: string | null; why_not?: string }
 export interface Place {
-  kind: "omnikrux" | "s3" | "azurerm"; bucket: string | null; key: string | null; region: string | null;
-  storage_account: string | null; container: string | null; resource_group: string | null; encrypted: boolean;
+  kind: "omnikrux" | "s3" | "azurerm" | "gcs" | "oci"; bucket: string | null; key: string | null; region: string | null;
+  storage_account: string | null; container: string | null; resource_group: string | null; namespace: string | null; encrypted: boolean;
 }
 export type PlaceTarget = { kind: "omnikrux" } | { kind: "s3"; bucket: string; region: string; key?: string }
-  | { kind: "azurerm"; storage_account: string; container: string; resource_group: string; key?: string };
+  | { kind: "azurerm"; storage_account: string; container: string; resource_group: string; key?: string }
+  | { kind: "gcs"; bucket: string; key?: string } | { kind: "oci"; namespace: string; bucket: string; region: string; key?: string };
 export interface Move {
   id: string; from: Place; to: Place; checks: { name: string; ok: boolean; message: string }[];
   status?: "planned" | "moving" | "done" | "failed"; error?: { code: string; message: string } | null;
@@ -31,7 +32,7 @@ export const removeRepo = (id: string) => deleteEmpty(`${account(id)}/repo`);
 export const planMove = (id: string, target: PlaceTarget) => postJson<Move>(`${env(id)}/place/plan`, target);
 export const applyMove = (id: string) => postJson<{ status: string }>(`${BASE}/place-moves/${enc(id)}/apply`);
 export const getMove = (id: string) => getJson<Move>(`${BASE}/place-moves/${enc(id)}`);
-export const planStateBucket = (id: string, body: { name: string; region: string; storage_account?: string }) =>
+export const planStateBucket = (id: string, body: { name: string; region: string; storage_account?: string; namespace?: string }) =>
   postJson<{ environment_id: string; plan: Plan; place: PlaceTarget }>(`${account(id)}/state-bucket/plan`, body);
 
 export const loginsKey = (id: string) => ["infra", "logins", id];
@@ -68,7 +69,10 @@ export async function download(url: string, fileName: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(href), 0);
 }
 
-export const placeName: Record<Place["kind"], string> = { omnikrux: "Inside OmniKrux", s3: "S3 bucket", azurerm: "Azure storage" };
-/** "bucket/key", "account/container/key", or nothing for OmniKrux itself. */
+export const placeName: Record<Place["kind"], string> = {
+  omnikrux: "Inside OmniKrux", s3: "S3 bucket", azurerm: "Azure storage", gcs: "Cloud Storage bucket", oci: "OCI Object Storage bucket",
+};
+/** "bucket/key", "account/container/key", "namespace/bucket/key", or nothing for OmniKrux itself. */
 export const placeText = (p: Place) =>
-  p.kind === "s3" ? `${p.bucket}/${p.key}` : p.kind === "azurerm" ? `${p.storage_account}/${p.container}/${p.key}` : "";
+  p.kind === "s3" || p.kind === "gcs" ? `${p.bucket}/${p.key}` : p.kind === "azurerm" ? `${p.storage_account}/${p.container}/${p.key}`
+    : p.kind === "oci" ? `${p.namespace}/${p.bucket}/${p.key}` : "";

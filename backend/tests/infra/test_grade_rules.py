@@ -4,7 +4,7 @@ import pytest
 
 from omnikrux.infra.grade import RULES, Seen, letter, rules_for
 from tests.infra.conftest import NOW
-from tests.infra.grade_estate import CASES, stored
+from tests.infra.grade_estate import CASES, provider_of, stored
 
 
 def test_every_rule_has_cases_and_the_list_is_whole():
@@ -14,8 +14,7 @@ def test_every_rule_has_cases_and_the_list_is_whole():
         assert rule.category in ("security", "reliability", "cost", "tidiness")
         assert rule.severity in ("high", "medium", "low")
         assert rule.why and rule.fix and rule.title
-        assert {p for pair in CASES[rule.id] for p in ("aws" if pair[0].native_id.startswith("arn:")
-                                                      else "azure",)} == set(rule.providers)  # fmt: skip
+        assert {provider_of(pair[0].native_id) for pair in CASES[rule.id]} == set(rule.providers)
 
 
 @pytest.mark.parametrize("rule_id", sorted(CASES))
