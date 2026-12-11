@@ -357,6 +357,7 @@
 
 .when2 {
   margin: 0 0 6px;
+  max-width: 90ch;
   color: var(--ink-3);
 }
 
