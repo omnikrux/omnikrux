@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import type { AccountIn, CloudAccount } from "../../api/types";
-import { editAccount, replaceKeys } from "../../api/useCloud";
+import { editAccount, replaceKeys, setStateKey } from "../../api/useCloud";
 import { DialogShell } from "../dock/ConfirmDialog";
 import dialog from "../dock/ConfirmDialog.module.css";
 import { AccountFields, accountInput, inputProblem, KeyField, REGION, SECRET_LABEL, type LoadedKey } from "./ConnectAccountDialog";
@@ -68,6 +68,69 @@ function ReplaceKeys({ account, onDone }: { account: CloudAccount; onDone: () =>
   </form>;
 }
 
+/** Oracle only: the Customer Secret Key the S3-compatible endpoint takes. Never shown back, only whether it is set. */
+function StateKey({ account }: { account: CloudAccount }) {
+  const client = useQueryClient();
+  const [set, setSet] = useState(account.has_state_key);
+  const [open, setOpen] = useState(!account.has_state_key);
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+
+  async function send(key: { access_key_id: string; secret_key: string } | null) {
+    setBusy(true);
+    setError(null);
+    setSaid("");
+    try {
+      await setStateKey(client, account.id, key);
+      setSet(key !== null);
+      setOpen(key === null);
+      setSaid(key ? "Customer Secret Key saved." : "Customer Secret Key removed.");
+    } catch (err) {
+      setError(failure(err));
+    } finally {
+      setSecret("");
+      setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const access = String(new FormData(event.currentTarget).get("access_key_id") ?? "").trim();
+    void send({ access_key_id: access, secret_key: secret });
+  }
+
+  return <section aria-label="Customer Secret Key">
+    <h3 className={dialog.title}>Customer Secret Key</h3>
+    <p className={s.muted}>Needed only to keep OpenTofu state in an Oracle bucket.</p>
+    {set && !open && <p className={s.muted}>The key is set. It is never shown again.</p>}
+    {set && !open && <div className={dialog.actions}>
+      <button type="button" className={dialog.btn} disabled={busy} onClick={() => void send(null)}>{busy ? "Removing…" : "Remove"}</button>
+      <button type="button" className={dialog.btn} disabled={busy} onClick={() => { setSaid(""); setOpen(true); }}>Replace…</button>
+    </div>}
+    {open && <form onSubmit={submit} autoComplete="off" aria-label="Customer Secret Key">
+      <fieldset disabled={busy} className={s.fields}>
+        <label className={s.field}>
+          Customer Secret Key access key
+          <input name="access_key_id" required pattern="[A-Za-z0-9]{16,128}" title="Letters and digits, as Oracle shows the access key." autoComplete="off" spellCheck={false} />
+        </label>
+        <label className={s.field}>
+          Customer Secret Key secret
+          <input type="password" value={secret} onChange={event => setSecret(event.currentTarget.value)} required minLength={16} maxLength={256} autoComplete="off" />
+        </label>
+      </fieldset>
+      <div className={dialog.actions}>
+        {set && <button type="button" className={dialog.btn} disabled={busy} onClick={() => { setSecret(""); setOpen(false); }}>Keep the current key</button>}
+        <button type="submit" className={`${dialog.btn} ${dialog.go}`} disabled={busy}>{busy ? "Saving…" : "Save key"}</button>
+      </div>
+    </form>}
+    {error && <p className={dialog.error} role="alert">{error}</p>}
+    {said && <p className={s.muted} role="status">{said}</p>}
+  </section>;
+}
+
 export function EditAccountDialog({ account, onClose }: { account: CloudAccount; onClose: () => void }) {
   const client = useQueryClient();
   const title = useId();
@@ -130,5 +193,6 @@ export function EditAccountDialog({ account, onClose }: { account: CloudAccount;
       {!keys ? <button type="button" className={dialog.btn} autoFocus={saved === "Keys replaced."} onClick={() => { setSaved(""); setKeys(true); }}>Replace keys…</button>
         : <ReplaceKeys account={account} onDone={() => { setKeys(false); setSaved("Keys replaced."); }} />}
     </section>}
+    {provider === "oci" && <StateKey account={account} />}
   </DialogShell>, document.body);
 }

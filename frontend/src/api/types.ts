@@ -52,6 +52,7 @@ export interface CloudAccount {
   regions: string[];
   profile: string | null;
   has_secret: boolean;
+  has_state_key: boolean;
   check: {
     state: "never" | "ok" | "error";
     checked_at: string | null;
