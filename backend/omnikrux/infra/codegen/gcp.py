@@ -1,11 +1,15 @@
 """Google Cloud: neutral definitions as hashicorp/google resources."""
 
 import re
+from dataclasses import fields
 
+from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra.codegen.base import Broken, One, ident, is_cidr, slug, span
 from omnikrux.infra.codegen.hcl import Ref
 
 SOURCE, VERSION = "hashicorp/google", "8.12.0"
+API = "https://www.googleapis.com/compute/v1"  # how the provider writes a self link
+_PLANNED = ("gcp_oauth", "gcp_compute", "gcp_sql", "gcp_storage", "gcp_container", "gcp_dns")
 
 
 def split(region: str) -> tuple[str, str]:
@@ -396,3 +400,15 @@ TYPES = {
 def import_id(type_: str, native_id: str) -> str:
     path = native_id.removeprefix("//").partition("/")[2]
     return path or native_id  # a bucket's asset name is "//storage.googleapis.com/<name>"
+
+
+def local_env(endpoints: CloudEndpoints) -> dict[str, str]:
+    """Nothing to set for the real Google Cloud.
+    shortcut: no local Google emulator is wired to the google provider, so an override of what a
+    plan reads is refused instead of sending the token to the real cloud; set the provider's
+    `*_custom_endpoint` settings when one is chosen."""
+    changed = [f.name for f in fields(endpoints)
+               if f.name in _PLANNED and getattr(endpoints, f.name) != f.default]  # fmt: skip
+    if changed:
+        raise ValueError("Write the code can't point Google Cloud at a fake endpoint yet.")
+    return {}

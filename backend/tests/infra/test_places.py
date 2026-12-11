@@ -196,7 +196,8 @@ async def test_the_repo_gets_a_commit_per_change_and_never_a_secret(places, tmp_
     assert answer.json()["ok"] is True
     answer = await client.delete("/api/infra/accounts/az1/repo")
     assert answer.status_code == 204
-    assert (await client.get("/api/infra/accounts/az1/repo")).status_code == 404
+    gone = await client.get("/api/infra/accounts/az1/repo")
+    assert (gone.status_code, gone.json()) == (200, None)
     async with state.sessionmaker() as session:
         assert (await session.get(Environment, env["id"])).applied  # the code stays here
     assert actions(hub, "infra_repo_set", "infra_repo_test", "infra_repo_remove") == [

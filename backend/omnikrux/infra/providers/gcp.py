@@ -1,9 +1,18 @@
-"""Google Cloud reader: Cloud Asset search per project, direct lists when that API is off."""
+"""Google Cloud reader: Cloud Asset search per project, with each resource's whole document
+(`readMask=*`), typed columns and who owns it. Direct lists when the search API is off."""
 
+import re
+from collections import Counter
+from typing import Any
 from urllib.parse import quote
 
 from omnikrux.cloud.http import CloudError
+from omnikrux.infra.providers.aws import ADMIN_PORTS
+from omnikrux.infra.providers.azure import _tags as labels_of
+from omnikrux.infra.providers.azure import _versions
 from omnikrux.infra.providers.base import (
+    HIDDEN,
+    HIDDEN_VALUES,
     Collected,
     Ctx,
     Detail,
@@ -13,23 +22,45 @@ from omnikrux.infra.providers.base import (
     backoff,
     fields_from,
     firewall_section,
+    owned_elsewhere,
     parse_time,
+    pick,
     rule_row,
 )
 
 C = "compute.googleapis.com/"
+VM, DISK, NETWORK, SUBNET, FIREWALL = (C + t for t in ("Instance", "Disk", "Network", "Subnetwork", "Firewall"))  # fmt: skip
+SQL = "sqladmin.googleapis.com/Instance"
+GKE, POOL = "container.googleapis.com/Cluster", "container.googleapis.com/NodePool"
+_GKE_MADE = {
+    C + t
+    for t in (
+        "Instance",
+        "Disk",
+        "Firewall",
+        "InstanceGroup",
+        "InstanceGroupManager",
+        "InstanceTemplate",
+        "ForwardingRule",
+        "BackendService",
+        "HealthCheck",
+        "Route",
+    )
+}  # what its names mark
+ACCOUNT = "iam.googleapis.com/ServiceAccount"
 KIND = {
-    C + "Instance": "vm",
-    C + "Disk": "disk",
-    C + "Network": "network",
-    C + "Firewall": "firewall",
-    "sqladmin.googleapis.com/Instance": "database",
+    VM: "vm",
+    DISK: "disk",
+    NETWORK: "network",
+    FIREWALL: "firewall",
+    SQL: "database",
     "storage.googleapis.com/Bucket": "bucket",
     "dns.googleapis.com/ManagedZone": "dns",
     C + "ForwardingRule": "lb",
+    C + "GlobalForwardingRule": "lb",
     "certificatemanager.googleapis.com/Certificate": "certificate",
     C + "SslCertificate": "certificate",
-    "container.googleapis.com/Cluster": "kubernetes",
+    GKE: "kubernetes",
 }
 # (assetType, endpoint, url path, reply key, aggregated, asset host, asset path)
 _DIRECT = [
@@ -45,6 +76,8 @@ _DIRECT = [
     ("storage.googleapis.com/Bucket", "gcp_storage", "/storage/v1/b?project={p}", "items", False, "storage", "{name}"),
 ]  # fmt: skip
 _CLOUD = "Google Cloud"
+_GRANT = "Grant Viewer (or Cloud Asset Viewer) on project {}."
+_ZONE = re.compile(r"[a-z]+-[a-z]+\d+-[a-z]")
 
 
 async def _get(ctx, url, action):
@@ -70,20 +103,160 @@ async def _pages(ctx, url, action, key):
 
 def _state(asset_type: str, value) -> str | None:
     state = str(value).lower() if value else None
-    return "stopped" if asset_type == C + "Instance" and state == "terminated" else state
+    return "stopped" if asset_type == VM and state == "terminated" else state
 
 
 def _ips(value) -> list[str]:
     return [value] if isinstance(value, str) else [str(v) for v in value or []]
 
 
+def _region(location: Any) -> str | None:
+    """A zone's region: a state, a column and a provider block read regions, zones stay a cell."""
+    where = str(location).lower() if location else None
+    return where[:-2] if where and _ZONE.fullmatch(where) else where
+
+
+def _tail(link: Any) -> str | None:
+    return str(link).rstrip("/").rsplit("/", 1)[-1] if link else None
+
+
 def _from_asset(a: dict, p: str) -> Found:
     t, attrs = a["assetType"], a.get("additionalAttributes") or {}
+    doc = next((v["resource"] for v in a.get("versionedResources") or []
+                if isinstance(v, dict) and isinstance(v.get("resource"), dict)), {})  # fmt: skip
+    try:
+        facts, cells = _typed(t, doc)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        facts, cells = {}, {}  # an odd shape stays a plain row, the scan goes on
+    state = _state(t, a.get("state"))
+    if t == DISK and doc and not doc.get("users"):
+        state = "unattached"
+    if a.get("location") and _ZONE.fullmatch(str(a["location"]).lower()):
+        cells.setdefault("zone", str(a["location"]).lower())
     return Found(
         a["name"], a.get("displayName") or a["name"].rsplit("/", 1)[-1], t, KIND.get(t), p,
-        a.get("location"), _state(t, a.get("state")), a.get("labels") or {},
+        _region(a.get("location")), state, labels_of(a.get("labels")),
         parse_time(a.get("createTime")), _ips(attrs.get("internalIPs")) + _ips(attrs.get("externalIPs")),
+        facts, props=_hide(doc) if doc else None, cells=cells | {"project": p},
     )  # fmt: skip
+
+
+def _typed(t: str, doc: dict) -> tuple[dict, dict]:
+    """What the looks read and the typed columns of one resource, from its own document."""
+    facts: dict[str, Any] = {}
+    cells: dict[str, Any] = {}
+    if t == VM:
+        nics = doc.get("networkInterfaces") or []
+        public = [
+            c.get("natIP") for n in nics for c in n.get("accessConfigs") or [] if c.get("natIP")
+        ]
+        if "disks" in doc:
+            facts["disks"] = len(doc["disks"])
+        cells = {
+            "instance_type": _tail(doc.get("machineType")),
+            "private_ip": ", ".join(n["networkIP"] for n in nics if n.get("networkIP")) or None,
+            "public_ip": ", ".join(public) or None,
+            "security_groups": ", ".join(pick(doc, "tags.items") or []) or None,  # firewall tags
+        }
+    elif t == DISK:
+        cells = {
+            "size": doc.get("sizeGb"),
+            "volume_type": _tail(doc.get("type")),
+            "encryption": "Customer key"
+            if pick(doc, "diskEncryptionKey.kmsKeyName")
+            else "Google key",
+            "attached_to": ", ".join(map(_tail, doc.get("users") or [])) or "nothing",
+        }
+    elif t == FIREWALL:
+        facts["open_ports"] = _open_ports(doc)
+        inbound = [row[1] for row in _fw_rows(doc) if row[0] == "In"]
+        more = f"; {len(inbound) - 5} more" if len(inbound) > 5 else ""
+        cells = {
+            "inbound": "; ".join(inbound[:5]) + more or "none",
+            "open_to_internet": ", ".join(map(str, facts["open_ports"])),
+            "attached_to": ", ".join(
+                doc.get("targetTags") or doc.get("targetServiceAccounts") or []
+            )
+            or "every VM in its network",
+        }
+    elif t == SQL:
+        settings = doc.get("settings") or {}
+        kept = pick(settings, "backupConfiguration.backupRetentionSettings.retainedBackups")
+        on = pick(settings, "backupConfiguration.enabled")
+        cells = {
+            "engine": doc.get("databaseVersion"),
+            "class": settings.get("tier"),
+            "multi_az": settings.get("availabilityType") == "REGIONAL"
+            if settings.get("availabilityType")
+            else None,
+            "storage": settings.get("dataDiskSizeGb"),
+            "endpoint": pick(doc, "ipAddresses.0.ipAddress"),
+            "public": pick(settings, "ipConfiguration.ipv4Enabled"),
+            "backups": ("off" if on is False else f"{kept} kept" if kept else "on" if on else None),
+        }
+    elif t == "storage.googleapis.com/Bucket":
+        if pick(doc, "iamConfiguration.publicAccessPrevention") == "enforced":
+            facts["public"] = False
+    elif KIND.get(t) == "lb":
+        cells = {
+            "scheme": doc.get("loadBalancingScheme"),
+            "dns": doc.get("IPAddress"),
+            "listeners": doc.get("portRange") or ", ".join(doc.get("ports") or []) or None,
+            "targets": _tail(doc.get("target") or doc.get("backendService")),
+        }
+    elif t == GKE:
+        pools = doc.get("nodePools") or []
+        cells = {
+            "version": doc.get("currentMasterVersion"),
+            "endpoint": "private"
+            if pick(doc, "privateClusterConfig.enablePrivateEndpoint")
+            else "public",
+            "node_groups": "; ".join(
+                f"{x.get('name')} ({pick(x, 'config.machineType') or 'type unknown'})"
+                for x in pools
+            )
+            or "none",
+            "nodes": doc.get("currentNodeCount"),
+        }
+    elif t == POOL:
+        scale = doc.get("autoscaling") or {}
+        count = doc.get("initialNodeCount")
+        cells = {
+            "cluster": _tail(doc.get("selfLink", "").split("/nodePools/")[0]) or None,
+            "instance_types": pick(doc, "config.machineType"),
+            "sizes": f"{scale.get('minNodeCount', count)}, {count}, {scale.get('maxNodeCount', count)}",
+            "nodes": count,
+        }
+    elif KIND.get(t) == "certificate":
+        if expires := doc.get("expireTime"):
+            facts["expires"] = expires
+        names = doc.get("sanDnsnames") or doc.get("subjectAlternativeNames") or []
+        cells = {"subject": ", ".join(names) or None}
+    return facts, {k: v for k, v in cells.items() if v is not None}
+
+
+def _covers(span: str, port: int) -> bool:
+    low, _, high = str(span).partition("-")
+    return low.isdigit() and int(low) <= port <= int(high or low)
+
+
+def _open_ports(doc: dict) -> list[int]:
+    """The admin ports an allow rule opens to the whole internet.
+    shortcut: one rule alone, a deny rule of higher priority is not weighed; weigh them when a
+    project's rules are read together."""
+    if doc.get("disabled") or doc.get("direction", "INGRESS") != "INGRESS":
+        return []
+    if not {"0.0.0.0/0", "::/0"} & set(doc.get("sourceRanges") or []):
+        return []
+    return [
+        port
+        for port in ADMIN_PORTS
+        if any(
+            str(r.get("IPProtocol")).lower() in ("tcp", "all")
+            and (not r.get("ports") or any(_covers(s, port) for s in r["ports"]))
+            for r in doc.get("allowed") or []
+        )
+    ]
 
 
 async def _direct(ctx, p, out: list[Found]) -> None:
@@ -120,12 +293,13 @@ async def _direct(ctx, p, out: list[Found]) -> None:
                 name = f"//{host}.googleapis.com/" + template.format(p=p, scope=scope, **i)
                 out.append(Found(
                     name, i["name"], t, KIND[t], p,
-                    scope.rsplit("/", 1)[-1] if aggregated else i.get("location") or i.get("region"),
+                    _region(scope.rsplit("/", 1)[-1] if aggregated
+                            else i.get("location") or i.get("region")),
                     _state(t, i.get("status") or i.get("state")),
                     i.get("labels") or i.get("resourceLabels") or {},
                     parse_time(i.get("creationTimestamp") or i.get("createTime")
                                or i.get("timeCreated") or i.get("creationTime")),
-                    [ip for ip in ips if ip], facts,
+                    [ip for ip in ips if ip], facts, cells={"project": p},
                 ))  # fmt: skip
     if denied is not None:
         raise denied
@@ -140,16 +314,21 @@ async def collect(ctx: Ctx) -> Collected:
             ctx, f"{crm}/v1/projects?filter=lifecycleState:ACTIVE", "list projects", "projects"
         )
     ]
+    for p in projects:
+        ctx.step("cloud-asset", p, "waiting", None)
     out: list[Found] = []
-    notices, problems = [], []
+    notices, problems, coverage, unread = [], [], [], set()
     asset = ctx.endpoints.url("gcp_asset")
     for p in projects:
         ctx.phase(f"Reading resources in {p}")
-        mark = len(out)
+        ctx.step("cloud-asset", p, "reading", None)
+        row = {"service": "cloud-asset", "region": p, "status": "read", "count": None,
+               "action": None, "message": None}  # fmt: skip
+        mark, denied = len(out), False
         try:
             for a in await _pages(
                 ctx,
-                f"{asset}/v1/projects/{p}:searchAllResources?pageSize=500",
+                f"{asset}/v1/projects/{p}:searchAllResources?pageSize=500&readMask=*",
                 f"read resources in {p}",
                 "results",
             ):
@@ -164,7 +343,9 @@ async def collect(ctx: Ctx) -> Collected:
             public = {r.get("resource") for r in policies}
             for f in out[mark:]:
                 if f.kind == "bucket" and f.native_id in public:
-                    f.facts["public"] = True
+                    f.facts["public"] = f.cells["public"] = True
+                elif f.kind == "bucket":
+                    f.cells["public"] = f.facts.get("public", False)
         except CloudError as exc:
             if exc.code == "SERVICE_DISABLED":
                 del out[mark:]
@@ -178,16 +359,141 @@ async def collect(ctx: Ctx) -> Collected:
                 except CloudError as inner:
                     if inner.status != 403:
                         raise
-                    problems.append(
-                        f"Project {p}: Grant Viewer (or Cloud Asset Viewer) on project {p}."
-                    )
+                    denied = True
             elif exc.status == 403:
-                problems.append(
-                    f"Project {p}: Grant Viewer (or Cloud Asset Viewer) on project {p}."
-                )
+                denied = True
             else:
                 raise
-    return Collected(out, len(projects), notices, problems)
+        if denied:  # what it didn't show this time may still be there
+            unread.add(p)
+            row |= {"status": "denied", "action": "Viewer", "message": _GRANT.format(p)}
+            problems.append(f"Project {p}: {row['message']}")
+        else:
+            row["count"] = len(out) - mark
+        ctx.step("cloud-asset", p, "denied" if denied else "done", row["count"])
+        coverage.append(row)
+        if not denied:
+            per_type = Counter(f.type for f in out[mark:])
+            coverage += [row | {"service": t, "count": n} for t, n in sorted(per_type.items())]
+    _own(out)
+    _versions([f for f in out if f.type == GKE])
+    regions = sorted({f.region for f in out if f.region and f.region != "global"})
+    return Collected(
+        out,
+        len(projects),
+        notices,
+        problems,
+        coverage=coverage,
+        regions=[{"region": r, "enabled": True} for r in regions],
+        unread_scopes=unread,
+    )
+
+
+# ---------------------------------------------------------------- ownership
+
+
+def _path(link: Any) -> str | None:
+    """`projects/...` of a self link or an asset name, so the two can be matched."""
+    at = str(link or "").find("projects/")
+    return str(link)[at:] if at >= 0 else None
+
+
+def _own(found: list[Found]) -> None:
+    by_path = {_path(f.native_id): f for f in found if _path(f.native_id)}
+    clusters = {(f.scope, f.name): f for f in found if f.type == GKE}
+    boot: dict[str, Found] = {}
+    attached: dict[str, Found] = {}
+    for f in found:
+        for d in (f.props or {}).get("disks") or [] if f.type == VM else []:
+            if disk := by_path.get(_path(d.get("source"))):
+                (boot if d.get("boot") else attached)[disk.native_id] = f
+    auto = {_path(f.native_id) for f in found
+            if f.type == NETWORK and (f.props or {}).get("autoCreateSubnetworks")}  # fmt: skip
+
+    def made(f: Found, reason: str, parent: Found | None = None) -> None:
+        f.ownership, f.reason = "cloud_made", reason
+        if parent is not None:
+            f.parent = parent.native_id
+
+    for f in found:
+        labels = {str(k).lower(): str(v) for k, v in f.tags.items()}
+        doc = f.props or {}
+        name = labels.get("goog-k8s-cluster-name")
+        if name is None and f.name.startswith("gke-") and f.type in _GKE_MADE:
+            # GKE names what it makes gke-<cluster>-...: the longest cluster name that fits
+            fits = [n for (s, n) in clusters if s == f.scope and f.name.startswith(f"gke-{n}-")]
+            name = max(fits, key=len, default=None)
+        cluster = clusters.get((f.scope, name)) if name else None
+        meta = {i.get("key"): i.get("value") for i in pick(doc, "metadata.items") or []
+                if isinstance(i, dict)}  # fmt: skip
+        if f.native_id in attached:
+            f.parent = attached[
+                f.native_id
+            ].native_id  # service, environment and owner come with it
+        if f.type == POOL and (owner := by_path.get(_path(f.native_id).split("/nodePools/")[0])):
+            f.parent = owner.native_id
+        if dm := labels.get("goog-dm"):
+            f.ownership, f.reason = "elsewhere", f"Managed by Deployment Manager deployment {dm}."
+        elif "managed-by-cnrm" in labels:
+            f.ownership, f.reason = "elsewhere", "Managed by Config Connector."
+        elif f.type not in (GKE, POOL) and (cluster or "goog-gke-node" in labels):
+            made(f, f"Made by GKE cluster {name}." if name else "Made by GKE.", cluster)
+        elif f.native_id in boot:
+            vm = boot[f.native_id]
+            made(f, f"Boot disk of VM {vm.name}.", vm)
+        elif f.type == VM and "/instanceGroupManagers/" in str(meta.get("created-by")):
+            group = str(meta["created-by"])
+            made(f, f"Made by managed instance group {_tail(group)}.", by_path.get(_path(group)))
+        elif f.type == SUBNET and _path(doc.get("network")) in auto:
+            network = by_path[_path(doc["network"])]
+            made(f, f"Made by auto mode network {network.name}.", network)
+        elif f.type == ACCOUNT and re.fullmatch(
+            r"\d+-compute@developer\.gserviceaccount\.com|[\w-]+@appspot\.gserviceaccount\.com",
+            str(doc.get("email") or f.name),
+        ):
+            made(f, "A default service account Google made.")
+        elif f.type == C + "Snapshot":
+            made(f, "A snapshot is a point in time backup, so it is not written as code.")
+        if f.ownership is None and (why := owned_elsewhere(f.tags)):
+            f.ownership, f.reason = "elsewhere", why
+
+
+# ---------------------------------------------------------------- what is never kept
+#
+# On top of `base.redact`, which the sync runs on every document: metadata values (startup
+# scripts and whatever else a VM is handed), container environment values, client keys.
+
+_PLAIN = {"created-by", "instance-template", "enable-oslogin", "block-project-ssh-keys"}
+_ENV = {"env", "envvariables"}
+_KEYS = {"clientkey", "clientcertificate"}
+
+
+def _hide(doc: Any, parent: str = "") -> Any:
+    if isinstance(doc, list):
+        return [_hide(v, parent) for v in doc]
+    if not isinstance(doc, dict):
+        return doc
+    out = {}
+    for key, value in doc.items():
+        label = str(key).lower().replace("_", "")
+        if label == "metadata" and isinstance(value, dict) and isinstance(value.get("items"), list):
+            value = value | {"items": [
+                i | {"value": HIDDEN} if isinstance(i, dict) and "value" in i
+                and i.get("key") not in _PLAIN else i for i in value["items"]
+            ]}  # fmt: skip
+        elif label == "metadata" and parent in ("config", "nodeconfig") and isinstance(value, dict):
+            value = {k: v if k in _PLAIN else HIDDEN for k, v in value.items()}
+        elif label in _ENV and isinstance(value, dict):
+            value = dict.fromkeys(value, HIDDEN)
+        elif label in _ENV and isinstance(value, list):
+            value = [{"name": v.get("name"), "value": HIDDEN} if isinstance(v, dict) else HIDDEN
+                     for v in value]  # fmt: skip
+        elif label in _KEYS and value or label in HIDDEN_VALUES:  # a script, at any depth
+            value = HIDDEN
+        else:
+            value = _hide(value, label)
+        out[key] = value
+    return out
 
 
 _FIELDS = {

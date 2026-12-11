@@ -23,7 +23,7 @@ beforeEach(() => {
     "GET /api/infra/overview": [200, { accounts: [account] }],
     "GET /api/infra/accounts/a1/logins": [200, { read_login_id: "a1", write_login_id: null, choices: [{ id: "a2", name: "AWS writer" }] }],
     "PUT /api/infra/accounts/a1/logins": [200, { read_login_id: "a1", write_login_id: "a2", choices: [{ id: "a2", name: "AWS writer" }] }],
-    "GET /api/infra/accounts/a1/repo": [404, { detail: { code: "not_found", message: "No repo is connected to this account." } }],
+    "GET /api/infra/accounts/a1/repo": [200, null],
     "GET /api/infra/environments/e1/place": [200, nowhere],
   };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {

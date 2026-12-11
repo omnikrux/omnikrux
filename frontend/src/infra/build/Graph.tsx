@@ -9,6 +9,8 @@ const COLUMNS: Record<GraphNode["column"], string> = {
   outside: "From other states", network: "Network and access", blocks: "Building blocks", running: "Running things", users: "What uses them",
 };
 const W = 190, H = 52, GAP_X = 60, GAP_Y = 14, EDGE = 24, HEAD = 34;
+// Arrows between two boxes of one column bow out to the left by BOW, so the first column starts further in.
+const BOW = 44;
 interface Box { x: number; y: number }
 
 /**
@@ -19,7 +21,7 @@ function layout({ nodes, edges }: Pick<GraphOut, "nodes" | "edges">) {
   const boxes = new Map<string, Box>();
   const columns = (Object.keys(COLUMNS) as GraphNode["column"][]).map(id => ({ id, nodes: nodes.filter(n => n.column === id) })).filter(c => c.nodes.length);
   const heads = columns.map((c, i) => {
-    const x = EDGE + i * (W + GAP_X);
+    const x = BOW + i * (W + GAP_X);
     const wanted = new Map(c.nodes.map(n => {
       const ys = edges.filter(e => e.from === n.id).flatMap(e => boxes.get(e.to)?.y ?? []);
       return [n.id, ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : Infinity] as const;
@@ -32,7 +34,7 @@ function layout({ nodes, edges }: Pick<GraphOut, "nodes" | "edges">) {
   const tall = Math.max(0, ...columns.map(c => c.nodes.length));
   return {
     boxes, heads, order: columns.flatMap(c => c.nodes),
-    w: EDGE * 2 + columns.length * W + Math.max(0, columns.length - 1) * GAP_X,
+    w: BOW + EDGE + columns.length * W + Math.max(0, columns.length - 1) * GAP_X,
     h: EDGE * 2 + HEAD + tall * (H + GAP_Y) - GAP_Y,
   };
 }
@@ -43,7 +45,7 @@ function layout({ nodes, edges }: Pick<GraphOut, "nodes" | "edges">) {
  */
 function line(a: Box, b: Box) {
   const y1 = a.y + H / 2, y2 = b.y + H / 2;
-  if (a.x === b.x) return `M${a.x},${y1} C${a.x - 44},${y1} ${b.x - 44},${y2} ${b.x},${y2}`;
+  if (a.x === b.x) return `M${a.x},${y1} C${a.x - BOW},${y1} ${b.x - BOW},${y2} ${b.x},${y2}`;
   const x1 = a.x > b.x ? a.x : a.x + W, x2 = a.x > b.x ? b.x + W : b.x;
   const step = x1 > x2 ? -GAP_X : GAP_X;
   if (Math.abs(x2 - x1) > GAP_X) {

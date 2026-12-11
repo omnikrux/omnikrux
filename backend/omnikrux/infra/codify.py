@@ -16,7 +16,7 @@ import uuid
 from sqlalchemy import delete, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
-from omnikrux.infra.codegen import aws, azure
+from omnikrux.infra.codegen import aws, azure, gcp
 from omnikrux.infra.codegen import imported as m
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.runs import Busy, new_secret
@@ -427,7 +427,7 @@ class Codify:
     async def _env(self, run: Run, account_id: str, provider: str) -> None:
         run.env |= await cloud_env(self.state.hub_cloud, {account_id: provider}, run.folder)
         try:
-            local = azure.local_env if provider == "azure" else aws.local_env
+            local = {"azure": azure.local_env, "gcp": gcp.local_env}.get(provider, aws.local_env)
             run.env |= local(self.state.endpoints)
         except ValueError as exc:
             raise TofuFailed(str(exc), code="invalid") from None
@@ -587,7 +587,7 @@ class Codify:
             if tf is None or tf not in m.LOOKUPS:
                 continue
             native = m.import_id(row.type, row.native_id)
-            name = m.name_of(native, set())  # the same name every run: lookups.tf keeps it
+            name = m.lookup_name(tf, native)
             found = m.lookup(tf, name, native, row.native_id)
             if found:
                 blocks[f"data.{tf}.{name}."], literals = found[0], literals | found[1]

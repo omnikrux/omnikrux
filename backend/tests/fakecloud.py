@@ -528,6 +528,11 @@ _GCP_CLUSTERS = re.compile(
     rf"/v1/projects/(?P<project>{GCP_PROJECT.pattern[1:-1]})/locations/-/clusters"
 )
 _GCP_JWT_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+_GCP_PROJECTS = "/v1/projects"  # Resource Manager
+_GCP_SEARCH = re.compile(
+    rf"/v1/projects/(?P<project>{GCP_PROJECT.pattern[1:-1]})"
+    r":(?P<what>searchAllResources|searchAllIamPolicies)"
+)
 
 
 def _decode_jwt_part(encoded: str) -> bytes:
@@ -542,6 +547,39 @@ class FakeGcp:
         self.missing_zones: dict[str, list[str]] = {}
         self.disabled_projects: set[str] = set()
         self._expires: dict[str, float] = {}
+        # Cloud Asset: project to its search results, the names anyone may read, the projects
+        # the read login may not search, and the bearer tokens it accepts
+        self.assets: dict[str, list[dict]] = {}
+        self.public: set[str] = set()
+        self.denied: set[str] = set()
+        self.readers: set[str] = {"t"}
+
+    def add_asset(self, project, type_, name, resource=None, *, location="global", **more):
+        """One search result; `name` is the full asset name, `resource` its API document."""
+        asset = {"name": name, "assetType": type_, "project": f"projects/{project}",
+                 "displayName": name.rsplit("/", 1)[-1], "location": location, **more}  # fmt: skip
+        if resource is not None:
+            asset["versionedResources"] = [{"version": "v1", "resource": resource}]
+        self.assets.setdefault(project, []).append(asset)
+        return name
+
+    def asset_response(self, request: web.Request, route) -> web.Response:
+        if request.headers.get("Authorization", "").removeprefix("Bearer ") not in self.readers:
+            return _google_error(401, "UNAUTHENTICATED")
+        if route is None:
+            projects = sorted({*self.assets, *self.denied})
+            return web.json_response(
+                {"projects": [{"projectId": p, "lifecycleState": "ACTIVE"} for p in projects]}
+            )
+        project = route["project"]
+        if project in self.denied:
+            return _google_error(403, "PERMISSION_DENIED")
+        found = self.assets.get(project, [])
+        if route["what"] == "searchAllResources":
+            return web.json_response({"results": found})
+        return web.json_response(
+            {"results": [{"resource": a["name"]} for a in found if a["name"] in self.public]}
+        )
 
     def add_gke(
         self,
@@ -631,23 +669,7 @@ class FakeGcp:
                 {"error": {"code": 401, "status": "UNAUTHENTICATED"}}, status=401
             )
         if project in self.disabled_projects:
-            return web.json_response(
-                {
-                    "error": {
-                        "code": 403,
-                        "status": "PERMISSION_DENIED",
-                        "details": [
-                            {
-                                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-                                "reason": "SERVICE_DISABLED",
-                                "domain": "googleapis.com",
-                                "metadata": {"service": "container.googleapis.com"},
-                            },
-                        ],
-                    },
-                },
-                status=403,
-            )
+            return _google_error(403, "PERMISSION_DENIED", "SERVICE_DISABLED")
         result = {}
         if project in self.projects:
             result["clusters"] = self.projects[project]
@@ -656,9 +678,22 @@ class FakeGcp:
         return web.json_response(result)
 
 
+def _google_error(code: int, status: str, reason: str | None = None) -> web.Response:
+    error: dict = {"code": code, "status": status}
+    if reason:
+        error["details"] = [{"@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                             "reason": reason, "domain": "googleapis.com",
+                             "metadata": {"service": "container.googleapis.com"}}]  # fmt: skip
+    return web.json_response({"error": error}, status=code)
+
+
 def _gcp_read_only(request: CloudRequest) -> bool:
     if request.method == "GET":
-        return _GCP_CLUSTERS.fullmatch(request.path) is not None
+        return (
+            _GCP_CLUSTERS.fullmatch(request.path) is not None
+            or request.path == _GCP_PROJECTS
+            or _GCP_SEARCH.fullmatch(request.path) is not None
+        )
     return (
         request.method == "POST"
         and request.path == _GCP_TOKEN_PATH
@@ -907,6 +942,10 @@ class FakeCloud:
             )
         if request.method == "GET" and (gke := _GCP_CLUSTERS.fullmatch(request.path)):
             return self.gcp.list_response(gke["project"], request)
+        if request.method == "GET" and request.path == _GCP_PROJECTS:
+            return self.gcp.asset_response(request, None)
+        if request.method == "GET" and (search := _GCP_SEARCH.fullmatch(request.path)):
+            return self.gcp.asset_response(request, search)
         for method, route in _READ_ONLY:
             match = route.fullmatch(request.path)
             if request.method == method and match is not None:

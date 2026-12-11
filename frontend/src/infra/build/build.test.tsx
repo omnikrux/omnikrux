@@ -760,6 +760,15 @@ describe("Graph", () => {
     expect(web.getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("keeps the arrows between two boxes of the first column inside the drawing", async () => {
+    routes[url] = () => [200, { nodes: [node("aws_vpc.a", "network"), node("aws_vpc.b", "network")], edges: [{ from: "aws_vpc.a", to: "aws_vpc.b" }], folded: false, notes: [] }];
+    await show();
+    await screen.findByRole("button", { name: /^a,/ });
+    const d = document.querySelector("svg path[marker-end]")!.getAttribute("d")!;
+    const xs = [...d.matchAll(/(-?[\d.]+),/g)].map(m => Number(m[1]));
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(0);
+  });
+
   it("unfolds a folded state, and says so when there is no state", async () => {
     routes[url] = () => [200, { nodes: [node("aws_instance.*", "running", { count: 301 })], edges: [], folded: true, notes: [] }];
     routes["GET /api/infra/environments/e1/graph?fold=off"] = () => [409, { detail: { code: "no_state", message: "None." } }];

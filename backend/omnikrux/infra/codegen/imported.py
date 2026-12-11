@@ -9,10 +9,11 @@ The fix rules per type (what to keep, what never to write) come from recorded pr
 import copy
 import json
 import re
+import zlib
 from dataclasses import dataclass, field
 
 from omnikrux.infra import catalog
-from omnikrux.infra.codegen import aws, azure
+from omnikrux.infra.codegen import aws, azure, gcp
 from omnikrux.infra.codegen.hcl import block, quote
 
 
@@ -22,6 +23,10 @@ def _last(native: str) -> str:
 
 def _arn(native: str) -> str:
     return native  # an Azure import id is the full ARM resource id, which the scan already holds
+
+
+def _asset(native: str) -> str:
+    return gcp.import_id("", native)  # `projects/p/zones/z/instances/web`, a bucket's name
 
 
 # Our type to the provider's type and how its import id comes from the scan's id (an ARN).
@@ -77,6 +82,18 @@ TYPES = {
     "microsoft.cache/redis": ("azurerm_redis_cache", _arn),
     "microsoft.web/serverfarms": ("azurerm_service_plan", _arn),
     "microsoft.operationalinsights/workspaces": ("azurerm_log_analytics_workspace", _arn),
+    # Google Cloud: the asset name's path, which is what the google provider imports by.
+    # shortcut: node pools are left to Needs you (their cluster's code lists them), add
+    # google_container_node_pool when a recording shows the two written apart.
+    "compute.googleapis.com/Network": ("google_compute_network", _asset),
+    "compute.googleapis.com/Subnetwork": ("google_compute_subnetwork", _asset),
+    "compute.googleapis.com/Firewall": ("google_compute_firewall", _asset),
+    "compute.googleapis.com/Instance": ("google_compute_instance", _asset),
+    "compute.googleapis.com/Disk": ("google_compute_disk", _asset),
+    "sqladmin.googleapis.com/Instance": ("google_sql_database_instance", _asset),
+    "storage.googleapis.com/Bucket": ("google_storage_bucket", _asset),
+    "container.googleapis.com/Cluster": ("google_container_cluster", _asset),
+    "dns.googleapis.com/ManagedZone": ("google_dns_managed_zone", _asset),
 }  # fmt: skip
 
 # Arguments a reader wants to see even where the provider would fill them in by itself.
@@ -91,6 +108,12 @@ KEEP = {
     "resource_group_name", "location", "address_space", "sku_name", "sku", "administrator_login",
     "vm_size", "storage_account_type", "account_tier", "account_replication_type", "version",
     "security_rule", "dns_prefix", "redis_version", "os_type",
+}  # fmt: skip
+# Google: where a resource lives (the provider block names no project) and what it is.
+GOOGLE_KEEP = {
+    "project", "zone", "machine_type", "network", "subnetwork", "ip_cidr_range",
+    "database_version", "dns_name", "metadata", "labels", "source_ranges", "target_tags",
+    "auto_create_subnetworks", "initial_node_count",
 }  # fmt: skip
 # Never written, also when a plan differs on them: OpenTofu writes both sides of a pair that
 # conflict, or a value the provider then refuses (recorded with hashicorp/aws 6.73.0).
@@ -124,9 +147,12 @@ LOOKUPS = {
     "aws_vpc": ("id", "id"), "aws_subnet": ("id", "id"), "aws_security_group": ("id", "id"),
     "aws_iam_role": ("name", "arn"), "aws_s3_bucket": ("bucket", "arn"),
     "aws_kms_key": ("key_id", "arn"), "aws_lambda_function": ("function_name", "arn"),
+    "google_compute_network": ("name", "self_link"),
+    "google_compute_subnetwork": ("name", "self_link"),
 }  # fmt: skip
 SECRET_NAME = re.compile(
-    r"(?i)(pass(word|wd)?|secret|token|api_?key|private_?key|credential|conn(ection)?_?string)"
+    r"(?i)(pass(word|wd)?|secret|token|api_?key|private_?key|credential|conn(ection)?_?string"
+    r"|startup[-_]?script)"
 )
 _ID = re.compile(r"[a-z]+(-[a-z]+)?-[0-9a-f]{8,}")  # vpc-0a1b..., subnet-..., sg-..., i-...
 _EMPTY = re.compile(r'(null|""|0|false|\[\]|\{\})(\s+#.*)?')
@@ -277,6 +303,7 @@ def _flags(schema: dict) -> dict:
 def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item]:
     """The least code: what the provider needs and a reader wants. A plan says what else."""
     attrs, blocks = schema.get("attributes", {}), schema.get("block_types", {})
+    keep = KEEP | GOOGLE_KEEP if type_.startswith("google_") else KEEP
     out = []
     for item in items:
         if item.name in DROP.get(type_, ()):
@@ -289,7 +316,7 @@ def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item
         elif item.name == "region":
             if item.value != quote(region):
                 out.append(item)  # 6.x: a resource outside the provider's region says where
-        elif item.name in KEEP and not item.empty():
+        elif item.name in keep and not item.empty():
             out.append(item)
     return copy.deepcopy(out)
 
@@ -323,6 +350,7 @@ class Found:
 def secrets(items: list[Item]) -> list[Found]:
     """Values named like a secret, and every other line that holds one of their values."""
     spots: list[tuple[str, str, Item, int, str, str]] = []  # path, label, item, line, key, value
+    texts: list[Found] = []  # a heredoc named like a secret: its whole text, never moveable
 
     def walk(items: list[Item], path: str, label: str) -> None:
         for item in items:
@@ -334,7 +362,25 @@ def secrets(items: list[Item]) -> list[Found]:
             if not item.lines:  # a secret line already taken out
                 continue
             heredoc = bool(_HEREDOC.search(item.value))  # its lines are text, not arguments
+            closer, text, key = None, [], ""
             for index, line in enumerate(item.lines):
+                opened = _HEREDOC.search(line.rstrip())
+                if closer is None and opened and (index == 0 or not heredoc):
+                    closer, text = opened.group(1), []
+                    key = item.name if index == 0 else line.partition("=")[0].strip().strip('"')
+                elif closer is not None and line.strip() == closer:
+                    if SECRET_NAME.search(key) and "".join(text).strip():
+                        place = (
+                            (here, shown)
+                            if key == item.name
+                            else (f'{here}["{key}"]', f"{shown}.{key}")
+                        )
+                        texts.append(Found(*place, "\n".join(text), None))
+                    closer = None
+                elif closer is not None:
+                    text.append(line)
+                    spots.append((here, shown, item, index, "", line))
+                    continue
                 pair = None if heredoc else _PAIR.fullmatch(line)
                 if index == 0 and pair:
                     spots.append((here, shown, item, 0, item.name, pair.group(4)))
@@ -357,7 +403,7 @@ def secrets(items: list[Item]) -> list[Found]:
         moveable = bool(key) and (index > 0 or len(item.lines) == 1)
         found.append(Found(path, label, held[0] if not key else value,
                            (item, index) if moveable else None))  # fmt: skip
-    return found
+    return found + texts
 
 
 def unquote(text: str) -> str:
@@ -404,6 +450,10 @@ def referable(tf: str, address: str, import_id: str, native: str) -> dict[str, s
         out[import_id] = f"{address}.id"
     if native.startswith("arn:") and tf in ARNS:
         out[native.removesuffix(":*")] = f"{address}.arn"
+    if tf.startswith("google_") and import_id.startswith("projects/"):  # never a bare name
+        out[import_id] = f"{address}.id"
+        if tf.startswith("google_compute_"):  # what a compute resource names another by
+            out[f"{gcp.API}/{import_id}"] = f"{address}.self_link"
     return out
 
 
@@ -413,11 +463,33 @@ ARNS = {"aws_iam_role", "aws_iam_policy", "aws_iam_user", "aws_lambda_function",
         "aws_acm_certificate", "aws_eks_cluster", "aws_cloudwatch_log_group"}  # fmt: skip
 
 
+def lookup_name(tf: str, import_id: str) -> str:
+    """The same name every run, so lookups.tf keeps it. A Google path is long and its subnets are
+    often all named `default`: its own name plus a hash of the whole path."""
+    if tf.startswith("google_"):
+        return name_of(f"{import_id.rsplit('/', 1)[-1][:40]}_{zlib.crc32(import_id.encode()):08x}",
+                       set())  # fmt: skip
+    return name_of(import_id, set())
+
+
 def lookup(tf: str, name: str, import_id: str, native: str) -> tuple[str, dict[str, str]] | None:
     """A resource of another state: its `data` block and the literals it stands for."""
     if tf not in LOOKUPS:
         return None
     argument, attribute = LOOKUPS[tf]
+    if tf.startswith(
+        "google_"
+    ):  # projects/<p>/global/networks/<n>, .../regions/<r>/subnetworks/<n>
+        parts = import_id.split("/")
+        if len(parts) < 5 or parts[0] != "projects":
+            return None
+        named = {"name": parts[-1], "project": parts[1]}
+        if parts[2] == "regions":
+            named["region"] = parts[3]
+        return block(f'data "{tf}" "{name}"', named), {
+            import_id: f"data.{tf}.{name}.id",
+            f"{gcp.API}/{import_id}": f"data.{tf}.{name}.self_link",
+        }
     text = block(f'data "{tf}" "{name}"', {argument: import_id})
     found = {import_id: f"data.{tf}.{name}.id"} if _ID.fullmatch(import_id) else {}
     if attribute == "arn" and native.startswith("arn:"):
@@ -491,6 +563,12 @@ def providers(provider: str, region: str, endpoints) -> str:
         required = {"required_providers": [
             {"azurerm": {"source": azure.SOURCE, "version": azure.VERSION}}]}  # fmt: skip
         return block("terraform", required) + "\n" + block('provider "azurerm"', settings)
+    if provider == "gcp":
+        settings = gcp.provider(region, None)
+        settings.pop("project", None)  # each resource names its own project
+        required = {"required_providers": [
+            {"google": {"source": gcp.SOURCE, "version": gcp.VERSION}}]}  # fmt: skip
+        return block("terraform", required) + "\n" + block('provider "google"', settings)
     settings = aws.provider(region, None)
     if endpoints is not None:
         settings |= aws.local(endpoints, settings["region"])
@@ -500,8 +578,10 @@ def providers(provider: str, region: str, endpoints) -> str:
 
 def import_block(piece: Piece, region: str) -> str:
     """`id@region` is how aws 6.x imports a resource outside the provider's region. Azure imports
-    by the full ARM path (it starts with `/`), which already names the region, so no suffix."""
+    by the full ARM path (it starts with `/`) and Google by its `projects/...` path, which already
+    name the place, so no suffix."""
     wanted = piece.import_id
-    if piece.region and piece.region not in (region, "global") and not wanted.startswith("/"):
+    named = wanted.startswith("/") or piece.tf.startswith("google_")
+    if piece.region and piece.region not in (region, "global") and not named:
         wanted += f"@{piece.region}"
     return f"import {{\n  to = {piece.address}\n  id = {quote(wanted)}\n}}\n"

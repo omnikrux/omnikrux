@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { deleteEmpty, fail, getJson, HttpError, postJson, putJson } from "../../api/http";
+import { deleteEmpty, fail, getJson, postJson, putJson } from "../../api/http";
 import type { Plan } from "../build/api";
 
 export interface Logins { read_login_id: string; write_login_id: string | null; choices: { id: string; name: string }[] }
@@ -40,9 +40,7 @@ export const useLogins = (id: string) => useQuery({ queryKey: loginsKey(id), que
 /** `null` when no repo is connected. The first commit after a save runs in the background, so look often for a little while. */
 export const repoQuery = (id: string) => ({
   queryKey: repoKey(id), enabled: !!id,
-  queryFn: async () => {
-    try { return await getJson<Repo>(`${account(id)}/repo`); } catch (e) { if (e instanceof HttpError && e.status === 404) return null; throw e; }
-  },
+  queryFn: () => getJson<Repo | null>(`${account(id)}/repo`),
   // shortcut: the quick look follows only the first connect (a later save shows within 30 s), time it from the save if that annoys
   refetchInterval: (q: { state: { data?: Repo | null } }) => {
     const r = q.state.data;

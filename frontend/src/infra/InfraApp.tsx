@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
@@ -150,6 +150,23 @@ export default function InfraApp() {
   const building = buildHash(hash);
   const drifting = /^#\/infra\/drift(\?|$)/.test(hash);
   const grading = onGrade(hash);
+  // The view bar scrolls sideways when narrow: keep the current view in sight on load, on change, when the drift count
+  // widens it and when it is resized (a page scrollbar appearing narrows it).
+  const showCurrent = useCallback((nav: HTMLElement | null) => {
+    if (!nav) return;
+    // Only the bar scrolls: scrollIntoView would also move the page, losing the user's place.
+    const show = () => {
+      const current = nav.querySelector("[aria-current]");
+      if (!current) return;
+      const bar = nav.getBoundingClientRect(), r = current.getBoundingClientRect();
+      nav.scrollLeft += r.left < bar.left ? r.left - bar.left : Math.max(0, r.right - bar.right);
+    };
+    show();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(show);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [hash, pending]);
   if (o && !o.has_logins && !building && !drifting) return <div className={styles.app}><EmptyState /></div>;
 
   const view = viewOf(hash);
@@ -164,7 +181,7 @@ export default function InfraApp() {
     }, () => undefined);
   };
   const views = (
-    <><nav className={styles.views} aria-label="Cloud views">
+    <><nav ref={showCurrent} className={styles.views} aria-label="Cloud views">
       {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"], ["drift", "Drift"], ["grade", "Grade"]].map(([id, label]) =>
         <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>
           {label}
