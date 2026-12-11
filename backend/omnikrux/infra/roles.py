@@ -58,6 +58,8 @@ VIEWER_WRITES = frozenset({"/paths"})  # a question, asked with a body
 OPERATOR_WRITES = frozenset(
     [
         "/refresh",
+        "/spend/refresh",
+        "/spend/accounts/{account_id}/aws",
         "/environments",
         "/environments/adopt",
         "/environments/{environment_id}",

@@ -26,6 +26,8 @@ from omnikrux.infra.models import (
     Group,
     Properties,
     Resource,
+    Spend,
+    SpendSource,
     utc,
 )
 from omnikrux.infra.providers.base import Collected, Ctx, Found, redact
@@ -327,7 +329,16 @@ class Syncer:
 
             ids = select(Resource.id).where(Resource.account_id.in_(drop))
             await session.execute(delete(Detail).where(Detail.resource_id.in_(ids)))
-            for table in (Resource, Change, Properties, Coverage, Finding, Grade):
+            for table in (
+                Resource,
+                Change,
+                Properties,
+                Coverage,
+                Finding,
+                Grade,
+                Spend,
+                SpendSource,
+            ):
                 await session.execute(delete(table).where(table.account_id.in_(drop)))
             await session.execute(delete(Account).where(Account.id.in_(drop)))
             await forget_accounts(session, drop)

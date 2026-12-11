@@ -1,0 +1,28 @@
+/* Spend (L35b): totals on top, then one island per account. Follows the Grade page. */
+.page { box-sizing: border-box; width: 100%; max-width: 1000px; margin: 0 auto; padding: 4px 6px 32px; display: flex; flex-direction: column; gap: 12px; }
+.bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+.heading { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+.note { margin: 0; max-width: 75ch; line-height: 1.5; }
+
+.totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.total { padding: 16px 20px; display: grid; gap: 2px; }
+.total small { color: var(--okx-text-muted); font-size: 12.5px; }
+.big { font: 650 28px var(--okx-font-brand); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+
+.account { padding: 14px 18px; display: grid; gap: 8px; border-left: 4px solid var(--okx-border-strong); }
+.account[data-tone="bad"] { border-left-color: var(--okx-danger); }
+.account[data-tone="warn"] { border-left-color: var(--okx-warning); }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.head h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.sums { display: flex; flex-wrap: wrap; gap: 4px 24px; font-variant-numeric: tabular-nums; }
+.sums span { color: var(--okx-text-muted); font-size: 12.5px; }
+.sums b { color: var(--okx-text); font-size: 15px; margin-right: 4px; }
+.tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 24px; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.setup { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.setup label { display: grid; gap: 4px; font-size: 12.5px; color: var(--okx-text-muted); }
+.setup label:first-child { flex: 2; min-width: 180px; }
+.setup label { flex: 1; min-width: 120px; }
+.how { max-width: 75ch; line-height: 1.5; color: var(--okx-text-muted); }
+.tables table { width: 100%; }
+.tables thead th:not(:first-child) { text-align: right; }

@@ -159,6 +159,33 @@ async def test_a_scoped_caller_sees_only_accounts_that_hold_what_they_see(two):
     assert status == 200 and "Elsewhere" not in body
 
 
+async def test_spend_is_read_by_viewers_changed_by_operators_and_never_shown_per_environment(
+    two, monkeypatch
+):
+    async def nothing(*_):
+        return {}, "USD"
+
+    monkeypatch.setattr(
+        "omnikrux.infra.cost.spend.READERS", {"azure": nothing, "oci": nothing, "aws": nothing}
+    )
+    assert (await get(two, "/spend", ("viewer", None)))[0] == 200
+    assert (await get(two, "/spend", ("viewer", "stage")))[0] == 403  # other environments' costs
+
+    async def send(method, path, *grants, **body):
+        return (
+            await two.client.request(
+                method, f"/api/infra{path}", headers=signed_in(*grants), json=body or None
+            )
+        ).status_code
+
+    assert await send("POST", "/spend/refresh", ("viewer", None)) == 403
+    assert await send("POST", "/spend/refresh", ("operator", "stage")) == 403
+    assert await send("POST", "/spend/refresh", ("operator", None)) == 202
+    aws = {"bucket": "bills", "region": "eu-west-1"}
+    assert await send("PUT", "/spend/accounts/az1/aws", ("viewer", None), **aws) == 403
+    assert await send("PUT", "/spend/accounts/az1/aws", ("operator", None), **aws) != 403
+
+
 async def test_an_environments_operator_cannot_copy_it_or_reach_another(two):
     held = signed_in(("operator", "stage"), ("viewer", "prod"))
     body = {"name": "copy", "account_id": "az1", "region": "northeurope"}
