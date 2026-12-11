@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { KindInfo } from "../../api/types";
+import { useCan } from "../../api/useCan";
 import { parseHash, settingsHash, SETTINGS_TABS, type SettingsTab } from "../../route";
 import { useHubApps } from "../shell/hubApps";
 import { PinnedKindsSection } from "./PinnedKindsSection";
@@ -18,6 +19,9 @@ import { ThemeSection } from "./ThemeSection";
 import { AppSettingsEntry } from "../shell/AppEntry";
 import s from "./SettingsView.module.css";
 
+// People, tokens and sessions: its own chunk, so the first load does not grow.
+const AccessSettings = lazy(() => import("./access/AccessSettings"));
+
 type Section = "pinned-kinds" | "this-browser" | "address" | "mail-accounts" | "channels";
 const TITLES: Record<SettingsTab, string> = { general: "General", accounts: "Accounts", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud" };
 /** The tab that holds a section (General unless listed). Mail and calendar accounts have their own tab. */
@@ -26,7 +30,9 @@ const LEAVE = "Leave without saving? What you typed in the open form will be los
 
 function General({ saveProblem }: { saveProblem: string | null }) {
   const pinned = usePinnedKinds();
+  const access = useCan("omnikrux", "viewer");
   return <>
+    {access && <Suspense fallback={null}><AccessSettings /></Suspense>}
     <AppsSection />
     <ThemeSection />
     <ChannelsSection />
