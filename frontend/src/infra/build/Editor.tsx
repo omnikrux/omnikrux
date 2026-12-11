@@ -248,6 +248,8 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
     const fields = blocks.get(p.key) ?? new Set<string>();
     blocks.set(p.key, label ? fields.add(label) : fields);
   }
+  // shortcut: the engine passes no compartment for a new Oracle resource, drop this once SCOPE_ENV in infra/engine/runs.py covers oci
+  const newOracle = defs.some(d => d.provider === "oci" && !d.adopted_from);
   const drifted = drift.data?.items ?? [];
   const driftCount = new Set(drifted.map(d => d.key)).size;
   const check = env.drift;
@@ -289,9 +291,10 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
             </button>
           </>
         )}
+        {!planId && newOracle && <span className={shared.hint}>OmniKrux cannot plan a new Oracle Cloud resource yet: it does not pass the compartment to create it in.</span>}
         {!planId && env.plan_id && <button ref={lastPlan} type="button" className={shared.btn} onClick={() => openPlan(env.plan_id!)}>Last plan</button>}
         {!planId && !env.from_cloud && !from && defs.length === 0 && !env.last_apply_at && account && <span className={shared.hint}>Add a resource to plan.</span>}
-        {!planId && <button ref={reviewButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || applying || lost || (!env.from_cloud && defs.length === 0 && !env.last_apply_at)} onClick={review}>{env.from_cloud ? "Check against the cloud" : "Review plan"}</button>}
+        {!planId && !newOracle && <button ref={reviewButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || applying || lost || (!env.from_cloud && defs.length === 0 && !env.last_apply_at)} onClick={review}>{env.from_cloud ? "Check against the cloud" : "Review plan"}</button>}
       </section>
       {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}

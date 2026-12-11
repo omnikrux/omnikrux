@@ -151,13 +151,19 @@ describe("editor", () => {
     expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(0);
   });
   it("offers plan and put back for Oracle like any cloud", async () => {
-    env = environment({ definitions: [{ ...def("orders-net", "network"), provider: "oci" }] });
+    env = environment({ definitions: [{ ...def("orders-net", "network"), provider: "oci", adopted_from: "r1" }] });
     routes["GET /api/infra/environments/e1/drift"] = () => [200, { items: [{ key: "orders-net", field: "cidr", written: "10.0.0.0/16", live: "10.1.0.0/16", missing: false }], checked_at: iso() }];
     open("#/infra/build/e1");
     expect(await screen.findByRole("button", { name: "Review plan" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Drift 1" }));
     expect(screen.getByRole("button", { name: "Put it back" })).toBeTruthy();
     expect(screen.queryByText(/later step/)).toBeNull();
+  });
+  it("does not offer a plan for a new Oracle resource and says why", async () => {
+    env = environment({ definitions: [{ ...def("orders-net", "network"), provider: "oci" }] });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/cannot plan a new Oracle Cloud resource yet/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Review plan" })).toBeNull();
   });
   it("never sends a failed older list over a newer one", async () => {
     let release!: () => void;
