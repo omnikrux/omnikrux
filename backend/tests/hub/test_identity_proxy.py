@@ -28,6 +28,7 @@ def echo_app() -> FastAPI:
             "grants": [g.out() for g in identity.grants] if identity else None,
             "cookie": request.headers.get("cookie"),
             "authorization": request.headers.get("authorization"),
+            "ref": identity.ref if identity else None,
         }
 
     @app.websocket("/api/email/stream")
@@ -96,3 +97,36 @@ async def test_a_grant_removal_or_sign_out_closes_open_streams(tmp_path):
                 assert status == 204  # the sign-out checks the streams at once
                 closed = await ws.receive(timeout=10)
                 assert closed.type == aiohttp.WSMsgType.CLOSE and closed.data == 4401
+
+
+async def test_an_app_asks_the_hub_whether_a_caller_may_still_use_what_they_opened(tmp_path):
+    sock = bind()
+    async with split(tmp_path, apps=()) as s, serving(echo_app(), [sock]):
+        await with_echo(s, sock)
+        people = s.hub.state.people
+        user = await people.sso_user("https://idp.example", "u2", "bo@example.com", "Bo", [])
+        grant = await people.add_grant("user", user.id, Grant("viewer", "email"))
+        cookie = {"Cookie": f"{SESSION_COOKIE}={await people.start_session(user.id, 'sso')}"}
+        status, body = await call("GET", f"{s.public}/api/email/who", headers=cookie)
+        assert status == 200, body
+        ref = body["ref"]
+        assert ref and "bo@example.com" not in ref  # sealed by the hub, opaque to the app
+
+        async def check(*refs, key=KEYS["email"]):
+            return await call(
+                "POST",
+                f"{s.internal}/internal/people/check",
+                json={"refs": list(refs)},
+                headers={"x-omnikrux-join-key": key},
+            )
+
+        status, body = await check(ref, "forged")
+        assert status == 200, body
+        viewer = {"role": "viewer", "app": "email", "cluster": None, "namespace": None}
+        assert body["grants"] == {ref: [viewer | {"environment": None}], "forged": None}
+
+        await people.remove_grant(grant["id"])
+        assert (await check(ref))[1]["grants"] == {ref: []}
+        await call("POST", f"{s.public}/api/hub/signout", headers=cookie)
+        assert (await check(ref))[1]["grants"] == {ref: None}
+        assert (await check(ref, key="wrong"))[0] == 401

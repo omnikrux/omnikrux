@@ -73,6 +73,9 @@ class Identity:
     email: str | None = None
     # The hub's own handle on the credential ("session", hash) or ("token", id); never sent.
     credential: tuple[str, str] | None = field(default=None, compare=False, repr=False)
+    # That credential sealed by the hub, sent to apps: what an app hands back to ask whether its
+    # caller is still signed in (a port-forward outlives the request that started it).
+    ref: str | None = field(default=None, compare=False, repr=False)
 
     def for_app(self, app: str) -> "Identity":
         """The same caller with only `app`'s grants: what an app is told."""

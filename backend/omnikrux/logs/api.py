@@ -16,6 +16,8 @@ from kubernetes_asyncio.client import ApiClient, CoreV1Api
 from kubernetes_asyncio.client.exceptions import ApiException
 from starlette.websockets import WebSocketDisconnect
 
+from omnikrux.actions import authz
+from omnikrux.actions.authz import NotAllowed
 from omnikrux.kube.connections import ClusterConnections, kube_error_message
 from omnikrux.kube.http import KUBE_ERRORS, read_json
 from omnikrux.kube.pods import (
@@ -437,6 +439,11 @@ async def logs(
     if (pod is None) == (selector is None):
         await _fail(websocket, "Choose a pod or a label selector (one of them, not both).", 1008)
         return
+    try:
+        await authz.check_read(websocket, cluster, namespace)
+    except NotAllowed as exc:
+        await _fail(websocket, exc.message, 4404 if exc.status == 404 else 4403)
+        return
     sessions: StreamSessions = websocket.app.state.streams
     session = None
     try:
@@ -569,6 +576,7 @@ async def download(
     previous: bool = False,
 ) -> StreamingResponse:
     """The container's whole log as raw text (no timestamps), not followed."""
+    await authz.require_read(request, cluster_id, namespace)
     connections: ClusterConnections = request.app.state.connections
     sessions: StreamSessions = request.app.state.streams
     try:

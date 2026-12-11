@@ -21,6 +21,7 @@ import type { MetricsLookup } from "../../api/useMetrics";
 import type { ClusterState, KindInfo, OwnerRef, ResourceRow } from "../../api/types";
 import { BulkDeleteDialog, type DeleteSelection } from "../actions/BulkDeleteDialog";
 import { canDelete, rowActions, TOOL_LABEL, type RowAction, type ToolId } from "../actions/tools";
+import { useOperatorDenied } from "../actions/access";
 import { useStartAction } from "../actions/useActions";
 import { isDeleteKey, isEditable, pageKey, pressed, rowShortcut, type ShortcutId } from "../chrome/shortcuts";
 import { routesKindKeys, routesPageKeys } from "../chrome/pageKeys";
@@ -178,6 +179,8 @@ export const TerritoryTable = memo(function TerritoryTable({
   const [intent, setIntent] = useState<(ToolIntent & { key: string }) | null>(null);
   const [rowMenu, setRowMenu] = useState<{ key: string; anchor: MenuAnchor; view: unknown; kind: string } | null>(null);
   const intentDone = useCallback(() => setIntent(null), []);
+  const denied = useOperatorDenied();
+  const rowCan = (row: ResourceRow) => ({ ...can, operator: denied(row.cluster_id, row.namespace) === null });
   const can = {
     change: useStartAction() !== null,
     logs: onOpenLogs !== undefined,
@@ -194,7 +197,7 @@ export const TerritoryTable = memo(function TerritoryTable({
     for (const territory of territories) {
       if (territory.state !== "ready" || !canDelete(kind.key, kind.verbs_by_cluster?.[territory.cluster.id] ?? kind.verbs)) continue;
       for (const row of territory.rows) {
-        if (!row.uid) continue;
+        if (!row.uid || denied(row.cluster_id, row.namespace) !== null) continue;
         const key = rowKey(row.cluster_id, row.uid);
         choices.set(key, {
           key, uid: row.uid, clusterName: territory.cluster.name,
@@ -203,7 +206,7 @@ export const TerritoryTable = memo(function TerritoryTable({
       }
     }
     return choices;
-  }, [can.change, kind, territories]);
+  }, [can.change, kind, territories, denied]);
   const resyncing = useMemo(() => new Set(territories.filter(t => t.state === "syncing").map(t => t.cluster.id)), [territories]);
   const checked = useMemo(() => Array.from(deletableRows.values()).filter(choice => marked.has(choice.key)), [deletableRows, marked]);
   const allChecked = checked.length > 0 && checked.length === deletableRows.size;
@@ -352,7 +355,7 @@ export const TerritoryTable = memo(function TerritoryTable({
   const menuMatchesView = rowMenu?.view === menuView && rowMenu?.kind === kind.key;
   const menuItems: MenuItem[] = [];
   if (rowMenu && menuRow && menuMatchesView && paneActive) {
-    for (const action of rowActions(kind.key, verbsFor(kind, menuRow), menuRow, can)) {
+    for (const action of rowActions(kind.key, verbsFor(kind, menuRow), menuRow, rowCan(menuRow))) {
       menuItems.push({
         id: action,
         label: ROW_MENU_LABELS[action] ?? TOOL_LABEL[action as ToolId],
@@ -421,7 +424,7 @@ export const TerritoryTable = memo(function TerritoryTable({
     }
     // The key means what this kind gives it (`s`: a pod's shell, a deployment's scale, a node's
     // shell), among what this row offers (a node has the one of cordon and uncordon that applies).
-    const id = rowShortcut(e, kind.key, rowActions(kind.key, verbsFor(kind, it.row), it.row, can));
+    const id = rowShortcut(e, kind.key, rowActions(kind.key, verbsFor(kind, it.row), it.row, rowCan(it.row)));
     if (id === undefined) return;
     // The delete key in a field, the editor or a terminal edits there (Ctrl+Backspace a word).
     if (id === "delete" && (isEditable(e.target) || isEditable(document.activeElement))) return;

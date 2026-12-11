@@ -3,6 +3,7 @@ import { failure, HttpError } from "../../api/http";
 import type { ActionName, ResourceRow } from "../../api/types";
 import { ScaleForm, RollbackForm, previousRevision } from "../actions/forms";
 import { keyedTools, toolsFor, TOOL_LABEL, type ToolId } from "../actions/tools";
+import { useOperatorDenied } from "../actions/access";
 import { useStartAction, useRevisions, type ActionOutcome } from "../actions/useActions";
 import { YamlEditor } from "../actions/YamlEditor";
 import { capsOf, isEditable, toolShortcut } from "../chrome/shortcuts";
@@ -67,6 +68,8 @@ export function useTools({
   const start = useStartAction();
   // Port-forwards need no plan, so they don't wait for the actions provider.
   const tools = toolsFor(kindKey, verbs, row).filter((t) => start || t === "portForward");
+  // Without Operator here the buttons stay, disabled, with the reason on hover.
+  const denied = useOperatorDenied()(row.cluster_id, row.namespace);
   // A deployment with one revision has nothing to roll back to: say so on the button, not after opening it.
   const revisions = useRevisions(row.cluster_id, row.namespace ?? "", row.name, kindKey === "deployments.apps");
   const noEarlier = Array.isArray(revisions.data) && previousRevision(revisions.data) === null;
@@ -138,7 +141,7 @@ export function useTools({
   }, [outcome, open]);
 
   const run = (tool: ToolId) => {
-    if (!paneActive || busy !== null || !tools.includes(tool)) return;
+    if (!paneActive || busy !== null || denied !== null || !tools.includes(tool)) return;
     // Every other tool would replace the editor and its unsaved text: say why not (Ruling R41).
     if (open === "edit" && unsaved.current && tool !== "edit" && tool !== "nodeShell") {
       setUnsavedNote(true);
@@ -227,8 +230,8 @@ export function useTools({
         key={tool}
         type="button"
         className={`${s.btn}${tool === "delete" || tool === "evict" ? ` ${s.danger}` : ""}`}
-        disabled={(busy !== null && !reviewingDelete) || (tool === "rollback" && noEarlier)}
-        title={tool === "rollback" && noEarlier ? "No earlier revision to roll back to." : undefined}
+        disabled={denied !== null || (busy !== null && !reviewingDelete) || (tool === "rollback" && noEarlier)}
+        title={denied ?? (tool === "rollback" && noEarlier ? "No earlier revision to roll back to." : undefined)}
         aria-disabled={reviewingDelete || undefined}
         aria-pressed={open === tool ? true : undefined}
         onClick={() => run(tool)}
@@ -341,7 +344,7 @@ export function useTools({
     ),
     editor,
     onKey,
-    canEdit: tools.includes("edit"),
+    canEdit: denied === null && tools.includes("edit"),
     edit: () => run("edit"),
     /**
      * The YAML editor is open: nothing may switch away from the YAML tab by key (it is shown only

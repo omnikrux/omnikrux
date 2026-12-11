@@ -15,6 +15,8 @@ export type Me = {
 /** Who the gate says is signed in; the app below reads it so it asks for nothing itself. Null outside the gate. */
 export const SignedIn = createContext<Me["user"]>(null);
 export const useSignedIn = () => useContext(SignedIn);
+/** The signed-in person's grants, kept current by the gate (empty outside it). */
+export const SignedInGrants = createContext<Grant[]>([]);
 
 export const ME_KEY = ["hub", "me"] as const;
 

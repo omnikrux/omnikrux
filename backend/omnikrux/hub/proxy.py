@@ -8,6 +8,7 @@ import asyncio
 import logging
 import re
 from contextlib import suppress
+from dataclasses import replace
 
 import aiohttp
 from fastapi import APIRouter, HTTPException, Request, WebSocket
@@ -108,7 +109,10 @@ def _forward_headers(
     ]
     headers.append((HEADER, key))
     if identity is not None:
-        headers.append((IDENTITY_HEADER, identity.for_app(app.id).encode()))
+        told = identity.for_app(app.id)
+        if identity.credential is not None:
+            told = replace(told, ref=conn.app.state.people.ref_of(identity.credential))
+        headers.append((IDENTITY_HEADER, told.encode()))
     return headers
 
 

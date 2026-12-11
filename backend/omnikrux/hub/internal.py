@@ -4,7 +4,8 @@ the clusters, borrow a cluster's credentials and write the audit log here."""
 import json
 import logging
 import re
-from typing import Any, Literal
+from dataclasses import asdict
+from typing import Annotated, Any, Literal
 
 import aiohttp
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -51,6 +52,25 @@ async def heartbeat(beat: Heartbeat, request: Request) -> dict[str, str]:
         log.warning("Refused %s's heartbeat: %s", beat.id, exc.message)
         raise HTTPException(status_code=409, detail=exc.message) from None
     return {"hub_version": HUB_VERSION, "state": app.state(directory.now())}
+
+
+class RefsIn(BaseModel):
+    refs: list[Annotated[str, Field(max_length=4096)]] = Field(max_length=1000)
+
+
+@router.post("/people/check")
+async def check_people(body: RefsIn, request: Request) -> dict[str, dict[str, list | None]]:
+    """For each `Identity.ref` the calling app was sent: that caller's grants on the app now, or
+    None once they signed out or were revoked (an app's long-lived things, such as port-forwards,
+    end then)."""
+    app, people = caller(request), request.app.state.people
+    grants: dict[str, list | None] = {}
+    for ref in body.refs:
+        identity = await people.by_ref(ref)
+        grants[ref] = (
+            None if identity is None else [asdict(g) for g in identity.for_app(app).grants]
+        )
+    return {"grants": grants}
 
 
 @router.get("/public-address")
